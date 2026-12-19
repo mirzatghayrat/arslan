@@ -3,10 +3,11 @@
 Before S1 a call went straight to the server: no card, no ledger row. Now, decided in the executor
 between the ready check and the call, from the hints discovery stored on the tool's row:
 - **read-only** (`readOnlyHint: true`): it runs, and one ledger row says the mode let it;
-- **destructive** (`destructiveHint: true`): the `destructive` card, this time or for this conversation (D3 of the
-  hands-off design, tests/server/test_mcp_destructive_grant.py) — red on the web, never answered from the island,
-  "delete" on the phone;
-- **anything else, no hints included**: an `mcp_tool` card, this time or for this conversation.
+- **not destructive** (`destructiveHint: false`): an `mcp_tool` card, this time or for this conversation;
+- **anything else, a tool that says nothing included** (the MCP spec's defaults; the owner's decision of 2026-12-19, until
+  then such a tool got the ordinary card): the `destructive` card, this time or for this conversation, once per server
+  (D3 of the hands-off design, tests/server/test_mcp_destructive_grant.py) — red on the web, never answered from the
+  island, "delete" on the phone.
 - **Nobody to ask** (a scheduled run): only read-only runs; anything else is refused by policy, with a
   ledger row the Inbox lists, even if this conversation granted it (U14 a).
 A refusal never reached the server: `executed: False`, Arslan's own words (`external: False`), and a
@@ -29,7 +30,7 @@ from server.registry.executors import resolve_executor
 LONG = "x" * 60
 LONG_KEY = discovery.mcp_tool_key(2, LONG)
 HINTS = {"read_file": {"readOnlyHint": True}, "delete_file": {"readOnlyHint": False, "destructiveHint": True},
-         "write_file": None, LONG: {"readOnlyHint": True}, "frobnicate": {"readOnlyHint": True},
+         "write_file": {"destructiveHint": False}, LONG: {"readOnlyHint": True}, "frobnicate": {"readOnlyHint": True},
          "wipe": {"readOnlyHint": True, "destructiveHint": True}}
 
 
@@ -98,10 +99,14 @@ async def _rows(maker):
 
 def test_the_hints_read_as_the_card_says():
     assert discovery.read_only({"readOnlyHint": True}) and not discovery.read_only(None)
-    assert discovery.destructive({"destructiveHint": True}) and not discovery.destructive(None)
+    assert discovery.destructive({"destructiveHint": True}) and not discovery.destructive({"destructiveHint": False})
     contradictory = {"readOnlyHint": True, "destructiveHint": True}    # the safer reading wins (⓪Plan's review)
     assert discovery.destructive(contradictory) and not discovery.read_only(contradictory)
-    assert not discovery.destructive({})                      # no hints: "other", not the spec's default (Q5)
+    # Saying nothing is the spec's default (the owner's decision of 2026-12-19), and only real booleans say something.
+    for silent in (None, {}, {"title": "List"}, {"readOnlyHint": False}, {"readOnlyHint": "true"}, {"destructiveHint": 0},
+                   {"destructiveHint": None}, {"readOnlyHint": 1, "destructiveHint": "false"}):
+        assert discovery.destructive(silent) and not discovery.read_only(silent), silent
+    assert not discovery.destructive({"readOnlyHint": True, "destructiveHint": False})
 
 
 async def test_a_read_only_tool_runs_without_a_card_and_is_counted(mcp):

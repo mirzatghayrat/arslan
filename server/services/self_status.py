@@ -29,8 +29,8 @@ APPROVALS = {"plan": "plan: it only reads until the user presses Start (commands
              "ask": "every command asks",
              "ask_risky": "harmless commands run, the rest ask",
              "full_access": "full access: most commands run whatever their rules; an outside (MCP) server's tools that "
-                            "may delete or change things ask once per server per conversation (until the user "
-                            "answers \"In this conversation\"); money, launchctl, deletes it "
+                            "may delete or change things, one that says nothing about itself too, ask once per server "
+                            "per conversation (until the user answers \"In this conversation\"); money, launchctl, deletes it "
                             "can't place inside the working folder, open, crontab and login items, AppleScript and Shortcuts, changing credential files, outside the sandbox files that "
                             "run later and unreadable commands, Hands' sending, sites, the network after outside "
                             "content and the hard rules ask"}

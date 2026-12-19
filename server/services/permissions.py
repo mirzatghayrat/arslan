@@ -874,8 +874,8 @@ async def _fallback(check_save: bool = False) -> str:
     return ""
 
 
-#: What full access answers with no card: the user's list (2026-11-14, #893 review 5): a schedule, an MCP tool (a
-#: destructive one was on the list, but its card always asked; since the user's decision of 2026-12-19 it asks once per
+#: What full access answers with no card: the user's list (2026-11-14, #893 review 5): a schedule, an MCP tool (one
+#: that may delete or change things was on the list, but its card always asked; since the user's decision of 2026-12-19 it asks once per
 #: server in each conversation, and isn't here), an app, a command (leaving the sandbox too: `outside`; since #1266 row 4 whatever its
 #: layer ② rules, but `launchctl` and files that run later: `_full_access_runs`), and "Ask only when risky"'s edit in
 #: the work folder. Written out; `hard_rules.never_auto` still holds each one but a command's rules.

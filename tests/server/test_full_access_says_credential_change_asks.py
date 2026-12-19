@@ -10,7 +10,8 @@ def test_the_only_credential_ask_is_a_write():
 
 def test_the_full_access_status_line_says_a_servers_deleting_tools_ask():
     assert "destructive" not in permissions._FULL_ACCESS_KINDS and "mcp_tool" in permissions._FULL_ACCESS_KINDS
-    assert "may delete or change things ask once per server per conversation" in self_status.APPROVALS["full_access"]
+    assert "may delete or change things, one that says nothing about itself too, ask once per server per conversation" \
+        in self_status.APPROVALS["full_access"]
 
 
 def test_the_full_access_status_line_names_changing_credential_files():

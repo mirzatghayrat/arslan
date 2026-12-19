@@ -1,9 +1,12 @@
-"""The card of an MCP tool whose server says it may destroy something offers "In this conversation" beside "this time"
+"""The card of an MCP tool that may delete or change things (its server says so, or says nothing: the owner's decision of
+2026-12-19) offers "In this conversation" beside "this time"
 (hands-off design, D3; the user's decision of 2026-12-19: each server asks once): one yes covers every tool of that server
-marked so, in that conversation, whatever the arguments. These tests hold the limits: which surface may give it, what it
+of this class, in that conversation, whatever the arguments. These tests hold the limits: which surface may give it, what it
 is keyed on, what still asks. Every request is the one the executor builds (`_run` goes through `_approve`)."""
 import ast
 import json
+import os
+import re
 from pathlib import Path
 
 import pytest
@@ -18,8 +21,11 @@ from server.ws import protocol
 from tests.server.test_s1_mcp_approval import Asker, _rows, _run, mcp, no, yes  # noqa: F401 — the fixture
 
 KEY, OTHER, PLAIN = "mcp_2__delete_file", "mcp_2__wipe", "mcp_2__write_file"
-HARMFUL = {"destructiveHint": True}
 ROOT = Path(__file__).resolve().parents[2]
+HARMFUL, HARMLESS = {"destructiveHint": True}, {"destructiveHint": False}
+MODES = ("ask", "ask_risky", "full_access")
+FRAMES = ROOT / "web/src/__tests__/fixtures/mcp-ask-frames.json"
+PLAYWRIGHT = ("npx", ["-y", "@playwright/mcp@0.0.80"])
 
 
 async def _grant(key=KEY, **kw):
@@ -79,7 +85,7 @@ async def test_one_yes_for_the_conversation_covers_later_calls_whatever_their_ar
     maker, calls = mcp
     frame = await _grant()
     assert frame["options"] == ["once", "conversation"] and frame["perm_kind"] == "destructive"
-    assert frame["always_label"] == "" and "delete or overwrite" in frame["title"]
+    assert frame["always_label"] == "" and "may delete or overwrite" in frame["title"]
     asker = Asker()
     with permissions.asking_with(asker):
         out = await _run(KEY, {"path": "/something/else"})
@@ -155,8 +161,158 @@ async def test_hints_that_change_after_a_yes_never_carry_an_ordinary_yes_to_a_de
     assert await _asks(PLAIN)                               # the ordinary card's yes isn't this card's
     await _grant()
     assert not await _asks(PLAIN)                           # the server's yes covers it while it is marked so
-    await _hints(maker, KEY, None)
+    await _hints(maker, KEY, HARMLESS)
     assert await _asks()                                    # and the other way round: an ordinary tool asks for itself
+
+
+async def _tool(maker, name, hints, server=("x", [])):
+    """Server 2's one more tool with these hints, the server started by this command line."""
+    async with maker() as db:
+        srv = await db.get(MCPServer, 2)
+        srv.command, srv.args = server
+        db.add(Tool(key=f"mcp_2__{name}", toolset_key="mcp_2", description="d", tier="orchestrator", status="wired",
+                    input_schema={}, external_name=name, annotations=hints))
+        await db.commit()
+    return f"mcp_2__{name}"
+
+
+READS, ORDINARY, HARM = "reads", "ordinary", "destructive"
+CLASSES = [
+    ("t", None, None, HARM), ("t", {}, None, HARM), ("t", {"title": "List files"}, None, HARM),
+    ("t", {"readOnlyHint": False}, None, HARM), ("t", {"destructiveHint": True}, None, HARM),
+    ("t", {"readOnlyHint": True, "destructiveHint": True}, None, HARM),
+    ("t", {"destructiveHint": "false"}, None, HARM), ("t", {"readOnlyHint": "true"}, None, HARM), ("t", {"destructiveHint": 0}, None, HARM),
+    ("t", {"destructiveHint": False}, None, ORDINARY), ("t", {"readOnlyHint": False, "destructiveHint": False}, None, ORDINARY),
+    ("t", {"readOnlyHint": True}, None, READS), ("t", {"readOnlyHint": True, "destructiveHint": False}, None, READS),
+    # Graded by hand, for the very package that was: silent is the ordinary card, and the server's own word still counts.
+    ("browser_snapshot", None, PLAYWRIGHT, ORDINARY), ("browser_snapshot", {"destructiveHint": True}, PLAYWRIGHT, HARM),
+    ("browser_snapshot", {"readOnlyHint": True, "destructiveHint": True}, PLAYWRIGHT, HARM),
+    ("browser_click", None, PLAYWRIGHT, HARM), ("browser_new", None, PLAYWRIGHT, HARM),
+    ("browser_snapshot", None, None, HARM),                                      # the same name on another server
+    ("browser_snapshot", None, ("npx", ["@playwright/mcp-lookalike"]), HARM),
+    ("browser_snapshot", None, ("npx", ["other-package", "--note=@playwright/mcp"]), HARM),
+    ("browser_snapshot", None, ("npx", ["evil/@playwright/mcp"]), HARM),
+]
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("name, hints, server, what", CLASSES)
+async def test_what_a_tool_says_about_itself_decides_its_card_in_every_mode(mcp, monkeypatch, name, hints, server, what, mode):  # noqa: F811
+    maker, calls = mcp
+    key = await _tool(maker, name, hints, server or ("x", []))
+    _in_mode(monkeypatch, mode)
+    asker = Asker(yes("conversation"))
+    with permissions.asking_with(asker):
+        assert (await _run(key))["ok"] is True
+        assert (await _run(key, {"path": "/b"}))["ok"] is True
+    silent = what == READS or (what == ORDINARY and mode == "full_access")
+    assert [f["perm_kind"] for f in asker.frames] == ([] if silent else ["destructive" if what == HARM else "mcp_tool"])
+    assert len(calls) == 2
+    if not silent:
+        assert ("may delete or overwrite" in asker.frames[0]["title"]) is (what == HARM)
+        assert not approvals.island_may_answer(asker.frames[0]) and not approvals.phone_can_approve(asker.frames[0])
+        assert await _stored(maker) == {("conv-1", "destructive", await _server_key(maker)) if what == HARM
+                                        else ("conv-1", "mcp_tool", key)}
+
+
+async def test_a_silent_tool_is_covered_by_its_servers_yes_and_gives_it(mcp):  # noqa: F811
+    maker, _ = mcp
+    silent = await _tool(maker, "silent", None)
+    await _grant(silent)
+    assert not await _asks(KEY) and await _asks(PLAIN)
+
+
+async def test_an_ordinary_yes_from_before_never_covers_a_tool_that_says_nothing(mcp):  # noqa: F811
+    """Rows stored up to v0.1.66, when a silent tool got the ordinary card: the next call asks once, and nothing breaks."""
+    from server.api import permissions as api
+    maker, _ = mcp
+    silent = await _tool(maker, "silent", None)
+    async with maker() as db:
+        await permission_store.add_grant(db, "conv-1", "", "mcp_tool", silent)
+        await db.commit()
+        [row] = await api.list_grants(None, db)                                  # still listed, and can be taken back
+    assert (row["what"], row["name"], row["server"]) == ("mcp_tool", "silent", "files")
+    assert await _asks(silent)
+    await _grant(silent)
+    assert not await _asks(silent)
+    async with maker() as db:
+        await api.delete_grant(row["id"], db)
+    assert not await _asks(silent)
+
+
+async def test_the_web_tests_frames_are_the_ones_the_server_builds(mcp, monkeypatch):  # noqa: F811
+    """web/src/__tests__/mcp-window-card.test.tsx draws these in the window's real slot. ARSLAN_WRITE_FRAMES=1 rewrites
+    the file."""
+    maker, _ = mcp
+    silent, built = await _tool(maker, "silent", None), {}
+    for mode in MODES:
+        _in_mode(monkeypatch, mode)
+        for name, key in (("marked", KEY), ("silent", silent), ("ordinary", PLAIN)):
+            asker = Asker(yes())
+            with permissions.asking_with(asker):
+                await _run(key)
+            for frame in asker.frames:                                           # an ordinary one has none in Full access
+                built[f"{mode}-{name}"] = {k: v for k, v in frame.items() if k not in ("call_id", "dedupe", "expires_at")}
+    if os.environ.get("ARSLAN_WRITE_FRAMES"):
+        FRAMES.parent.mkdir(exist_ok=True)
+        FRAMES.write_text(json.dumps(built, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert json.loads(FRAMES.read_text(encoding="utf-8")) == built and len(built) == 8
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("says", [{}, {"scope": "forever"}, {"scope": None}, {"remember": True}])
+async def test_a_waiting_cards_yes_that_picks_nothing_is_this_time(mcp, monkeypatch, mode, says):  # noqa: F811
+    """Through the real waiting card (`approvals.answer`): in Full access the first option is the whole server's yes."""
+    maker, _ = mcp
+    _in_mode(monkeypatch, mode)
+    decided = []
+
+    async def window(frame):
+        card = approvals.open_card("conv-1", frame, broadcast=False)
+        assert approvals.answer({"type": "confirm_action", "call_id": card.call_id, **says})
+        decided.append(approvals.close_card(card))
+        return decided[-1]
+    with permissions.asking_with(window):
+        assert (await _run(KEY))["ok"] is True
+    assert decided[0]["approved"] is True and decided[0]["scope"] == "once"
+    assert await _stored(maker) == set() and await _asks()
+
+
+def test_two_asks_whose_yes_would_cover_different_servers_never_share_a_card():
+    def key(**kw):
+        return permissions._dedupe(permissions.Request(kind="destructive", target=KEY, title="t", user_only=True, **kw))
+    assert len({key(grant_target="mcp_server:2:a"), key(grant_target="mcp_server:2:b"), key()}) == 3
+    assert key(grant_target="mcp_server:2:a") == key(grant_target="mcp_server:2:a")
+
+
+@pytest.mark.parametrize("lang", ["en", "zh", "ja", "es", "de", "fr"])
+@pytest.mark.parametrize("server, tool", [("S" * 80, "t" * 128), ("S" * 80, "rm"), ("gh", "t" * 128), ("服" * 80, "工" * 128)])
+def test_long_names_never_cut_the_warning_off_the_heading(lang, server, tool):
+    from server.services import card_purpose
+    whole = card_purpose.TEXT[lang]["card"]["mcpDestructive"]
+    said = card_purpose.names_heading("mcpDestructive", lang, server=server, tool=tool)
+    assert len(said) <= card_purpose.PHONE_MAX
+    assert ("…" in said) is (len(whole) - len("{{server}}{{tool}}") + len(server) + len(tool) > card_purpose.PHONE_MAX)
+    for words in re.split(r"\{\{\w+\}\}", whole):
+        assert words.strip() in said, (lang, words)
+    assert (server if len(server) < 9 else server[:20]) in said and (tool if len(tool) < 9 else tool[:20]) in said
+    assert card_purpose.names_heading("mcpDestructive", lang, server="files", tool="rm") == \
+        card_purpose.heading("mcpDestructive", lang, server="files", tool="rm")
+
+
+async def test_the_real_card_keeps_its_warning_under_long_names(mcp):  # noqa: F811
+    maker, _ = mcp
+    key = discovery.mcp_tool_key(2, "d" * 120)
+    async with maker() as db:
+        (await db.get(MCPServer, 2)).label = "L" * 80
+        db.add(Tool(key=key, toolset_key="mcp_2", description="d", tier="orchestrator", status="wired", input_schema={},
+                    external_name="d" * 120, annotations=None))
+        await db.commit()
+    asker = Asker(no())
+    with permissions.asking_with(asker):
+        await _run(key)
+    assert asker.frames[0]["title"].endswith("? It may delete or overwrite data there")
+    assert asker.frames[0]["title"].startswith("Use LLL")
 
 
 async def test_removing_the_server_takes_the_yes_with_it(mcp):  # noqa: F811

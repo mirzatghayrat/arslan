@@ -86,7 +86,7 @@ describe("Remembered answers lists each kind in its own words", () => {
       schedule: "这段对话里可以新建定时任务，不再问",
       site: "这段对话里可以在 https://example.com 上点击、输入",
       shortcut: "这段对话里可以运行快捷指令「每日记录」",
-      destructive: "这段对话里可以用「GitHub」所有可能删除或改动东西的工具，包括还没用过的，参数不限",
+      destructive: "这段对话里可以用「GitHub」所有可能删除或改动东西、或没说明会不会的工具，包括还没用过的，参数不限",
     };
     for (const [what, text] of Object.entries(words)) expect(sentence(rowOf(what)[0]), what).toBe(text);
     expect(rowOf("mcp_tool").map(sentence)).toEqual([

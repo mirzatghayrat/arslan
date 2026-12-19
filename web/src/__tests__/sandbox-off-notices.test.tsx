@@ -163,8 +163,14 @@ describe("locales", () => {
     de: "fragen einmal pro Server in jedem Gespräch", fr: "demandent une fois par serveur dans chaque conversation",
     es: "preguntan una vez por servidor en cada conversación",
   };
-  it.each(Object.keys(all))("%s: the Full access line says a server's deleting tools ask once per server", (l) => {
+  const silentCounts: Record<string, string> = {
+    en: "a tool that says nothing about itself counts as one", zh: "没说明自己会做什么的工具也算在内", ja: "何も示していないツールも、これに含まれます",
+    de: "das nichts über sich angibt, zählt dazu", fr: "un outil qui ne dit rien de lui-même compte comme tel",
+    es: "una herramienta que no dice nada de sí misma cuenta como una de ellas",
+  };
+  it.each(Object.keys(all))("%s: the Full access line says a server's deleting tools ask once per server, silent ones too", (l) => {
     expect(all[l].modes.fullAccessLine).toContain(perServer[l]);
+    expect(all[l].modes.fullAccessLine).toContain(silentCounts[l]);
     expect(all[l].modes.fullAccessLine).not.toMatch(/even ones that delete|会删除东西的|削除するものも|auch löschende|même ceux qui suppriment|incluso las que borran/);
   });
 });

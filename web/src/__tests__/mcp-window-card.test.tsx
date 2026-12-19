@@ -1,0 +1,116 @@
+/** The card of an MCP server's tool that may delete or change things, as the Mac window draws it: the real AskSlot, from
+ *  the frames the server builds (fixtures/mcp-ask-frames.json, held equal to the server's by
+ *  tests/server/test_mcp_destructive_grant.py). It is red and its "how long" rows are on it, the chosen one and what
+ *  "In this conversation" covers included, before the click. Every other red card draws none and sends this time only. */
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "../i18n";
+import AskSlot from "../components/AskSlot";
+import { ANSWER_GUARD_MS } from "../components/kit";
+import { initialArslanState, useArslanStore } from "../stores/arslanStore";
+import FRAMES from "./fixtures/mcp-ask-frames.json";
+
+const LANGS = ["en", "zh", "ja", "es", "de", "fr"];
+let now = 1_800_000_000_000;
+
+beforeEach(async () => {
+  await i18n.changeLanguage("en");
+  useArslanStore.setState(initialArslanState(), true);
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+function show(frame: object) {
+  const send = vi.fn();
+  render(<AskSlot send={send} />);
+  act(() => { useArslanStore.getState().handleFrame({ ...frame, call_id: "k" } as never); });
+  now += ANSWER_GUARD_MS * 4;                                       // past the moment a card that just came up answers nothing
+  return send;
+}
+const rows = () => (screen.queryAllByRole("radio") as HTMLInputElement[]).map((r) => [r.value, r.checked]);
+const sent = (send: ReturnType<typeof vi.fn>) => send.mock.calls.map(([f]) => f);
+const MODES = [["ask", ["once", "conversation"]], ["ask_risky", ["once", "conversation"]], ["full_access", ["conversation", "once"]]] as const;
+
+describe.each(MODES)("an MCP server's tool that may delete, in %s", (mode, order) => {
+  for (const tool of ["marked", "silent"] as const) {
+    const frame = FRAMES[`${mode}-${tool}`];
+
+    it(`${tool}: the red card draws its choices, says what the conversation's yes covers, and sends the one ticked`, () => {
+      const send = show(frame);
+      const card = screen.getByTestId("action-card");
+      expect([card.dataset.look, card.dataset.irreversible, card.dataset.risky]).toEqual(["step", "true", "true"]);
+      expect(card).toHaveTextContent("It may delete or overwrite data there");
+      expect(rows()).toEqual(order.map((o, i) => [o, i === 0]));
+      expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent(
+        "Don't ask again for any of this server’s tools that may delete or change things or don’t say whether they do (even ones not used yet) in this conversation");
+      expect(screen.getByTestId("action-scope-once").parentElement).toHaveTextContent("Just this once");
+      fireEvent.click(screen.getByTestId("action-allow"));
+      expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: order[0] }]);
+    });
+
+    it.each(["once", "conversation"])(`${tool}: picking %s sends it`, (scope) => {
+      const send = show(frame);
+      fireEvent.click(screen.getByTestId(`action-scope-${scope}`));
+      expect(rows().filter(([, on]) => on)).toEqual([[scope, true]]);
+      expect(send).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId("action-allow"));
+      expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope }]);
+    });
+  }
+
+  it("keeps the rest of a red card: it starts on No, and only a click on the red button allows it", async () => {
+    const send = show(FRAMES[`${mode}-marked`]);
+    await waitFor(() => expect(screen.getByTestId("action-deny")).toHaveFocus());
+    expect(screen.getByTestId("action-allow").className).toContain("danger");
+    expect(screen.getByTestId("action-allow")).toHaveTextContent(String(i18n.t("hands.allow")));
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("says what it covers in every language", async () => {
+    for (const lang of LANGS) {
+      await i18n.changeLanguage(lang);
+      show(FRAMES[`${mode}-marked`]);
+      const label = String(i18n.t("kit.scope.anyServerDelete"));
+      expect(screen.getByTestId("action-scope-conversation").parentElement, lang).toHaveTextContent(label);
+      cleanup();
+      useArslanStore.setState(initialArslanState(), true);
+    }
+  });
+});
+
+describe("an ordinary MCP tool's card is as it was", () => {
+  it.each(["ask", "ask_risky"] as const)("%s: not red, starts on the conversation, which covers that tool only", (mode) => {
+    const send = show(FRAMES[`${mode}-ordinary`]);
+    expect(screen.getByTestId("action-card").dataset.irreversible).toBeUndefined();
+    expect(rows()).toEqual([["once", false], ["conversation", true]]);
+    expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent("any use of this tool, with any arguments");
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "conversation" }]);
+  });
+});
+
+/** The other red cards. Each frame offers more than its card draws, in the order that would widen the yes. */
+const WIDE = { options: ["conversation", "task", "once", "always"], always_label: "x" };
+const command = (more: object) => ({ type: "propose_run_command", pretty: "rm -rf ~/a", ...WIDE, ...more });
+const action = (kind: string, perm_kind: string) => ({ type: "propose_action", kind, perm_kind, target: "Notes", detail: "x", title: "t", ...WIDE });
+const RED: [string, object, string][] = [
+  ["a delete command", command({ rules: ["delete-outside"], delete_mode: "sandboxed", delete_targets: ["~/a"], perm_kind: "destructive" }), "runcmd-run"],
+  ["a paying command", command({ pretty: "pay 10", perm_kind: "money" }), "runcmd-run"],
+  ["an AppleScript", action("mac_script", "app_risky"), "action-allow"],
+  ["a payment in an app", action("desktop_app", "money"), "action-allow"],
+  ["a risky button", action("desktop_risky", "app_risky"), "action-allow"],
+  ["a risky button with no permission kind", action("desktop_risky", ""), "action-allow"],
+  ["a delete that isn't an MCP server's", action("app", "destructive"), "action-allow"],
+  ["a paying MCP tool", action("mcp_tool", "money"), "action-allow"],
+];
+it.each(RED)("%s: red, draws no choices, and its yes is this time only", (_name, frame, allow) => {
+  const send = show(frame);
+  expect(document.querySelector("[data-irreversible=true]")).not.toBeNull();
+  expect(rows()).toEqual([]);
+  fireEvent.click(screen.getByTestId(allow));
+  // A kind answered once only keeps its first option alone, so it may name none: never a longer one.
+  expect(sent(send)).toHaveLength(1);
+  expect([undefined, "once"]).toContain(sent(send)[0].scope);
+});

@@ -64,7 +64,10 @@ ASKS, FULL = self_status.OUTSIDE["asks"], self_status.OUTSIDE["full_access"]
     ("false", "ask_risky", "true", {"command_sandbox": "off", "approvals": "every command asks", "local_network_scan": "on",
                                     "commands_outside_sandbox": self_status.OUTSIDE["off"]}),
     (None, "full_access", None, {"command_sandbox": "on", "local_network_scan": "off", "commands_outside_sandbox": FULL,
-                                 "approvals": "full access: most commands run whatever their rules; money, launchctl, "
+                                 "approvals": "full access: most commands run whatever their rules; an outside (MCP) server's tools "
+                                              "that may delete or change things, one that says nothing about itself too, "
+                                              "ask once per server per conversation (until the user answers \"In this "
+                                              "conversation\"); money, launchctl, "
                                               "deletes it can't place inside the working folder, open, crontab and login items, AppleScript and "
                                               "Shortcuts, changing credential "
                                               "files, outside the sandbox files that run later and unreadable "

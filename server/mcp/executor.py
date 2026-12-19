@@ -239,9 +239,9 @@ class MCPProxyExecutor:
         """Whether this tool is known to just read: the hints the gate goes by (`_approve`), or graded so by hand
         (catalog.py). Never guessed from its name."""
         from server.mcp.catalog import manual_tier
-        from server.mcp.discovery import destructive, read_only
-        return read_only(self.annotations) or (
-            not destructive(self.annotations) and manual_tier(srv.args, self.external_name) == "safe")
+        from server.mcp.discovery import may_destroy, read_only
+        return read_only(self.annotations) or (not may_destroy(srv, self.external_name, self.annotations)
+                                               and manual_tier(srv, self.external_name) == "safe")
 
     async def _fail(self, err_text: str, prefix: str, server: dict) -> dict:
         from server.mcp.supervisor import mask_for
@@ -274,12 +274,13 @@ class MCPProxyExecutor:
     async def _approve(self, srv: MCPServer, args: dict) -> dict | None:
         """S1 (R6): decided here, before the call leaves Arslan, by what the server says the tool does:
         read-only runs (one ledger row, the mode let it); anything else asks, this time or for this conversation.
-        Destructive is a kind of its own (hands-off design, D3): no mode answers it (`user_only`), and its yes for the
-        conversation covers every tool of this server marked so, seen yet or not (the user's decision of 2026-12-19:
-        each server asks once). Its yes and an ordinary tool's never stand for each other.
+        A tool that may delete or change things (`discovery.may_destroy`: one that says nothing about itself too) is a
+        kind of its own, `destructive` (hands-off design, D3): no mode answers it (`user_only`), and its yes for the
+        conversation covers every such tool of this server, seen yet or not (the user's decision of 2026-12-19: each
+        server asks once). Its yes and an ordinary tool's never stand for each other.
         With nobody to ask (a scheduled run) only read-only runs: the check above comes first (⓪Plan (i)). None means
         go ahead; otherwise the refusal, which never reached the server (`executed: False`) and is Arslan's own words."""
-        from server.mcp.discovery import destructive, mcp_server_key, read_only
+        from server.mcp.discovery import may_destroy, mcp_server_key, read_only
         from server.services import background_jobs, permissions, personal_context
         from server.ws import protocol
         detail = json.dumps(args or {}, ensure_ascii=False)
@@ -291,12 +292,12 @@ class MCPProxyExecutor:
         # name comes live from the server, and a label stored before UNI1 is cleaned by migration 0082.
         from server.orchestrator import untrusted
         from server.services import card_purpose
-        # ACM (P2, SMART-8): the heading in the user's language; a tool flagged destructive says it can delete or
-        # overwrite data there, so its card never reads as a harmless call's.
-        harmful = destructive(self.annotations)
-        title = card_purpose.heading("mcpDestructive" if harmful else "mcpTool", await card_purpose.language(),
-                                     server=untrusted.clean_name(srv.label, 80) or "MCP",
-                                     tool=untrusted.clean_name(self.external_name, 128) or "tool")
+        # ACM (P2, SMART-8): the heading in the user's language; a tool that may delete or change
+        # things says so, so its card never reads as a harmless call's.
+        harmful = may_destroy(srv, self.external_name, self.annotations)
+        title = card_purpose.names_heading("mcpDestructive" if harmful else "mcpTool", await card_purpose.language(),
+                                           server=untrusted.clean_name(srv.label, 80) or "MCP",
+                                           tool=untrusted.clean_name(self.external_name, 128) or "tool")
         # The card shows the user the label as installed; the model reads it as a label (`label_of`, #495
         # O2), so each refusal below names the server that way (S64-0c, the recheck of #498), and so do
         # permissions' own words, through the request's model title (TITLE1).
