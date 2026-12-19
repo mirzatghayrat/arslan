@@ -9,7 +9,7 @@ import re
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from arslan.llm import param_heal, tool_names, trajectory
+from arslan.llm import output_fallback, param_heal, tool_names, trajectory
 from arslan.runtime_policy import bounded_history
 
 from server.orchestrator import turn_context, untrusted
@@ -296,6 +296,8 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
                  status=status, drops=drops, conversation_id=conversation_id, step=step)
     await _prepare(call)
     remaining = _remaining_seconds()
+    call.change, state.next_change = dict(state.next_change), {}
+    sent = output_fallback.track()
     relaxed = False
     try:
         resp = await mc.call_with_recovery(_once_shown(call.request, step), state, remaining_s=remaining)
@@ -313,7 +315,12 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
     _note_basic_mode(call)
     provider = getattr(a, "_provider", None)
     streamed = call.native and bool(getattr(provider, "streams_tool_calls", lambda: False)())
-    return await _recover_truncation(a, resp, call.request, state, remaining, step, streamed=streamed)
+    kind, state.next_kind = state.next_kind or "normal", ""
+    await _note_request(convo, current_request, resp, kind, sent)
+
+    async def note(reply):                      # a raised or continued request of this step
+        await _note_request(convo, current_request, reply, "carried_on", sent)
+    return await _recover_truncation(a, resp, call.request, state, remaining, step, streamed=streamed, note=note)
 
 
 def _note_basic_mode(call: _Call) -> None:
@@ -358,6 +365,7 @@ class _Call:
     step: _StepStream | None
     native: bool = False
     native_refused: bool = False            # v0.1.66: a 403 on the native request, resent as the legacy one
+    change: dict = field(default_factory=dict)   # what this step's requests change: the effort, or a raised limit
     status_record: dict | None = None
     messages: list[dict] = field(default_factory=list)
 
@@ -372,6 +380,8 @@ class _Call:
                 else agent_status.attach(self.messages, self.status))
         sent = base + list(extra or [])
         kwargs = {"max_tokens": max_tokens} if max_tokens else {}
+        for key, value in self.change.items():
+            kwargs.setdefault(key, value)
         if self.native:
             step_tools = self.schemas if self.forced else self.tools
             # tool_choice only with tools: leaving every MCP tool out (0.1.62 F3) can empty the list.
@@ -622,7 +632,35 @@ def _replaced(resp, **fields):
     return clone
 
 
-async def _recover_truncation(a, resp, request, state, remaining, step=None, *, streamed=False):
+async def _note_request(convo, current_request, resp, kind: str, sent: dict) -> None:
+    """The turn's receipt learns of this request: the messages before the turn's own request it carried, its finish
+    reason, its kind and the output limit really sent (`output_fallback.track`)."""
+    from server.services import personal_context
+    at = next((i for i, m in enumerate(convo) if m is current_request), 0)
+    await personal_context.note_request(history=at, finish=getattr(resp, "finish_reason", None), kind=kind,
+                                        output_limit=sent.get("limit"), effort=sent.get("effort"))
+
+
+def repeat_change(a, state) -> dict | None:
+    """What the repeat of a request that was cut with no text and no call changes, so it does not just cut at the same
+    place again (the thinking used the whole limit): the limit raised, where it was sent below what the endpoint takes;
+    else this one request at low effort (`lowers_effort`: Claude 5 and later, `output_config.effort`; the model's
+    default stays for every other request). None: neither is possible, and asking again would only repeat the cut.
+    A cut made by the work budget is not a cause to change."""
+    if _output_clamped():
+        return None
+    provider = getattr(a, "_provider", None)
+    top = max([v for v in (getattr(provider, "output_ceiling", None), getattr(provider, "streamed_max_tokens", None))
+               if isinstance(v, int)] or [0])
+    sent = (output_fallback._sent.get() or {}).get("limit")        # the latest request of this turn, as it went out
+    if isinstance(sent, int) and output_fallback.REFUSED_CAP_FALLBACK < sent < top:
+        return {"max_tokens": top}
+    if not state.effort_lowered and getattr(a, "lowers_effort", lambda: False)():
+        return {"effort": "low"}
+    return None
+
+
+async def _recover_truncation(a, resp, request, state, remaining, step=None, *, streamed=False, note=None):
     """finish_reason == "length": raise to the endpoint's ceiling once, then
     continue a cut answer. A cut caused by the work budget is not raised (that
     would spin: raise -> clamp -> cut). Per-turn caps live on `state`. Once the
@@ -642,6 +680,8 @@ async def _recover_truncation(a, resp, request, state, remaining, step=None, *, 
         state.note(f"raised output limit to {raise_to}")
         resp = await mc.call_with_recovery(_once_shown(lambda: request(max_tokens=raise_to), step), state,
                                            remaining_s=remaining)
+        if note is not None:
+            await note(resp)
         if getattr(resp, "finish_reason", None) != "length" or _output_clamped():
             return resp
     text = resp.content or ""
@@ -657,12 +697,16 @@ async def _recover_truncation(a, resp, request, state, remaining, step=None, *, 
                  {"role": "user", "content": CONTINUE_PROMPT}]
         last = await mc.call_with_recovery(_once_shown(lambda: request(extra=extra, max_tokens=raise_to), step),
                                            state, remaining_s=remaining)
+        if note is not None:
+            await note(last)
         text += last.content or ""
         if getattr(last, "finish_reason", None) != "length" or getattr(last, "tool_calls", None) \
                 or _output_clamped():
             break
     # The joined text is no single reply's output: no continuation state.
-    return _replaced(resp, content=text, finish_reason=getattr(last, "finish_reason", None),
+    # A continuation that holds a call (dropped here, never run) is a cut one: the answer is not finished.
+    ended = "length" if getattr(last, "tool_calls", None) else getattr(last, "finish_reason", None)
+    return _replaced(resp, content=text, finish_reason=ended,
                      tool_calls=[], continuation=None)
 
 

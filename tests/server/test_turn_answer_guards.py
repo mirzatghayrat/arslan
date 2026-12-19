@@ -42,10 +42,10 @@ async def test_a_promise_is_bounced(monkeypatch, turn_db):
 
 
 @pytest.mark.parametrize("replies,native", [
-    ([Reply(""), Reply('{"tool": "web_search"}')], 1),
+    ([Reply('{"tool": "web_search"}')] * 4, 3),
     ([Reply(CLAIM), Reply("I searched again."), Reply("I searched a third time."), Reply("I searched one more time.")],
      3),
-], ids=["an empty answer, salvaged into tool text", "claims, and the salvage still claims"])
+], ids=["tool-call text, salvaged into tool text", "claims, and the salvage still claims"])
 async def test_a_salvage_with_nothing_usable_asks_the_user_to_say_it_another_way(replies, native, monkeypatch, turn_db):
     turn = Turn()
     await run_turn(turn, monkeypatch, turn_db, replies)
@@ -231,7 +231,7 @@ async def test_an_answer_cut_twice_is_continued_twice(monkeypatch, turn_db):
         assert turn.requests[index]["messages"][-1]["content"].endswith(
             "Your previous reply was cut off by the output limit. Continue exactly where it stopped, without "
             "repeating anything already written and without any preamble.")
-    assert turn.returned["final"] == "One two three"
+    assert turn.returned["final"].startswith("One two three") and "not finished" in turn.returned["final"]
 
 
 async def test_images_the_model_refuses_are_read_on_this_mac(monkeypatch, turn_db):

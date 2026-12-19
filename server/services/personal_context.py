@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime
 import json
+import logging
 from uuid import uuid4
 
 from sqlalchemy import and_, bindparam, func, or_, select, text, update
@@ -196,6 +197,31 @@ def in_view(ctx: TaskMemoryContext | None = None) -> frozenset[tuple[str, int]]:
         return frozenset()
     return frozenset(ref for identity, ref in _in_view.get() if identity == _identity(ctx))
 
+logger = logging.getLogger(__name__)
+
+_turn_receipt: ContextVar[tuple[str, str] | None] = ContextVar("turn_receipt", default=None)   # (task_id, receipt id)
+
+
+async def note_request(*, history: int, finish: str | None, kind: str, output_limit: int | None = None,
+                       effort: str | None = None) -> None:
+    """One model request of this turn, on the turn's receipt: how many messages of the conversation it carried before
+    the turn's own request, how the provider ended it, which kind it was (normal, carried_on, salvage) and the output
+    limit really sent. Counts and labels only. Never raises: a receipt that can't be written is not a reason to
+    fail a turn."""
+    ctx, held = current(), _turn_receipt.get()
+    if ctx is None or held is None or held[0] != ctx.task_id:
+        return
+    from server.db.models import ContextReceiptRecord
+    entry = json.dumps({"history": int(history), "finish": finish, "kind": kind, "output_limit": output_limit,
+                        "effort": effort})
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            await db.execute(update(ContextReceiptRecord).where(ContextReceiptRecord.id == held[1]).values(
+                receipt=func.json_insert(ContextReceiptRecord.receipt, "$.requests[#]", func.json(entry))))
+            await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("request note not written", exc_info=True)
+
 
 async def record(result: PersonalContext, *, block: bool = True):
     """The receipt of what `result` showed. `block`: it is the turn's memory block, so its core entries are in view
@@ -203,6 +229,8 @@ async def record(result: PersonalContext, *, block: bool = True):
     ctx = current()
     if ctx is None or ctx.temporary or not ctx.conversation_id:
         return
+    if block:
+        _turn_receipt.set((ctx.task_id, result.receipt.id))
     if block and result.core:
         _in_view.set((*_in_view.get(), *((_identity(ctx), (ref.id, ref.revision)) for ref in result.core)))
     from server.db.models import ContextReceiptRecord

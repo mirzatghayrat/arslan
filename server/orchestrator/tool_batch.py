@@ -148,7 +148,7 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
         emit({"type": "note", "text": narration[:cap]})
     # A reply cut by the output limit may carry incomplete arguments in
     # ANY of its calls: execute none of them (0.1.49 S6).
-    cut_off = getattr(resp, "finish_reason", None) == "length"
+    cut_off = getattr(resp, "finish_reason", None) in ("length", "context_length")
     if cut_off:
         turn_state.truncated_calls += 1
     elif any((call.get("function") or {}).get("name") != "update_plan" for call in tool_calls):

@@ -1517,7 +1517,8 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
         if isinstance(reply, dict):
             return reply
 
-        if not mode.forced and reply.tool_calls:
+        # A reply that filled the model's context window is not run, whatever calls it holds: its answer is the end.
+        if not mode.forced and reply.tool_calls and getattr(reply.resp, "finish_reason", None) != "context_length":
             # Each call through its stages: arguments, host tools, the unwrap, the gates, execute and after.
             ended = await tool_batch.run_batch(request, state, step, mode, reply, wrap_up)
             if ended is not None:

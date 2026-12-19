@@ -140,18 +140,23 @@ async def test_t1_a_long_save_progress_note_is_folded_out_of_the_reply(turn):
     assert len(SAVE) > 1500 and narrations(log)[0] == SAVE.strip() and len(restarts(log)) == 1
 
 
-async def test_t2_an_empty_last_step_with_no_synthesis_keeps_the_working_text_not_the_fallback(turn):
-    """Main: WORK + the findings digest with its "reply continue" line. Head: WORK + the kept note."""
-    result, log, _ = await turn([_reply(WORK, tool=SEARCH), _reply(""), ""])
-    assert result["final"] == shown(log) == WORK + "\n\n" + KEPT
-    assert CONTINUE not in result["final"] and not restarts(log)
+# An empty step is asked again twice with the same conversation (turn_answer.finish); empty a third time, the user is told
+# so in one plain message (no synthesis request, no digest ending "reply continue"). Text already shown stays above it.
 
 
-async def test_t3_an_empty_last_step_takes_the_synthesis_first(turn):
-    """Main: WORK + S. Head: S (synthesis comes before an earlier step's text, as in main's order)."""
+async def test_t2_an_empty_last_step_keeps_the_working_text_and_says_the_reply_was_empty(turn):
+    """Main: WORK + the findings digest with its "reply continue" line. Head: WORK + the plain message."""
+    result, log, _ = await turn([_reply(WORK, tool=SEARCH), _reply(""), _reply(""), _reply("")])
+    assert result["final"] == shown(log) and result["final"].startswith(WORK.strip())
+    assert "came back empty" in result["final"] and "Reply “continue”" in result["final"] and not restarts(log)
+    assert CONTINUE not in result["final"]
+
+
+async def test_t3_an_empty_last_step_is_never_followed_by_a_synthesis_request(turn):
+    """Main: WORK + S from a third request. Head: no third request; the working text and the plain message."""
     synthesis = "The upper river has twelve gauges; the second source confirms nine of them."
-    result, log, _ = await turn([_reply(WORK, tool=SEARCH), _reply(""), synthesis])
-    assert result["final"] == shown(log) == synthesis and len(restarts(log)) == 1
+    result, log, bodies = await turn([_reply(WORK, tool=SEARCH), _reply(""), _reply(""), _reply(""), synthesis])
+    assert synthesis not in result["final"] and len(bodies) == 4 and "came back empty" in result["final"]
 
 
 async def test_t4_a_budget_stop_keeps_the_working_text_before_the_closing(turn):
@@ -176,9 +181,10 @@ async def test_t4_a_budget_stop_with_no_usable_step_text_is_the_closing_alone(tu
     assert "Let me search" not in result["final"] and result["final"].startswith("I stopped here")
 
 
-async def test_t5_no_working_text_and_no_synthesis_is_the_digest_as_before(turn):
-    result, log, _ = await turn([_reply("", tool=SEARCH), _reply(""), ""])
-    assert result["final"] == shown(log) and CONTINUE in result["final"] and not restarts(log)
+async def test_t5_no_working_text_and_an_empty_step_is_the_plain_message_not_the_digest(turn):
+    result, log, _ = await turn([_reply("", tool=SEARCH), _reply(""), _reply(""), _reply("")])
+    assert result["final"] == shown(log) and "came back empty" in result["final"] and CONTINUE not in result["final"]
+    assert not restarts(log)
 
 
 async def test_t6_a_short_line_stays_a_note_as_before(turn):
@@ -194,9 +200,9 @@ async def test_t7_a_bounced_promise_then_the_answer(turn):
 
 
 async def test_t8_working_text_that_fails_the_checks_never_stands_in_for_the_answer(turn):
-    """Main: the promise + the digest. Head: the digest (the promise was taken back)."""
-    result, log, _ = await turn([_reply(PROMISE_CUT, tool=SEARCH), _reply(""), ""])
-    assert result["final"] == shown(log) and "Let me search" not in result["final"] and CONTINUE in result["final"]
+    """Main: the promise + the digest. Head: the plain message alone (the promise was taken back)."""
+    result, log, _ = await turn([_reply(PROMISE_CUT, tool=SEARCH), _reply(""), _reply(""), _reply("")])
+    assert result["final"] == shown(log) and "Let me search" not in result["final"] and "came back empty" in result["final"]
     assert len(restarts(log)) == 1
 
 

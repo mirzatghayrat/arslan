@@ -215,6 +215,7 @@ async def context_receipts(conversation_id: str, limit: int = Query(20, ge=1, le
     result = []
     for row in rows:
         receipt = dict(row.receipt) if isinstance(row.receipt, dict) else {}
+        receipt.pop("requests", None)       # the host's own record of the turn's model requests: never served
         # Old/foreign producers may have attached titles to memory references.
         # Resolve text only via the deletion-aware, version-bound review route.
         if isinstance(receipt.get("used"), list):
