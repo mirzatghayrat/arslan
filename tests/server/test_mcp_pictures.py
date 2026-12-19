@@ -532,3 +532,30 @@ def test_hostile_text_is_matched_cheaply():
     for text_ in ("[screenshot " * 500, "saved " * 1000, "[" * 6000, "[image](" * 750, "saved .png" + "g" * 6000):
         pictures.says_saved(text_)
     assert time.monotonic() - start < 2
+
+
+# ── #1393: a picture shrunk until it can't be read says so ───────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("size, said", [
+    ((1280, 16384), True), ((1280, 4000), True),            # a whole page as one picture
+    ((1280, 3000), False), ((3000, 2000), False), ((1290, 2796), False), ((5120, 2880), False), ((40, 30), False),
+])
+async def test_a_picture_too_small_to_read_says_so(call, size, said):
+    result = await call(text("the page"), pic(encoded(size=size)))
+    assert len(result["images"]) == 1                       # sent all the same
+    assert ("may be unreadable" in result["pictures"]) is said
+    assert ("take a picture of one screen or of a part" in result["pictures"]) is said
+
+
+async def test_it_says_which_picture_is_too_small_and_the_model_gets_it(call):
+    result = await call(pic(), pic(encoded(size=(1280, 16384))))
+    assert "Picture 2: It was shrunk 10 times" in result["pictures"] and "Picture 1:" not in result["pictures"]
+    convo = []
+    record(result, convo)
+    assert "It was shrunk 10 times" in convo[-1]["content"]
+
+
+def test_a_turned_photo_is_compared_by_its_long_side():
+    from server.registry import file_tools
+    assert file_tools._too_small_note((3000, 1200), (627, 1568)) == ""
+    assert file_tools._too_small_note((16384, 1280), (122, 1568))
