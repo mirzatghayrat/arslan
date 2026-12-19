@@ -50,7 +50,7 @@ PLAYWRIGHT_TOOLS = {
 #: `slowly` types key by key into whatever page is open by then. Checked with scripts/check_browser_page.py's version.
 FIELDS = {"open": ("url",), "look": (), "back": (), "click": ("element", "ref"), "press": ("key",),
           "type": ("element", "ref", "text", "submit"), "select": ("element", "ref", "values")}
-#: An element's number in a snapshot. It names an element of that document only, so on another page it finds nothing;
+#: An element's number in a snapshot. On another page it finds nothing (a frame that loaded anew can use it again);
 #: Playwright reads any other `target` as a selector, and looks for it again on whatever page is open while it waits.
 REF = re.compile(r"(f[0-9]+)?e[0-9]+")
 TEXT_LIMIT = 16_000
@@ -63,7 +63,8 @@ PAGE_TOOL = "browser_run_code_unsafe"
 #: http(s) address (about:, data:, blob:, file:) has no site.
 #: The answer is thrown, not returned: a return makes Playwright wait for the page to settle first (measured: 0.5 to
 #: 6 s, not 2 ms), which the page could then move in. PAGE_MARK, which no error of Playwright's starts with, tells the
-#: answer from a real error. A page too busy to answer is given up on after 5 s; its session goes once it is free.
+#: answer from a real error. A page too busy to answer is given up on after 5 s; its session goes once it is free (so
+#: detach must not be awaited: that would wait for the page, past the 5 s).
 #: The address is only for the step's line, cut to 300.
 #: What stays: for each question Playwright 0.0.80 keeps one listener (about 1.2 KB) until the tab closes or a dialog
 #: opens, because it removes it only when the code returns. Look again when Arslan moves to another Playwright (#1398).
