@@ -1,9 +1,9 @@
 """0.1.45 hands: Arslan's browser and Mac automation.
 
 Looking (open a page, read it, go back, list Shortcuts) is free. Acting in the
-browser and running a Shortcut or an AppleScript happen only inside a background
-job; acting in a Mac app through Hands happens in a chat reply too, under the
-run's own limits (H3, v0.1.63). Everything asks first. Every card goes through `permissions.decide`
+browser and running a Shortcut or an AppleScript happen in a background job and in a chat
+turn (design item 10, D6), and never in a scheduled run, which has nobody to ask; acting in a Mac
+app through Hands happens in a chat reply too, under the run's own limits (H3, v0.1.63). Everything asks first. Every card goes through `permissions.decide`
 (0.1.61 §A11): an AppleScript is asked every time, with the whole script shown,
 and never remembered (a script runs outside the sandbox and what it does past
 its app is read from its words only, so no app's yes stands for one: release
@@ -101,12 +101,13 @@ _SCHEDULED_INSTEAD = ("A scheduled run cannot act on this Mac: nobody is there t
                       "you would have done, so they can do it or ask you in a conversation.")
 
 
-async def _not_in_job(kind: str, target: str, title: str) -> dict:
+async def _not_in_a_scheduled_run(kind: str, target: str, title: str) -> dict | None:
+    """Design item 10 (D6): acting in the browser and running a Shortcut or an AppleScript happen in a job or a chat
+    turn, each asking on its own card surface. A scheduled run has none, so it is refused here before any card, with a
+    row for the Inbox (S1b). A turn with nobody else to ask is refused by `permissions.decide` itself (by policy)."""
     if _scheduled_run() is not None:
         return await _refused_unattended(kind, target, title)
-    return _not_run({"ok": False, "external": False, "code": "act_in_background",
-                     "error": "Acting in the browser and running Shortcuts or scripts happen in background work. "
-                              "Call start_background_work with this goal; looking at pages is fine here."})
+    return None
 
 
 async def _refused_unattended(kind: str, target: str, title: str) -> dict:
@@ -326,7 +327,8 @@ class _BrowserTool:
             _, job_id = _conversation_and_job()
             if job_id is None:
                 where = _origin(agent_browser.current_url()) or "*"
-                return await _not_in_job("site", where, f"Act on {where}?")
+                if (refused := await _not_in_a_scheduled_run("site", where, f"Act on {where}?")) is not None:
+                    return refused
             if self.action == "type" and _PASSWORD.search(str(args.get("element", ""))):
                 return _not_run({"ok": False, "external": False, "code": "no_passwords",
                                  "error": "Arslan never types passwords. Ask the user to log in themselves in "
@@ -461,8 +463,9 @@ class MacRunShortcutExecutor:
         if not name or len(name) > 200:
             return _bad_request("name required")
         job_id = _conversation_and_job()[1]
-        if job_id is None:
-            return await _not_in_job("shortcut", name, f"Run the Shortcut “{name}”?")
+        if job_id is None and (refused := await _not_in_a_scheduled_run(
+                "shortcut", name, f"Run the Shortcut “{name}”?")) is not None:
+            return refused
         if (stop := _stopped(job_id)) is not None:
             return stop
         text_input = (args or {}).get("input")
@@ -500,8 +503,9 @@ class MacAppleScriptExecutor:
                     "error": "Arslan never runs this: it empties the Trash, which is the user's to do",
                     "note": "Tell the user what is in the Trash and let them empty it themselves."}
         job_id = _conversation_and_job()[1]
-        if job_id is None:
-            return await _not_in_job("app_risky", "AppleScript", "Run this AppleScript?")
+        if job_id is None and (refused := await _not_in_a_scheduled_run(
+                "app_risky", "AppleScript", "Run this AppleScript?")) is not None:
+            return refused
         if (stop := _stopped(job_id)) is not None:
             return stop
         from server.services import hands_contract, hands_service

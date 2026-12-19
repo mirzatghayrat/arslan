@@ -370,7 +370,10 @@ async def test_a_scheduled_runs_refusals_never_send_it_to_background_work(hands,
     assert hands.ops("press") == []
 
 
-async def test_a_chat_turns_refusals_still_name_background_work(hands, asks):
+async def test_a_chat_turn_is_refused_only_the_takeover_by_name_of_background_work(hands, asks):
+    """Design item 10 (D6): a chat turn acts in the browser and runs Shortcuts through their own cards now, so only
+    the takeover (background work only) still sends it to start_background_work."""
     with desktop_status.working("c1"):
         results = await _refusals()
-    assert all("start_background_work" in r["error"] for r in results.values()), results
+    assert "start_background_work" in results["takeover"]["error"], results
+    assert all(r.get("code") != "act_in_background" for k, r in results.items() if k != "takeover"), results

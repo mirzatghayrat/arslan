@@ -45,12 +45,14 @@ HANDS = {"desktop_apps", "desktop_access", "desktop_look", "desktop_click", "des
          "desktop_scroll", "desktop_open", "desktop_batch", "desktop_menu", "desktop_press"}
 BACKGROUND = {"start_background_work", "background_status", "stop_background_work"}
 SUB = {"start_sub_session"}         # SUB5e: a turn someone can be asked in, not inside a job, above the bottom layer
-JOB_ONLY = {"browser_click", "browser_type", "browser_select", "browser_press", "mac_run_shortcut", "mac_applescript",
-            "desktop_takeover"}
+# Design item 10 (D6): acting in the browser and on the Mac is offered where a card can be answered (a chat turn with a
+# card surface, or a job), not in a scheduled run. Its own cards are unchanged.
+ACTING = {"browser_click", "browser_type", "browser_select", "browser_press", "mac_run_shortcut", "mac_applescript"}
+JOB_ONLY = {"desktop_takeover"}
 CHAT_LISTED = {
     "web_search", "web_extract", "render_chart", "recall", "remember", "conversation_search", "memory_note",
     "task_progress", "start_sub_session", "update_plan", "ask_user_choice", *BACKGROUND, "browser_open", "browser_look",
-    "browser_back", "mac_list_shortcuts", *HANDS, "read_skill", "find_capability", "propose_capability", "create_skill",
+    "browser_back", "mac_list_shortcuts", *ACTING, *HANDS, "read_skill", "find_capability", "propose_capability", "create_skill",
     "import_memories", "verify", "whats_new", "my_status", "progress_report", "list_my_capabilities", "read_file", "list_dir",
     "search_files", "write_file", "edit_file", "schedule_task", "list_my_tasks", "cancel_task", "run_command",
     "process", "attach_file", "mcp_1__lookup"}     # process: L6 (#1266), with run_command
@@ -63,16 +65,18 @@ CHAT_SHOWN = {"web_search", "web_extract", "recall", "remember", "update_plan", 
 NONE = (set(), set(), set(), set())
 BASE_CHANGES = {
     "job": (JOB_ONLY, BACKGROUND | SUB, {"desktop_takeover"}, BACKGROUND),
-    "scheduled": (set(), BACKGROUND | SUB | {"run_command", "process", "verify"}, set(), {"run_command", "process", *BACKGROUND}),
+    "scheduled": (set(), BACKGROUND | SUB | ACTING | {"run_command", "process", "verify"}, set(),
+                  {"run_command", "process", *BACKGROUND}),
 }
 FLIP_CHANGES = {
     "chat": {
-        "platform": (set(), {"mac_list_shortcuts"}, set(), set()),
+        "platform": (set(), {"mac_list_shortcuts", "mac_run_shortcut", "mac_applescript"}, set(), set()),
         "task": (set(), BACKGROUND | SUB | {"task_progress"}, set(), BACKGROUND),
         "job": BASE_CHANGES["job"],
         "asker": BASE_CHANGES["scheduled"],
-        "scheduled": NONE,
-        "browser": (set(), {"browser_open", "browser_look", "browser_back"}, set(), set()),
+        "scheduled": (set(), ACTING, set(), set()),      # a scheduled run is never offered them, a surface or not
+        "browser": (set(), {"browser_open", "browser_look", "browser_back", "browser_click", "browser_type",
+                            "browser_select", "browser_press"}, set(), set()),
         "hands": (set(), HANDS, set(), HANDS),
         "skills": (set(), {"read_skill"}, set(), {"read_skill"}),
         "project": ({"propose_plan_change"}, set(), set(), set()),
@@ -96,7 +100,7 @@ FLIP_CHANGES = {
     },
     "scheduled": {
         "task": ({"run_command", "process", "verify"}, {"task_progress"}, {"run_command", "process"}, set()),
-        "job": (JOB_ONLY, set(), {"desktop_takeover"}, set()),
+        "job": (JOB_ONLY | ACTING, set(), {"desktop_takeover"}, set()),
         "workspace": (set(), {"write_file", "edit_file"}, set(), {"write_file", "edit_file"}),
         "shell": NONE,
     },

@@ -34,6 +34,14 @@ class Offer:
     shell: bool
     bottom_layer: bool          # SUB5e: this conversation is a sub-session's sub-session (or its chain can't be read)
 
+    @property
+    def acts_here(self) -> bool:
+        """Whether the tools that act in Arslan's own browser and on the Mac (their cards go through `permissions.decide`)
+        are offered here: in a job, or in a turn with a card surface bound (the Mac window's chat; `can_ask`). Never in a
+        scheduled run, which binds none, and `scheduled` is checked on its own so a surface bound by mistake would not
+        change that. A turn from the iPhone is the window's turn: its cards open on the Mac too."""
+        return self.in_job or (self.can_ask and not self.scheduled)
+
 
 async def read_offer(skill_index: Callable[[], Awaitable[str]]) -> Offer:
     """Everything a table depends on. The order is what it has always been, and two answers can't be taken from an

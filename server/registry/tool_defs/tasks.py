@@ -87,10 +87,7 @@ TASKS = (
          "turn. In the goal, include what is already done in this turn (files saved, findings) and what "
          "remains: the job sees the saved conversation but not this turn's tool results. Add 2-5 "
          "criteria in the same language; prefer checkable kinds (file_saved, sources_read, "
-         "mentions); glance: the user must judge, max 2. The result is posted here when it ends. "
-         "Acting in the browser "
-         "(clicking, typing, submitting) or on the Mac (Shortcuts, AppleScript) happens in background "
-         "work, where the user is asked before the first action.",
+         "mentions); glance: the user must judge, max 2. The result is posted here when it ends.",
          {"type": "object", "properties": {
              "goal": {"type": "string", "minLength": 1, "maxLength": 4000,
                       "description": "The work to do, in the user's own words and language."},
