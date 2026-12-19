@@ -264,7 +264,7 @@
     "labelMemoryInConversations": "Se souvenir de moi et l’utiliser dans les conversations",
     "memoryInConversationsDesc": "Arslan retient ce que vous lui dites de vous et de votre façon de travailler, et l’utilise avec le modèle choisi, y compris dans le cloud. Le sensible (santé, argent, adresse) n’est enregistré qu’avec votre accord.",
     "labelSensitiveMemory": "Utiliser aussi le sensible",
-    "sensitiveMemoryDesc": "Arslan utilise aussi dans vos conversations les entrées sensibles que vous avez enregistrées (santé, argent, adresse) et les envoie au modèle choisi, y compris dans le cloud. Ce qui reste uniquement sur ce Mac ne va jamais à un modèle cloud, et les questions rapides depuis votre iPhone n’utilisent jamais le sensible.",
+    "sensitiveMemoryDesc": "Arslan utilise aussi dans vos conversations et tâches en arrière-plan les entrées sensibles que vous avez enregistrées (santé, argent, adresse) et les envoie aux modèles choisis, y compris dans le cloud. Ce qui reste uniquement sur ce Mac ne va jamais à un modèle cloud, et les questions rapides depuis votre iPhone ne reçoivent rien de sensible. Ce qu’une réponse a déjà dit reste dans sa conversation, où Arslan peut le retrouver plus tard.",
     "phoneEnable": "Utiliser Arslan depuis l’iPhone",
     "phoneEnableDesc": "Fait tourner la connexion avec l’iPhone sur ce Mac tant qu’Arslan est ouvert. Tant que c’est activé, elle consulte votre iCloud toutes les quelques secondes.",
     "navPhone": "iPhone",

@@ -15,7 +15,7 @@ from sqlalchemy import select
 from server.db.migrations import runner
 from server.db.migrations.versions import _0072_runs_read_outside as m0072
 from server.db.companion_models import MemoryEntry
-from server.db.models import MemoryProposal, Run
+from server.db.models import MemoryProposal, Run, Setting
 from server.orchestrator import run_trace, untrusted
 from server.orchestrator.tool_caller import ToolCaller
 from server.services import (background_jobs, host_run, memory_tools_v2, presence, proactive_service, run_registry)
@@ -47,6 +47,10 @@ async def memory(execution_db, monkeypatch):
     async def local(_db):
         return True
     monkeypatch.setattr(llm_factory, "memory_models_are_local", local)
+    # The switch for sensitive entries is on; a test's `_ctx` says whether its turn has them (the tools read both).
+    async with execution_db() as session:
+        session.add(Setting(key="sensitive_memory_in_conversations", value="true"))
+        await session.commit()
     background_jobs._reset_for_tests()
     execution_db.frames = frames
     yield execution_db

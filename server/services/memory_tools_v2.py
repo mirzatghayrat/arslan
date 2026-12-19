@@ -113,19 +113,26 @@ def _tell_the_window(ctx, result: dict) -> None:
     run_registry.make_emit(ctx.conversation_id)(frame)     # each window is isolated there: a dead one breaks nothing
 
 
-def _context(caller):
+async def _context(caller):
+    """The turn's context, with the switch for sensitive entries read again: an answer after it went off has none, also
+    in a turn or job that began with it on."""
     ctx = pc.current()
     if ctx is None or caller is None or caller.actor not in {"host", "spawn"}:
         return None
     if caller.actor == "spawn":
         if caller.spawn_id is None:
             return None
-        return pc.worker_context(ctx, str(caller.spawn_id))
+        ctx = pc.worker_context(ctx, str(caller.spawn_id))
+    if ctx.allow_sensitive:
+        from server.db import session as db_session
+        from server.services import settings_service
+        async with db_session.AsyncSessionLocal() as db:
+            ctx = replace(ctx, allow_sensitive=await settings_service.sensitive_memory_allowed(db))
     return ctx
 
 
 async def recall(args, caller):
-    ctx = _context(caller)
+    ctx = await _context(caller)
     if ctx is None:
         return {"ok": True, "hits": [], "reason": "memory_context_unavailable"}
     query = str(args.get("query") or "")
@@ -165,7 +172,7 @@ def _target(raw: str) -> tuple[str, int | None]:
 
 async def remember(args, caller):
     from server.orchestrator import untrusted
-    ctx = _context(caller)
+    ctx = await _context(caller)
     if ctx is None:
         return {"ok": False, "code": "memory_context_unavailable"}
     if ctx.no_learning or ctx.temporary:
@@ -347,7 +354,7 @@ async def note(args, caller):
     from server.orchestrator import untrusted
     if caller is None or caller.actor != "host":
         return {"ok": False, "code": "memory_note_host_only"}
-    ctx = _context(caller)
+    ctx = await _context(caller)
     if ctx is None:
         return {"ok": False, "code": "memory_context_unavailable"}
     if ctx.no_learning or ctx.temporary:

@@ -1510,8 +1510,10 @@ async def run_turn(function, conversation_id: str, user_message: str, emit, *arg
                     or row.phase != "waiting_user" or row.pause_reason != "goal_not_started"):
                 raise TaskError("task_cannot_start")
             value = await repo.start(row.id, row.version, explicit_resume=True, owner_id=ctx.owner_id)
+            ceiling = row.privacy or {}
+        # a goal starts with no more than it was set with, as a resumed one does
         return await _launch(value, emit, lambda sink: function(conversation_id, user_message, sink, *args, **kwargs),
-                             context=ctx)
+                             context=_within(ctx, ceiling))
     from server.services.runtime_messages import normalize
     locale = normalize(locale)
     spec = TaskSpec.model_validate({
@@ -1577,6 +1579,15 @@ def _project_evidence_later(project_id: str, conversation_id: str, user_message:
                                                   said=not background_jobs.inside_job()))
 
 
+def _within(ctx, ceiling: dict):
+    """`ctx` with nothing the task did not have when it was created (its row's `privacy`; an old task's missing key is
+    no): the stricter of then and now."""
+    return replace(ctx, no_learning=ctx.no_learning or ceiling.get("no_learning", True),
+                   cloud_memory_allowed=ctx.cloud_memory_allowed and ceiling.get("cloud_memory_allowed", False),
+                   cloud_memory_default=ctx.cloud_memory_default and ceiling.get("cloud_memory_default", False),
+                   allow_sensitive=ctx.allow_sensitive and ceiling.get("allow_sensitive", False))
+
+
 async def prepare_resume(task_id, expected_version, conversation_id, ctx, *, instruction=None, driver=None,
                          goal=False):
     if ctx.temporary:
@@ -1622,11 +1633,7 @@ async def prepare_resume(task_id, expected_version, conversation_id, ctx, *, ins
             if exc.code != "task_version_conflict" or attempt == 2:
                 raise
             logger.info("resume start refused once (task_version_conflict); retrying")
-    ctx = replace(ctx, task_id=task_id, no_learning=ctx.no_learning or ceiling.get("no_learning", True),
-                  cloud_memory_allowed=ctx.cloud_memory_allowed and ceiling.get("cloud_memory_allowed", False),
-                  # A task never gains on resume what it did not have when created (old tasks: no key = no).
-                  cloud_memory_default=ctx.cloud_memory_default and ceiling.get("cloud_memory_default", False),
-                  allow_sensitive=ctx.allow_sensitive and ceiling.get("allow_sensitive", False),
+    ctx = replace(_within(ctx, ceiling), task_id=task_id,
                   explicit_save_digest=None, explicit_save_ref=None, allow_global_save=False)
     progress = Progress.model_validate(saved["progress"]) if saved else Progress()
     if saved and saved.get("spec_revision") != spec.revision:

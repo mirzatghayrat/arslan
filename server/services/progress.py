@@ -245,7 +245,7 @@ async def _tasks(db: AsyncSession) -> list[ScheduledTask]:
 async def private(db: AsyncSession, cids: set[str]) -> set[str]:
     """Which of these conversations another conversation's model may not be shown (#862 review): those conversation_search
     never reads (`conversation_search.hidden`: temporary, "don't use memory") and quick questions, which no list shows
-    (`phone_ids.kind_of`, the sidebar's rule). Left out of the counts too: a count without a title still tells."""
+    (`phone_ids.kind_of`, the sidebar's rule); with a cloud model, also those that used an entry kept on this Mac only. Left out of the counts too: a count without a title still tells."""
     from server.services import conversation_search, phone_ids
     if not cids:
         return set()

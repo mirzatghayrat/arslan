@@ -66,12 +66,10 @@ async def load(conversation_id: str, *, user_message="", retrieval_query: str | 
         if not model_is_local and not (settings and settings.temporary):
             from sqlalchemy import text
             # SIDE-1: a side chat's history is its parent's up to the branch, so the parent's receipts count too.
-            local_history = await db.scalar(text("""
+            from server.services.conversation_search import LOCAL_ONLY_SQL
+            local_history = await db.scalar(text(f"""
                 SELECT 1 FROM context_receipts WHERE conversation_id IN (:cid, :parent) AND owner_id=:owner
-                AND (json_extract(receipt,'$.local_only_used')=1
-                  OR (json_type(receipt,'$.local_only_used') IS NULL
-                      AND json_extract(receipt,'$.cloud_use')='not_sent'
-                      AND json_array_length(receipt,'$.used')>0)) LIMIT 1
+                AND {LOCAL_ONLY_SQL} LIMIT 1
             """), {"cid": conversation_id, "parent": row.parent_id if side and row.parent_id else conversation_id,
                    "owner": row.owner_id if row else "local"})
             if local_history:

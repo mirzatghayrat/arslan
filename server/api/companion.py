@@ -191,6 +191,8 @@ async def conversation_context(conversation_id: str, repo=Depends(_repository, s
     return _conversation(row, conversation_id, await _memory_by_default(repo.db))
 
 
+# DELETE-BY: v0.1.68 — this and `receipt_memory` below: their window (what a turn's memory was) went in v0.1.67, nothing
+# calls them.
 @router.get("/conversations/{conversation_id}/context/receipts")
 async def context_receipts(conversation_id: str, limit: int = Query(20, ge=1, le=100),
                            task_id: str | None = Query(None, min_length=1, max_length=200),

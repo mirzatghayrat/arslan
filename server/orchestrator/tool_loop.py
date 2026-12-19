@@ -1089,6 +1089,7 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     # a turn sent natively carries what it took in, so this one starts marked as that one ended
     from server.orchestrator import turn_replay
     history = await turn_replay.current(history, request.turn_receipt)
+    turn_replay.watch(history, a)
     outside, off_list, outside_text = turn_replay.marks(history, a)
     if outside or off_list:
         from server.orchestrator import untrusted as _untrusted
