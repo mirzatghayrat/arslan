@@ -36,6 +36,8 @@ Known limits:
   one records again only what it reads, or carries in marked as outside content (a job's result or a sub-session's
   brief in its history, a rolling summary that folded one in, a resumed task's saved progress: Codex round 1 F5).
 - A host spelled so that no reader sees a host ("evil dot example", base64) is `unknown`, so it passes.
+- A host shown only in a picture is `unknown` too, unless the model can't read pictures and this Mac read its text
+  (an MCP tool's: model_step._images_to_text). The turn still counts as having read outside content.
 - Only JSON's escapes are undone: a bare host right after an escape in another syntax (%0A in a URL, a Python repr's
   backslash-x1b, a terminal's color code) is read with the escape's last letters in front, so it is `unknown`. A host
   in a URL is read whole.
