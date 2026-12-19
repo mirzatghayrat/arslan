@@ -502,7 +502,7 @@ export default function OrchestratorChat({
   // the input box instead of auto-playing fabricated orchestration sequences.
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-background relative overflow-hidden">
+    <div className="flex-1 min-w-0 @container flex flex-col h-full bg-background relative overflow-hidden">
       {/* Absolute Ambient Background Lights for Quartz Theme */}
       {currentStyle === 'quartz' && (
         <>
@@ -513,8 +513,8 @@ export default function OrchestratorChat({
 
 
 
-      <div className="flex-1 flex overflow-hidden relative">
-        <div className="flex-1 flex flex-col h-full overflow-hidden transition-all duration-300 relative w-full">
+      <div className="flex-1 min-w-0 flex overflow-hidden relative">
+        <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden transition-all duration-300 relative w-full">
           {/* Scrollable Chat Area */}
           <div ref={scrollContainerRef} onScroll={handleScrollContainerScroll} className={`flex-1 overflow-y-auto py-6 space-y-6 ${COLUMN}`}>
         {header}
@@ -589,9 +589,9 @@ export default function OrchestratorChat({
                 </p>
               )}
               {/* Action options row */}
-              <div className="flex items-center justify-between pt-2 border-t border-border/50 select-none">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/50 select-none">
                 {/* Left group: attach control + model indicator */}
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                   <AttachControl busy={attach.busy} onPickFiles={attach.addFiles} />
                   {micControl}
                   {/* Which model is about to answer — and a way to change it.
@@ -614,7 +614,7 @@ export default function OrchestratorChat({
                       handleSendMessage(e);
                     }
                   }}
-                  className="p-1.5 bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-surface-raised/80 disabled:text-subtle-foreground rounded-lg transition-all flex items-center justify-center ml-1"
+                  className="shrink-0 p-1.5 bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-surface-raised/80 disabled:text-subtle-foreground rounded-lg transition-all flex items-center justify-center ml-1"
                 >
                   <ArrowRight className="w-4 h-4" />
                 </button>
@@ -720,7 +720,7 @@ export default function OrchestratorChat({
                   )}
 
                   {/* Message Bubble */}
-                  <div className={`space-y-3 ${isUser ? 'order-1 max-w-[68%]' : 'max-w-2xl'}`}>
+                  <div className={`space-y-3 min-w-0 ${isUser ? 'order-1 max-w-[68%]' : 'max-w-2xl'}`}>
                     {/* Sender label name (non-user only) */}
                     {!isUser && (
                       <div className="flex items-center gap-1.5 select-none">
@@ -736,7 +736,7 @@ export default function OrchestratorChat({
                     )}
 
                     {/* Styled Bubble Body */}
-                    <div data-reply-id={isArslan ? msg.id : undefined} className={`px-4 py-3 text-[12.5px] leading-relaxed relative ${
+                    <div data-reply-id={isArslan ? msg.id : undefined} className={`min-w-0 px-4 py-3 text-[12.5px] leading-relaxed relative ${
                       isUser
                         ? 'bg-fill border border-border rounded-[12px_12px_4px_12px] text-foreground text-left'
                         : isArslan
@@ -747,7 +747,7 @@ export default function OrchestratorChat({
                       {isUser
                         ? <>
                             <SentAttachments attachments={msg.attachments} />
-                            <p className="whitespace-pre-line font-sans leading-relaxed">{msg.text}</p>
+                            <p className="whitespace-pre-line font-sans leading-relaxed [overflow-wrap:anywhere]">{msg.text}</p>
                           </>
                         : <><EarlierDrafts drafts={msg.drafts} /><MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-[12.5px] leading-relaxed font-sans [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" /></>
                       }
@@ -808,9 +808,9 @@ export default function OrchestratorChat({
               if (isUser) {
                 return (
                   <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[68%] border border-border bg-fill p-3 font-mono text-[12px] text-foreground text-left" style={{ borderRadius: '12px 12px 4px 12px' }}>
+                    <div className="min-w-0 max-w-[68%] border border-border bg-fill p-3 font-mono text-[12px] text-foreground text-left" style={{ borderRadius: '12px 12px 4px 12px' }}>
                       <SentAttachments attachments={msg.attachments} />
-                      <p className="whitespace-pre-line leading-relaxed">{msg.text}</p>
+                      <p className="whitespace-pre-line leading-relaxed [overflow-wrap:anywhere]">{msg.text}</p>
                       {msg.fromPhone && <div className="mt-1.5 flex justify-end"><RemoteChip label={t('chat.fromPhone')} /></div>}
                       <div className="text-[9px] text-subtle-foreground mt-2 text-right">{msg.timestamp}</div>
                     </div>
@@ -837,7 +837,7 @@ export default function OrchestratorChat({
                   </div>
 
                   {isUser
-                    ? <p className="whitespace-pre-line text-muted-foreground font-mono leading-relaxed">{msg.text}</p>
+                    ? <p className="whitespace-pre-line text-muted-foreground font-mono leading-relaxed [overflow-wrap:anywhere]">{msg.text}</p>
                     : <><EarlierDrafts drafts={msg.drafts} /><MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-muted-foreground font-sans leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" /></>
                   }
                   {msg.cancelled && <RunCancelledMarker />}
@@ -877,14 +877,14 @@ export default function OrchestratorChat({
               if (isUser) {
                 return (
                   <div key={msg.id} className="flex justify-end text-[12px]">
-                    <div className="max-w-[68%]">
+                    <div className="min-w-0 max-w-[68%]">
                       <div
-                        className="px-4 py-2.5 text-foreground text-[12.5px] leading-relaxed font-sans"
+                        className="min-w-0 px-4 py-2.5 text-foreground text-[12.5px] leading-relaxed font-sans"
                         // 0.1.55: theme tokens (the white hairline vanished in the light theme).
                         style={{ background: 'var(--fill)', border: '1px solid var(--border)', borderRadius: '12px 12px 4px 12px' }}
                       >
                         <SentAttachments attachments={msg.attachments} />
-                        <span className="whitespace-pre-line">{msg.text}</span>
+                        <span className="block whitespace-pre-line [overflow-wrap:anywhere]">{msg.text}</span>
                       </div>
                       {msg.fromPhone && <div className="mt-1 flex justify-end"><RemoteChip label={t('chat.fromPhone')} /></div>}
                       <div className="text-[9px] text-subtle-foreground font-mono mt-1 text-right select-none">{msg.timestamp}</div>
@@ -1051,8 +1051,8 @@ export default function OrchestratorChat({
                 placeholder={t('orchestrator.placeholder_chat')}
                 className="block w-full bg-transparent text-xs text-foreground placeholder-subtle-foreground focus:outline-none resize-none font-sans leading-relaxed px-1 py-1.5"
               />
-              <div className="composer-row">
-                <div data-testid="composer-input-tools" className="flex items-center gap-2">
+              <div className="composer-row flex-wrap gap-2">
+                <div data-testid="composer-input-tools" className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                   <AttachControl busy={attach.busy} onPickFiles={attach.addFiles} />
                   {micControl}
                   {/* 0.1.58 §6: the model picker sits under EVERY composer, not only the empty one. */}
@@ -1062,7 +1062,7 @@ export default function OrchestratorChat({
                 </div>
                 {/* Right-side action group: composer-row is space-between, so stop
                     must share a wrapper with send to sit NEXT to it (not centered). */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   {/* S3-M1 stop button: only while a recorded run is in flight
                       (activeRunId set from stream_start). Renders NEXT to send —
                       the send button's disabled-while-active behavior is untouched. */}

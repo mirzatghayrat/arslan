@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Cpu } from "lucide-react";
 import { updateProviderConfig } from "../../api/client";
@@ -13,6 +13,51 @@ export { _resetChipCatalogs } from "./useConversationModel";
 
 /** PR 691's review: how long a save may take before the chip stops waiting (send is held meanwhile). */
 export const SAVE_TIMEOUT_MS = 15_000;
+
+/** Issue 1374: clear the 56px workspace header bar plus breathing room, and keep a bottom/edge margin. */
+export const PICKER_TOP_SAFE = 60;
+export const PICKER_MARGIN = 12;
+export const PICKER_GAP = 8;
+const PICKER_DIALOG_WIDTH = 456;
+
+export interface PickerPlacement {
+  openBelow: boolean;
+  maxHeight: number;
+  shiftX: number;
+}
+
+/**
+ * Issue 1374: place the model picker on whichever side has more room (respecting `preferBelow` when
+ * there is enough space below) and cap its height to the available space on that side so it never
+ * clips past the window header or bottom edge.
+ */
+export function computePickerPlacement(
+  anchorRect: Pick<DOMRect, "top" | "bottom" | "left" | "right">,
+  viewportWidth: number,
+  viewportHeight: number,
+  preferBelow = false,
+): PickerPlacement {
+  const vh = Math.max(200, viewportHeight);
+  const vw = Math.max(240, viewportWidth);
+  const cap = Math.floor(vh * 0.6);
+  // Unmeasured rect (e.g., jsdom without layout mocks): preserve default direction and 60vh cap.
+  if (anchorRect.top === 0 && anchorRect.bottom === 0 && anchorRect.left === 0 && anchorRect.right === 0) {
+    return { openBelow: preferBelow, maxHeight: cap, shiftX: 0 };
+  }
+  const spaceAbove = Math.max(0, anchorRect.top - PICKER_TOP_SAFE - PICKER_GAP);
+  const spaceBelow = Math.max(0, vh - anchorRect.bottom - PICKER_MARGIN - PICKER_GAP);
+  const openBelow = preferBelow
+    ? (spaceBelow >= 200 || spaceBelow >= spaceAbove)
+    : spaceBelow > spaceAbove;
+  const available = openBelow ? spaceBelow : spaceAbove;
+  const maxHeight = Math.max(120, Math.min(cap, Math.floor(available)));
+
+  const dialogW = Math.min(PICKER_DIALOG_WIDTH, vw - PICKER_MARGIN * 2);
+  const overflowRight = anchorRect.left + dialogW - (vw - PICKER_MARGIN);
+  const shiftX = overflowRight > 0 ? Math.max(PICKER_MARGIN - anchorRect.left, -overflowRight) : 0;
+
+  return { openBelow, maxHeight, shiftX: Math.round(shiftX) };
+}
 
 /** The request, or a "timeout" error after SAVE_TIMEOUT_MS. When the timeout wins, `whenSettled` still runs once the
  *  request does settle, since a save that lands late changes what the server has (PR 691's review). */
@@ -93,6 +138,28 @@ export default function ConversationModelChip({ conversationId, configs, llmProv
   const { choice, setChoice, refresh, current, lastInput, parts, pct: ringPct } = useConversationModel(conversationId, configs);
   // v0.1.64: a switch the server didn't store is never shown as made; the chip says why instead.
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [placement, setPlacement] = useState<PickerPlacement>(() => ({
+    openBelow: Boolean(below),
+    maxHeight: Math.floor((typeof window !== "undefined" ? window.innerHeight : 800) * 0.6),
+    shiftX: 0,
+  }));
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = () => {
+      const el = anchorRef.current;
+      if (!el) return;
+      setPlacement(computePickerPlacement(el.getBoundingClientRect(), window.innerWidth, window.innerHeight, Boolean(below)));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [open, below, anchorRef]);
+
   const label = (c: ProviderConfig) => llmProviders.find((p) => p.key === c.provider)?.label ?? c.label ?? c.provider;
 
   if (!current) {
@@ -171,11 +238,11 @@ export default function ConversationModelChip({ conversationId, configs, llmProv
   const isDefault = !choice;
 
   return (
-    <span className="relative flex items-center gap-1.5">
+    <span className="relative flex min-w-0 max-w-full items-center gap-1.5">
       <button ref={anchorRef} type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="dialog" aria-expanded={open}
         data-testid="model-chip"
         title={health.status === "failed" && health.reason ? health.reason : `${label(cfg)} · ${current.model} — ${t("models.pick")}`}
-        className="flex max-w-[260px] items-center gap-1.5 rounded-full border border-border bg-background/40 px-2.5 py-1 font-mono text-[10px] text-muted-foreground hover:border-primary/40">
+        className="flex min-w-0 max-w-[160px] @[520px]:max-w-[260px] items-center gap-1.5 rounded-full border border-border bg-background/40 px-2.5 py-1 font-mono text-[10px] text-muted-foreground hover:border-primary/40">
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT[health.status]}`} data-testid="model-chip-dot" data-status={health.status} />
         <span className="truncate">{shortProvider(label(cfg))} · {current.model}</span><ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-60" />
       </button>
@@ -202,9 +269,11 @@ export default function ConversationModelChip({ conversationId, configs, llmProv
           <div className="mt-2 text-[10.5px] text-subtle-foreground">{t("models.contextEstimated")}</div>
         </div>}
       </span>}
-      {open && <div ref={floatingRef} role="dialog" className={`absolute ${below ? "top-full mt-2" : "bottom-full mb-2"} left-0 z-50 rounded-xl border border-border bg-background p-2 shadow-lg`}>
-        <ModelPicker configs={configs} current={current} need="tools" onPick={(c) => void pick(c)} label={label} />
-        <div className="mt-1 flex items-center gap-2 border-t border-border px-2 pt-2 text-[11.5px] text-muted-foreground">
+      {open && <div ref={floatingRef} role="dialog" data-placement={placement.openBelow ? "below" : "above"}
+        style={{ maxHeight: placement.maxHeight, left: placement.shiftX }}
+        className={`absolute ${placement.openBelow ? "top-full mt-2" : "bottom-full mb-2"} z-50 flex max-w-[calc(100vw-24px)] flex-col rounded-xl border border-border bg-background p-2 shadow-lg`}>
+        <ModelPicker constrained configs={configs} current={current} need="tools" onPick={(c) => void pick(c)} label={label} />
+        <div className="mt-1 flex shrink-0 items-center gap-2 border-t border-border px-2 pt-2 text-[11.5px] text-muted-foreground">
           <span className="flex-1">{t("models.thisConvOnly")}</span>
           {!isDefault && <button type="button" onClick={() => void useDefault()}
             className="hover:text-foreground" data-testid="model-use-default">{t("models.useDefault")}</button>}
