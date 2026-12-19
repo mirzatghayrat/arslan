@@ -696,3 +696,41 @@ async def test_a_chats_own_actions_and_an_unnamed_caller_never_displace_it(playw
         assert (await press())["ok"] and (await press())["ok"]
         await agent_browser.run("press", {"key": "Enter"})           # nobody named: could be a's own helper
         assert (await press())["code"] == "no_page" and not agent_browser.displaced("a")
+
+
+async def test_an_interruption_is_told_once_and_a_look_forgets_it(playwright):
+    with chat("a"):
+        await open_(SHOP)
+    with chat("b"):
+        await open_(SHOP)
+    with chat("a"):
+        assert (await press())["code"] == "browser_in_use"
+        assert (await press())["code"] == "no_page"            # tried again without a look: its own repeat
+        await look()
+    with chat("b"):
+        await open_(SHOP)                                      # interrupted again
+    with chat("a"):
+        assert "a" in agent_browser._worker.displaced
+        await look()                                           # a look ends the record
+        await agent_browser.run("press", {"key": "Enter"})     # nobody named clears every look
+        assert (await press())["code"] == "no_page" and not agent_browser.displaced("a")
+    with job("j", "c"):
+        await open_(SHOP)
+    with chat("a"):
+        await open_(SHOP)
+    assert "j" in agent_browser._worker.displaced
+    agent_browser.forget("j")
+    assert "j" not in agent_browser._worker.displaced
+
+
+async def test_a_failed_look_after_a_chats_own_open_leaves_it_not_interrupted(playwright):
+    with chat("a"):
+        await open_(SHOP)
+    with chat("b"):
+        await open_(SHOP)
+    assert "a" in agent_browser._worker.displaced
+    with chat("a"):
+        playwright.fails = {"browser_snapshot"}
+        await hands_tools.BrowserOpenExecutor().execute({"url": SHOP})
+        playwright.fails = set()
+        assert (await press())["code"] == "no_page" and "a" not in agent_browser._worker.displaced

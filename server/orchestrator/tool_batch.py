@@ -506,7 +506,7 @@ def _browser_busy(state: TurnState, name: str, result: dict) -> bool:
     """Whether the call was refused because another chat or job used the browser (the host's own code, set from
     its record of who acted: never from page text). Those never reach ProgressPolicy; they count here, in a row:
     an action of this turn that succeeds starts the count again."""
-    if result.get("code") == "browser_in_use" and result.get("executed") is False:
+    if result.get("code") == "browser_in_use":
         state.browser_busy += 1
         return True
     if name in _BROWSER_ACTIONS and result.get("ok") is True:

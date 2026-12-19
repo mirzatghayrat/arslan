@@ -5,7 +5,7 @@ import pytest
 
 from server.services import background_jobs, runtime_messages, task_service  # noqa: F401
 from tests.server.scripted_turn import (  # noqa: F401 — the fixtures
-    Reply, Turn, booted_db_fixture, call, run_turn, table, turn_db_fixture)
+    Reply, Turn, batch, booted_db_fixture, call, run_turn, table, turn_db_fixture)
 from tests.server.test_unfinished_turn_status import _run_as_task
 
 BUSY = {"ok": False, "external": False, "executed": False, "code": "browser_in_use",
@@ -15,6 +15,11 @@ MOVED = {"ok": False, "external": False, "executed": False, "code": "page_change
 OK = {"ok": True, "external": True, "text": "clicked", "summary": "click"}
 CLICK = ("browser_click", {"element": "Buy", "ref": "e1"})
 TOLD = runtime_messages.render("browser_busy", "en")
+
+
+LOOKED = {"ok": True, "external": True, "text": "page", "summary": "look"}
+NOLOOK = {"ok": False, "external": False, "executed": False, "code": "no_page",
+          "error": "You haven't looked at the page Arslan's browser is on now."}
 
 
 def clicks(count):
@@ -33,17 +38,41 @@ async def go(monkeypatch, turn_db, results, extra=("Done.",), **own):
     return turn
 
 
+async def walk(monkeypatch, turn_db, steps, extra=("Done.",)):
+    """Each step is a result for a browser_click, or LOOKED for a browser_look in between."""
+    clicked = iter(step for step in steps if step is not LOOKED)
+    replies = [call("browser_look", {}, f"c{n}") if step is LOOKED else call(*CLICK, f"c{n}")
+               for n, step in enumerate(steps)] + [Reply(text) for text in extra]
+    turn = Turn()
+    await run_turn(turn, monkeypatch, turn_db, replies, tools=table("browser_click", "browser_look"),
+                   answers={"browser_click": lambda _a: dict(next(clicked)), "browser_look": LOOKED})
+    return turn
+
+
 async def test_a_success_between_interruptions_starts_the_count_again(monkeypatch, turn_db):
-    turn = await go(monkeypatch, turn_db, [BUSY, BUSY, OK, BUSY, BUSY])
+    turn = await walk(monkeypatch, turn_db, [BUSY, LOOKED, BUSY, LOOKED, OK, BUSY, LOOKED, BUSY])
     assert turn.returned["final"] == "Done." and turn.returned["stop_reason"] is None
-    assert turn.tools_ran == ["browser_click"] * 5
 
 
-async def test_three_interruptions_in_a_row_end_the_turn_with_the_true_reason(monkeypatch, turn_db):
-    turn = await go(monkeypatch, turn_db, [BUSY] * 3, extra=("never asked",))
+async def test_three_interruptions_each_followed_by_a_look_end_the_turn_with_the_true_reason(monkeypatch, turn_db):
+    turn = await walk(monkeypatch, turn_db, [BUSY, LOOKED, BUSY, LOOKED, BUSY], extra=("never asked",))
     assert TOLD in turn.returned["final"] and "another task" in TOLD and "continue" in TOLD
-    assert turn.returned["stop_reason"] == "browser_busy" and turn.tools_ran == ["browser_click"] * 3
-    assert "repeated work without progress" not in turn.returned["final"] and len(turn.requests) == 3
+    assert turn.returned["stop_reason"] == "browser_busy" and len(turn.requests) == 5
+    assert "repeated work without progress" not in turn.returned["final"]
+
+
+async def test_one_interruption_then_actions_without_a_look_are_the_models_own_repeats(monkeypatch, turn_db):
+    turn = await walk(monkeypatch, turn_db, [BUSY, NOLOOK, NOLOOK, NOLOOK], extra=("What is blocked.",))
+    assert turn.returned["stop_reason"] == "task_no_progress" and TOLD not in turn.returned["final"]
+
+
+async def test_three_actions_in_one_reply_after_one_interruption_do_not_end_the_turn_as_busy(monkeypatch, turn_db):
+    clicked = iter([BUSY, NOLOOK, NOLOOK])
+    turn = Turn()
+    reply = batch(*[("browser_click", CLICK[1], f"p{n}") for n in range(3)])
+    await run_turn(turn, monkeypatch, turn_db, [reply, Reply("Done.")], tools=table("browser_click"),
+                   answers={"browser_click": lambda _a: dict(next(clicked))})
+    assert turn.returned["stop_reason"] != "browser_busy" and turn.returned["final"] == "Done."
 
 
 @pytest.mark.parametrize("failure", [MOVED, {"ok": False, "error": "browser: another chat or background task used "
@@ -69,7 +98,11 @@ async def test_the_two_causes_are_counted_apart(monkeypatch, turn_db, results, s
 
 
 async def test_a_job_ends_with_a_status_it_reads_not_with_text(monkeypatch, turn_db):
-    turn, row = await _run_as_task(monkeypatch, turn_db, clicks(3), tools=table("browser_click"),
-                                   answers=answers(BUSY, BUSY, BUSY))
+    steps = [BUSY, LOOKED, BUSY, LOOKED, BUSY]
+    clicked = iter(step for step in steps if step is not LOOKED)
+    replies = [call("browser_look", {}, f"c{n}") if step is LOOKED else call(*CLICK, f"c{n}")
+               for n, step in enumerate(steps)]
+    turn, row = await _run_as_task(monkeypatch, turn_db, replies, tools=table("browser_click", "browser_look"),
+                                   answers={"browser_click": lambda _a: dict(next(clicked)), "browser_look": LOOKED})
     assert turn.returned["stop_reason"] == "browser_busy" and row.pause_reason == "browser_busy"
     assert row.phase != "succeeded"

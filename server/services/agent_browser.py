@@ -254,12 +254,13 @@ class _Worker:
             last = self.seen.pop(who, None)
             if on is not None and (page is None or last is None or page.origin != on
                                    or page.document != last.document):
-                raise PageMoved(on, other=last is None and who in self.displaced)
+                raise PageMoved(on, other=last is None and who in self.displaced and not self.displaced.discard(who))
             if future.cancelled():                                 # its turn was stopped while it waited: never sent
                 return
             if not look:
                 if who is not None:                                # an unnamed caller could be the chat's own helper
                     self.displaced |= self.seen.keys() - {who}
+                    self.displaced.discard(who)                # its own action: a failed look after it is not theirs
                 self.seen.clear()
             try:
                 result = await client.call_tool(tool, arguments)
@@ -306,8 +307,16 @@ def offered(state: dict) -> bool:
 
 
 def displaced(who: str | None) -> bool:
-    """Whether another chat or job acted in the browser since this one's last look (Arslan's own record)."""
-    return who in _worker.displaced
+    """Whether another chat or job acted since this one's last look (Arslan's own record). Told once: the next
+    action tried without a look is the model's own repeat."""
+    if who in _worker.displaced:
+        _worker.displaced.discard(who)
+        return True
+    return False
+
+
+def forget(who: str) -> None:
+    _worker.displaced.discard(who)
 
 
 def last_seen(who: str | None) -> Page | None:

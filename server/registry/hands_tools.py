@@ -249,6 +249,8 @@ def _no(decision, what: str) -> dict:
 
 
 def forget_job(job_id: str) -> None:
+    from server.services import agent_browser
+    agent_browser.forget(job_id)
     _session_locks.pop(job_id, None)
     if job_id in _takeovers:                     # a job's takeover ends with it (§6.4)
         _takeovers.discard(job_id)
