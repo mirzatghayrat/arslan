@@ -300,6 +300,28 @@ def test_long_names_never_cut_the_warning_off_the_heading(lang, server, tool):
         card_purpose.heading("mcpDestructive", lang, server="files", tool="rm")
 
 
+def test_two_long_names_share_the_room():
+    from server.services import card_purpose
+    said = card_purpose.names_heading("mcpDestructive", server="S" * 120, tool="t" * 128)
+    assert abs(said.count("S") - said.count("ttt") * 3) <= 8 and len(said) == card_purpose.PHONE_MAX
+
+
+@pytest.mark.parametrize("by", approvals.FIRST_CHOICE_ONLY)
+def test_an_answer_from_outside_the_window_is_this_time_whatever_comes_first(monkeypatch, by):
+    """No such surface may approve this card today; if one ever may, the first option isn't what it gives."""
+    import asyncio
+    monkeypatch.setattr(approvals, "phone_can_approve", lambda frame: True)
+    monkeypatch.setattr(approvals, "island_may_answer", lambda frame: True)
+
+    async def run():
+        card = approvals.open_card("c", protocol.propose_action("k", "mcp_tool", "x", "") | {"options": ["conversation", "once"]},
+                                   broadcast=False)
+        approvals.answer({"type": "confirm_action", "call_id": "k", "source": by, "scope": "conversation"})
+        return card.future.done() and card.future.result()["scope"], approvals.close_card(card)
+    scope, _ = asyncio.run(run())
+    assert scope == "once"
+
+
 async def test_the_real_card_keeps_its_warning_under_long_names(mcp):  # noqa: F811
     maker, _ = mcp
     key = discovery.mcp_tool_key(2, "d" * 120)
