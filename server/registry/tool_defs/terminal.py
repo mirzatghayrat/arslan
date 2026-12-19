@@ -40,8 +40,8 @@ TERMINAL = (
                                                     "\"git log --oneline -5\"."},
                          "timeout_s": {"type": "integer", "minimum": terminal_exec.MIN_TIMEOUT_S,
                                        "maximum": terminal_exec.MAX_TIMEOUT_S,
-                                       "description": "Stop after this many seconds (default "
-                                                      f"{terminal_exec.DEFAULT_TIMEOUT_S})."},
+                                       "description": f"Seconds allowed (default {terminal_exec.DEFAULT_TIMEOUT_S}); "
+                                                      "never past the task's remaining time."},
                          # v0.1.66-beta.4 (D2): per call, in every mode. "may": asked, except under Full access when no rule
                          # applies; my_status (commands_outside_sandbox) says which holds now. K7: no room for more.
                          "outside_sandbox": {"type": "boolean",

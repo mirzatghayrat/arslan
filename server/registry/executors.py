@@ -766,6 +766,30 @@ class RunPythonExecutor:
 _COMMAND_TURN_RESERVE_S = 30
 
 
+def _command_seconds(budget) -> int:
+    """The longest a command starting now may run. A long one ends where the run wraps up (the soft limit), so the
+    time from there to the hard stop is for delivering; ending at the hard stop, it would leave 30 s. Up to ten
+    minutes it may pass the wrap-up, as it always could (a build or check of what is being delivered), and then
+    ends 30 s before the hard stop. A card's wait counts in neither (`execution_budget.paused`)."""
+    hard = budget.remaining_seconds() - _COMMAND_TURN_RESERVE_S
+    if budget.soft is None:
+        return int(hard)
+    to_wrap_up = budget.soft.wall_seconds - budget.elapsed()
+    return int(min(hard, max(to_wrap_up, _terminal_exec.SHORT_MAX_TIMEOUT_S)))
+
+
+def _shortened_note(asked, limit: int, *, background: bool) -> str | None:
+    """One line for the model when its `timeout_s` was cut; None when it got what it asked, or asked nothing."""
+    try:
+        asked = int(asked)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if asked <= limit:
+        return None
+    return (f"timeout_s was shortened to {limit} s (you asked for {asked} s): the most this task's remaining time or "
+            "the one-hour maximum allows." + (" For longer work use run_in_background." if background else ""))
+
+
 class RunCommandExecutor:
     """Arslan's terminal (0.1.48): one shell command in the user's folder.
 
@@ -776,7 +800,7 @@ class RunCommandExecutor:
 
     key = "run_command"
     # 0.1.62 F1: the tool loop's 20 s default no longer applies; the command's own limit (at
-    # most 600 s, bounded below by what the turn has left) is the one that stops it. This is
+    # most an hour, and never past what the turn has left) is the one that stops it. This is
     # only the loop's backstop, kept for good: if terminal_exec itself hangs (a read that never
     # ends), it brings the turn back. Not an old path; it has no removal version.
     timeout_s = _terminal_exec.MAX_TIMEOUT_S + 15
@@ -792,17 +816,19 @@ class RunCommandExecutor:
         # 0.1.62 F1: never past what the turn or job has left, so the command's own limit stops
         # it (with its output) before the turn's does (with nothing).
         limit = terminal_exec.timeout_of(args.get("timeout_s"))
+        background = args.get("run_in_background") is True
+        if background:      # not the command's limit: it bounds what its shell leaves holding the output (HELD_LIMIT_S)
+            limit = min(limit, terminal_exec.SHORT_MAX_TIMEOUT_S)
         budget = execution_budget.current()
         if budget is not None:
             left = budget.remaining_seconds()
-            limit = min(limit, int(left - _COMMAND_TURN_RESERVE_S))
+            limit = min(limit, _command_seconds(budget))
             if limit < terminal_exec.MIN_TIMEOUT_S:
                 return {"ok": False, "code": "time_limit", "executed": False,
                         "error": f"not started: {int(left)} s are left in this run, too little "
                                  "for a command and the reply after it"}
         # L6 (#1266): `run_in_background`, refused before anything runs where nothing may outlive the call
         from server.services import background_tasks
-        background = args.get("run_in_background") is True
         if background and (why := background_tasks.kept_from_background()):
             return {"ok": False, "executed": False, "not_started": True, "code": "no_background",
                     "error": f"not started in the background: {why}; run it in the foreground"}
@@ -974,6 +1000,9 @@ class RunCommandExecutor:
             ended = _time.time()
             if not read_only:
                 await asyncio.shield(checkpoints.note_command(run_id, cwd, started, ended, command))
+        if not background and (note := _shortened_note(args.get("timeout_s"), limit,
+                                                       background=background_tasks.kept_from_background() is None)):
+            result["timeout_note"] = note
         result["ran"] = {"started": started, "ended": ended}     # kept out of what the model reads (tool_loop)
         if read_only:           # B5: for the tool loop (no outside grant used, not out of the sandbox); taken off there
             result["read_only"] = True
@@ -1026,7 +1055,7 @@ class VerifyExecutor:
 
     key = "verify"
     # One network card at most, the copy, then the run under its own limit.
-    timeout_s = _hands_tools.CARD_S + _terminal_exec.MAX_TIMEOUT_S + 60
+    timeout_s = _hands_tools.CARD_S + _terminal_exec.SHORT_MAX_TIMEOUT_S + 60
 
     async def execute(self, args: dict) -> dict:
         from arslan import execution_budget
@@ -1043,7 +1072,8 @@ class VerifyExecutor:
             return {"ok": False, "executed": False, "error": str(exc)}
         if not folder.is_dir():
             return {"ok": False, "executed": False, "error": f"not a folder: {args.get('folder')}"}
-        limit = terminal_exec.timeout_of(args.get("timeout_s") or project_verify.DEFAULT_TIMEOUT_S)
+        limit = min(terminal_exec.timeout_of(args.get("timeout_s") or project_verify.DEFAULT_TIMEOUT_S),
+                    terminal_exec.SHORT_MAX_TIMEOUT_S)
         budget = execution_budget.current()
         if budget is not None:     # as run_command: the run's own limit stops it before the turn's does
             left = budget.remaining_seconds()

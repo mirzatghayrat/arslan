@@ -142,7 +142,7 @@ CAPABILITY = (
                          "network": {"type": "boolean",
                                      "description": "Run with the network. The user is asked, for this run only."},
                          "timeout_s": {"type": "integer", "minimum": terminal_exec.MIN_TIMEOUT_S,
-                                       "maximum": terminal_exec.MAX_TIMEOUT_S,
+                                       "maximum": terminal_exec.SHORT_MAX_TIMEOUT_S,
                                        "description": "Stop after this many seconds (default 300)."},
                          "why": {"type": "string", "maxLength": 300,
                                  "description": "With network, why it needs it, in a sentence. The card shows it."}},
