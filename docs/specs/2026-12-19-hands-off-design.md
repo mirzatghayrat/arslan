@@ -125,7 +125,8 @@ The owner picked C on 2026-12-19.
 
 ### 6.1 Principle
 
-Free hand first, undo behind it, a card only where undo cannot reach. OpenClaw has the first, Freehand has the
+A boundary where one can hold (the sandbox), a free hand inside it, undo behind every change, and a card only
+where neither reaches (section 14.3, point 1). In short: free hand first, undo behind it, a card only where undo cannot reach. OpenClaw has the first, Freehand has the
 first, neither has the second. Arslan already has the second (`server/services/checkpoints.py`: the working folder is
 cloned before a run's first change).
 
@@ -223,7 +224,7 @@ work); making browser tools resident (one `find_tools` call, 11 ms in the run).
 
 | # | Question | Recommendation | What it exposes |
 |---|---|---|---|
-| D1 | In Full access with the sandbox off, run commands the reader can't parse without a card? | Yes | A script could contain something that runs later (a LaunchAgent, a git hook) unseen; undo does not cover that |
+| D1 | In Full access with the sandbox off, run commands the reader can't parse without a card? | Yes | A script could contain something that runs later (a LaunchAgent, a git hook) unseen; undo does not cover that. Nor does it cover a leak: a command that reads a secret and sends it out (14.3, point 1) |
 | D2 | With the sandbox off, should "Ask only when risky" ask only for risky steps? | Yes | Ordinary commands then run outside any sandbox without a card in that mode too |
 | D3 | May one yes cover an MCP tool for the rest of the conversation? | Yes | A later call of the same tool with different arguments is not shown, including a tool that really deletes something |
 | D4 | Default spend cap per task | $10; stops at the cap as today (the pause-and-ask half is dropped, see 6.4 #7) | A runaway task can spend up to the cap before it stops; one reply can pass it by up to about $2.56 (6.4 #4) |
@@ -302,7 +303,7 @@ what is left over.
 | W1 | Hands-off execution (6.4, ten items; two ready) | The acceptance run of 7.1 passes | v0.1.67-beta.3 | Opus 5.5 medium for the permission items; Sonnet 5.5 for the rest | 4 |
 | W2 | Short prompt and the two tiers (6.5) | The hands-off tier runs the short prompt; bench not below today's | v0.1.67 | Prompt text: design session. Wiring: Sonnet 5.5 | 3 |
 | W3 | Context diet | Input per request on the acceptance run is measured, split into history, tools and results, and cut; the stale 200K window value is corrected | v0.1.67 | Measured by script; decided by the design session; built by Sonnet 5.5 | 2 |
-| W4 | Acceptance (section 7) | Same task on Arslan, OpenClaw and Freehand side by side; the owner's own tasks pass | gates v0.1.67 | Run and tabulated by Haiku 5.5; read by the design session | 1 |
+| W4 | Acceptance (section 7) and the eval set (14.3, point 4) | Same task on Arslan (sandbox on and off), OpenClaw and Freehand side by side; the owner's own tasks pass; an eval set of 20 or more real tasks exists outside the repository | gates v0.1.67 | Run and tabulated by Haiku 5.5; read by the design session | 2 |
 | W5 | Deletions without a decision (6.6: no-caller code, expired markers, dead flags) | Each removal has a search that found no caller and green tests | v0.1.67 | A Sonnet 5.5 session in its own worktree, started now | 2 |
 | W6 | Feature removals (D7) | The owner's list, drawn from how often each feature was used, is removed with its tests, settings and docs | v0.1.68 | List: design session. Removal: Sonnet 5.5 | 4 |
 | W7 | Classifier (section 12) | Unreadable commands are read, not asked or run blind; each policy rule it replaces is deleted | v0.1.68 | Opus 5.5 medium; one review at the highest effort | 5 |
@@ -349,4 +350,80 @@ design session). W9's own design starts from this and from what the owner most w
 - **Memory:** a page where each entry is edited on its own (`companion/MemoryEditor.tsx`); no single file.
 - **Settings:** seven tabs. Goal mode, SSH and LAN, the built-in browser and scheduled watches each have a block.
 - **Sidebar:** new conversation, Projects, Scheduled, Memory, Capabilities, recent conversations, Settings, Progress.
+
+## 14. What the published guidance changes (owner, 2026-12-19, third pointer)
+
+The owner asked for Anthropic's own engineering posts to be the main source, with Microsoft's AgentOpt series beside
+them. Read on 2026-12-19 through subagent summaries; the design session did not re-read the posts.
+
+### 14.1 Sources
+
+- Anthropic: Building effective agents; Effective context engineering for AI agents; Writing tools for agents;
+  Introducing advanced tool use; Code execution with MCP; Effective harnesses for long-running agents; Harness design
+  for long-running application development; Scaling Managed Agents; Demystifying evals for AI agents; Equipping
+  agents with Agent Skills; The components of agent memory; Beyond permission prompts (sandboxing); How we built
+  Claude Code auto mode; How we contain Claude across products; Containing AI agents with honeytokens.
+- Microsoft AgentOpt: the landing page only (its project pages did not load). Three lessons: skills and evaluators
+  can be improved as text; an improvement loop needs a gate (keep a change only when held-out tasks or human
+  judgment support it, and record why); stronger models need less built in.
+
+### 14.2 Where the design already agrees
+
+- Fewer prompts, because people approve almost all of them (93% in the published figures) and read each one less:
+  6.1.
+- A minimal prompt that grows only for observed failures, and harness parts that go stale as models improve: 6.5.
+- The agent checks its work with a real screenshot: 6.4, item 5.
+- Tools loaded on demand: Arslan has this (`find_tools`, the resident set).
+- A second model that reviews or advises is worth its cost only where the first falls short alone: the advisor's
+  gate in section 12.
+
+### 14.3 What it changes
+
+1. **The sandbox is the first layer (6.1, 6.3, 7).** The published order is boundaries first (files, network,
+   credentials), model checks on top; a classifier is one layer inside a sandbox, not a replacement for one. Undo
+   cannot take back a leak, and in one published test an instruction planted in the user's own prompt to read a
+   credentials file and send it out succeeded 24 times in 25; only file and network limits stopped it. So:
+   - Stage 0 and the acceptance task are run twice, Full access with the sandbox on and with it off. What the
+     sandbox breaks in that task is listed; small breaks are fixed in W1. The aim is a sandbox the owner can leave
+     on, which is the state where "no card" is safest.
+   - D1 and D2 stay for a Mac with the sandbox off, with the leak named in their risk. Before D1 merges its builder
+     shows, by test, what happens in Full access with the sandbox off to a command that reads a credential store and
+     to one that reads outside the working folder and sends to the network. D1 must not turn either into "runs
+     without a card".
+2. **The classifier (W7) takes the published shape.**
+   - Three steps in order: read-only tools and the user's standing grants run; writes inside the working folder run
+     (with undo); everything else goes to the classifier. The list of 6.2 never reaches it.
+   - It is shown the user's words and the bare action. Not the model's prose, not its stated intent (today's
+     `classifier.py` passes an intent; that goes), not tool results. This is the published defence against being
+     talked round or injected.
+   - Two stages: a one-word filter that leans toward "ask", then reasoning only on what the filter flagged.
+   - It judges the effect: a script is judged when run, a chain of commands as one action.
+   - A refusal goes back to the model as a tool result with the reason, and the run continues another way. The
+     owner is asked after 3 refusals in a row or 20 in a run. A scheduled run stops instead.
+   - A blanket grant ("always allow shell") does not bypass it.
+   - It runs with the sandbox on or off. Today's pre-gate answers "ask" whenever the sandbox is off; that changes.
+   - Pass lines. Published results on Anthropic's own data: 0.4% of real traffic blocked wrongly; 17% of real
+     overreaching actions missed (52 cases); 5.7% of synthetic leaks missed. Arslan's lines (the owner's,
+     `docs/plans/0164`) allow 8 misses in 90 overreach cases. The data differ, so this is not a comparison, but if
+     no model meets the lines the classifier never turns on. The owner revisits the lines once W7's first
+     measurement is in.
+3. **Changes are gated and recorded (W2, W6).** The short prompt starts from the keep list of 6.5. A rule comes back
+   only when an eval task fails without it. One change at a time, each with the task that justified it, so it stays
+   known which part carries weight. Removing guards and features follows the same rule.
+4. **An eval set (W4).** Twenty to fifty tasks taken from real runs that failed or dragged, including things the
+   agent should not do. Graded by a check on the result where possible, each trial in a clean folder, transcripts
+   read. Two halves: capability (starts low) and regression (stays near 100%; the six-task bench is its start). The
+   tasks are the owner's data and stay outside the repository; they are picked from the owner's runs only with the
+   owner's yes.
+5. **The context diet (W3) gets reference numbers.** Tool definitions are deferred when they pass about 10,000
+   tokens, with the three to five most used kept loaded. A tool result is capped (reference: 25,000 tokens) and says
+   how to narrow the request. Old tool results are cleared before anything is summarised. The cached share of input
+   is measured. What is injected every turn from memory stays small (reference: 200 lines or 25 KB).
+6. **Memory (W9).** The model is told what memory is for, not how to use it; a fixed rule lowered the gain for
+   stronger models in the published test. A small index is injected and the rest is read on demand.
+7. **Candidates, not planned.** Decoy secrets that stop a run when they appear in a request (no card; published as
+   a replay, not a live result) are weighed in W7 for a Mac with the sandbox off. A small model scanning tool
+   results is not added: outside content is already marked.
+
+Cost: W4 rises by one point for the eval set. The total is about 31.
 
