@@ -29,7 +29,7 @@ async def maker(tmp_path, monkeypatch):
 
 async def _seed(m, *, args=None, tools=()):
     async with m() as s:
-        s.add(MCPServer(id=1, label="fs", command="x", args=args or [], env=None,
+        s.add(MCPServer(id=1, label="fs", command="npx" if args else "x", args=args or [], env=None,
                         status="connected"))
         s.add(Toolset(key="mcp_1", name="fs", description="d",
                       tier="orchestrator", status="registered"))

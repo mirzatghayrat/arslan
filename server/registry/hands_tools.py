@@ -66,6 +66,7 @@ def _conversation_and_job() -> tuple[str | None, str | None]:
 NOT_EXECUTED = frozenset({
     # cards (`_no`) and checks in this file
     "declined", "no_answer", "no_one_to_ask", "reviewer_denied", "not_allowed", "act_in_background", "page_changed",
+    "browser_version_unknown", "page_silent",
     "bad_request", "no_such_file", "path_refused", "runs_code", "not_openable", "app_not_found", "no_apps", "hands_unavailable", "no_passwords", "no_page",
     "too_long", "append_unreadable", "window_not_found",
     "empties_trash",                 # SMART-8: refused before any card
@@ -82,6 +83,7 @@ MAYBE_EXECUTED = frozenset({
     "unknown", "TIMEOUT", "submit_unsure", "takeover_paused", "takeover_resumed", "takeover_ended",
     "stopped_by_user", "busy", "helper_failed", "bad_output", "bad_reply", "refused", "batch_stopped",
     "menu_press_failed", "append_needs_set_value", "browser_unavailable",
+    "page_silent_after",
     # agent-desktop's error codes (hands_contract.HINTS), and its fallback
     "STALE_REF", "SNAPSHOT_NOT_FOUND", "AMBIGUOUS_TARGET", "ELEMENT_NOT_FOUND", "APP_NOT_FOUND",
     "WINDOW_NOT_FOUND", "PERM_DENIED", "POLICY_DENIED", "ACTION_NOT_SUPPORTED", "ACTION_FAILED",
@@ -273,11 +275,6 @@ async def _end_session(session: str) -> None:
         pass
 
 
-def _origin(url: str | None) -> str | None:
-    from server.services import agent_browser
-    return agent_browser.origin(url)
-
-
 async def _language() -> str:
     """The user's language, for a card's heading (`card_purpose.language`)."""
     from server.services import card_purpose
@@ -320,10 +317,12 @@ class _BrowserTool:
     async def execute(self, args: dict) -> dict:
         from server.services import agent_browser
         args, origin = dict(args or {}), None
+        conversation_id, job_id = _conversation_and_job()
+        who = job_id or conversation_id              # whose last look an action is compared with
         if self.acts:
-            _, job_id = _conversation_and_job()
             if job_id is None:
-                where = _origin(agent_browser.current_url()) or "*"
+                seen = agent_browser.last_seen(who)
+                where = seen and seen.origin or "*"
                 if (refused := await _not_in_a_scheduled_run("site", where, f"Act on {where}?")) is not None:
                     return refused
             if self.action == "type" and _PASSWORD.search(str(args.get("element", ""))):
@@ -332,14 +331,31 @@ class _BrowserTool:
                                           "the Arslan browser window, then continue."})
             if (stop := _stopped(job_id)) is not None:
                 return stop
-            origin = _origin(agent_browser.current_url())
-            if origin is None:
-                return _not_run({"ok": False, "external": False, "code": "no_page",
-                                 "error": "Arslan doesn't know which page its browser is on. Read it with browser_look, or "
-                                          "open one with browser_open, first."})
+            if not agent_browser.tells_page():
+                return _not_run({"ok": False, "external": False, "code": "browser_version_unknown",
+                                 "error": "Arslan doesn't recognise this version of its browser tool, so it does nothing "
+                                          "on pages, to be safe. It can still read them. Looking again won't help: tell "
+                                          "the user this, in their language."})
+            if "ref" in agent_browser.FIELDS[self.action] and not (
+                    isinstance(args.get("ref"), str) and agent_browser.REF.fullmatch(args["ref"])):
+                return _bad_request("Not done: `ref` must be the element's number from the latest page snapshot, like "
+                                    "e12, not a selector or its text. Find the element in the snapshot (browser_look "
+                                    "shows it again) and call this again with the number after ref=.")
+            seen = agent_browser.last_seen(who)
+            if seen is None or not seen.origin:
+                return _not_run({"ok": False, "external": False, "code": "no_page", "error": (
+                    "You haven't seen the page Arslan's browser is on now (a chat or background task may have used it "
+                    "since your last look). Read it with browser_look, or open one with browser_open, first."
+                    if seen is None else
+                    "When you last looked, Arslan couldn't tell which page this was, so it does nothing on it, to be "
+                    "safe. Read it again with browser_look, or open it again with browser_open."
+                    if seen == agent_browser.UNREAD else
+                    "The page you last looked at isn't a website (http or https), so Arslan does nothing on it. Open one "
+                    "with browser_open first.")})
+            origin = seen.origin
             summary = {"click": "click", "type": "type text", "select": "choose options",
                        "press": "press keys"}[self.action]
-            element = str(args.get("element") or args.get("key") or "")
+            element = str(args.get("key" if self.action == "press" else "element") or "")
             decision = await _decide(
                 "site", origin, _site_heading(await _language(), self.action, element, origin),
                 f"Arslan wants to {summary} on {origin} ({element})",
@@ -350,12 +366,21 @@ class _BrowserTool:
             if (stop := _stopped(job_id)) is not None:          # a card can be answered after Stop
                 return stop
         try:
-            text = await _run_setting_up_once(self.action, args, on=origin)
+            text = await _run_setting_up_once(self.action, args, who=who, on=origin)
+        except agent_browser.PageSilent as exc:
+            if exc.sent:
+                return {"ok": False, "external": False, "code": "page_silent_after",
+                        "error": "This step was sent, but then the page didn't answer within 5 seconds, so it couldn't be "
+                                 "read. Don't repeat the step: look at the page with browser_look first."}
+            return _not_run({"ok": False, "external": False, "code": "page_silent",
+                             "error": "The page didn't answer within 5 seconds, so nothing was done, to be safe. It may "
+                                      "be busy: wait a moment, then try browser_look."})
         except agent_browser.PageMoved:
             return _not_run({"ok": False, "external": False, "code": "page_changed",
-                             "error": f"Not done: Arslan's browser is no longer on {origin}, the site this was allowed "
-                                      "on. Another chat or background task may be using it. Open the page again "
-                                      "before acting."})
+                             "error": f"Not done: the page you last saw on {origin} is no longer the one open in Arslan's "
+                                      "browser, or that couldn't be checked. Another chat or background task may have "
+                                      "used it, or the page moved. Look again with browser_look, or open your page "
+                                      "again, before acting."})
         except agent_browser.BrowserUnavailable as exc:
             return {"ok": False, "external": False, "code": "browser_unavailable",
                     "error": _unavailable_message(str(exc))}
@@ -365,17 +390,18 @@ class _BrowserTool:
             # The browser's own text (a page's URL, what it answered): framed like page content (S64-0c).
             return {"ok": False, "error": f"browser: {str(exc)[:400]}"}
         # Page content is untrusted external text: framed as such by the tool loop.
+        seen = agent_browser.last_seen(who)
         return {"ok": True, "external": True, "text": text,
-                "summary": f"{self.action} · {agent_browser.current_url() or ''}"[:200]}
+                "summary": f"{self.action} · {seen.address if seen else ''}"}
 
 
-async def _run_setting_up_once(action: str, args: dict, *, on: str | None = None) -> str:
+async def _run_setting_up_once(action: str, args: dict, *, who: str | None = None, on: str | None = None) -> str:
     """0.1.48: the first time Arslan needs its browser, it sets it up itself (a pinned,
     lockfile-exact download, ~1–2 minutes) instead of telling the user to go to Advanced
     and click. Only the "not set up yet" case is handled; a missing Node is reported."""
     from server.services import agent_browser, managed_browser
     try:
-        return await agent_browser.run(action, args, on=on)
+        return await agent_browser.run(action, args, who=who, on=on)
     except agent_browser.BrowserUnavailable as exc:
         if "setup_required" not in str(exc):
             raise
@@ -383,7 +409,7 @@ async def _run_setting_up_once(action: str, args: dict, *, on: str | None = None
         await managed_browser.setup()
     except Exception as exc:  # noqa: BLE001
         raise agent_browser.BrowserUnavailable(f"setup_failed: {str(exc)[:300]}") from exc
-    return await agent_browser.run(action, args, on=on)
+    return await agent_browser.run(action, args, who=who, on=on)
 
 
 def _unavailable_message(reason: str) -> str:
@@ -461,6 +487,16 @@ class MacListShortcutsExecutor:
         return await _run(["/usr/bin/shortcuts", "list"], timeout=30)
 
 
+async def _input_shown(text: str) -> str:
+    """A Shortcut's input as its card shows it: its start, and how much of it is left out, in the user's language."""
+    if len(text) <= 300:
+        return text
+    from server.services import card_purpose
+    left = len(text) - 300
+    left = card_purpose.heading("inputLeftOut" if left > 1 else "inputLeftOutOne", await _language(), count=f"{left}")
+    return f"{text[:300]}… ({left})"
+
+
 class MacRunShortcutExecutor:
     key = "mac_run_shortcut"
     timeout_s = CARD_S + RUN_S + 30
@@ -475,10 +511,10 @@ class MacRunShortcutExecutor:
             return refused
         if (stop := _stopped(job_id)) is not None:
             return stop
-        text_input = (args or {}).get("input")
+        text_input = str((args or {}).get("input") or "")[:20_000]
         decision = await _decide(
             "shortcut", name, f"Run the Shortcut “{name}”?",
-            f"Run the Shortcut “{name}”" + (f" with input: {str(text_input)[:300]}" if text_input else ""),
+            f"Run the Shortcut “{name}”" + (f" with input: {await _input_shown(text_input)}" if text_input else ""),
             "mac_shortcut", name, always_label=name, extra={"shortcut": name})
         if not decision.allowed:
             return _no(decision, f"running the Shortcut “{name}”")
@@ -491,7 +527,7 @@ class MacRunShortcutExecutor:
         from pathlib import Path
         with tempfile.TemporaryDirectory(prefix="arslan-shortcut-") as temp:
             path = Path(temp) / "input.txt"
-            path.write_text(str(text_input)[:20_000])
+            path.write_text(text_input)
             return await _run(argv + ["--input-path", str(path)])
 
 

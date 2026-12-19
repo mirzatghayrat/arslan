@@ -30,14 +30,17 @@ from server.auth import require_auth
 from server.db.companion_models import ConversationContext
 from server.db.models import ApprovalEvent, ArslanMessage, MCPServer, PermissionGrant, PermissionRule, Tool
 from server.db.session import get_session
+from server.mcp.discovery import mcp_server_key
 from server.services import hands_service, net_policy, permission_store, permissions, sub_sessions
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
 #: S6: the grant kinds the page has words for, as `what`. A command grant is one of two (`_what`); any other kind
 #: is listed as "other", in the target's own words, so a standing yes is never hidden.
-_SHOWN = frozenset({"outside", "network", "workspace_write", "schedule", "mcp_tool", "app", "site", "shortcut"})
+_SHOWN = frozenset({"outside", "network", "workspace_write", "schedule", "mcp_tool", "destructive", "app", "site",
+                    "shortcut"})
 _MCP_KEY = re.compile(r"mcp_(\d+)__(.+)")
+_MCP_SERVER = re.compile(r"mcp_server:(\d+):.*")        # every destructive tool of one server (`mcp_server_key`)
 
 
 class AllowRefused(BaseModel):
@@ -98,7 +101,7 @@ async def list_grants(kind: str | None = None, db: AsyncSession = Depends(get_se
 
     S6: and what the page shows for it — `what`, the kind in the page's words (a command grant is `unsandboxed`
     or `command`, one command's text); a readable `name` (that command, the folder's name, the tool, the app, the
-    site, the Shortcut; "" when there is nothing to name); an MCP tool's `server` label, with `server_gone` when
+    site, the Shortcut; "" when there is nothing to name, as for all of one server's destructive tools); an MCP tool's `server` label, with `server_gone` when
     that server was removed; and the block it is listed under, `parent_id` and `parent_title`: the commander's for a
     sub-session's grant (`sub_session`), else its own conversation's. A deleted conversation's grants are not
     listed (#799's tombstone, or a delete begun in this process), nor those of a sub-session under one."""
@@ -172,15 +175,20 @@ def _what(grant: PermissionGrant) -> str:
 
 async def _names(db: AsyncSession, grants: list[PermissionGrant]) -> dict[int, dict]:
     """S6: what each grant names, readably (see `list_grants`)."""
-    keys = {g.id: _MCP_KEY.fullmatch(g.target) for g in grants if g.kind == "mcp_tool"}
+    keys = {g.id: (_MCP_SERVER if g.kind == "destructive" else _MCP_KEY).fullmatch(g.target)
+            for g in grants if g.kind in ("mcp_tool", "destructive")}
     server_ids = {int(m.group(1)) for m in keys.values() if m}
-    servers = dict((await db.execute(select(MCPServer.id, MCPServer.label).where(
-        MCPServer.id.in_(server_ids)))).all()) if server_ids else {}
+    rows = (await db.execute(select(MCPServer).where(MCPServer.id.in_(server_ids)))).scalars().all() if server_ids else []
+    servers = {s.id: s.label for s in rows}
+    by_key = {mcp_server_key(s): s.label for s in rows}
     tools = dict((await db.execute(select(Tool.key, Tool.external_name).where(
         Tool.key.in_([g.target for g in grants if g.id in keys])))).all()) if keys else {}
     apps = await _app_names(db, [g for g in grants if g.kind == "app"])
     out: dict[int, dict] = {}
     for g in grants:
+        if g.kind == "destructive":                 # the whole server's, so no tool is named
+            out[g.id] = {"name": "", "server": by_key.get(g.target, ""), "server_gone": g.target not in by_key}
+            continue
         if g.id in keys:
             key, server = keys[g.id], int(keys[g.id].group(1)) if keys[g.id] else None
             out[g.id] = {"name": tools.get(g.target) or (key.group(2) if key else g.target),

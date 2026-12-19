@@ -36,6 +36,9 @@ export interface AskCardProps {
   commandWhole?: boolean;
   /** D7: the step cannot be taken back (a send, a payment), whatever its risk row says. */
   irreversible?: boolean;
+  /** A D7 step whose yes may last longer than this time: its "how long" rows (`options`) are drawn all the same, so what
+   *  the yes covers is on the card before the click. Off, such a card draws none and its yes is this time only. */
+  irreversibleRows?: boolean;
   /** D7: what the list under the command is ("会删掉：", "会发给：" …), named for the action. */
   touchesLabel?: string;
   /** D7: the machine the step runs on, said apart from the action's own targets ("在 deploy@host 上"). */
@@ -98,8 +101,8 @@ export function AskCard(p: AskCardProps) {
   const [open, setOpen] = useState(false);
   const look = useCardLook();
   const step = look.look === "step";
-  // D7: a step that cannot be taken back. In the window's conversation it offers no "how long" (this time only), starts on
-  // Cancel and ⌘⏎ does nothing: only a click on its red button does it.
+  // D7: a step that cannot be taken back. In the window's conversation it offers no "how long" (this time only, but for
+  // `irreversibleRows`), starts on Cancel and ⌘⏎ does nothing: only a click on its red button does it.
   const irreversible = step && (p.irreversible === true || p.riskRow?.level === "irreversible");
   // MUST NOT REGRESS: with several cards on screen, ⌘⏎ / esc are the oldest waiting card's only (`look.keys`).
   const top = useLayer(p.keys !== false && look.keys);
@@ -202,7 +205,7 @@ export function AskCard(p: AskCardProps) {
             {p.context.map((c, i) => (<li key={i} className="flex items-center gap-2">{c.icon}<span>{c.text}</span></li>))}
           </ul>
         )}
-        {irreversible ? null : <div ref={rowsRef}>{p.options}</div>}
+        {irreversible && !p.irreversibleRows ? null : <div ref={rowsRef}>{p.options}</div>}
         <div className="flex flex-wrap gap-2.5 pb-0.5 pt-1">
           {safeDefault ? [declineButton, allowButton] : [allowButton, declineButton]}
           {p.actions?.map((a, i) => (

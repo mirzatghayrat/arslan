@@ -201,8 +201,9 @@ async def test_the_agent_browser_starts_on_about_blank_and_unnames_its_socket_fi
         calls = FAKES["calls"]
         # Arslan's own first call: no network (the tunnel serves nobody yet), not the model's step
         assert calls[0] == ("browser_navigate", {"url": "about:blank"}, None)
-        assert calls[1][0] == "browser_snapshot" and calls[1][2] == tunnels[0].root == 4242
-        assert worker.url is None
+        assert calls[1][0] == agent_browser.PAGE_TOOL               # #1398: its own second, on the same blank page
+        assert calls[2][0] == "browser_snapshot" and calls[2][2] == tunnels[0].root == 4242
+        assert worker.seen == {}
         assert not [p for p in launch.rglob("*") if p.is_socket()]
         assert launched[0].env["TMPDIR"] == str(launch)         # wherever the data folder is
     finally:

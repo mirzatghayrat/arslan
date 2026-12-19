@@ -4,7 +4,7 @@ language (SMART-8, card-purposes.json `card`), and a run-later card shows what i
 - an app card (Hands) names the step and its element in the app, not "Use Notes?";
 - a site card names the action, the element and the site, not "Act on <origin>?";
 - an AppleScript card names the apps the script tells, not "Run this AppleScript?";
-- an MCP tool flagged destructive says it can delete or overwrite data, unlike a harmless call's card;
+- an MCP tool that may delete or change things says it may delete or overwrite data, unlike a harmless call's card;
 - NET-a/b's card for a site is in the user's language (the web shows a `network` title as already in it);
 - a run-later card shows the text written (a plist's Label, program and schedule first), cleaned and capped.
 The model's own texts keep naming each card in English (`model_title`).
@@ -112,8 +112,8 @@ def in_a_job(monkeypatch):
 
 async def test_a_site_card_names_the_action_the_element_and_the_site(in_a_job, monkeypatch):
     from server.services import agent_browser
-    monkeypatch.setattr(agent_browser, "current_url", lambda: "https://shop.example/cart?x=1")
-    await hands_tools.BrowserClickExecutor().execute({"element": "Buy now" + SLIPPED})
+    monkeypatch.setattr(agent_browser, "last_seen", lambda _who: agent_browser.Page("https://shop.example", "D1"))
+    await hands_tools.BrowserClickExecutor().execute({"element": "Buy now" + SLIPPED, "ref": "e1"})
     [card] = in_a_job.calls
     assert card["kind"] == "site"
     assert card["title"] == ("Cliquer sur Buy now sur https://shop.example, puis continuer à agir sur ce site")
@@ -182,7 +182,7 @@ async def test_a_destructive_mcp_card_says_it_can_delete_or_overwrite_data(monke
 def test_the_english_mcp_headings():
     assert card_purpose.heading("mcpTool", server="files", tool="write_file") == "Use files’s write_file?"
     assert card_purpose.heading("mcpDestructive", server="files", tool="rm" + SLIPPED) == \
-        "Use files’s rm? It can delete or overwrite data there"
+        "Use files’s rm? It may delete or overwrite data there"
 
 
 # ── the network card (NET-a/b) ────────────────────────────────────────────────

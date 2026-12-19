@@ -1,0 +1,106 @@
+{
+  "ask-marked": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "files/delete_file",
+    "detail": "{\"path\": \"/a\"}",
+    "title": "Use files’s delete_file? It may delete or overwrite data there",
+    "options": [
+      "once",
+      "conversation"
+    ],
+    "always_label": "",
+    "perm_kind": "destructive"
+  },
+  "ask-silent": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "files/silent",
+    "detail": "{\"path\": \"/a\"}",
+    "title": "Use files’s silent? It may delete or overwrite data there",
+    "options": [
+      "once",
+      "conversation"
+    ],
+    "always_label": "",
+    "perm_kind": "destructive"
+  },
+  "ask-ordinary": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "files/write_file",
+    "detail": "{\"path\": \"/a\"}",
+    "title": "Use files’s write_file?",
+    "options": [
+      "once",
+      "conversation"
+    ],
+    "always_label": "",
+    "perm_kind": "mcp_tool"
+  },
+  "ask_risky-marked": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "files/delete_file",
+    "detail": "{\"path\": \"/a\"}",
+    "title": "Use files’s delete_file? It may delete or overwrite data there",
+    "options": [
+      "once",
+      "conversation"
+    ],
+    "always_label": "",
+    "perm_kind": "destructive"
+  },
+  "ask_risky-silent": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "files/silent",
+    "detail": "{\"path\": \"/a\"}",
+    "title": "Use files’s silent? It may delete or overwrite data there",
+    "options": [
+      "once",
+      "conversation"
+    ],
+    "always_label": "",
+    "perm_kind": "destructive"
+  },
+  "ask_risky-ordinary": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "files/write_file",
+    "detail": "{\"path\": \"/a\"}",
+    "title": "Use files’s write_file?",
+    "options": [
+      "once",
+      "conversation"
+    ],
+    "always_label": "",
+    "perm_kind": "mcp_tool"
+  },
+  "full_access-marked": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "files/delete_file",
+    "detail": "{\"path\": \"/a\"}",
+    "title": "Use files’s delete_file? It may delete or overwrite data there",
+    "options": [
+      "conversation",
+      "once"
+    ],
+    "always_label": "",
+    "perm_kind": "destructive"
+  },
+  "full_access-silent": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "files/silent",
+    "detail": "{\"path\": \"/a\"}",
+    "title": "Use files’s silent? It may delete or overwrite data there",
+    "options": [
+      "conversation",
+      "once"
+    ],
+    "always_label": "",
+    "perm_kind": "destructive"
+  }
+}

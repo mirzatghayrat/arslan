@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { appleScriptRisk } from "../../lib/scriptRisk";
@@ -57,6 +57,15 @@ export function scopeToSend(options: string[] | undefined, chosen: string | unde
   return shown.find((o) => o !== "always");
 }
 
+/** What the window puts on the wire for a yes: a scope longer than this time only when that choice was drawn on that card
+ *  (`drawn`, told by `ScopeChoice`), whatever the card's code or the order of the frame's options says. Otherwise this
+ *  time, or no scope where the card doesn't offer that: the server then takes its narrowest choice. */
+export function sentScope(options: string[] | undefined, chosen: string | undefined, drawn: readonly string[], alwaysLabel?: string): string | undefined {
+  const scope = scopeToSend(options, chosen, alwaysLabel);
+  if (scope === undefined || scope === "once" || drawn.includes(scope)) return scope;
+  return visibleScopes(options, alwaysLabel).includes("once") ? "once" : undefined;
+}
+
 /** 0.1.61 (plan R14): the permission kinds whose Allow is drawn red — the step pays, or cannot be
  *  undone. The one definition, for every card that carries the frame's `perm_kind`; the names are
  *  checked against the server's `permissions.KINDS` by tests/server/test_card_kinds.py. */
@@ -109,6 +118,13 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
   const noteScope = look.noteScope;
   const tickedWords = ticked ? words(ticked) : "";
   useEffect(() => { noteScope?.(tickedWords); }, [noteScope, tickedWords]);
+  const rows = shown.length >= 2 || shown.includes("always");
+  const noteDrawn = look.noteDrawn;
+  const drawnKey = rows ? shown.join("|") : "";
+  useLayoutEffect(() => {
+    noteDrawn?.(drawnKey ? drawnKey.split("|") : []);
+    return () => noteDrawn?.([]);
+  }, [noteDrawn, drawnKey]);
   // A card drawn again in another place (its step row appeared, the list opened) keeps the row it had ticked.
   const draftId = look.look === "step" ? look.callId : undefined;
   useEffect(() => {
@@ -118,7 +134,7 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
   useEffect(() => {
     if (draftId && ticked) cardDrafts.set(draftId, { ...cardDrafts.get(draftId), scope: ticked });
   }, [draftId, ticked]);
-  if (shown.length < 2 && !shown.includes("always")) return null;
+  if (!rows) return null;
   if (look.look === "step") {
     // 0.1.66-final D3/D4 (board "卡 2"): one full-width row per choice; a click only selects it, nothing runs before "确认".
     return (

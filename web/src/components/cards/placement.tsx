@@ -110,7 +110,7 @@ export function CardsEnd({ conversationId }: { conversationId?: string }) {
 
 /** A card in the list AskSlot renders. */
 export interface PlacedCard { key: string; callId: string; seq: number; stepKey?: string; tag?: string; keys: boolean;
-                              noteScope: (words: string) => void; noteTitle: (title: string) => void; node: ReactNode }
+                              noteScope: (words: string) => void; noteDrawn: (options: string[]) => void; noteTitle: (title: string) => void; node: ReactNode }
 
 /** Places each card in its host, in one answer guard: 500 ms after any card appears, leaves, or moves (to another host, or up the
  *  list), nothing answers any of them; a scroll or a change in size of the conversation around them holds them too. */
@@ -177,7 +177,7 @@ export function PlacedCards({ cards, endExtra }: { cards: PlacedCard[]; endExtra
   }, [own]);
   const draw = (card: PlacedCard) => (
     <div key={card.key} ref={keep(card.callId)} data-waiting-card={card.callId} className="w-full">
-      <CardLookScope value={{ look: "step", keys: card.keys, callId: card.callId, tag: card.tag, noteScope: card.noteScope,
+      <CardLookScope value={{ look: "step", keys: card.keys, callId: card.callId, tag: card.tag, noteScope: card.noteScope, noteDrawn: card.noteDrawn,
         noteTitle: card.noteTitle, inView: () => inView(card.callId), reveal: () => reveal(card.callId) }}>
         {card.node}
       </CardLookScope>

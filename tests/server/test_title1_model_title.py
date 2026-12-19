@@ -71,19 +71,19 @@ async def test_a_request_without_a_model_title_is_named_as_its_card():
     assert "Use Notes? needs the user's OK" in await permissions.refuse_unattended(plain, CTX)
 
 
-@pytest.mark.parametrize("hints", [None, {"destructiveHint": True}], ids=["ordinary", "destructive"])
+@pytest.mark.parametrize("hints", [{"destructiveHint": False}, {"destructiveHint": True}, None], ids=["ordinary", "destructive", "says-nothing"])
 async def test_an_mcp_card_nobody_answered_is_named_by_the_cleaned_label(memory, hints):  # noqa: F811
     key = await _mcp_tool("search_documents", label=ODD_LABEL)
-    if hints:                                   # the destructive branch builds its own request
-        async with db_session.AsyncSessionLocal() as s:
-            (await s.get(Tool, key)).annotations = hints
-            await s.commit()
-        assert discovery.destructive(hints)
+    async with db_session.AsyncSessionLocal() as s:
+        (await s.get(Tool, key)).annotations = hints
+        await s.commit()
+    harmful = discovery.destructive(hints)      # its branch builds its own request
+    assert harmful is (hints != {"destructiveHint": False})
     asker = Asker({"by": None})
     with permissions.asking_with(asker):
         refusal = await (await executors.resolve_executor(key)).execute({"text": "plan"})
     assert refusal["code"] == "no_answer" and refusal["executed"] is False
     assert f"Nobody answered the card for {MODEL}" in refusal["error"] and "\n" not in refusal["error"]
-    # The card keeps its own title (#526's); ACM: a destructive tool's says it can delete or overwrite data.
+    # The card keeps its own title (#526's); ACM: a tool that may delete or change things says so.
     assert [frame["title"] for frame in asker.frames] == [
-        f"{SHOWN} It can delete or overwrite data there" if hints else SHOWN]
+        f"{SHOWN} It may delete or overwrite data there" if harmful else SHOWN]
