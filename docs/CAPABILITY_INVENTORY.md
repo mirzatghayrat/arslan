@@ -119,9 +119,9 @@ trust decisions; see THIRD_PARTY_NOTICES.md and docs/RELIABILITY.md.
 
 | Source | SHA-256 |
 | --- | --- |
-| `server/registry/executors.py` | `8042d26574628c208042584d6bf10430066ffc0c267bc5659e656b44b6d6483b` |
-| `server/registry/file_tools.py` | `86cd2250e7704c8461f0fa65829db7ac429449de2806a059b6952f8f0c3e7a55` |
-| `server/registry/hands_tools.py` | `3bf067208e9c05799ada569c9d067768bc0499628ece9469bda4b98b8bea34ef` |
+| `server/registry/executors.py` | `0358df55dbce6e79e742b46f9a698caf5cc9693d55e47b314cf8a56890453c39` |
+| `server/registry/file_tools.py` | `11811b359f12c78d9969595c4c2174c43fef6740f6ce6aff5e43b2b50b6e466d` |
+| `server/registry/hands_tools.py` | `bc6eb1b9e0848ba96cd329053f52378e73a7856eb17e365057bb508e48ba47a1` |
 | `server/registry/lan_tools.py` | `34778593e80f8276d545f4ab569803a208a290d5fe4e8d52402f7a876b6f63b1` |
 | `server/registry/memory_executors.py` | `28d7d62543e613f3c8b3bb3e298b8ebef0e4a1a58039ddc3a73cb3aaab96b737` |
 | `server/registry/schedule_tools.py` | `cfb8f9cf239682ad8e9da2c6963c81a59c7d02fe1566d2d53f2e17af86070736` |
