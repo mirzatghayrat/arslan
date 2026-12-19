@@ -371,6 +371,8 @@ def _measure():
     return misses, new_read_asks, writes, reads
 
 
+# The full corpus is 83,544 rows in one test: about 120 s on a slow hosted runner, the suite's whole per-test limit.
+@pytest.mark.timeout(600 if FULL else 120)
 def test_the_option_between_corpus_has_no_miss_and_no_new_read_ask():
     """Measured on the full corpus (QUOTED_ARGS_EVIDENCE_FULL=1, 67,440 write and 16,104 read rows): before this,
     10,053 write rows missed (4,437 ran with no card, 5,616 asked as `publish` instead of `secret-write`); after it,
