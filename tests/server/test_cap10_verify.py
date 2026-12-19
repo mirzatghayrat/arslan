@@ -475,7 +475,7 @@ async def test_the_time_limits_hold(tmp_path, runs, cards, monkeypatch):
         short = await EXECUTORS["verify"].execute({"folder": "proj"})
     finally:
         await engine.dispose()
-    assert [r["timeout_s"] for r in runs] == [terminal_exec.MAX_TIMEOUT_S, 15]
+    assert [r["timeout_s"] for r in runs] == [600, 15]      # its own ten minutes, not run_command's hour
     assert (short["code"], short["executed"]) == ("time_limit", False)
 
 

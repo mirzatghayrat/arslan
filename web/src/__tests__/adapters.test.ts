@@ -49,14 +49,14 @@ describe("toUiSettings", () => {
     expect(ui.apiKeySearch).toBe("");
   });
 
-  it("task_usd_cap reads as dollars: $2 by default or when unusable, at most $100 (K4a)", () => {
+  it("task_usd_cap reads as dollars: $10 by default or when unusable, at most $100 (K4a)", () => {
     const read = (v: string | undefined) => toUiSettings({ task_usd_cap: v } as any).taskUsdCap;
     expect(read("5")).toBe(5);
     expect(read("7.5")).toBe(7.5);
-    expect(read("")).toBe(2);
-    expect(read(undefined)).toBe(2);
-    expect(read("abc")).toBe(2);
-    expect(read("0")).toBe(2);
+    expect(read("")).toBe(10);
+    expect(read(undefined)).toBe(10);
+    expect(read("abc")).toBe(10);
+    expect(read("0")).toBe(10);
     expect(read("500")).toBe(100);
   });
 

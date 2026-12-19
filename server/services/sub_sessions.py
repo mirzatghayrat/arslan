@@ -79,7 +79,7 @@ BRIEF_SOURCE = "brief"
 MAX_CHILDREN = {1: 4, 2: 2}
 MAX_ALIVE = 6
 #: SUB3 (the user, 2026-11-07): what one tree's sub-sessions may spend together is this many times the per-run dollar
-#: cap (K4a, Settings → Advanced; $2 by default, so $6), besides each run's own cap. Read where that cap is read
+#: cap (K4a, Settings → Advanced; $10 by default, so $30), besides each run's own cap. Read where that cap is read
 #: (`settings_service.task_usd_cap`), so it follows it: no cap, no tree limit. Step and token limits are each run's.
 TREE_CAP_MULTIPLIER = 3
 #: SUB3 (card, rule 6): all a sub-session is offered. No browser (there is one, shared by every run), no Hands, no

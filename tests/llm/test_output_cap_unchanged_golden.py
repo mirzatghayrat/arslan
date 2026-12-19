@@ -1,9 +1,8 @@
-"""v0.1.64: the per-model output cap for OpenAI-compatible and Gemini keys leaves Claude and official
-DeepSeek requests exactly as they were.
+"""The exact requests Claude and official DeepSeek get, output cap included.
 
 The golden file was recorded on main before that change (52ad7457), and regenerated on purpose in v0.1.66 when
-a streamed Claude request on Anthropic's host began opening at its 16,384 ceiling (the streamed payload's
-max_tokens only; test_claude_opens_at_ceiling.py).
+a streamed Claude request on Anthropic's host began opening at its 16,384 ceiling, then at the model's documented
+maximum (the streamed payload's max_tokens only; test_claude_opens_at_ceiling.py).
 Regenerate ONLY on purpose:
 ARSLAN_UPDATE_GOLDEN=1 pytest tests/llm/test_output_cap_unchanged_golden.py
 """

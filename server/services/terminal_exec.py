@@ -89,7 +89,10 @@ GIT_CONFIG_ENV = {"GIT_TEMPLATE_DIR": ""}
 SHELL = ("/bin/bash", "-p")
 DEFAULT_TIMEOUT_S = 120
 MIN_TIMEOUT_S = 5
-MAX_TIMEOUT_S = 600
+MAX_TIMEOUT_S = 3600        # run_command's: the model's to set, never past what the run has left (`executors._command_seconds`)
+#: Ten minutes, for what isn't run_command's own limit: verify's test run, and how long a background start's shell may
+#: leave something holding its output. Also what a command may always ask for near a run's wrap-up.
+SHORT_MAX_TIMEOUT_S = 600
 MAX_OUTPUT_CHARS = 30_000
 # 0.1.62 F1: what one stream (stdout or stderr) may hold in memory while a command runs. Output
 # used to be read whole at the end, so a command that floods its output could take all the
@@ -155,6 +158,7 @@ def fold_repeats(text: str, min_run: int = 3) -> str:
 
 
 def timeout_of(value) -> int:
+    """run_command's limit for what the model asked, before what the run has left."""
     try:
         seconds = int(value)
     except (TypeError, ValueError):

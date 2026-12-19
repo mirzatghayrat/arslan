@@ -51,7 +51,7 @@
     "system": "SYS"
    },
    {
-    "max_tokens": 16384,
+    "max_tokens": 128000,
     "messages": [
      {
       "content": "ping",
@@ -130,7 +130,7 @@
     "system": "SYS"
    },
    {
-    "max_tokens": 16384,
+    "max_tokens": 128000,
     "messages": [
      {
       "content": "ping",

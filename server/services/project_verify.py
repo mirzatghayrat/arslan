@@ -46,7 +46,7 @@ MAX_BYTES = 300 * 1024 * 1024
 #: A config file read to decide the runner is at most this big; a bigger one is not read.
 _CONFIG_MAX = 1024 * 1024
 _SCAN_MAX = 5000
-DEFAULT_TIMEOUT_S = 300         # a smoke test; the model may ask for up to terminal_exec.MAX_TIMEOUT_S
+DEFAULT_TIMEOUT_S = 300         # a smoke test; the model may ask for up to terminal_exec.SHORT_MAX_TIMEOUT_S
 STDOUT_TAIL = 3000
 STDERR_TAIL = 1500
 
@@ -475,7 +475,7 @@ _DEPTH_MAX = 4096           # folders held open at once while removing; deeper i
 _STEPS_MAX = 400_000        # entries looked at in one removal, so a process still writing there can't hold it forever
 _SECONDS_MAX = 20.0         # and the time one removal may take, for the same reason
 #: An old copy newer than this may belong to an earlier Arslan's verify still running beside this one (its longest time
-#: limit is terminal_exec.MAX_TIMEOUT_S, far less): it is left for a later start, and reported.
+#: limit is terminal_exec.SHORT_MAX_TIMEOUT_S, far less): it is left for a later start, and reported.
 _OLD_IDLE_S = 6 * 3600
 
 
