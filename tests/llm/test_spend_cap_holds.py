@@ -95,7 +95,8 @@ async def test_below_the_floor_no_request_is_sent_and_the_message_names_the_spen
             text = await tool_loop._budget_closing([], None, 0.0, state)
     finally:
         runtime_messages.selected_locale = runtime_messages_selected
-    assert "spend cap" in text and "write the report" in text and "a.md" in text
+    assert text.startswith("I stopped here: this turn reached its work limit (dollar limit).")    # the old closing
+    assert "write the report" in text                                                            # the plan's open step
     assert "“continue”" in text and "Dollar limit per task" in text and "Settings → Advanced" in text
     assert "output limit" not in text and "progress" not in text
 
@@ -118,12 +119,13 @@ async def test_a_repeat_after_a_cut_never_passes_the_money_left():
 
 
 async def test_a_cut_made_by_the_money_is_a_spend_cut_and_is_not_repeated():
-    from server.orchestrator import model_step, turn_answer
+    from server.orchestrator import model_call, model_step, turn_answer
     budget = _spent(6.0)
     assert await limit_sent(DEAR, budget, max_tokens=128_000) < 128_000 and budget.usd_clamped
+    budget.usd = 9.9                  # and now the money left does not pay for a closing answer
     with eb.scope(budget):
         assert turn_answer._why(SimpleNamespace(finish_reason="length"), []) == "spend"
-        assert model_step.repeat_change(SimpleNamespace(), None) is None
+        assert model_step.repeat_change(SimpleNamespace(), model_call.TurnRecovery()) is None
     plain = eb.run_budget()
     await limit_sent(DEAR, plain, max_tokens=16_384)
     with eb.scope(plain):
@@ -228,3 +230,162 @@ async def test_the_run_wraps_up_early_when_the_money_left_pays_for_only_about_on
         await limit_sent(model, budget, messages=ping, max_tokens=128_000)
         budget.usd = 0.2                                  # under 0.5 / 1.5
         assert budget.soft_reached() is wraps
+
+
+# --- review of #1403: answers cut with money left, blame, messages sent mid-turn, cards, every path -------------
+
+BIG = [{"role": "system", "content": "SYS"}, {"role": "user", "content": "word " * 100_000}]     # ~125k tokens
+
+
+def _cut_provider(model, sent, out):
+    """Replies cut at the limit: `out(limit)` output tokens, then a finished reply for a continuation."""
+    def handler(request):
+        limit = json.loads(request.content)["max_tokens"]
+        sent.append(limit)
+        cut = len(sent) == 1
+        return httpx.Response(200, json={**REPLY, "stop_reason": "max_tokens" if cut else "end_turn",
+                                         "usage": {"input_tokens": 3, "output_tokens": out(limit) if cut else 5}})
+    return AnthropicProvider(model=model, api_key="k", transport=httpx.MockTransport(handler))
+
+
+async def _recover(budget, sent, *, after=None):
+    from server.orchestrator import model_call, model_step
+    p = _cut_provider(DEAR, sent, lambda limit: limit)
+    with eb.scope(budget):
+        first = await p.chat(list(BIG), max_tokens=128_000)
+        budget.note_output(first.usage["output_tokens"])
+        if after:
+            after(budget)
+        state = model_call.TurnRecovery()
+        adapter = SimpleNamespace(_provider=SimpleNamespace(output_ceiling=128_000, max_tokens=8_192,
+                                                            streamed_max_tokens=128_000))
+
+        async def request(extra=None, max_tokens=None):
+            return await p.chat(list(BIG) + (extra or []), max_tokens=max_tokens)
+        return await model_step._recover_truncation(adapter, first, request, state, lambda: 100.0)
+
+
+async def test_an_answer_cut_by_the_money_is_continued_while_a_closing_answer_is_affordable():
+    """A dear model with 125k tokens of context, $5 spent: the first limit is cut by the money, and the cut answer
+    is still continued (before this PR it was); every limit sent stays inside the money left."""
+    sent: list = []
+    budget = _spent(4.66)
+    resp = await _recover(budget, sent)
+    assert len(sent) == 2 and resp.finish_reason == "stop"
+    assert all(worst_cost(DEAR, n, BIG) <= 10.0 - 4.66 for n in sent) and sent[0] < 128_000
+
+
+async def test_with_no_money_for_a_closing_answer_the_cut_answer_is_not_continued():
+    sent: list = []
+    resp = await _recover(_spent(4.66), sent, after=lambda b: setattr(b, "usd", 9.5))
+    assert len(sent) == 1 and resp.finish_reason == "length"
+
+
+async def test_a_reply_that_ended_at_the_endpoints_own_lower_limit_is_not_blamed_on_the_money():
+    from server.orchestrator import model_step, turn_answer
+    sent: list = []
+    budget = _spent(3.0)
+    p = _cut_provider(DEAR, sent, lambda limit: 16_384)
+    with eb.scope(budget):
+        first = await p.chat(list(BIG), max_tokens=128_000)
+        assert budget.usd_clamped and sent[0] > 16_384
+        budget.note_output(first.usage["output_tokens"])        # what the adapter does with every reply
+        assert turn_answer._why(SimpleNamespace(finish_reason="length"), []) == "cut"
+        assert model_step._output_clamped() is False
+        budget.note_output(sent[0])                              # a reply that used up what the money allowed
+        budget.last_output_clamped = budget.usd_clamped = True
+        assert turn_answer._why(SimpleNamespace(finish_reason="length"), []) == "spend"
+
+
+async def test_the_adapter_tells_the_budget_how_much_the_reply_used():
+    from arslan.llm.adapter import LLMAdapter
+    sent: list = []
+    adapter = LLMAdapter("anthropic", DEAR, api_key="k")
+    adapter._provider = _cut_provider(DEAR, sent, lambda limit: 16_384)
+    budget = _spent(3.0)
+    with eb.scope(budget):
+        await adapter.chat("SYS", "word " * 100_000, max_tokens=128_000)
+    assert sent[0] > 16_384 and budget.last_output_clamped is False and budget.usd_clamped is False
+
+
+def test_a_message_sent_mid_turn_is_not_read_when_its_request_would_not_go():
+    """Before it is marked read, the same money check the request itself will meet: a stop here hands it back."""
+    from server.orchestrator import tool_loop
+    budget = _spent(9.0)
+    budget.closing_usd = 2.0                       # the price of a closing answer at the last request
+    with pytest.raises(eb.BudgetExceeded):
+        tool_loop._check_before_steers(budget)
+    enough = _spent(5.0)
+    enough.closing_usd = 2.0
+    tool_loop._check_before_steers(enough)         # money enough: it goes
+
+
+def test_a_job_card_names_the_money_and_the_real_amount():
+    from server.services import background_jobs
+    base = {"limits": {}, "used": {}, "soft_limits": {}, "stop_reason": None}
+    stopped = background_jobs.budget_stop_of({**base, "stop_reason": "usd", "spend": {"usd": 7.6, "usd_cap": 10.0}},
+                                             pause_reason="task_budget_exhausted", tier="standard")
+    assert stopped["used"] == "$7.60" and stopped["limit"] == "$10.00"
+    early = background_jobs.budget_stop_of(
+        {**base, "spend": {"usd": 4.7, "usd_cap": 10.0, "closing_usd": 2.7}},
+        pause_reason="task_budget_exhausted", tier="standard")
+    assert early["reason"] == "usd" and early["used"] == "$4.70"
+
+
+def test_the_money_left_survives_a_restart_with_the_closing_price():
+    budget = eb.run_budget()
+    budget.usd, budget.closing_usd = 4.7, 2.7
+    assert eb.Budget.from_snapshot(budget.snapshot()).soft_reached()
+
+
+async def test_every_path_that_sends_a_charged_request_passes_the_price_check(monkeypatch):
+    """One test for all: each entry point of each provider, and the native searches, with $0.30 left on a dear model,
+    sends a limit its money pays for (a path that skipped the price check would send its full default)."""
+    from arslan.llm import anthropic_search, deepseek_search
+    from arslan.llm.providers.gemini_provider import GeminiProvider
+    from server.registry import search_providers
+    sent: list = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        sent.append(body.get("max_tokens") or body.get("max_completion_tokens")
+                    or body["generationConfig"]["maxOutputTokens"])
+        return httpx.Response(500, json={})
+    transport = httpx.MockTransport(handler)
+    ping = [{"role": "user", "content": "ping"}]
+    from arslan.llm.providers.openai_provider import OpenAIProvider
+    anth = lambda: AnthropicProvider(model=DEAR, api_key="k", transport=transport)      # noqa: E731
+    oai = lambda: OpenAIProvider(model="gpt-5.6-sol", api_key="k", transport=transport)  # noqa: E731
+    gem = lambda: GeminiProvider(model="gemini-2.5-pro", api_key="k", transport=transport)  # noqa: E731
+
+    async def drain(provider):
+        async for _ in provider.chat_stream(list(ping)):
+            pass
+    paths = [(anth, 50e-6, lambda p: p.chat(list(ping))), (anth, 50e-6, lambda p: p.chat(list(ping), stream=True)),
+             (anth, 50e-6, drain), (oai, 20e-6, lambda p: p.chat(list(ping))), (oai, 20e-6, drain),
+             (gem, 10e-6, lambda p: p.chat(list(ping))), (gem, 10e-6, lambda p: p.chat(list(ping), stream=True)),
+             (gem, 10e-6, drain)]
+    for make, out_price, call in paths:
+        sent.clear()
+        with eb.scope(_spent(9.7)):
+            try:
+                await call(make())
+            except Exception:       # noqa: BLE001 — the fake endpoint answers 500; only the limit sent matters
+                pass
+        assert sent and sent[0] * out_price <= 0.3, (make, call, sent)
+    asked: list = []
+
+    async def fake_search(*_a, max_tokens, **_k):
+        asked.append(max_tokens)
+        return {}
+    for module, provider_class in ((anthropic_search, search_providers.AnthropicNativeProvider),
+                                   (deepseek_search, search_providers.DeepSeekNativeProvider)):
+        monkeypatch.setattr(module, "native_search", fake_search)
+        monkeypatch.setattr(search_providers, "_account_usage", lambda *a, **k: None)
+        asked.clear()
+        with eb.scope(_spent(9.9999)):          # $0.0001 left: the 2,048 a search asks for is not affordable
+            try:
+                await provider_class("http://x", "k").search("q")
+            except (eb.BudgetExceeded, Exception):      # noqa: BLE001
+                pass
+        assert asked == [] or asked[0] < provider_class.MAX_TOKENS

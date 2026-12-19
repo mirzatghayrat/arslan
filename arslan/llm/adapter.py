@@ -222,6 +222,9 @@ class LLMAdapter:
         from arslan.llm.usage_weight import cache_split, charged_tokens
         usd = self._usd(u)
         usage_sink.report(total, charged=charged_tokens(u), usd=usd)
+        from arslan import execution_budget
+        if (budget := execution_budget.current()) is not None and tout is not None:
+            budget.note_output(tout)
         usage_sink.report_detail(
             tokens_in=tin,
             tokens_out=tout,

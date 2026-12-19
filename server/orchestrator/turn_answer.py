@@ -52,7 +52,10 @@ def _why(resp, tool_calls) -> str:
     finish = getattr(resp, "finish_reason", None)
     if finish == "length":
         from arslan.execution_budget import current
-        return ("spend" if getattr(current(), "usd_clamped", False) else "clamp") if model_step._output_clamped() else "cut"
+        budget = current()
+        if budget is not None and budget.last_output_clamped and budget.usd_clamped:
+            return "spend"
+        return "clamp" if model_step._output_clamped() else "cut"
     return {"context_length": "window", "content_filter": "declined"}.get(finish, "empty")
 
 

@@ -116,6 +116,7 @@ class Budget:
     # costs at the last priced request (the wrap-up point moves up to two of them before the cap).
     usd_clamped = False
     closing_usd = 0.0
+    granted = 0
 
     def __init__(self, limits: Limits | None = None, *, soft: Limits | None = None,
                  usd_cap: float | None = None):
@@ -204,6 +205,7 @@ class Budget:
                 or type(unpriced) is not int or unpriced < 0):
             raise ValueError("invalid execution budget spend")
         budget.usd, budget.usd_cap, budget.unpriced_requests = float(usd), cap, unpriced
+        budget.closing_usd = float(spend.get("closing_usd") or 0.0)
         return budget
 
     def usd_left(self) -> float | None:
@@ -271,8 +273,14 @@ class Budget:
         by_tokens = min(requested_output, self.limits.output_tokens_per_request,
                         max(MIN_OUTPUT_TOKENS, self.limits.tokens - self.tokens))
         granted = min(by_tokens, money)
-        self.last_output_clamped, self.usd_clamped = granted < requested_output, money < by_tokens
+        self.last_output_clamped, self.usd_clamped, self.granted = granted < requested_output, money < by_tokens, granted
         return granted
+
+    def note_output(self, tokens: int) -> None:
+        """A reply that ended well under a limit the money set was not cut by it (the endpoint's own lower limit
+        was): the money is not to blame for that cut."""
+        if self.usd_clamped and tokens < 0.95 * self.granted:
+            self.last_output_clamped = self.usd_clamped = False
 
     def tool(self):
         self.check()
@@ -314,6 +322,7 @@ class Budget:
                 # K4a off switch (v0.1.64): always recorded, so a run with no dollar cap (usd_cap None) is
                 # restored with none; a snapshot without "spend" is from before K4a and gets the default.
                 "spend": {"usd": round(self.usd, 6), "usd_cap": self.usd_cap,
+                          **({"closing_usd": round(self.closing_usd, 6)} if self.closing_usd else {}),
                           "unpriced_requests": self.unpriced_requests},
                 **({"context_events": list(self.context_events)} if self.context_events else {}),
                 **({"history": dict(self.history)} if self.history else {})}

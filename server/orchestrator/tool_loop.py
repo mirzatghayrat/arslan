@@ -1001,19 +1001,31 @@ async def _budget_closing(trace: list, ws_root, started: float, state: TurnState
     from server.services import runtime_messages
     locale = await runtime_messages.selected_locale()
     budget = current()
-    if state is not None and budget is not None and budget.stop_reason == "usd":
-        from server.orchestrator.turn_answer import _unfinished_message     # the spend cap: what is open, how to go on
-        return await _unfinished_message(state, locale, "spend")
     reason = runtime_messages.render(f"limit_{budget.stop_reason}", locale) \
         if budget is not None and budget.stop_reason else "?"
     pages = sum(1 for t in trace if t.get("tool") in ("web_extract", "browser_open")
                 and (t.get("result") or {}).get("ok"))
     saved = agent_status.owned_outputs(trace, ws_root, started)
-    if not saved:
-        return runtime_messages.render("budget_closing_unsaved", locale, reason=reason, sources=pages)
     where = f" ({agent_status.home_relative(ws_root)})" if ws_root is not None else ""
-    return runtime_messages.render("budget_closing_saved", locale, reason=reason, sources=pages,
-                                   files=", ".join(saved) + where)
+    text = (runtime_messages.render("budget_closing_saved", locale, reason=reason, sources=pages,
+                                    files=", ".join(saved) + where) if saved else
+            runtime_messages.render("budget_closing_unsaved", locale, reason=reason, sources=pages))
+    if state is not None and budget is not None and budget.stop_reason == "usd":
+        # The spend cap: the old closing, then the plan's open step (if the turn has one) and how to go on.
+        step = next((i for i in (state.plan.items if state.plan else [])
+                     if i.get("status") != "done" and i.get("text")), None)
+        if step:
+            text += "\n" + runtime_messages.render("cut_off_step", locale, step=" ".join(str(step["text"]).split())[:120])
+        text += "\n" + runtime_messages.render("cut_off_spend_go", locale)
+    return text
+
+
+def _check_before_steers(budget) -> None:
+    """K9b: a message read mid-turn is marked read only when the request carrying it can go: the tokens and dollars
+    too, as the provider checks them when it sends (a stop here hands the message back)."""
+    budget.check_request()
+    if (left := budget.usd_left()) is not None and left < budget.closing_usd:
+        budget.stop("usd")          # the money left does not pay for even a closing answer
 
 
 async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
@@ -1432,7 +1444,7 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     if state.steers:
         # K9b: this request carries them, once it is sure to go (its tokens and dollars too, which the
         # provider checks as it sends; a stop here hands them back).
-        budget.check_request()
+        _check_before_steers(budget)
         await _commit_steers(state.steers, conversation_id)
     stream = _StepStream(turn_text) if turn_text is not None else None
     try:
