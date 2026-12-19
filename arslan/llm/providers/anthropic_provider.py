@@ -587,7 +587,7 @@ class AnthropicProvider(BaseLLMProvider):
             payload["max_tokens"] = max_tokens
         elif stream and payload["max_tokens"] == self.max_tokens:      # not a bounded critique's short cap
             payload["max_tokens"] = self.streamed_max_tokens
-        payload["max_tokens"] = model_request(payload["max_tokens"])
+        payload["max_tokens"] = model_request(payload["max_tokens"], self.model, payload)
         from arslan.execution_checkpoint import save
         await save("before_model")
         # A resend (param_heal, or output_fallback at 8,192 when the cap was refused) follows an error status,
@@ -675,7 +675,7 @@ class AnthropicProvider(BaseLLMProvider):
                 "use chat() for tool-calling turns")
         payload = {**self._payload(messages, temperature), "stream": True}
         from arslan.execution_budget import model_request
-        payload["max_tokens"] = model_request(payload["max_tokens"])
+        payload["max_tokens"] = model_request(payload["max_tokens"], self.model, payload)
         from arslan.execution_checkpoint import save
         await save("before_model")
         async for piece in param_heal.stream(self.endpoint_fingerprint(), payload, self._stream_attempt):

@@ -212,7 +212,7 @@ class DeepSeekNativeProvider(SearchProvider):
         from arslan.execution_budget import model_request
         from arslan.llm.deepseek_search import native_search
         payload = await native_search(self.base_url, self._api_key, query, model=self.MODEL,
-                                      max_uses=self.MAX_USES, max_tokens=model_request(self.MAX_TOKENS))
+                                      max_uses=self.MAX_USES, max_tokens=model_request(self.MAX_TOKENS, self.MODEL, query))
         _account_usage(payload.get("usage") or {}, searches=successful_searches(payload), native=type(self))
         return self.parse(payload, num_results)
 
@@ -252,7 +252,7 @@ class AnthropicNativeProvider(SearchProvider):
         from arslan.execution_budget import model_request
         from arslan.llm.anthropic_search import native_search
         payload = await native_search(self.base_url, self._api_key, query, model=self.MODEL,
-                                      max_uses=self.MAX_USES, max_tokens=model_request(self.MAX_TOKENS))
+                                      max_uses=self.MAX_USES, max_tokens=model_request(self.MAX_TOKENS, self.MODEL, query))
         _account_usage(payload.get("usage") or {}, searches=successful_searches(payload), native=type(self))
         return self.parse(payload, num_results)
 

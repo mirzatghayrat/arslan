@@ -915,7 +915,7 @@ async def run_native(**kwargs) -> dict:
             stopped.closing = await _stop_records(request, state)
         if not host_turn or background_jobs.inside_job():
             raise                       # workers and jobs record the stop themselves
-        text = await _budget_closing(trace, state.ws_root, state.started)
+        text = await _budget_closing(trace, state.ws_root, state.started, state)
         if not any((t.get("result") or {}).get("ok") for t in trace) and (records := await _stop_records(request,
                                                                                                          state)):
             # Nothing ran, so the closing alone names nothing: what was blocked and what is left, from the records.
@@ -995,12 +995,15 @@ async def _stop_records(request: TurnRequest, state: TurnState) -> str:
         return ""
 
 
-async def _budget_closing(trace: list, ws_root, started: float) -> str:
+async def _budget_closing(trace: list, ws_root, started: float, state: TurnState | None = None) -> str:
     from arslan.execution_budget import current
     from server.orchestrator import agent_status
     from server.services import runtime_messages
     locale = await runtime_messages.selected_locale()
     budget = current()
+    if state is not None and budget is not None and budget.stop_reason == "usd":
+        from server.orchestrator.turn_answer import _unfinished_message     # the spend cap: what is open, how to go on
+        return await _unfinished_message(state, locale, "spend")
     reason = runtime_messages.render(f"limit_{budget.stop_reason}", locale) \
         if budget is not None and budget.stop_reason else "?"
     pages = sum(1 for t in trace if t.get("tool") in ("web_extract", "browser_open")

@@ -235,7 +235,7 @@ class GeminiProvider(BaseLLMProvider):
         if tool_choice == "none" and payload.get("tools"):
             # The forced wrap-up keeps the same declarations and may not call one (K1).
             payload["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
-        payload["generationConfig"]["maxOutputTokens"] = model_request(self.max_output_tokens)
+        payload["generationConfig"]["maxOutputTokens"] = model_request(self.max_output_tokens, self.model, payload)
         from arslan.execution_checkpoint import save
         await save("before_model")
         # A resend (param_heal, output_fallback) follows an error status, raised before any body is read.
@@ -319,7 +319,7 @@ class GeminiProvider(BaseLLMProvider):
         self._last_stream_usage = None
         from arslan.execution_budget import model_request
         payload = self._payload(messages, temperature)
-        payload["generationConfig"]["maxOutputTokens"] = model_request(self.max_output_tokens)
+        payload["generationConfig"]["maxOutputTokens"] = model_request(self.max_output_tokens, self.model, payload)
         from arslan.execution_checkpoint import save
         await save("before_model")
         async for piece in output_fallback.stream(self.endpoint_fingerprint(), payload,

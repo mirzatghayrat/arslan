@@ -67,6 +67,11 @@ MIN_OUTPUT_TOKENS = 16_384
 # cap / HARD_OVER_SOFT and stops at the cap. Only responses with a known price count (prices.usd_for_usage):
 # a local model or one missing from the price table spends nothing here, and the token cap still holds.
 DEFAULT_USD_CAP = 10.0
+# The cap holds per request, not only before it: a request's output limit is cut to what the money left pays for
+# (input of this very request first). Below this many output tokens no request is sent: enough for a short
+# closing answer (about 3,000 words; a thinking model's reasoning shares it). While a run is not yet wrapping up,
+# a request also leaves the price of one such closing answer, so the run ends with a summary, not silence.
+USD_FLOOR_OUTPUT = 4096
 MAX_USD_CAP = 100.0
 _ENV = {"model_requests": "MODEL_REQUESTS", "tool_calls": "TOOL_CALLS", "tokens": "TOKENS",
         "wall_seconds": "WALL_SECONDS", "output_tokens_per_request": "OUTPUT_TOKENS",
@@ -107,6 +112,10 @@ class Budget:
     # True when the last model_request granted fewer output tokens than were
     # asked for: a "length" cut then means "budget", not "raise the limit".
     last_output_clamped = False
+    # True when the money, not the token budget, made that grant smaller; closing_usd: what one closing answer
+    # costs at the last priced request (the wrap-up point moves up to two of them before the cap).
+    usd_clamped = False
+    closing_usd = 0.0
 
     def __init__(self, limits: Limits | None = None, *, soft: Limits | None = None,
                  usd_cap: float | None = None):
@@ -197,6 +206,13 @@ class Budget:
         budget.usd, budget.usd_cap, budget.unpriced_requests = float(usd), cap, unpriced
         return budget
 
+    def usd_left(self) -> float | None:
+        """What the dollar cap, and a shared tree limit, still allow; None with no cap."""
+        left = [self.usd_cap - self.usd] if self.usd_cap is not None else []
+        if self.shared_usd is not None:
+            left.append(self.shared_usd[1] - self.shared_usd[0] - self.usd)
+        return min(left) if left else None
+
     def soft_reached(self) -> bool:
         """True once a soft limit (background jobs and conversational turns) is met:
         time to wrap up."""
@@ -205,7 +221,8 @@ class Budget:
             self.model_requests >= soft.model_requests or self.tool_calls >= soft.tool_calls
             or self.tokens >= soft.tokens or time.monotonic() - self.started >= soft.wall_seconds)
         ) or (self.usd_cap is not None and self.usd >= self.usd_cap / HARD_OVER_SOFT) or (
-            self.shared_usd is not None and self.usd + self.shared_usd[0] >= self.shared_usd[1] / HARD_OVER_SOFT)
+            self.shared_usd is not None and self.usd + self.shared_usd[0] >= self.shared_usd[1] / HARD_OVER_SOFT) or (
+            self.closing_usd > 0 and (left := self.usd_left()) is not None and left <= 2 * self.closing_usd)
 
     def remaining_seconds(self) -> float:
         return max(0.0, self.limits.wall_seconds - self.elapsed())
@@ -236,12 +253,25 @@ class Budget:
         if self.usd_cap is not None and self.usd >= self.usd_cap:
             self.stop("usd")
 
-    def model_request(self, requested_output: int) -> int:
+    def model_request(self, requested_output: int, price: tuple[float, float, float] | None = None) -> int:
+        """`price`: (USD for this request's input, per input token, per output token) from `prices.request_price`,
+        None where unknown (then only the tokens limit it). With a cap the output limit is what the money left pays
+        for after the input; short of a closing answer (the floor) the request is not sent."""
         self.check_request()
+        money, left = requested_output, self.usd_left()
+        if price is not None and left is not None:
+            base, per_in, per_out = price
+            self.closing_usd = base + USD_FLOOR_OUTPUT * per_out
+            money = int((left - base) / per_out)
+            if money < min(USD_FLOOR_OUTPUT, requested_output):
+                self.stop("usd")
+            if not self.soft_reached():      # not wrapping up yet: this reply is read back as input by the closing request
+                money = int((left - base - self.closing_usd) / (per_out + per_in))
         self.model_requests += 1
-        granted = min(requested_output, self.limits.output_tokens_per_request,
-                      max(MIN_OUTPUT_TOKENS, self.limits.tokens - self.tokens))
-        self.last_output_clamped = granted < requested_output
+        by_tokens = min(requested_output, self.limits.output_tokens_per_request,
+                        max(MIN_OUTPUT_TOKENS, self.limits.tokens - self.tokens))
+        granted = min(by_tokens, money)
+        self.last_output_clamped, self.usd_clamped = granted < requested_output, money < by_tokens
         return granted
 
     def tool(self):
@@ -417,9 +447,14 @@ def governed(function):
     return wrapper
 
 
-def model_request(requested_output: int) -> int:
+def model_request(requested_output: int, model: str | None = None, payload: object = None) -> int:
+    """The one place every charged request passes (providers, native search): its output limit, kept inside the
+    dollar cap. `model` and `payload` (what is sent) price it; without them only the tokens limit it."""
     budget = current()
-    return budget.model_request(requested_output) if budget else requested_output
+    if budget is None:
+        return requested_output
+    from arslan.llm import prices
+    return budget.model_request(requested_output, prices.request_price(model, payload))
 
 
 def charge_tokens(tokens: int):

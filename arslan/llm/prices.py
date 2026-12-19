@@ -147,6 +147,35 @@ def _row(table: dict, model: str):
     return match
 
 
+def request_price(model: str | None, payload: object) -> tuple[float, float, float] | None:
+    """Spend-cap guard: (USD for this request's input, USD per input token, USD per output token), on the safe side, or None for a model
+    with no price (it spends nothing here, as `usd_for_usage`). The input is a size estimate of the payload (one third
+    over the repo's 4-chars-a-token one), all of it at the dearest of the plain and 5-minute cache-write price (a cached
+    read is cheaper; a 1-hour write is not covered), and over the long-prompt threshold at the long price. Peak prices."""
+    base = _row(PRICES, model) if model else None
+    if base is None:
+        return None
+    from arslan.context_budget import estimate_tokens
+    texts: list[str] = []
+
+    def walk(part: object) -> None:
+        if isinstance(part, str):
+            texts.append(part if len(part) < 20_000 or " " in part[:200] else "x" * 3_200)    # base64 is one image
+        elif isinstance(part, dict):
+            for key, value in part.items():
+                walk(key), walk(value)
+        elif isinstance(part, (list, tuple)):
+            for value in part:
+                walk(value)
+    walk(payload)
+    tokens = estimate_tokens("".join(texts)) * 4 // 3
+    (per_in, per_out), (_, write5, _) = base, _row(CACHE_PRICES, model) or (None, None, None)
+    if (long := _row(LONG_PROMPT_PRICES, model)) and tokens > long[0]:
+        (per_in, per_out), (_, write5, _) = long[1], long[2]
+    per_in = max(per_in, write5 or 0.0) / 1_000_000
+    return tokens * per_in, per_in, per_out / 1_000_000
+
+
 def _int(value) -> int | None:
     return value if type(value) is int and value >= 0 else None
 

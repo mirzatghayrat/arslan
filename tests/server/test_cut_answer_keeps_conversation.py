@@ -516,7 +516,8 @@ def _stop(reply, reason):
 
 def test_a_cut_reply_holding_tool_call_text_is_never_salvaged_and_says_it_is_not_finished(make_client, world):
     wire, *_ = world
-    cut = _stop(text_reply('{"tool": "web_search", "args": {"q": "x"}}', out=16384), "max_tokens")
+    # out=2000: six replies of a dear model at 16,384 would meet the $10 spend cap here, and the turn would say so
+    cut = _stop(text_reply('{"tool": "web_search", "args": {"q": "x"}}', out=2000), "max_tokens")
     p = wire([text_reply(PLAN), cut, cut, cut, cut, cut], False)
     client = make_client()
     send(client, "cut-9", ASK)
@@ -630,3 +631,15 @@ def test_the_lower_effort_is_on_the_repeat_alone(make_client, world):
     send(client, "cut-17", "继续")
     efforts = [b.get("output_config") for b in p.bodies]
     assert efforts == [None, None, {"effort": "low"}, None]          # the step after the repeat is back to the default
+
+
+def test_a_cut_made_by_the_money_says_the_spend_cap_and_not_the_output_limit(make_client, world):
+    """Replies of a dear model that each use 16,384 tokens meet the $10 cap; the cut that follows is the money's."""
+    wire, *_ = world
+    cut = _stop(text_reply('{"tool": "web_search", "args": {"q": "x"}}', out=16384), "max_tokens")
+    wire([text_reply(PLAN), cut, cut, cut, cut, cut], False)
+    client = make_client()
+    send(client, "cut-9", ASK)
+    send(client, "cut-9", "继续")
+    stored = [c for _i, role, c in rows(client, "cut-9") if role == "arslan"][-1]
+    assert "spend cap" in stored and "Dollar limit per task" in stored and "output limit" not in stored
