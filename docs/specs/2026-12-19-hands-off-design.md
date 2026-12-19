@@ -180,10 +180,15 @@ work); making browser tools resident (one `find_tools` call, 11 ms in the run).
 
 ### 6.6 Stage 3: delete
 
-- Code with no caller, each confirmed by search before removal: `server/services/classifier.py`,
-  `plugin_hook_runner.py`, `asc_draft_execution.py` with `server/connectors/app_store_connect/`,
+- Code with no caller, each confirmed by search before removal: `plugin_hook_runner.py`, `asc_draft_execution.py` with `server/connectors/app_store_connect/`,
   `server/media/comfyui.py`, `server/activation_trial.py`, the `ARSLAN_TOOL_PROTOCOL=legacy` path, expired
   `DELETE-BY` markers.
+- Not deleted: `server/services/classifier.py` with `scripts/dev/cls_measure.py`. Nothing calls them yet, but they are
+  W7's starting point (the pre-gate, the pass lines, the measurement runner). Its pre-gate answers "ask" whenever the
+  sandbox is off, which W7 has to change for the shape in section 12.
+- Checked on 2026-12-19 and still reached from product code, so they move to the D7 list as features, not dead
+  code: `server/connectors/app_store_connect/`, `server/media/comfyui.py`, `server/activation_trial.py`. The
+  `ARSLAN_TOOL_PROTOCOL=legacy` switch stays while the bench and its tests set it.
 - Features for the owner to approve on one list at that time (D7): the built-in browser already decided for
   removal, the projects board, goal mode, SSH and LAN, the multilingual docs site.
 - The classifier and the advisor are v0.1.68, in the shape of section 12.
