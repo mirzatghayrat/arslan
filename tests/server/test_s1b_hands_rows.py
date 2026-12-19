@@ -44,8 +44,10 @@ async def test_a_scheduled_runs_hands_refusal_is_listed_in_the_inbox(hands, kind
     assert hands.ops("press") == []
 
 
-@pytest.mark.parametrize("kind,call", _CALLS, ids=[k for k, _ in _CALLS])
-async def test_a_chat_turns_refusal_leaves_no_row(hands, kind, call):  # noqa: F811
+async def test_a_chat_turns_takeover_refusal_leaves_no_row(hands):  # noqa: F811
+    """Design item 10 (D6): acting in the browser and running a Shortcut or script are a chat turn's own now (asked on
+    its card; test_acting_tools_in_chat.py). Only the takeover is still background work only."""
+    call = dict(_CALLS)["takeover"]
     with pc.bind(pc.TaskMemoryContext(task_id="t", run_id="r", conversation_id="c1")), desktop_status.working("c1"):
         result = await call()
     assert result["code"] == "act_in_background" and "start_background_work" in result["error"]
