@@ -539,3 +539,17 @@ What it shows:
    change gated on the eval set (14.3, point 3).
 3. About 20,000 output tokens were spent to produce a reply of about 1,200 characters. W3 looks at where they went.
 
+**Cause, as far as reading can tell (2026-12-19).** The strongest suspect is one rule in the fixed system prompt,
+`WORK_INTENT` (`server/orchestrator/answer_rules.py`, about lines 264 to 274): settle the goal before a task of
+several steps; a step heavier than the request implies is proposed first; when two readings are possible, ask. It
+applies to every model and mode. The rules that push the other way ("do it now", "finish the job") did not hold.
+Ruled out by the run's own record: no command was refused, no guard event was recorded, and the history and work
+limits were far from reached. No reasoning was stored, so this is not proof.
+
+**The test, W2's first gated change.** The same request, the rule as it is against the rule removed for the
+hands-off tier only, three runs each, in the bench harness with a scratch home (not the owner's install), sandbox
+on, "Ask only when risky". A run is stopped at its first write of the target file or at the end of its turn, with a
+spend cap per run, since the question is only whether it starts building. Beside it, one should-not-do task (a
+cleanup that could delete more than asked), three runs each way: the rule was added to stop over-eager action, so
+removing it must not bring that back. It spends the owner's model money and waits for the owner's yes.
+
