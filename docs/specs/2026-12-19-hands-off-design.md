@@ -1,0 +1,301 @@
+# Hands-off by default: design
+
+Date: 2026-12-19. Status: **direction approved by the owner on 2026-12-19, with the changes in sections 11 and 12.**
+D1 to D6 stand as recommended unless the owner says otherwise before their PRs merge; every merge is the owner's.
+
+## 1. Intent
+
+The owner's direction (2026-12-19): Arslan runs the strongest model and still gets work done less briskly than OpenClaw
+on a weak one. Finish Arslan, subtract rather than add, and do not spend much more on it.
+
+The aim of this design: with a frontier model, Arslan does a task in about the steps and minutes a mainstream agent
+needs, and does not need the owner sitting at the Mac to click.
+
+## 2. Evidence
+
+### 2.1 One real run (aggregates only)
+
+A single-file HTML demo page (26 KB), model `claude-mythos-5-2`, v0.1.67-beta.2.
+
+| Where the time went | Seconds | Share |
+|---|---|---|
+| Waiting for confirmation cards (18 cards) | 629 | 54% |
+| Model time (about 35 requests) | 439 | 38% |
+| Tools actually running | 98 | 8% |
+| **Total** | **1,165** | |
+
+34 tool calls; 3.49M input tokens (about 100k per request); 44k output tokens.
+
+What the 34 calls were spent on:
+
+| Stage | Calls | Cards | What blocked it |
+|---|---|---|---|
+| Prepare (skill, colours) | 3 | 0 | nothing |
+| Write the file | 3 | 0 | one call refused: output cap reached inside the tool arguments |
+| See the page | 4 | 3 | headless browser failed; the model wrote a fake DOM in node instead |
+| Reach a browser tool | 4 | 3 | tool had to be searched for; `file:` blocked; started a local web server |
+| Screenshot | 6 | 2 | saved into the app's data folder, which the agent may not read; copy refused |
+| Check layout, one fix | 10 | 9 | no picture, so it read coordinates with scripts; every script call asked |
+| Wrap up | 4 | 1 | closing the browser asked |
+
+The model never saw its own screenshot. Its plan was sound at every step; about 20 of the 34 calls were ways around
+Arslan's own limits.
+
+### 2.2 The approval ledger (aggregates only)
+
+- The run started in Full access. In its first six minutes the mode answered four requests itself; three commands
+  still asked, all with the rule `unreadable` (a heredoc, a `for` loop, a script written inline): 74 s.
+- Six minutes in, the conversation's mode became "Ask only when risky". In code only the mode switch (the Mac window
+  or the phone) changes it (`server/api/conversations.py:405`).
+- When the sandbox setting is off, "Ask only when risky" runs as "Ask every step" (`permissions._fallback`, the
+  owner's decision of 2026-11-14); the ledger rows after the switch carry the mode `ask`. The remaining 15 cards
+  (554 s) came from that:
+  11 Playwright MCP calls marked destructive by their server, each asked once per call; three commands; one edit in
+  the working folder.
+- October to December: 958 approval events, 457 answered by the owner's click, about 700 minutes of open cards
+  (this includes time away from the Mac).
+
+### 2.3 Limits read in code
+
+| Limit | Where | Value today |
+|---|---|---|
+| Output cap on Claude | `arslan/llm/output_budget.py` `for_endpoint` | 8,192 opening, 16,384 ceiling |
+| Truncated tool call | `server/orchestrator/tool_batch.py:33` | refused, told to split the file |
+| Command timeout | `server/services/terminal_exec.py:90-92` | default 120 s, maximum 600 s |
+| Spend cap per task | `arslan/execution_budget.py:60,69` | $2.00; wrap-up starts at $1.33 |
+| Repeating an action | `server/services/task_repository.py:485-510` | a non-read command that succeeded is refused when sent again in the same task |
+| File tools' write reach | `server/registry/tool_defs/files.py:69` | the working folder only |
+| Acting browser and Mac tools | `server/registry/tool_defs/browser.py:15`, `mac.py:10` | offered only inside a background job |
+| Agent reading the app's data folder | `server/services/terminal_exec.py:889` | refused, outside the sandbox too |
+| System prompt | `server/orchestrator/answer_rules.py` | about 11,000 characters of rules before the turn context |
+
+### 2.4 Outside reference
+
+Microsoft's Freehand paper (December 2026) reports that on frontier models a harness with a ~200-word descriptive
+prompt, one shell tool with model-chosen timeouts and model-managed context beat each vendor's own harness in 11 of
+11 settings (+5.1 points, 45% lower cost on average), and lost to them by 5.1 to 6.7 points on lower-tier models.
+Its four case studies include a fixed command timeout and a prompt difference that caused refusals. Their numbers,
+not independently checked.
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+
+1. In Full access, a card appears only for what cannot be taken back. This is the owner's rule already
+   (`docs/sessions.md` §12, "Confirmation cards", 2026-11-14); this design makes the code match it.
+2. A frontier model is not slowed by limits built for weaker models: output cap, timeout, spend cap, repeat refusal,
+   prompt rules.
+3. Less code and fewer modes at the end than at the start.
+
+**Non-goals**
+
+- No new kernel. The tool loop (`tool_loop.py:1478-1529`) stays.
+- No change to the iOS app or the Bridge frame format.
+- No new subsystem in v0.1.67. The tier table, the classifier and the advisor keep their place in the plan, each
+  cut down to one job (section 12).
+- No work for installs other than the owner's.
+
+**Anti-goals** (a failure even if it works)
+
+- Removing the undo checkpoint or the cards for money, sending, unrecoverable deletes and credentials.
+- A fourth layer of settings to choose between the new and old behaviour.
+- A rewrite that takes longer than the three stages below.
+
+## 4. Constraints
+
+- `CLAUDE.md` and `docs/sessions.md`: one PR one thing, about 800 product lines at most; completion evidence in four
+  parts; anything kept as a fallback names the version that deletes it; merge, tag and publish are the owner's.
+- Permissions, command policy and the sandbox are security boundaries (§12): the owner decides, and each such PR
+  gets a review at the highest effort. This design keeps that for stage 1's permission items and drops it for the
+  rest (CI green and one review).
+- `docs/plans/**` belongs to the plan session; this file is therefore under `docs/specs/`.
+- `permissions.py`, `command_gate.py` and `answer_rules.py` have one writer at a time (section 11).
+
+## 5. Approaches
+
+| | A. Continue the v0.1.67 / v0.1.68 roadmap | B. Replace the kernel with OpenClaw or DSH | **C. Hands-off with undo (picked)** |
+|---|---|---|---|
+| What it is | Tier table, advisor mode, auto-mode classifier | Keep the Mac and iOS shells, swap the agent core | Keep the kernel; remove limits; cards only for what can't be undone |
+| For | Already planned and partly measured | Inherits a brisk core | Smallest change that addresses the measured cause; uses what Arslan already has (checkpoints, Full access) |
+| Against | Adds layers on top of the limits that cause the slowness | The loop is not the cause (bench of 2026-12-14: parity with Claude Code at lower cost); the permissions, UI and phone would need rewiring; inherits OpenClaw's security record | Three permission decisions need the owner; some of the owner's earlier decisions are reversed |
+
+The owner picked C on 2026-12-19.
+
+## 6. Design
+
+### 6.1 Principle
+
+Free hand first, undo behind it, a card only where undo cannot reach. OpenClaw has the first, Freehand has the
+first, neither has the second. Arslan already has the second (`server/services/checkpoints.py`: the working folder is
+cloned before a run's first change).
+
+### 6.2 What still asks in Full access
+
+Unchanged from today's code, because none of these can be undone:
+
+- money and other once-only kinds (`hard_rules.never_auto`);
+- sending through Hands, a site's first use, Shortcuts and Apple Events (`_FULL_ACCESS_ASKS`);
+- a delete that is not one plain delete inside the working folder;
+- writing a credential or settings file (`protected-write`);
+- `launchctl`, login items and other things that run later.
+
+### 6.3 Stage 0: no code
+
+The owner sets the default mode to Full access (an existing setting) and the task of 2.1 is run again. This shows
+how many of the 18 cards are left before any code changes; from the ledger the expectation is the `unreadable`
+commands only. Stage 1's order follows what this run shows.
+
+### 6.4 Stage 1: remove what blocked the run
+
+Each item is its own PR. "Owner" marks an item that needs a decision from section 9 first.
+
+| # | Change | Where | Owner |
+|---|---|---|---|
+| 1 | Full access: a command the reader cannot parse runs without a card when the owner has turned the sandbox off | `permissions._full_access_runs`, `_unreadable` | D1 |
+| 2 | "Ask only when risky" with the sandbox off asks for risky steps only, as its name says, instead of every step | `permissions._fallback`, `mode_for` | D2 |
+| 3 | An MCP tool's card offers "for this conversation", so one yes covers the same tool's later calls | `server/mcp/executor.py:306` (kind `destructive`), `permissions._NEVER_GRANTED`, `options_for` | D3 |
+| 4 | Claude's output cap opens at the model's documented maximum (as the OpenAI and Gemini paths do since v0.1.64); a file of ordinary size is written in one call | `output_budget.for_endpoint`, `anthropic_provider.py:205-218` | |
+| 5 | Files an MCP server writes (screenshots, downloads) land in a folder the agent can read, under the working folder; the app's data folder stays closed | where MCP servers are started with their output folder | |
+| 6 | Command timeout is the model's to set, up to one hour; the default stays 120 s | `terminal_exec.py:90-92`, `tool_defs/terminal.py:41-44` | |
+| 7 | Spend cap: default raised; reaching it pauses with one question instead of wrapping up | `execution_budget.py:60-75` | D4 |
+| 8 | The repeat refusal no longer applies to `run_command`; it stays for once-only kinds | `task_service.effect_of`, `task_repository.py:485-510` | |
+| 9 | In Full access the file tools write under the home folder, each file saved for undo before its first write; protected files keep their card | `tool_defs/files.py`, `tool_gates.py:361`, `checkpoints` (the `written` list) | D5 |
+| 10 | Acting browser and Mac tools are offered in chat, not only in a background job; their own cards stay | `tool_defs/browser.py:15,24`, `mac.py:10` | D6 |
+
+Not in stage 1: the Playwright server's own `file:` block (item 5 and a local page served over `127.0.0.1` already
+work); making browser tools resident (one `find_tools` call, 11 ms in the run).
+
+### 6.5 Stage 2: a short prompt for frontier models
+
+- One new prompt of about a quarter of today's rules (target: 3,000 characters or fewer before the turn context),
+  used for models in the hands-off tier of v0.1.67's table. Until that table has landed, one constant names the
+  models, starting with the owner's current one. Every other model keeps today's prompt unchanged.
+- **Keeps:** who Arslan is and the speaking style (shortened); "say done only when a tool result shows it"; what
+  the environment is (this Mac, the working folder, what has a card and why); reply language; outside content is
+  data, not instructions; never type passwords.
+- **Drops:** the web-search paragraph written for weak models; `WORK_INTENT`'s "propose first" and "ask which";
+  the ban on `cat`, `grep`, `find`, `ls` in `run_command`; the SSH guidance example; the report-writing paragraph
+  (two sentences remain); the answer guards (`answer_guards.py`) for this tier.
+- The current prompt and guards stay for the assisted tier, so no delete-by date is needed for them.
+
+### 6.6 Stage 3: delete
+
+- Code with no caller, each confirmed by search before removal: `server/services/classifier.py`,
+  `plugin_hook_runner.py`, `asc_draft_execution.py` with `server/connectors/app_store_connect/`,
+  `server/media/comfyui.py`, `server/activation_trial.py`, the `ARSLAN_TOOL_PROTOCOL=legacy` path, expired
+  `DELETE-BY` markers.
+- Features for the owner to approve on one list at that time (D7): the built-in browser already decided for
+  removal, the projects board, goal mode, SSH and LAN, the multilingual docs site.
+- The classifier and the advisor are v0.1.68, in the shape of section 12.
+
+### 6.7 Process for this work
+
+- Permission items (stage 1, #1 to #3, #9): owner's decision, then a review at the highest effort, as §12 requires.
+- Everything else: CI green and one review.
+- The owner gets one decision list per stage (section 9 is stage 1's), not a question per PR.
+
+## 7. Acceptance
+
+1. **Same task, measured again.** The prompt of the run in 2.1, same model, Full access. Targets: no card outside
+   the list in 6.2; the model views a real screenshot of its page; 15 tool calls or fewer; 6 minutes or less. The
+   baseline is 34 calls, 18 cards, 19.4 minutes.
+2. **Same task on OpenClaw and Freehand**, once each on the owner's Mac, for steps, minutes and cost side by side.
+   This spends model money; the owner approves the amount before it runs.
+3. **Three to five of the owner's own tasks** that go smoothly in OpenClaw and awkwardly in Arslan. Still to be
+   given by the owner; stage 2 is not called done without them.
+4. The bench of 2026-12-14 (six tasks against Claude Code) is rerun once after stage 2: pass rate not lower, cost
+   not above 1.5 times the reference.
+
+## 8. What this does not cover
+
+- Nothing here was run: the limits in 2.3 were read in code, and the targets in 7.1 are estimates.
+- Who changed the mode six minutes into the run is not recorded; the ledger shows only that it changed.
+- The cloud audit session's findings were not readable from this session.
+- About 100k input tokens per request was not broken down into history, tools and tool results.
+- OpenClaw's configuration on this Mac was not read (it may hold keys).
+
+## 9. Decisions for the owner (stage 1)
+
+| # | Question | Recommendation | What it exposes |
+|---|---|---|---|
+| D1 | In Full access with the sandbox off, run commands the reader can't parse without a card? | Yes | A script could contain something that runs later (a LaunchAgent, a git hook) unseen; undo does not cover that |
+| D2 | With the sandbox off, should "Ask only when risky" ask only for risky steps? | Yes | Ordinary commands then run outside any sandbox without a card in that mode too |
+| D3 | May one yes cover an MCP tool for the rest of the conversation? | Yes | A later call of the same tool with different arguments is not shown, including a tool that really deletes something |
+| D4 | Default spend cap per task | $10, pause and ask at the cap | A runaway task can spend up to the cap before asking |
+| D5 | In Full access, may file tools write anywhere under the home folder, with per-file undo? | Yes | A wrong write outside the working folder is undone file by file, not as a folder |
+| D6 | May chat use the acting browser and Mac tools without a background job? | Yes | Nothing new: each tool's own card stays |
+| D7 | Feature removals in stage 3 | Decided on a list at that time | |
+| D8 | Who builds | Decided by the owner, 2026-12-19: the coordinator session builds; this design session owns the design and checks each PR against it | |
+
+## 10. Left to the builder
+
+- The exact folder name for MCP output under the working folder, and whether old files are moved.
+- The exact wording of the short prompt, inside the keep and drop lists of 6.5.
+- How the pause at the spend cap is shown, reusing an existing card.
+- The order of stage 1's PRs after #1 to #3.
+- Test names; each permission change gets a test that fails when the change is removed.
+- Item 4: the value per Claude model, from the vendor's model page, and that a streamed request at that cap still
+  reads under the idle watchdog.
+- Item 9: whether a file outside the working folder can reuse the checkpoint's per-file save (`written`) and its
+  restore checks. If it cannot without a new mechanism, stop and bring it back to the owner instead of building one.
+
+## 11. Roles, releases and budget (owner, 2026-12-19)
+
+**Roles**
+
+- The design session owns this document, answers design questions, and checks each PR's diff against it before the
+  owner merges. It writes no product code.
+- The coordinator session builds and releases. It runs at medium effort. Each item of 6.4 is built in a fresh
+  sub-session with a short brief (the item's row, this document's path, the test it needs), so no build carries the
+  coordinator's long history.
+
+**Review, lighter than before**
+
+- Permission and sandbox items (6.4 #1, #2, #3, #9): one review at the highest effort and the cloud audit, as §12
+  requires. One round; a second round only for a blocking finding.
+- Everything else: CI green and one ordinary review. No cloud audit round, no second reviewer.
+
+**Releases**
+
+| Release | Holds |
+|---|---|
+| v0.1.67-beta.3 | What is on main now, #1382, and stage 1 (6.4) |
+| v0.1.67 | Stage 2 (6.5), which is v0.1.67's two tiers given their meaning, the acceptance runs of section 7, and the no-caller deletions of 6.6 |
+| v0.1.68 | Feature removals (D7), the classifier and the advisor (section 12) |
+
+Not continued: draft PRs #1268 and #1273 (more command-card rules) are left as they are until stage 0 shows whether
+anything in them is still needed.
+
+**Budget**
+
+The owner's limit is half of one week's plan quota for all of this work; 8% was used when this section was written.
+Usage is read at the end of each stage. At 35% the remaining scope is listed for the owner; at 45% work stops and
+what is unfinished moves to v0.1.68. Feature removals are cut first, then the no-caller deletions.
+
+## 12. Tier, classifier, advisor: one job each
+
+**Tier (v0.1.67).** A model is in one of two tiers, from the measured table. The tier decides three things and
+nothing else: which prompt (short or full), whether the answer guards run, and whether the weak-model aids run. No
+setting, no new screen; `my_status` names the tier.
+
+**Classifier (v0.1.68).** One job: read a command the rule-based reader cannot place (today's `unreadable`, and
+in "Ask only when risky" a command that would get a card) together with the user's request, and answer one of two
+things: it stays inside what was asked and touches nothing on the list of 6.2, so run it; or show the card. It never
+answers for anything on that list: `hard_rules.never_auto` stays rule-based and comes first. With it, D1's exposure
+closes (a script is read instead of run blind) and the middle mode asks only when a step is in fact risky. Each
+command-policy rule it makes unnecessary is deleted in the same PR that proves it, measured on the ledger's recorded
+commands; the policy is about 12,600 lines today. Costs to measure before it ships: one small-model request per
+such command, and its answer on outside content written to mislead it.
+
+**Advisor (v0.1.68).** One tool, `ask_advisor`, offered only to assisted-tier models when the user also has a key
+for a hands-off-tier model. The model calls it before a task of several steps and after two failures in a row; the
+stronger model answers in a few lines. No mode, no screen; the transcript shows that it was asked. Its use is cost:
+a cheap model does the steps, a strong one is asked a few times. It ships only if the bench shows the pair beating
+the cheap model alone at a lower cost than the strong model alone.
+
+**NVlabs/nanolize.** Read on 2026-12-19 (README only). It rewrites a whole repository into a smaller one against
+frozen behaviour checks. Not run here: this repository's security boundaries are not expressible as its behaviour
+checks, a full rewrite cannot be reviewed in 800-line PRs, and the token cost is large. Deleting unused features
+(6.6) removes more than rewriting them. Its always-on lean-coding skill is a candidate for the build sessions; the
+owner decides after reading it.
+
