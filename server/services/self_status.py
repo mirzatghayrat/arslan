@@ -30,7 +30,8 @@ APPROVALS = {"plan": "plan: it only reads until the user presses Start (commands
              "ask_risky": "harmless commands run, the rest ask",
              "full_access": "full access: most commands run whatever their rules; money, launchctl, deletes it "
                             "can't place inside the working folder, open, crontab and login items, AppleScript and Shortcuts, credential files, outside the sandbox files that "
-                            "run later and unreadable commands, Hands' sending, sites, the network after outside "
+                            "run later and unreadable commands (in a chat turn from the window most of these run "
+                            "while the sandbox is switched off), Hands' sending, sites, the network after outside "
                             "content and the hard rules ask"}
 #: v0.1.66-beta.4 (D2): whether a command leaves the sandbox, said as it is: per call, never for a whole conversation.
 OUTSIDE = {"asks": "asks each time: only a command the model runs with outside_sandbox leaves it, after the user's "

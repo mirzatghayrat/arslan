@@ -251,6 +251,24 @@ _GRANTED_TASKS: set[str] = set()
 LAST_DECISION: ContextVar[Decision | None] = ContextVar("permissions_last_decision", default=None)
 
 
+#: D1 (the hands-off design, #1383): the turn was sent from the window, not from the iPhone. Set by the
+#: window's socket (`sent_from_window`); unset means no, so a run nobody marked keeps its card (`_unread_may_run`).
+FROM_WINDOW: ContextVar[bool] = ContextVar("permissions_from_window", default=False)
+#: D1: the command card being decided runs outside because the owner's sandbox setting is off, as the gate read it
+#: (`command_gate._command_card`); an unreadable setting reads on there, so this stays False.
+SANDBOX_OFF: ContextVar[bool] = ContextVar("permissions_sandbox_off", default=False)
+
+
+@contextlib.contextmanager
+def sent_from_window(yes: bool) -> Iterator[None]:
+    """Mark everything awaited inside as a turn the window sent, or not (`FROM_WINDOW`)."""
+    token = FROM_WINDOW.set(yes)
+    try:
+        yield
+    finally:
+        FROM_WINDOW.reset(token)
+
+
 @contextlib.contextmanager
 def asking_with(asker: Asker | None) -> Iterator[None]:
     """Bind the card surface for everything awaited inside (a turn, a job)."""
@@ -1050,6 +1068,40 @@ def _unreadable(detail: str) -> bool:
         return True
 
 
+#: D1: what a line the reader can't parse still asks for when its text names it, read with quotes and backslashes taken
+#: out: programs that drive other apps or run things later, and the usual calls that delete files from a script (the
+#: shell's own deletes are `_removes_files`'s, launchctl is `_launchctl`'s).
+_UNREAD_NAMES = re.compile(
+    r"osascript|applescript|appscript|scriptingbridge|crontab|\bshortcuts\W+run\b"
+    r"|\b(?:rmtree|removedirs|rmdir|unlink|rmSync|unlinkSync|rmdirSync)\b|\bos\.remove\b", re.IGNORECASE)
+
+
+def _unread_may_run() -> bool:
+    """D1 (the owner's decision of 2026-12-19, #1383): where Full access may answer a command the
+    reader can't parse outside the sandbox: the sandbox setting is off (`SANDBOX_OFF`), in a turn sent from the window
+    (`FROM_WINDOW`). Not in a background job, which copies the context of the turn that started it."""
+    from server.services import background_jobs
+    return SANDBOX_OFF.get() and FROM_WINDOW.get() and not background_jobs.inside_job()
+
+
+def _unread_names_an_ask(detail: str) -> bool:
+    """D1: whether a line the reader can't parse shows, in its text, something Full access still asks for: a rule of
+    `_FULL_ACCESS_ASKS` (`ask_rules` names only `unreadable` for such a line, so the rules are read here directly),
+    `open`, `at` or `batch` as a command, a name of `_UNREAD_NAMES`, a credential or settings file, or a file that
+    runs later. What the text doesn't show is the exposure D1 accepts."""
+    from server.services import run_later, terminal_policy as tp
+    texts = tp._detection_texts(detail)
+    plain = re.sub(r"[\"'\\]", "", detail)
+    return bool(
+        {key for key, _why in tp._layer_two(texts, tp._command_words(detail), text=detail, outside=True)}
+        & _FULL_ACCESS_ASKS
+        or tp._matches(re.compile(tp._CMD + r"(?:open|at|batch)" + tp._END, re.IGNORECASE), texts)
+        or _UNREAD_NAMES.search(plain)
+        or re.search(tp._PROTECTED_NAME_C.pattern, plain, re.IGNORECASE) or tp._PROTECTED_PATH_C.search(plain)
+        or set(tp.run_later_targets(detail)) - {tp.RUN_LATER_UNKNOWN}
+        or any(run_later.matches(word) for word in re.split(r"[^\w./~@-]+", plain) if word))
+
+
 def _full_access_runs(req: Request) -> bool:
     """#1266 row 4 (the user's decision of 2026-12-12; Claude Code's bypassPermissions skips every check but the user's
     deny rules): under Full access a command's card, and the card that lets one out of the sandbox, are answered by
@@ -1070,7 +1122,9 @@ def _full_access_runs(req: Request) -> bool:
         yes; at home a card that shows is asked, and a line the gate runs with no card there (a plain run-later
         write, alone or beside force-quitting) is a named known limit (SECURITY.md). The named risk: code that runs later, outside any
         sandbox, unseen (git hooks, a LaunchAgent, `.envrc`), or launchctl in a form the reader can't see. In the
-        sandbox the kernel holds those files and launchctl, so they aren't asked there;
+        sandbox the kernel holds those files and launchctl, so they aren't asked there. D1: a line it can't read is
+        answered with the sandbox setting off, in a turn sent from the window (`_unread_may_run`), unless its text shows
+        something this list asks for (`_unread_names_an_ask`);
       - a request that isn't well formed (no text; an outside card with no rule list): it fails closed.
     What never reaches a card (layer ①, Arslan's own data, critical paths) stays refused before this. Money, sending
     through Hands, sites, shortcuts, the network after outside content and the other once-only kinds are other kinds,
@@ -1112,6 +1166,8 @@ def _full_access_runs(req: Request) -> bool:
                          and req.target.startswith("rules:") else set())     # the card's own rule list, too
         if _removes_files(detail, named) and not _placed_inside(detail, CARD_WORK_FOLDER.get()):
             return False
+        if outside and req.kind == "command" and _unreadable(detail) and _unread_may_run():
+            return not _unread_names_an_ask(detail)
         return not (outside and (_unreadable(detail) or hard_rules._writes_run_later(replace(req, kind="command"))))
     except Exception:  # noqa: BLE001 — fails closed: a reading that breaks asks
         return False

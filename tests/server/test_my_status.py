@@ -68,7 +68,8 @@ ASKS, FULL = self_status.OUTSIDE["asks"], self_status.OUTSIDE["full_access"]
                                               "deletes it can't place inside the working folder, open, crontab and login items, AppleScript and "
                                               "Shortcuts, credential "
                                               "files, outside the sandbox files that run later and unreadable "
-                                              "commands, Hands' sending, sites, the network after outside content "
+                                              "commands (in a chat turn from the window most of these run while the "
+                                              "sandbox is switched off), Hands' sending, sites, the network after outside content "
                                               "and the hard rules ask"}),
 ])
 async def test_the_safety_settings_are_the_stored_ones(client, monkeypatch, tmp_path, sandbox, policy, lan, expected):

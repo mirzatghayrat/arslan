@@ -263,7 +263,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
         try:
             # 0.1.61: every turn asks on this window's cards (permissions.decide), Hands too.
             with desktop_status.working(conversation_id, title=title), permissions.asking_with(_window_asker), \
-                    host_run.watching_stop() as stopped:
+                    permissions.sent_from_window(not phone_turn["on"]), host_run.watching_stop() as stopped:
                 await coro
             # The work limit, the no-progress breaker or a stream cut after part of the answer: not "done".
             outcome = "needs_review" if stopped else "ok"

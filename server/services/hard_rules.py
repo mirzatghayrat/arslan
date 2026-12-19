@@ -170,11 +170,14 @@ NEVER_AUTO: tuple[HardRule, ...] = (
     # that one), never launchctl, `permissions._FULL_ACCESS_ASKS`, or, outside the sandbox, a write that runs later or
     # a line it can't read, nor a line that deletes or removes files unless it is one plain delete placed inside the
     # working folder by identity (design A, the user's decision typed 2026-12-12: `permissions._removes_files` /
-    # `_placed_inside`).
+    # `_placed_inside`). D1: with the sandbox setting off, in a turn sent from the window, it answers a line it can't
+    # read unless the text shows one of the asks (`permissions._unread_may_run`, `_unread_names_an_ask`).
     HardRule("full-access-launchctl", "user-only", "permissions", f"{_PERMS}:_full_access_runs",
              _T + "test_1266_full_access.py::test_full_access_still_asks_for_launchctl"),
     HardRule("full-access-delete", "user-only", "permissions", f"{_PERMS}:_full_access_runs",
              _T + "test_1266_full_access.py::test_design_a_a_line_that_deletes_keeps_its_card_unless_placed_inside"),
+    HardRule("full-access-unread", "user-only", "permissions", f"{_PERMS}:_unread_names_an_ask",
+             _T + "test_full_access_unread_sandbox_off.py::test_a_line_that_shows_one_of_these_still_asks"),
     HardRule("unknown-kind", "fails-closed", "permissions", f"{_PERMS}:_check",
              _T + "test_permissions.py::test_an_unknown_kind_raises_before_anything_is_asked_stored_or_recorded"),
     # HR-2a: the run_later kind is once only (the row above); a write request naming such a file is never auto too.

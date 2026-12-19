@@ -876,7 +876,8 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     # HR-3 part 1, the click-lift rule: in the sandbox the kernel holds the files that run later (HR-1). Wherever this
     # command would run outside it (a grant, the setting off, seatbelt unable to start), a write into one, by a direct
     # form or one `run_later_targets` can't read, is let through only by the user's click on this command's own card:
-    # never by the conversation's grant, a stored grant or rule, or the mode. Its card is this time only and names the
+    # never by the conversation's grant, a stored grant or rule, or the mode (but D1, `_command_card`: Full access's
+    # yes for a line that only can't be read, with the setting off). Its card is this time only and names the
     # file (`run_later`, the confirm callback's), and so is the outside card when the model asks to leave.
     # Text the reader doesn't understand is unknown there, so a hit too, all the way to the lift (⓪Plan's review,
     # blocker 2): only the user's click on its own card lets it run, never a yes recorded as a grant. Its card is a
@@ -1131,7 +1132,7 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
 async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id: str | None) -> dict | None:
     """The command's own card: layer ②, `unreadable`, "ask for every command", or layer ③ with no sandbox to run it
     in."""
-    from server.services import terminal_policy
+    from server.services import command_sandbox, terminal_policy
     command, argv, verdict = d.command, d.argv, d.verdict
     if confirm_command is None:
         # Layer ②, `unreadable`, "ask for every command", or layer ③ with no sandbox to run it in.
@@ -1158,10 +1159,17 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     # SMART-8: the model's reason reaches the ordinary card too (its purpose line, marked as Arslan's words). HR-3 review
     # round 1: as the card shows it, a url's userinfo off before the cut (`card_purpose.shown_name`).
     said = card_purpose.shown_name(args.get("why"), 300)
-    approved = await confirm_command(command, argv, **({"why": said} if said else {}), **d.net_kw,
-                                     **_delete_kw(d, d.run_outside), **d.out_kw,
-                                     **({"run_later": d.later_line} if d.lift and d.later_line else {}),
-                                     **({"let_out": True} if d.outside else {}))   # v0.1.66: it runs outside already
+    # D1: off by the setting as this check read it (a sub-session's, or one that can't be read, is on), where the
+    # outside floor can start: without seatbelt nothing would keep Arslan's data and keys from an unread script.
+    off = permissions.SANDBOX_OFF.set(not d.sandbox_on and command_sandbox.available())
+    try:
+        unread_runs = permissions.SANDBOX_OFF.get() and d.later == (terminal_policy.RUN_LATER_UNKNOWN,)
+        approved = await confirm_command(command, argv, **({"why": said} if said else {}), **d.net_kw,
+                                         **_delete_kw(d, d.run_outside), **d.out_kw,
+                                         **({"run_later": d.later_line} if d.lift and d.later_line else {}),
+                                         **({"let_out": True} if d.outside else {}))   # v0.1.66: it runs outside already
+    finally:
+        permissions.SANDBOX_OFF.reset(off)
     if not approved:
         result = {"ok": False, "error": _declined("user declined this command", "this command")}
         return result
@@ -1175,7 +1183,8 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     d.by_grant = d.by_grant and not d.unwrapped     # a bare run is the user's click on its card, not the grant
     d.net_clicked = d.net_due and decided is not None and decided.by == "user"
     d.clicked = decided is not None and decided.by == "user"
-    if d.lift and not d.clicked:
+    if d.lift and not d.clicked and not (unread_runs and decided is not None and decided.by == "mode"):
+        # D1: the mode's yes counts for a line that only can't be read (`permissions._unread_may_run`)
         return _run_later_refused(d.later)          # a yes that wasn't the user's click on this card (fails closed)
     return None
 
