@@ -6,6 +6,7 @@ closed file into the work folder. P8: a real project still runs."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import subprocess
 import sys
@@ -504,6 +505,153 @@ async def test_d_discover_runs_off_the_event_loop(home, monkeypatch):
     (home / "W" / "empty").mkdir()
     out = await _verify(home / "W" / "empty")
     assert out["code"] == "no_runner" and seen == [False]
+
+
+async def test_the_checks_against_the_closed_list_run_off_the_event_loop(home, monkeypatch):
+    """The closed list names each mounted disk's Trash, and each check looks at it: on the event loop, a stalled
+    external disk would freeze the whole server, not only this run."""
+    on_the_loop = set()
+    for name in ("_overlaps_protected", "_inside_closed", "_holds_closed", "_pinned_folders", "copy_project"):
+        def recorded(*args, _real=getattr(project_verify, name), _name=name, **kw):
+            on_the_loop.add((_name, threading.current_thread() is threading.main_thread()))
+            return _real(*args, **kw)
+        monkeypatch.setattr(project_verify, name, recorded)
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+
+    async def ran(command, **kw):
+        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace"}
+    from server.services import terminal_exec
+    monkeypatch.setattr(terminal_exec, "run", ran)
+    out = await _verify(_printer(home / "W" / "threads", reads=[]))
+    assert "code" not in out, out
+    assert on_the_loop == {(name, False) for name in ("_overlaps_protected", "_inside_closed", "_holds_closed",
+                                                      "_pinned_folders", "copy_project")}
+
+
+async def _run_with_seams(home, monkeypatch) -> dict:
+    """verify of a small project, its command standing in (no seatbelt needed)."""
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+
+    async def ran(command, **kw):
+        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "sandbox": "workspace"}
+    monkeypatch.setattr(terminal_exec, "run", ran)
+    return await _verify(_printer(home / "W" / "seams", reads=[]))
+
+
+async def test_every_check_of_a_run_has_a_descriptor_of_its_own(home, monkeypatch):
+    """Not only `_off_loop` itself: each of its callers in `run` goes through it."""
+    from server.services import root_pin
+    held, used = [], []
+    real_open = root_pin.open_folder
+    monkeypatch.setattr(root_pin, "open_folder", lambda text: held.append(real_open(text)) or held[-1])
+    for name in ("_inside_closed", "_holds_closed", "copy_project"):
+        def seen(*args, _real=getattr(project_verify, name), _name=name, **kw):
+            used.append((_name, kw["root"] if _name == "copy_project" else args[0]))
+            return _real(*args, **kw)
+        monkeypatch.setattr(project_verify, name, seen)
+    out = await _run_with_seams(home, monkeypatch)
+    assert "code" not in out, out
+    assert [name for name, _ in used] == ["_inside_closed", "_holds_closed", "_inside_closed", "copy_project"]
+    assert held[0] not in {fd for _, fd in used}
+
+
+@pytest.mark.parametrize("nth", [1, 2, 3, 4])
+async def test_no_descriptor_left_for_a_check_is_answered_never_raised(home, monkeypatch, nth):
+    """The process has no file descriptor left when a check needs its own: nothing ran, and the result says so."""
+    made, real = [], os.dup
+
+    def dup(fd):
+        made.append(fd)
+        if len(made) == nth:
+            raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+        return real(fd)
+    monkeypatch.setattr(project_verify.os, "dup", dup)
+    out = await _run_with_seams(home, monkeypatch)
+    assert out["code"] == "copy_failed" and out["executed"] is False and len(made) >= nth, out
+
+
+async def test_a_check_whose_thread_starts_after_the_stop_does_nothing(tmp_path, monkeypatch):
+    """The stopped run has closed the duplicate by then, and its number may be another file's."""
+    kept, worked = [], []
+
+    async def late(run):
+        kept.append(run)
+        raise asyncio.CancelledError
+    fd = os.open(tmp_path, os.O_RDONLY)
+    try:
+        monkeypatch.setattr(project_verify.asyncio, "to_thread", late)
+        with pytest.raises(asyncio.CancelledError):
+            await project_verify._off_loop(worked.append, fd)
+        kept[0]()
+        assert worked == []
+    finally:
+        os.close(fd)
+
+
+async def test_a_stopped_check_never_uses_a_number_given_to_another_file(tmp_path):
+    """#1373's max review, P3-2: the run is stopped while its check waits on a stalled disk, and closes the folder.
+    The thread goes on with a descriptor of its own, so a file opened since, under the freed number, is left alone."""
+    began, go, done = threading.Event(), threading.Event(), threading.Event()
+    seen = {}
+
+    def check(own):
+        began.set()
+        go.wait(10)
+        seen["own"], seen["is the folder"] = own, os.path.samestat(os.fstat(own), os.stat(tmp_path))
+        done.set()
+
+    fd = os.open(tmp_path, os.O_RDONLY)
+    call = asyncio.ensure_future(project_verify._off_loop(check, fd))
+    assert await asyncio.to_thread(began.wait, 10)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    os.close(fd)
+    other = os.open(tmp_path / "other", os.O_RDWR | os.O_CREAT)          # given the number just freed
+    try:
+        go.set()
+        assert await asyncio.to_thread(done.wait, 10)
+        assert other == fd and seen["is the folder"] and seen["own"] != other
+        assert os.path.samestat(os.fstat(other), os.stat(tmp_path / "other"))
+        for _ in range(200):                                             # the thread closes its own as it ends
+            if _closed_fd(seen["own"]):
+                break
+            await asyncio.sleep(0.01)
+        assert _closed_fd(seen["own"])
+    finally:
+        os.close(other)
+
+
+async def test_a_check_stopped_before_its_thread_began_leaves_nothing_open(tmp_path, monkeypatch):
+    """Nothing runs, and the duplicate made for the thread is closed; so is one whose check raises."""
+    made = []
+    real = os.dup
+    monkeypatch.setattr(project_verify.os, "dup", lambda fd: made.append(real(fd)) or made[-1])
+
+    async def never(work):
+        raise asyncio.CancelledError
+    fd = os.open(tmp_path, os.O_RDONLY)
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(project_verify.asyncio, "to_thread", never)
+            with pytest.raises(asyncio.CancelledError):
+                await project_verify._off_loop(lambda own: pytest.fail("ran"), fd)
+
+        def fails(own):
+            raise OSError("no")
+        with pytest.raises(OSError, match="no"):
+            await project_verify._off_loop(fails, fd)
+        assert len(made) == 2 and all(_closed_fd(n) for n in made) and not _closed_fd(fd)
+    finally:
+        os.close(fd)
+
+
+def _closed_fd(number: int) -> bool:
+    try:
+        os.fstat(number)
+    except OSError:
+        return True
+    return False
 
 
 @pytest.mark.macos

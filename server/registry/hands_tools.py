@@ -1833,7 +1833,9 @@ async def _readable(raw: str):
     from server.services import command_sandbox, workspace_paths
     roots, base = await file_tools._read_ctx()
     try:
-        path = workspace_paths.resolve_for_read(raw, roots, base=base)
+        # Off the event loop, as `outside` below: resolving a path may wait on the disk it names (an external disk can
+        # stall for minutes)
+        path = await asyncio.to_thread(workspace_paths.resolve_for_read, raw, roots, base=base)
     except (workspace_paths.AppData, workspace_paths.ArslanData, workspace_paths.SecretFile):
         return None, False, _path_refused(raw)
     except workspace_paths.PathEscape:
@@ -1848,12 +1850,20 @@ async def _readable(raw: str):
     text = raw.strip()
     if not (text.startswith("~") or text.startswith("/")):
         return None, False, _path_refused(raw)
-    path = Path(text).expanduser().resolve()
-    closed = [*command_sandbox.closed_to_reads(), *command_sandbox.unread_secrets()]
-    if workspace_paths.is_secret_name(path.name) or any(workspace_paths._within(path, c) for c in closed):
-        return None, False, _path_refused(raw)
-    from server.services.sandbox_profile import is_trash
-    if is_trash(path):
+    from server.services.sandbox_profile import is_trash, unreachable_trash
+
+    def outside() -> tuple[Path, bool]:
+        path = Path(text).expanduser().resolve()
+        closed = [*command_sandbox.closed_to_reads(), *command_sandbox.unread_secrets()]
+        try:
+            refused = workspace_paths.is_secret_name(path.name) or is_trash(path) or \
+                any(workspace_paths._within(path, c) for c in closed if not unreachable_trash(c))
+        except workspace_paths.PathEscape:
+            refused = True                  # can't be told apart from a closed folder: refused, with the one answer
+        return path, refused
+
+    path, refused = await asyncio.to_thread(outside)
+    if refused:
         return None, False, _path_refused(raw)
     return path, True, None
 
