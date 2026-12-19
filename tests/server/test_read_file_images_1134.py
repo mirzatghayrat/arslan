@@ -1143,3 +1143,11 @@ def test_no_construct_before_a_decoy_lets_a_frame_over_the_cap_through(monkeypat
             bypasses.append((name, walk, view))
     assert not bypasses, f"{len(bypasses)} bypasses of {accepted} accepted: {bypasses[:5]}"
     assert accepted                                       # the agreeing ones (comments, NETSCAPE with data) still pass
+
+
+@pytest.mark.parametrize("width, height, said", [(1280, 16384, True), (1280, 3000, False), (3000, 2000, False)])
+async def test_an_image_shrunk_until_it_cannot_be_read_says_so(ws, width, height, said):  # noqa: F811
+    """#1393: the same sentence an MCP tool's picture gets."""
+    (ws / "page.png").write_bytes(_png(width, height))
+    result = await read("page.png")
+    assert result["images"] and ("may be unreadable" in result["content"]) is said
