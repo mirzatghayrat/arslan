@@ -438,3 +438,28 @@ them. Read on 2026-12-19 through subagent summaries; the design session did not 
 
 Cost: W4 rises by one point for the eval set. The total is about 31.
 
+### 14.4 Decisions after measurement (2026-12-19)
+
+- **D1 is withdrawn; its PR is closed unmerged.** Measured on the gate alone (no command was run; the builder's
+  subagent's figures, not re-run): of 211 ways to write a command that reads a credential store, or reads outside the
+  working folder and sends to the network, 62 went from "card" to "runs" under D1. Matching on text recovers about 46;
+  16 cannot be caught by text because the path is assembled when the script runs. The condition in 14.3, point 1
+  cannot be met, so 6.4 item 1 is not built.
+- **With the sandbox on, the same commands already run without a card** (in the sandbox, with no network:
+  `command_gate.py`, `_runs_offline_unread`). So the recommended state needed no change for them.
+- **D2 is withdrawn** for the same reason: it loosens only the state with the sandbox off, which nothing requires.
+  6.4 item 2 is not built. With the sandbox off, "Ask only when risky" keeps asking every step, and says why.
+- **6.4 item 9 (D5) waits for stage 0.** Writing outside the working folder without a card is the published shape's
+  third step (the classifier), not its second.
+- **Found on main, not caused by this work:** in Full access with the sandbox off, a plainly written upload of a
+  private key runs without a card. That is what the state means, and it must say so. W1 gains one small item: the
+  sandbox switch and the mode strip state, in Full access with the sandbox off, that commands can read keys and reach
+  the network with nothing in between. No details of the command are written in public issues.
+- **To verify (read in code, not tested):** inside the sandbox a command can delete things undo does not bring back:
+  temporary and cache folders, build output and dependency folders, `.env` and key files in the working folder, and
+  anything in a folder past the checkpoint's limits. The first two groups can be rebuilt. For secret files the
+  builder proposes the smaller of two fixes: the checkpoint keeps them, or deleting them asks.
+
+W1 after these decisions: items 3 (MCP card scope), 4, 5, 6, 7 and 8 (done or in review), 10 (tools offered in chat),
+and the notice above. Items 1 and 2 are dropped; item 9 waits.
+
