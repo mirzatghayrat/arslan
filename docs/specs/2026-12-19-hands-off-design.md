@@ -142,6 +142,12 @@ Unchanged from today's code, because none of these can be undone:
 
 ### 6.3 Stage 0: no code
 
+Corrected on 2026-12-19: the owner had switched the sandbox off as an experiment (Claude Code appeared to run
+without one) and it made Arslan ask more, not less. Nothing needs it off. So stage 0 is: sandbox on, default mode
+Full access, the task of 2.1 again. That state is the recommended one and the first acceptance run. D2 (loosening
+"Ask only when risky" with the sandbox off) is not built unless this run shows a need; D1 stays as built
+(conservative). The original text follows.
+
 The owner sets the default mode to Full access (an existing setting) and the task of 2.1 is run again. This shows
 how many of the 18 cards are left before any code changes; from the ledger the expectation is the `unreadable`
 commands only. Stage 1's order follows what this run shows.
