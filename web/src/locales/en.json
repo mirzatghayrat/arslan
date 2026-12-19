@@ -1364,7 +1364,7 @@
   "remembered": {
     "title": "Remembered answers",
     "desc": "Everything you answered “In this conversation” or “Always” on a card is here. Take one back and the same thing asks you again next time.",
-    "never": "Paying, sending, submitting and deleting (outside the working folder) are asked every time and never remembered, so they are not here. A “Once” or “For this task” answer ends with its task, so it is not here either.",
+    "never": "Paying, sending, submitting and deleting (outside the working folder) are asked every time and never remembered, so they are not here. (A connected server’s tool that can delete is here if you allowed it for a conversation.) A “Once” or “For this task” answer ends with its task, so it is not here either.",
     "always": "Always",
     "conversation": "In this conversation",
     "none": "None",
@@ -1397,6 +1397,7 @@
       "workspace_write": "In this conversation, Arslan may write in the “{{name}}” folder without asking",
       "schedule": "In this conversation, Arslan may create scheduled tasks without asking",
       "mcp_tool": "In this conversation, Arslan may use {{server}}’s “{{name}}”, with any arguments",
+      "destructive": "In this conversation, Arslan may use {{server}}’s “{{name}}”, with any arguments, even to delete or overwrite data there",
       "app": "In this conversation, Arslan may look at and act in “{{name}}”",
       "site": "In this conversation, Arslan may click and type on {{name}}",
       "shortcut": "In this conversation, Arslan may run the Shortcut “{{name}}”",

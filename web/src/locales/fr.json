@@ -1364,7 +1364,7 @@
   "remembered": {
     "title": "Réponses mémorisées",
     "desc": "Tout ce que vous avez répondu « Dans cette conversation » ou « Toujours » sur une carte est ici. Retirez-le, et la même chose vous sera redemandée la prochaine fois.",
-    "never": "Payer, envoyer, soumettre et supprimer (hors du dossier de travail) sont demandés à chaque fois et jamais mémorisés : ils ne sont donc pas ici. Un « Cette fois seulement » ou « Pour cette tâche » prend fin avec sa tâche : il n’est pas ici non plus.",
+    "never": "Payer, envoyer, soumettre et supprimer (hors du dossier de travail) sont demandés à chaque fois et jamais mémorisés : ils ne sont donc pas ici. (Un outil d’un serveur connecté qui peut supprimer y figure si vous l’avez autorisé pour une conversation.) Un « Cette fois seulement » ou « Pour cette tâche » prend fin avec sa tâche : il n’est pas ici non plus.",
     "always": "Toujours",
     "conversation": "Dans cette conversation",
     "none": "Aucune",
@@ -1397,6 +1397,7 @@
       "workspace_write": "Dans cette conversation, Arslan peut écrire dans le dossier « {{name}} » sans demander",
       "schedule": "Dans cette conversation, Arslan peut créer des tâches planifiées sans demander",
       "mcp_tool": "Dans cette conversation, Arslan peut utiliser « {{name}} » de {{server}}, avec n’importe quels arguments",
+      "destructive": "Dans cette conversation, Arslan peut utiliser « {{name}} » de {{server}}, avec n’importe quels arguments, même pour y supprimer ou écraser des données",
       "app": "Dans cette conversation, Arslan peut voir et utiliser « {{name}} »",
       "site": "Dans cette conversation, Arslan peut cliquer et saisir sur {{name}}",
       "shortcut": "Dans cette conversation, Arslan peut lancer le raccourci « {{name}} »",

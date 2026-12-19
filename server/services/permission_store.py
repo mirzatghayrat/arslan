@@ -137,6 +137,14 @@ async def delete_conversation_grant(db, grant_id: int) -> bool:
     return bool(result.rowcount)
 
 
+async def delete_destructive_grants(db, server_id: int) -> None:
+    """The yeses given for an MCP server's destructive tools, in every conversation: they go with the server, since the
+    next one added may get its number (mcp_servers.id has no AUTOINCREMENT) and a tool of the same name."""
+    await db.execute(delete(PermissionGrant).where(
+        PermissionGrant.kind == "destructive",
+        PermissionGrant.target.startswith(f"mcp_{server_id}__", autoescape=True)))
+
+
 async def delete_task_grants(db, task_id: str) -> int:
     """Every grant for this one task (a turn or a job). A conversation grant (task_id "") is never
     one of them, so an empty id deletes nothing."""

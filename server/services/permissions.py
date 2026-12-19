@@ -93,7 +93,8 @@ _NEVER_ALWAYS = (_ONCE_ONLY
 # S4a (⓪Plan review, fix 1): kinds whose "In this conversation" only a Mac window may give. The Inbox lists every
 # conversation's cards, a background job's too: a click there must not let every later command of a conversation
 # the user is not looking at out of the sandbox, past a restart. Elsewhere such a yes is this time.
-_WINDOW_SCOPE_ONLY = frozenset({"outside"})
+# D3 (hands-off design): an MCP tool that may destroy something too.
+_WINDOW_SCOPE_ONLY = frozenset({"outside", "destructive"})
 # v0.1.66 (remembered sites): kinds whose "Always" only a Mac window may give. It covers every conversation, so it is
 # given only where the whole card is in front of the user: the island and the phone give their first choice, and the
 # Inbox's "Always allow" refuses it (`always_from`).
@@ -129,13 +130,13 @@ _LIVE_GRANT_TARGETS = {
     "schedule": lambda t: t == "*",
     "workspace_write": bool,                                               # the working folder's path (or "*")
     "mcp_tool": lambda t: t.startswith("mcp_"),                            # discovery.mcp_tool_key
+    "destructive": lambda t: t.startswith("mcp_"),                         # the same key; only the MCP card asks as this kind
     "app": bool, "site": bool, "shortcut": bool,                           # a bundle id, an origin, a name
 }
-#: Kinds no current request is granted for, besides `_ONCE_ONLY`: `destructive` is asked once only (the MCP card), and
-#: nothing builds a `folder`, `send` or `screen` request. A grant of one
-#: of these, of a kind outside KINDS, or of a target not above (a 0.1.61–0.1.62 rule card's `command` /
+#: Kinds no current request is granted for, besides `_ONCE_ONLY`: nothing builds a `folder`, `send` or `screen`
+#: request. A grant of one of these, of a kind outside KINDS, or of a target not above (a 0.1.61–0.1.62 rule card's `command` /
 #: `rules:<rules>`) is dead.
-_NEVER_GRANTED = frozenset({"destructive", "folder", "send", "screen"})
+_NEVER_GRANTED = frozenset({"folder", "send", "screen"})
 # Every kind is classified, so a kind added later must say whether its grants are read before the page can hide them.
 if set(_LIVE_GRANT_TARGETS) | _ONCE_ONLY | _NEVER_GRANTED != KINDS or set(_LIVE_GRANT_TARGETS) & (_ONCE_ONLY | _NEVER_GRANTED):
     raise AssertionError("every kind is exactly one of: live grant targets, once only, never granted")
@@ -188,6 +189,9 @@ class Request:
     #: 0.1.62 F4a: this card answers for this one time only, whatever its kind: only "once" is
     #: offered, and no stored rule or grant answers it (S1, S2a and S5 use this name).
     once_only: bool = False
+    #: D3 (hands-off design): only the user's own answer allows this, a yes given earlier on its own card included, never
+    #: a mode (Full access) or a classifier (`hard_rules.never_auto`). Its card's choices are its kind's.
+    user_only: bool = False
     #: NET-a: this card offers only "In this conversation" (and no), as `_CONVERSATION_ONLY`'s kinds do, for a kind whose
     #: other cards offer more (`network`: net_policy's card for one site; S2a-1's is this time or this conversation).
     conversation_only: bool = False

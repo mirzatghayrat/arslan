@@ -3,8 +3,9 @@
 Before S1 a call went straight to the server: no card, no ledger row. Now, decided in the executor
 between the ready check and the call, from the hints discovery stored on the tool's row:
 - **read-only** (`readOnlyHint: true`): it runs, and one ledger row says the mode let it;
-- **destructive** (`destructiveHint: true`): the `destructive` card, this time only, every time — red on
-  the web, never answered from the island, "delete" on the phone;
+- **destructive** (`destructiveHint: true`): the `destructive` card, this time or for this conversation (D3 of the
+  hands-off design, tests/server/test_mcp_destructive_grant.py) — red on the web, never answered from the island,
+  "delete" on the phone;
 - **anything else, no hints included**: an `mcp_tool` card, this time or for this conversation.
 - **Nobody to ask** (a scheduled run): only read-only runs; anything else is refused by policy, with a
   ledger row the Inbox lists, even if this conversation granted it (U14 a).
@@ -113,7 +114,7 @@ async def test_a_read_only_tool_runs_without_a_card_and_is_counted(mcp):
     assert (row.kind, row.decided_by, row.decision) == ("mcp_tool", "mode", "allow")
 
 
-async def test_a_destructive_tool_asks_every_time_and_only_for_this_time(mcp):
+async def test_a_destructive_tool_asks_again_after_a_yes_for_this_time(mcp):
     maker, calls = mcp
     asker = Asker(yes(), yes())
     with permissions.asking_with(asker):
@@ -121,7 +122,7 @@ async def test_a_destructive_tool_asks_every_time_and_only_for_this_time(mcp):
         await _run("mcp_2__delete_file")
     assert len(asker.frames) == 2 and len(calls) == 2
     frame = asker.frames[0]
-    assert frame["options"] == ["once"] and frame["perm_kind"] == "destructive"
+    assert frame["options"] == ["once", "conversation"] and frame["perm_kind"] == "destructive"
     assert approvals.island_may_answer(frame) is False
     assert "files" in frame["title"] and "delete_file" in frame["title"]
 
@@ -194,7 +195,7 @@ async def test_contradictory_hints_get_the_destructive_card(mcp):
     asker = Asker(yes())
     with permissions.asking_with(asker):
         await _run("mcp_2__wipe")
-    assert asker.frames[0]["perm_kind"] == "destructive" and asker.frames[0]["options"] == ["once"]
+    assert asker.frames[0]["perm_kind"] == "destructive" and asker.frames[0]["options"] == ["once", "conversation"]
 
 
 async def test_a_check_that_fails_is_a_refusal_that_never_reached_the_server(mcp, monkeypatch):

@@ -128,7 +128,7 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
            { text: t(`hands.appData.once_${kind}`) }]
         : grantLine ? [{ icon: lineIcon(LockKeyhole), text: grantLine }] : []}
       options={<ScopeChoice options={offered} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
-        conversationLabel={permKind === "mcp_tool" ? t("kit.scope.anyToolUse") : undefined} subSession={subSession}
+        conversationLabel={kind === "mcp_tool" ? t("kit.scope.anyToolUse") : undefined} subSession={subSession}
         testId="action-scope" />}
       extra={<DeclineNote testId="action-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(note) : onCancel())} />}

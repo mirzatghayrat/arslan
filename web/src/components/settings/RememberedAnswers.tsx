@@ -31,6 +31,7 @@ const KINDS: Record<string, { icon: LucideIcon; mono?: boolean; note?: string; w
   workspace_write: { icon: Folder, mono: true },
   schedule: { icon: CalendarClock },
   mcp_tool: { icon: Plug },
+  destructive: { icon: Plug },        // an MCP tool its server calls destructive
   app: { icon: AppWindow },
   site: { icon: Globe, mono: true },
   shortcut: { icon: Zap },
@@ -159,7 +160,7 @@ export default function RememberedAnswers({ titles = {}, onOpenConversation, onL
     const kind = KINDS[g.what] ?? KINDS.other;
     const name = g.name || g.target;
     const text = t(`remembered.grant.${KINDS[g.what] ? g.what : 'other'}`, { name, server: g.server || 'MCP' });
-    const note = g.what === 'mcp_tool' && g.server_gone ? t('remembered.note.serverGone')
+    const note = (g.what === 'mcp_tool' || g.what === 'destructive') && g.server_gone ? t('remembered.note.serverGone')
       : kind.note ? t(`remembered.note.${kind.note}`) : undefined;
     return row(`grant:${g.id}`, kind.icon, <Sentence text={text} code={kind.mono ? name : undefined}
       full={g.what === 'workspace_write' ? g.target : name} />,

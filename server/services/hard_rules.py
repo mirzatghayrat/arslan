@@ -175,6 +175,10 @@ NEVER_AUTO: tuple[HardRule, ...] = (
              _T + "test_1266_full_access.py::test_full_access_still_asks_for_launchctl"),
     HardRule("full-access-delete", "user-only", "permissions", f"{_PERMS}:_full_access_runs",
              _T + "test_1266_full_access.py::test_design_a_a_line_that_deletes_keeps_its_card_unless_placed_inside"),
+    # D3 (hands-off design): the MCP card for a tool its server calls destructive may be answered for the conversation
+    # (that tool of that server), so it is not once only; no mode answers it (`Request.user_only`).
+    HardRule("mcp-destructive", "user-only", "permissions", "server.services.hard_rules:never_auto",
+             _T + "test_mcp_destructive_grant.py::test_no_mode_answers_the_card_and_a_grant_answers_in_each"),
     HardRule("unknown-kind", "fails-closed", "permissions", f"{_PERMS}:_check",
              _T + "test_permissions.py::test_an_unknown_kind_raises_before_anything_is_asked_stored_or_recorded"),
     # HR-2a: the run_later kind is once only (the row above); a write request naming such a file is never auto too.
@@ -276,10 +280,12 @@ def _writes_run_later(request) -> bool:
 
 def never_auto(request) -> bool:
     """Whether only the user's own answer may approve `request` (a permissions.Request): never a grant, a rule, a
-    mode or a classifier (CLS and S5b call this). True for a command whose rules overlap the once-only rules or that
-    is forbidden, a never-auto kind, a once-only request, a run-later write, and anything unknown or malformed."""
+    mode or a classifier (CLS and S5b call this); a `user_only` request may be answered by a grant given on its own card.
+    True for a command whose rules overlap the once-only rules or that is forbidden, a never-auto kind, a once-only or
+    user-only request, a run-later write, and anything unknown or malformed."""
     kind = getattr(request, "kind", None)
-    if not isinstance(kind, str) or kind not in MAY_AUTO_KINDS or getattr(request, "once_only", None) is not False:
+    if (not isinstance(kind, str) or kind not in MAY_AUTO_KINDS or getattr(request, "once_only", None) is not False
+            or getattr(request, "user_only", None) is not False):
         return True
     if kind == "command":
         detail, target = getattr(request, "detail", None), getattr(request, "target", None)

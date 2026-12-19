@@ -1364,7 +1364,7 @@
   "remembered": {
     "title": "Respuestas recordadas",
     "desc": "Aquí está todo lo que respondiste con «En esta conversación» o «Siempre» en una tarjeta. Si lo retiras, la próxima vez se te vuelve a preguntar lo mismo.",
-    "never": "Pagar, enviar, entregar y borrar (fuera de la carpeta de trabajo) se pregunta cada vez y nunca se recuerda, así que no está aquí. Un «Solo esta vez» o «Durante esta tarea» termina con su tarea, así que tampoco está aquí.",
+    "never": "Pagar, enviar, entregar y borrar (fuera de la carpeta de trabajo) se pregunta cada vez y nunca se recuerda, así que no está aquí. (Una herramienta de un servidor conectado que puede borrar sí está aquí si la permitiste en una conversación.) Un «Solo esta vez» o «Durante esta tarea» termina con su tarea, así que tampoco está aquí.",
     "always": "Siempre",
     "conversation": "En esta conversación",
     "none": "Ninguna",
@@ -1397,6 +1397,7 @@
       "workspace_write": "En esta conversación, Arslan puede escribir en la carpeta «{{name}}» sin preguntar",
       "schedule": "En esta conversación, Arslan puede crear tareas programadas sin preguntar",
       "mcp_tool": "En esta conversación, Arslan puede usar «{{name}}» de {{server}}, con cualquier argumento",
+      "destructive": "En esta conversación, Arslan puede usar «{{name}}» de {{server}}, con cualquier argumento, incluso para borrar o sobrescribir datos ahí",
       "app": "En esta conversación, Arslan puede ver y usar «{{name}}»",
       "site": "En esta conversación, Arslan puede hacer clic y escribir en {{name}}",
       "shortcut": "En esta conversación, Arslan puede ejecutar el atajo «{{name}}»",

@@ -36,7 +36,8 @@ router = APIRouter(dependencies=[Depends(require_auth)])
 
 #: S6: the grant kinds the page has words for, as `what`. A command grant is one of two (`_what`); any other kind
 #: is listed as "other", in the target's own words, so a standing yes is never hidden.
-_SHOWN = frozenset({"outside", "network", "workspace_write", "schedule", "mcp_tool", "app", "site", "shortcut"})
+_SHOWN = frozenset({"outside", "network", "workspace_write", "schedule", "mcp_tool", "destructive", "app", "site",
+                    "shortcut"})
 _MCP_KEY = re.compile(r"mcp_(\d+)__(.+)")
 
 
@@ -172,7 +173,7 @@ def _what(grant: PermissionGrant) -> str:
 
 async def _names(db: AsyncSession, grants: list[PermissionGrant]) -> dict[int, dict]:
     """S6: what each grant names, readably (see `list_grants`)."""
-    keys = {g.id: _MCP_KEY.fullmatch(g.target) for g in grants if g.kind == "mcp_tool"}
+    keys = {g.id: _MCP_KEY.fullmatch(g.target) for g in grants if g.kind in ("mcp_tool", "destructive")}
     server_ids = {int(m.group(1)) for m in keys.values() if m}
     servers = dict((await db.execute(select(MCPServer.id, MCPServer.label).where(
         MCPServer.id.in_(server_ids)))).all()) if server_ids else {}

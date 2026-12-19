@@ -13,7 +13,7 @@ from server.db import session as db_session
 from server.db.models import MCPServer, Setting, Tool, Toolset
 from server.mcp import discovery
 from server.orchestrator import untrusted
-from server.services import mcp_pin
+from server.services import mcp_pin, permission_store
 from server.services.secret_state import secret_state
 from server.services.settings_service import mask_secret
 
@@ -353,6 +353,7 @@ async def delete_server(server_id: int) -> None:
         ts = await db.get(Toolset, f"mcp_{server_id}")
         if ts is not None:
             await db.delete(ts)
+        await permission_store.delete_destructive_grants(db, server_id)     # the number may be reused (its docstring)
         srv = await db.get(MCPServer, server_id)
         if srv is not None:
             await db.delete(srv)

@@ -236,7 +236,8 @@ def test_migration_0092_deletes_every_dead_grant(tmp_path):
 #: them can exist, so its frozen copy (unchanged) reads them as dead, whatever today's rule says.
 LATER_KINDS = frozenset({"git_config"})        # HR-1b (v0.1.64)
 #: Likewise a target form a request first built after 0092: NET-a's one site, `network:<host>` (v0.1.64).
-LATER_TARGETS = frozenset({("network", "network:x")})
+#: And an MCP tool its server calls destructive (D3 of the hands-off design, v0.1.67).
+LATER_TARGETS = frozenset({("network", "network:x"), ("destructive", "mcp_7__x"), ("destructive", "mcp_")})
 #: Grants live when 0092 ran (its frozen copy keeps them) and dead since: the conversation's grant to run commands
 #: outside the sandbox, which v0.1.66-beta.4 stopped reading (the user's decision D2: leaving is per call). Ignored on
 #: read, never deleted: 0092 is history and stays as it was.
@@ -467,7 +468,7 @@ async def test_a_rules_grant_from_0162_is_not_listed_as_a_live_one(api, monkeypa
 @pytest.mark.parametrize("kind,target", [
     ("command", "rules:git-push"), ("command", "delete|hermes:recursive delete"), ("command", ""),
     ("remote", "remote:10.0.0.2"), ("money", "*"), ("app_risky", "com.apple.Terminal"), ("capability", "skill:x"),
-    ("destructive", "mcp_7__drop_table"), ("folder", "/tmp"), ("send", "*"), ("screen", "*"),
+    ("destructive", "/a/file"), ("folder", "/tmp"), ("send", "*"), ("screen", "*"),
     ("legacy_rule", "git-push"), ("outside", "/"), ("network", "*"), ("schedule", "daily"), ("mcp_tool", "x"),
     ("outside", "*"),                       # v0.1.66-beta.4 (D2): a conversation's grant to run outside, no longer read
 ])
