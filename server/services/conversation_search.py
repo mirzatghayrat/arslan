@@ -99,8 +99,9 @@ async def search(query: str, *, since: datetime | None = None, until: datetime |
                     "exclude": exclude_conversation or "", "cloud": int(for_model and _cloud())}
     where = ("m.role IN ('user', 'arslan') "
              f"AND NOT EXISTS (SELECT 1 FROM conversation_contexts c WHERE c.id = m.conversation_id AND ({HIDDEN_SQL})) "
-             "AND (:cloud = 0 OR NOT EXISTS (SELECT 1 FROM context_receipts r WHERE r.conversation_id = m.conversation_id "
-             f"AND {LOCAL_ONLY_SQL})) "
+             # one list for the whole search: asked per message, a long conversation's receipts were read again for each hit
+             f"AND (:cloud = 0 OR m.conversation_id NOT IN (SELECT conversation_id FROM context_receipts "
+             f"WHERE {LOCAL_ONLY_SQL})) "
              "AND (:since IS NULL OR m.timestamp >= :since) AND (:until IS NULL OR m.timestamp <= :until) "
              "AND m.conversation_id != :exclude")
     async with db_session.AsyncSessionLocal() as db:

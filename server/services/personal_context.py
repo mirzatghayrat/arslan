@@ -168,7 +168,9 @@ async def record_returned(ctx, entries) -> None:
     """B7 (v0.1.66): a tool answer that hands stored memory to the model outside the memory block (memory_note's
     listing of a set, remember landing on an existing entry) writes a receipt citing those entries too, so deleting
     one clears the summaries that may hold it (MemoryRepository._summaries_that_may_hold). Not in a temporary or
-    no-memory context, where a receipt may cite no memory: those answers must not carry memory at all."""
+    no-memory context, where a receipt may cite no memory: those answers must not carry memory at all. It says when one
+    of them is kept on this Mac only, as the block's receipt does: the reply may quote it, so no cloud model goes on
+    with the conversation (`task_context.load`) or finds it (`conversation_search`)."""
     if ctx is None or ctx.temporary or ctx.no_memory or not ctx.conversation_id:
         return
     refs = tuple(ResourceRef(id=entry["id"], kind="memory", revision=entry["version"])
@@ -176,8 +178,11 @@ async def record_returned(ctx, entries) -> None:
     if not refs:
         return
     from server.db.models import ContextReceiptRecord
-    receipt = ContextReceipt(id=str(uuid4()), task_id=ctx.task_id, run_id=ctx.run_id, memory_mode="normal", used=refs)
     async with db_session.AsyncSessionLocal() as db:
+        local_only = await db.scalar(select(MemoryEntry.id).where(
+            MemoryEntry.id.in_([ref.id for ref in refs]), MemoryEntry.use_policy == "local_only").limit(1)) is not None
+        receipt = ContextReceipt(id=str(uuid4()), task_id=ctx.task_id, run_id=ctx.run_id, memory_mode="normal", used=refs,
+                                 local_only_used=local_only)
         db.add(ContextReceiptRecord(id=receipt.id, owner_id=ctx.owner_id, conversation_id=ctx.conversation_id,
                                     task_id=ctx.task_id, run_id=receipt.run_id, receipt=receipt.model_dump(mode="json")))
         await db.commit()
