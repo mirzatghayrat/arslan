@@ -120,6 +120,7 @@ describe("every settings field the UI can edit is mappable", () => {
       terminal_sandbox_enabled: { terminalSandboxEnabled: false },
       sandbox_system_certificates: { sandboxSystemCertificates: true },
       memory_in_conversations: { memoryInConversations: false },
+      sensitive_memory_in_conversations: { sensitiveMemoryInConversations: true },
       learned_practices_take_effect: { learnedPracticesTakeEffect: false },
       phone_bridge_enabled: { phoneBridgeEnabled: true },
       ocr_languages: { ocrLanguages: "eng" },

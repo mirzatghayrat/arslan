@@ -62,6 +62,7 @@ async def load(conversation_id: str, *, user_message="", retrieval_query: str | 
         model_is_local = await memory_models_are_local(db)
         # 0.1.52 (D1): "Remember me and use it in conversations", default on.
         remember = await settings_service.memory_in_conversations(db)
+        sensitive = await settings_service.sensitive_memory_allowed(db)
         if not model_is_local and not (settings and settings.temporary):
             from sqlalchemy import text
             # SIDE-1: a side chat's history is its parent's up to the branch, so the parent's receipts count too.
@@ -95,10 +96,13 @@ async def load(conversation_id: str, *, user_message="", retrieval_query: str | 
         temporary=settings.temporary if settings else False,
         cloud_memory_allowed=settings.cloud_memory_allowed if settings else False,
         # On: a cloud model may use NORMAL entries in every conversation; the
-        # per-conversation switches (no memory, temporary, sensitive) keep their meaning.
+        # per-conversation switches (no memory, temporary) keep their meaning.
         cloud_memory_default=remember and not (settings and settings.temporary),
         auto_activate_noticed=remember,
-        allow_sensitive=settings.allow_sensitive if settings else False,
+        # v0.1.67: the one switch in Settings, read each turn. A phone's quick question never gets them, as before.
+        allow_sensitive=(sensitive and not (settings and settings.temporary)
+                         and not (settings.quick if settings
+                                  else phone_ids.kind_of(conversation_id, None) == "quick")),
         explicit_save_digest=digest, explicit_save_ref=f"turn:{identity}" if digest else None,
         allow_global_save=bool(digest) and not (settings and settings.project_id),
         sub_session=bool(row and row.kind == sub_sessions.SUB), sub_folder=sub_folder,

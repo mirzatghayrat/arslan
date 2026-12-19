@@ -71,6 +71,8 @@ export interface MemoryStats {
   user_edits: number;
   core: Record<"about_you" | "notes", { used: number; cap: number; entries: number; left_out: number }>;
   remember_in_conversations: boolean;
+  /** Sensitive entries are used too: their own switch and remember-me, both on. */
+  sensitive_in_conversations: boolean;
   materials: { count: number; latest: string | null };
   notes: { count: number; latest: string | null };
 }
@@ -103,7 +105,6 @@ export interface ConversationContext {
   no_learning: boolean;
   temporary: boolean;
   cloud_memory_allowed: boolean;
-  allow_sensitive: boolean;
   /** 0.1.52: read-only — normal memory is used in every conversation (Settings › Memory). */
   memory_by_default?: boolean;
 }

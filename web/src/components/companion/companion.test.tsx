@@ -14,7 +14,7 @@ vi.mock("./Materials", () => ({ default: () => <div>materials</div> }));
 const project: Project = { id: "p-1", name: "Local project", kind: "software", summary: "Build a local tool", workspace_ref: null,
   app_binding: null, collection_ids: [], status: "active", version: 2, updated_at: "2026-09-14T00:00:00Z" };
 const context: ConversationContext = { conversation_id: "new", version: 0, project_id: null, no_memory: false,
-  no_learning: false, temporary: false, cloud_memory_allowed: false, allow_sensitive: false };
+  no_learning: false, temporary: false, cloud_memory_allowed: false };
 
 beforeEach(() => { localStorage.clear(); vi.spyOn(companionApi, "projects").mockResolvedValue([project]); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });

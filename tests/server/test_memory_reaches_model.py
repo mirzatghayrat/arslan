@@ -113,8 +113,8 @@ async def test_the_extractor_reads_only_the_users_own_words(execution_db, monkey
     assert "INJECTED" not in seen["prompt"] and "SUMMARY-WITH-PAGE-TEXT" not in seen["prompt"]
 
 
-async def test_the_default_never_opens_sensitive_entries_to_a_cloud_model(store):
-    """M07-07 stays: sensitive needs the conversation's own cloud switch AND allow_sensitive."""
+async def test_remember_me_alone_never_opens_sensitive_entries_to_a_cloud_model(store):
+    """M07-07, v0.1.67: sensitive needs its own switch AND that cloud models may be shown memory at all."""
     from arslan.companion.memory import MemoryActor as A
     async with repository() as repo:
         await repo.create(MemoryWrite(content="Blue headings for the private project", scope=MemoryScope(kind="global"),
@@ -124,8 +124,11 @@ async def test_the_default_never_opens_sensitive_entries_to_a_cloud_model(store)
     def ctx(**k):
         return pc.TaskMemoryContext(task_id="t", run_id="r", model_is_local=False, **k)
     q = "headings"
-    assert "Blue headings" not in (await pc.assemble(q, context=ctx(cloud_memory_default=True, allow_sensitive=True))).text
-    assert "Blue headings" in (await pc.assemble(q, context=ctx(cloud_memory_allowed=True, allow_sensitive=True))).text
+    assert "Blue headings" not in (await pc.assemble(q, context=ctx(cloud_memory_default=True))).text
+    assert "Blue headings" not in (await pc.assemble(q, context=ctx(allow_sensitive=True))).text
+    assert "Blue headings" in (await pc.assemble(q, context=ctx(cloud_memory_default=True, allow_sensitive=True))).text
+    # the filter itself holds too, where no gate stands before it (the recheck before each model request)
+    assert pc.shown_to_model(ctx(allow_sensitive=True)) == (("normal",), ("cloud_allowed",))
 
 
 def test_only_the_extractor_actor_carries_the_auto_activate_flag():

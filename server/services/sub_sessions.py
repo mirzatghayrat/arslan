@@ -146,6 +146,8 @@ class EffectiveSettings:
     temporary: bool
     cloud_memory_allowed: bool
     allow_sensitive: bool
+    #: This conversation, or one it was started from, is a phone's quick question (`phone_ids.kind_of`).
+    quick: bool = False
 
 
 async def _chain(db, row: ConversationContext, into: list[ConversationContext] | None = None,
@@ -176,7 +178,8 @@ async def effective_settings(db, row: ConversationContext) -> EffectiveSettings:
     if not whole:
         on["no_memory"] = True
         off = dict.fromkeys(_OFF, False)
-    return EffectiveSettings(project_id=chain[-1].project_id, **on, **off)
+    return EffectiveSettings(project_id=chain[-1].project_id, **on, **off,
+                             quick=any(phone_ids.kind_of(r.id, r.kind) == "quick" for r in chain))
 
 
 async def depth(db, conversation_id: str) -> int:

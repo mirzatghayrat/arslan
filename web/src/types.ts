@@ -240,6 +240,8 @@ export interface AppSettings {
   /** SBX settings: sandboxed commands may use macOS's certificate checks (default off). */
   sandboxSystemCertificates?: boolean;
   memoryInConversations?: boolean;
+  /** v0.1.67: sensitive entries are used too, cloud models included (default off). */
+  sensitiveMemoryInConversations?: boolean;
   /** 0.1.52 S5: a learned practice is used at once (D2 tiers); off = every one waits for your OK. */
   learnedPracticesTakeEffect?: boolean;
   /** Mobile bridge: the shell runs the Arslan Bridge while this is on (default off). */

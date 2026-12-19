@@ -34,7 +34,7 @@ const entry = (over: Partial<MemoryEntry>): MemoryEntry => ({
 const stats = (over: Partial<MemoryStats> = {}): MemoryStats => ({
   days: 7, retrievals: 23, conversations: 9, new_entries: 4, user_edits: 2,
   core: { about_you: { used: 412, cap: 1500, entries: 1, left_out: 2 }, notes: { used: 0, cap: 2500, entries: 0, left_out: 0 } },
-  remember_in_conversations: true, materials: { count: 14, latest: "spec.md" }, notes: { count: 6, latest: null }, ...over,
+  remember_in_conversations: true, sensitive_in_conversations: false, materials: { count: 14, latest: "spec.md" }, notes: { count: 6, latest: null }, ...over,
 });
 
 beforeEach(() => {
@@ -287,6 +287,18 @@ describe("the rail", () => {
     expect(week).toHaveTextContent("memoryPage.weekEdits:2");
     expect(screen.getByTestId("memory-who")).toHaveTextContent("memoryPage.whoCloudOff");
     expect(await screen.findByTestId("memory-index-line")).toHaveTextContent("memoryPage.indexOk");
+  });
+
+  it("says whether sensitive entries are used", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([]);
+    const seen = vi.spyOn(companionApi, "memoryStats").mockResolvedValue(stats({ sensitive_in_conversations: true }));
+    const { unmount } = render(<MemoryList />);
+    await waitFor(() => expect(screen.getByTestId("memory-who")).toHaveTextContent("memoryPage.whoSensitiveOn"));
+    unmount();
+    seen.mockResolvedValue(stats({}));
+    render(<MemoryList />);
+    await screen.findByTestId("memory-week");
+    expect(screen.getByTestId("memory-who")).toHaveTextContent("memoryPage.whoSensitiveOff");
   });
 
   it("opens Settings at Memory & privacy", async () => {

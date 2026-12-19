@@ -22,6 +22,10 @@ class ConversationContext(Base):
     no_memory = Column(Boolean, nullable=False, default=False)
     no_learning = Column(Boolean, nullable=False, default=False)
     temporary = Column(Boolean, nullable=False, default=False)
+    # v0.1.67: the dialog that set these two is gone. `allow_sensitive` decides nothing now (one switch in Settings does:
+    # settings_service.sensitive_memory_allowed). `cloud_memory_allowed` still opens a project's materials to a cloud
+    # model (knowledge, turn_replay) and lets a run be learned from (run_recorder). DELETE-BY: v0.1.68, both columns and
+    # what reads them (sub_sessions.INHERITANCE, memory_restore), once it is decided what opens a project's materials.
     cloud_memory_allowed = Column(Boolean, nullable=False, default=False)
     allow_sensitive = Column(Boolean, nullable=False, default=False)
     # 0071 (Q1, SUB): what the conversation is, stored (`quick`, `chat`; SUB adds `sub`). NULL reads as

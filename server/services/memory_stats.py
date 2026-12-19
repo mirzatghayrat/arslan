@@ -97,8 +97,9 @@ async def stats(db, *, owner_id: str = "local", days: int = 7) -> dict:
         "days": days, **totals, "new_entries": new_entries, "user_edits": user_edits,
         "core": await core_budgets(db, owner_id=owner_id),
         # "Remember me and use it in conversations": when on, cloud models see normal
-        # memory too (never local-only or sensitive entries without the per-chat switch).
+        # memory too (never local-only entries; sensitive ones only with their own switch).
         "remember_in_conversations": await settings_service.memory_in_conversations(db),
+        "sensitive_in_conversations": await settings_service.sensitive_memory_allowed(db),
         "materials": {"count": materials, "latest": latest_material},
         "notes": {"count": notes, "latest": latest_note},
     }

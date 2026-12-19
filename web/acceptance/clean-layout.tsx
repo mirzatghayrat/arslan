@@ -35,7 +35,7 @@ window.fetch = async (input, init) => {
   else if (path === '/conversations') body = [{ conversation_id: conversation, title: '研究计划 · 隔离界面验收', message_count: 2 }];
   else if (path === '/projects') body = [{ id: 'layout-project', name: 'Cedar', status: 'active', version: 1 }];
   else if (path.endsWith('/context')) body = { conversation_id: conversation, version: 1, project_id: 'layout-project',
-    no_memory: false, no_learning: false, temporary: false, cloud_memory_allowed: false, allow_sensitive: false };
+    no_memory: false, no_learning: false, temporary: false, cloud_memory_allowed: false };
   else if (path === '/tasks') body = [task];
   else if (path === '/tasks/layout-task') body = task;
   return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });

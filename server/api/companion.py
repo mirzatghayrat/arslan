@@ -166,14 +166,13 @@ class ConversationSettings(Contract):
     no_learning: bool = False
     temporary: bool = False
     cloud_memory_allowed: bool = False
-    allow_sensitive: bool = False
 
 
 def _conversation(row, conversation_id, memory_by_default: bool = False):
     return {"conversation_id": conversation_id, "version": row.version if row else 0,
             "project_id": row.project_id if row else None,
             **{key: bool(getattr(row, key, False)) for key in (
-                "no_memory", "no_learning", "temporary", "cloud_memory_allowed", "allow_sensitive")},
+                "no_memory", "no_learning", "temporary", "cloud_memory_allowed")},
             # 0.1.52 (D1): read-only — "Remember me and use it in conversations" is on, so
             # normal memory is used here without the per-conversation cloud switch.
             "memory_by_default": memory_by_default}

@@ -416,7 +416,7 @@ export default function App() {
     const conversationId = `thread-${crypto.randomUUID()}`;
     if (prefill) composerDrafts.set(conversationId, prefill);
     await companionApi.saveContext({ conversation_id: conversationId, version: 0, project_id: null,
-      no_memory: false, no_learning: false, temporary: false, cloud_memory_allowed: false, allow_sensitive: false },
+      no_memory: false, no_learning: false, temporary: false, cloud_memory_allowed: false },
     { project_id: project.id });
     // 0.1.56 §4.4: link the conversation to the checkpoint; best-effort — the chat opens either way.
     if (checkpointId) await projectsApi.handoff(project.id, checkpointId, conversationId).catch(() => undefined);

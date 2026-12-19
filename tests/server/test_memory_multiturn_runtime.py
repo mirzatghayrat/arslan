@@ -12,7 +12,8 @@ from sqlalchemy import insert, select, update
 
 from arslan.models import LLMResponse
 from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
-from server.db.models import ArslanMessage, CompanionTask, ContextReceiptRecord, ConversationContext, Project, ProviderConfig, Run
+from server.db.models import (ArslanMessage, CompanionTask, ContextReceiptRecord, ConversationContext, Project,
+                              ProviderConfig, Run, Setting)
 from server.orchestrator import arslan, memory, tool_loop, turn_context
 from server.registry.memory_executors import RememberExecutor
 from server.services import knowledge, personal_context, task_context
@@ -399,6 +400,7 @@ async def test_local_only_memory_is_filtered_from_cloud_prompt(runtime, executio
     async with execution_db() as db:
         await db.execute(update(ProviderConfig).values(provider="openai", base_url="", model="fixture-cloud"))
         db.add(ConversationContext(id="cloud", cloud_memory_allowed=True, allow_sensitive=True))
+        db.add(Setting(key="sensitive_memory_in_conversations", value="true"))
         await db.commit()
     cloud = await runtime("cloud", "Prepare a report.")
     assert content not in cloud[0]["context"]
@@ -406,17 +408,20 @@ async def test_local_only_memory_is_filtered_from_cloud_prompt(runtime, executio
         assert (await repo.list_entries())[0]["content"] == content
 
 
-@pytest.mark.parametrize("cloud_allowed,sensitive_allowed", [(False, False), (False, True), (True, False), (True, True)])
-async def test_sensitive_project_memory_needs_both_task_permissions(
-    cloud_allowed, sensitive_allowed, runtime, execution_db,
+@pytest.mark.parametrize("remember,sensitive_allowed", [(False, False), (False, True), (True, False), (True, True)])
+async def test_sensitive_project_memory_needs_both_switches(
+    remember, sensitive_allowed, runtime, execution_db,
 ):
-    # M07-07: trusted saved permissions, actual outbound synthetic-adapter input.
+    # M07-07, v0.1.67: the two switches in Settings, actual outbound synthetic-adapter input. What an old row still
+    # says (its own tick, which no window shows any more) decides nothing.
     content = "Synthetic sensitive project report preference: blue headings."
     async with execution_db() as db:
         db.add(Project(id="sensitive-project", name="Sensitive fixture"))
         await db.flush()
         db.add(ConversationContext(id="sensitive-task", project_id="sensitive-project",
-                                   cloud_memory_allowed=cloud_allowed, allow_sensitive=sensitive_allowed))
+                                   allow_sensitive=not sensitive_allowed))
+        db.add(Setting(key="memory_in_conversations", value=str(remember).lower()))
+        db.add(Setting(key="sensitive_memory_in_conversations", value=str(sensitive_allowed).lower()))
         await db.execute(update(ProviderConfig).values(provider="openai", base_url="", model="fixture-cloud"))
         await db.commit()
     async with repository() as repo:
@@ -424,7 +429,7 @@ async def test_sensitive_project_memory_needs_both_task_permissions(
                                              sensitivity="sensitive", sensitive_acknowledged=True,
                                              use_policy="cloud_allowed"), MemoryActor(origin="user"))
     requests = await runtime("sensitive-task", "Prepare a project report with headings.")
-    expected = cloud_allowed and sensitive_allowed
+    expected = remember and sensitive_allowed
     assert all((content in request["context"]) == expected for request in requests)
     async with execution_db() as db:
         receipts = (await db.scalars(select(ContextReceiptRecord).where(
