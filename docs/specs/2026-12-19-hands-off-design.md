@@ -415,6 +415,11 @@ them. Read on 2026-12-19 through subagent summaries; the design session did not 
    read. Two halves: capability (starts low) and regression (stays near 100%; the six-task bench is its start). The
    tasks are the owner's data and stay outside the repository; they are picked from the owner's runs only with the
    owner's yes.
+   The owner said on 2026-12-19 that their real work is done in Claude Code and that Arslan has so far been used
+   mostly for conversation. So the capability half is drawn mainly from what the owner asked Claude Code to do (the
+   requests only, restated in general terms), and Arslan's own runs supply the cases that dragged. This also sets
+   the bar for the whole job: Arslan is good enough when the owner's real requests finish in it about as well as
+   they do in Claude Code.
 5. **The context diet (W3) gets reference numbers.** Tool definitions are deferred when they pass about 10,000
    tokens, with the three to five most used kept loaded. A tool result is capped (reference: 25,000 tokens) and says
    how to narrow the request. Old tool results are cleared before anything is summarised. The cached share of input
