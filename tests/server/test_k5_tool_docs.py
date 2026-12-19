@@ -1,7 +1,7 @@
 """K5: tool descriptions say what the tools really do (card K5).
 
 - read_file pages a long file with offset / limit (by lines), and that's how saved tool outputs are read.
-- run_command stops after 120 seconds unless timeout_s says otherwise (5-600, F1). It has a `network`
+- run_command stops after 120 seconds unless timeout_s says otherwise (5-3600). It has a `network`
   argument: after outside content in a turn, commands run offline unless the user allows it (S2a-1).
   Saved tool outputs are read with read_file, not cat: cat hits the sandbox and asks the user (⓪Plan's
   10-20 bench).
@@ -32,6 +32,9 @@ async def test_run_command_states_its_time_limit_and_its_network_argument(execut
     timeout = params["timeout_s"]
     assert (timeout["minimum"], timeout["maximum"]) == (terminal_exec.MIN_TIMEOUT_S, terminal_exec.MAX_TIMEOUT_S)
     assert f"default {terminal_exec.DEFAULT_TIMEOUT_S}" in timeout["description"]
+    assert timeout["maximum"] == 3600 and "never past the task's remaining time" in timeout["description"]
+    verify = tool_loop._tool_params({"key": "verify"})["properties"]["timeout_s"]
+    assert verify["maximum"] == 600                  # only run_command's is an hour
     assert "offline" in params["network"]["description"]
     text = (await _descriptions(execution_db, tmp_path))["run_command"]
     assert f"{terminal_exec.DEFAULT_TIMEOUT_S} seconds" not in text and "network: true" not in text

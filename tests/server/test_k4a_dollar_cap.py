@@ -1,4 +1,4 @@
-"""K4a: a per-task dollar cap, on by default ($2; Settings → Advanced, up to $100).
+"""K4a: a per-task dollar cap, on by default ($10; Settings → Advanced, up to $100).
 
 A run wraps up at cap / 1.5 and stops at the cap, saying it was the dollar limit. Only responses with a known
 price count (prices.usd_for_usage); an unpriced one is counted as such and the token cap still holds.
@@ -13,8 +13,8 @@ from arslan.llm import prices, usage_sink
 
 
 def test_the_dollar_cap_is_on_by_default():
-    assert eb.DEFAULT_USD_CAP == 2.0
-    assert eb.run_budget().usd_cap == 2.0 and eb.run_budget(usd_cap=5.0).usd_cap == 5.0
+    assert eb.DEFAULT_USD_CAP == 10.0
+    assert eb.run_budget().usd_cap == 10.0 and eb.run_budget(usd_cap=5.0).usd_cap == 5.0
 
 
 def test_a_run_wraps_up_at_two_thirds_of_the_cap_and_stops_at_the_cap():
@@ -95,8 +95,8 @@ async def test_a_claude_response_charges_its_price_by_cache_tier(monkeypatch):
 async def test_the_work_budget_settings_carry_the_cap(execution_db):
     from server.db import session as db_session
     from server.services import settings_service
-    assert (await settings_service.run_budget_from_settings()).usd_cap == 2.0
-    for stored, cap in (("5", 5.0), ("0", 2.0), ("-1", 2.0), ("abc", 2.0), ("500", 100.0)):
+    assert (await settings_service.run_budget_from_settings()).usd_cap == 10.0
+    for stored, cap in (("5", 5.0), ("0", 10.0), ("-1", 10.0), ("abc", 10.0), ("500", 100.0)):
         async with db_session.AsyncSessionLocal() as db:
             await settings_service.update_settings(db, {"task_usd_cap": stored})
         assert (await settings_service.run_budget_from_settings()).usd_cap == cap, stored

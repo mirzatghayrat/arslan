@@ -66,7 +66,7 @@ ASKS, FULL = self_status.OUTSIDE["asks"], self_status.OUTSIDE["full_access"]
     (None, "full_access", None, {"command_sandbox": "on", "local_network_scan": "off", "commands_outside_sandbox": FULL,
                                  "approvals": "full access: most commands run whatever their rules; money, launchctl, "
                                               "deletes it can't place inside the working folder, open, crontab and login items, AppleScript and "
-                                              "Shortcuts, credential "
+                                              "Shortcuts, changing credential "
                                               "files, outside the sandbox files that run later and unreadable "
                                               "commands, Hands' sending, sites, the network after outside content "
                                               "and the hard rules ask"}),

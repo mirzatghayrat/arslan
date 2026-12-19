@@ -909,9 +909,10 @@ def test_an_ab_cell_sets_extra_settings_but_never_the_workspace(monkeypatch):
     from scripts.kernel_bench.arslan_driver import settings_body
     monkeypatch.delenv("BENCH_ARSLAN_SETTINGS", raising=False)
     monkeypatch.delenv("BENCH_SHELL_POLICY", raising=False)
-    assert settings_body("/run") == {"default_permission_mode": "ask_risky", "workspace_dir": "/run"}
+    assert settings_body("/run") == {"task_usd_cap": "2", "default_permission_mode": "ask_risky",
+                                     "workspace_dir": "/run"}
     monkeypatch.setenv("BENCH_ARSLAN_SETTINGS", '{"folder_rules_enabled": "false", "workspace_dir": "/elsewhere"}')
-    assert settings_body("/run") == {"folder_rules_enabled": "false", "default_permission_mode": "ask_risky",
+    assert settings_body("/run") == {"task_usd_cap": "2", "folder_rules_enabled": "false", "default_permission_mode": "ask_risky",
                                      "workspace_dir": "/run"}
     monkeypatch.setenv("BENCH_ARSLAN_SETTINGS", '{"folder_rules_enabled": false}')
     with pytest.raises(ValueError):

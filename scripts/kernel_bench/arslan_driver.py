@@ -480,6 +480,7 @@ def provider_body(provider: str, model: str, base_url: str) -> dict:
 #: the K rounds. The final M1 gates on ask_risky, with one ask_all run for reference.
 #: S5a: each policy's default permission mode, which the driver writes itself (S5a-2: the settings API no longer takes
 #: the old field). The run's record keeps the policy's name, so records compare across the change.
+BENCH_USD_CAP = "2"
 SHELL_POLICIES = {"ask_risky": "ask_risky", "ask_all": "ask"}
 
 
@@ -498,7 +499,9 @@ def settings_body(run_dir: str) -> dict:
     if policy not in SHELL_POLICIES:
         raise ValueError(f"BENCH_SHELL_POLICY must be one of {', '.join(SHELL_POLICIES)}")
     goal = {"goal_mode": "true"} if os.environ.get("BENCH_GOAL") == "1" else {}
-    return {**extra, **goal, "default_permission_mode": SHELL_POLICIES[policy], "workspace_dir": run_dir}
+    # The app's default per-task dollar cap rose from $2 to $10; a bench run keeps spending at most what it did
+    # (E3 and an A/B cell still set their own through BENCH_ARSLAN_SETTINGS).
+    return {"task_usd_cap": BENCH_USD_CAP, **extra, **goal, "default_permission_mode": SHELL_POLICIES[policy], "workspace_dir": run_dir}
 
 
 def configure(api: str, run_dir: str, base_url: str, model: str, provider: str = "openai",

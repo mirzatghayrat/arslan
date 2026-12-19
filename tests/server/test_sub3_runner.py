@@ -517,7 +517,15 @@ async def _spent_task(db, cid, usd, *, run_ids=()):
     await db.commit()
 
 
-async def test_the_spend_is_every_sub_sessions_snapshot_and_finished_runs_no_task_holds(execution_db):
+def _pin_run_cap(monkeypatch, cap):
+    """These tests count in a tree limit of $6; the app default (K4a) is now $10, so they set the cap they use."""
+    async def setting(db):
+        return cap
+    monkeypatch.setattr(settings_service, "task_usd_cap", setting)
+
+
+async def test_the_spend_is_every_sub_sessions_snapshot_and_finished_runs_no_task_holds(execution_db, monkeypatch):
+    _pin_run_cap(monkeypatch, 2.0)                          # a $2 cap: the tree's limit is $6
     async with execution_db() as db:
         await _sub(db, ROOT, "c-a")
         await _sub(db, "c-a", "c-a1")
@@ -617,6 +625,7 @@ async def test_near_its_trees_limit_a_sub_session_wraps_up_writes_up_and_only_th
     ($4, the limit / HARD_OVER_SOFT). This child pays $0.20 a request; it is told to wrap up from its second request
     (the first one's check is where it learns the tree's spend), writes the outline, answers, and its job is done
     before the tree's hard stop. Before the fix it planned on, was stopped at $6.10 and wrote nothing."""
+    _pin_run_cap(monkeypatch, 2.0)                          # a $2 cap: the tree's limit is $6
     writer = _Writes()
     monkeypatch.setitem(executors.EXECUTORS, "write_file", writer)
     _answering(ROOT)

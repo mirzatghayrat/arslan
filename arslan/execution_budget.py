@@ -66,7 +66,7 @@ MIN_OUTPUT_TOKENS = 16_384
 # K4a: a per-task dollar cap, on by default (Settings → Advanced; at most MAX_USD_CAP). A run wraps up at
 # cap / HARD_OVER_SOFT and stops at the cap. Only responses with a known price count (prices.usd_for_usage):
 # a local model or one missing from the price table spends nothing here, and the token cap still holds.
-DEFAULT_USD_CAP = 2.0
+DEFAULT_USD_CAP = 10.0
 MAX_USD_CAP = 100.0
 _ENV = {"model_requests": "MODEL_REQUESTS", "tool_calls": "TOOL_CALLS", "tokens": "TOKENS",
         "wall_seconds": "WALL_SECONDS", "output_tokens_per_request": "OUTPUT_TOKENS",
