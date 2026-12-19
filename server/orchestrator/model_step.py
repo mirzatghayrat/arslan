@@ -296,6 +296,7 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
                  status=status, drops=drops, conversation_id=conversation_id, step=step)
     await _prepare(call)
     remaining = _remaining_seconds()
+    call.change, state.next_change = dict(state.next_change), {}
     sent = output_fallback.track()
     relaxed = False
     try:
@@ -364,6 +365,7 @@ class _Call:
     step: _StepStream | None
     native: bool = False
     native_refused: bool = False            # v0.1.66: a 403 on the native request, resent as the legacy one
+    change: dict = field(default_factory=dict)   # what this step's requests change: the effort, or a raised limit
     status_record: dict | None = None
     messages: list[dict] = field(default_factory=list)
 
@@ -378,6 +380,8 @@ class _Call:
                 else agent_status.attach(self.messages, self.status))
         sent = base + list(extra or [])
         kwargs = {"max_tokens": max_tokens} if max_tokens else {}
+        for key, value in self.change.items():
+            kwargs.setdefault(key, value)
         if self.native:
             step_tools = self.schemas if self.forced else self.tools
             # tool_choice only with tools: leaving every MCP tool out (0.1.62 F3) can empty the list.
@@ -634,7 +638,26 @@ async def _note_request(convo, current_request, resp, kind: str, sent: dict) -> 
     from server.services import personal_context
     at = next((i for i, m in enumerate(convo) if m is current_request), 0)
     await personal_context.note_request(history=at, finish=getattr(resp, "finish_reason", None), kind=kind,
-                                        output_limit=sent.get("limit"))
+                                        output_limit=sent.get("limit"), effort=sent.get("effort"))
+
+
+def repeat_change(a, state) -> dict | None:
+    """What the repeat of a request that was cut with no text and no call changes, so it does not just cut at the same
+    place again (the thinking used the whole limit): the limit raised, where it was sent below what the endpoint takes;
+    else this one request at low effort (`lowers_effort`: Claude 5 and later, `output_config.effort`; the model's
+    default stays for every other request). None: neither is possible, and asking again would only repeat the cut.
+    A cut made by the work budget is not a cause to change."""
+    if _output_clamped():
+        return None
+    provider = getattr(a, "_provider", None)
+    top = max([v for v in (getattr(provider, "output_ceiling", None), getattr(provider, "streamed_max_tokens", None))
+               if isinstance(v, int)] or [0])
+    sent = (output_fallback._sent.get() or {}).get("limit")        # the latest request of this turn, as it went out
+    if isinstance(sent, int) and top > sent:
+        return {"max_tokens": top}
+    if not state.effort_lowered and getattr(a, "lowers_effort", lambda: False)():
+        return {"effort": "low"}
+    return None
 
 
 async def _recover_truncation(a, resp, request, state, remaining, step=None, *, streamed=False, note=None):

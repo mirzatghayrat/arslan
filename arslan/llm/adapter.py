@@ -119,6 +119,7 @@ class LLMAdapter:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.7,
         max_tokens: int | None = None,
+        effort: str | None = None,
     ) -> LLMResponse:
         """Build messages and delegate to the underlying provider. `max_tokens`
         (OpenAI-compatible and Anthropic) raises this one request after a length cut.
@@ -127,6 +128,8 @@ class LLMAdapter:
         names = tool_names.Names(tools)
         messages = tool_names.messages(self._provider.build_messages(system, user, history))
         extra = {"max_tokens": max_tokens} if max_tokens else {}
+        if effort and self.lowers_effort():
+            extra["effort"] = effort
         self._calling()
         try:
             resp = await self._provider.chat(messages, tools=names.tools(tools), temperature=temperature, **extra)
@@ -134,6 +137,10 @@ class LLMAdapter:
             self._attribute(exc)
             raise
         return names.reply(await self._account(resp, system, user))
+
+    def lowers_effort(self) -> bool:
+        """Whether this endpoint takes one request at lower effort (Anthropic's provider only)."""
+        return bool(getattr(self._provider, "lowers_effort", lambda: False)())
 
     def native_trajectory(self) -> bool:
         """Whether run_native should send the neutral trajectory natively
@@ -154,6 +161,7 @@ class LLMAdapter:
         temperature: float = 0.7,
         max_tokens: int | None = None,
         on_text=None,
+        effort: str | None = None,
     ) -> LLMResponse:
         """Send the neutral in-turn trajectory (arslan/llm/trajectory.py) in the
         provider's native tool protocol. Only for native_trajectory() adapters.
@@ -162,6 +170,8 @@ class LLMAdapter:
         names = tool_names.Names(tools)
         wire = self._provider.build_trajectory_messages(system, tool_names.messages(messages))
         extra = {"max_tokens": max_tokens} if max_tokens else {}
+        if effort and self.lowers_effort():
+            extra["effort"] = effort
         if getattr(self._provider, "streams_tool_calls", lambda: False)():
             extra["stream"] = True   # idle watchdog instead of a total timeout (0.1.49 S7)
             if on_text is not None:

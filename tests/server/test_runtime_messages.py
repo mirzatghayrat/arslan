@@ -49,7 +49,7 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
                        "goal_edited": {"objective", "checks"},   # L7-6
                        "goal_status": {"objective", "status", "round", "checks"},
                "goal_left": {"objective", "status", "round", "back"},   # L7-5h
-                       "cut_off_saved": {"step", "files"}, "cut_off_unsaved": {"step"}}
+                       "cut_off_cut": {"step"}, "cut_off_empty": {"step"}, "cut_off_files": {"files"}}
             assert fields == allowed.get(key, set())
             if locale != "en":
                 assert text != copy.MESSAGES["en"][key]
@@ -70,7 +70,8 @@ async def test_real_native_empty_answer_uses_saved_ui_language(execution_db, loc
     result = await tool_loop.run_native(system="Synthetic test", user_content="hello 你好",
         history=[], emit=lambda event: None, on_chunk=chunks.append, resolve_tools=no_tools,
         adapter_override=EmptyAdapter(), log_events=False)
-    assert result["final"] == copy.render("chat_miss", locale)
+    # empty twice: said plainly in the user's language (not "say it another way": the fault is the model's)
+    assert result["final"].split("\n")[0] == copy.render("cut_off_empty", locale, step="hello 你好")
     assert "".join(chunks) == result["final"]
 
 

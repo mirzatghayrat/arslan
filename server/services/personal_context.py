@@ -202,7 +202,8 @@ logger = logging.getLogger(__name__)
 _turn_receipt: ContextVar[tuple[str, str] | None] = ContextVar("turn_receipt", default=None)   # (task_id, receipt id)
 
 
-async def note_request(*, history: int, finish: str | None, kind: str, output_limit: int | None = None) -> None:
+async def note_request(*, history: int, finish: str | None, kind: str, output_limit: int | None = None,
+                       effort: str | None = None) -> None:
     """One model request of this turn, on the turn's receipt: how many messages of the conversation it carried before
     the turn's own request, how the provider ended it, which kind it was (normal, carried_on, salvage) and the output
     limit really sent. Counts and labels only. Never raises: a receipt that can't be written is not a reason to
@@ -211,7 +212,8 @@ async def note_request(*, history: int, finish: str | None, kind: str, output_li
     if ctx is None or held is None or held[0] != ctx.task_id:
         return
     from server.db.models import ContextReceiptRecord
-    entry = json.dumps({"history": int(history), "finish": finish, "kind": kind, "output_limit": output_limit})
+    entry = json.dumps({"history": int(history), "finish": finish, "kind": kind, "output_limit": output_limit,
+                        "effort": effort})
     try:
         async with db_session.AsyncSessionLocal() as db:
             await db.execute(update(ContextReceiptRecord).where(ContextReceiptRecord.id == held[1]).values(

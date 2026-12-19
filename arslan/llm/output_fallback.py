@@ -96,7 +96,7 @@ _sent: ContextVar[dict | None] = ContextVar("output_limit_sent", default=None)
 def track() -> dict:
     """A holder the requests made from here on write their cap in (a child task shares it, as it would not a plain
     ContextVar): `holder["limit"]` is the cap of the latest request, as it went out."""
-    holder: dict = {"limit": None}
+    holder: dict = {"limit": None, "effort": None}
     _sent.set(holder)
     return holder
 
@@ -106,6 +106,8 @@ def _note_sent(payload: dict[str, Any]) -> None:
     if holder is not None:
         value = slot[0][slot[1]] if slot else None
         holder["limit"] = value if isinstance(value, int) else None
+        config = payload.get("output_config")
+        holder["effort"] = config.get("effort") if isinstance(config, dict) else None
 
 
 async def send(fingerprint: str, payload: dict[str, Any],

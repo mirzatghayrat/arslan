@@ -61,6 +61,8 @@ class TurnRecovery:
     unverified_bounces: int = 0        # K8a: unverified-answer corrections this turn (capped)
     cut_bounces: int = 0               # replies that came back cut off or empty with no text, asked again (capped)
     next_kind: str = ""                # the receipt's kind for the next request ("carried_on" after such a note)
+    next_change: dict = field(default_factory=dict)   # what the next request changes: {"effort": "low"} or {"max_tokens": n}
+    effort_lowered: bool = False       # the turn already asked once at lower effort
     images_read_locally: bool = False  # Hands v2 §4.4: one retry with screenshots read as text
 
     @property

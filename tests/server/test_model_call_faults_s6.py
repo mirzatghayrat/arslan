@@ -210,7 +210,7 @@ async def test_budget_clamped_cut_is_not_raised(monkeypatch):
     h = Harness(monkeypatch, [ok({"content": "partial"}, "length"), ok({"content": "never"})])
     result = await h.run(budget=Budget(Limits(tokens=20_000)))      # below the 32k asked for, above the floor
     assert len(h.bodies) == 1 and h.bodies[0]["max_tokens"] == 20_000
-    assert result["final"] == "partial"
+    assert result["final"].startswith("partial") and "not finished" in result["final"]     # cut text is not left looking done
 
 
 async def test_repeated_cut_calls_trip_the_breaker_and_force_an_answer(monkeypatch):

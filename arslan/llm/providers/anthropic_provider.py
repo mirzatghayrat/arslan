@@ -250,6 +250,14 @@ class AnthropicProvider(BaseLLMProvider):
             return {}
         return _THINKING_OFF.get(model[model.find("claude-"):])
 
+    def lowers_effort(self) -> bool:
+        """Whether one request can ask for less effort: Claude 5 and later on Anthropic's own host take
+        `output_config.effort` ("low" is a level of every one of them; platform.claude.com/docs/en/build-with-claude/
+        effort, read 2026-12-19). It shapes how much the model thinks, so a thinking cut that used the whole limit has
+        something real to change. The other hosts and models are never sent it."""
+        version = _claude_version(self.model.lower())
+        return bool(self._is_claude() and self._clears_server_side() and version is not None and version >= (5, 0))
+
     def supports_native_trajectory(self) -> bool:
         return True
 
@@ -562,8 +570,10 @@ class AnthropicProvider(BaseLLMProvider):
         tool_choice: str | None = None,
         stream: bool = False,
         on_text: Callable[[str], None] | None = None,
+        effort: str | None = None,
     ) -> LLMResponse:
-        """`max_tokens` raises this one request after a length cut. `tool_choice="none"`: the
+        """`effort` (`lowers_effort` models): this one request asks for less thinking; every other request keeps the
+        model's default. `max_tokens` raises this one request after a length cut. `tool_choice="none"`: the
         forced wrap-up step keeps the same tools (same prefix) and may not call one (K1).
         `stream` (K8b, `streams_tool_calls` endpoints): read as SSE under the idle watchdog and assembled
         into the same reply (anthropic_stream); `on_text` gets the answer's text as it arrives."""
@@ -571,6 +581,8 @@ class AnthropicProvider(BaseLLMProvider):
         payload = self._payload(messages, temperature, tools)
         if tool_choice == "none" and payload.get("tools"):
             payload["tool_choice"] = {"type": "none"}
+        if effort and self.lowers_effort():
+            payload["output_config"] = {"effort": effort}
         if max_tokens:
             payload["max_tokens"] = max_tokens
         elif stream and payload["max_tokens"] == self.max_tokens:      # not a bounded critique's short cap

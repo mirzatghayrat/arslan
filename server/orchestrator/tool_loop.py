@@ -978,12 +978,15 @@ def _learn_after(request: TurnRequest, state: TurnState, result: dict) -> None:
 async def _stop_records(request: TurnRequest, state: TurnState) -> str:
     """Done / Blocked / Left for a turn a limit stopped, from its own records (`answer_salvage._records_closing`):
     a job's against the goal the user gave it, a chat turn's against the user's message. "" if it failed."""
-    from server.orchestrator import answer_salvage
+    from server.orchestrator import answer_salvage, turn_answer
     from server.services import background_jobs, personal_context, runtime_messages
     ctx = personal_context.current()
     request_text = (background_jobs.current_goal() or (ctx.query if ctx is not None else "")
                     or (request.user_content if isinstance(request.user_content, str) else ""))
     try:
+        if background_jobs.current_goal() is None:
+            # A chat turn names the request that is really open, which after "continue" is the one before it.
+            request_text = turn_answer.open_request(request_text, request.history)
         return answer_salvage._records_closing(request_text, state.tool_trace, state.plan.items if state.plan else [],
                                                locale=await runtime_messages.selected_locale())
     except Exception:  # noqa: BLE001 — broad on purpose, and loud: see below
