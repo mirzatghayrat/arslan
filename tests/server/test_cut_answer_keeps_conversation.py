@@ -260,3 +260,26 @@ def test_openai_style_provider_a_cut_call_is_never_run_and_a_cut_empty_reply_ask
     assert write.ran == [] and len(bodies) == 3
     assert all(b.get("tools") and ASK in json.dumps(b["messages"], ensure_ascii=False) for b in bodies)
     assert CUT_NOTE in json.dumps(bodies[2]["messages"], ensure_ascii=False)
+
+
+def test_the_salvage_that_remains_carries_the_conversation(make_client, world):
+    """A short promise three times in a row ends in the plain-answer salvage; it carries turn 1, and the receipt
+    says which request was the salvage and how much history it had."""
+    wire, *_ = world
+    stub = text_reply("好的，我这就去搜索。", out=30)
+    p = wire([text_reply(PLAN), stub, stub, stub, text_reply("这是结果。", out=20)], False)
+    client = make_client()
+    send(client, "cut-7", ASK)
+    send(client, "cut-7", "继续")
+    last = p.bodies[-1]
+    assert not last.get("tools") and ASK in json.dumps(last["messages"], ensure_ascii=False)
+    kinds = [(r["kind"], r["history"]) for r in receipt_requests(client, "cut-7")[-1]]
+    assert kinds[-1] == ("salvage", 2) and all(h == 2 for _k, h in kinds)
+
+
+def test_files_written_before_the_cut_are_named():
+    from server.orchestrator.turn_answer import _written_files
+    trace = [{"tool": "write_file", "args": {"path": "a.csv"}, "result": {"ok": True}},
+             {"tool": "write_file", "args": {"path": "b.csv"}, "result": {"ok": False}},
+             {"tool": "edit_file", "args": {"path": "a.csv"}, "result": {"ok": True}}]
+    assert _written_files(trace) == ["a.csv"]
