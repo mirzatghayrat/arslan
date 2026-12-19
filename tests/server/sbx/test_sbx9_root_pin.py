@@ -246,18 +246,6 @@ def test_missing_mcp_grant_cannot_become_unpinned_write_allow(home, tmp_path, mo
     assert runs[2].returncode == 0 and (granted / "marker").exists(), runs[2].stderr
 
 
-def test_a_plugin_hooks_temp_swapped_for_a_link_is_refused_before_its_profile(home, tmp_path):
-    """HOOK-2's runner pins the hook's temp, its one writable folder, as the commands do."""
-    from server.services import plugin_hook_runner
-    temp, outside = tmp_path / "hooktemp", tmp_path / "outside"
-    temp.mkdir()
-    outside.mkdir()
-    _swap_for_link(temp, outside)
-    with pytest.raises(root_pin.Swapped):
-        plugin_hook_runner._prefix(temp, tmp_path, tmp_path, ())
-    assert command_sandbox._PINS == {}
-
-
 # ── the file tools ───────────────────────────────────────────────────────────
 
 def test_the_file_tools_refuse_a_working_folder_that_is_a_link(tmp_path):

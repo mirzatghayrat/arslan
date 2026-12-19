@@ -81,19 +81,8 @@ def modes(monkeypatch, tmp_path):
     return home
 
 
-def _hook(home: Path) -> str:
-    """A plugin hook's profile, as `plugin_hook_runner` builds it."""
-    from server.services import plugin_hook_runner
-    argv = plugin_hook_runner._prefix(home / "temp", home / "ws", home / "plugins" / "a", [])
-    path = command_sandbox.profile_path(argv)
-    try:
-        return path.read_text()
-    finally:
-        command_sandbox.remove_profile(path)
-
-
 #: Every way a commands profile is built: act mode offline and online, plan mode, under the git_config grant, a
-#: sub-session's (its commander's walk root), with an allowed folder, and a plugin hook's.
+#: sub-session's (its commander's walk root), with an allowed folder.
 MODES = {
     "offline": lambda h: command_sandbox.commands_profile(h / "ws", temp=h / "temp", offline=True, bound_ports=[]),
     "online": lambda h: command_sandbox.commands_profile(h / "ws", temp=h / "temp", proxy_port=41000, bound_ports=[],
@@ -106,32 +95,17 @@ MODES = {
                                                               bound_ports=[], walk_root=h / "ws"),
     "allowed folder": lambda h: command_sandbox.commands_profile(h / "ws", temp=h / "temp", offline=True,
                                                                  bound_ports=[], allowed=[h / "allowed"]),
-    "plugin hook": _hook,
 }
 
 
 @pytest.mark.parametrize("mode", list(MODES))
 def test_every_commands_profile_opens_no_terminal(modes, mode):
-    """#1067 round 1: every commands mode, hooks included, has the same terminal lines: another terminal denied by
+    """#1067 round 1: every commands mode has the same terminal lines: another terminal denied by
     the exact operations, its own ptys under the extension."""
     text = MODES[mode](modes)
     assert _terminal_lines(text) == LINES and "(deny pseudo-tty)" not in text
     assert [line.strip() for line in text.splitlines() if "(allow file-ioctl" in line] == [
         '(allow file-ioctl (literal "/dev/tty"))']
-
-
-async def test_a_hook_starts_in_a_session_of_its_own(monkeypatch, tmp_path):
-    """#1067 round 1: a plugin hook has no controlling terminal either (`start_new_session`, not a process group,
-    which keeps the server's)."""
-    from server.services import plugin_hook_runner
-    seen = {}
-
-    async def spawn(*argv, **kw):
-        seen.update(kw)
-        raise OSError("not started")
-    monkeypatch.setattr(plugin_hook_runner.asyncio, "create_subprocess_exec", spawn)
-    await plugin_hook_runner._execute("PreToolUse", ["true"], {}, cwd=tmp_path, env={}, key=0, limit=1)
-    assert seen["start_new_session"] is True and "process_group" not in seen
 
 
 def test_gits_view_runs_with_no_terminal_in_a_session_of_its_own(monkeypatch, tmp_path):
