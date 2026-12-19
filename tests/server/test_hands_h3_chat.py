@@ -370,10 +370,17 @@ async def test_a_scheduled_runs_refusals_never_send_it_to_background_work(hands,
     assert hands.ops("press") == []
 
 
-async def test_a_chat_turn_is_refused_only_the_takeover_by_name_of_background_work(hands, asks):
+async def test_a_chat_turn_is_refused_only_the_takeover_by_name_of_background_work(hands, asks, monkeypatch):
     """Design item 10 (D6): a chat turn acts in the browser and runs Shortcuts through their own cards now, so only
     the takeover (background work only) still sends it to start_background_work."""
+    ran = []
+
+    async def run(argv, **_kwargs):                     # never the user's own Shortcuts; Linux has no such program
+        ran.append(argv[0])
+        return {"ok": True}
+    monkeypatch.setattr(hands_tools, "_run", run)
     with desktop_status.working("c1"):
         results = await _refusals()
     assert "start_background_work" in results["takeover"]["error"], results
     assert all(r.get("code") != "act_in_background" for k, r in results.items() if k != "takeover"), results
+    assert ran == ["/usr/bin/shortcuts"]
