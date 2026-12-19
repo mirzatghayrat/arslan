@@ -553,3 +553,21 @@ spend cap per run, since the question is only whether it starts building. Beside
 cleanup that could delete more than asked), three runs each way: the rule was added to stop over-eager action, so
 removing it must not bring that back. It spends the owner's model money and waits for the owner's yes.
 
+### 14.7 Which outside tools count as "may delete or change" (2026-12-19)
+
+Changes item 3 of 14.4. The MCP specification's defaults for a tool's annotations are `readOnlyHint` false and
+`destructiveHint` true (checked against the SDK version in use, 1.30.0). Arslan had it the other way round on
+purpose since an earlier review (2026-10-22): a tool with no annotation was treated as harmless, so in Full access
+an unmarked delete tool ran with no card, and "asks once per server" was true only of servers that mark their
+tools.
+
+The rule now, built in #1396: a tool is outside this kind only when the server declares `readOnlyHint` true or
+`destructiveHint` false, as real booleans; everything else, unmarked tools included, asks once per server per
+conversation. Tools in Arslan's own reviewed list stay outside the kind unless the server itself says they may
+delete or change things; that list has to match on the server it was reviewed for, not on a tool's name alone. An
+earlier ordinary grant for an unmarked tool does not carry over.
+
+Known limits: the annotation is the server's own word, so a server that calls a deleting tool read-only is not
+caught (stated in SECURITY.md). Cost: a server that marks nothing now asks once per conversation in every mode,
+and on the phone and the island, where only "this time" can be answered, it asks each time.
+
