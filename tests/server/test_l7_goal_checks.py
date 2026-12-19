@@ -795,7 +795,8 @@ async def test_the_no_progress_check_runs_at_most_once_in_a_round(_a_goal_job, m
 
 
 async def _journal(execution_db, argv=("python3", "tests/run_checks.py"), args=None, finished=True):
-    """A running goal row whose spec, recorded at Start, has one `check:` line, and one succeeded run of `argv`."""
+    """A running goal row whose spec, recorded at Start, has one `check:` line, and one succeeded run of `argv` in an
+    earlier attempt (in the same attempt any command may run again: test_repeat_commands.py)."""
     from arslan.companion.contracts import TaskSpec
     from server.services.task_repository import repository
     goal = GoalSpec(objective="Make the check pass", checks=(_line("python3 tests/run_checks.py"),))
@@ -818,6 +819,9 @@ async def _journal(execution_db, argv=("python3", "tests/run_checks.py"), args=N
         await repo.action_started("goal-task", attempt, action["id"], arguments=args)
         if finished:
             await repo.action_finished("goal-task", attempt, action["id"], status="succeeded")
+            await repo.finish("goal-task", attempt, phase="waiting_user", reason="goal_blocked")
+            await repo.start("goal-task", (await repo.get("goal-task")).version, explicit_resume=True)
+            attempt = (await repo.get("goal-task")).attempt_id
     return prepare
 
 
