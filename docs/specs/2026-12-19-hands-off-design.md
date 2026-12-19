@@ -327,3 +327,21 @@ Usage is read at the end of each workstream and the table's last column is corre
 owner is told, with what is left and what it is expected to cost; work continues. 50% is the owner's limit: nothing
 runs past it without the owner's word.
 
+### 13.4 W9 raw material: the window today
+
+From a read-only survey of `web/src` on 2026-12-19 (a subagent's report; the references were not re-read by the
+design session). W9's own design starts from this and from what the owner most wants changed.
+
+- **Modes:** four, picked per conversation in `components/modes/PermissionModePill.tsx`; the default is under
+  Settings, "What Arslan may do". `components/modes/ModeStrip.tsx` already shows "Asking every step for now" with its
+  reason when "Ask only when risky" falls back, and a notice when a folder cannot be saved for undo.
+- **Cards:** one base card (`components/kit/AskCard.tsx`) with a risk row (info, warn, irreversible) and a "touches"
+  line; scopes are once, task, conversation and always (`kit/askParts.tsx`).
+- **Undo:** exists (`components/reply/UndoTurnSheet.tsx`) but is reached only from the menu under a reply; nothing
+  offers it after a run that changed files.
+- **What a run changed:** a list in the Progress page's inspector (`activity/RunInspector.tsx`); no one-line summary
+  under the reply.
+- **Memory:** a page where each entry is edited on its own (`companion/MemoryEditor.tsx`); no single file.
+- **Settings:** seven tabs. Goal mode, SSH and LAN, the built-in browser and scheduled watches each have a block.
+- **Sidebar:** new conversation, Projects, Scheduled, Memory, Capabilities, recent conversations, Settings, Progress.
+
