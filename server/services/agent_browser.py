@@ -39,7 +39,8 @@ PLAYWRIGHT_TOOLS = {
     "press": "browser_press_key",
 }
 TEXT_LIMIT = 16_000
-_PAGE_URL = re.compile(r"Page URL:\s*(\S+)")
+#: Playwright's own line, at a line's start: a tab's title, which a page chooses, can hold these words too.
+_PAGE_URL = re.compile(r"^- Page URL: (\S+)", re.MULTILINE)
 
 
 class BrowserUnavailable(RuntimeError):
@@ -51,8 +52,11 @@ class PageMoved(RuntimeError):
 
 
 def origin(url: str | None) -> str | None:
-    """A page's site, as its card names it and its grant is stored."""
-    parts = urlsplit(url) if url else None
+    """A page's site, as its card names it and its grant is stored; None for an address that can't be read."""
+    try:
+        parts = urlsplit(url) if url else None
+    except ValueError:
+        return None
     return f"{parts.scheme}://{parts.hostname}" if parts and parts.hostname else None
 
 
@@ -152,18 +156,21 @@ class _Worker:
             finally:
                 browser_proxy.seal(launch)
             text = " ".join(getattr(part, "text", "") for part in result.content)
+            found = _PAGE_URL.search(text)
+            if found:
+                self.url = found.group(1)
             if result.isError:
+                if not found:
+                    self.url = None                                # it may have moved the page before it failed
                 future.set_exception(RuntimeError(text[:1500] or "browser action failed"))
             else:
-                found = _PAGE_URL.search(text)
-                if found:
-                    self.url = found.group(1)
                 future.set_result(text)
         except browser_proxy.SocketLeft as exc:
             if not future.done():
                 future.set_exception(BrowserUnavailable(f"stopped: {exc}"))
             raise                                                  # the browser stops
         except Exception as exc:  # noqa: BLE001 — one failed call never kills the browser
+            self.url = None                                        # no reply: the page may have moved
             if not future.done():
                 future.set_exception(exc)
 

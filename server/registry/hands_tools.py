@@ -330,10 +330,13 @@ class _BrowserTool:
                 return _not_run({"ok": False, "external": False, "code": "no_passwords",
                                  "error": "Arslan never types passwords. Ask the user to log in themselves in "
                                           "the Arslan browser window, then continue."})
+            if (stop := _stopped(job_id)) is not None:
+                return stop
             origin = _origin(agent_browser.current_url())
             if origin is None:
                 return _not_run({"ok": False, "external": False, "code": "no_page",
-                                 "error": "Open a page with browser_open first."})
+                                 "error": "Arslan doesn't know which page its browser is on. Read it with browser_look, or "
+                                          "open one with browser_open, first."})
             summary = {"click": "click", "type": "type text", "select": "choose options",
                        "press": "press keys"}[self.action]
             element = str(args.get("element") or args.get("key") or "")
@@ -344,6 +347,8 @@ class _BrowserTool:
                 model_title=_site_heading("en", self.action, element, origin))
             if not decision.allowed:
                 return _no(decision, "acting on this website")
+            if (stop := _stopped(job_id)) is not None:          # a card can be answered after Stop
+                return stop
         try:
             text = await _run_setting_up_once(self.action, args, on=origin)
         except agent_browser.PageMoved:
