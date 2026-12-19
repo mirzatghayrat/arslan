@@ -28,7 +28,7 @@ const GRANTS = new Set(["browser_site", "mac_script", "desktop_app", "desktop_ri
  * there is no `desktop_look` card: a frame of that kind would read as one this card has no words for.
  */
 /** Kinds whose frame title the server writes in the user's language (SMART-8: the command's plain purpose; ACM: an MCP
- *  tool's, which says when the tool can delete or overwrite data). */
+ *  tool's, which says when the tool may delete or overwrite data). */
 const LOCALIZED_TITLES = new Set(["network", "mcp_tool"]);
 /** ACM (P2): the known kinds whose title the server writes in the user's language, naming the step, its target and what
  *  a yes allows (card-purposes.json `card`), by the permission kinds that write it. Such a card heads with the title;
@@ -110,6 +110,8 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
       destructive={red}
       // The owner (2026-12-13): an action card that pays or cannot be undone is D7 in the window's conversation.
       irreversible={red || undefined}
+      // The one red card whose yes may last: an MCP server's (the owner, 2026-12-19). Its rows say what that yes covers.
+      irreversibleRows={kind === "mcp_tool" && permKind === "destructive"}
       detail={appData
         ? <details data-testid="action-app-data-path" className="text-[13px] text-muted-foreground">
             <summary className="cursor-pointer">{t(kind === "app_data_command" ? "hands.appData.showCommand" : "hands.appData.showPath")}</summary>
@@ -129,8 +131,8 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
            { text: t(`hands.appData.once_${kind}`) }]
         : grantLine ? [{ icon: lineIcon(LockKeyhole), text: grantLine }] : []}
       options={<ScopeChoice options={offered} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
-        conversationLabel={kind !== "mcp_tool" ? undefined
-          : t(permKind === "destructive" ? "kit.scope.anyServerDelete" : "kit.scope.anyToolUse")} subSession={subSession}
+        conversationLabel={permKind === "mcp_tool" ? t("kit.scope.anyToolUse")
+          : kind === "mcp_tool" && permKind === "destructive" ? t("kit.scope.anyServerDelete") : undefined} subSession={subSession}
         testId="action-scope" />}
       extra={<DeclineNote testId="action-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(note) : onCancel())} />}
