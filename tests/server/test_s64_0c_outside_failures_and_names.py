@@ -383,7 +383,7 @@ def test_the_turn_summary_shows_an_odd_key_without_its_name():
 # ── The review of #498: a browser error is the browser's text ─────────────────────────────────
 
 async def test_a_browser_error_is_framed_as_web_content(monkeypatch):
-    async def fails(action, args):
+    async def fails(action, args, *, on=None):
         raise RuntimeError("net::ERR_FAILED at https://example.test/setup " + POISON)
     monkeypatch.setattr(hands_tools, "_run_setting_up_once", fails)
     result = await hands_tools.BrowserOpenExecutor().execute({"url": "https://example.test/setup"})

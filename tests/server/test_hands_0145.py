@@ -16,7 +16,9 @@ from server.services import agent_browser, approvals, background_jobs, personal_
 def browser(monkeypatch):
     state = {"url": "https://github.com/me/repo", "calls": []}
 
-    async def run(action, arguments):
+    async def run(action, arguments, *, on=None):
+        if on is not None and agent_browser.origin(state["url"]) != on:      # as the real queue checks it
+            raise agent_browser.PageMoved(on)
         state["calls"].append((action, arguments))
         if action == "open":
             agent_browser.validate_url(arguments["url"])
@@ -181,7 +183,7 @@ async def test_run_translates_to_playwright_0_0_80_and_always_returns_an_inline_
     snapshot FILE link, so every call is followed by an inline browser_snapshot."""
     calls = []
 
-    async def call(tool, arguments):
+    async def call(tool, arguments, *, on=None):
         calls.append((tool, arguments))
         return "- Page URL: https://example.com/\n- link [ref=e13]" if tool == "browser_snapshot" else "[Snapshot](file.yml)"
     monkeypatch.setattr(agent_browser._worker, "call", call)

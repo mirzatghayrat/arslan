@@ -288,3 +288,57 @@ async def test_a_run_nobody_can_be_asked_in_is_still_told_it_cannot_act_on_pages
     with desktop_status.working("scheduled-1", kind="scheduled"):
         said = {t["key"]: t["description"] for t in await arslan._callable_tools()}
     assert "A scheduled run cannot act on pages" in said["browser_open"]
+
+
+# ── one browser for every chat and job: a yes is for the site the card named ─────────────────────────────────────────
+
+async def test_an_action_is_not_done_when_the_browser_left_the_site_while_its_card_waited(execution_db, mac, browser):  # noqa: F811
+    async def another_job_opens_a_page(_frame):
+        browser["url"] = "https://bank.example/pay"
+        return {"approved": True, "scope": "once", "note": "", "by": "mac"}
+    with pc.bind(pc.TaskMemoryContext(task_id="t", run_id="r", conversation_id="c1")), \
+            permissions.asking_with(another_job_opens_a_page):
+        refused = await hands_tools.BrowserPressExecutor().execute({"key": "Enter"})
+    assert refused["code"] == "page_changed" and refused["executed"] is False
+    assert browser["calls"] == []
+
+
+class _Client:
+    """The browser's MCP session: says which page it is on, and records what was sent."""
+    def __init__(self):
+        self.sent = []
+
+    async def call_tool(self, name, arguments):
+        from types import SimpleNamespace as NS
+        self.sent.append(name)
+        return NS(isError=False, content=[NS(text=f"- Page URL: {arguments['url']}" if "url" in arguments else "ok")])
+
+
+@pytest.fixture
+def worker(monkeypatch):
+    from server.services import agent_browser
+    monkeypatch.setattr(agent_browser.browser_proxy, "seal", lambda *_a, **_k: None)
+    made = agent_browser._Worker()
+    made.url = "https://shop.example/cart"
+    return made
+
+
+async def test_the_site_is_compared_when_the_calls_turn_comes_not_when_it_was_queued(worker):
+    from server.services import agent_browser
+    loop, client = asyncio.get_running_loop(), _Client()
+    opened, press, again = loop.create_future(), loop.create_future(), loop.create_future()
+    worker.queue.put_nowait(("browser_navigate", {"url": "https://bank.example/"}, None, opened))
+    worker.queue.put_nowait(("browser_press_key", {"key": "Enter"}, "https://shop.example", press))
+    worker.queue.put_nowait(("browser_press_key", {"key": "Enter"}, "https://bank.example", again))
+    for _ in range(3):
+        await worker._serve_one(client, None)
+    assert isinstance(press.exception(), agent_browser.PageMoved) and again.result() == "ok"
+    assert client.sent == ["browser_navigate", "browser_press_key"]
+
+
+async def test_a_call_whose_turn_was_stopped_while_it_waited_in_the_queue_is_never_sent(worker):
+    client, future = _Client(), asyncio.get_running_loop().create_future()
+    worker.queue.put_nowait(("browser_press_key", {"key": "Enter"}, "https://shop.example", future))
+    future.cancel()
+    await worker._serve_one(client, None)
+    assert client.sent == []

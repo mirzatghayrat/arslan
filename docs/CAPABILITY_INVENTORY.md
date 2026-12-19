@@ -121,7 +121,7 @@ trust decisions; see THIRD_PARTY_NOTICES.md and docs/RELIABILITY.md.
 | --- | --- |
 | `server/registry/executors.py` | `f99b35488bb60f12838b3f9d45ef8bfe017ab7401ec041cceb41905c646c7e8b` |
 | `server/registry/file_tools.py` | `11811b359f12c78d9969595c4c2174c43fef6740f6ce6aff5e43b2b50b6e466d` |
-| `server/registry/hands_tools.py` | `a3d08b1b8abd6df8c25f6970c491b38096ef5199fee73d3042e44238c9151ef7` |
+| `server/registry/hands_tools.py` | `d28ca2c6c60239654e77f47e613709d6ce95592fa8b5ac0954868709e0efee64` |
 | `server/registry/lan_tools.py` | `34778593e80f8276d545f4ab569803a208a290d5fe4e8d52402f7a876b6f63b1` |
 | `server/registry/memory_executors.py` | `28d7d62543e613f3c8b3bb3e298b8ebef0e4a1a58039ddc3a73cb3aaab96b737` |
 | `server/registry/schedule_tools.py` | `cfb8f9cf239682ad8e9da2c6963c81a59c7d02fe1566d2d53f2e17af86070736` |
