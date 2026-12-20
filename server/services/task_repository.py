@@ -488,15 +488,16 @@ class TaskRepository:
             TaskAction.intent_hash == digest))
         # A known failure (0.1.59: a local command that exited with a code, a refused local write) may
         # be tried again — the user or the model fixed something. Only an unknown outcome is refused.
-        # A command that succeeded may run again in the same attempt (hands-off design 6.4 #8: a test or a build after an
-        # edit); it passed the same gate and card as the first. Not in a later attempt: a resumed task's model works
-        # from saved progress, and this fence is what keeps it from doing a finished command (a push) twice.
+        # An action that succeeded may run again in the same attempt, whatever its tool (a key pressed again, a test after
+        # an edit); it passed the same gates and card as the first. Not in a later attempt: a resumed task's model works
+        # from saved progress, and this fence is what keeps it from doing a finished action (a push, a message) twice.
+        # So nothing in the host may start the model over within an attempt once a step ran (`tool_loop._picture_refused`).
         # L7-5 (reviewer decision): the host's own run of a goal's `check:` line may run again after it succeeded, in a
         # resumed goal too, so each verdict reads a fresh run. Only with `host_check` (set by `goal_checks` alone), and only when the
         # arguments are exactly `{"command": shlex.join(argv)}` for an argv the row's goal spec recorded at Start: no
         # prefix, no other argument, no normalising. An unknown outcome is still refused.
         again = previous is not None and previous.status == "succeeded" and (
-            (tool_key == "run_command" and previous.attempt_id == attempt_id)
+            previous.attempt_id == attempt_id
             or (host_check and _recorded_check(row, tool_key, arguments)))
         if previous and previous.status not in {"not_applied", "failed"} and not again:
             code = "task_action_already_completed" if previous.status == "succeeded" else "task_reconciliation_required"

@@ -16,7 +16,8 @@ _RUN_COMMAND_BACKSTOP_RESERVE_S = 10.0
 _REFUSED_STEP = {
     "task_reconciliation_required": "This exact action already ran and its outcome is unknown. Do not repeat it; "
                                     "tell the user to check whether it happened.",
-    "task_action_already_completed": "This exact action already succeeded in this task. Do not repeat it.",
+    "task_action_already_completed": "This exact action already succeeded in an earlier run of this task. Do not "
+                                     "repeat it.",
     # D6 (K3's Claude run, T2 r2): it used to stop the whole background job.
     "task_action_arguments_not_journalable": (
         "This step did not run: its arguments can't go into the task record. They are over 256 KB, or contain "

@@ -1,18 +1,24 @@
-"""Hands-off design 6.4 #8: a command that succeeded may run again in the same run of its task (a test or a build after
-an edit). Everything else the action journal refuses to repeat is still refused: other tools, an unknown outcome, and
-a command an earlier attempt of a resumed task already finished."""
+"""An action that succeeded may run again in the same run of its task, whatever its tool: a key pressed again, a test or a
+build after an edit. Each run passes the same gates and cards as the first. What the action journal still refuses to
+repeat: an unknown outcome, and an action an earlier attempt of a resumed task already finished."""
 from __future__ import annotations
+
+import asyncio
 
 import pytest
 from sqlalchemy import select
 
 from arslan.companion.contracts import TaskSpec
-from server.db.models import TaskAction
+from server.db.models import Setting, TaskAction, TaskEvent
 from server.orchestrator import command_gate, tool_loop
 from server.orchestrator.turn_state import ToolTurn
-from server.services import command_sandbox, host_run, permissions
+from server.registry import executors
+from server.services import checkpoints, command_sandbox, host_run, permissions, task_service
 from server.services.task_repository import TaskError, repository
+from tests.server.scripted_turn import booted_db_fixture, turn_db_fixture  # noqa: F401 — fixtures
 from tests.server.test_job_checks_0159 import check, command_result, disk, home, outcome  # noqa: F401 — fixtures
+from tests.server.test_s1_mcp_approval import Asker, mcp, no, yes  # noqa: F401 — the fixture
+from tests.server.test_s3a_checkpoint_restore import _plenty_of_disk, ws  # noqa: F401 — fixtures
 from tests.server.test_task_service import run
 
 TESTS = {"command": "python3 -m pytest -q"}
@@ -29,21 +35,34 @@ async def test_a_command_that_succeeded_can_run_again(execution_db, disk):  # no
 @pytest.mark.parametrize("tool,arguments", [
     ("write_file", {"path": "a.md", "content": "x"}), ("ssh_run", {"host": "h", "command": "make"}),
     ("mcp_9__send_message", {"text": "hi"}), ("run_python", {"code": "print(1)"})])
-async def test_any_other_tool_that_succeeded_is_still_refused(execution_db, disk, tool, arguments):  # noqa: F811
+async def test_any_other_tool_that_succeeded_can_run_again(execution_db, disk, tool, arguments):  # noqa: F811
     _, refused = await outcome(*[(tool, arguments, {"ok": True})] * 2)
-    assert refused == [None, "task_action_already_completed"]
+    assert refused == [None, None]
+    async with execution_db() as db:
+        [action] = (await db.execute(select(TaskAction))).scalars().all()
+        finished = (await db.scalars(select(TaskEvent.payload).where(TaskEvent.kind == "action_finished"))).all()
+    assert (action.status, action.version) == ("succeeded", 6)
+    assert [event["status"] for event in finished] == ["succeeded"] * 2        # each run keeps its own record
 
 
-async def test_a_repeat_whose_outcome_is_unknown_is_not_repeated_again(execution_db, disk):  # noqa: F811
-    killed = command_result(-15, error="exit code -15")
-    task, refused = await outcome(("run_command", TESTS, command_result(0)), ("run_command", TESTS, killed),
-                                  ("run_command", TESTS, command_result(0)))
+@pytest.mark.parametrize("tool,arguments,unknown", [
+    ("run_command", TESTS, command_result(-15, error="exit code -15")),
+    ("mcp_9__send_message", {"text": "hi"}, {"ok": False, "error": "connection lost"})])
+async def test_a_repeat_whose_outcome_is_unknown_is_not_repeated_again(execution_db, disk, tool, arguments,  # noqa: F811
+                                                                       unknown):
+    done = {"ok": True, "exit_code": 0}
+    task, refused = await outcome((tool, arguments, done), (tool, arguments, unknown), (tool, arguments, done))
     assert refused == [None, None, "task_reconciliation_required"]
     assert (task.phase, task.pause_reason) == ("waiting_user", "task_reconciliation_required")
 
 
-async def _task():
-    """A running task with one finished run of TESTS in it; returns what starts that command again."""
+SEND = ("mcp_9__send_message", {"text": "hi"}, "external_write")
+WRITE = ("write_file", {"path": "a.md", "content": "x"}, "local_write")
+COMMAND = ("run_command", TESTS, "external_write")
+
+
+async def _task(tool="run_command", arguments=TESTS, effect="external_write"):
+    """A running task with one finished run of the action in it; returns what starts that action again."""
     spec = TaskSpec.model_validate({"id": "again", "instruction": "Build it", "locale": "en",
                                     "scope": {"kind": "task", "owner_id": "local", "task_id": "again"},
                                     "acceptance": [check("text", contains=["Done"]).model_dump()]})
@@ -54,9 +73,8 @@ async def _task():
     async def prepare():
         async with repository() as repo:
             attempt = (await repo.get("again")).attempt_id
-            action = await repo.prepare_action("again", attempt, tool_key="run_command", arguments=TESTS,
-                                               effect="external_write")
-            await repo.action_started("again", attempt, action["id"], arguments=TESTS)
+            action = await repo.prepare_action("again", attempt, tool_key=tool, arguments=arguments, effect=effect)
+            await repo.action_started("again", attempt, action["id"], arguments=arguments)
             return attempt, action["id"]
     attempt, action_id = await prepare()
     async with repository() as repo:
@@ -64,8 +82,9 @@ async def _task():
     return prepare
 
 
-async def test_a_resumed_task_does_not_run_an_earlier_attempts_finished_command_again(execution_db):
-    prepare = await _task()
+@pytest.mark.parametrize("action", [COMMAND, SEND, WRITE], ids=["command", "send", "write"])
+async def test_a_resumed_task_does_not_do_an_earlier_attempts_finished_action_again(execution_db, action):
+    prepare = await _task(*action)
     async with repository() as repo:                                   # the app quits, and the user resumes the task
         await repo.recover_interrupted()
         await repo.start("again", (await repo.get("again")).version, explicit_resume=True)
@@ -121,3 +140,171 @@ async def test_a_repeated_command_passes_the_gate_and_its_card_again(execution_d
     await run(function)
     assert [r["ok"] for r in results] == [True, True, False], results
     assert len(cards) == 3 and ran == [TESTS["command"]] * 2
+
+
+def test_the_refusal_names_an_earlier_run_the_only_case_left():
+    from server.orchestrator.tool_execute import _REFUSED_STEP
+    assert "in an earlier run of this task" in _REFUSED_STEP["task_action_already_completed"]
+
+
+async def _calls(*calls, **turn):
+    """The calls, one after another, through every gate of the real tool path in one task; their results."""
+    results = []
+    keys = sorted({key for key, _ in calls})
+
+    async def tools():
+        return [{"key": key, "description": key} for key in keys]
+
+    async def function(conversation, message, emit):
+        async def body(sink):
+            for key, arguments in calls:
+                results.append(await tool_loop._run_tool(key, dict(arguments), "{}", ToolTurn(
+                    resolve_tools=tools, emit=emit, tool_timeout_s=20, tool_trace=[], convo=[],
+                    conversation_id=conversation, **turn)))
+            return "Done"
+        return await host_run.execute(conversation, message, emit, body)
+    await run(function)
+    return results
+
+
+async def test_each_repeat_of_an_external_tool_brings_its_own_card(mcp):  # noqa: F811
+    """Two tools of one server, repeated with no grant: a card every time; a No to a repeat never reaches the server."""
+    _, sent = mcp
+    asker = Asker(yes(), yes(), yes(), yes(), no())
+    write, delete = ("mcp_2__write_file", {"path": "/a"}), ("mcp_2__delete_file", {"path": "/a"})
+    with permissions.asking_with(asker):
+        results = await _calls(write, delete, write, delete, write)
+    assert [result["ok"] for result in results] == [True] * 4 + [False]
+    assert [frame["perm_kind"] for frame in asker.frames] == ["mcp_tool", "destructive"] * 2 + ["mcp_tool"]
+    assert [name for name, _ in sent] == ["write_file", "delete_file"] * 2
+
+
+class _Press:
+    def __init__(self, answer):
+        self.answer, self.runs = answer, 0
+
+    async def execute(self, args):
+        self.runs += 1
+        return {"ok": True, "summary": self.answer(self.runs)}
+
+
+async def _presses(monkeypatch, db, database, replies, answer):
+    from tests.server.scripted_turn import Reply, Turn, run_turn, table
+    key, press, turn = "mcp_9__press_key", _Press(answer), Turn()
+    monkeypatch.setitem(executors.EXECUTORS, key, press)
+
+    async def function(conversation, message, emit):
+        await run_turn(turn, monkeypatch, database, [*replies(key), *[Reply("The page is at the end.")] * 3],
+                       tools=table(key), budget=task_service.current_budget(), answers={})
+        return turn.returned["final"]
+    await run(function)
+    async with db() as session:
+        from server.db.models import CompanionTask
+        task = (await session.scalars(select(CompanionTask))).one()
+    return turn, press, task
+
+
+def _one_by_one(count):
+    from tests.server.scripted_turn import call
+    return lambda key: [call(key, {"key": "ArrowRight"}, f"p{n}") for n in range(count)]
+
+
+async def test_a_key_pressed_eight_times_goes_through_while_each_press_changes_the_page(monkeypatch, turn_db):
+    turn, press, task = await _presses(monkeypatch, turn_db, turn_db, _one_by_one(8), lambda n: f"slide {n}")
+    assert press.runs == 8 and turn.returned["stop_reason"] is None and task.pause_reason != "task_no_progress"
+
+
+async def test_a_key_that_changes_nothing_still_ends_as_no_progress(monkeypatch, turn_db):
+    """What stops an endless loop of the same succeeding action: the same result four times after the first."""
+    turn, press, task = await _presses(monkeypatch, turn_db, turn_db, _one_by_one(20), lambda n: "pressed")
+    assert press.runs == 5 and turn.returned["stop_reason"] == task.pause_reason == "task_no_progress"
+
+
+async def test_two_identical_calls_in_one_batch_each_keep_their_own_result(monkeypatch, turn_db):
+    from tests.server.scripted_turn import batch
+
+    def both(key):
+        return [batch((key, {"key": "ArrowRight"}, "first"), (key, {"key": "ArrowRight"}, "second"))]
+    turn, press, _ = await _presses(monkeypatch, turn_db, turn_db, both, lambda n: f"slide {n}")
+    told = {message["tool_call_id"]: str(message["content"]) for message in turn.requests[-1]["messages"]
+            if message.get("role") == "tool"}
+    assert "slide 1" in told["first"] and "slide 2" in told["second"] and press.runs == 2
+    assert "slide 2" not in told["first"] and "slide 1" not in told["second"]
+    async with turn_db() as db:
+        events = (await db.scalars(select(TaskEvent.kind).where(TaskEvent.kind.like("action_%"))
+                                   .order_by(TaskEvent.sequence))).all()
+        assert (await db.scalars(select(TaskAction))).one().status == "succeeded"
+    assert events == ["action_prepared", "action_started", "action_finished"] * 2       # in turn, never mixed
+
+
+async def test_an_identical_call_while_the_first_still_runs_is_refused_and_changes_nothing(execution_db):
+    """Not a batch (its writes run in turn): two callers at the same moment. The first keeps its row and its result."""
+    started, release, ran = asyncio.Event(), asyncio.Event(), []
+
+    async def function(conversation, message, emit):
+        async def body(sink):
+            runtime = task_service.current()
+
+            async def send(arguments):
+                ran.append(arguments)
+                started.set()
+                await release.wait()
+                return {"ok": True, "summary": f"sent {len(ran)}"}
+            first = asyncio.create_task(runtime.execute_tool(*SEND[:2], send))
+            await started.wait()
+            with pytest.raises(TaskError, match="task_reconciliation_required"):
+                await runtime.execute_tool(*SEND[:2], send)
+            release.set()
+            assert (await first)["summary"] == "sent 1"
+            assert (await runtime.execute_tool(*SEND[:2], send))["summary"] == "sent 2"
+            assert runtime.reconciliation_required is False
+            return "Done"
+        return await host_run.execute(conversation, message, emit, body)
+    await run(function)
+    async with execution_db() as db:
+        action = (await db.scalars(select(TaskAction))).one()
+    assert len(ran) == 2 and (action.status, action.version) == ("succeeded", 6)
+
+
+# Undo keeps its own copy of the folder per run and never reads the action's row, which a repeat uses again.
+
+@pytest.fixture
+async def folder(execution_db, ws):  # noqa: F811
+    async with execution_db() as db:
+        db.add(Setting(key="workspace_dir", value=str(ws)))
+        await db.commit()
+    return ws
+
+
+async def _undo(db):
+    from server.db.models import Run
+    async with db() as session:
+        run_id = (await session.scalars(select(Run.id).order_by(Run.id.desc()))).first()
+    return (await checkpoints.restore_files(run_id))["runs"][0]
+
+
+async def _allow(*_args, **_own):
+    return True
+
+
+async def test_the_same_file_written_twice_goes_back_to_before_the_first(execution_db, folder):
+    write = ("write_file", {"path": "notes.md", "content": "by the turn"})
+    made = ("write_file", {"path": "made.md", "content": "new"})
+    results = await _calls(write, write, made, made, confirm_workspace_write=_allow)
+    assert [result["ok"] for result in results] == [True] * 4, results
+    assert (folder / "notes.md").read_text() == "by the turn"
+    undone = await _undo(execution_db)
+    assert undone["restored"] == ["notes.md"] and undone["trashed"] == ["made.md"]
+    assert (folder / "notes.md").read_text() == "before" and not (folder / "made.md").exists()
+
+
+@pytest.mark.skipif(not command_sandbox.available(), reason="needs the macOS sandbox")
+async def test_a_file_deleted_made_again_and_deleted_goes_back_to_before_the_first(execution_db, folder):
+    delete = ("run_command", {"command": "rm notes.md"})
+    with permissions.asking_with(Asker()):        # someone to ask, as in a chat: commands work in the user's folder
+        results = await _calls(delete, ("write_file", {"path": "notes.md", "content": "again"}), delete,
+                               confirm_workspace_write=_allow, confirm_command=_allow)
+    assert [result["ok"] for result in results] == [True] * 3, results
+    assert not (folder / "notes.md").exists()
+    undone = await _undo(execution_db)
+    assert undone["restored"] == ["notes.md"] and (folder / "notes.md").read_text() == "before"
