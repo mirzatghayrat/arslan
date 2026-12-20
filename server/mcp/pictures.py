@@ -1,5 +1,6 @@
 """Pictures in an MCP tool's result (hands-off design 6.4, item 5): checked here, then sent to the model by the route
 read_file's pictures take (`images` of the result: tool_loop._record_tool_result), as bytes Arslan encoded itself.
+The chat shows those same bytes, stored with the run (`keep`).
 
 The data is hostile. Nothing is believed but the bytes: strict base64, the type by its first bytes (never `mimeType`),
 size caps before base64 and before a decoder sees it, a walk of the file's layout (`_check_layout`), the pixel cap
@@ -195,6 +196,43 @@ async def read(content) -> dict:
         reasons = "; ".join(reason if len(why) == 1 else f"{n} {reason}" for reason, n in why.items())
         lines.append(f"{_count(missed)} {'was' if missed == 1 else 'were'} not passed on: {reasons}.")
     return {"pictures": " ".join(lines), **({"images": images, "image_label": LABEL} if images else {})}
+
+
+def _store(run_id: int, images: list[dict], source: dict) -> tuple[list[dict], str]:
+    """Each picture as a file of the run, and why one was not kept. The run's own limits, as attach_file reads them: one
+    over them is left out and never ends the turn (`reserve_artifact` would). Runs in a thread."""
+    from arslan.execution_budget import BudgetExceeded, current
+    from server.services import artifact_store
+    kept, why, budget = [], "", current()
+    for image in images:
+        data = base64.b64decode(image["data"])
+        if len(artifact_store.list_artifacts(run_id)) >= artifact_store.MAX_FILES:
+            why = f"this answer already has {artifact_store.MAX_FILES} files, the most one run can hold"
+        elif budget is not None and budget.artifact_bytes + len(data) > budget.limits.artifact_bytes:
+            why = f"it does not fit this turn's file budget ({budget.limits.artifact_bytes // 2**20} MB in all)"
+        else:
+            try:
+                kept.append(artifact_store.store_bytes(
+                    run_id, "tool-picture" + (".jpg" if image["mime_type"] == "image/jpeg" else ".png"), data,
+                    from_tool=source))
+            except (OSError, ValueError, BudgetExceeded) as exc:
+                logger.warning("mcp: a picture could not be kept (%s)", type(exc).__name__)
+                why = "it could not be saved"
+    return kept, why
+
+
+async def keep(result: dict) -> dict:
+    """The chat's copy of the pictures the model gets: the same bytes, stored with the run under Arslan's own name and
+    marked with the tool they came from (`picture_from`, set by the executor only). `picture_files` is for the window's
+    frame alone; `picture_not_kept` stays in the result, so the step's detail and the model both say it."""
+    from server.services import execution_context
+    source, run_id = result.get("picture_from"), execution_context.current_run_id()
+    if not source or not result.get("images") or run_id is None:
+        return result
+    kept, why = await asyncio.to_thread(_store, run_id, result["images"], source)
+    missed = len(result["images"]) - len(kept)
+    return {**({"picture_not_kept": f"{_count(missed)} not kept in the chat: {why}."} if missed else {}),
+            **result, "picture_files": kept}
 
 
 def returned(content) -> str:

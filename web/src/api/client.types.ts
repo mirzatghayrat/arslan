@@ -330,6 +330,8 @@ export type ScheduledTaskUpdateBody = Partial<ScheduledTaskCreateBody>;
 /** One step of a spawn's tool loop, paired from tool_call/tool_result frames. */
 export interface ToolStep {
   artifacts?: StoredArtifact[];
+  /** Pictures a connected server's tool returned (its frame's `pictures`): shown, never deliverables. */
+  pictures?: StoredArtifact[];
   /** 0.1.58 §1: "note" = what Arslan said before its next tool call (the tool loop's
    *  narration frame) — shown between steps, never part of the answer. */
   kind?: "note";
@@ -373,6 +375,8 @@ export interface StoredArtifact {
   url: string;
   /** One file's identity across a run's versions (server artifact_store; BR2). */
   logical_key?: string;
+  /** A picture a connected server's tool returned (server mcp/pictures.keep): where it came from. */
+  from_tool?: { server: string; tool: string };
 }
 
 export interface AppSettings {
@@ -820,6 +824,8 @@ export interface ArslanThreadItem {
   processSummary?: ProcessSummary;
   /** 0.1.58 §2: the files the turn produced, from a history row. */
   files?: StoredArtifact[];
+  /** The pictures connected servers' tools returned in the turn, from a history row. */
+  pictures?: StoredArtifact[];
   /** role === "user": attachments sent with this message (session-only display echo —
    *  set client-side on send, never present on history-restored items). */
   attachments?: MessageAttachment[];
@@ -846,6 +852,7 @@ export interface ArslanHistoryRow {
   process?: ProcessSummary;
   /** 0.1.58 §2: the files the reply produced — its file cards after a reload. */
   files?: StoredArtifact[];
+  pictures?: StoredArtifact[];
 }
 
 // Server -> client frames on /ws/arslan
@@ -933,6 +940,7 @@ export type ArslanServerMessage =
       /** v0.1.66 reply area: a command that ran has its exit code; one a card's No or no answer kept from running has none. */
       exit_code?: number;
       artifacts?: StoredArtifact[];
+      pictures?: StoredArtifact[];
       /** v0.1.66 plan card: an accepted update_plan's whole list. */
       plan?: ToolStep["plan"];
       // Legacy SVG artifact carries `content`; the ECharts artifact carries `spec`

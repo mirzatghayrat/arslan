@@ -94,6 +94,8 @@ export interface Message {
   process?: import('./components/reply/ReplyFooter').ReplyProcess;
   /** 0.1.58 §2: the files this reply produced, one per path (file cards). */
   files?: import('./api/client.types').StoredArtifact[];
+  /** Pictures connected servers' tools returned during this reply, with their source. */
+  pictures?: import('./api/client.types').StoredArtifact[];
   /** HTML deliverable card data (kind:"html" stream_end artifact). 🔒 Backend frames only. */
   artifactHtml?: HtmlArtifact;
   /** PA-3 structured clarification card: question + 2-4 one-click options.

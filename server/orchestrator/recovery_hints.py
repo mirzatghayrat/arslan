@@ -111,12 +111,22 @@ MCP_IMAGE_SAVED_HINT = (
     "a picture only when a result returns it; a screenshot tool usually returns it when it is given no file name.")
 
 
+#: A connected server refused a path outside the folders it allows itself ("File access denied: … is outside allowed
+#: roots", Playwright's; "path outside allowed directories", the file server's).
+_MCP_OUTSIDE_ROOTS = re.compile(r"\boutside (?:of )?(?:the |its )?allowed (?:roots?|director(?:y|ies)|folders?|paths?)\b", re.I)
+MCP_OUTSIDE_ROOTS_HINT = (
+    "This server only uses its own folders. For a picture, call the tool again without a file name: the picture then "
+    "usually comes back with the result.")
+
+
 def hint_for(tool_key: str, result: dict) -> str | None:
     """A trusted recovery hint for a failed tool result (or an MCP result whose picture went to a file), or None."""
     if tool_key.startswith("mcp_") and result.get("ok") and result.get("image_saved") is True:
         return MCP_IMAGE_SAVED_HINT
     if result.get("ok"):
         return None
+    if tool_key.startswith("mcp_") and _MCP_OUTSIDE_ROOTS.search(str(result.get("error") or "")):
+        return MCP_OUTSIDE_ROOTS_HINT
     text = " ".join(str(result.get(k) or "") for k in ("error", "stderr", "stdout", "summary"))
     # #1001 review L3: a compile error only in the command sandbox, as the compile hint below (the outside wrapper's
     # Standard Additions were not measured); an Apple Events refusal in either, as the hints after it.

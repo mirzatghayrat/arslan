@@ -103,7 +103,9 @@ async def _history(conversation_id: str) -> list[dict]:
     # 0.1.58 §2: and the files each reply produced (its file cards after a reload).
     from server.services import artifact_store
     files = await asyncio.to_thread(artifact_store.artifacts_by_run,
-                                    [m.run_id for m in msgs if m.run_id and m.role != "user"])
+                                    [m.run_id for m in msgs if m.run_id and m.role != "user"], tool_pictures=True)
+    pictures = {run: shown for run, items in files.items() if (shown := [i for i in items if i.get("from_tool")])}
+    files = {run: made for run, items in files.items() if (made := artifact_store.deliverables(items))}
     return [
         {
             "message_id": m.id,
@@ -119,6 +121,7 @@ async def _history(conversation_id: str) -> list[dict]:
             "source": m.source,
             **({"process": process[m.run_id]} if m.role != "user" and m.run_id in process else {}),
             **({"files": files[m.run_id]} if m.role != "user" and m.run_id in files else {}),
+            **({"pictures": pictures[m.run_id]} if m.role != "user" and m.run_id in pictures else {}),
         }
         for m in msgs
     ]
@@ -806,5 +809,5 @@ def _to_frame(ev: dict) -> dict:
         return protocol.tool_result(ev.get("tool", ""), bool(ev.get("ok")),
                                     ev.get("summary", ""), ev.get("artifact"), ev.get("artifacts"),
                                     call=ev.get("call"), sandbox_denied=bool(ev.get("sandbox_denied")),
-                                    exit_code=ev.get("exit_code"))
+                                    exit_code=ev.get("exit_code"), pictures=ev.get("pictures"))
     return ev  # stream_chunk / stream_end / error already match the wire shape

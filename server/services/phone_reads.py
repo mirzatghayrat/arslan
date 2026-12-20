@@ -73,7 +73,9 @@ def run_files(run_id: int | None) -> list[dict]:
     if not run_id:
         return []
     # BR2: one offer per file, its last version (a file written three times was offered three times).
-    return [ref for ref in map(file_reference, artifact_store.final_versions(artifact_store.list_artifacts(run_id))) if ref]
+    # A picture a connected server's tool returned is not offered: the phone would show it as a file Arslan made.
+    made = artifact_store.final_versions(artifact_store.deliverables(artifact_store.list_artifacts(run_id)))
+    return [ref for ref in map(file_reference, made) if ref]
 
 
 # ------------------------------------------------------------------ history in one envelope
@@ -389,7 +391,8 @@ async def activity(db: AsyncSession, now: float | None = None) -> dict:
     files = 0
     directory = artifact_store.root()
     if directory.exists():
-        files = sum(1 for path in directory.glob("run_*.manifest.json") if path.stat().st_mtime >= midnight.timestamp())
+        files = sum(1 for path in directory.glob("run_*.manifest.json")
+                    if path.stat().st_mtime >= midnight.timestamp() and b'"from_tool"' not in path.read_bytes())
     # The cards waiting now, for the phone: the retired pocket's are answered on the Mac only (Q1 #4).
     from server.services import phone_ids
     waiting = desktop_status.awaiting_count(excluding=phone_ids.POCKET)

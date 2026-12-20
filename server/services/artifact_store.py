@@ -50,7 +50,10 @@ def safe_filename(run_id: int, filename: str) -> bool:
             and not filename.endswith(".manifest.json"))
 
 
-def store_bytes(run_id: int, title: str, data: bytes, *, logical_key: str | None = None) -> dict:
+def store_bytes(run_id: int, title: str, data: bytes, *, logical_key: str | None = None,
+                from_tool: dict | None = None) -> dict:
+    """`from_tool`: {server, tool} of a picture a connected server's tool returned (mcp/pictures.keep). The chat shows
+    it with that source; it is nobody's deliverable (`deliverables`)."""
     if run_id <= 0 or len(data) > MAX_FILE_BYTES:
         raise ValueError("invalid artifact owner or oversized file")
     if logical_key is not None and (not isinstance(logical_key, str) or re.fullmatch(r"[a-f0-9]{64}", logical_key) is None):
@@ -75,6 +78,7 @@ def store_bytes(run_id: int, title: str, data: bytes, *, logical_key: str | None
         "url": f"/api/v1/runs/{run_id}/artifacts/{filename}",
         # v0.1.64 BR2: storage order. Filenames carry a random id, so they do not sort by time.
         "stored_at_ns": _stamp(),
+        **({"from_tool": from_tool} if from_tool else {}),
     }
     # UUID + exclusive create: never overwrite another deliverable or a planted link.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -176,6 +180,11 @@ def list_artifacts(run_id: int) -> list[dict]:
     return _in_order(found)
 
 
+def deliverables(items: list[dict]) -> list[dict]:
+    """What the run made, without the pictures connected servers' tools returned."""
+    return [item for item in items if not item.get("from_tool")]
+
+
 def final_versions(items: list[dict]) -> list[dict]:
     """v0.1.64 BR2 / M3 #12: one entry per file, its last version, from a list in storage order.
     `write_file` / `edit_file` store a snapshot on every write and `attach_file` stores the file
@@ -193,11 +202,13 @@ def final_versions(items: list[dict]) -> list[dict]:
     return [item for index, item in enumerate(items) if index in keep]
 
 
-def artifacts_by_run(run_ids: list[int] | None, *, per_run: int | None = 20) -> dict[int, list[dict]]:
+def artifacts_by_run(run_ids: list[int] | None, *, per_run: int | None = 20,
+                     tool_pictures: bool = False) -> dict[int, list[dict]]:
     """0.1.58 §2: the files several runs produced, in ONE pass over the folder (history rows
     carry each reply's files, so a reloaded reply shows its file cards). One card per file:
     each run's final versions (BR2), the latest `per_run` of them. `run_ids=None` is every run and
-    `per_run=None` no cap (the phone's per-conversation file counts); `per_run=0` is none."""
+    `per_run=None` no cap (the phone's per-conversation file counts); `per_run=0` is none.
+    Pictures from connected servers' tools come only with `tool_pictures`, after the files and with a cap of their own."""
     wanted = None if run_ids is None else {i for i in run_ids if isinstance(i, int) and i > 0}
     found: dict[int, list[tuple[int, str, dict]]] = {}
     if wanted is not None and not wanted or not root().is_dir():
@@ -218,7 +229,12 @@ def artifacts_by_run(run_ids: list[int] | None, *, per_run: int | None = 20) -> 
     # The latest `per_run`: a long turn's last files are the ones its reply is about.
     def cap(items: list[dict]) -> list[dict]:
         return items if per_run is None else items[len(items) - per_run:] if per_run > 0 else []
-    return {run_id: cap(final_versions(_in_order(entries))) for run_id, entries in found.items()}
+    out = {}
+    for run_id, entries in found.items():
+        items = final_versions(_in_order(entries))
+        out[run_id] = cap(deliverables(items)) + (
+            cap([i for i in items if i.get("from_tool")]) if tool_pictures else [])
+    return out
 
 
 def read_owned(run_id: int, filename: str) -> tuple[dict, bytes]:

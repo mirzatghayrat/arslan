@@ -375,6 +375,9 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
     const live = summarize(entries, item.elapsedMs ?? null, item.usage ?? null);
     // 0.1.58 §2: the reply's files — from its steps live, from the history row after a reload.
     const files = lastVersions([...(item.files ?? []), ...(item.toolSteps ?? []).flatMap((s) => s.artifacts ?? [])]);
+    // What connected servers' tools returned: apart from the files, one per stored picture.
+    const pictures = [...new Map([...(item.pictures ?? []), ...(item.toolSteps ?? []).flatMap((s) => s.pictures ?? [])]
+      .map((p) => [p.filename, p])).values()];
     const process = {
       runId: item.runId ?? null,
       entries,
@@ -402,6 +405,7 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
         usage: item.usage,
         process,
         files,
+        pictures,
       };
     }
 
@@ -430,6 +434,7 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
       jobOutcome: item.jobOutcome ?? undefined,
       process,
       files,
+      pictures,
     };
   });
 }
