@@ -2,10 +2,12 @@
 gets, stored with the run under Arslan's own name and marked with the tool they came from, never as a file the run
 made. And the picture is in what is sent: a whole turn runs here against a fake model endpoint on this Mac, over real
 HTTP, for each provider's request shape. No real server, no browser, no paid call."""
+import asyncio
 import base64
 import hashlib
 import io
 import json
+import os
 import threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -145,6 +147,32 @@ async def test_past_the_file_count_the_model_still_gets_it_and_the_chat_says_so(
     assert said in json.dumps(run_process.plain(KEY, {}, {}, ok=True, summary=event["summary"]))    # stored cut
 
 
+async def test_tools_pictures_take_half_the_files_and_attach_file_still_has_room(execution_db, tmp_path, monkeypatch):
+    from server.registry import file_tools
+    from server.services import file_reader
+    await seed(execution_db)
+    half = artifact_store.MAX_FILES // 2
+    assert half == 16
+    for n in range(half):
+        result = await kept(pic(), monkeypatch=monkeypatch)
+        assert len(result["picture_files"]) == 1 and "picture_not_kept" not in result, n
+    result = await kept(text("the page"), pic(), monkeypatch=monkeypatch)
+    out, event, message, _ = recorded(result)
+    said = "1 picture not kept in the chat: this answer already has 16 pictures from tools, the most one run keeps."
+    assert event["summary"] == f"{said} the page" and said in message["content"] and "pictures" not in event
+    assert len(message["_images"]) == 1                                                # the model still gets it
+    assert len(artifact_store.list_artifacts(7)) == half
+
+    async def readable():
+        return [tmp_path.resolve()]
+    monkeypatch.setattr(file_reader, "roots", readable)
+    (tmp_path / "report.md").write_text("# hi")
+    with execution_context.bind_run(7):
+        for n in range(artifact_store.MAX_FILES - half):
+            assert (await file_tools.AttachFileExecutor().execute({"path": str(tmp_path / "report.md")}))["ok"], n
+        assert not (await file_tools.AttachFileExecutor().execute({"path": str(tmp_path / "report.md")}))["ok"]
+
+
 async def test_past_the_size_budget_it_is_not_kept_and_the_turn_goes_on(execution_db, monkeypatch):
     await seed(execution_db)
     size = len(base64.b64decode(encoded()))
@@ -203,6 +231,148 @@ async def test_read_file_and_attach_file_refuse_the_stored_copy(execution_db, tm
         attached = await file_tools.AttachFileExecutor().execute({"path": path})
     for refused in (read, attached):
         assert refused["ok"] is False and "not found" not in refused["error"], refused
+
+
+# ── gone with the conversation ────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def marks():
+    from server.services import sub_sessions
+    yield sub_sessions._deleted
+    sub_sessions._reset_for_tests()
+
+
+def shot(run):
+    return artifact_store.store_bytes(run, "tool-picture.png", b"png", from_tool=SOURCE)
+
+
+def on_disk(folder):
+    return sorted(p.name for p in folder.iterdir())
+
+
+def both(*items):
+    return sorted(n for i in items for n in (i["filename"], i["filename"] + ".manifest.json"))
+
+
+async def family(client):
+    """trip (runs 7 and 8, a job's), its sub-session kid (9) with a grandkid (11), and another chat (70)."""
+    from server.services import sub_sessions
+    async with client.db_maker() as db:
+        await sub_sessions.create_child(db, "trip", "kid")
+        await sub_sessions.create_child(db, "kid", "grandkid")
+        for run, conversation in ((7, "trip"), (8, "trip"), (9, "kid"), (11, "grandkid"), (70, "other")):
+            db.add(Run(id=run, conversation_id=conversation, user_message="look"))
+        await db.commit()
+
+
+async def test_deleting_the_conversation_deletes_its_tools_pictures_only(client, artifacts, marks):
+    await family(client)
+    report = artifact_store.store_bytes(7, "tool-picture.png", b"the run's own file of that name")
+    for run in (7, 7, 8, 9, 11):
+        shot(run)
+    other = shot(70)
+    gone = await client.delete("/api/v1/conversations/trip", params={"sub_sessions": "delete"})
+    assert gone.status_code == 200
+    assert on_disk(artifacts) == both(report, other)
+    async with client.db_maker() as db:
+        assert all([await db.get(Run, n) for n in (7, 8, 9, 11, 70)])                  # every run stays
+
+
+async def test_kept_sub_sessions_keep_theirs(client, artifacts, marks):
+    await family(client)
+    shot(7)
+    kid, grandkid = shot(9), shot(11)
+    gone = await client.delete("/api/v1/conversations/trip", params={"sub_sessions": "keep"})
+    assert gone.status_code == 200 and gone.json()["kept"] == ["kid"]
+    assert on_disk(artifacts) == both(kid, grandkid)
+
+
+async def test_one_that_cant_be_deleted_stops_nothing_and_goes_at_the_next_start(client, artifacts, marks, monkeypatch,
+                                                                              caplog):
+    await family(client)
+    shown, report = [shot(7) for _ in range(3)], artifact_store.store_bytes(8, "report.md", b"# hi")
+    stuck, unlink = shown[1], os.unlink
+
+    def refuse(path, *a, **kw):
+        if path == stuck["filename"]:
+            raise PermissionError("held")
+        return unlink(path, *a, **kw)
+    with monkeypatch.context() as m:
+        m.setattr(os, "unlink", refuse)
+        assert (await client.delete("/api/v1/conversations/trip", params={"sub_sessions": "keep"})).status_code == 200
+    assert on_disk(artifacts) == both(stuck, report)
+    assert "run 7 could not be deleted: PermissionError" in caplog.text
+    other, kid = shot(70), shot(9)                                 # kid lives on, with a context row of its own
+    assert await pictures.sweep() == 1
+    assert on_disk(artifacts) == both(report, other, kid)
+
+
+async def test_a_folder_that_cant_be_read_never_fails_the_delete(client, artifacts, marks, tmp_path, caplog):
+    await family(client)
+    shot(7)
+    artifacts.rename(tmp_path / "elsewhere")
+    artifacts.symlink_to(tmp_path / "elsewhere")                                       # no link is followed
+    assert (await client.delete("/api/v1/conversations/trip", params={"sub_sessions": "delete"})).status_code == 200
+    assert len(on_disk(tmp_path / "elsewhere")) == 2 and "were not deleted" in caplog.text
+
+
+def test_links_and_manifests_that_name_another_file_reach_nothing(artifacts, tmp_path):
+    outside = tmp_path / "mine.png"
+    outside.write_bytes(b"mine")
+    linked, other, honest = shot(7), shot(70), shot(7)
+    (artifacts / linked["filename"]).unlink()
+    (artifacts / linked["filename"]).symlink_to(outside)                               # the link goes, not its target
+    for n, named in enumerate((other["filename"], "../mine.png", str(outside))):
+        (artifacts / f"run_7_{n}_x.png.manifest.json").write_text(json.dumps(
+            {"run_id": 7, "filename": named, "from_tool": SOURCE}))
+    far = tmp_path / "far.json"
+    far.write_text(json.dumps({"run_id": 7, "filename": "run_7_far.png", "from_tool": SOURCE}))
+    (artifacts / "run_7_far.png").write_bytes(b"x")
+    (artifacts / "run_7_far.png.manifest.json").symlink_to(far)
+    assert artifact_store.delete_tool_pictures([7]) == 2
+    left = on_disk(artifacts)
+    assert outside.read_bytes() == b"mine" and far.exists() and "run_7_far.png" in left
+    assert set(both(other)) <= set(left) and not set(both(linked, honest)) & set(left)
+
+
+async def test_a_turn_still_running_while_its_conversation_is_deleted_leaves_none(execution_db, monkeypatch, artifacts,
+                                                                               marks):
+    """The delete stops the turn while a picture is being written: the turn ends at its await, the writing thread goes
+    on after the delete has looked for pictures."""
+    await seed(execution_db)
+    async with execution_db() as db:
+        db.add(Run(id=7, conversation_id="trip", user_message="look"))
+        await db.commit()
+    writing, go, done = threading.Event(), threading.Event(), threading.Event()
+    store, deliver = artifact_store.store_bytes, pictures._store
+
+    def slow(*a, **kw):
+        writing.set()
+        assert go.wait(10)
+        return store(*a, **kw)
+
+    def seen(*a):
+        try:
+            return deliver(*a)
+        finally:
+            done.set()
+    monkeypatch.setattr(artifact_store, "store_bytes", slow)
+    monkeypatch.setattr(pictures, "_store", seen)
+    task = asyncio.create_task(kept(pic(), monkeypatch=monkeypatch))
+    assert await asyncio.to_thread(writing.wait, 10)
+    marks.add("trip")                                           # what `before_delete` does first
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with execution_db() as db:
+        await pictures.forget(db, ["trip"])
+    go.set()
+    assert await asyncio.to_thread(done.wait, 10)
+    assert on_disk(artifacts) == []
+    # and one that outlived the stop: the model's result says so, nothing is left
+    result = await kept(pic(), monkeypatch=monkeypatch)
+    assert result["images"] and result["picture_files"] == [] and "was deleted" in result["picture_not_kept"]
+    assert on_disk(artifacts) == []
 
 
 # ── a path the server won't write to ──────────────────────────────────────────────────────────────

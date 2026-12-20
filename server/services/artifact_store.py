@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -15,6 +16,8 @@ import threading
 import time
 import uuid
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 MAX_FILES = 32
 MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -53,7 +56,8 @@ def safe_filename(run_id: int, filename: str) -> bool:
 def store_bytes(run_id: int, title: str, data: bytes, *, logical_key: str | None = None,
                 from_tool: dict | None = None) -> dict:
     """`from_tool`: {server, tool} of a picture a connected server's tool returned (mcp/pictures.keep). The chat shows
-    it with that source; it is nobody's deliverable (`deliverables`)."""
+    it with that source; it is nobody's deliverable (`deliverables`), and it goes with its conversation
+    (`delete_tool_pictures`)."""
     if run_id <= 0 or len(data) > MAX_FILE_BYTES:
         raise ValueError("invalid artifact owner or oversized file")
     if logical_key is not None and (not isinstance(logical_key, str) or re.fullmatch(r"[a-f0-9]{64}", logical_key) is None):
@@ -183,6 +187,47 @@ def list_artifacts(run_id: int) -> list[dict]:
 def deliverables(items: list[dict]) -> list[dict]:
     """What the run made, without the pictures connected servers' tools returned."""
     return [item for item in items if not item.get("from_tool")]
+
+
+def delete_tool_pictures(run_ids) -> int:
+    """Delete the pictures connected servers' tools returned in these runs (`from_tool`), each with its manifest, and
+    nothing else a run stored. How many went. Through one handle on the folder, following no link, as `read_owned`
+    reads. The picture goes first: one that can't be deleted keeps its manifest, so the next pass finds it again. It is
+    logged and the rest still go."""
+    wanted, gone = set(run_ids), 0
+    if not wanted:
+        return 0
+    try:
+        directory = os.open(root(), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return 0
+    try:
+        for name in os.listdir(directory):
+            owner = re.match(r"run_(\d+)_.*\.manifest\.json\Z", name, re.DOTALL)
+            if not owner or int(owner[1]) not in wanted:
+                continue
+            run_id, filename = int(owner[1]), name.removesuffix(".manifest.json")
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                with os.fdopen(fd, "rb") as stream:
+                    item = json.loads(stream.read(16_384))
+                if (not isinstance(item, dict) or not item.get("from_tool") or item.get("run_id") != run_id
+                        or item.get("filename") != filename or not safe_filename(run_id, filename)):
+                    continue
+            except (OSError, ValueError):           # not a manifest `store_bytes` wrote: not known to be a picture
+                continue
+            try:
+                try:
+                    os.unlink(filename, dir_fd=directory)
+                except FileNotFoundError:
+                    pass
+                os.unlink(name, dir_fd=directory)
+                gone += 1
+            except OSError as exc:
+                logger.warning("a tool's picture of run %d could not be deleted: %s", run_id, type(exc).__name__)
+    finally:
+        os.close(directory)
+    return gone
 
 
 def final_versions(items: list[dict]) -> list[dict]:
