@@ -1063,14 +1063,14 @@ async def _budget_closing(trace: list, ws_root, started: float) -> str:
                 and (t.get("result") or {}).get("ok"))
     saved, changed = agent_status.split_outputs(trace, ws_root, started)
     where = f" ({agent_status.home_relative(ws_root)})" if ws_root is not None else ""
-    if saved:
-        text = runtime_messages.render("budget_closing_saved", locale, reason=reason, sources=pages,
-                                       files=", ".join(saved) + where)
-    else:
-        text = runtime_messages.render("budget_closing_unsaved", locale, reason=reason, sources=pages)
-    if changed:       # files no tool reported: never said to be saved by this turn
-        text += " " + runtime_messages.render("budget_closing_changed", locale, files=", ".join(changed) + where)
-    return text
+    if not saved and not changed:
+        return runtime_messages.render("budget_closing_unsaved", locale, reason=reason, sources=pages)
+    found = ", ".join(changed) + where
+    if not saved:     # neither "saved" nor "nothing was saved": a command of this turn may have written them, or not
+        return runtime_messages.render("budget_closing_changed_only", locale, reason=reason, sources=pages, files=found)
+    text = runtime_messages.render("budget_closing_saved", locale, reason=reason, sources=pages,
+                                   files=", ".join(saved) + where)
+    return f"{text} {runtime_messages.render('budget_closing_changed', locale, files=found)}" if changed else text
 
 
 async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:

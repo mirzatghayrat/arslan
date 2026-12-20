@@ -261,7 +261,7 @@ async def keep(result: dict) -> dict:
         shown = "Shown to the user in this chat and kept with the answer; no need to save it or take it again."
     elif kept:
         shown = (f"Only {len(kept)} of these {len(result['images'])} pictures were shown to the user in this chat and "
-                 f"kept with the answer; the other {missed} were not.")
+                 f"kept with the answer; the rest were not.")
     said = {"pictures": f"{result['pictures']} {shown}"} if shown and result.get("pictures") else {}
     return {**({"picture_not_kept": f"{_count(missed)} not kept in the chat: {why}."} if missed else {}),
             **result, **said, "picture_files": kept}

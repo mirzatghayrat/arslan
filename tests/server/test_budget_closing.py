@@ -137,10 +137,11 @@ async def test_files_only_found_in_the_folder_are_not_called_saved_in_any_langua
     since = time.time() - 5
     (tmp_path / "found.csv").write_text("x")
     command = {"tool": "run_command", "args": {}, "result": {"ok": True}}
-    changed = copy.render("budget_closing_changed", locale,
-                          files=f"found.csv ({agent_status.home_relative(tmp_path)})")
+    found = f"found.csv ({agent_status.home_relative(tmp_path)})"
+    changed = copy.render("budget_closing_changed", locale, files=found)
     only = await tool_loop._budget_closing([command], tmp_path, since)
-    assert only == copy.render("budget_closing_unsaved", locale, reason="?", sources=0) + " " + changed
+    assert only == copy.render("budget_closing_changed_only", locale, reason="?", sources=0, files=found)
+    assert changed.rstrip(".。") in only           # the same words, and no claim that nothing was saved
     write = {"tool": "write_file", "args": {}, "result": {"ok": True, "path": "r.md"}}
     both = await tool_loop._budget_closing([write, command], tmp_path, since)
     saved = copy.render("budget_closing_saved", locale, reason="?", sources=0,

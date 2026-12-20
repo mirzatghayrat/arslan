@@ -163,7 +163,7 @@ async def test_the_model_is_told_a_kept_picture_is_shown_and_only_a_kept_one(exe
     some = await kept(text("the page"), pic(), pic(), monkeypatch=monkeypatch)       # room for one of the two
     assert len(some["picture_files"]) == 1 and SHOWN not in some["pictures"]
     assert "Only 1 of these 2 pictures were shown to the user in this chat" in some["pictures"]
-    assert some["pictures"].endswith("the other 1 were not.")
+    assert some["pictures"].endswith("the rest were not.")
     none = await kept(text("the page"), pic(), monkeypatch=monkeypatch)              # no room at all
     assert none["picture_files"] == [] and "shown" not in none["pictures"].lower() and "kept with" not in none["pictures"]
 
