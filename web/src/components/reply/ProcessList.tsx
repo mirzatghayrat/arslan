@@ -286,9 +286,15 @@ export function LiveSteps({ entries }: { entries: ProcessEntry[] }) {
   let current = -1;
   entries.forEach((e, i) => { if (e.kind === "tool" && e.status === "running") current = i; });
   const shown = entries.filter((e, i) => e.kind === "tool" && (i === current || waiting.has(plan?.keys.get(e) ?? "")));
-  if (!shown.length) return null;
-  return <div className="flex flex-col gap-2" data-testid="live-steps">{shown.map((e) => <StepLine key={plan?.keys.get(e) ?? entries.indexOf(e)} entry={e} />)}</div>;
+  // Arslan's latest words, one short line (a new one replaces it); model text, so plain text only.
+  const said = [...entries].reverse().find((e) => e.kind === "note" && e.text?.trim())?.text?.trim().replace(/\s+/g, " ");
+  if (!shown.length && !said) return null;
+  return <div className="flex flex-col gap-2" data-testid="live-steps">
+    {said && <p className="m-0 truncate text-[13px] text-muted-foreground" data-testid="live-note" title={said}>
+      {said.length > NOTE_CHARS ? `${said.slice(0, NOTE_CHARS)}…` : said}</p>}
+    {shown.map((e) => <StepLine key={plan?.keys.get(e) ?? entries.indexOf(e)} entry={e} />)}</div>;
 }
+const NOTE_CHARS = 140;
 
 /** The cards that ended at this step, for the marks on its line (CardMark), in the order
  *  they came: each keeps its own row. Only ones drawn here (one drawn in the end block keeps its row there, never two
