@@ -208,19 +208,28 @@ async def note_request(*, history: int, finish: str | None, kind: str, output_li
     the turn's own request, how the provider ended it, which kind it was (normal, carried_on, salvage) and the output
     limit really sent. Counts and labels only. Never raises: a receipt that can't be written is not a reason to
     fail a turn."""
+    entry = json.dumps({"history": int(history), "finish": finish, "kind": kind, "output_limit": output_limit,
+                        "effort": effort})
+    await _on_receipt(func.json_insert, "$.requests[#]", func.json(entry))
+
+
+async def note_stopped(reason: str) -> None:
+    """Which repeat ended this turn's research, on the turn's receipt (`ContextReceipt.stopped`). Never raises."""
+    await _on_receipt(func.json_set, "$.stopped", reason)
+
+
+async def _on_receipt(write, path: str, value) -> None:
     ctx, held = current(), _turn_receipt.get()
     if ctx is None or held is None or held[0] != ctx.task_id:
         return
     from server.db.models import ContextReceiptRecord
-    entry = json.dumps({"history": int(history), "finish": finish, "kind": kind, "output_limit": output_limit,
-                        "effort": effort})
     try:
         async with db_session.AsyncSessionLocal() as db:
             await db.execute(update(ContextReceiptRecord).where(ContextReceiptRecord.id == held[1]).values(
-                receipt=func.json_insert(ContextReceiptRecord.receipt, "$.requests[#]", func.json(entry))))
+                receipt=write(ContextReceiptRecord.receipt, path, value)))
             await db.commit()
     except Exception:  # noqa: BLE001
-        logger.warning("request note not written", exc_info=True)
+        logger.warning("receipt note not written", exc_info=True)
 
 
 async def record(result: PersonalContext, *, block: bool = True):

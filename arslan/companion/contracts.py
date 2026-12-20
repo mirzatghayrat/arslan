@@ -229,6 +229,8 @@ class ContextReceipt(Contract):
     # provider's finish reason, "kind": "normal" | "carried_on" | "salvage", "output_limit": max_tokens as SENT}.
     # Numbers and labels, never message text.
     requests: tuple[dict[str, str | int | None], ...] = ()
+    # The repeat that ended the turn's research (ProgressPolicy.stopped_by). None: none did.
+    stopped: Literal["no_progress_reads", "no_progress_failures", "no_progress_actions"] | None = None
 
     @model_validator(mode="after")
     def no_memory_when_disabled(self):

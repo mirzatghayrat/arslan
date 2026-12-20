@@ -356,7 +356,12 @@ def _schema_problem(args: dict, schema: dict | None) -> str | None:
 
 def _progress_note(policy) -> str:
     """Trusted host note appended to a result that made no progress, so the
-    model sees the loop detector before it stops the turn."""
+    model sees the loop detector before it stops the turn. For a call that can change something it says only what
+    Arslan knows: the text is the same, which doesn't show that nothing happened."""
+    if policy.acted:
+        return (f"\n[Host note: this tool has returned the same text {policy.times} times. Arslan compares only the "
+                "text; it can't see the page, app or files itself. If something did change, go on. To check, read it "
+                "again or take a screenshot.]")
     return (f"\n[Host note: no new progress — {policy.count} of {policy.limit} steps without "
             "progress before this turn stops. Change approach, or answer with what you have.]")
 
@@ -461,17 +466,21 @@ def _reads_sources(request: TurnRequest, tool_trace: list) -> bool:
                for m in request.history or [] if isinstance(m, dict))
 
 
+async def _can_change(tool: str, args: dict) -> bool:
+    """Whether a call is not a read, by the effect the action journal records (task_service.effect_of)."""
+    from server.services import task_service
+    try:
+        return await task_service.effect_of(tool, args) != "read"
+    except Exception:  # noqa: BLE001 — a footer or a counter is never a reason to fail a turn; unknown is not a read
+        return True
+
+
 async def _did_work(tool_trace: list, work: dict) -> bool:
     """SMART-5: whether a call of this turn succeeded and was not a read (task_service.effect_of: a write, a command
     that isn't a read, a job started, an MCP tool not known to only read). Each call is judged once."""
-    from server.services import task_service
     for step in tool_trace[work["seen"]:]:
         if not work["done"] and (step.get("result") or {}).get("ok") is True and step.get("tool") not in _LOOKS_ONLY:
-            try:
-                effect = await task_service.effect_of(str(step.get("tool")), step.get("args") or {})
-            except Exception:  # noqa: BLE001 — the footer is never a reason to fail a turn; unknown is not a read
-                effect = "external_write"
-            work["done"] = effect != "read"
+            work["done"] = await _can_change(str(step.get("tool")), step.get("args") or {})
     work["seen"] = len(tool_trace)
     return work["done"]
 
@@ -1194,6 +1203,18 @@ def _step_mode(request: TurnRequest, state: TurnState, step: int) -> StepMode:
                     truncation_stop=truncation_stop)
 
 
+async def _record_no_progress(state: TurnState) -> None:
+    """Which repeat ended the research, once a turn: on the turn's receipt, and as an event of its task (a job has no
+    receipt). The turn's and the task's reason stay `task_no_progress`, which the window and the phone read."""
+    from server.services import personal_context
+    state.no_progress = state.policy.stopped_by
+    if state.no_progress is None:
+        return
+    await personal_context.note_stopped(state.no_progress)
+    if state.runtime:
+        await state.runtime.checkpoint(state.no_progress)
+
+
 async def _step_notes(request: TurnRequest, state: TurnState, mode: StepMode) -> tuple[list[str], bool]:
     """LOOP1 c3: this step's notes for the status block, and whether it wraps up."""
     emit, caller, progress_lane = request.emit, request.caller, request.progress_lane
@@ -1508,6 +1529,8 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
     budget, runtime = state.budget, state.runtime
     for step in range(state.request_ceiling):
         mode = _step_mode(request, state, step)
+        if mode.no_progress and state.no_progress is None:
+            await _record_no_progress(state)
         notes, wrap_up = await _step_notes(request, state, mode)
         at = len(notes)
         _fit_history(state, notes)
