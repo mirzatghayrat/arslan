@@ -44,7 +44,7 @@ def _window_copy_after(pending, decision: dict, *, mine: int, typed: bool, stopp
         # this window's copy (the turn ended, a message was typed). Everyone sees it now, as on #154, unless its time
         # is up: the others' wait ends with it, and a card is never shown as it expires.
         return "share"
-    if decision["by"] in approvals.SOURCES or typed:
+    if decision["by"] not in (None, "mac") or typed:
         return "close"             # answered from the Inbox or the island, or by typing: close this window's copy
     if stopped and pending.call_id not in approvals.known_ids():
         # #1260: Stop ended the turn while the card waited and nothing waits on it any more: its buttons must not stay

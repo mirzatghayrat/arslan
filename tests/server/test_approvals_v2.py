@@ -71,6 +71,23 @@ async def test_phone_and_island_answers_are_once_only(monkeypatch, source):
     assert approvals.close_card(p)["scope"] == "once"
 
 
+@pytest.mark.parametrize("source, by", [(None, "mac"), ("", "mac"), ("mac", "mac"), ("window", None), ("Mac", None), ("x", None),
+                                        (["mac"], None), (1, None)])
+async def test_an_unknown_source_is_not_the_mac_window(monkeypatch, source, by):
+    """Its yes approves nothing and the card stays; its no counts (declining is always safe), under its own name."""
+    monkeypatch.setattr(run_registry, "make_emit", lambda cid: (lambda f: None))
+    p = approvals.open_card("conv", frame("c1", options=["once", "conversation"]))
+    assert approvals.answer({"type": "confirm_action", "call_id": "c1", "scope": "conversation", "source": source}) is True
+    if by:
+        done = approvals.close_card(p)
+        assert (done["by"], done["scope"], done["approved"]) == (by, "conversation", True)
+        return
+    assert not p.future.done()
+    approvals.answer({"type": "cancel_action", "call_id": "c1", "source": source})
+    done = approvals.close_card(p)
+    assert (done["by"], done["approved"]) == (approvals.UNKNOWN_SOURCE, False)
+
+
 async def test_identical_requests_share_one_card(monkeypatch):
     sent = []
     monkeypatch.setattr(run_registry, "make_emit", lambda cid: sent.append)

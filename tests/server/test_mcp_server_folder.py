@@ -162,6 +162,18 @@ def test_a_servers_ordinary_files_never_stop_it(folder, command, args, name):
     assert spawn_env.launcher_input(command, args, folder) is None
 
 
+def test_a_program_folder_with_a_dot_in_its_name_is_found_for_uv_run(folder):
+    _put(folder, "my.srv/__main__.py")
+    assert spawn_env.launcher_input("uv", ["run", "my.srv"], folder) == folder / "my.srv"
+
+
+def test_an_error_that_names_no_file_counts_as_the_folder(folder, monkeypatch):
+    def fails(_path):
+        raise OSError("no name given")
+    monkeypatch.setattr(spawn_env.os.path, "lexists", fails)
+    assert spawn_env.launcher_input("npx", ["pkg"], folder) == folder
+
+
 def test_a_program_named_by_its_full_path_never_stops_uv_run(folder, tmp_path):
     _put(tmp_path, "app/__main__.py")
     assert spawn_env.launcher_input("uv", ["run", str(tmp_path / "app")], folder) is None
@@ -301,6 +313,24 @@ async def test_a_close_that_never_ends_only_uses_up_the_starts_own_time(fake_sdk
     assert not _FakeStdio.seen and not dropping.done()                  # nor was the close cut
     ends.set()
     await dropping
+
+
+async def test_a_server_removed_while_its_start_waits_is_never_started(fake_sdk):  # noqa: F811
+    ends = asyncio.Event()
+    manager = sess.MCPSessionManager()
+    dropping = await _dropping(manager, 1, ends.wait)
+    asked, generation = [], manager._generation
+    manager._generation = lambda sid: asked.append(sid) or generation(sid)
+    start = asyncio.create_task(manager.get_session(_server(command="npx", args=["pkg"])))
+    async with asyncio.timeout(10):
+        while len(asked) < 2:                                           # as the start begins, then as it waits
+            await asyncio.sleep(0.01)
+    await manager.drop(1)
+    ends.set()
+    with pytest.raises(sess.NotStarted):
+        await start
+    await dropping
+    assert not _FakeStdio.seen
 
 
 @pytest.mark.parametrize("closing, sandboxed", [(2, False), (1, True)])

@@ -38,6 +38,8 @@ from arslan.aio import within
 TIMEOUT_S = 1800                   # 30 minutes (0.1.61 §A4); hands_tools.CARD_S follows it
 #: Where an answer may come from, besides a Mac window ("mac").
 SOURCES = ("phone", "inbox", "island")
+#: An answer that names a source Arslan doesn't know.
+UNKNOWN_SOURCE = "unknown"
 #: Sources that answer a card this once only: their yes takes the card's first choice and never
 #: remembers (0.1.61 §A4: "a phone never grants always"; the island answers Once or No).
 FIRST_CHOICE_ONLY = ("phone", "island")
@@ -368,8 +370,11 @@ def answer(data: dict) -> bool:
     if pending is None or kind not in ANSWERS or not _same_kind(kind, pending.frame["type"]):
         return False
     # The Bridge marks what the phone sends; the Inbox and the island mark theirs
-    # (0.1.55); anything else is a Mac window.
-    by = data.get("source") if data.get("source") in SOURCES else "mac"
+    # (0.1.55); a Mac window says nothing. Any other word is no window's: its yes approves nothing, its no counts.
+    source = data.get("source") or "mac"
+    by = source if source in (*SOURCES, "mac") else UNKNOWN_SOURCE
+    if ANSWERS[kind] and by == UNKNOWN_SOURCE:
+        return True
     if ANSWERS[kind] and by == "phone" and not phone_can_approve(pending.frame):
         return True                        # swallowed (CAP11): the Mac's card says a phone yes doesn't count here
     if ANSWERS[kind] and window_only(pending.frame) and by not in ("mac", "phone"):
@@ -545,7 +550,8 @@ def decline_pending(call_ids: set[str], note: str, *, source: str,
 
     `source` is the surface that typed — "mac" for a window, "phone" for a message the phone sent
     during its turn — and every screen is told so (`card_resolved`): a card the phone answered
-    must not read "answered on Mac" (PR 2b plan review). Like `answer`, anything else is "mac".
+    must not read "answered on Mac" (PR 2b plan review). Anything else is "mac": unlike in `answer`, that gives
+    nothing away, since this only declines.
 
     With `mine` (call_id → how many of the card's waiters are the caller's), a card someone else
     waits on too — a job that asked the identical question — is left open for them: the caller

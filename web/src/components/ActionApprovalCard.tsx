@@ -28,7 +28,7 @@ const GRANTS = new Set(["browser_site", "mac_script", "desktop_app", "desktop_ri
  * there is no `desktop_look` card: a frame of that kind would read as one this card has no words for.
  */
 /** Kinds whose frame title the server writes in the user's language (SMART-8: the command's plain purpose; ACM: an MCP
- *  tool's, which says when the tool may delete or overwrite data). */
+ *  tool's, which says whether its server says it may change or delete things). */
 const LOCALIZED_TITLES = new Set(["network", "mcp_tool"]);
 /** ACM (P2): the known kinds whose title the server writes in the user's language, naming the step, its target and what
  *  a yes allows (card-purposes.json `card`), by the permission kinds that write it. Such a card heads with the title;
@@ -37,7 +37,7 @@ const SERVER_HEADINGS: Record<string, readonly string[]> = { desktop_app: ["app"
   mac_script: ["app", "app_risky", "opaque", "money"] };
 
 export default function ActionApprovalCard({ kind, target, detail, expiresAt, options, alwaysLabel, title, why, permKind,
-  background, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: {
+  preselect, serverName, stillAsks, runsCode, background, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: {
   kind: string; target: string; detail: string;
   /** SUB3: a sub-session asks (the frame's `sub_session`). */
   subSession?: boolean;
@@ -48,6 +48,10 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
    *  words of its own it is shown as "Arslan says") and its permission kind (money, app_risky…). All
    *  absent on an old frame. */
   options?: string[]; alwaysLabel?: string; title?: string; why?: string; permKind?: string; background?: boolean;
+  /** The choice the server starts this card on, and the MCP server its words name (frame `preselect`, `server_name`). */
+  preselect?: "conversation"; serverName?: string;
+  /** The tool that server's yes doesn't cover (`still_asks`), and whether the detail is code a yes runs (`runs_code`). */
+  stillAsks?: string; runsCode?: boolean;
   /** An answer is on its way: the card is inert (its buttons, its keys and its note). */
   busy?: boolean;
   queue?: AskQueuePosition; onOpenContext?: () => void;
@@ -65,9 +69,9 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
   const offered = offeredScopes(options, permKind);
   // Starts on the first choice the card shows: Always is never the default, whatever its place. An MCP tool's card
   // starts on "In this conversation" when it offers it (S1); a destructive one's where the server lists that first
-  // (Full access).
+  // (Full access) or says so (`preselect`).
   const [scope, setScope] = useState(() => scopeToSend(
-    offered, permKind && CONVERSATION_FIRST_KINDS.has(permKind) ? "conversation" : undefined, alwaysLabel) ?? "");
+    offered, permKind && CONVERSATION_FIRST_KINDS.has(permKind) ? "conversation" : preselect, alwaysLabel) ?? "");
   // A scope sentence ("for this task only") would contradict a choice shown below it.
   const choice = visibleScopes(offered, alwaysLabel).length > 1;
   // The kind's own line says what is granted and for how long. With a choice to pick, only the first is
@@ -95,10 +99,15 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
   // (or the target) is the heading itself, and is not said twice.
   const subject = known || !modelLine ? "" : (frameTitle || target);
   // ACM (P2): a run-later card's detail is the path and the text written, lines kept as they will be in the file.
-  const detailLine = !detail ? null : kind === "run_later"
+  const detailLine = !detail ? null : runsCode
+    // Every line, none folded, in the order it runs: right-to-left letters don't reorder the code around them.
+    ? <pre data-testid="action-code" dir="ltr" style={{ unicodeBidi: "bidi-override" }}
+        className="whitespace-pre-wrap break-all rounded-[10px] bg-surface-raised px-3 py-2.5 font-mono text-[12px] text-foreground">{detail}</pre>
+    : kind === "run_later"
     ? <pre data-testid="action-run-later-text" className="whitespace-pre-wrap break-all font-mono text-[12px] text-muted-foreground">{detail}</pre>
     : <p className="text-[13px] text-muted-foreground">{detail}</p>;
   // Allow is red for a step that pays or cannot be undone (plan R14: the kit's one RED_KINDS, shared with the command card).
+  const serverCard = kind === "mcp_tool" && permKind === "destructive";
   const red = kind === "desktop_risky" || RED_KINDS.has(permKind ?? "");
   return (
     <AskCard testId="action-card" attrs={{ "data-kind": kind, "data-risky": String(red) }}
@@ -107,11 +116,11 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
         <span data-testid="action-title" lang={fromFrame && englishTitle ? "en" : undefined} className="min-w-0 [overflow-wrap:anywhere]">{heading}</span></span>}
       said={known && modelLine && !appData ? modelLine : null} saidTestId="action-said"
       risk={script ? scriptRiskLine(detail, t) : appData ? t("hands.appData.risk") : null}
-      destructive={red}
+      destructive={red} wholeFirst={runsCode}
       // The owner (2026-12-13): an action card that pays or cannot be undone is D7 in the window's conversation.
       irreversible={red || undefined}
       // The one red card whose yes may last: an MCP server's (the owner, 2026-12-19). Its rows say what that yes covers.
-      irreversibleRows={kind === "mcp_tool" && permKind === "destructive"}
+      irreversibleRows={serverCard}
       detail={appData
         ? <details data-testid="action-app-data-path" className="text-[13px] text-muted-foreground">
             <summary className="cursor-pointer">{t(kind === "app_data_command" ? "hands.appData.showCommand" : "hands.appData.showPath")}</summary>
@@ -132,7 +141,8 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
         : grantLine ? [{ icon: lineIcon(LockKeyhole), text: grantLine }] : []}
       options={<ScopeChoice options={offered} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
         conversationLabel={permKind === "mcp_tool" ? t("kit.scope.anyToolUse")
-          : kind === "mcp_tool" && permKind === "destructive" ? t("kit.scope.anyServerDelete") : undefined} subSession={subSession}
+          : serverCard && !serverName ? t("kit.scope.anyServerDelete") : undefined}
+        conversationServer={serverCard ? serverName : undefined} stillAsks={stillAsks} subSession={subSession}
         testId="action-scope" />}
       extra={<DeclineNote testId="action-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(note) : onCancel())} />}

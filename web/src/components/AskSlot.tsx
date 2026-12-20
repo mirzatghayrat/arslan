@@ -160,7 +160,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
     ...pendingActions.map((a) => ({ seq: a.seq ?? 0, key: `act:${a.callId}`, callId: a.callId, background: a.background, render: (queue: undefined) => (
       <ActionApprovalCard kind={a.kind} target={a.target} detail={a.detail}
         options={a.options} alwaysLabel={a.alwaysLabel} title={a.title} why={a.why}
-        permKind={a.permKind} background={a.background} subSession={a.subSession}
+        permKind={a.permKind} preselect={a.preselect} serverName={a.serverName} stillAsks={a.stillAsks} runsCode={a.runsCode} background={a.background} subSession={a.subSession}
         expiresAt={expires(a)} queue={queue}
         onConfirm={(scope) => { yes('confirm_action', a.callId, a, scope); clearPendingAction(a.callId); }}
         onCancel={(note) => { no('cancel_action', a.callId, note); clearPendingAction(a.callId); }} />) })),

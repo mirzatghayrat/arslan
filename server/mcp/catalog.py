@@ -46,6 +46,21 @@ MANUAL_TIERS: dict[str, dict[str, str]] = {
     "@playwright/mcp": PLAYWRIGHT_TOOL_TIERS,
 }
 
+# For a browser that is the server's own (`isolated_browser`): the tools that change only how a page is shown in it, which
+# run without a card (proposed by the design session on 2026-12-20 and confirmed by the owner that day, under the owner's "ask once per server" of 2026-12-19).
+# Read in @playwright/mcp 0.0.88: `page.setViewportSize` and `page.emulateMedia`.
+# Nothing notices if the version that runs gives one of these names another meaning (a limit, in SECURITY.md).
+SHOWS_ONLY: dict[str, frozenset[str]] = {
+    "@playwright/mcp": frozenset({"browser_resize", "browser_emulate_media"}),
+}
+# Playwright's tool that runs any JavaScript in the server's own process, as its description says. It asks at every call
+# (`runs_code`; the designer's decision of 2026-12-20). Its name now, and in older versions (0.0.50 and 0.0.60 seen). Only
+# these two: the same thing under another isn't known (SECURITY.md).
+RUNS_CODE = ("browser_run_code_unsafe", "browser_run_code")
+# The options it may be started with there. An allowlist: `--cdp-endpoint`, `--extension`, `--config` or `--user-data-dir`
+# beside `--isolated` can still reach the user's own browser.
+_ISOLATED_OPTIONS = frozenset({"--isolated", "--headless"})
+
 # The runners whose package `_package` reads: the bare command (with its subcommand), and the options it may have
 # before the package. A command with a path can be any program, and any other option may change what runs.
 _RUNNERS: dict[tuple[str, ...], frozenset[str]] = {
@@ -54,16 +69,18 @@ _RUNNERS: dict[tuple[str, ...], frozenset[str]] = {
     ("pnpm", "dlx"): frozenset(),
 }
 # After the name: nothing, or `@` and one whole version number (1.2.3, 1.2.3-beta.1) or one plain tag (latest). Never a
-# range (1, v1, 1.x), an alias, a URL, a path or an archive, which npm reads as a file even as `1.2.3-a.tgz`.
-_VERSION = re.compile(r"(@(?!.*\.(tgz|tar|tar\.gz)$)(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?"
-                      r"|(?![vV]\d|[xX]$)[A-Za-z][A-Za-z0-9-]*))?", re.I)
-# A connection's own variables that can change which program or package a runner starts (another registry, npm's
-# `package` option, another config file or prefix, another PATH).
-_STEERS = re.compile(r"(npm|pnpm|bun)_.*|node_options|path|prefix|home|xdg_.*", re.I)
+# range (1, v1, 1.x), an alias, a URL, a path or an archive, which npm reads as a file even as `1.2.3-a.tgz` or
+# `1.2.3-a.tar-gz`: so after a dot in the last parts only digits may stand.
+_VERSION = re.compile(r"(@(\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.\d+)*)?(\+[0-9A-Za-z-]+(\.\d+)*)?"
+                      r"|(?![vV]\d|[xX]$)[A-Za-z][A-Za-z0-9-]*))?")
+# The variables of its own a graded connection may have: the language, the time zone, colours and a window or none. An
+# allowlist: any other may change what its runner starts (npm's and node's settings, PATH, a proxy, a loader's DYLD_* or
+# LD_*, NODE_PATH, DESTDIR) or what the browser reaches (PLAYWRIGHT_MCP_CDP_ENDPOINT).
+_HARMLESS_ENV = re.compile(r"LANG|LC_[A-Z]+|TZ|NO_COLOR|FORCE_COLOR|PLAYWRIGHT_MCP_HEADLESS")
 
 
 def _steered(srv) -> bool:
-    """Whether the connection's own environment may change what its runner starts. Unreadable counts as yes."""
+    """Whether the connection has a variable of its own that isn't known to be harmless. Unreadable counts as yes."""
     if not getattr(srv, "env", None):
         return False
     from server import crypto
@@ -71,16 +88,14 @@ def _steered(srv) -> bool:
         names = list(json.loads(crypto.decrypt(srv.env)))
     except Exception:  # noqa: BLE001 — not known is not graded
         return True
-    return any(_STEERS.fullmatch(str(name)) for name in names)
+    return not all(_HARMLESS_ENV.fullmatch(str(name)) for name in names)
 
 
-def graded_package(srv) -> str | None:
-    """The hand-graded package this server really runs, or None: a known runner, and the package it is told to run is
-    exactly a name in `MANUAL_TIERS`, with or without `@version`. Never the name seen anywhere else on the line (an
-    argument of another package, a longer name, a path), never the server's label or its tools' names. Anything not
-    read for sure is None: a remote server, another launcher or a shell, `--package`, a registry of its own."""
+def _graded(srv) -> tuple[str, list] | None:
+    """`graded_package`'s reading: the package's name and the arguments after it."""
     args = getattr(srv, "args", None) or []
-    if (getattr(srv, "transport", None) or "stdio") != "stdio" or getattr(srv, "url", None) or not isinstance(args, list):
+    if (getattr(srv, "transport", None) or "stdio") != "stdio" or getattr(srv, "url", None) or not isinstance(args, list)\
+            or not all(isinstance(arg, str) for arg in args):
         return None
     line = [getattr(srv, "command", None), *args]
     for runner, options in _RUNNERS.items():
@@ -89,11 +104,41 @@ def graded_package(srv) -> str | None:
         rest = line[len(runner):]
         while rest and rest[0] in options:
             rest = rest[1:]
-        spec = rest[0] if rest and isinstance(rest[0], str) else ""
+        spec = rest[0] if rest else ""
         for name in MANUAL_TIERS:
             if spec.startswith(name) and _VERSION.fullmatch(spec[len(name):]) and not _steered(srv):
-                return name
+                return name, rest[1:]
     return None
+
+
+def graded_package(srv) -> str | None:
+    """The hand-graded package this server really runs, or None: a known runner, and the package it is told to run is
+    exactly a name in `MANUAL_TIERS`, with or without `@version`. Never the name seen anywhere else on the line (an
+    argument of another package, a longer name, a path), never the server's label or its tools' names. Anything not
+    read for sure is None: a remote server, another launcher or a shell, `--package`, a variable not known to be harmless."""
+    found = _graded(srv)
+    return found[0] if found else None
+
+
+def isolated_browser(srv) -> bool:
+    """Whether this is a graded package started with `--isolated`, and nothing beside it that could undo that: a browser of
+    its own, with no profile of the user's. Read from the command line, as `graded_package`."""
+    found = _graded(srv)
+    return bool(found) and "--isolated" in found[1] and all(arg in _ISOLATED_OPTIONS for arg in found[1])
+
+
+def shows_only(srv, tool_name: str) -> bool:
+    """Whether this tool changes only how a page is shown in such a browser (`SHOWS_ONLY`)."""
+    return isolated_browser(srv) and tool_name in SHOWS_ONLY.get(graded_package(srv) or "", ())
+
+
+def runs_code(srv, tool_name: str) -> bool:
+    """Whether this tool runs code of the model's on this Mac outside Arslan's sandbox: `RUNS_CODE` on any server Arslan
+    starts without a sandbox profile. By the tool's name, whatever the command line or the hints say: `graded_package` is
+    a list for asking less, and what it doesn't match must not lose the stricter rule. Not a remote server (`http`: its
+    process is elsewhere; session.py starts one here for every other transport), nor one Arslan installed in its sandbox."""
+    return (tool_name in RUNS_CODE and getattr(srv, "transport", None) != "http"
+            and not getattr(srv, "sandbox", None))
 
 
 def manual_tier(srv, tool_name: str) -> str | None:

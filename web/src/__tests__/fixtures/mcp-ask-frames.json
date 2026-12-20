@@ -4,7 +4,8 @@
     "kind": "mcp_tool",
     "target": "files/delete_file",
     "detail": "{\"path\": \"/a\"}",
-    "title": "Use files’s delete_file? It may delete or overwrite data there",
+    "server_name": "files",
+    "title": "Use files’s delete_file? The server says it may change or delete things",
     "options": [
       "once",
       "conversation"
@@ -17,7 +18,8 @@
     "kind": "mcp_tool",
     "target": "files/silent",
     "detail": "{\"path\": \"/a\"}",
-    "title": "Use files’s silent? It may delete or overwrite data there",
+    "server_name": "files",
+    "title": "Use files’s silent? The server doesn’t say whether it changes or deletes things",
     "options": [
       "once",
       "conversation"
@@ -43,7 +45,8 @@
     "kind": "mcp_tool",
     "target": "files/delete_file",
     "detail": "{\"path\": \"/a\"}",
-    "title": "Use files’s delete_file? It may delete or overwrite data there",
+    "server_name": "files",
+    "title": "Use files’s delete_file? The server says it may change or delete things",
     "options": [
       "once",
       "conversation"
@@ -56,7 +59,8 @@
     "kind": "mcp_tool",
     "target": "files/silent",
     "detail": "{\"path\": \"/a\"}",
-    "title": "Use files’s silent? It may delete or overwrite data there",
+    "server_name": "files",
+    "title": "Use files’s silent? The server doesn’t say whether it changes or deletes things",
     "options": [
       "once",
       "conversation"
@@ -82,7 +86,8 @@
     "kind": "mcp_tool",
     "target": "files/delete_file",
     "detail": "{\"path\": \"/a\"}",
-    "title": "Use files’s delete_file? It may delete or overwrite data there",
+    "server_name": "files",
+    "title": "Use files’s delete_file? The server says it may change or delete things",
     "options": [
       "conversation",
       "once"
@@ -95,9 +100,54 @@
     "kind": "mcp_tool",
     "target": "files/silent",
     "detail": "{\"path\": \"/a\"}",
-    "title": "Use files’s silent? It may delete or overwrite data there",
+    "server_name": "files",
+    "title": "Use files’s silent? The server doesn’t say whether it changes or deletes things",
     "options": [
       "conversation",
+      "once"
+    ],
+    "always_label": "",
+    "perm_kind": "destructive"
+  },
+  "ask_risky-isolated": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "playwright/browser_navigate",
+    "detail": "{\"url\": \"https://example.com\"}",
+    "server_name": "playwright",
+    "title": "Use playwright’s browser_navigate? The server says it may change or delete things",
+    "options": [
+      "once",
+      "conversation"
+    ],
+    "always_label": "",
+    "perm_kind": "destructive",
+    "preselect": "conversation"
+  },
+  "ask_risky-beside-code": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "playwright/browser_navigate",
+    "detail": "{\"url\": \"https://example.com\"}",
+    "server_name": "playwright",
+    "still_asks": "browser_run_code_unsafe",
+    "title": "Use playwright’s browser_navigate? The server says it may change or delete things",
+    "options": [
+      "once",
+      "conversation"
+    ],
+    "always_label": "",
+    "perm_kind": "destructive",
+    "preselect": "conversation"
+  },
+  "ask_risky-code": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "playwright/browser_run_code_unsafe",
+    "detail": "async (page) => {\n  return page.url();\n}",
+    "runs_code": true,
+    "title": "Let playwright run this code on this Mac, outside Arslan’s sandbox?",
+    "options": [
       "once"
     ],
     "always_label": "",

@@ -400,7 +400,10 @@ class MCPSessionManager:
                     closing = [task for task in self._closes if task.get_name() == f"mcp-close-{sid}"
                                and task.get_loop() is asyncio.get_running_loop()]
                     if closing:
+                        generation = self._generation(sid)
                         await asyncio.wait(closing)
+                        if self._generation(sid) != generation:      # removed, edited or shut down meanwhile
+                            raise NotStarted(sid)
                     found = await asyncio.to_thread(spawn_env.launcher_input, server["command"], args, folder)
                     if found is not None:
                         from server.mcp.discovery import FOLDER_LINE, Parked

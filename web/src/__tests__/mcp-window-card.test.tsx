@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import AskSlot from "../components/AskSlot";
-import { ANSWER_GUARD_MS } from "../components/kit";
+import { ANSWER_GUARD_MS, AskCard } from "../components/kit";
 import { initialArslanState, useArslanStore } from "../stores/arslanStore";
 import FRAMES from "./fixtures/mcp-ask-frames.json";
 
@@ -40,10 +40,13 @@ describe.each(MODES)("an MCP server's tool that may delete, in %s", (mode, order
       const send = show(frame);
       const card = screen.getByTestId("action-card");
       expect([card.dataset.look, card.dataset.irreversible, card.dataset.risky]).toEqual(["step", "true", "true"]);
-      expect(card).toHaveTextContent("It may delete or overwrite data there");
+      expect(card).toHaveTextContent(tool === "marked" ? "The server says it may change or delete things"
+        : "The server doesn’t say whether it changes or deletes things");
       expect(rows()).toEqual(order.map((o, i) => [o, i === 0]));
       expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent(
-        "Don't ask again for any of this server’s tools that may delete or change things or don’t say whether they do (even ones not used yet) in this conversation");
+        "Don't ask again in this conversation for \u2068files\u2069’s tools like this");
+      expect(screen.getByTestId("action-scope-covers")).toHaveTextContent(
+        "Covers every \u2068files\u2069 tool not marked harmless, with any arguments, used yet or not.");
       expect(screen.getByTestId("action-scope-once").parentElement).toHaveTextContent("Just this once");
       fireEvent.click(screen.getByTestId("action-allow"));
       expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: order[0] }]);
@@ -72,11 +75,283 @@ describe.each(MODES)("an MCP server's tool that may delete, in %s", (mode, order
     for (const lang of LANGS) {
       await i18n.changeLanguage(lang);
       show(FRAMES[`${mode}-marked`]);
-      const label = String(i18n.t("kit.scope.anyServerDelete"));
-      expect(screen.getByTestId("action-scope-conversation").parentElement, lang).toHaveTextContent(label);
+      for (const key of ["serverTools", "serverToolsCovers"]) {
+        expect(i18n.exists(`kit.scope.${key}`, { lng: lang, fallbackLng: false } as never)).toBe(true);
+        expect(screen.getByTestId("action-scope-conversation").parentElement, lang).toHaveTextContent(
+          String(i18n.t(`kit.scope.${key}`, { server: "\u2068files\u2069" })));
+      }
       cleanup();
       useArslanStore.setState(initialArslanState(), true);
     }
+  });
+});
+
+describe("the choice the server starts a card on (`preselect`)", () => {
+  const frame = FRAMES["ask_risky-isolated"];
+  it("a browser of its own starts on the conversation, and the rest of the card is the same", () => {
+    const send = show(frame);
+    expect(rows()).toEqual([["once", false], ["conversation", true]]);
+    expect(screen.getByTestId("action-card").dataset.irreversible).toBe("true");
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "conversation" }]);
+  });
+  it("this time can still be picked", () => {
+    const send = show(frame);
+    fireEvent.click(screen.getByTestId("action-scope-once"));
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+  });
+  it("goes by the field alone, never by the names on the card", () => {
+    show({ ...frame, preselect: undefined });
+    expect(rows()).toEqual([["once", true], ["conversation", false]]);
+  });
+  it.each(["always", "task", "Conversation", true, ["conversation"]])("a value it doesn't know (%s) is none", (preselect) => {
+    show({ ...frame, preselect, options: ["once", "conversation", "always"], always_label: "x" });
+    expect(rows().filter(([, on]) => on)).toEqual([["once", true]]);
+  });
+  it("never starts on a choice the card doesn't offer, nor draws rows on another red card", () => {
+    const send = show({ ...frame, options: ["once"] });
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+    cleanup();
+    useArslanStore.setState(initialArslanState(), true);
+    const other = show({ ...frame, kind: "desktop_risky", perm_kind: "app_risky" });
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect([undefined, "once"]).toContain(sent(other)[0].scope);
+  });
+  it("a frame from before both fields is as it was: this time, and what the yes covers is said", () => {
+    show({ ...FRAMES["ask-marked"], server_name: undefined });
+    expect(rows()).toEqual([["once", true], ["conversation", false]]);
+    expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent("any of this server’s tools that may delete");
+    expect(screen.queryByTestId("action-scope-covers")).toBeNull();
+  });
+  it("a sub-session's card says it is the sub-session's", () => {
+    show({ ...frame, sub_session: true });
+    expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent("Don't ask again in this sub-session for");
+    expect(screen.getByTestId("action-scope")).not.toHaveTextContent(/conversation/);
+  });
+  it("a server's name can't change the words around it", () => {
+    show({ ...frame, server_name: "{{server}} $t(kit.allow) <b>\u202Ex" });
+    const words = screen.getByTestId("action-scope-conversation").parentElement!;
+    expect(words).toHaveTextContent("Don't ask again in this conversation for \u2068{{server}} $t(kit.allow) <b>x\u2069’s tools like this");
+    expect(words.querySelector("b")).toBeNull();
+  });
+});
+
+describe("a tool that runs code on the Mac", () => {
+  const frame = FRAMES["ask_risky-code"];
+  beforeEach(() => place(100));
+  afterEach(() => { vi.unstubAllGlobals(); delete (Element.prototype as Partial<Element>).scrollIntoView; });
+  it("shows every line of the code as code, draws no choice and sends this time", () => {
+    const send = show(frame);
+    const code = screen.getByTestId("action-code");
+    expect([code.tagName, code.textContent, code.getAttribute("dir"), code.style.unicodeBidi]).toEqual(["PRE", frame.detail, "ltr", "bidi-override"]);
+    expect(code.closest("details")).toBeNull();
+    expect(screen.getByTestId("action-card")).toHaveTextContent("Let playwright run this code on this Mac, outside Arslan’s sandbox?");
+    expect(screen.getByTestId("action-card").dataset.irreversible).toBe("true");
+    expect(rows()).toEqual([]);
+    draw(10);
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+  });
+  it("keeps the code's line breaks and cuts nothing, however long", () => {
+    const detail = Array.from({ length: 130 }, (_, i) => `  line(${i});`).join("\n");
+    show({ ...frame, detail });
+    const code = screen.getByTestId("action-code");
+    expect(code.textContent).toBe(detail);
+    for (let el: HTMLElement | null = code; el && el.getAttribute("role") !== "alertdialog"; el = el.parentElement)
+      expect(el.className).not.toMatch(/max-h-|overflow-(hidden|auto|scroll|y)|truncate|line-clamp|\bh-/);
+    expect(code.className).toMatch(/\bwhitespace-pre-wrap\b/);
+    expect(code.className).toMatch(/\bbreak-all\b/);
+  });
+  it("is drawn so by the field only", () => {
+    show({ ...frame, runs_code: "yes" });
+    expect(screen.queryByTestId("action-code")).toBeNull();
+  });
+  it("the server's other cards say it still asks, in every language, and only where the server has it", async () => {
+    for (const lang of LANGS) {
+      await i18n.changeLanguage(lang);
+      expect(i18n.exists("kit.scope.serverToolsStillAsks", { lng: lang, fallbackLng: false } as never)).toBe(true);
+      show(FRAMES["ask_risky-beside-code"]);
+      expect(screen.getByTestId("action-scope-covers"), lang).toHaveTextContent(
+        String(i18n.t("kit.scope.serverToolsStillAsks", { tool: "\u2068browser_run_code_unsafe\u2069" })));
+      cleanup();
+      useArslanStore.setState(initialArslanState(), true);
+    }
+    await i18n.changeLanguage("en");
+    show(FRAMES["ask_risky-isolated"]);
+    expect(screen.getByTestId("action-scope-covers").textContent).toMatch(/used yet or not\.\s*$/);
+  });
+});
+
+/** A code card laid out by hand, as jsdom lays nothing out: its title `top` px down a window of 768, its code ending `tall` px below
+ *  that, its own edge 13 px above. Scrolling it into view moves it, and a frame is drawn only when a test says so. */
+let top = 0, tall = 0, wide = 0;
+let frames: FrameRequestCallback[] = [];
+const moved = vi.fn();
+function place(at: number, height = 200) {
+  [top, tall, wide, frames] = [at, height, 400, []];
+  moved.mockReset();
+  const real = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.tagName === "H3") return new DOMRect(0, top, 400, 24);
+    if (this.getAttribute("role") === "alertdialog") return new DOMRect(0, top - 13, 400, tall + 150);
+    return this.dataset.part === "detail" ? new DOMRect(0, top + 32, wide, tall - 32) : real.call(this);
+  });
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  Element.prototype.scrollIntoView = function (this: HTMLElement, how?: unknown) {
+    expect([this.getAttribute("role"), how]).toEqual(["alertdialog", { block: "start" }]);
+    top = 13 + Math.round(parseFloat(this.style.scrollMarginTop || "0"));
+    moved(top);
+  };
+}
+function draw(times = 1, each = () => {}) {
+  for (let i = 0; i < times; i++) {
+    now += 16;
+    each();
+    for (const cb of frames.splice(0)) cb(now);
+  }
+}
+
+describe("a code card taller than the window", () => {
+  const frame = FRAMES["ask_risky-code"];
+  const END = 768 - 2000 - 100;                                       // where it opens: its end, and its buttons, in view
+  beforeEach(() => place(END, 2000));
+  afterEach(() => { vi.unstubAllGlobals(); delete (Element.prototype as Partial<Element>).scrollIntoView; });
+  const allow = () => fireEvent.click(screen.getByTestId("action-allow"));
+  /** Moves the card to `to`, `step` px a frame, each frame with an event of the hand (or with none). */
+  const scroll = (to: number, step: number, by?: () => void) => {
+    while (top !== to) draw(1, () => { by?.(); top = to < top ? Math.max(to, top - step) : Math.min(to, top + step); });
+  };
+  const wheel = () => fireEvent.wheel(document.body);
+  const key = (key: string, more = {}) => () => fireEvent.keyDown(document.body, { key, ...more });
+
+  it("Allow goes to the first part not yet shown, as often as it takes, and then answers", () => {
+    const send = show(frame);
+    draw(10);
+    allow();
+    expect(moved.mock.calls).toEqual([[13]]);                         // its top
+    draw(10);
+    allow();
+    expect(moved.mock.calls.length).toBe(2);
+    expect(top).toBeLessThan(-700);                                   // where the first view ended, a line kept
+    expect(top).toBeGreaterThan(13 - 768);
+    expect(send).not.toHaveBeenCalled();
+    draw(10);
+    allow();                                                          // the rest was seen when the card opened
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+    expect(moved).toHaveBeenCalledTimes(2);
+  });
+  it.each([["the wheel or a fling", wheel, 600], ["an arrow key held", key("ArrowDown"), 40], ["the space bar", key(" "), 90]])(
+    "read down by %s, it answers", (_, by, step) => {
+      const send = show(frame);
+      top = 13;
+      draw(10);
+      scroll(END, step, by);
+      allow();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(moved).not.toHaveBeenCalled();
+    });
+  it.each([["the scrollbar or a smooth jump", undefined, 100], ["the End key", key("End"), 100], ["⌘↓", key("ArrowDown", { metaKey: true }), 100],
+    ["one jump", undefined, 5000], ["a wheel that skips more than a view", wheel, 900]])("passed over by %s, the middle isn't seen", (_, by, step) => {
+    const send = show(frame);
+    top = 13;
+    draw(10);
+    scroll(END, step, by);
+    draw(10);
+    allow();
+    expect(send).not.toHaveBeenCalled();
+    expect(top).toBeLessThan(-700);
+    expect(top).toBeGreaterThan(13 - 768);
+  });
+  it.each([["End", key("End")], ["the scrollbar", () => fireEvent.pointerDown(document.body)]])("a jump by %s just after the wheel is still a jump", (_, jump) => {
+    const send = show(frame);
+    top = 13;
+    draw(10);
+    wheel();
+    jump();
+    scroll(END, 300);
+    draw(10);
+    allow();
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("counts a place only once a frame has drawn it", () => {
+    const send = show(frame);
+    draw(10);
+    for (let i = 0; i < 10; i++) allow();
+    expect(send).not.toHaveBeenCalled();
+    expect(top).toBe(13);
+    draw(10);
+    allow();
+    draw(10);
+    allow();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  it("a wheel some time ago doesn't make a later jump count as reading", () => {
+    const send = show(frame);
+    top = 13;
+    draw(10);
+    wheel();
+    draw(30);
+    scroll(END, 100);
+    draw(10);
+    allow();
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("starts again when the code is laid out anew", () => {
+    const send = show(frame);
+    top = 13;
+    draw(10);
+    scroll(END, 300, wheel);
+    wide = 300;
+    draw(10);
+    allow();
+    expect(send).not.toHaveBeenCalled();
+    expect(top).toBe(13);
+  });
+  it.each([[-2, false], [0, true], [568, true], [570, false]])("one that fits answers at a click when all of it is in the window (at %s: %s)", (at, seen) => {
+    [top, tall] = [at, 200];
+    const send = show(frame);
+    draw(10);
+    allow();
+    expect(send).toHaveBeenCalledTimes(seen ? 1 : 0);
+  });
+  it("drawn at no size, it isn't seen", () => {
+    [top, tall] = [100, 200];
+    const send = show(frame);
+    wide = 0;
+    draw(10);
+    allow();
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("Don’t allow answers at once", () => {
+    const send = show(frame);
+    fireEvent.click(screen.getByTestId("action-deny"));
+    expect(sent(send)).toEqual([{ type: "cancel_action", call_id: "k" }]);
+    expect(moved).not.toHaveBeenCalled();
+  });
+  it.each(["ask_risky-isolated", "ask-marked", "ask-ordinary"] as const)("another card (%s) is answered from where it is", (name) => {
+    const send = show(FRAMES[name]);
+    allow();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(moved).not.toHaveBeenCalled();
+  });
+  it.each([["a click", () => fireEvent.click(screen.getByTestId("ask-allow"))],
+    ["its key", () => fireEvent.keyDown(window, { key: "Enter", metaKey: true })]])("in the floating look %s goes to the unseen part too", (_, press) => {
+    const onAllow = vi.fn();
+    render(<AskCard who="x" title="t" detail={<pre>x</pre>} wholeFirst onAllow={onAllow} onDecline={() => {}} />);
+    draw(10);
+    press();
+    expect([onAllow.mock.calls.length, top]).toEqual([0, 13]);
+    draw(10);
+    press();
+    expect([onAllow.mock.calls.length, moved.mock.calls.length]).toEqual([0, 2]);
+    draw(10);
+    press();
+    expect(onAllow).toHaveBeenCalledTimes(1);
   });
 });
 

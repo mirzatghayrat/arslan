@@ -1189,6 +1189,14 @@ export interface CardV2Fields {
   always_label?: string;
   title?: string;
   perm_kind?: string;
+  /** The choice the card starts on, when the server says one. */
+  preselect?: "conversation";
+  /** The MCP server whose tools a yes covers, as its choices name it. */
+  server_name?: string;
+  /** The one tool of that server such a yes doesn't cover: it asks at every call. */
+  still_asks?: string;
+  /** The detail is code that the yes runs on this Mac: drawn as code, all of it. */
+  runs_code?: boolean;
   /** The model's one-line reason, if any: for a kind the card has no words for, it is the question (spec §A4). */
   why?: string;
   expires_at?: number;

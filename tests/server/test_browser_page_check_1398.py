@@ -152,6 +152,20 @@ async def test_an_action_on_the_page_its_chat_saw_is_sent_again_and_again(playwr
     assert playwright.sent.count(tool) == 3
 
 
+async def test_arslans_own_question_asks_nobody(playwright, monkeypatch):
+    """On a server the user added this tool asks at every call (test_mcp_runs_code.py); Arslan's own constant has no card."""
+    cards = []
+
+    async def asked(frame):
+        cards.append(frame)
+        return await _yes(frame)
+    with chat("a", asked):
+        await open_(SHOP)
+        assert (await press())["ok"]
+    assert playwright.asked and all(a["code"] == agent_browser.PAGE_CODE for a in playwright.asked)
+    assert len(cards) <= 1 and not any("runs_code" in c or agent_browser.PAGE_CODE in str(c) for c in cards)
+
+
 @pytest.mark.parametrize("tool", ACTIONS)
 @pytest.mark.parametrize("other", [SHOP, "https://shop.example/account", BANK], ids=["same page", "same site", "other"])
 async def test_another_chat_that_opens_a_page_while_the_card_waits(playwright, tool, other):
@@ -549,7 +563,7 @@ async def test_only_the_constant_is_ever_sent_to_the_tool_that_runs_code(playwri
 def test_the_tool_that_runs_code_is_named_once_and_called_once_with_a_literal():
     server = Path(agent_browser.__file__).resolve().parent.parent
     for path in server.rglob("*.py"):
-        assert path.read_text(encoding="utf-8").count(ASK) == (path.name == "agent_browser.py"), path
+        assert path.read_text(encoding="utf-8").count(ASK) == (path.name in ("agent_browser.py", "catalog.py")), path     # the second: the rule that it asks
     tree = ast.parse(Path(agent_browser.__file__).read_text(encoding="utf-8"))
     assigned = [n.value for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "PAGE_CODE"]
     assert len(assigned) == 1 and isinstance(assigned[0], ast.Constant)           # no f-string, no join, no format

@@ -28,6 +28,18 @@ const LookContext = createContext<CardLook>(FLOAT);
 export const CardLookScope = LookContext.Provider;
 export const useCardLook = (): CardLook => useContext(LookContext);
 
+/** The top and bottom of what can be seen around an element: the window, and what scrolls around it. */
+export function viewOf(el: Element): [number, number] {
+  let top = 0, bottom = window.innerHeight;
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight) {
+      const b = p.getBoundingClientRect(); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); break;
+    }
+  }
+  return [top, bottom];
+}
+
 /** What was typed or ticked on a card, by its call id, so a card that is drawn again elsewhere (its step row appears, the list opens
  *  or closes) keeps it. Taken out when the card ends (AskSlot). */
 export const cardDrafts = new Map<string, { note?: string; scope?: string }>();

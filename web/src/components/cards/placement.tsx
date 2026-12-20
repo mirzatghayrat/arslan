@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowDown } from "lucide-react";
 import { useCardRecords, type CardRecord } from "../../stores/cardRecords";
-import { CardLookScope } from "../kit/cardLook";
+import { CardLookScope, viewOf } from "../kit/cardLook";
 import { StepSlotContext, type StepSlotInfo } from "../reply/stepSlot";
 import { eitherGuard, useAnswerGuardState, useQueueGuard, useScrollHold, AnswerGuardScope } from "../kit/guard";
 
@@ -162,13 +162,7 @@ export function PlacedCards({ cards, endExtra }: { cards: PlacedCard[]; endExtra
     if (!el) return true;
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) return false;                 // drawn at no size (collapsed, display:none): not seen, so not answerable
-    let top = 0, bottom = window.innerHeight;
-    for (let p = el.parentElement; p; p = p.parentElement) {
-      const o = getComputedStyle(p).overflowY;
-      if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight) {
-        const b = p.getBoundingClientRect(); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); break;
-      }
-    }
+    const [top, bottom] = viewOf(el);
     return r.top >= top - 1 && r.bottom <= bottom + 1;
   }, []);
   const reveal = useCallback((callId: string) => {
