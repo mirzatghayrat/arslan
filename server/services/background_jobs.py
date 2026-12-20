@@ -432,7 +432,7 @@ async def _run(job: Job) -> None:
             job.goal_status = goal_mode.status_of(phase, reason)
         job.phase = "finished"
         job.outcome = outcome
-        job.detail = reason
+        job.detail = reason or job.detail
         try:
             _emit(job)
             # A sub-session's result is posted in its own conversation only; its parent hears of it framed, in one
@@ -576,6 +576,8 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
             finally:
                 if runtime is not None:                  # SUB4: what it wrote, for its report
                     job.files = list(dict.fromkeys((*job.files, *sub_sessions.files_written(runtime.trace))))
+                    if runtime.limit_reason == "output_cut":     # file saved, last reply cut: the card says so
+                        job.detail = "output_cut"
         return await host_run.execute(conversation_id, instruction, emit, body, announce=False)
 
     # 0.1.61: everything the job asks (permissions.decide, Hands too) asks on its own card surface.
