@@ -392,6 +392,7 @@ export interface AppSettings {
   github_token: string; // masked on read
   orchestrator_shell_enabled?: string; // "true" | "false"
   default_permission_mode?: string; // S5a: plan | ask | ask_risky | full_access, as the server reads it
+  default_permission_mode_unread?: boolean; // the stored one isn't a known mode, so it reads "ask"
   model_roles_reset_notice?: string; // v0.1.64 ROUTE1: "pending" after migration 0086 cleared the old model roles, then "seen"
   background_job_budget?: string; // "lean" | "standard" | "ample" (0.1.43)
   workspace_dir?: string;   // "" = unset = file tools not offered

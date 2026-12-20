@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { permissionModeApi, type ModeState, type PermissionMode } from "../../api/permissionMode";
+import { permissionModeApi, type ChoosableMode, type ModeState } from "../../api/permissionMode";
 import { useArslanStore } from "../../stores/arslanStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { asMode, isSideChat } from "./modes";
@@ -71,7 +71,7 @@ export function usePermissionMode(conversationId: string) {
   };
   const failed = (id: string) => { if (open.current === id) setFailedFor(id); };
 
-  const pick = useCallback(async (mode: PermissionMode) => {
+  const pick = useCallback(async (mode: ChoosableMode) => {
     if (inherited) return;
     const id = conversationId;
     setFailedFor(null);

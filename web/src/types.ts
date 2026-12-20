@@ -189,6 +189,8 @@ export interface AppSettings {
   orchestratorShellEnabled: boolean;
   /** S5a: the permission mode a new conversation starts in. */
   defaultPermissionMode: import('./api/permissionMode').PermissionMode;
+  /** Read only: the stored default isn't a known mode, so it reads "ask". */
+  defaultPermissionModeUnread?: boolean;
   /** Budget tier for one background job (0.1.43). The tier is where a job wraps up. */
   backgroundJobBudget: 'lean' | 'standard' | 'ample';
   /** Directory Arslan's file tools may work in. Empty = unset = tools not offered. */

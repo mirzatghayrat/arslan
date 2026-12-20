@@ -382,6 +382,7 @@
     "orchestratorShellDesc": "Arslan 用终端干活：读取、转换、构建、运行脚本。凡是发送、发布、删除、安装或操控其他 App 的命令都会先问你。读取钥匙串密码、sudo、删除系统文件夹一律不允许。",
     "labelDefaultPermissionMode": "新对话的模式",
     "defaultPermissionModeDesc": "每个对话都可以用输入框旁边的按钮切换。手机和灵动岛不能切换。",
+    "defaultPermissionModeUnread": "已保存的模式读不出来，在你选一个之前，新对话每一步都会问。",
     "shellPolicyUndoPointer": "如果某条命令改动或删掉了工作文件夹里你不想动的东西，在那条回复下面点「⋯」，选「撤回这一轮…」，再点「撤回文件」：这些文件会回到这一轮开始前的样子。前提是工作文件夹不超过 20,000 个文件、5 GB（Python 环境、node_modules、构建产物和 Python 缓存不算在内，这些也不会恢复）。",
     "labelMcpServer": "MCP 服务器（入站）",
     "mcpServerDesc": "允许外部 MCP 客户端（Claude Code、Codex）调用只读工具。默认关闭；需生成 MCP 令牌。仅限本机。",
@@ -1509,6 +1510,9 @@
     "undoOffBanner": "这个文件夹里的改动无法撤销：Arslan 没法给它存检查点（文件太多或太大、在另一块磁盘上，或磁盘空间不足）。步骤仍按你选的模式运行，只是在 Arslan 自己的文件夹之外，Arslan 的文件工具覆盖文件前会先问你。",
     "sandboxOffBanner": "完全访问，沙盒已关：命令能读到你的密钥并联网，大多不会先问你。可在设置里打开沙盒。",
     "reasonHomeFolder": "工作文件夹是你的整个主目录。",
+    "unreadBanner": "暂时每一步都问：{{reason}}",
+    "reasonDefaultUnread": "已保存的新对话默认模式读不出来，请在设置里选一个。",
+    "reasonChainUnread": "这个对话或它所来自的对话保存的模式读不出来。",
     "start": "开始",
     "startsIn": "以「{{mode}}」开始",
     "saveFailed": "没能切换模式，请再试一次。"

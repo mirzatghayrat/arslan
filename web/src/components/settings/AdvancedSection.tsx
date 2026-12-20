@@ -22,8 +22,8 @@ import SshNodesPanel from './SshNodesPanel';
 import SandboxNetworkPanel from './SandboxNetworkPanel';
 import BrowserPanel from '../BrowserPanel';
 import type { VoiceMode } from '../../types';
-import type { PermissionMode } from '../../api/permissionMode';
-import { MODES } from '../modes/modes';
+import type { ChoosableMode, PermissionMode } from '../../api/permissionMode';
+import { listedModes } from '../modes/modes';
 
 export type BackgroundJobBudget = 'lean' | 'standard' | 'ample';
 // Mirrors arslan/execution_budget.TIERS (the soft limits; K4a: a chat turn's too). A backend test
@@ -43,7 +43,9 @@ export interface AdvancedSectionProps {
   onOrchestratorShellChange: (value: boolean) => void;
   /** S5a: the permission mode a new conversation starts in. */
   defaultPermissionMode: PermissionMode;
-  onDefaultPermissionModeChange: (value: PermissionMode) => void;
+  onDefaultPermissionModeChange: (value: ChoosableMode) => void;
+  /** The stored default can't be read, so the server asks every step until one is chosen. */
+  defaultPermissionModeUnread?: boolean;
   /** 0.1.51 P3: commands run in the workspace sandbox (on by default). Optional so older hosts still render. */
   terminalSandboxEnabled?: boolean;
   onTerminalSandboxChange?: (value: boolean) => void;
@@ -101,6 +103,7 @@ export default function AdvancedSection({
   onOrchestratorShellChange,
   defaultPermissionMode,
   onDefaultPermissionModeChange,
+  defaultPermissionModeUnread = false,
   terminalSandboxEnabled = true,
   onTerminalSandboxChange,
   sandboxSystemCertificates = false,
@@ -132,6 +135,8 @@ export default function AdvancedSection({
   bare = false,
 }: AdvancedSectionProps) {
   const { t } = useTranslation();
+  // Gone as soon as a mode is picked, before the server answers.
+  const defaultUnread = defaultPermissionModeUnread && defaultPermissionMode === 'ask';
 
   // 0.1.55 §11: the blocks of this card, so Settings can place each in its new home
   // (voice → General, telemetry → Memory & privacy, budget → Background, the rest →
@@ -377,12 +382,18 @@ export default function AdvancedSection({
                 {t('settings.shellPolicyUndoPointer')}
               </p>
             )}
+            {defaultUnread && (
+              <p data-testid="settings-default-mode-unread" role="note" className="text-[12px] leading-snug text-warning mt-1 max-w-xl">
+                {t('settings.defaultPermissionModeUnread')}
+              </p>
+            )}
           </div>
           <Select
             id="settings-default-permission-mode"
-            value={defaultPermissionMode}
-            onChange={(v) => onDefaultPermissionModeChange(v as PermissionMode)}
-            options={MODES.map((m) => ({ value: m.mode, label: t(m.name) }))}
+            value={defaultUnread ? '' : defaultPermissionMode}
+            placeholder={t('modes.askForNow')}
+            onChange={(v) => { if (v !== 'ask') onDefaultPermissionModeChange(v as ChoosableMode); }}
+            options={listedModes(defaultPermissionMode, defaultUnread, true).map((m) => ({ value: m.mode, label: t(m.name) }))}
             className="w-56"
             triggerClassName="min-h-[44px]"
             ariaLabel={t('settings.labelDefaultPermissionMode')}

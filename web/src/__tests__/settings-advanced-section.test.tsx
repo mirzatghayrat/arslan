@@ -90,15 +90,47 @@ describe("AdvancedSection", () => {
     return user;
   }
 
-  it("offers the four modes in the demo's order, and picking Plan needs no sheet", async () => {
+  it("offers the three modes in order, and picking Plan needs no sheet", async () => {
     render(<ConfirmHost />);
     const props = setup();
     const user = await openModes();
     const options = within(screen.getByRole("listbox")).getAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["modes.askRisky", "modes.ask", "modes.plan", "modes.fullAccess"]);
-    await user.click(options[2]);
+    expect(options.map((o) => o.textContent)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
+    await user.click(options[0]);
     expect(props.onDefaultPermissionModeChange).toHaveBeenCalledWith("plan");
     expect(screen.queryByTestId("confirm-sheet")).toBeNull();
+  });
+
+  // v0.1.67: "Ask every step" isn't a choice any more.
+  it("a stored default of Ask every step is listed last while selected, so the others never move; opening and confirming it saves nothing", async () => {
+    const props = setup({ defaultPermissionMode: "ask" });
+    const control = document.getElementById("settings-default-permission-mode")!;
+    expect(control.textContent).toBe("modes.ask");
+    const user = await openModes();
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent))
+      .toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess", "modes.ask"]);
+    await user.keyboard("{Enter}");
+    expect(props.onDefaultPermissionModeChange).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("settings-default-mode-unread")).toBeNull();
+  });
+
+  it("a stored default that can't be read is temporary, with its reason, and no item to pick", async () => {
+    const props = setup({ defaultPermissionMode: "ask", defaultPermissionModeUnread: true });
+    expect(document.getElementById("settings-default-permission-mode")!.textContent).toBe("modes.askForNow");
+    expect(screen.getByTestId("settings-default-mode-unread").textContent).toBe("settings.defaultPermissionModeUnread");
+    const user = await openModes();
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
+    expect(options.filter((o) => o.getAttribute("aria-selected") === "true")).toEqual([]);
+    expect(props.onDefaultPermissionModeChange).not.toHaveBeenCalled();
+    await user.click(options[1]);
+    expect(props.onDefaultPermissionModeChange).toHaveBeenCalledWith("ask_risky");
+  });
+
+  it("the reason goes as soon as a mode is picked, before the server answers", () => {
+    setup({ defaultPermissionMode: "plan", defaultPermissionModeUnread: true });
+    expect(document.getElementById("settings-default-permission-mode")!.textContent).toBe("modes.plan");
+    expect(screen.queryByTestId("settings-default-mode-unread")).toBeNull();
   });
 
   it("the control is 44px tall", () => {

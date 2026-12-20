@@ -52,13 +52,13 @@ beforeEach(() => {
 });
 
 describe("the pill", () => {
-  it("shows the conversation's mode; the menu has four modes, Current on the chosen one, and the footnote", async () => {
+  it("shows the conversation's mode; the menu has three modes in order, Current on the chosen one, and the footnote", async () => {
     api.get.mockResolvedValue(state());
     render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().textContent).toContain("modes.askRisky"));
     expect(api.get).toHaveBeenCalledWith("conv-1");
     open();
-    expect(rows()).toHaveLength(4);
+    expect(rows().map(label)).toEqual(["modes.plan", "modes.askRisky modes.current", "modes.fullAccess"]);
     const checked = rows().filter((r) => r.getAttribute("aria-checked") === "true");
     expect(checked).toHaveLength(1);
     expect(label(checked[0])).toBe("modes.askRisky modes.current");
@@ -85,8 +85,8 @@ describe("the pill", () => {
     render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().textContent).toContain("modes.askRisky"));
     open();
-    fireEvent.click(rows()[1]);
-    expect(api.set).toHaveBeenCalledWith("conv-1", "ask");
+    fireEvent.click(rows()[0]);
+    expect(api.set).toHaveBeenCalledWith("conv-1", "plan");
     expect(await screen.findByRole("alert")).toHaveTextContent("modes.saveFailed");
     expect(pill().textContent).toContain("modes.askRisky");
   });
@@ -123,6 +123,141 @@ describe("the pill", () => {
       expect(el.className).toMatch(/min-h-\[44px\]|h-11/);
     }
   });
+});
+
+// v0.1.67: "Ask every step" isn't a choice any more; the server keeps it.
+describe("Ask every step, chosen before v0.1.67", () => {
+  const asks = { chosen: "ask", mode: "ask" } as const;
+
+  it.each([["this conversation's own", "ask"], ["the stored default", null]] as const)(
+    "%s: listed first while it applies, with no 'for now' and no banner", async (_, own) => {
+      api.get.mockResolvedValue(state({ ...asks, own, ask_reason: "" }));
+      render(<Harness id="conv-1" />);
+      await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+      expect(pill().textContent).toBe("modes.ask");
+      expect(screen.queryByTestId("mode-fallback")).toBeNull();
+      open();
+      expect(rows().map(label)).toEqual(["modes.ask modes.current", "modes.plan", "modes.askRisky", "modes.fullAccess"]);
+    });
+
+  it("looking never changes it: opening, every arrow key, its own row, Escape and a settings change send nothing", async () => {
+    api.get.mockResolvedValue(state({ ...asks, own: "ask" }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+    open();
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "End", "Home"]) {
+      fireEvent.keyDown(document.activeElement!, { key });
+    }
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    open();
+    fireEvent.click(rows()[0]);
+    act(() => useSettingsStore.setState({ settings: { default_permission_mode: "full_access" } as AppSettings }));
+    await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(1));
+    expect(api.set).not.toHaveBeenCalled();
+    expect(api.start).not.toHaveBeenCalled();
+    expect(pill().textContent).toBe("modes.ask");
+  });
+
+  it("once left it is gone from the menu", async () => {
+    api.get.mockResolvedValue(state({ ...asks, own: "ask" }));
+    api.set.mockResolvedValue(state({ own: "ask_risky" }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+    open();
+    fireEvent.click(rows()[2]);
+    await waitFor(() => expect(pill().textContent).toBe("modes.askRisky"));
+    expect(api.set).toHaveBeenCalledWith("conv-1", "ask_risky");
+    open();
+    expect(rows().map(label)).toEqual(["modes.plan", "modes.askRisky modes.current", "modes.fullAccess"]);
+  });
+
+  // Review of #1420: the menu is anchored at its bottom, so a row added or removed while it is open moved Full access
+  // (which has no confirmation) under a press aimed at another row.
+  it("an answer that arrives while the menu is open moves no row (a change being saved)", async () => {
+    const saved = deferred<ModeState>();
+    api.get.mockResolvedValue(state({ ...asks, own: "ask" }));
+    api.set.mockReturnValue(saved.promise);
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+    open();
+    fireEvent.click(rows()[2]);
+    open();
+    const before = rows();
+    expect(before).toHaveLength(4);
+    await act(async () => { saved.resolve(state({ own: "ask_risky" })); });
+    expect(pill().textContent).toBe("modes.askRisky");
+    expect(rows()).toEqual(before);
+    fireEvent.click(rows()[0]);
+    expect(api.set).toHaveBeenCalledTimes(1);
+  });
+
+  it("an answer that arrives while the menu is open moves no row (opened before the first answer)", async () => {
+    const first = deferred<ModeState>();
+    useSettingsStore.setState({ settings: { default_permission_mode: "ask_risky" } as AppSettings });
+    api.get.mockReturnValue(first.promise);
+    render(<Harness id="conv-1" />);
+    open();
+    const before = rows();
+    expect(before).toHaveLength(3);
+    await act(async () => { first.resolve(state({ ...asks, own: "ask" })); });
+    expect(pill().textContent).toBe("modes.ask");
+    expect(rows()).toEqual(before);
+  });
+
+  it("a change that fails leaves it in force and listed", async () => {
+    api.get.mockResolvedValue(state({ ...asks, own: "ask" }));
+    api.set.mockRejectedValue(new Error("offline"));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+    open();
+    fireEvent.click(rows()[2]);
+    await screen.findByRole("alert");
+    expect(pill().textContent).toBe("modes.ask");
+    open();
+    expect(rows()).toHaveLength(4);
+  });
+
+  it("Plan's Start names it when it was the mode before plan", async () => {
+    useSettingsStore.setState({ settings: { default_permission_mode: "full_access" } as AppSettings });
+    api.get.mockResolvedValue(state({ own: "plan", chosen: "plan", mode: "plan", previous: "ask" }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(screen.getByTestId("mode-starts-in").textContent).toContain("\"modes.ask\""));
+    open();
+    expect(rows()).toHaveLength(3);
+  });
+});
+
+describe("Ask every step that nobody chose", () => {
+  it.each([
+    ["default_unread", "modes.reasonDefaultUnread", null],
+    ["chain_unread", "modes.reasonChainUnread", null],
+    ["chain_unread", "modes.reasonChainUnread", "full_access"],
+  ] as const)("%s: 'for now', why above the composer, and never an item to pick (%s, own %s)",
+    async (ask_reason, reason, own) => {
+      api.get.mockResolvedValue(state({ chosen: "ask", mode: "ask", own, ask_reason }));
+      render(<Harness id="conv-1" />);
+      await waitFor(() => expect(pill().textContent).toBe("modes.askForNow"));
+      expect(screen.getByTestId("mode-fallback").textContent).toContain("modes.unreadBanner");
+      expect(screen.getByTestId("mode-fallback").textContent).toContain(reason);
+      open();
+      expect(rows().map(label)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
+      expect(screen.queryByTestId("permission-mode-narrowed")).toBeNull();
+    });
+
+  it("a side chat says why too, with no menu", async () => {
+    api.get.mockResolvedValue(state({ chosen: "ask", mode: "ask", ask_reason: "chain_unread" }));
+    render(<Harness id="side-0a1b2c3d" />);
+    await waitFor(() => expect(pill().textContent).toBe("modes.askForNow"));
+    expect(screen.getByTestId("mode-fallback").textContent).toContain("modes.reasonChainUnread");
+    expect(pill().getAttribute("aria-haspopup")).toBeNull();
+  });
+});
+
+it("the mode's name is always written out, never only on hover", async () => {
+  api.get.mockResolvedValue(state());
+  render(<Harness id="conv-1" />);
+  await waitFor(() => expect(pill().textContent).toBe("modes.askRisky"));
+  expect(pill().querySelector(".truncate")!.className.split(" ")).not.toContain("hidden");
 });
 
 describe("the fallback", () => {
@@ -245,6 +380,42 @@ describe("in the chat", () => {
     expect(screen.getByTestId("composer-input-tools").contains(pill())).toBe(true);
     expect(screen.queryByTestId("execution-options")).toBeNull();
   });
+
+  it("a new conversation says why its mode is only for now, and shows no other notice", async () => {
+    api.get.mockResolvedValue(state({ chosen: "ask", mode: "ask", ask_reason: "default_unread" }));
+    const view = chat([]);
+    await waitFor(() => expect(screen.getByTestId("mode-fallback").textContent).toContain("modes.reasonDefaultUnread"));
+    view.unmount();
+    api.get.mockResolvedValue(state({ mode: "ask", fallback: "sandbox_off" }));
+    const fallback = chat([]);
+    await waitFor(() => expect(screen.getByTestId("mode-fallback").textContent).toContain("modes.reasonSandboxOff"));
+    fallback.unmount();
+    api.get.mockResolvedValue(state({ own: "plan", chosen: "plan", mode: "plan" }));
+    chat([]);
+    await waitFor(() => expect(pill().textContent).toBe("modes.plan"));
+    expect(screen.queryByTestId("mode-start")).toBeNull();
+    expect(screen.queryByTestId("mode-fallback")).toBeNull();
+  });
+
+  it.each([["goes", true], ["comes", false]] as const)(
+    "the open menu closes when the reason above a new conversation's composer %s (it moves the composer)", async (_, before) => {
+      const saved = deferred<ModeState>();
+      const unread = state({ chosen: "ask", mode: "ask", ask_reason: "default_unread" });
+      const plan = state({ own: "plan", chosen: "plan", mode: "plan" });
+      api.get.mockResolvedValue(before ? unread : plan);
+      api.set.mockReturnValue(saved.promise);
+      chat([]);
+      await waitFor(() => expect(pill().textContent).toBe(before ? "modes.askForNow" : "modes.plan"));
+      open();
+      fireEvent.click(rows()[before ? 0 : 1]);
+      open();
+      expect(rows()).toHaveLength(3);
+      await act(async () => {
+        saved.resolve(before ? plan : state({ own: "ask_risky", mode: "ask", fallback: "sandbox_off" }));
+      });
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(!!screen.queryByTestId("mode-fallback")).toBe(!before);
+    });
 
   it("the window starts strict (ask every step) until the server says what the default is", () => {
     expect(DEFAULT_SETTINGS.defaultPermissionMode).toBe("ask");

@@ -129,6 +129,7 @@ class SettingsOut(BaseModel):
     phone_bridge_enabled: bool = False
     orchestrator_shell_enabled: str = ""
     default_permission_mode: str = "ask_risky"      # S5a: as read (settings_service.default_permission_mode)
+    default_permission_mode_unread: bool = False    # the stored one isn't a known mode, so it reads "ask"
     model_roles_reset_notice: str = ""              # v0.1.64 ROUTE1: "pending" after 0086 cleared the old roles, then "seen"
     background_job_budget: str = "standard"
     run_debug_retention_days: int = 30

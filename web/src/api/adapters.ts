@@ -71,6 +71,7 @@ export function toUiSettings(backend: BackendAppSettings): Omit<AppSettings, "th
     // it (S5a: unset is ask_risky, anything else odd is ask); a missing or odd value here stays strict too.
     orchestratorShellEnabled: backend.orchestrator_shell_enabled !== "false",
     defaultPermissionMode: asMode(backend.default_permission_mode),
+    defaultPermissionModeUnread: backend.default_permission_mode_unread ?? false,
     // 0.1.43: budget tier for one background job; unknown → the server's default.
     backgroundJobBudget: backend.background_job_budget === "lean" || backend.background_job_budget === "ample"
       ? backend.background_job_budget : "standard",

@@ -5,7 +5,7 @@ import AnchoredPortal from "../AnchoredPortal";
 import { useDismissable } from "../../hooks/useDismissable";
 import { useMenuKeyboard } from "../../hooks/useMenuKeyboard";
 import type { PermissionMode } from "../../api/permissionMode";
-import { MODES, modeInfo } from "./modes";
+import { listedModes, modeInfo } from "./modes";
 import type { PermissionModeControl } from "./usePermissionMode";
 
 /** Which mode's description is showing, and how it was opened: hover and keyboard focus show it while they last, a
@@ -17,13 +17,17 @@ const TIP_GAP = 6;
 const TIP_MARGIN = 8;
 
 /**
- * S5a: the conversation's permission mode, by the composer (both composers). The menu picks one of the four for this
- * conversation from its next step; the label is what applies, "(for now)" while "Ask only when risky" falls back.
+ * S5a: the conversation's permission mode, by the composer (both composers). The menu picks one of the three for this
+ * conversation from its next step; the label is what applies, "(for now)" while the server asks every step though
+ * nobody chose that (the strip above says why).
  * Until the server answers it shows the default, dimmed, never the last conversation's mode.
  */
 export default function PermissionModePill({ pm }: { pm: PermissionModeControl }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  // The rows are fixed when the menu opens: an answer that arrives while it is open must not move another mode (Full
+  // access has no confirmation) under a press already on its way.
+  const [rows, setRows] = useState<ReturnType<typeof listedModes>>([]);
   const { anchorRef, floatingRef } = useDismissable<HTMLButtonElement, HTMLDivElement>(open, () => setOpen(false));
   const onMenuKey = useMenuKeyboard(open, anchorRef, floatingRef);
   const [info, setInfo] = useState<InfoOpen>(null);
@@ -71,11 +75,16 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
   }, [infoOpen]);
   const { state, defaultMode, saveFailed } = pm;
   const chosen = state?.chosen ?? defaultMode;
-  const fallback = state?.fallback ?? "";
-  const label = fallback ? t("modes.askForNow") : t(modeInfo(chosen).name);
-  const dot = modeInfo(fallback ? "ask" : chosen).dot;
+  const unread = !!state?.ask_reason;
+  const forNow = !!state?.fallback || unread;
+  // The line that says why comes and goes with this, and in a new conversation it moves the composer and the open menu
+  // with it (48 px, more than a row): close the menu, for the same reason as above.
+  const [wasForNow, setWasForNow] = useState(forNow);
+  if (wasForNow !== forNow) { setWasForNow(forNow); setOpen(false); }
+  const label = forNow ? t("modes.askForNow") : t(modeInfo(chosen).name);
+  const dot = modeInfo(forNow ? "ask" : chosen).dot;
   // A sub-session never runs wider than the one that started it (Q4).
-  const narrowed = state?.own != null && state.own !== state.chosen;
+  const narrowed = state?.own != null && state.own !== state.chosen && !unread;
   const pillClass = `flex min-h-[44px] min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border bg-background/40 px-2.5 text-[11px] text-muted-foreground${state ? "" : " opacity-60"}`;
 
   // SIDE-1 (user decision): a side chat only inherits its parent's mode, so it shows it with no menu to change it.
@@ -85,7 +94,7 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
         <span role="img" aria-label={t("modes.pillAria", { label })} title={t("modes.inherited")}
           data-testid="permission-mode-pill" className={pillClass}>
           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
-          <span className="hidden @[440px]:inline truncate" aria-hidden>{label}</span>
+          <span className="truncate" aria-hidden>{label}</span>
         </span>
         <span data-testid="permission-mode-inherited" className="sr-only">{t("modes.inherited")}</span>
       </span>
@@ -94,16 +103,16 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
 
   return (
     <span className="relative flex min-w-0 max-w-full items-center gap-1.5">
-      <button ref={anchorRef} type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
+      <button ref={anchorRef} type="button" onClick={() => { setRows(listedModes(chosen, unread)); setOpen((v) => !v); }} aria-haspopup="menu" aria-expanded={open}
         aria-label={t("modes.pillAria", { label })} title={label} data-testid="permission-mode-pill"
         className={`${pillClass} hover:border-primary/40`}>
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
-        <span className="hidden @[440px]:inline truncate">{label}</span><ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-60" />
+        <span className="truncate">{label}</span><ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-60" />
       </button>
       {saveFailed && <span role="alert" className="text-[10px] text-danger">{t("modes.saveFailed")}</span>}
       {open && <div ref={floatingRef} role="menu" onKeyDown={onMenuKey}
         className="absolute bottom-full left-0 z-50 mb-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-1.5 shadow-lg">
-        {MODES.map((m, index) => {
+        {rows.map((m, index) => {
           const ids = `${baseId}-${m.mode}`;
           const showing = info?.mode === m.mode;
           // Owner request (12-14): the description sits behind an info button by the name, not under it. The info
@@ -115,7 +124,7 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
               <button type="button" role="menuitemradio" aria-checked={m.mode === chosen}
                 aria-labelledby={m.mode === chosen ? `${ids}-name ${ids}-current` : `${ids}-name`}
                 aria-describedby={`${ids}-line`}
-                onClick={() => { setOpen(false); if (m.mode !== chosen) void pm.pick(m.mode); }}
+                onClick={() => { setOpen(false); if (m.mode !== chosen && m.mode !== "ask") void pm.pick(m.mode); }}
                 className="absolute inset-0 min-h-[44px] w-full rounded-lg hover:bg-fill focus:bg-fill focus:outline-none" />
               <span className={`pointer-events-none relative mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${m.dot}`} aria-hidden />
               <span className="pointer-events-none relative flex min-w-0 flex-1 items-start gap-1">

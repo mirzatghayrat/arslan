@@ -14,7 +14,7 @@ import sqlalchemy as sa
 
 from server.db import session as db_session
 from server.db.companion_models import ConversationContext
-from server.db.models import ApprovalEvent, Setting
+from server.db.models import ApprovalEvent, ArslanMessage, Setting
 from server.services import checkpoints, execution_context, permission_store, permissions, settings_service
 from server.services.permissions import Context, Request
 
@@ -238,6 +238,93 @@ async def test_an_unreadable_stored_mode_is_ask_never_the_parents_or_the_default
     assert (await permissions.mode_for("top")).mode == "ask"
     await _set("unset", None)
     assert (await permissions.mode_for("unset")).mode == "ask_risky"        # null is the default
+
+
+# ── why it is "ask" though nobody chose that (v0.1.67): shown only, beside `fallback` ─────────────────────────────
+
+async def _raw_default(value: str | None) -> None:
+    async with db_session.AsyncSessionLocal() as db:
+        await db.execute(sa.delete(Setting).where(Setting.key == "default_permission_mode"))
+        if value is not None:
+            db.add(Setting(key="default_permission_mode", value=value))
+        await db.commit()
+
+
+@pytest.mark.parametrize("default, own, expected", [
+    ("ask", None, ("ask", "")), ("garbage", "ask", ("ask", "")), ("ask", "ask", ("ask", "")),      # someone chose it
+    ("garbage", None, ("ask", "default_unread")), ("", None, ("ask", "default_unread")),
+    ("full_access", "garbage", ("ask", "chain_unread")), ("garbage", "FULL_ACCESS", ("ask", "chain_unread")),
+    ("garbage", "plan", ("plan", "")), ("garbage", "full_access", ("full_access", "")), (None, None, ("ask_risky", "")),
+])
+async def test_the_window_hears_why_a_conversation_asks_every_step_though_nobody_chose_it(client, default, own, expected):
+    await _raw_default(default)
+    if own is not None:
+        await _set("c9", own)
+    got = (await client.get("/api/v1/conversations/c9/permission-mode")).json()
+    assert (got["chosen"], got["ask_reason"], got["own"]) == (*expected, own)
+    assert got["chosen"] == (await permissions.mode_for("c9")).chosen
+
+
+async def test_the_reason_follows_the_mode_that_holds_down_a_chain():
+    await _raw_default("garbage")
+    await _set("top", None)
+    await _set("mid", "full_access", parent="top")
+    assert await permissions.ask_reason("mid") == "default_unread"
+    await _set("leaf", "plan", parent="mid")
+    assert await permissions.ask_reason("leaf") == ""                        # its own plan, not the stand-in
+    await _raw_default("full_access")
+    await _set("bad", "garbage", parent="top")
+    assert await permissions.ask_reason("bad") == "chain_unread"
+    await _set("under", None, parent="bad")
+    assert await permissions.ask_reason("under") == "chain_unread"
+    await _set("asks", "ask", parent="top")
+    assert await permissions.ask_reason("asks") == ""                        # chosen there
+
+
+async def test_a_default_whose_reason_cant_be_read_says_so(monkeypatch):
+    async def broken(db):
+        raise OSError("stand-in read error")
+    await _raw_default("garbage")
+    monkeypatch.setattr(settings_service, "default_mode_unread", broken)
+    assert await permissions.ask_reason("c9") == "default_unread"
+
+
+async def test_settings_say_when_the_stored_default_isnt_a_mode_and_nothing_rewrites_it(client):
+    async def stored():
+        async with client.db_maker() as db:
+            return (await db.get(Setting, "default_permission_mode")).value
+    for value, unread in (("garbage", True), ("ask", False)):
+        await _raw_default(value)
+        body = (await client.get("/api/v1/settings")).json()
+        assert (body["default_permission_mode"], body["default_permission_mode_unread"]) == ("ask", unread)
+        # Reading a conversation and saving another setting leave it as stored.
+        await client.get("/api/v1/conversations/c9/permission-mode")
+        body = (await client.put("/api/v1/settings", json={"language": "en"})).json()
+        assert (body["default_permission_mode"], await stored()) == ("ask", value)
+    body = (await client.put("/api/v1/settings", json={"default_permission_mode": "plan"})).json()
+    assert (body["default_permission_mode"], body["default_permission_mode_unread"]) == ("plan", False)
+
+
+async def test_a_stored_ask_stays_ask_for_new_conversations_side_chats_and_sub_sessions(client):
+    """v0.1.67: the window no longer offers it, the server keeps it. Nothing made under it starts wider."""
+    from server.services import side_chats, sub_sessions
+    await _raw_default("ask")
+    assert (await permissions.mode_for("brand-new")).mode == "ask"
+    await _raw_default("full_access")
+    assert (await client.put("/api/v1/conversations/c8/permission-mode", json={"mode": "ask"})).json()["own"] == "ask"
+    async with db_session.AsyncSessionLocal() as db:
+        db.add(ArslanMessage(conversation_id="c8", role="user", content="hi"))
+        await db.commit()
+        side = (await side_chats.create(db, "c8", None))["conversation_id"]
+        child = (await sub_sessions.create_child(db, "c8")).id
+        await db.commit()
+    for cid in ("c8", side, child):
+        got = (await client.get(f"/api/v1/conversations/{cid}/permission-mode")).json()
+        assert (got["mode"], got["ask_reason"]) == ("ask", ""), cid
+    # Into plan and back: "ask" again, never the wider default.
+    await client.put("/api/v1/conversations/c8/permission-mode", json={"mode": "plan"})
+    got = (await client.post("/api/v1/conversations/c8/permission-mode/start")).json()
+    assert (got["own"], got["mode"]) == ("ask", "ask")
 
 
 # ── the three fallbacks: "Ask only when risky" runs as "Ask every step", and says why ─────────────────────────────

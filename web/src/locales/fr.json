@@ -382,6 +382,7 @@
     "orchestratorShellDesc": "Arslan utilise le terminal pour faire les choses : lire, convertir, compiler, lancer des scripts. Tout ce qui envoie, publie, supprime, installe ou pilote une autre app demande d’abord. Lire les mots de passe du trousseau, sudo et supprimer des dossiers système n’est jamais permis.",
     "labelDefaultPermissionMode": "Mode des nouvelles conversations",
     "defaultPermissionModeDesc": "Chaque conversation peut le changer avec le bouton près de sa zone de saisie. Le téléphone et l’Island ne peuvent pas le changer.",
+    "defaultPermissionModeUnread": "Le mode enregistré est illisible : les nouvelles conversations demandent à chaque étape jusqu’à ce que vous en choisissiez un ici.",
     "shellPolicyUndoPointer": "Si une commande a modifié ou supprimé dans le dossier de travail quelque chose que vous ne vouliez pas, ouvrez ⋯ sous cette réponse, choisissez « Annuler ce tour… », puis « Annuler les fichiers » : ces fichiers reviennent à leur état d’avant le tour. Cela fonctionne quand le dossier de travail compte au plus 20 000 fichiers et 5 Go, sans compter les environnements Python, node_modules, les fichiers de build et les caches Python, qui ne sont jamais restaurés.",
     "labelMcpServer": "Serveur MCP (entrant)",
     "mcpServerDesc": "Permet aux clients MCP externes (Claude Code, Codex) d'appeler des outils en lecture seule. Désactivé par défaut ; nécessite un jeton MCP généré. Localhost uniquement.",
@@ -1509,6 +1510,9 @@
     "undoOffBanner": "Les modifications dans ce dossier ne peuvent pas être annulées : Arslan ne peut pas en enregistrer de point de contrôle (trop de fichiers ou trop volumineux, un autre disque, ou peu d’espace libre). Les étapes s’exécutent toujours selon votre mode, sauf que les outils de fichiers d’Arslan vous demandent avant d’écraser un fichier en dehors de son propre dossier.",
     "sandboxOffBanner": "Accès complet, bac à sable désactivé : les commandes peuvent lire vos clés et utiliser le réseau, et la plupart s’exécutent sans vous demander d’abord. Vous pouvez activer le bac à sable dans les réglages.",
     "reasonHomeFolder": "le dossier de travail est tout votre dossier personnel.",
+    "unreadBanner": "Demande à chaque étape pour l’instant : {{reason}}",
+    "reasonDefaultUnread": "le mode enregistré pour les nouvelles conversations est illisible. Choisissez-en un dans les Paramètres.",
+    "reasonChainUnread": "le mode enregistré pour cette conversation, ou pour une conversation dont elle est issue, est illisible.",
     "start": "Démarrer",
     "startsIn": "Démarre en {{mode}}",
     "saveFailed": "Impossible de changer le mode. Réessayez."

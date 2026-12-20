@@ -5,7 +5,7 @@ import type { PermissionModeControl } from "./usePermissionMode";
 
 /**
  * S5a: above the thread composer. In Plan, the Start button and what it starts in (the mode before plan, else the
- * default); while "Ask only when risky" falls back, why; when undo can't save the folder, that its changes can't be
+ * default); while the server asks every step though nobody chose that, why; when undo can't save the folder, that its changes can't be
  * undone (#1266 row 3); in Full access with the sandbox switched off, that commands then run with no sandbox and mostly
  * unasked. Otherwise nothing. The last two stack in that order, neither hiding the other. Start sits here, not in a plan block in
  * the conversation as the demo had it: S5a has no plan message to hang it on.
@@ -29,7 +29,8 @@ export default function ModeStrip({ pm }: { pm: PermissionModeControl }) {
       </div>
     );
   }
-  if (!state.fallback) {
+  const why = state.fallback || state.ask_reason;
+  if (!why) {
     // #1266 row 3: undo can't save this folder. Steps still run as the mode says; this one notice says so.
     const undoOff = !!state.undo_off && state.chosen !== "plan" && state.chosen !== "ask";
     // The mode in force (not only the one chosen) is Full access, and the sandbox switch is off.
@@ -52,10 +53,12 @@ export default function ModeStrip({ pm }: { pm: PermissionModeControl }) {
       </>
     );
   }
+  const text = state.fallback ? t("modes.fallbackBanner", { reason: t(REASON[state.fallback]) })
+    : t("modes.unreadBanner", { reason: t(REASON[why]) });
   return (
     <div role="status" data-testid="mode-fallback"
       className="max-w-4xl mx-auto mb-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[13px] text-foreground">
-      {t("modes.fallbackBanner", { reason: t(REASON[state.fallback]) })}
+      {text}
     </div>
   );
 }

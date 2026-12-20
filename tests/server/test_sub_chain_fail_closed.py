@@ -168,6 +168,13 @@ async def test_a_read_error_before_anything_is_read_is_ask(monkeypatch):
     assert await _mode(TOP) == ("ask", "ask")
 
 
+async def test_a_read_error_is_the_reason_the_window_gets(monkeypatch):
+    await _row(TOP, "full_access")
+    await _sub(CHILD, None, parent=TOP)
+    _fail_on_row_read(monkeypatch, 2)
+    assert await permissions.ask_reason(CHILD) == "chain_unread"
+
+
 @pytest.mark.parametrize("leaf, expected", [("plan", "plan"), (None, "ask")])
 async def test_a_read_error_after_rows_with_an_unset_mode_still_fails_closed(monkeypatch, leaf, expected):
     """An unset mode on the chain read so far is skipped (`own` is None) on the error path, not fed to `narrower`."""
@@ -186,6 +193,7 @@ async def test_each_reader_of_the_mode_sees_ask():
     async with db_session.AsyncSessionLocal() as db:
         shown = await _permission_mode_out(db, CHILD)
     assert (shown["own"], shown["chosen"], shown["mode"], shown["fallback"]) == (None, "ask", "ask", "")
+    assert shown["ask_reason"] == "chain_unread"
     token = command_gate._CONVERSATION.set(CHILD)
     try:
         assert await command_gate._asks_for_everything()

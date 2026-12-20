@@ -812,6 +812,27 @@ async def _chosen(conversation_id: str | None) -> str:
     pinned = GATE_MODE.get()
     if pinned is not None and pinned[0] == conversation_id:
         return pinned[1]
+    return (await _read_mode(conversation_id))[0]
+
+
+async def ask_reason(conversation_id: str) -> str:
+    """Why this conversation asks every step though nobody chose it, or "": `default_unread` (the stored default isn't a
+    known mode) or `chain_unread` (a stored mode on its chain isn't one, or the chain can't be read). For the window
+    only: no decision reads it. (`Mode.fallback` is the other temporary "ask", under "Ask only when risky".)"""
+    from server.services import settings_service
+    mode, why = await _read_mode(conversation_id)
+    if mode != "ask" or why != "default":
+        return why if mode == "ask" else ""
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            return "default_unread" if await settings_service.default_mode_unread(db) else ""
+    except Exception:  # noqa: BLE001 — a default that can't be read is that reason
+        return "default_unread"
+
+
+async def _read_mode(conversation_id: str | None) -> tuple[str, str]:
+    """`_chosen`'s walk: the mode, and where it came from: "" (a mode stored on the chain), "default", or "chain_unread"
+    (a stored value that isn't a mode, or a chain that can't be read)."""
     from server.db.companion_models import ConversationContext
     from server.services import phone_ids, settings_service, sub_sessions
 
@@ -822,6 +843,9 @@ async def _chosen(conversation_id: str | None) -> str:
         # Null is unset (the default, or the parent's); any other value not a mode is "ask" (#893 review 6).
         mode = None if side(row) else row.permission_mode
         return None if mode is None else mode if mode in MODES else "ask"
+
+    def source(row) -> str:
+        return "" if row.permission_mode in MODES else "chain_unread"
     chain: list[ConversationContext] = []     # the rows read, nearest first; `_chain` fills it as it reads
     try:
         async with db_session.AsyncSessionLocal() as db:
@@ -829,21 +853,26 @@ async def _chosen(conversation_id: str | None) -> str:
             row = await db.get(ConversationContext, conversation_id) if conversation_id else None
             if row is None:         # a new conversation; a side chat's id that nothing made has no parent to read
                 side_id = conversation_id and phone_ids.kind_of(conversation_id, None) == sub_sessions.SIDE
-                return "ask" if side_id else default
+                return ("ask", "chain_unread") if side_id else (default, "default")
             chain, whole = await sub_sessions._chain(db, row, into=chain)
     except Exception:  # noqa: BLE001 — fails closed: an unreadable mode is "ask every step"
         # ...narrowed by each mode read before the error, so it never widens one (a parent's plan stays plan).
-        return functools.reduce(narrower, filter(None, (own(r) for r in chain)), "ask")
+        return functools.reduce(narrower, filter(None, (own(r) for r in chain)), "ask"), "chain_unread"
     # SUB2 (#921): a sub-session whose chain can't be read whole or has a deleted conversation on it fails closed
     # too: "ask" stands in for its top, and each mode it did read still narrows.
     out_of_reach = (chain[0].kind == sub_sessions.SUB or any(side(r) for r in chain)) and (
         not whole or side(chain[-1]) or any(sub_sessions.is_deleted(r.id, r) for r in chain))
     # The top conversation's own mode, else the default; each one below it only narrows.
-    mode, below = ("ask", chain) if out_of_reach else (own(chain[-1]) or default, chain[:-1])
+    if out_of_reach:
+        mode, why, below = "ask", "chain_unread", chain
+    elif (top := own(chain[-1])) is not None:
+        mode, why, below = top, source(chain[-1]), chain[:-1]
+    else:
+        mode, why, below = default, "default", chain[:-1]
     for r in reversed(below):
-        if (narrowing := own(r)) is not None:
-            mode = narrower(narrowing, mode)
-    return mode
+        if (narrowing := own(r)) is not None and narrower(narrowing, mode) != mode:
+            mode, why = narrowing, source(r)
+    return mode, why
 
 
 async def _undo_off() -> bool:

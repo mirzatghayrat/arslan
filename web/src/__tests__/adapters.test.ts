@@ -288,6 +288,14 @@ describe("terminal settings follow the backend's defaults (0.1.48, v0.1.64)", ()
   it.each(["plan", "ask", "ask_risky", "full_access"])("the mode %s reads as itself", (mode) => {
     expect(read("true", mode)).toMatchObject({ defaultPermissionMode: mode });
   });
+  it("carries that the stored default can't be read, which is never written back", () => {
+    const ui = toUiSettings({ default_permission_mode: "ask", default_permission_mode_unread: true } as unknown as BackendAppSettings);
+    expect(ui).toMatchObject({ defaultPermissionMode: "ask", defaultPermissionModeUnread: true });
+    expect(read("true", "ask")).toMatchObject({ defaultPermissionModeUnread: false });
+    expect(Object.keys(toBackendSettings(ui as never))).not.toContain("default_permission_mode_unread");
+    // Saving another setting never carries the mode.
+    expect(toBackendSettingsPatch({ language: "ja" })).toEqual({ language: "ja" });
+  });
   it("only an explicit choice turns the terminal off", () => {
     expect(read("false", "ask")).toMatchObject({ orchestratorShellEnabled: false });
   });

@@ -256,6 +256,7 @@ async def _settings_out(session: AsyncSession) -> SettingsOut:
     data = await settings_service.get_settings(session)
     # S5a: the default mode as the server reads it.
     data["default_permission_mode"] = await settings_service.default_permission_mode(session)
+    data["default_permission_mode_unread"] = await settings_service.default_mode_unread(session)
     # S3b: the folder as set (Arslan's own when empty), never created by reading Settings; the check reads
     # the disk, so off the event loop (⓪Plan's review 🟡10). A folder that isn't there reads False.
     raw = str(data.get("workspace_dir") or "").strip()

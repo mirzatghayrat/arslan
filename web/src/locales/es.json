@@ -382,6 +382,7 @@
     "orchestratorShellDesc": "Arslan usa la terminal para hacer las cosas: leer, convertir, compilar, ejecutar scripts. Todo lo que envía, publica, borra, instala o controla otra app pregunta antes. Leer contraseñas del llavero, sudo y borrar carpetas del sistema nunca se permite.",
     "labelDefaultPermissionMode": "Modo para conversaciones nuevas",
     "defaultPermissionModeDesc": "Cada conversación puede cambiarlo con el botón junto a su campo de texto. El teléfono y la Island no pueden cambiarlo.",
+    "defaultPermissionModeUnread": "No se puede leer el modo guardado, así que las conversaciones nuevas preguntan en cada paso hasta que elijas uno aquí.",
     "shellPolicyUndoPointer": "Si un comando cambió o eliminó en la carpeta de trabajo algo que no querías, abre ⋯ debajo de esa respuesta, elige «Deshacer este turno…» y luego «Deshacer archivos»: esos archivos vuelven a como estaban antes del turno. Funciona cuando la carpeta de trabajo tiene como máximo 20.000 archivos y 5 GB, sin contar los entornos de Python, node_modules, los archivos de compilación ni las cachés de Python, que nunca se recuperan.",
     "labelMcpServer": "Servidor MCP (entrante)",
     "mcpServerDesc": "Permite que clientes MCP externos (Claude Code, Codex) llamen a herramientas de solo lectura. Desactivado por defecto; requiere un token MCP generado. Solo localhost.",
@@ -1509,6 +1510,9 @@
     "undoOffBanner": "Los cambios en esta carpeta no se pueden deshacer: Arslan no puede guardar un punto de control (demasiados archivos o demasiado grandes, otro disco o poco espacio libre). Los pasos siguen ejecutándose según tu modo, salvo que las herramientas de archivos de Arslan te preguntan antes de sobrescribir un archivo fuera de su propia carpeta.",
     "sandboxOffBanner": "Acceso total, entorno aislado desactivado: los comandos pueden leer tus claves y usar la red, y la mayoría se ejecutan sin preguntarte antes. Puedes activar el entorno aislado en Ajustes.",
     "reasonHomeFolder": "la carpeta de trabajo es toda tu carpeta personal.",
+    "unreadBanner": "Por ahora pregunta en cada paso: {{reason}}",
+    "reasonDefaultUnread": "no se puede leer el modo guardado para las conversaciones nuevas. Elige uno en Ajustes.",
+    "reasonChainUnread": "no se puede leer el modo guardado de esta conversación o de una de la que procede.",
     "start": "Empezar",
     "startsIn": "Empieza en {{mode}}",
     "saveFailed": "No se pudo cambiar el modo. Inténtalo de nuevo."
