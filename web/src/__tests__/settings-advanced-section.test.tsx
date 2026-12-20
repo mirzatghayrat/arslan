@@ -102,13 +102,13 @@ describe("AdvancedSection", () => {
   });
 
   // v0.1.67: "Ask every step" isn't a choice any more.
-  it("a stored default of Ask every step is listed first while selected; opening and confirming it saves nothing", async () => {
+  it("a stored default of Ask every step is listed last while selected, so the others never move; opening and confirming it saves nothing", async () => {
     const props = setup({ defaultPermissionMode: "ask" });
     const control = document.getElementById("settings-default-permission-mode")!;
     expect(control.textContent).toBe("modes.ask");
     const user = await openModes();
     expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent))
-      .toEqual(["modes.ask", "modes.plan", "modes.askRisky", "modes.fullAccess"]);
+      .toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess", "modes.ask"]);
     await user.keyboard("{Enter}");
     expect(props.onDefaultPermissionModeChange).not.toHaveBeenCalled();
     expect(screen.queryByTestId("settings-default-mode-unread")).toBeNull();

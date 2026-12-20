@@ -77,6 +77,10 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
   const chosen = state?.chosen ?? defaultMode;
   const unread = !!state?.ask_reason;
   const forNow = !!state?.fallback || unread;
+  // The line that says why comes and goes with this, and in a new conversation it moves the composer and the open menu
+  // with it (48 px, more than a row): close the menu, for the same reason as above.
+  const [wasForNow, setWasForNow] = useState(forNow);
+  if (wasForNow !== forNow) { setWasForNow(forNow); setOpen(false); }
   const label = forNow ? t("modes.askForNow") : t(modeInfo(chosen).name);
   const dot = modeInfo(forNow ? "ask" : chosen).dot;
   // A sub-session never runs wider than the one that started it (Q4).

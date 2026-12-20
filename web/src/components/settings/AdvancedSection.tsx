@@ -393,7 +393,7 @@ export default function AdvancedSection({
             value={defaultUnread ? '' : defaultPermissionMode}
             placeholder={t('modes.askForNow')}
             onChange={(v) => { if (v !== 'ask') onDefaultPermissionModeChange(v as ChoosableMode); }}
-            options={listedModes(defaultPermissionMode, defaultUnread).map((m) => ({ value: m.mode, label: t(m.name) }))}
+            options={listedModes(defaultPermissionMode, defaultUnread, true).map((m) => ({ value: m.mode, label: t(m.name) }))}
             className="w-56"
             triggerClassName="min-h-[44px]"
             ariaLabel={t('settings.labelDefaultPermissionMode')}

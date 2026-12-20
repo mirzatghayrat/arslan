@@ -397,6 +397,26 @@ describe("in the chat", () => {
     expect(screen.queryByTestId("mode-fallback")).toBeNull();
   });
 
+  it.each([["goes", true], ["comes", false]] as const)(
+    "the open menu closes when the reason above a new conversation's composer %s (it moves the composer)", async (_, before) => {
+      const saved = deferred<ModeState>();
+      const unread = state({ chosen: "ask", mode: "ask", ask_reason: "default_unread" });
+      const plan = state({ own: "plan", chosen: "plan", mode: "plan" });
+      api.get.mockResolvedValue(before ? unread : plan);
+      api.set.mockReturnValue(saved.promise);
+      chat([]);
+      await waitFor(() => expect(pill().textContent).toBe(before ? "modes.askForNow" : "modes.plan"));
+      open();
+      fireEvent.click(rows()[before ? 0 : 1]);
+      open();
+      expect(rows()).toHaveLength(3);
+      await act(async () => {
+        saved.resolve(before ? plan : state({ own: "ask_risky", mode: "ask", fallback: "sandbox_off" }));
+      });
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(!!screen.queryByTestId("mode-fallback")).toBe(!before);
+    });
+
   it("the window starts strict (ask every step) until the server says what the default is", () => {
     expect(DEFAULT_SETTINGS.defaultPermissionMode).toBe("ask");
   });

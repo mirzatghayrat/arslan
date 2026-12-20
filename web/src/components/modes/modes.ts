@@ -16,9 +16,11 @@ export const ASK: ModeInfo<"ask"> = { mode: "ask", name: "modes.ask", line: "mod
 export const modeInfo = (mode: PermissionMode): ModeInfo => MODES.find((m) => m.mode === mode) ?? ASK;
 
 /** DELETE-BY: v0.1.69 — what a menu lists. An "Ask every step" someone chose before v0.1.67 is listed too while it
- *  is the selected one; once left it is gone. It comes first, so Full access is never where it was. One nobody chose (`temporary`) is never an item. */
-export const listedModes = (selected: PermissionMode, temporary: boolean): ModeInfo[] =>
-  selected === "ask" && !temporary ? [ASK, ...MODES] : MODES;
+ *  is the selected one; once left it is gone. It sits at the end away from the control (first in the
+ *  composer's menu, which opens upwards; last in Settings, which opens down), so coming or going it moves no other row.
+ *  One nobody chose (`temporary`) is never an item. */
+export const listedModes = (selected: PermissionMode, temporary: boolean, opensDown = false): ModeInfo[] =>
+  selected !== "ask" || temporary ? MODES : opensDown ? [...MODES, ASK] : [ASK, ...MODES];
 
 export const REASON: Record<Exclude<FallbackReason | AskReason, "">, string> = {
   sandbox_off: "modes.reasonSandboxOff",
