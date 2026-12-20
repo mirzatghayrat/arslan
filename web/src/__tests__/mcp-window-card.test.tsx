@@ -86,6 +86,60 @@ describe.each(MODES)("an MCP server's tool that may delete, in %s", (mode, order
   });
 });
 
+describe("the choice the server starts a card on (`preselect`)", () => {
+  const frame = FRAMES["ask_risky-isolated"];
+  it("a browser of its own starts on the conversation, and the rest of the card is the same", () => {
+    const send = show(frame);
+    expect(rows()).toEqual([["once", false], ["conversation", true]]);
+    expect(screen.getByTestId("action-card").dataset.irreversible).toBe("true");
+    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "conversation" }]);
+  });
+  it("this time can still be picked", () => {
+    const send = show(frame);
+    fireEvent.click(screen.getByTestId("action-scope-once"));
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+  });
+  it("goes by the field alone, never by the names on the card", () => {
+    show({ ...frame, preselect: undefined });
+    expect(rows()).toEqual([["once", true], ["conversation", false]]);
+  });
+  it.each(["always", "task", "Conversation", true, ["conversation"]])("a value it doesn't know (%s) is none", (preselect) => {
+    show({ ...frame, preselect, options: ["once", "conversation", "always"], always_label: "x" });
+    expect(rows().filter(([, on]) => on)).toEqual([["once", true]]);
+  });
+  it("never starts on a choice the card doesn't offer, nor draws rows on another red card", () => {
+    const send = show({ ...frame, options: ["once"] });
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+    cleanup();
+    useArslanStore.setState(initialArslanState(), true);
+    const other = show({ ...frame, kind: "desktop_risky", perm_kind: "app_risky" });
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect([undefined, "once"]).toContain(sent(other)[0].scope);
+  });
+  it("a frame from before both fields is as it was: this time, and what the yes covers is said", () => {
+    show({ ...FRAMES["ask-marked"], server_name: undefined });
+    expect(rows()).toEqual([["once", true], ["conversation", false]]);
+    expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent("any of this server’s tools that may delete");
+    expect(screen.queryByTestId("action-scope-covers")).toBeNull();
+  });
+  it("a sub-session's card says it is the sub-session's", () => {
+    show({ ...frame, sub_session: true });
+    expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent("Don't ask again in this sub-session for");
+    expect(screen.getByTestId("action-scope")).not.toHaveTextContent(/conversation/);
+  });
+  it("a server's name can't change the words around it", () => {
+    show({ ...frame, server_name: "{{server}} $t(kit.allow) <b>\u202Ex" });
+    const words = screen.getByTestId("action-scope-conversation").parentElement!;
+    expect(words).toHaveTextContent("Don't ask again in this conversation for \u2068{{server}} $t(kit.allow) <b>x\u2069’s tools like this");
+    expect(words.querySelector("b")).toBeNull();
+  });
+});
+
 describe("an ordinary MCP tool's card is as it was", () => {
   it.each(["ask", "ask_risky"] as const)("%s: not red, starts on the conversation, which covers that tool only", (mode) => {
     const send = show(FRAMES[`${mode}-ordinary`]);

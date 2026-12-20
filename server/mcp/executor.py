@@ -278,8 +278,12 @@ class MCPProxyExecutor:
         kind of its own, `destructive` (hands-off design, D3): no mode answers it (`user_only`), and its yes for the
         conversation covers every such tool of this server, seen yet or not (the user's decision of 2026-12-19: each
         server asks once). Its yes and an ordinary tool's never stand for each other.
+        A browser of its own (`catalog.isolated_browser`) is asked about less under "Ask only when risky" (the owner,
+        2026-12-20): its card starts on the conversation, and the tools that change only how a page is shown there
+        (`catalog.shows_only`) run with none, under "Full access" too.
         With nobody to ask (a scheduled run) only read-only runs: the check above comes first (⓪Plan (i)). None means
         go ahead; otherwise the refusal, which never reached the server (`executed: False`) and is Arslan's own words."""
+        from server.mcp import catalog
         from server.mcp.discovery import may_destroy, mcp_server_key, read_only, says_it_changes
         from server.services import background_jobs, permissions, personal_context
         from server.ws import protocol
@@ -318,11 +322,18 @@ class MCPProxyExecutor:
                                  f"Not sent: the arguments of {shown}\u2019s {self.external_name} are "
                                  f"{len(detail)} characters, more than a card can show the user "
                                  f"({protocol.DETAIL_MAX}). Make smaller calls, or tell the user what you needed.")
+        if (catalog.shows_only(srv, self.external_name) and permissions.current_asker() is not None
+                and (await permissions.mode_for(ctx.conversation_id)).mode in ("ask_risky", "full_access")):
+            await permissions.record_standing(permissions.Request(
+                kind="mcp_tool", target=self.key, title=title, model_title=model_title, detail=detail,
+                extra=extra), ctx, by="mode")
+            return None
         frame = protocol.propose_action(uuid.uuid4().hex, "mcp_tool", target, detail)
         if harmful:     # red on the web, never from the island, "delete" on the phone
             frame["server_name"] = card_purpose.short_name(srv.label) or "MCP"     # for the words of its choices
             req = permissions.Request(kind="destructive", target=self.key, title=title, model_title=model_title,
                                       detail=detail, user_only=True, grant_target=mcp_server_key(srv),
+                                      conversation_first=catalog.isolated_browser(srv),
                                       extra=extra, frame=frame)
         else:
             req = permissions.Request(kind="mcp_tool", target=self.key, title=title, model_title=model_title,

@@ -108,5 +108,20 @@
     ],
     "always_label": "",
     "perm_kind": "destructive"
+  },
+  "ask_risky-isolated": {
+    "type": "propose_action",
+    "kind": "mcp_tool",
+    "target": "playwright/browser_navigate",
+    "detail": "{\"url\": \"https://example.com\"}",
+    "server_name": "playwright",
+    "title": "Use playwright’s browser_navigate? The server says it may change or delete things",
+    "options": [
+      "once",
+      "conversation"
+    ],
+    "always_label": "",
+    "perm_kind": "destructive",
+    "preselect": "conversation"
   }
 }

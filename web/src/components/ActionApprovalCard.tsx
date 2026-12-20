@@ -37,7 +37,7 @@ const SERVER_HEADINGS: Record<string, readonly string[]> = { desktop_app: ["app"
   mac_script: ["app", "app_risky", "opaque", "money"] };
 
 export default function ActionApprovalCard({ kind, target, detail, expiresAt, options, alwaysLabel, title, why, permKind,
-  serverName, background, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: {
+  preselect, serverName, background, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: {
   kind: string; target: string; detail: string;
   /** SUB3: a sub-session asks (the frame's `sub_session`). */
   subSession?: boolean;
@@ -48,8 +48,8 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
    *  words of its own it is shown as "Arslan says") and its permission kind (money, app_risky…). All
    *  absent on an old frame. */
   options?: string[]; alwaysLabel?: string; title?: string; why?: string; permKind?: string; background?: boolean;
-  /** The MCP server its words name (frame `server_name`). */
-  serverName?: string;
+  /** The choice the server starts this card on, and the MCP server its words name (frame `preselect`, `server_name`). */
+  preselect?: "conversation"; serverName?: string;
   /** An answer is on its way: the card is inert (its buttons, its keys and its note). */
   busy?: boolean;
   queue?: AskQueuePosition; onOpenContext?: () => void;
@@ -67,9 +67,9 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
   const offered = offeredScopes(options, permKind);
   // Starts on the first choice the card shows: Always is never the default, whatever its place. An MCP tool's card
   // starts on "In this conversation" when it offers it (S1); a destructive one's where the server lists that first
-  // (Full access).
+  // (Full access) or says so (`preselect`).
   const [scope, setScope] = useState(() => scopeToSend(
-    offered, permKind && CONVERSATION_FIRST_KINDS.has(permKind) ? "conversation" : undefined, alwaysLabel) ?? "");
+    offered, permKind && CONVERSATION_FIRST_KINDS.has(permKind) ? "conversation" : preselect, alwaysLabel) ?? "");
   // A scope sentence ("for this task only") would contradict a choice shown below it.
   const choice = visibleScopes(offered, alwaysLabel).length > 1;
   // The kind's own line says what is granted and for how long. With a choice to pick, only the first is

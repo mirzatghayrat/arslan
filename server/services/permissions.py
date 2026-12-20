@@ -195,6 +195,9 @@ class Request:
     #: D3 (hands-off design): only the user's own answer allows this, a yes given earlier on its own card included, never
     #: a mode (Full access) or a classifier (`hard_rules.never_auto`). Its card's choices are its kind's.
     user_only: bool = False
+    #: The owner, 2026-12-20: under "Ask only when risky" this card starts on "In this conversation" (the frame's
+    #: `preselect`). Only the window's starting choice: what is offered, and what an answer gives, is unchanged.
+    conversation_first: bool = False
     #: NET-a: this card offers only "In this conversation" (and no), as `_CONVERSATION_ONLY`'s kinds do, for a kind whose
     #: other cards offer more (`network`: net_policy's card for one site; S2a-1's is this time or this conversation).
     conversation_only: bool = False
@@ -581,6 +584,8 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
              "always_label": req.always_label if "always" in opts else "",
              "perm_kind": req.kind, "dedupe": call_id if req.kind in _NEVER_JOINED or req.never_joined else _dedupe(req),
              "expires_at": time.time() + approvals.TIMEOUT_S}
+    if req.conversation_first and mode == "ask_risky" and "conversation" in opts:
+        frame["preselect"] = "conversation"
     if req.why and "why" not in frame:
         frame["why"] = req.why[:300]
     # v0.1.66 (the user's decision of 2026-12-02): on the phone, a card's why is always its own row ("Arslan says",

@@ -255,10 +255,21 @@ async def test_the_web_tests_frames_are_the_ones_the_server_builds(mcp, monkeypa
                 await _run(key)
             for frame in asker.frames:                                           # an ordinary one has none in Full access
                 built[f"{mode}-{name}"] = {k: v for k, v in frame.items() if k not in ("call_id", "dedupe", "expires_at")}
+    async with maker() as db:
+        srv = await db.get(MCPServer, 2)
+        srv.label, srv.command, srv.args = "playwright", "npx", ["-y", "@playwright/mcp@latest", "--isolated"]
+        db.add(Tool(key="mcp_2__browser_navigate", toolset_key="mcp_2", description="d", tier="orchestrator", status="wired",
+                    input_schema={}, external_name="browser_navigate", annotations=HARMFUL))
+        await db.commit()
+    _in_mode(monkeypatch, "ask_risky")
+    asker = Asker(yes())
+    with permissions.asking_with(asker):
+        await _run("mcp_2__browser_navigate", {"url": "https://example.com"})
+    built["ask_risky-isolated"] = {k: v for k, v in asker.frames[0].items() if k not in ("call_id", "dedupe", "expires_at")}
     if os.environ.get("ARSLAN_WRITE_FRAMES"):
         FRAMES.parent.mkdir(exist_ok=True)
         FRAMES.write_text(json.dumps(built, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    assert json.loads(FRAMES.read_text(encoding="utf-8")) == built and len(built) == 8
+    assert json.loads(FRAMES.read_text(encoding="utf-8")) == built and len(built) == 9
 
 
 @pytest.mark.parametrize("mode", MODES)

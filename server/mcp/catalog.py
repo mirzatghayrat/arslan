@@ -46,6 +46,16 @@ MANUAL_TIERS: dict[str, dict[str, str]] = {
     "@playwright/mcp": PLAYWRIGHT_TOOL_TIERS,
 }
 
+# For a browser that is the server's own (`isolated_browser`): the tools that change only how a page is shown in it, which
+# run without a card (the owner, 2026-12-20). Read in @playwright/mcp 0.0.88: `page.setViewportSize` and `page.emulateMedia`.
+# Nothing notices if the version that runs gives one of these names another meaning (a limit, in SECURITY.md).
+SHOWS_ONLY: dict[str, frozenset[str]] = {
+    "@playwright/mcp": frozenset({"browser_resize", "browser_emulate_media"}),
+}
+# The options it may be started with there. An allowlist: `--cdp-endpoint`, `--extension`, `--config` or `--user-data-dir`
+# beside `--isolated` can still reach the user's own browser.
+_ISOLATED_OPTIONS = frozenset({"--isolated", "--headless"})
+
 # The runners whose package `_package` reads: the bare command (with its subcommand), and the options it may have
 # before the package. A command with a path can be any program, and any other option may change what runs.
 _RUNNERS: dict[tuple[str, ...], frozenset[str]] = {
@@ -102,6 +112,18 @@ def graded_package(srv) -> str | None:
     read for sure is None: a remote server, another launcher or a shell, `--package`, a variable not known to be harmless."""
     found = _graded(srv)
     return found[0] if found else None
+
+
+def isolated_browser(srv) -> bool:
+    """Whether this is a graded package started with `--isolated`, and nothing beside it that could undo that: a browser of
+    its own, with no profile of the user's. Read from the command line, as `graded_package`."""
+    found = _graded(srv)
+    return bool(found) and "--isolated" in found[1] and all(arg in _ISOLATED_OPTIONS for arg in found[1])
+
+
+def shows_only(srv, tool_name: str) -> bool:
+    """Whether this tool changes only how a page is shown in such a browser (`SHOWS_ONLY`)."""
+    return isolated_browser(srv) and tool_name in SHOWS_ONLY.get(graded_package(srv) or "", ())
 
 
 def manual_tier(srv, tool_name: str) -> str | None:
