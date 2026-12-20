@@ -7,8 +7,8 @@ line or None, so I2 can measure each one alone (H10): `ARSLAN_I1_OFF` names the 
 ("failed_turn,phone_steps,mac_permissions", or "all"). A fact that can't be read is left out; it never
 fails the turn.
 
-DELETE-BY: v0.1.67, the `ARSLAN_I1_OFF` switch, once I2 has measured each fact (H10); a fact I2
-doesn't keep goes with it.
+DELETE-BY: v0.1.68, the `ARSLAN_I1_OFF` switch, once I2 has measured each fact (H10); a fact I2
+doesn't keep goes with it. (Was v0.1.67: I2 has measured none of them yet.)
 """
 from __future__ import annotations
 

@@ -357,9 +357,9 @@ def test_whatever_is_cut_says_where_the_whole_is_and_how_to_page_it(monkeypatch,
 # ── a "claude" id behind a self-hosted proxy (Exec's after-run; the coordinator: claude ids only) ────────────────────
 
 @pytest.mark.parametrize("model, provider, base_url, window", [
-    ("claude-sonnet-5", "anthropic", "http://127.0.0.1:8921", 200_000),      # a usage meter or LiteLLM in front
-    ("claude-sonnet-5", "anthropic", "http://gateway:4000", 200_000),        # a gateway name without a dot
-    ("anthropic/claude-sonnet-5", "openai", "http://localhost:4000/v1", 200_000),
+    ("claude-sonnet-5", "anthropic", "http://127.0.0.1:8921", 1_000_000),      # a usage meter or LiteLLM in front
+    ("claude-sonnet-5", "anthropic", "http://gateway:4000", 1_000_000),        # a gateway name without a dot
+    ("anthropic/claude-sonnet-5", "openai", "http://localhost:4000/v1", 1_000_000),
     ("gpt-4", "openai", "http://localhost:1234/v1", context_window.LOCAL_WINDOW),         # often a local alias
     ("gpt-5", "openai", "http://127.0.0.1:4000/v1", context_window.LOCAL_WINDOW),         # the known limit
     ("gemini-2.5-pro", "openai", "http://192.168.1.5:8080", context_window.LOCAL_WINDOW),
@@ -378,7 +378,7 @@ def test_claude_behind_a_local_proxy_gets_the_raises_on_the_native_path(monkeypa
 
 
 @pytest.mark.parametrize("trims, window, history", [
-    (True, 200_000, 80_000),                          # the native path: the bench meter keeps its raises
+    (True, 1_000_000, 80_000),                         # the native path: the bench meter keeps its raises
     (False, context_window.LOCAL_WINDOW, 3_276),      # off it, the window would buy only history: the local guess
 ])
 async def test_claude_behind_a_self_hosted_proxy_keeps_its_window_only_where_the_provider_trims(
@@ -395,7 +395,7 @@ async def test_claude_behind_a_self_hosted_proxy_keeps_its_window_only_where_the
     assert memory._window_of(proxied)[0] == window
     assert await memory.turn_budget("c-proxy") == history
     hosted = _Adapter("claude-sonnet-5", "anthropic", "https://api.anthropic.com", trims=False)
-    assert memory._window_of(hosted)[0] == 200_000    # not self-hosted: the table, as before (24,000 off the trims path)
+    assert memory._window_of(hosted)[0] == 1_000_000    # not self-hosted: the table, as before (24,000 off the trims path)
 
 
 async def test_a_run_that_fails_in_its_cleanup_still_gives_the_outer_turn_its_limits(monkeypatch, tmp_path):

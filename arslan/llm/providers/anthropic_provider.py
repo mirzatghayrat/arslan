@@ -85,8 +85,9 @@ _HISTORY_END = "_history_end"
 # Measured in input tokens. Results of the tools below are never cleared: the model's own plan, saved
 # progress and the skill it is following. clear_tool_inputs stays at its default (false).
 # T1 (the user's decision, 2026-12-12): sized by the model's window (model_windows.clear_tool_uses), as Claude Code
-# keeps tool results until it nears the window: trigger 80% of it (160k of Claude's 200k), keep the newest 10 tool
-# uses, clear at least a quarter of the trigger (40k) at once. Was trigger 100k, keep 6, clear_at_least 40k (K3b,
+# keeps tool results until it nears the window: trigger 80% of it (160k of a 200k window; 400k for the Claude models
+# with a 1M window at a flat price, model_windows.clear_trigger), keep the newest 10 tool uses, clear at least a
+# quarter of the trigger at once. Was trigger 100k, keep 6, clear_at_least 40k (K3b,
 # 2026-10-20, set for cache cost): 9 runs since 11-01 cleared results the model still needed, and run 705 fetched
 # the same 8 pages again. The cache reasoning of K3b still holds and is why clear_at_least stays large: the oldest
 # results sit right after the system prompt, so with K3's message-level cache breakpoints a clearing rewrites the
@@ -519,7 +520,7 @@ class AnthropicProvider(BaseLLMProvider):
                 betas.append(BINDING_BETA)
             if self._clears_server_side():
                 names = {t["name"] for t in translated or []}
-                edit = {**model_windows.clear_tool_uses(self.context_window()),
+                edit = {**model_windows.clear_tool_uses(self.model),
                         **({"exclude_tools": kept} if (kept := [n for n in _KEEP_RESULTS if n in names]) else {})}
                 payload["context_management"] = {"edits": [edit]}
                 betas.append(CONTEXT_BETA)
