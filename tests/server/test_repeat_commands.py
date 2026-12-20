@@ -256,9 +256,9 @@ async def test_a_key_pressed_eight_times_goes_through_while_each_press_changes_t
 
 
 async def test_a_key_that_changes_nothing_still_ends_as_no_progress(monkeypatch, turn_db):
-    """What stops an endless loop of the same succeeding action: the same result four times after the first."""
+    """What stops an endless loop of the same succeeding action: the same result twelve times after the first."""
     turn, press, task = await _presses(monkeypatch, turn_db, turn_db, _one_by_one(20), lambda n: "pressed")
-    assert press.runs == 5 and turn.returned["stop_reason"] == task.pause_reason == "task_no_progress"
+    assert press.runs == 13 and turn.returned["stop_reason"] == task.pause_reason == "task_no_progress"
 
 
 async def test_two_identical_calls_in_one_batch_each_keep_their_own_result(monkeypatch, turn_db):
