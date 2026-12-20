@@ -11,6 +11,8 @@ type Ended = RunProcessOut["ended"];
  * v0.1.66 plan card: Arslan's checklist first, as Claude Code's task list draws it (a dashed circle for an item not
  * started, a spinner for the one in progress, a check when done), with each item's steps under it in the step list's
  * own lines. The item in progress is open; a finished one folds to "N steps" and opens on a click.
+ * While the turn runs (`live`) the card is the list only: no steps under an item (the one step running, and a step a card
+ * waits at, are drawn under the card by LiveSteps), and no "N steps". Once it ended, the pill folds it; opened, items open to their steps.
  * The cloud audit's points (user, 2026-12-02): a done item whose steps failed says so beside its tick; an item added
  * mid-turn is tagged and a dropped one stays, struck through; a turn that stopped early (the user stopped it, an
  * error, the spend limit) shows its unfinished items as not done, never spinning, and one line on what changed.
@@ -34,11 +36,11 @@ function Row({ row, live, stopped }: { row: PlanRow; live: boolean; stopped: boo
   const { t } = useTranslation();
   const active = row.status === "in_progress" && !stopped && !row.dropped;
   const [open, setOpen] = useState(false);
-  const shown = active || open;
+  const shown = !live && (active || open);
   const steps = stepCount(row);
   const failed = failedCount(row);
   const unfinished = stopped && row.status !== "done" && !row.dropped;
-  const canOpen = !active && row.entries.length > 0;
+  const canOpen = !live && !active && row.entries.length > 0;
   return (
     <li className="rounded-lg px-2.5 py-1.5" data-testid="plan-item" data-status={row.status}
       data-dropped={row.dropped || undefined} data-added={row.added || undefined}>
@@ -51,7 +53,7 @@ function Row({ row, live, stopped }: { row: PlanRow; live: boolean; stopped: boo
         {row.dropped && <Tag testid="plan-dropped">{t("process.planDropped")}</Tag>}
         {unfinished && <Tag testid="plan-unfinished">{t("process.planUnfinished")}</Tag>}
         {failed > 0 && <Tag tone="danger" testid="plan-failed">{t("process.failedSteps", { count: failed })}</Tag>}
-        {row.status === "done" && steps > 0 && <span className="shrink-0 text-[11.5px] text-subtle-foreground" data-testid="plan-steps">
+        {!live && row.status === "done" && steps > 0 && <span className="shrink-0 text-[11.5px] text-subtle-foreground" data-testid="plan-steps">
           {t("process.steps", { count: steps })}</span>}
       </button>
       {shown && row.entries.length > 0 && <div className="ml-[26px] mt-1.5 flex flex-col gap-2" data-testid="plan-item-steps">

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { PlanStepSlots, RailStep, StepItems, Timeline } from './reply/ProcessList';
+import { LiveSteps, PlanStepSlots, RailStep, Timeline } from './reply/ProcessList';
 import PlanCard from './reply/PlanCard';
 import { planView } from '../lib/plan';
 import { fromSteps, stepWords, type ProcessEntry } from '../lib/process';
@@ -107,13 +107,13 @@ export default function LiveActivity({
   // Each wait starts folded: "前面 N 步" opened for one card stays shut for the next.
   useEffect(() => { setUnfolded(false); }, [waitingSince]);
   const entries = fromSteps(steps);
-  // v0.1.66: a turn that keeps a plan shows the plan card, its item in progress open with its latest steps.
+  // A turn that keeps a plan shows the plan card (its list only) and the one step running now.
   const plan = planView(entries);
   const runKey = runKeyOf(runId);
   if (plan) {
     return <div className="flex max-w-xl flex-col gap-1.5" data-testid="live-activity">
       <PlanStepSlots entries={entries} runKey={runKey} where="live">
-        <StepItems entries={plan.before} /><PlanCard view={plan} live /><StepItems entries={plan.loose} />
+        <PlanCard view={plan} live /><LiveSteps entries={entries} />
       </PlanStepSlots>
     </div>;
   }

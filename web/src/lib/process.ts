@@ -169,6 +169,19 @@ export function mcpName(tool: string): string {
   return tool.replace(/^mcp_\d*_*/, "") || tool;
 }
 
+/** An MCP server's name by its id, as the settings list it; filled once by `loadMcpLabels` (steps carry only the id). */
+const mcpLabels = new Map<number, string>();
+export function setMcpLabels(list: { id: number; label: string }[]) {
+  mcpLabels.clear();
+  for (const s of list) if (s.label) mcpLabels.set(s.id, s.label);
+}
+/** "server name · tool name" for an MCP step; the tool alone while the server's name is not known. */
+export function mcpWords(tool: string): string {
+  const id = /^mcp_(\d+)_/.exec(tool);
+  const server = id ? mcpLabels.get(Number(id[1])) : undefined;
+  return server ? `${server} · ${mcpName(tool)}` : mcpName(tool);
+}
+
 type T = (k: string, o?: Record<string, unknown>) => string;
 
 /** One step in words: "读了 notes.md", "搜了「tide tables」", "用了外部能力 read_data". */
@@ -190,7 +203,7 @@ export function stepWords(entry: Pick<ProcessEntry, "tool" | "argsSummary" | "st
   if (entry.status === "error") {
     return t("process.failed_x", { x: x || (tool.startsWith("mcp_") ? mcpName(tool) : tool.replace(/_/g, " ")) });
   }
-  if (tool.startsWith("mcp_")) return t("process.mcp", { x: mcpName(tool) });
+  if (tool.startsWith("mcp_")) return t("process.mcp", { x: mcpWords(tool) });
   if (!word) return tool.replace(/_/g, " ");
   return x ? t(`process.t_${tool}_x`, { x }) : t(`process.t_${tool}`);
 }

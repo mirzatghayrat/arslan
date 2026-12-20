@@ -481,12 +481,14 @@ describe("a turn that keeps a plan: the card sits at its step there too (audit o
     frame(PUSH(id));
     expect(row("12/call:3")!.querySelector("[data-mark=card]")).not.toBeNull();       // the rail's amber ring while it waits
     answer(id);
+    const live = row("12/call:3")!;                                                  // still the step running: its line is drawn
+    expect(live.querySelector("[data-mark=card]")).toBeNull();
+    expect(within(live).getByTestId("card-mark")).toHaveAttribute("aria-label", words);      // a mark on the step's line
     frame({ type: "tool_result", tool: "run_command", ok: !fails, summary: "", call: 3 });
     frame({ type: "tool_call", tool: "read_file", args_summary: '{"path":"a"}', call: 4 });   // the turn moves on
-    const live = row("12/call:3")!;
-    expect(live.querySelector("[data-mark=card]")).toBeNull();
-    expect(within(live).getByTestId("card-folded-result")).toHaveTextContent(words);
-    expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);                  // there, not also in the end block
+    expect(row("12/call:3")).toBeNull();                                             // a running plan turn lists only the step running now
+    expect(row("12/call:4")).not.toBeNull();
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(0);                  // no folded row under it, none in the end block
     _resetProcessCache();
     vi.spyOn(api, "runProcess").mockResolvedValue({ run_id: 12, status: "recorded", entries: [
       { kind: "tool", tool: "update_plan", ok: true, call: 1, args_summary: "{}", detail: { view: "plan", items: PLAN } },
@@ -495,8 +497,8 @@ describe("a turn that keeps a plan: the card sits at its step there too (audit o
     ] } as never);
     rerender(<Stage><ProcessList runId={12} live={[]} /></Stage>);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(within(row("12/call:3")!).getByTestId("card-folded-result")).toHaveTextContent(words);
-    expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);
+    expect(within(row("12/call:3")!).getByTestId("card-mark")).toHaveAttribute("aria-label", words);
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(0);
   });
 });
 
@@ -537,14 +539,14 @@ describe("a plain turn's step keeps the answered card's folded row (owner 12-14 
     frame({ type: "tool_call", tool: "run_command", args_summary: "{}", call: 3 });
     ids.forEach((id, k) => {
       frame(PUSH(id, k ? { network: true } : {}));
-      expect(within(row("12/call:3")!).queryAllByTestId("card-folded")).toHaveLength(k);   // a waiting card has no row
+      expect(within(row("12/call:3")!).queryAllByTestId("card-mark")).toHaveLength(k);   // a waiting card has no mark
       answer(outcomes[k], id);
     });
     end(how);
     frame({ type: "tool_call", tool: "read_file", args_summary: '{"path":"b"}', call: 4 });   // the turn moves on
     return row("12/call:3")!;
   };
-  const tagOf = (step: HTMLElement) => within(step).getByTestId("step-tag").textContent ?? "";
+  const tagOf = (step: HTMLElement) => within(step).getByTestId("step-tag").textContent ?? "";   // marks are icons: no text
 
   // The audit's single-card matrix: every outcome with every way the step can end. The tag never repeats the yes; it hides
   // "没成" only when the step never ran and the card was not a yes; a step that ran and failed always says so; the dot
@@ -554,8 +556,9 @@ describe("a plain turn's step keeps the answered card's folded row (owner 12-14 
   it.each(OUTCOMES.flatMap((o) => ENDS.map((e) => [o, e] as const)))("%s, step %s: one row at the step, and a tag that agrees", (outcome, how) => {
     const id = `one-${outcome}-${how}`.replace(/\W+/g, "-");
     const step = turn([id], [outcome], how);
-    expect(within(step).getAllByTestId("card-folded-result").map((r) => r.textContent)).toEqual([WORDS[outcome]]);
-    expect(screen.queryAllByTestId("card-folded")).toHaveLength(1);                  // not also in the end block
+    expect(within(step).getAllByTestId("card-mark").map((r) => r.getAttribute("aria-label"))).toEqual([WORDS[outcome]]);
+    expect(within(step).getByTestId("card-mark")).toHaveAttribute("title", WORDS[outcome]);   // the full words on hover too
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(0);                  // a mark, not a row: nothing under the step or in the end block
     const tag = tagOf(step);
     expect(tag).not.toContain("process.ra_tagConfirmed");
     expect(tag).not.toContain("process.stepRefused");
@@ -575,9 +578,9 @@ describe("a plain turn's step keeps the answered card's folded row (owner 12-14 
   it.each(TWO)("two cards (%s, then %s), step %s: both rows, in order", (first, second, how) => {
     const ids = [`a-${first}-${second}`, `b-${first}-${second}`].map((x) => x.replace(/\W+/g, "-"));
     const step = turn(ids, [first, second], how);
-    expect(within(step).getAllByTestId("card-folded").map((r) => r.dataset.call)).toEqual(ids);
-    expect(within(step).getAllByTestId("card-folded-result").map((r) => r.textContent)).toEqual([WORDS[first], WORDS[second]]);
-    expect(screen.queryAllByTestId("card-folded")).toHaveLength(2);
+    expect(within(step).getAllByTestId("card-mark").map((r) => r.dataset.call)).toEqual(ids);
+    expect(within(step).getAllByTestId("card-mark").map((r) => r.getAttribute("aria-label"))).toEqual([WORDS[first], WORDS[second]]);
+    expect(screen.queryAllByTestId("card-folded")).toHaveLength(0);
     expect(tagOf(step)).toBe(how === "ran and failed" ? "process.ra_tagFailed" : "");
   });
 
@@ -590,7 +593,7 @@ describe("a plain turn's step keeps the answered card's folded row (owner 12-14 
     frame({ type: "tool_result", tool: "run_command", ok: false, summary: "", call: 3, exit_code: 1, sandbox_denied: true });
     const step = row("12/call:3")!;
     expect(tagOf(step)).toBe("process.ra_tagSandbox");
-    expect(within(step).getByTestId("card-folded-result")).toHaveTextContent(WORDS["approved here"]);
+    expect(within(step).getByTestId("card-mark")).toHaveAttribute("aria-label", WORDS["approved here"]);
     expect(step).toHaveAttribute("data-state", "sandbox");
   });
 
@@ -600,7 +603,8 @@ describe("a plain turn's step keeps the answered card's folded row (owner 12-14 
       { kind: "tool", tool: "run_command", status: "error", call: 5, refused: "declined", argsSummary: "{}", detail: { view: "command", command: "rm -rf x" } },
     ]} /></Stage>);
     expect(screen.queryAllByTestId("card-folded")).toHaveLength(0);
-    expect(tagOf(row("12/call:3")!)).toBe("process.ra_tagConfirmed");
+    expect(screen.queryAllByTestId("card-mark")).toHaveLength(0);
+    expect(tagOf(row("12/call:3")!)).toBe('process.waitedFor:{"time":"4s"}process.ra_tagConfirmed');   // only the wait is kept
     expect(tagOf(row("12/call:5")!)).toBe("process.stepRefused");
   });
 

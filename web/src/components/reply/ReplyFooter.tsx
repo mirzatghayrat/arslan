@@ -1,4 +1,4 @@
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { api } from "../../api/client";
@@ -11,7 +11,8 @@ import { buildStandaloneHtml, exportMarkdown, triggerDownload } from "../Message
 import LearnedLine from "../LearnedLine";
 import type { Message } from "../../types";
 import { toast } from "../kit";
-import ProcessList from "./ProcessList";
+import ProcessList, { fetchProcess, toEntries } from "./ProcessList";
+import { planProgress, planView, type PlanProgress } from "../../lib/plan";
 import StepPill from "./StepPill";
 import { toolsOf } from "../../lib/stepKinds";
 import UndoTurnSheet from "./UndoTurnSheet";
@@ -30,6 +31,21 @@ const ROOM = 260;
 const upward = (el: HTMLElement | null) => !el || el.getBoundingClientRect().top > ROOM;
 
 const iconBtn = "rounded-md p-1 text-subtle-foreground hover:bg-foreground/5 hover:text-foreground focus:opacity-100";
+
+/** "plan 4 of 8" for the pill: the plan's items not dropped, and how many are done. Read from the turn's steps: the ones in
+ *  memory, or (a reloaded reply that kept a plan) the recorded run, fetched once like the opened list does. */
+function usePlanProgress(process: ReplyProcess): PlanProgress | null {
+  const { runId, entries, summary } = process;
+  const live = planView(entries);
+  const [recorded, setRecorded] = useState<PlanProgress | null>(null);
+  useEffect(() => {
+    if (live || !summary.plan || !runId) return;
+    let alive = true;
+    fetchProcess(runId).then((out) => { if (alive) setRecorded(planProgress(planView(toEntries(out)))); }).catch(() => {});
+    return () => { alive = false; };
+  }, [live ? 1 : 0, summary.plan, runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  return live ? planProgress(live) : recorded;
+}
 
 /** The model name; a click shows what the turn used (0.1.58 §1, decision 3: tokens leave the reply row). */
 function ModelUsage({ summary }: { summary: ProcessSummary }) {
@@ -84,9 +100,11 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
   text: string; process: ReplyProcess; latest: boolean; onReplay?: (runId: number) => void; learned?: Message[];
 }) {
   const { t } = useTranslation();
-  // v0.1.66 (the approved plan-card mock): a turn that kept a plan opens with its card showing; a click still folds it.
+  // A turn is one line when it ends, a plan turn too (the owner, 2026-12-20, overturning v0.1.66's "opens with a plan"): only
+  // the user's click opens it, and their choice wins.
   const [toggled, setOpen] = useState<boolean | null>(null);
-  const open = toggled ?? !!process.summary.plan;
+  const open = toggled ?? false;
+  const planProgress = usePlanProgress(process);
   const [menu, setMenu] = useState(false);
   const [menuUp, setMenuUp] = useState(true);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -112,7 +130,7 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
     <div data-testid="reply-footer">
       <div ref={rowRef} className="flex min-h-[26px] items-center gap-2">
         {summary.steps > 0 && (
-          <StepPill summary={summary} tools={summary.tools ?? toolsOf(process.entries)} open={open} onToggle={() => setOpen(!open)} />
+          <StepPill summary={summary} tools={summary.tools ?? toolsOf(process.entries)} plan={planProgress} open={open} onToggle={() => setOpen(!open)} />
         )}
         <span className="flex-1" />
         <ModelUsage summary={summary} />
