@@ -5,7 +5,8 @@ import { Button } from "./Button";
 import { CARD_MS, Countdown } from "./Countdown";
 import { useAnswerGuard, useAnswerHeld } from "./guard";
 import { SURFACE, useAnswerKeys, useLayer } from "./layers";
-import { useCardLook, whollyOnScreen } from "./cardLook";
+import { useCardLook } from "./cardLook";
+import { useShownWhole } from "./shownWhole";
 
 export interface AskQueuePosition { index: number; total: number; onPrev?: () => void; onNext?: () => void }
 
@@ -88,14 +89,11 @@ export interface AskCardProps {
   /** ⌘⏎ allows only when true (the default). A risky install (CAP9) sets it false, so only a deliberate Tab then Enter
    *  or a click confirms the install (Esc still declines). */
   allowKey?: boolean;
-  /** The card must be read from its top (a tool's code, which may be longer than the window): until its title has been on
-   *  screen, Allow and its key go there and answer nothing. No always answers at once. */
-  topFirst?: boolean;
+  /** All of the card, from its title to the end of `detail`, must have been on screen (a tool's code, which may be longer than
+   *  the window): until then Allow and its key go to the first part that hasn't and answer nothing. No always answers at once. */
+  wholeFirst?: boolean;
   className?: string;
 }
-
-/** How long a card's title must stay on screen to count as seen, so one that is only scrolled past doesn't. */
-const TOP_SEEN_MS = 300;
 
 /**
  * AskCard — the one shape of "Arslan needs your OK" (0.1.55 surface kit, spec §2).
@@ -141,28 +139,12 @@ export function AskCard(p: AskCardProps) {
   // The owner's rule: what is not fully on screen can be looked at, never allowed. A key aimed at a card that is not wholly in
   // view brings it into view (a move: the answer guard holds it again) and answers nothing.
   const inView = () => { if (!look.inView || look.inView()) return true; look.reveal?.(); return false; };
-  // `topFirst`: the conversation sticks to its end, so a card longer than the window comes up with its title and first lines
-  // above the view and Allow in it.
-  const topSeen = useRef(false);
-  useEffect(() => {
-    const el = titleRef.current;
-    if (!p.topFirst || !el || typeof IntersectionObserver === "undefined") return;
-    let stays: ReturnType<typeof setTimeout> | undefined;
-    const io = new IntersectionObserver((entries) => {
-      clearTimeout(stays);
-      if (entries[entries.length - 1].intersectionRatio >= 0.99) stays = setTimeout(() => { topSeen.current = true; }, TOP_SEEN_MS);
-    }, { threshold: [0, 0.99] });
-    io.observe(el);
-    return () => { clearTimeout(stays); io.disconnect(); };
-  }, [p.topFirst]);
-  const allow = () => {
-    if (guarded()) return;
-    if (p.topFirst && !topSeen.current && !(titleRef.current && whollyOnScreen(titleRef.current))) {
-      root.current?.scrollIntoView({ block: "start" });
-      return;
-    }
-    p.onAllow();
-  };
+  // `wholeFirst`: the conversation sticks to its end, so a card longer than the window comes up with its first lines above the view
+  // and Allow in it.
+  const detailRef = useRef<HTMLDivElement>(null);
+  const shownWhole = useShownWhole(!!p.wholeFirst, root, titleRef, detailRef);
+  const allow = () => { if (!guarded() && shownWhole()) p.onAllow(); };
+  const detail = p.wholeFirst ? <div ref={detailRef} data-part="detail">{p.detail}</div> : p.detail;
   useAnswerKeys(top && !p.busy, { onAllow: allowKey ? () => { if (!p.allowDisabled && !guarded() && inView()) allow(); } : undefined,
                                   onDecline: () => { if (!guarded() && inView()) p.onDecline(); } }, root);
   // The key hints are drawn only on the card the keys act on.
@@ -227,7 +209,7 @@ export function AskCard(p: AskCardProps) {
             {irreversible && p.touches ? <span data-testid="ask-step-deletes" className="block text-muted-foreground">
               {p.touchesLabel ?? t("kit.step.list.other")}{p.touches}</span> : null}</pre>
         ) : p.folded ? <div className="rounded-lg bg-surface-raised px-3 py-2">{p.folded.body}</div> : null}
-        {p.detail}
+        {detail}
         {p.context && p.context.length > 0 && (
           <ul className="flex flex-col gap-1 text-[12.5px] text-muted-foreground">
             {p.context.map((c, i) => (<li key={i} className="flex items-center gap-2">{c.icon}<span>{c.text}</span></li>))}
@@ -307,7 +289,7 @@ export function AskCard(p: AskCardProps) {
         {/* Kept in the page while folded, so it is the card's own text (find, tests), just not drawn. */}
         <div hidden={!open} data-testid="ask-folded-body">{p.folded.body}</div>
       </div> : null}
-      {p.detail}
+      {detail}
       {p.context && p.context.length > 0 && (
         <ul className="flex flex-col gap-[7px] text-[13px] text-muted-foreground">
           {p.context.map((c, i) => (

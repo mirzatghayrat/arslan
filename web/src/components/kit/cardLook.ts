@@ -28,11 +28,8 @@ const LookContext = createContext<CardLook>(FLOAT);
 export const CardLookScope = LookContext.Provider;
 export const useCardLook = (): CardLook => useContext(LookContext);
 
-/** Whether an element is wholly on screen: in the window, and in what scrolls around it. One drawn at no size (collapsed,
- *  display:none) is not. */
-export function whollyOnScreen(el: Element): boolean {
-  const r = el.getBoundingClientRect();
-  if (!r.width || !r.height) return false;
+/** The top and bottom of what can be seen around an element: the window, and what scrolls around it. */
+export function viewOf(el: Element): [number, number] {
   let top = 0, bottom = window.innerHeight;
   for (let p = el.parentElement; p; p = p.parentElement) {
     const o = getComputedStyle(p).overflowY;
@@ -40,7 +37,7 @@ export function whollyOnScreen(el: Element): boolean {
       const b = p.getBoundingClientRect(); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); break;
     }
   }
-  return r.top >= top - 1 && r.bottom <= bottom + 1;
+  return [top, bottom];
 }
 
 /** What was typed or ticked on a card, by its call id, so a card that is drawn again elsewhere (its step row appears, the list opens

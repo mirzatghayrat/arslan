@@ -285,8 +285,8 @@ class MCPProxyExecutor:
         kind of its own, `destructive` (hands-off design, D3): no mode answers it (`user_only`), and its yes for the
         conversation covers every such tool of this server, seen yet or not (the user's decision of 2026-12-19: each
         server asks once). Its yes and an ordinary tool's never stand for each other.
-        A browser of its own (`catalog.isolated_browser`) is asked about less under "Ask only when risky" (the designer's
-        decision of 2026-12-20, under the owner's "ask once per server" of 2026-12-19): its card starts on the
+        A browser of its own (`catalog.isolated_browser`) is asked about less under "Ask only when risky" (proposed
+        by the design session on 2026-12-20 and confirmed by the owner that day, under the owner's "ask once per server" of 2026-12-19): its card starts on the
         conversation, and the tools that change only how a page is shown there (`catalog.shows_only`) run with none, under
         "Full access" too.
         One that runs code on this Mac outside the sandbox (`catalog.runs_code`) asks at each call, this time only, with

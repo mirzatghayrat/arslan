@@ -1,5 +1,5 @@
 """A browser of its own (the reviewed `@playwright/mcp`, started with `--isolated`) is asked about less under "Ask only when
-risky" (the designer's decision of 2026-12-20, under the owner's "ask once per server" of 2026-12-19): its card starts on "In this conversation" (the frame's `preselect`), and the two tools that
+risky" (proposed by the design session on 2026-12-20 and confirmed by the owner that day, under the owner's "ask once per server" of 2026-12-19): its card starts on "In this conversation" (the frame's `preselect`), and the two tools that
 change only how a page is shown run with no card. A real process stands in for the server, started under the command line
 each case names, and says what Playwright says: every tool that isn't a read is `destructiveHint: true`. The near misses
 differ from the match in one thing each."""

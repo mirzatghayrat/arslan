@@ -143,6 +143,7 @@ describe("the choice the server starts a card on (`preselect`)", () => {
 describe("a tool that runs code on the Mac", () => {
   const frame = FRAMES["ask_risky-code"];
   beforeEach(() => place(100));
+  afterEach(() => { vi.unstubAllGlobals(); delete (Element.prototype as Partial<Element>).scrollIntoView; });
   it("shows every line of the code as code, draws no choice and sends this time", () => {
     const send = show(frame);
     const code = screen.getByTestId("action-code");
@@ -153,6 +154,16 @@ describe("a tool that runs code on the Mac", () => {
     expect(rows()).toEqual([]);
     fireEvent.click(screen.getByTestId("action-allow"));
     expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+  });
+  it("keeps the code's line breaks and cuts nothing, however long", () => {
+    const detail = Array.from({ length: 130 }, (_, i) => `  line(${i});`).join("\n");
+    show({ ...frame, detail });
+    const code = screen.getByTestId("action-code");
+    expect(code.textContent).toBe(detail);
+    for (let el: HTMLElement | null = code; el && el.getAttribute("role") !== "alertdialog"; el = el.parentElement)
+      expect(el.className).not.toMatch(/max-h-|overflow-(hidden|auto|scroll|y)|truncate|line-clamp|\bh-/);
+    expect(code.className).toMatch(/\bwhitespace-pre-wrap\b/);
+    expect(code.className).toMatch(/\bbreak-all\b/);
   });
   it("is drawn so by the field only", () => {
     show({ ...frame, runs_code: "yes" });
@@ -174,89 +185,145 @@ describe("a tool that runs code on the Mac", () => {
   });
 });
 
-/** Where each card's title is on screen: jsdom lays nothing out. The window is 768 px tall. */
-let top = 0;
-function place(at: number) {
-  top = at;
+/** A code card laid out by hand, as jsdom lays nothing out: its title `top` px down a window of 768, its code ending `tall` px below
+ *  that, its own edge 13 px above. Scrolling it into view moves it, and a frame is drawn only when a test says so. */
+let top = 0, tall = 0, wide = 0;
+let frames: FrameRequestCallback[] = [];
+const moved = vi.fn();
+function place(at: number, height = 200) {
+  [top, tall, wide, frames] = [at, height, 400, []];
+  moved.mockReset();
   const real = HTMLElement.prototype.getBoundingClientRect;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return this.tagName === "H3" ? new DOMRect(0, top, 400, 24) : real.call(this);
+    if (this.tagName === "H3") return new DOMRect(0, top, 400, 24);
+    if (this.getAttribute("role") === "alertdialog") return new DOMRect(0, top - 13, 400, tall + 150);
+    return this.dataset.part === "detail" ? new DOMRect(0, top + 32, wide, tall - 32) : real.call(this);
   });
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  Element.prototype.scrollIntoView = function (this: HTMLElement, how?: unknown) {
+    expect([this.getAttribute("role"), how]).toEqual(["alertdialog", { block: "start" }]);
+    top = 13 + Math.round(parseFloat(this.style.scrollMarginTop || "0"));
+    moved(top);
+  };
+}
+function draw(times = 1, each = () => {}) {
+  for (let i = 0; i < times; i++) {
+    now += 16;
+    each();
+    for (const cb of frames.splice(0)) cb(now);
+  }
 }
 
 describe("a code card taller than the window", () => {
   const frame = FRAMES["ask_risky-code"];
-  let watch: { tell: (ratio: number) => void; el: Element }[] = [];
-  const scrolled = vi.fn();
-  beforeEach(() => {
-    watch = [];
-    scrolled.mockReset();
-    vi.stubGlobal("IntersectionObserver", class {
-      constructor(private cb: (e: object[]) => void) {}
-      observe(el: Element) { watch.push({ el, tell: (ratio) => this.cb([{ target: el, intersectionRatio: ratio, isIntersecting: ratio > 0 }]) }); }
-      disconnect() {}
-    });
-    Element.prototype.scrollIntoView = function (this: Element, how?: unknown) { scrolled(this, how); };
-    place(-900);
-  });
-  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); delete (Element.prototype as Partial<Element>).scrollIntoView; });
+  const END = 768 - 2000 - 100;                                       // where it opens: its end, and its buttons, in view
+  beforeEach(() => place(END, 2000));
+  afterEach(() => { vi.unstubAllGlobals(); delete (Element.prototype as Partial<Element>).scrollIntoView; });
   const allow = () => fireEvent.click(screen.getByTestId("action-allow"));
+  /** Moves the card to `to`, `step` px a frame, each frame with an event of the hand (or with none). */
+  const scroll = (to: number, step: number, by?: () => void) => {
+    while (top !== to) draw(1, () => { by?.(); top = to < top ? Math.max(to, top - step) : Math.min(to, top + step); });
+  };
+  const wheel = () => fireEvent.wheel(document.body);
+  const key = (key: string, more = {}) => () => fireEvent.keyDown(document.body, { key, ...more });
 
-  it("Allow goes to its top, as often as it is clicked, and answers only once the top is on screen", () => {
+  it("Allow goes to the first part not yet shown, as often as it takes, and then answers", () => {
     const send = show(frame);
+    draw(10);
     allow();
+    expect(moved.mock.calls).toEqual([[13]]);                         // its top
+    draw(10);
+    allow();
+    expect(moved.mock.calls.length).toBe(2);
+    expect(top).toBeLessThan(-700);                                   // where the first view ended, a line kept
+    expect(top).toBeGreaterThan(13 - 768);
+    expect(send).not.toHaveBeenCalled();
+    draw(10);
+    allow();                                                          // the rest was seen when the card opened
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+    expect(moved).toHaveBeenCalledTimes(2);
+  });
+  it.each([["the wheel or a fling", wheel, 600], ["an arrow key held", key("ArrowDown"), 40], ["the space bar", key(" "), 90]])(
+    "read down by %s, it answers", (_, by, step) => {
+      const send = show(frame);
+      top = 13;
+      draw(10);
+      scroll(END, step, by);
+      allow();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(moved).not.toHaveBeenCalled();
+    });
+  it.each([["the scrollbar or a smooth jump", undefined, 100], ["the End key", key("End"), 100], ["⌘↓", key("ArrowDown", { metaKey: true }), 100],
+    ["one jump", undefined, 5000], ["a wheel that skips more than a view", wheel, 900]])("passed over by %s, the middle isn't seen", (_, by, step) => {
+    const send = show(frame);
+    top = 13;
+    draw(10);
+    scroll(END, step, by);
+    draw(10);
     allow();
     expect(send).not.toHaveBeenCalled();
-    expect(scrolled.mock.calls).toEqual([1, 2].map(() => [screen.getByTestId("action-card"), { block: "start" }]));
-    top = 40;
-    allow();
-    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
-    expect(scrolled).toHaveBeenCalledTimes(2);
+    expect(top).toBeLessThan(-700);
+    expect(top).toBeGreaterThan(13 - 768);
   });
-  it.each([[-2, false], [0, true], [744, true], [746, false]])("the whole title must be in the window (its top at %s: %s)", (at, seen) => {
+  it.each([["End", key("End")], ["the scrollbar", () => fireEvent.pointerDown(document.body)]])("a jump by %s just after the wheel is still a jump", (_, jump) => {
     const send = show(frame);
-    top = at;
+    top = 13;
+    draw(10);
+    wheel();
+    jump();
+    scroll(END, 300);
+    draw(10);
+    allow();
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("starts again when the code is laid out anew", () => {
+    const send = show(frame);
+    top = 13;
+    draw(10);
+    scroll(END, 300, wheel);
+    wide = 300;
+    draw(10);
+    allow();
+    expect(send).not.toHaveBeenCalled();
+    expect(top).toBe(13);
+  });
+  it.each([[-2, false], [0, true], [568, true], [570, false]])("one that fits answers at a click when all of it is in the window (at %s: %s)", (at, seen) => {
+    place(at);
+    const send = show(frame);
     allow();
     expect(send).toHaveBeenCalledTimes(seen ? 1 : 0);
   });
-  it("the top seen a moment ago is enough, so the code can be read down to Allow; passing by is not", () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it("drawn at no size, it isn't seen", () => {
+    place(100);
     const send = show(frame);
-    const [title] = watch.filter((w) => w.el.tagName === "H3");
-    title.tell(1);
-    vi.advanceTimersByTime(250);
-    title.tell(0);
-    vi.advanceTimersByTime(1000);
-    allow();
-    title.tell(0.5);
-    vi.advanceTimersByTime(1000);
+    wide = 0;
     allow();
     expect(send).not.toHaveBeenCalled();
-    title.tell(1);
-    vi.advanceTimersByTime(300);
-    title.tell(0);
-    allow();
-    expect(send).toHaveBeenCalledTimes(1);
   });
   it("Don’t allow answers at once", () => {
     const send = show(frame);
     fireEvent.click(screen.getByTestId("action-deny"));
     expect(sent(send)).toEqual([{ type: "cancel_action", call_id: "k" }]);
-    expect(scrolled).not.toHaveBeenCalled();
+    expect(moved).not.toHaveBeenCalled();
   });
   it.each(["ask_risky-isolated", "ask-marked", "ask-ordinary"] as const)("another card (%s) is answered from where it is", (name) => {
     const send = show(FRAMES[name]);
     allow();
     expect(send).toHaveBeenCalledTimes(1);
-    expect(scrolled).not.toHaveBeenCalled();
+    expect(moved).not.toHaveBeenCalled();
   });
-  it("in the floating look its key goes to the top too", () => {
+  it.each([["a click", () => fireEvent.click(screen.getByTestId("ask-allow"))],
+    ["its key", () => fireEvent.keyDown(window, { key: "Enter", metaKey: true })]])("in the floating look %s goes to the unseen part too", (_, press) => {
     const onAllow = vi.fn();
-    render(<AskCard who="x" title="t" topFirst onAllow={onAllow} onDecline={() => {}} />);
-    const press = () => fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    render(<AskCard who="x" title="t" detail={<pre>x</pre>} wholeFirst onAllow={onAllow} onDecline={() => {}} />);
+    draw(10);
     press();
-    expect([onAllow.mock.calls.length, scrolled.mock.calls.length]).toEqual([0, 1]);
-    top = 40;
+    expect([onAllow.mock.calls.length, top]).toEqual([0, 13]);
+    draw(10);
+    press();
+    expect([onAllow.mock.calls.length, moved.mock.calls.length]).toEqual([0, 2]);
+    draw(10);
     press();
     expect(onAllow).toHaveBeenCalledTimes(1);
   });

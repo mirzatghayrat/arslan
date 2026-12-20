@@ -153,6 +153,16 @@ def test_only_the_two_exact_names():
     assert not any(catalog.runs_code(here, name) for name in (OLD + "_", OLD[:-1], RUN + "2", RUN.upper(), "", "browser_evaluate"))
 
 
+@pytest.mark.parametrize("transport", ["sse", "streamable-http", "HTTP", "x", ""])
+async def test_every_transport_but_http_is_a_process_on_this_mac(has_tool, transport):
+    """session.py opens a URL for "http" alone and starts a process for anything else."""
+    maker, _ = has_tool
+    await _mark(maker, {"readOnlyHint": True}, transport=transport)
+    _, [card] = await _call(RUN, no(), args=CODE)
+    assert (card["options"], card["runs_code"]) == (["once"], True)
+    assert await task_service.effect_of(KEY, CODE) == "external_write"
+
+
 async def test_the_card_shows_the_code_itself(has_tool):
     code = 'async (page) => {\r\n\tconst a = "\u202eb\u200b\x00";\n\n  return a;\r}\u2028x()'
     out, [card] = await _call(RUN, yes(), args={"code": code})

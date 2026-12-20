@@ -195,8 +195,8 @@ class Request:
     #: D3 (hands-off design): only the user's own answer allows this, a yes given earlier on its own card included, never
     #: a mode (Full access) or a classifier (`hard_rules.never_auto`). Its card's choices are its kind's.
     user_only: bool = False
-    #: The designer's decision of 2026-12-20, under the owner's "ask once per server" of 2026-12-19: under "Ask only when
-    #: risky" this card starts on "In this conversation" (the frame's `preselect`). Only the window's starting choice: what is offered, and what an answer gives, is unchanged.
+    #: Proposed by the design session on 2026-12-20 and confirmed by the owner that day, under the owner's "ask once per server" of 2026-12-19:
+    #: under "Ask only when risky" this card starts on "In this conversation" (the frame's `preselect`). Only the window's starting choice: what is offered, and what an answer gives, is unchanged.
     conversation_first: bool = False
     #: NET-a: this card offers only "In this conversation" (and no), as `_CONVERSATION_ONLY`'s kinds do, for a kind whose
     #: other cards offer more (`network`: net_policy's card for one site; S2a-1's is this time or this conversation).

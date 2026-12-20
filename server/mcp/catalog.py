@@ -47,7 +47,7 @@ MANUAL_TIERS: dict[str, dict[str, str]] = {
 }
 
 # For a browser that is the server's own (`isolated_browser`): the tools that change only how a page is shown in it, which
-# run without a card (the designer's decision of 2026-12-20, under the owner's "ask once per server" of 2026-12-19).
+# run without a card (proposed by the design session on 2026-12-20 and confirmed by the owner that day, under the owner's "ask once per server" of 2026-12-19).
 # Read in @playwright/mcp 0.0.88: `page.setViewportSize` and `page.emulateMedia`.
 # Nothing notices if the version that runs gives one of these names another meaning (a limit, in SECURITY.md).
 SHOWS_ONLY: dict[str, frozenset[str]] = {
@@ -135,9 +135,9 @@ def shows_only(srv, tool_name: str) -> bool:
 def runs_code(srv, tool_name: str) -> bool:
     """Whether this tool runs code of the model's on this Mac outside Arslan's sandbox: `RUNS_CODE` on any server Arslan
     starts without a sandbox profile. By the tool's name, whatever the command line or the hints say: `graded_package` is
-    a list for asking less, and what it doesn't match must not lose the stricter rule. Not a remote server (its process is
-    elsewhere), nor one Arslan installed in its sandbox."""
-    return (tool_name in RUNS_CODE and (getattr(srv, "transport", None) or "stdio") == "stdio"
+    a list for asking less, and what it doesn't match must not lose the stricter rule. Not a remote server (`http`: its
+    process is elsewhere; session.py starts one here for every other transport), nor one Arslan installed in its sandbox."""
+    return (tool_name in RUNS_CODE and getattr(srv, "transport", None) != "http"
             and not getattr(srv, "sandbox", None))
 
 

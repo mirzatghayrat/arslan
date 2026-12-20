@@ -334,7 +334,7 @@ async def test_a_a_command_moved_to_the_background_hears_before_its_first_change
             sandbox(True)
             assert (await permissions.mode_for(CONV, check_save=True)).undo_off is True
         end = time.monotonic() + 20
-        while not late.exists() and time.monotonic() < end:
+        while not (late.exists() and late.read_text()) and time.monotonic() < end:     # it exists before its text is in it
             await asyncio.sleep(0.1)
         assert late.read_text() == "x"
         assert windows.events == [("frame", True), ("start", None)]
