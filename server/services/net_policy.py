@@ -988,7 +988,7 @@ def command_hosts(command: str) -> set[str]:
 
 
 async def preflight(command: str, conversation_id: str | None) -> dict:
-    """NET-b: before a sandboxed command runs (command_gate, the switch on), NET-a's card up front for each host its
+    """NET-b: before a sandboxed command runs (command_gate), NET-a's card up front for each host its
     text names (`command_hosts`) that is `outside_only` here and not already allowed for this conversation, so a plain
     `curl https://evil.example` asks before it runs instead of failing at the proxy. The proxy stays the enforcement:
     this only asks earlier. {} when every such host is allowed. Else (a no, or with nobody to ask: a scheduled fire,

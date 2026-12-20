@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
 import logging
 import time
 import uuid
@@ -409,9 +410,10 @@ async def _run(job: Job) -> None:
             _emit(job)
             if callable(job.outside_seen):                # S64-0: ask the starting turn, now
                 job.outside_seen = bool(job.outside_seen())
-            # each of its turns starts from it; NET-a: with the sites its goal and a summary turn's reports name, which
-            # else would be unknown at the proxy here, and pass. Not a `/goal`'s objective: the user's own words
-            brought = (None if job.goal_spec is not None else job.goal, job.reports)
+            # each of its turns starts from it; NET-a: with the sites its goal, its criteria (the model reads them too)
+            # and a summary turn's reports name, which else would be unknown at the proxy here, and pass. A site the
+            # user typed here, in a `/goal` too, stays allowed (`net_policy._named`)
+            brought = (job.goal, json.dumps(job.acceptance, ensure_ascii=False, default=str), job.reports)
             with untrusted.carried(job.outside_seen, text="\n\n".join(filter(None, brought))) as run:
                 final_text, phase, reason = await _execute(job)
             job.outside_seen = run["seen"]          # S64-0b: or one of its turns read outside content

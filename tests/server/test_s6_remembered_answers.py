@@ -241,7 +241,8 @@ LATER_TARGETS = frozenset({("network", "network:x"), ("destructive", "mcp_server
 #: Grants live when 0092 ran (its frozen copy keeps them) and dead since: the conversation's grant to run commands
 #: outside the sandbox, which v0.1.66-beta.4 stopped reading (the user's decision D2: leaving is per call). Ignored on
 #: read, never deleted: 0092 is history and stays as it was.
-LATER_DEAD = frozenset({("outside", "*")})
+#: And the whole network after outside content, in the sandbox: its card for the conversation went in v0.1.67 (NET-a).
+LATER_DEAD = frozenset({("outside", "*"), ("network", "network:*")})
 
 
 def test_the_migrations_frozen_rule_agrees_with_todays_grant_is_live():
@@ -408,11 +409,12 @@ async def test_every_kind_is_listed_with_what_the_page_shows(api):
     await _seed_conversations()
     listed = await _grants(api)
     # every conversation grant once; the task's is not one, nor (v0.1.66-beta.4, D2) a grant to run outside the sandbox
-    assert len(listed) == 12
+    # nor (v0.1.67) one for the whole network
+    assert len(listed) == 11
     shown = {(g["conversation_id"], g["what"], g["name"]) for g in listed}
     assert shown == {
         ("c-top", "unsandboxed", ""), ("c-top", "command", "git status"),
-        ("c-top", "network", ""), ("c-top", "workspace_write", "notes"), ("c-top", "schedule", ""),
+        ("c-top", "workspace_write", "notes"), ("c-top", "schedule", ""),
         ("c-top", "mcp_tool", "create_issue"), ("c-top", "mcp_tool", "send"), ("c-top", "site", "https://example.com"),
         ("c-top", "shortcut", "Daily log"), ("c-top", "app", "Notes"),
         ("c-sub", "site", "https://example.org"), ("c-subsub", "schedule", ""),

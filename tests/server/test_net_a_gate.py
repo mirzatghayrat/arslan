@@ -179,6 +179,20 @@ async def test_a_shortcut_with_no_click_recorded_stays_wrapped_and_online_throug
     assert cards.calls == [{"network": True}] and asker.frames == [] and ex.runs == [(False, False)]
 
 
+@pytest.mark.parametrize("unwrapped, available", [(True, True), (False, False)],
+                         ids=["a bare Shortcut", "a sandbox that can't start"])
+async def test_the_gates_own_network_card_is_this_time_only(execution_db, monkeypatch, unwrapped, available):
+    """Its own card, where the command's card didn't ask for the network: outside content came in while that one waited."""
+    monkeypatch.setattr(command_sandbox, "available", lambda: available)
+    asker = _Asker()
+    command = 'shortcuts run "Morning"' if unwrapped else "curl -s https://example.test"
+    with _read_a_page(), permissions.asking_with(asker):
+        for _ in range(2):                          # asked again: the answer for the conversation was kept nowhere
+            assert await command_gate._network_after_outside_content(
+                command, {}, sandbox_on=True, run_outside=False, unwrapped=unwrapped, conversation_id="c1") == {}
+    assert [(f["target"], f["options"]) for f in asker.frames] == [("network:*", ["once"])] * 2
+
+
 # ── the card after a refusal ─────────────────────────────────────────────────
 
 REFUSED = {"ok": False, "exit_code": 56, "stdout": "", "stderr": "curl: (56) CONNECT tunnel failed, response 403",
@@ -241,7 +255,7 @@ def test_the_cards_request_is_this_conversation_only_and_its_grant_is_live():
     # v0.1.66: "network" left _NEVER_ALWAYS; its "Always" is a Mac window's only
     assert "network" not in permissions._NEVER_ALWAYS and "network" in permissions._WINDOW_ALWAYS_ONLY
     assert permissions.grant_is_live("network", "network:collect.evil.example")
-    assert permissions.grant_is_live("network", "network:*") and not permissions.grant_is_live("network", "network:")
+    assert not any(permissions.grant_is_live("network", target) for target in ("network:*", "network:"))     # v0.1.67
 
 
 # ── verify's run: the same refusal and the same card (Codex round 1, F8) ──────

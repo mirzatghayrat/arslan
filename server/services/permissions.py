@@ -124,8 +124,8 @@ if not _SCOPE_SETS <= KINDS:
 # answers" page never lists it as one that does (`grant_is_live`). An allowlist, by kind, of the targets read:
 _LIVE_GRANT_TARGETS = {
     "command": lambda t: t == "unsandboxed:*" or t.startswith("text:"),   # approvals._command_request; `rules:…` is once only since S2a-2
-    # command_gate, inside the sandbox (`network:*`); NET-a's card, one site (`network:<host>`, net_policy.request)
-    "network": lambda t: t.startswith("network:") and t != "network:",
+    # NET-a's card, one site (`network:<host>`, net_policy.request); every `network:*` card is once only since v0.1.67
+    "network": lambda t: t.startswith("network:") and t not in ("network:", "network:*"),
     "git_config": lambda t: t == "*",                                      # command_gate._git_config_request (HR-1b)
     "schedule": lambda t: t == "*",
     "workspace_write": bool,                                               # the working folder's path (or "*")
@@ -199,7 +199,7 @@ class Request:
     #: under "Ask only when risky" this card starts on "In this conversation" (the frame's `preselect`). Only the window's starting choice: what is offered, and what an answer gives, is unchanged.
     conversation_first: bool = False
     #: NET-a: this card offers only "In this conversation" (and no), as `_CONVERSATION_ONLY`'s kinds do, for a kind whose
-    #: other cards offer more (`network`: net_policy's card for one site; S2a-1's is this time or this conversation).
+    #: other cards offer something else (`network`: net_policy's card for one site; a `network:*` card is this time only).
     conversation_only: bool = False
     #: HR-3 part 1: this card never joins an identical waiting ask (as `_NEVER_JOINED`'s kinds), so one click runs one
     #: command. Set by `approvals._command_request` only for a lifted run-later command card (a command that writes a

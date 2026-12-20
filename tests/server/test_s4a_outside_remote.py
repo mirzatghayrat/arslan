@@ -432,7 +432,7 @@ async def test_a_stored_outside_grant_is_no_longer_listed(api, execution_db, mon
                     ArslanMessage(conversation_id="c1", role="user", content="tidy   my\nDownloads"),
                     ArslanMessage(conversation_id="c1", role="user", content="and the Desktop")])
         await permission_store.add_grant(db, "c1", "", "outside", "*", call_id="card-1")
-        await permission_store.add_grant(db, "c1", "", "network", "network:*", call_id="card-2")
+        await permission_store.add_grant(db, "c1", "", "network", "network:docs.mine.example", call_id="card-2")
         await permission_store.add_grant(db, "c1", "turn-1", "outside", "*", call_id="card-3")  # a task's
         await db.commit()
     assert (await api.get("/api/v1/permissions/grants", params={"kind": "outside"})).json() == []

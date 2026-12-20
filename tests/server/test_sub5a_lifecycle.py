@@ -195,7 +195,7 @@ async def test_a_restart_interrupts_a_running_and_a_queued_sub_session_and_tells
 
 
 async def test_a_restart_voids_a_sub_sessions_waiting_card_for_a_refused_site(runs, restart, monkeypatch):  # noqa: F811
-    """Row 2, NET-a's switch on: the card the cover waits on in the commander's window is the site card for a site its
+    """Row 2, NET-a: the card the cover waits on in the commander's window is the site card for a site its
     command names that the page named (NET-b: asked up front, before the run). After the restart nobody can answer it,
     the command never runs, the cover records `interrupted`, and the commander gets one line."""
     from tests.server.test_sub3_runner import _RefusedRun
