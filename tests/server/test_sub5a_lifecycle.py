@@ -815,10 +815,9 @@ async def test_a_sub_session_asked_for_while_the_delete_waits_for_the_conversati
 
 
 async def test_a_deleted_sub_sessions_job_that_outlives_the_wait_is_refused_its_next_model_request(runs):  # noqa: F811
-    """Its row is gone, so its tree can't be read: it would read as a tree of one that spent nothing, with no shared
-    limit. Its next model request is refused instead."""
+    """Its row may be gone, and its job may run on past the delete's wait: its next model request is refused."""
     sub_sessions._deleted.add("sub-gone")
-    assert await _refused(sub_sessions.check_tree_spend("sub-gone")) == "conversation_deleted"
+    assert await _refused(sub_sessions.refuse_deleted("sub-gone")) == "conversation_deleted"
 
 
 # -- a delete survives a restart --------------------------------------------------------------------------------------
@@ -916,7 +915,7 @@ async def test_every_conversation_of_a_deleted_tree_is_left_a_tombstone_outside_
     for cid in (ROOT, child, grandchild):
         assert await _row(runs, cid) == TOMBSTONE
     sub_sessions._deleted.clear()                               # as a restart does: the tombstones alone refuse
-    assert await _refused(sub_sessions.check_tree_spend(child)) == "conversation_deleted"
+    assert await _refused(sub_sessions.refuse_deleted(child)) == "conversation_deleted"
     async with runs() as db:
         assert await sub_sessions.tree(db, ROOT) == [ROOT] and await sub_sessions.children(db, child) == []
         db.add(ConversationContext(id="sub-stray", kind="sub", parent_id=ROOT, no_learning=True,

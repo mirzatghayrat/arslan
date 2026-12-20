@@ -61,7 +61,7 @@ class TaskMemoryContext:
     explicit_save_digest: str | None = None
     allow_global_save: bool = False
     lease: ContextLease | None = None
-    # SUB3: a sub-session's turn: its tree's spending limit is read before each model request (task_service).
+    # SUB3: a sub-session's turn: whether it was deleted is read before each model request (task_service).
     sub_session: bool = False
     # SUB5c: every turn in a sub-session (its jobs, and what is typed in its window) writes only in its own folder:
     # these short names, top first, make it `<workspace>/sub/<name>` (a grandchild's `…/sub/<parent's>/sub/<its>`).

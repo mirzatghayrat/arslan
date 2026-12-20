@@ -13,7 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from arslan.companion.contracts import TaskState
-from arslan.execution_budget import MAX_USD_CAP, TIERS
+from arslan.execution_budget import TIERS
 from server.orchestrator.turn_state import TurnRequest, TurnState
 from server.schemas import SettingsIn, SettingsOut
 from server.services import goal_mode, settings_service, task_service
@@ -170,12 +170,17 @@ def test_a_goal_has_an_objective_up_to_4000_characters_and_up_to_5_criteria():
         GoalSpec(objective="x", checks=(_check(), _check()))
 
 
-def test_a_goal_runs_on_a_job_tier_and_a_cap_no_higher_than_the_settings_maximum():
+def test_a_goal_runs_on_a_job_tier():
     assert set(typing.get_args(GoalSpec.model_fields["tier"].annotation)) == set(TIERS)
-    assert _spec(usd_cap=MAX_USD_CAP).usd_cap == MAX_USD_CAP and _spec().usd_cap is None
-    for cap in (0, MAX_USD_CAP + 1, float("inf")):
-        with pytest.raises(ValidationError):
-            _spec(usd_cap=cap)
+
+
+def test_a_goal_saved_with_a_dollar_cap_loads_without_it():
+    saved = _spec().model_dump(mode="json")
+    assert "usd_cap" not in saved
+    for cap in (None, 2.0, 100.0):
+        assert GoalSpec.model_validate({**saved, "usd_cap": cap}) == _spec()
+    with pytest.raises(ValidationError):                # any other unknown key is refused as before
+        GoalSpec.model_validate({**saved, "eur_cap": 2.0})
 
 
 def test_the_streak_stops_at_three_and_the_protected_set_at_50_mb():

@@ -15,7 +15,7 @@ from arslan.execution_budget import current as current_budget
 from server.db.models import ArslanMessage, CompanionTask
 from server.orchestrator import tool_loop
 from server.services import background_jobs, task_service, task_validation
-from server.services.goal_mode import GoalProgress, GoalSpec
+from server.services.goal_mode import GoalProgress
 from server.services.task_repository import TaskError, repository
 
 from tests.server import test_l7_goal_start as start
@@ -140,22 +140,26 @@ async def test_resume_without_progress_keeps_the_seen_set_so_an_old_measure_is_n
     assert (record.round, record.stall, record.status) == (6, 3, "blocked")
 
 
-@pytest.mark.parametrize("pause_reason", ["task_budget_exhausted", "process_interrupted"],
-                         ids=["budget-limited", "interrupted in wrap-up"])
-async def test_resume_gets_a_fresh_budget_of_the_goals_own_tier_and_cap(pause_reason, execution_db, active, model,
-                                                                        disk, turns):
+@pytest.mark.parametrize("pause_reason, old_cap", [("task_budget_exhausted", False), ("process_interrupted", False),
+                                                   ("task_budget_exhausted", True)],
+                         ids=["budget-limited", "interrupted in wrap-up", "stopped by the old dollar limit"])
+async def test_resume_gets_a_fresh_budget_of_the_goals_own_tier(pause_reason, old_cap, execution_db, active, model,
+                                                                disk, turns):
     row = await _blocked(execution_db, model)
     spent = dict(row.budget)
     spent["used"] = {**spent["used"], "tool_calls": spent["limits"]["tool_calls"]}
-    await _set(row.id, budget=spent, pause_reason=pause_reason)
+    changes = {}
+    if old_cap:             # as v0.1.66 saved a `/goal $2` its cap had stopped
+        spent |= {"stop_reason": "usd", "spend": {"usd": 2.1, "usd_cap": 2.0, "unpriced_requests": 0}}
+        changes["privacy"] = {**row.privacy, "goal_spec": {**row.privacy["goal_spec"], "usd_cap": 2.0}}
+    await _set(row.id, budget=spent, pause_reason=pause_reason, **changes)
     (disk / "notes.md").write_text("Reconciled INV-07")
     await _say("/goal resume")
     await _finish(row.id)
     assert turns[-1]["tool_calls"] == 0
     row = await _row(execution_db)
-    spec = GoalSpec.model_validate(row.privacy["goal_spec"])
-    assert row.phase == "succeeded" and row.budget["limits"] == spent["limits"]
-    assert row.budget["spend"]["usd_cap"] == spec.usd_cap          # never raised
+    assert row.phase == "succeeded" and row.budget["limits"] == spent["limits"]          # never raised
+    assert row.budget["stop_reason"] is None and "usd_cap" not in row.budget["spend"]
 
 
 async def test_resume_never_starts_a_goal_that_isnt_started(execution_db, active, model, disk, turns):

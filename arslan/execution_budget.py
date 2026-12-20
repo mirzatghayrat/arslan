@@ -63,11 +63,6 @@ HARD_OVER_SOFT = 1.5
 # reasoning, and the answer came back empty. Token accounting is post-response anyway, so this can
 # overshoot the token limit by one answer.
 MIN_OUTPUT_TOKENS = 16_384
-# K4a: a per-task dollar cap, on by default (Settings → Advanced; at most MAX_USD_CAP). A run wraps up at
-# cap / HARD_OVER_SOFT and stops at the cap. Only responses with a known price count (prices.usd_for_usage):
-# a local model or one missing from the price table spends nothing here, and the token cap still holds.
-DEFAULT_USD_CAP = 10.0
-MAX_USD_CAP = 100.0
 _ENV = {"model_requests": "MODEL_REQUESTS", "tool_calls": "TOOL_CALLS", "tokens": "TOKENS",
         "wall_seconds": "WALL_SECONDS", "output_tokens_per_request": "OUTPUT_TOKENS",
         "artifact_bytes": "ARTIFACT_BYTES"}
@@ -95,12 +90,12 @@ def _hard_over(soft: Limits) -> Limits:
                    wall_seconds=soft.wall_seconds * HARD_OVER_SOFT)
 
 
-def run_budget(tier: str = DEFAULT_TIER, *, usd_cap: float | None = DEFAULT_USD_CAP) -> "Budget":
+def run_budget(tier: str = DEFAULT_TIER) -> "Budget":
     """The budget of one run, a chat turn or a background job (K4a): the tier is where it wraps up,
-    1.5x stops it; the dollar cap likewise. A turn with only a hard limit aborted with an empty reply once
-    it ran out (kernel bench T2, 0.1.49)."""
+    1.5x stops it. A turn with only a hard limit aborted with an empty reply once it ran out (kernel bench T2,
+    0.1.49)."""
     soft = tier_limits(tier)
-    return Budget(_hard_over(soft), soft=soft, usd_cap=usd_cap)
+    return Budget(_hard_over(soft), soft=soft)
 
 
 class Budget:
@@ -108,16 +103,10 @@ class Budget:
     # asked for: a "length" cut then means "budget", not "raise the limit".
     last_output_clamped = False
 
-    def __init__(self, limits: Limits | None = None, *, soft: Limits | None = None,
-                 usd_cap: float | None = None):
+    def __init__(self, limits: Limits | None = None, *, soft: Limits | None = None):
         self.limits = limits or tier_limits()
         self.soft = soft
-        self.usd_cap = usd_cap
-        self.usd = 0.0
-        # SUB3: a dollar limit this run shares with others (a sub-session's tree): (what the others spent, the
-        # limit). Its owner refreshes it before each model request and stops the run at the limit
-        # (`sub_sessions.check_tree_spend`); here it wraps up at limit / HARD_OVER_SOFT, as the run's own cap does.
-        self.shared_usd: tuple[float, float] | None = None
+        self.usd = 0.0                      # recorded and shown; it limits nothing
         self.unpriced_requests = 0
         self.id = uuid.uuid4().hex
         self.started = time.monotonic()
@@ -132,16 +121,14 @@ class Budget:
         self.history: dict | None = None
 
     @classmethod
-    def from_snapshot(cls, snapshot: dict, *, limits: Limits | None = None,
-                      usd_cap: float | None = DEFAULT_USD_CAP) -> Budget:
+    def from_snapshot(cls, snapshot: dict, *, limits: Limits | None = None) -> Budget:
         """Restore charged work, never reset it or silently widen its ceiling.
 
         Downtime is not execution time. The elapsed execution recorded before a
         crash remains charged; every new live interval starts at that offset.
         Token overrun is legal here because accounting is post-response.
 
-        K4a: the dollar spend restores with the snapshot. A snapshot from before K4a has none: it gets
-        `usd_cap` (the default cap) and spend 0 (⓪Plan's Q13).
+        K4a: the dollar spend restores with the snapshot. A snapshot from before K4a has none: spend 0.
         """
         if not isinstance(snapshot, dict) or not isinstance(snapshot.get("used"), dict):
             raise ValueError("invalid execution budget snapshot")
@@ -181,31 +168,28 @@ class Budget:
         if reason is not None and reason not in {"model_requests", "tool_calls", "tokens", "artifact_bytes",
                                                  "wall_seconds", "usd"}:
             raise ValueError("invalid execution budget stop reason")
-        budget.stop_reason = reason
+        # A run the old dollar limit stopped can go on under the limits that remain, its counts kept. Its stored row
+        # still says "usd" until it does. DELETE-BY: v0.1.69, with "usd" above (the limit went in v0.1.67).
+        budget.stop_reason = None if reason == "usd" else reason
         spend = snapshot.get("spend")
         if spend is None:
-            budget.usd_cap = usd_cap
             return budget
         if not isinstance(spend, dict):
             raise ValueError("invalid execution budget spend")
-        usd, cap, unpriced = spend.get("usd"), spend.get("usd_cap"), spend.get("unpriced_requests")
+        usd, unpriced = spend.get("usd"), spend.get("unpriced_requests")     # an older one's "usd_cap" is not read
         if (isinstance(usd, bool) or not isinstance(usd, (int, float)) or not math.isfinite(usd) or usd < 0
-                or (cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float))
-                                         or not math.isfinite(cap) or cap <= 0))
                 or type(unpriced) is not int or unpriced < 0):
             raise ValueError("invalid execution budget spend")
-        budget.usd, budget.usd_cap, budget.unpriced_requests = float(usd), cap, unpriced
+        budget.usd, budget.unpriced_requests = float(usd), unpriced
         return budget
 
     def soft_reached(self) -> bool:
         """True once a soft limit (background jobs and conversational turns) is met:
         time to wrap up."""
         soft = self.soft
-        return (soft is not None and (
+        return soft is not None and (
             self.model_requests >= soft.model_requests or self.tool_calls >= soft.tool_calls
             or self.tokens >= soft.tokens or time.monotonic() - self.started >= soft.wall_seconds)
-        ) or (self.usd_cap is not None and self.usd >= self.usd_cap / HARD_OVER_SOFT) or (
-            self.shared_usd is not None and self.usd + self.shared_usd[0] >= self.shared_usd[1] / HARD_OVER_SOFT)
 
     def remaining_seconds(self) -> float:
         return max(0.0, self.limits.wall_seconds - self.elapsed())
@@ -233,8 +217,6 @@ class Budget:
             self.stop("model_requests")
         if self.tokens >= self.limits.tokens:
             self.stop("tokens")
-        if self.usd_cap is not None and self.usd >= self.usd_cap:
-            self.stop("usd")
 
     def model_request(self, requested_output: int) -> int:
         self.check_request()
@@ -279,12 +261,9 @@ class Budget:
                          "tokens": self.tokens, "artifact_bytes": self.artifact_bytes,
                          "wall_seconds": round(time.monotonic() - self.started, 3)},
                 "stop_reason": self.stop_reason,
-                "token_limit_mode": "post_response_admission", "monetary_limit": self.usd_cap is not None,
+                "token_limit_mode": "post_response_admission",
                 **({"soft_limits": asdict(self.soft)} if self.soft is not None else {}),
-                # K4a off switch (v0.1.64): always recorded, so a run with no dollar cap (usd_cap None) is
-                # restored with none; a snapshot without "spend" is from before K4a and gets the default.
-                "spend": {"usd": round(self.usd, 6), "usd_cap": self.usd_cap,
-                          "unpriced_requests": self.unpriced_requests},
+                "spend": {"usd": round(self.usd, 6), "unpriced_requests": self.unpriced_requests},
                 **({"context_events": list(self.context_events)} if self.context_events else {}),
                 **({"history": dict(self.history)} if self.history else {})}
 

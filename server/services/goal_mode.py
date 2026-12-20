@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 from pydantic import Field, model_validator
 
 from arslan.companion.contracts import Contract, Identifier, NonnegativeInt
-from arslan.execution_budget import DEFAULT_TIER, MAX_USD_CAP
+from arslan.execution_budget import DEFAULT_TIER
 
 OBJECTIVE_MAX = 4000
 CRITERIA_MAX = 5                 # as background_jobs.MAX_CRITERIA; the user's `check:` lines come on top
@@ -97,13 +97,19 @@ class ProtectedSet(Contract):
 
 
 class GoalSpec(Contract):
-    """What the user set: the objective, its checks, the protected set (from Start), the job's tier and cap.
+    """What the user set: the objective, its checks, the protected set (from Start), the job's tier.
     The steer key is the job's id, on `TurnRequest.steer_key`, not here."""
     objective: Annotated[str, Field(min_length=1, max_length=OBJECTIVE_MAX)]
     checks: tuple[GoalCheck, ...] = Field(min_length=1, max_length=CRITERIA_MAX + COMMAND_CHECKS_MAX)
     protected: ProtectedSet | None = None
     tier: Literal["lean", "standard", "ample"] = DEFAULT_TIER
-    usd_cap: Annotated[float, Field(gt=0, le=MAX_USD_CAP, allow_inf_nan=False)] | None = None   # never raised by itself
+
+    @model_validator(mode="before")
+    @classmethod
+    def without_the_old_dollar_cap(cls, data):
+        """A goal saved before v0.1.67 carries `usd_cap`; there is no dollar limit now. DELETE-BY: v0.1.69, once no
+        saved goal carries it."""
+        return {k: v for k, v in data.items() if k != "usd_cap"} if isinstance(data, dict) else data
 
     @model_validator(mode="after")
     def bounded_checks(self):
@@ -268,7 +274,7 @@ FRAME_OUTCOME = {"paused": "stopped", "cleared": "stopped", "blocked": "blocked"
 
 
 def goal_state(spec: GoalSpec, progress: GoalProgress | None, *, status: str, items: dict, finished: bool,
-               spend_usd: float | None, cap_usd: float | None) -> dict:
+               spend_usd: float | None) -> dict:
     """The card's state, every key always present. `items`: the last validation report's check items by id (the
     host's receipts); a check with none is pending, or not reached once the goal stopped. Never the answer text."""
     record = progress or GoalProgress()
@@ -287,7 +293,9 @@ def goal_state(spec: GoalSpec, progress: GoalProgress | None, *, status: str, it
                        "outputs": list(check.outputs)})
     files = spec.protected.files if spec.protected is not None else ()
     return {"status": status, "round": record.round, "met": sum(c["status"] == "passed" for c in checks),
-            "total": len(checks), "spend_usd": spend_usd, "cap_usd": cap_usd, "tier": spec.tier,
+            "total": len(checks), "spend_usd": spend_usd,
+            "cap_usd": None,        # no dollar limit since v0.1.67. DELETE-BY: v0.1.69, once the window's card drops it
+            "tier": spec.tier,
             "blocker": record.blocker.model_dump(mode="json", exclude={"schema_version"}) if record.blocker else None,
             "step": record.step, "unprotected": unprotected(spec.protected),
             "missing_files": [f.path for f in files if f.sha256 is None], "checks": checks}

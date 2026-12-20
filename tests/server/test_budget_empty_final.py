@@ -1,5 +1,5 @@
 """An empty final message never reaches the user. A background job's turn that the hard limit ends (a real run: a
-command refused by the rules, cards nobody answered, then the dollar cap with no text from the model) used to post
+command refused by the rules, cards nobody answered, then its limit with no text from the model) used to post
 only "nothing was written up". The host now closes it from the turn's own records: what was done, what was blocked
 (refusals, cards declined, cards nobody answered), and what is left."""
 import pytest
@@ -17,16 +17,16 @@ UNANSWERED = "git push origin release"
 REQUEST = "Check this Mac's disk and write a report"
 
 
-class _Priced:
-    """A model that charges each reply, as the real adapter does: the request first, then its price."""
+class _Charged:
+    """A model that charges each reply, as the real adapter does: the request first, then its tokens."""
 
-    def __init__(self, replies, usd=0.25):
-        self.replies, self.usd, self.calls = list(replies), usd, 0
+    def __init__(self, replies, tokens=250):
+        self.replies, self.tokens, self.calls = list(replies), tokens, 0
 
     async def chat(self, system, user, history=None, tools=None, **kw):
         current().model_request(100)
         self.calls += 1
-        current().charge_usd(self.usd)
+        current().tokens += self.tokens
         return self.replies.pop(0)
 
 
@@ -83,14 +83,14 @@ def _run_328_shape():
             LLMResponse(usage={}, content="", tool_calls=[])]
 
 
-async def _turn(monkeypatch, replies, *, usd_cap=1.0, in_job=True):
+async def _turn(monkeypatch, replies, *, tokens=1_000, in_job=True):
     _wire(monkeypatch)
     monkeypatch.setattr(background_jobs, "inside_job", lambda: in_job)
-    model = _Priced(replies)
+    model = _Charged(replies)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)
     chunks = []
     from server.orchestrator.tool_caller import ToolCaller
-    with scope(Budget(Limits(), usd_cap=usd_cap)):
+    with scope(Budget(Limits(tokens=tokens))):
         result = await tool_loop.run_native(
             system="S", user_content=REQUEST, history=[], emit=lambda e: None, on_chunk=chunks.append,
             resolve_tools=_resolve, confirm_command=_card,
@@ -98,12 +98,12 @@ async def _turn(monkeypatch, replies, *, usd_cap=1.0, in_job=True):
     return result, "".join(chunks), model
 
 
-async def test_a_job_turn_the_dollar_cap_ends_with_no_text_closes_from_its_records(monkeypatch):
+async def test_a_job_turn_the_token_limit_ends_with_no_text_closes_from_its_records(monkeypatch):
     with pytest.raises(BudgetExceeded) as stopped:
         await _turn(monkeypatch, _run_328_shape())
     closing = stopped.value.closing
     assert closing.strip(), "the job's report must not be empty"
-    assert "dollar" in str(stopped.value) or "usd" in str(stopped.value)
+    assert "tokens" in str(stopped.value)
     done, blocked, left = (closing.index(head) for head in ("Done", "Blocked:", "Left"))
     assert done < blocked < left
     assert "write_file" in closing[done:blocked] and "Reports/data.txt" in closing[done:blocked]
@@ -118,7 +118,7 @@ async def test_the_same_turn_in_chat_keeps_its_own_closing(monkeypatch):
     """Outside a job, the chat turn's closing (0.1.50) is unchanged: this fix is the job's."""
     result, streamed, _ = await _turn(monkeypatch, _run_328_shape(), in_job=False)
     assert result["final"] == streamed
-    assert result["final"].startswith("I stopped here: this turn reached its work limit (dollar limit).")
+    assert result["final"].startswith("I stopped here: this turn reached its work limit (token use).")
     assert "Blocked:" not in result["final"]
 
 
@@ -126,7 +126,7 @@ async def test_a_job_turn_that_answers_keeps_its_answer_byte_for_byte(monkeypatc
     answer = "Report saved to Reports/data.txt.\nTwo commands were not run."
     replies = [_call("write_file", {"path": "Reports/data.txt", "content": "a"}, "w1"),
                LLMResponse(usage={}, content=answer, tool_calls=[])]
-    result, streamed, _ = await _turn(monkeypatch, replies, usd_cap=10.0)
+    result, streamed, _ = await _turn(monkeypatch, replies, tokens=10_000)
     assert result["final"] == answer and streamed == answer
 
 
@@ -146,7 +146,7 @@ async def test_a_chat_turn_the_cap_ends_with_no_successful_call_closes_in_the_ch
     final = result["final"]
     assert final == streamed, "the closing reaches the chat"
     assert result["stop_reason"] == "task_budget_exhausted" and model.calls == 4
-    assert final.startswith("I stopped here: this turn reached its work limit (dollar limit). Nothing was saved yet")
+    assert final.startswith("I stopped here: this turn reached its work limit (token use). Nothing was saved yet")
     records = final[final.index("From this run's own records:"):]
     done, blocked, left = (records.index(head) for head in ("Done: no tool call succeeded.", "Blocked:", "Left"))
     assert done < blocked < left

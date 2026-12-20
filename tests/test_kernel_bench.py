@@ -3,6 +3,7 @@
 The sample bake-off found three bugs in its own tooling — a date glued to a number, an
 unreadable .xlsx, and heartbeats resetting the driver's idle timer. Each has a test here.
 """
+import asyncio
 import datetime
 import json
 import os
@@ -909,14 +910,42 @@ def test_an_ab_cell_sets_extra_settings_but_never_the_workspace(monkeypatch):
     from scripts.kernel_bench.arslan_driver import settings_body
     monkeypatch.delenv("BENCH_ARSLAN_SETTINGS", raising=False)
     monkeypatch.delenv("BENCH_SHELL_POLICY", raising=False)
-    assert settings_body("/run") == {"task_usd_cap": "2", "default_permission_mode": "ask_risky",
+    assert settings_body("/run") == {"default_permission_mode": "ask_risky",
                                      "workspace_dir": "/run"}
     monkeypatch.setenv("BENCH_ARSLAN_SETTINGS", '{"folder_rules_enabled": "false", "workspace_dir": "/elsewhere"}')
-    assert settings_body("/run") == {"task_usd_cap": "2", "folder_rules_enabled": "false", "default_permission_mode": "ask_risky",
+    assert settings_body("/run") == {"folder_rules_enabled": "false", "default_permission_mode": "ask_risky",
                                      "workspace_dir": "/run"}
-    monkeypatch.setenv("BENCH_ARSLAN_SETTINGS", '{"folder_rules_enabled": false}')
-    with pytest.raises(ValueError):
-        settings_body("/run")
+    for refused in ('{"folder_rules_enabled": false}', '{"task_usd_cap": "3"}', '{"task_usd_cap_enabled": "true"}'):
+        monkeypatch.setenv("BENCH_ARSLAN_SETTINGS", refused)         # the last two: Arslan has no dollar limit to set
+        with pytest.raises(ValueError):
+            settings_body("/run")
+
+
+async def test_the_meter_stops_a_run_at_its_own_cap_between_two_requests(tmp_path, monkeypatch):
+    """The bench's dollar limit is the meter's alone: what each response cost is added to its run's label, and once
+    that reaches the cap the next request is refused and never reaches the provider. A run goes over by the one
+    response that crossed the cap. Another run goes on until the whole bench's cap."""
+    import httpx
+
+    from scripts.kernel_bench import meter
+    reached = []
+
+    def provider(request):                                  # $0.40 a response at peak price
+        reached.append(request.url.path)
+        return httpx.Response(200, json={"usage": {"prompt_tokens": 0, "completion_tokens": 102_000}})
+    real = httpx.AsyncClient
+    monkeypatch.setattr(meter.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(provider)))
+    for name, value in {"KEY": "k", "LOG": str(tmp_path / "usage.jsonl"), "CAND_CAP": 1.0, "CAP": 2.0,
+                        "spent": {"total": 0.0}, "per_cand": {}, "lock": asyncio.Lock()}.items():
+        monkeypatch.setattr(meter, name, value)
+
+    async def ask(client, label):
+        return (await client.post(f"/c/{label}/chat/completions", json={"model": "deepseek-v4-pro"})).status_code
+    async with real(transport=httpx.ASGITransport(app=meter.app), base_url="http://meter") as client:
+        assert [await ask(client, "arslan-T1-r1") for _ in range(5)] == [200, 200, 200, 402, 402]
+        assert len(reached) == 3 and 1.0 <= meter.per_cand["arslan-T1-r1"] < 1.0 + 0.41
+        assert [await ask(client, "arslan-T1-r2") for _ in range(3)] == [200, 200, 402]      # the bench's $2
+    assert len(reached) == 5
 
 
 def test_the_bench_pins_its_command_policy(monkeypatch):

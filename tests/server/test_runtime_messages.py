@@ -20,8 +20,6 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
             fields = {field for _, field, _, _ in Formatter().parse(text) if field}
             allowed = {"job_interrupted": {"goal"},   # 0.1.42
                        "job_out_of_budget": {"goal", "what", "used", "limit", "steps"},   # 0.1.43
-                       "job_out_of_budget_usd": {"goal", "used", "limit", "steps"},   # K4a
-                       "job_out_of_budget_tree": {"goal", "used", "limit", "steps"},   # SUB3
                        "sub_sessions_interrupted": {"count"}, "sub_sessions_stopped_reports": {"count"},   # SUB5a
                        "proactive_goal_followup": {"goal"}, "proactive_goal_scheduled": {"name", "prompt"},   # 0.1.47
                        "proactive_goal_web": {"url"}, "proactive_goal_folder": {"path", "count"},

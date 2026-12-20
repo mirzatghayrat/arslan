@@ -96,7 +96,6 @@ def test_token_threshold_is_honestly_post_response():
         budget.charge_tokens(15)  # Actual usage can exceed the admission estimate.
         with pytest.raises(budget.BudgetExceeded, match="tokens"):
             budget.model_request(8192)
-        assert shared.snapshot()["monetary_limit"] is False
         assert shared.snapshot()["token_limit_mode"] == "post_response_admission"
 
 

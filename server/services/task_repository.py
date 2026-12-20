@@ -222,8 +222,7 @@ class TaskRepository:
         budget = Budget.from_snapshot(row.budget, limits=spec.budget.to_native())
         budget.check()
         if (budget.model_requests >= budget.limits.model_requests or budget.tokens >= budget.limits.tokens
-                or budget.tool_calls >= budget.limits.tool_calls
-                or (budget.usd_cap is not None and budget.usd >= budget.usd_cap)):          # K4a: the dollar cap
+                or budget.tool_calls >= budget.limits.tool_calls):
             raise TaskError("task_budget_exhausted")
         number = (await self.db.scalar(select(func.max(TaskAttempt.number)).where(
             TaskAttempt.task_id == row.id)) or 0) + 1
@@ -252,10 +251,7 @@ class TaskRepository:
             raise TaskError("project_not_available")
         budget = Budget.from_snapshot(row.budget)
         budget.limits = spec.budget.to_native()  # Explicit user-supplied ceiling; usage and identity stay intact.
-        if budget.stop_reason == "usd":         # K4a: a revision sets no dollar cap; the spend stands
-            if budget.usd_cap is None or budget.usd < budget.usd_cap:
-                budget.stop_reason = None
-        elif budget.stop_reason:
+        if budget.stop_reason:
             used = budget.snapshot()["used"][budget.stop_reason]
             if used < getattr(budget.limits, budget.stop_reason):
                 budget.stop_reason = None
@@ -282,8 +278,8 @@ class TaskRepository:
 
     async def resume_goal(self, task_id: str, expected_version: int, *, owner_id="local") -> int:
         """L7-4: the goal's own Resume, before its `start`. Only a goal row its rounds or a restart left waiting (or a
-        failed one), never one that isn't started (Q0: that waits for Start). It gets a fresh budget of its own tier
-        and cap, never a raised one (Q3, Q4). Returns the row's new version."""
+        failed one), never one that isn't started (Q0: that waits for Start). It gets a fresh budget of its own tier,
+        never a raised one (Q3, Q4). Returns the row's new version."""
         from arslan.execution_budget import run_budget
         row = await self.get(task_id, owner_id=owner_id)
         if row.version != expected_version:
@@ -293,7 +289,7 @@ class TaskRepository:
             raise TaskError("task_cannot_start")
         goal = GoalSpec.model_validate(row.privacy["goal_spec"])
         await self._advance(row, "goal_resumed", changes={
-            "budget": run_budget(goal.tier, usd_cap=goal.usd_cap).snapshot()})
+            "budget": run_budget(goal.tier).snapshot()})
         return row.version
 
     async def pause_goal(self, task_id: str, *, owner_id="local") -> None:

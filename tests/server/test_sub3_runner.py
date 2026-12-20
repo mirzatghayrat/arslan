@@ -19,7 +19,7 @@ from datetime import datetime
 import pytest
 from sqlalchemy import select
 
-from arslan.execution_budget import charge_usd, model_request
+from arslan.execution_budget import charge_tokens, charge_usd, model_request
 from arslan.execution_checkpoint import save
 from arslan.models import LLMResponse
 from server.db.companion_models import ConversationContext, Project
@@ -32,8 +32,7 @@ from server.registry.task_tools import StartSubSessionExecutor
 from server.registry.tool_defs import SCHEMAS
 from server.registry.tool_defs.tasks import START_SUB_SESSION
 from server.services import (agent_browser, approvals, background_jobs, permission_store, permissions,
-                             personal_context as pc, phone_reads, project_evidence, run_registry, settings_service,
-                             sub_sessions, task_service)
+                             personal_context as pc, phone_reads, project_evidence, run_registry, sub_sessions, task_service)
 from tests.server.test_s64_0_outside_content_gaps import (  # noqa: F401  (the fixture)
     NETWORK, NOTE, _Page, _Run, memory)
 
@@ -70,8 +69,8 @@ def _steps(*steps, final="done"):
 
 class _Model:
     """The commander's turn (marker SUB3-HOST) and the sub-session's (its background prompt), each scripted. A
-    sub-session's request goes through what a provider does first: count it, save before it (where the tree's limit
-    is read), and after it charge its price."""
+    sub-session's request goes through what a provider does first: count it, save before it (where a deleted
+    one is refused), and after it charge its price."""
 
     def __init__(self, host=(), child=(), price=0.0):
         self.replies = {"host": list(host), "child": list(child)}
@@ -498,7 +497,7 @@ async def test_a_child_turn_never_learns_says_nothing_for_the_user_and_cannot_sa
     assert job.outcome == "done"
 
 
-# -- the tree's spending limit -----------------------------------------------------------------------------------
+# -- what a tree spends -------------------------------------------------------------------------------------------
 
 async def _sub(db, parent, child):
     await sub_sessions.create_child(db, parent, child)
@@ -517,15 +516,7 @@ async def _spent_task(db, cid, usd, *, run_ids=()):
     await db.commit()
 
 
-def _pin_run_cap(monkeypatch, cap):
-    """These tests count in a tree limit of $6; the app default (K4a) is now $10, so they set the cap they use."""
-    async def setting(db):
-        return cap
-    monkeypatch.setattr(settings_service, "task_usd_cap", setting)
-
-
-async def test_the_spend_is_every_sub_sessions_snapshot_and_finished_runs_no_task_holds(execution_db, monkeypatch):
-    _pin_run_cap(monkeypatch, 2.0)                          # a $2 cap: the tree's limit is $6
+async def test_the_spend_is_every_sub_sessions_snapshot_and_finished_runs_no_task_holds(execution_db):
     async with execution_db() as db:
         await _sub(db, ROOT, "c-a")
         await _sub(db, "c-a", "c-a1")
@@ -538,44 +529,31 @@ async def test_the_spend_is_every_sub_sessions_snapshot_and_finished_runs_no_tas
         await _spent_task(db, "c-a", 1.0, run_ids=[1])
         await _spent_task(db, ROOT, 40.0)                   # the commander's own: not the tree's
         assert await sub_sessions.tree_spend(db, ["c-a", "c-a1"]) == 3.0
-    await sub_sessions.check_tree_spend("c-a1")             # $3 of $6
-    async with execution_db() as db:
-        await _spent_task(db, "c-a1", 3.0)
-    with pytest.raises(sub_sessions.TreeLimitReached):
-        await sub_sessions.check_tree_spend("c-a1")
 
 
-async def test_no_per_run_dollar_cap_means_no_tree_limit(execution_db, monkeypatch):
-    async def off(db):
-        return None
-    monkeypatch.setattr(settings_service, "task_usd_cap", off)
-    async with execution_db() as db:
-        await _sub(db, ROOT, "c-a")
-        await _spent_task(db, "c-a", 500.0)
-    await sub_sessions.check_tree_spend("c-a")
-
-
-@pytest.mark.parametrize("cap, before", [(2.0, 5.5), (1.0, 2.5)], ids=["default-$2", "$1"])
-async def test_a_sub_session_stops_at_its_trees_limit_before_its_own(jobs, monkeypatch, cap, before):
-    """Three times the per-run cap: a sibling spent `before` (read back from its stored snapshot, as after a
-    restart); this child pays $0.30 a request, far from its own cap, and its third request would pass the tree's."""
-    async def setting(db):
-        return cap
-    monkeypatch.setattr(settings_service, "task_usd_cap", setting)
+async def test_no_money_stops_a_sub_session_however_much_it_and_its_tree_spent(jobs, monkeypatch):
+    """There is no dollar limit: a sibling spent $500 and this child pays $200 a request; it finishes its work."""
     async with jobs() as db:
         await _sub(db, ROOT, "c-sibling")
-        await _spent_task(db, "c-sibling", before)
+        await _spent_task(db, "c-sibling", 500.0)
+        await _spent_task(db, ROOT, 40.0)
     plan = {"items": [{"text": "outline", "status": "in_progress"}]}
-    model = _Model(child=_steps(("update_plan", plan), ("update_plan", plan), ("update_plan", plan)), price=0.3)
+    model = _Model(child=_steps(("update_plan", plan), ("update_plan", plan), ("update_plan", plan)), price=200.0)
     job = await _commander_turn(monkeypatch, model)
-    # Told to wrap up first (it plans on regardless here); stopped at the tree's limit only after that.
-    assert [_told(r) for r in model.requests["child"]] == [False, True]
-    assert (job.outcome, job.budget_stop["scope"], job.budget_stop["limit"]) == ("out_of_budget", "tree",
-                                                                                 f"${3 * cap:.2f}")
+    assert [_told(r) for r in model.requests["child"]] == [False] * 4
+    assert (job.outcome, job.budget_stop) == ("done", None)
     async with jobs() as db:
-        [note] = (await db.scalars(select(ArslanMessage).where(
-            ArslanMessage.conversation_id == job.conversation_id, ArslanMessage.role == "arslan"))).all()
-    assert f"${3 * cap:.2f}" in (note.display_content or note.content)
+        assert await sub_sessions.tree_spend(db, ["c-sibling", job.conversation_id]) == 1300.0
+
+
+async def test_the_count_limits_alone_refuse_the_next_sub_session_in_a_tree_that_spent_a_lot(held):
+    children = [(await _start(ROOT))["sub_session_id"] for _ in range(4)]
+    async with held() as db:
+        for cid in children:
+            await _spent_task(db, cid, 500.0)
+    assert (await _start(ROOT))["error_code"] == "sub_session_children"
+    assert (await _start(children[0]))["ok"] is True and (await _start(children[0]))["ok"] is True      # six alive
+    assert (await _start(children[1]))["error_code"] == "sub_session_alive"
 
 
 WRAP_UP = "Work budget nearly used"
@@ -600,9 +578,9 @@ class _UntilToldToWrapUp(_Model):
     """A sub-session that keeps planning (a new item each time) until a request tells it to wrap up; told, it writes
     the outline, then answers."""
 
-    def __init__(self, price):
-        super().__init__(price=price)
-        self.wrote = False
+    def __init__(self, first):
+        super().__init__()
+        self.wrote, self.first = False, first       # the tokens its first request takes
 
     async def chat(self, system, user, history=None, tools=None, temperature=0.7):
         if "BACKGROUND" in str(system):
@@ -617,22 +595,18 @@ class _UntilToldToWrapUp(_Model):
                 plan = {"items": [{"text": f"outline part {len(self.requests['child'])}", "status": "in_progress"}]}
                 reply = LLMResponse(usage={}, content=None, tool_calls=[_call("update_plan", plan)])
             self.replies["child"] = [reply]
+            charge_tokens(0 if self.requests["child"] else self.first)
         return await super().chat(system, user, history=history, tools=tools, temperature=temperature)
 
 
-async def test_near_its_trees_limit_a_sub_session_wraps_up_writes_up_and_only_then_stops(jobs, monkeypatch):
-    """Completion first, as with the per-run cap: a sibling spent $5.50 of the tree's $6, past where the tree wraps up
-    ($4, the limit / HARD_OVER_SOFT). This child pays $0.20 a request; it is told to wrap up from its second request
-    (the first one's check is where it learns the tree's spend), writes the outline, answers, and its job is done
-    before the tree's hard stop. Before the fix it planned on, was stopped at $6.10 and wrote nothing."""
-    _pin_run_cap(monkeypatch, 2.0)                          # a $2 cap: the tree's limit is $6
+async def test_near_its_token_limit_a_sub_session_wraps_up_writes_up_and_only_then_stops(jobs, monkeypatch):
+    """Completion first: past its own soft token limit a sub-session is told to wrap up, writes the outline, answers,
+    and its job is done before the hard stop at HARD_OVER_SOFT."""
+    monkeypatch.setenv("ARSLAN_RUN_MAX_TOKENS", "1000")
     writer = _Writes()
     monkeypatch.setitem(executors.EXECUTORS, "write_file", writer)
     _answering(ROOT)
-    async with jobs() as db:
-        await _sub(db, ROOT, "c-sibling")
-        await _spent_task(db, "c-sibling", 5.5)
-    model = _UntilToldToWrapUp(price=0.2)
+    model = _UntilToldToWrapUp(first=1_100)
     job = await _commander_turn(monkeypatch, model)
     assert [_told(r) for r in model.requests["child"]] == [False, True, True]
     assert writer.written == ["outline.md"]
@@ -641,17 +615,6 @@ async def test_near_its_trees_limit_a_sub_session_wraps_up_writes_up_and_only_th
         [result] = (await db.scalars(select(ArslanMessage).where(
             ArslanMessage.conversation_id == job.conversation_id, ArslanMessage.role == "arslan"))).all()
     assert "outline.md" in (result.display_content or result.content)
-
-
-async def test_the_same_child_with_room_left_in_its_tree_finishes(jobs, monkeypatch):
-    async with jobs() as db:
-        await _sub(db, ROOT, "c-sibling")
-        await _spent_task(db, "c-sibling", 0.5)
-        await _spent_task(db, ROOT, 40.0)                   # the commander's own spend never stops a child
-    plan = {"items": [{"text": "outline", "status": "in_progress"}]}
-    model = _Model(child=_steps(("update_plan", plan), ("update_plan", plan), ("update_plan", plan)), price=0.3)
-    job = await _commander_turn(monkeypatch, model)
-    assert (job.outcome, len(model.requests["child"])) == ("done", 4)
 
 
 # -- the phone ---------------------------------------------------------------------------------------------------
