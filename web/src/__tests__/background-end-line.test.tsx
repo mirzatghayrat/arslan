@@ -133,4 +133,18 @@ describe("in the conversation", () => {
     expect(line).not.toHaveTextContent("Background command b7");     // the notice's words are not drawn
     expect(document.querySelector('[data-reply-id="n2"]')).not.toBeNull();
   });
+
+  it("doesn't take the latest reply's place: that reply's copy and menu stay visible", async () => {
+    exists();
+    const process = { runId: null, entries: [], summary: { steps: 0, failed: 0, ms: null } };
+    const history = [
+      msg({ id: "r0", sender: "arslan", text: "Earlier.", process }),
+      msg({ id: "r1", sender: "arslan", text: "Started it.", process }),
+      msg({ id: "n1", sender: "arslan", text: "ended", backgroundEnd: END }),
+    ];
+    await act(async () => { render(<OrchestratorChat setChatHistory={vi.fn()} spawns={[]} currentStyle="linear" setCurrentStyle={vi.fn()}
+      activeThread={null} onSendMessage={vi.fn()} chatHistory={history} />); });
+    const hidden = screen.getAllByTestId("reply-more").map((b) => b.closest(".opacity-0") !== null);
+    expect(hidden).toEqual([true, false]);
+  });
 });

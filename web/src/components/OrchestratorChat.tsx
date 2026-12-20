@@ -251,7 +251,7 @@ export default function OrchestratorChat({
   const thinking = useArslanStore((s) => (s as any).thinking as boolean);
   const liveSteps = useArslanStore((s) => (s as any).activitySteps as ToolStep[]);
   // 0.1.58 §1: the latest finished Arslan reply keeps its footer row visible; older ones on hover.
-  const lastReplyId = [...chatHistory].reverse().find((m) => m.sender === 'arslan' && m.id !== '__streaming__')?.id;
+  const lastReplyId = [...chatHistory].reverse().find((m) => m.sender === 'arslan' && !m.backgroundEnd && m.id !== '__streaming__')?.id;
   const learnedAt = useMemo(() => learnedByReply(chatHistory), [chatHistory]);
   const learnedInFooter = useMemo(() => new Set([...learnedAt.values()].flat().map((m) => m.id)), [learnedAt]);
   // Issue 1369: a card answered at the end of the conversation keeps its folded row in the turn it was answered in.
