@@ -37,6 +37,7 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
                        "card_credential_write": {"name"},   # #1131
                        "image_refused_named": {"model", "provider"},   # SMART-3
                        "image_refused_slot": {"model", "provider"},
+                       "picture_refused_after_steps": {"count"},
                        "goal_blocked": {"round", "met", "unmet", "step"}, "goal_step": {"check"},   # L7-2
                        "goal_review": {"met", "rest"}, "goal_budget": {"met", "unmet"},
                        "goal_set": {"objective", "checks", "budget"}, "goal_flagged": {"checks"},   # L7-3

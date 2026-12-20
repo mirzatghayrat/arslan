@@ -61,6 +61,11 @@ def _outbound(command: str, *, in_sandbox: bool = False) -> bool:
     return bool(terminal_policy.ask_rules(command) & rules)
 
 
+def never_ran(result) -> bool:
+    """A failed call that reached nothing: refused, declined or not started, or its MCP server wasn't ready."""
+    return isinstance(result, dict) and (result.get("executed") is False or result.get("code") == "mcp_not_ready")
+
+
 def known_local_failure(tool_key: str, arguments: dict, result) -> bool:
     """A failed action whose outcome is KNOWN and stayed on this Mac (0.1.59).
 
@@ -1213,7 +1218,8 @@ class TaskRuntime:
             async with repository() as repo:
                 await repo.action_finished(self.task_id, self.attempt_id, action["id"],
                     status="succeeded" if succeeded else "failed", evidence=tuple(refs),
-                    error_code=None if succeeded else "known_local_failure" if known else "tool_failed")
+                    error_code=None if succeeded else "not_run" if known and never_ran(result) else
+                    "known_local_failure" if known else "tool_failed")
             # Sticky: a later success elsewhere does not settle an earlier unknown outcome. A known
             # local failure (0.1.59) is not unknown: the steps under the reply say it did not work.
             self.reconciliation_required = self.reconciliation_required or (
