@@ -47,11 +47,15 @@ MANUAL_TIERS: dict[str, dict[str, str]] = {
 }
 
 # For a browser that is the server's own (`isolated_browser`): the tools that change only how a page is shown in it, which
-# run without a card (the owner, 2026-12-20). Read in @playwright/mcp 0.0.88: `page.setViewportSize` and `page.emulateMedia`.
+# run without a card (the designer's decision of 2026-12-20, under the owner's "ask once per server" of 2026-12-19).
+# Read in @playwright/mcp 0.0.88: `page.setViewportSize` and `page.emulateMedia`.
 # Nothing notices if the version that runs gives one of these names another meaning (a limit, in SECURITY.md).
 SHOWS_ONLY: dict[str, frozenset[str]] = {
     "@playwright/mcp": frozenset({"browser_resize", "browser_emulate_media"}),
 }
+# Playwright's tool that runs any JavaScript in the server's own process, as its description says. It asks at every call
+# (`runs_code`; the designer's decision of 2026-12-20). Only this name: the same thing under another isn't known (SECURITY.md).
+RUNS_CODE = "browser_run_code_unsafe"
 # The options it may be started with there. An allowlist: `--cdp-endpoint`, `--extension`, `--config` or `--user-data-dir`
 # beside `--isolated` can still reach the user's own browser.
 _ISOLATED_OPTIONS = frozenset({"--isolated", "--headless"})
@@ -124,6 +128,15 @@ def isolated_browser(srv) -> bool:
 def shows_only(srv, tool_name: str) -> bool:
     """Whether this tool changes only how a page is shown in such a browser (`SHOWS_ONLY`)."""
     return isolated_browser(srv) and tool_name in SHOWS_ONLY.get(graded_package(srv) or "", ())
+
+
+def runs_code(srv, tool_name: str) -> bool:
+    """Whether this tool runs code of the model's on this Mac outside Arslan's sandbox: `RUNS_CODE` on any server Arslan
+    starts without a sandbox profile. By the tool's name, whatever the command line or the hints say: `graded_package` is
+    a list for asking less, and what it doesn't match must not lose the stricter rule. Not a remote server (its process is
+    elsewhere), nor one Arslan installed in its sandbox."""
+    return (tool_name == RUNS_CODE and (getattr(srv, "transport", None) or "stdio") == "stdio"
+            and not getattr(srv, "sandbox", None))
 
 
 def manual_tier(srv, tool_name: str) -> str | None:

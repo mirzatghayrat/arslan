@@ -918,6 +918,32 @@ def names_heading(key: str, lang: str = "en", **names) -> str:
     return untrusted.clean_name(_say(lang, "card", key, shown), PHONE_MAX)
 
 
+def _mark(ch: str) -> str:
+    return f"[U+{ord(ch):04X}]"
+
+
+def shown_code(text: str) -> str:
+    """Code as a card shows it: its own line breaks and tabs, and every character that shows nothing or would move the
+    text around it (control, format, bidi, zero-width, an odd space, a stack of combining marks) as `[U+202E]`. A long run
+    of empty lines or spaces, which could push the rest out of sight, is said by its length. Only for showing: what is
+    sent is the code as given."""
+    import unicodedata
+    out, marks = [], 0
+    for ch in text.replace("\r\n", "\n").replace("\r", "\n"):
+        category = unicodedata.category(ch)
+        marks = marks + 1 if category[0] == "M" else 0
+        if ch in "\n\t ":
+            out.append(ch)
+        elif category in ("Zl", "Zp"):                      # JavaScript ends a line there, so a comment too
+            out.append(_mark(ch) + "\n")
+        elif category[0] in "CZ" or marks > untrusted._MARKS_MAX or untrusted._in(ord(ch), untrusted._HIDDEN):
+            out.append(_mark(ch))
+        else:
+            out.append(ch)
+    said = re.sub(r"\n((?:[ \t]*\n){5,})", lambda m: f"\n[{m.group(1).count(chr(10))} empty lines]\n", "".join(out))
+    return re.sub(r"[ \t]{41,}", lambda m: f"[{len(m.group())} spaces]", said)
+
+
 #: How much of a server's name a card's choices say (`short_name`), so their own words stay in sight.
 CHOICE_NAME_MAX = 40
 

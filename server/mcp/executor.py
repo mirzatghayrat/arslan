@@ -221,6 +221,11 @@ async def _persist_last_error(server_id: int, err: str | None) -> None:
                        exc_info=True)
 
 
+async def _has_tool(key: str) -> bool:
+    async with db_session.AsyncSessionLocal() as db:
+        return await db.get(Tool, key) is not None
+
+
 class MCPProxyExecutor:
     # The tool loop's backstop. S1: a call may first wait on its card (approvals.TIMEOUT_S), as Hands'
     # do; then 130 s, which CALL_BOUND_S ends first for a stuck call (0.1.61 §B1); then its pictures' reading.
@@ -238,8 +243,10 @@ class MCPProxyExecutor:
     def _only_reads(self, srv: MCPServer) -> bool:
         """Whether this tool is known to just read: the hints the gate goes by (`_approve`), or graded so by hand
         (catalog.py). Never guessed from its name."""
-        from server.mcp.catalog import manual_tier
+        from server.mcp.catalog import manual_tier, runs_code
         from server.mcp.discovery import may_destroy, read_only
+        if runs_code(srv, self.external_name):
+            return False
         return read_only(self.annotations) or (not may_destroy(srv, self.external_name, self.annotations)
                                                and manual_tier(srv, self.external_name) == "safe")
 
@@ -278,13 +285,17 @@ class MCPProxyExecutor:
         kind of its own, `destructive` (hands-off design, D3): no mode answers it (`user_only`), and its yes for the
         conversation covers every such tool of this server, seen yet or not (the user's decision of 2026-12-19: each
         server asks once). Its yes and an ordinary tool's never stand for each other.
-        A browser of its own (`catalog.isolated_browser`) is asked about less under "Ask only when risky" (the owner,
-        2026-12-20): its card starts on the conversation, and the tools that change only how a page is shown there
-        (`catalog.shows_only`) run with none, under "Full access" too.
+        A browser of its own (`catalog.isolated_browser`) is asked about less under "Ask only when risky" (the designer's
+        decision of 2026-12-20, under the owner's "ask once per server" of 2026-12-19): its card starts on the
+        conversation, and the tools that change only how a page is shown there (`catalog.shows_only`) run with none, under
+        "Full access" too.
+        One that runs code on this Mac outside the sandbox (`catalog.runs_code`) asks at each call, this time only, with
+        the code on its card, whatever its hints say, and neither the server's yes nor one of its own answers for it (the
+        designer's decision of 2026-12-20).
         With nobody to ask (a scheduled run) only read-only runs: the check above comes first (⓪Plan (i)). None means
         go ahead; otherwise the refusal, which never reached the server (`executed: False`) and is Arslan's own words."""
         from server.mcp import catalog
-        from server.mcp.discovery import may_destroy, mcp_server_key, read_only, says_it_changes
+        from server.mcp.discovery import may_destroy, mcp_server_key, mcp_tool_key, read_only, says_it_changes
         from server.services import background_jobs, permissions, personal_context
         from server.ws import protocol
         detail = json.dumps(args or {}, ensure_ascii=False)
@@ -298,8 +309,9 @@ class MCPProxyExecutor:
         from server.services import card_purpose
         # ACM (P2, SMART-8): the heading in the user's language; a tool that may delete or change
         # things says so, so its card never reads as a harmless call's.
-        harmful = may_destroy(srv, self.external_name, self.annotations)
-        words = "mcpTool" if not harmful else "mcpDestructive" if says_it_changes(self.annotations) else "mcpUnsaid"
+        runs_code = catalog.runs_code(srv, self.external_name)
+        harmful = runs_code or may_destroy(srv, self.external_name, self.annotations)
+        words = "mcpRunsCode" if runs_code else "mcpTool" if not harmful else "mcpDestructive" if says_it_changes(self.annotations) else "mcpUnsaid"
         title = card_purpose.names_heading(words, await card_purpose.language(),
                                            server=untrusted.clean_name(srv.label, 80) or "MCP",
                                            tool=untrusted.clean_name(self.external_name, 128) or "tool")
@@ -309,7 +321,16 @@ class MCPProxyExecutor:
         shown = label_of(srv)
         model_title = f"Use {shown}\u2019s {self.external_name}?"
         extra = {"mcp_server": srv.label, "mcp_tool": self.external_name}
-        if read_only(self.annotations):
+        if runs_code:
+            # Only `code`, the one argument the card shows: a `filename` would run a file nobody sees there.
+            code = (args or {}).get("code")
+            if set(args or {}) != {"code"} or not isinstance(code, str) or not code.strip():
+                return self._refusal("code_not_shown",
+                                     f"Not sent: {shown}\u2019s {self.external_name} runs code on the user's Mac, so the "
+                                     "card must show all of it. Pass the code itself in `code`, with no `filename` and "
+                                     "nothing else.")
+            detail = card_purpose.shown_code(code)
+        elif read_only(self.annotations):
             await permissions.record_standing(permissions.Request(
                 kind="mcp_tool", target=self.key, title=title, model_title=model_title, detail=detail,
                 extra=extra), ctx, by="mode")
@@ -329,8 +350,15 @@ class MCPProxyExecutor:
                 extra=extra), ctx, by="mode")
             return None
         frame = protocol.propose_action(uuid.uuid4().hex, "mcp_tool", target, detail)
-        if harmful:     # red on the web, never from the island, "delete" on the phone
+        if runs_code:
+            frame["runs_code"] = True       # the window draws the detail as code
+            req = permissions.Request(kind="destructive", target=self.key, title=title, model_title=model_title,
+                                      detail=detail, user_only=True, once_only=True, never_joined=True,
+                                      extra=extra, frame=frame)
+        elif harmful:     # red on the web, never from the island, "delete" on the phone
             frame["server_name"] = card_purpose.short_name(srv.label) or "MCP"     # for the words of its choices
+            if catalog.runs_code(srv, catalog.RUNS_CODE) and await _has_tool(mcp_tool_key(srv.id, catalog.RUNS_CODE)):
+                frame["still_asks"] = catalog.RUNS_CODE     # the conversation's yes doesn't cover it: the card says so
             req = permissions.Request(kind="destructive", target=self.key, title=title, model_title=model_title,
                                       detail=detail, user_only=True, grant_target=mcp_server_key(srv),
                                       conversation_first=catalog.isolated_browser(srv),

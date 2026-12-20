@@ -179,6 +179,10 @@ NEVER_AUTO: tuple[HardRule, ...] = (
     # answered for the conversation (all that server's such tools), so it is not once only; no mode answers it (`Request.user_only`).
     HardRule("mcp-destructive", "user-only", "permissions", "server.services.hard_rules:never_auto",
              _T + "test_mcp_destructive_grant.py::test_no_mode_answers_the_card_and_a_grant_answers_in_each"),
+    # The designer's decision of 2026-12-20: the MCP tool that runs code outside the sandbox (`catalog.runs_code`) is asked
+    # at each call; the server's yes doesn't answer for it.
+    HardRule("mcp-runs-code", "once-only", "permissions", "server.mcp.executor:MCPProxyExecutor",
+             _T + "test_mcp_runs_code.py::test_each_call_asks_this_time_only_whatever_was_allowed_before"),
     HardRule("unknown-kind", "fails-closed", "permissions", f"{_PERMS}:_check",
              _T + "test_permissions.py::test_an_unknown_kind_raises_before_anything_is_asked_stored_or_recorded"),
     # HR-2a: the run_later kind is once only (the row above); a write request naming such a file is never auto too.

@@ -37,7 +37,7 @@ const SERVER_HEADINGS: Record<string, readonly string[]> = { desktop_app: ["app"
   mac_script: ["app", "app_risky", "opaque", "money"] };
 
 export default function ActionApprovalCard({ kind, target, detail, expiresAt, options, alwaysLabel, title, why, permKind,
-  preselect, serverName, background, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: {
+  preselect, serverName, stillAsks, runsCode, background, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: {
   kind: string; target: string; detail: string;
   /** SUB3: a sub-session asks (the frame's `sub_session`). */
   subSession?: boolean;
@@ -50,6 +50,8 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
   options?: string[]; alwaysLabel?: string; title?: string; why?: string; permKind?: string; background?: boolean;
   /** The choice the server starts this card on, and the MCP server its words name (frame `preselect`, `server_name`). */
   preselect?: "conversation"; serverName?: string;
+  /** The tool that server's yes doesn't cover (`still_asks`), and whether the detail is code a yes runs (`runs_code`). */
+  stillAsks?: string; runsCode?: boolean;
   /** An answer is on its way: the card is inert (its buttons, its keys and its note). */
   busy?: boolean;
   queue?: AskQueuePosition; onOpenContext?: () => void;
@@ -97,7 +99,11 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
   // (or the target) is the heading itself, and is not said twice.
   const subject = known || !modelLine ? "" : (frameTitle || target);
   // ACM (P2): a run-later card's detail is the path and the text written, lines kept as they will be in the file.
-  const detailLine = !detail ? null : kind === "run_later"
+  const detailLine = !detail ? null : runsCode
+    // Every line, none folded, in the order it runs: right-to-left letters don't reorder the code around them.
+    ? <pre data-testid="action-code" dir="ltr" style={{ unicodeBidi: "bidi-override" }}
+        className="whitespace-pre-wrap break-all rounded-[10px] bg-surface-raised px-3 py-2.5 font-mono text-[12px] text-foreground">{detail}</pre>
+    : kind === "run_later"
     ? <pre data-testid="action-run-later-text" className="whitespace-pre-wrap break-all font-mono text-[12px] text-muted-foreground">{detail}</pre>
     : <p className="text-[13px] text-muted-foreground">{detail}</p>;
   // Allow is red for a step that pays or cannot be undone (plan R14: the kit's one RED_KINDS, shared with the command card).
@@ -136,7 +142,7 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
       options={<ScopeChoice options={offered} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
         conversationLabel={permKind === "mcp_tool" ? t("kit.scope.anyToolUse")
           : serverCard && !serverName ? t("kit.scope.anyServerDelete") : undefined}
-        conversationServer={serverCard ? serverName : undefined} subSession={subSession}
+        conversationServer={serverCard ? serverName : undefined} stillAsks={stillAsks} subSession={subSession}
         testId="action-scope" />}
       extra={<DeclineNote testId="action-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(note) : onCancel())} />}

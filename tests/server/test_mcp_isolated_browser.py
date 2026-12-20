@@ -1,5 +1,5 @@
 """A browser of its own (the reviewed `@playwright/mcp`, started with `--isolated`) is asked about less under "Ask only when
-risky" (the owner, 2026-12-20): its card starts on "In this conversation" (the frame's `preselect`), and the two tools that
+risky" (the designer's decision of 2026-12-20, under the owner's "ask once per server" of 2026-12-19): its card starts on "In this conversation" (the frame's `preselect`), and the two tools that
 change only how a page is shown run with no card. A real process stands in for the server, started under the command line
 each case names, and says what Playwright says: every tool that isn't a read is `destructiveHint: true`. The near misses
 differ from the match in one thing each."""
@@ -10,16 +10,18 @@ import textwrap
 import pytest
 
 from server import crypto
+from server.db.companion_models import ConversationContext
 from server.db.models import MCPServer, PermissionGrant, Tool
 from server.mcp import catalog, discovery, session, spawn_env
 from server.services import approvals, permissions
 from server.services import personal_context as pc
+from server.ws import protocol
 from tests.server.test_mcp_destructive_grant import _in_mode, _loop
 from tests.server.test_s1_mcp_approval import Asker, _rows, _run, mcp, no, yes  # noqa: F401 — the fixture
 
 NPX, PACKAGE = "npx", "@playwright/mcp@latest"
 ACTS = ("browser_resize", "browser_emulate_media", "browser_navigate", "browser_evaluate", "browser_click", "browser_type",
-        "browser_file_upload", "browser_run_code_unsafe", "browser_close")
+        "browser_file_upload", "browser_close")
 SHOWS = ACTS[:2]
 MATCHES = [
     (NPX, ["-y", PACKAGE, "--isolated"], {}), (NPX, ["@playwright/mcp", "--headless", "--isolated"], {}),
@@ -51,7 +53,7 @@ FAKE = """
         return [t.Tool(name=n, description=n, inputSchema={"type": "object"},
                        annotations=t.ToolAnnotations(title=n, readOnlyHint=n == "browser_snapshot",
                                                      destructiveHint=n != "browser_snapshot", openWorldHint=True))
-                for n in ["browser_snapshot", *json.loads(%r)]]
+                for n in ["browser_snapshot", "browser_run_code_unsafe", *json.loads(%r)]]
 
     @app.call_tool()
     async def call(name, args):
@@ -97,7 +99,7 @@ async def started(mcp, tmp_path, monkeypatch):  # noqa: F811
             srv.label, srv.command, srv.args = "playwright", command, args
             srv.env = crypto.encrypt(json.dumps(env)) if env else None
             await db.commit()
-        assert len(await discovery.connect_and_discover(2)) == len(ACTS) + 1
+        assert len(await discovery.connect_and_discover(2)) == len(ACTS) + 2
         return maker
     yield start
     await session.manager.drop(2)
@@ -118,6 +120,7 @@ async def test_a_browser_of_its_own_asks_once_and_its_view_not_at_all(started, m
                 assert said == tool and ran[-len(runs_args):] == runs_args
                 row = (await _rows(maker))[-1]
                 assert (row.decided_by, row.decision, row.scope, row.grant_id) == ("mode", "allow", None, None)
+                assert row.target == discovery.mcp_tool_key(2, tool)
             for tool in ACTS[2:]:
                 _, [card] = await _call(tool, no())
                 assert (card["perm_kind"], card["options"], card["server_name"]) == ("destructive", asked_first, "playwright")
@@ -144,6 +147,33 @@ async def test_ask_every_step_plan_and_nobody_to_ask_keep_their_own_rules(starte
     for tool in SHOWS:
         asker = Asker()
         assert (await _loop(discovery.mcp_tool_key(2, tool), asker, {"width": 1}))["code"] == "plan_mode" and asker.frames == []
+
+
+@pytest.mark.real_mcp
+async def test_the_view_tools_go_by_this_conversations_mode_as_it_stands(started, monkeypatch):
+    """Its own choice, not the default's; and "Ask only when risky" where it can't apply (no sandbox) is "Ask every step"."""
+    maker = await started(*MATCHES[0])
+    async with maker() as db:
+        db.add(ConversationContext(id="mine", permission_mode="ask"))
+        await db.commit()
+    assert (await permissions.mode_for(None)).chosen != "ask"                   # or this shows nothing
+    with _talking_to("mine"):
+        assert len((await _call("browser_resize", no()))[1]) == 1
+    _in_mode(monkeypatch, "ask_risky")
+
+    async def no_sandbox(check_save=False):
+        return "no_sandbox"
+    monkeypatch.setattr(permissions, "_fallback", no_sandbox)
+    _, [card] = await _call("browser_resize", no())
+    assert "preselect" not in card
+
+
+@pytest.mark.real_mcp
+async def test_a_view_tools_arguments_too_long_to_show_are_refused_first(started, monkeypatch):
+    await started(*MATCHES[0])
+    _in_mode(monkeypatch, "ask_risky")
+    out, cards = await _call("browser_resize", args={"a": "x" * (protocol.DETAIL_MAX + 1)})
+    assert (out.get("code"), cards) == ("too_long_to_show", [])
 
 
 @pytest.mark.real_mcp

@@ -140,6 +140,39 @@ describe("the choice the server starts a card on (`preselect`)", () => {
   });
 });
 
+describe("a tool that runs code on the Mac", () => {
+  const frame = FRAMES["ask_risky-code"];
+  it("shows every line of the code as code, draws no choice and sends this time", () => {
+    const send = show(frame);
+    const code = screen.getByTestId("action-code");
+    expect([code.tagName, code.textContent, code.getAttribute("dir"), code.style.unicodeBidi]).toEqual(["PRE", frame.detail, "ltr", "bidi-override"]);
+    expect(code.closest("details")).toBeNull();
+    expect(screen.getByTestId("action-card")).toHaveTextContent("Let playwright run this code on this Mac, outside Arslan’s sandbox?");
+    expect(screen.getByTestId("action-card").dataset.irreversible).toBe("true");
+    expect(rows()).toEqual([]);
+    fireEvent.click(screen.getByTestId("action-allow"));
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+  });
+  it("is drawn so by the field only", () => {
+    show({ ...frame, runs_code: "yes" });
+    expect(screen.queryByTestId("action-code")).toBeNull();
+  });
+  it("the server's other cards say it still asks, in every language, and only where the server has it", async () => {
+    for (const lang of LANGS) {
+      await i18n.changeLanguage(lang);
+      expect(i18n.exists("kit.scope.serverToolsStillAsks", { lng: lang, fallbackLng: false } as never)).toBe(true);
+      show(FRAMES["ask_risky-beside-code"]);
+      expect(screen.getByTestId("action-scope-covers"), lang).toHaveTextContent(
+        String(i18n.t("kit.scope.serverToolsStillAsks", { tool: "\u2068browser_run_code_unsafe\u2069" })));
+      cleanup();
+      useArslanStore.setState(initialArslanState(), true);
+    }
+    await i18n.changeLanguage("en");
+    show(FRAMES["ask_risky-isolated"]);
+    expect(screen.getByTestId("action-scope-covers").textContent).toMatch(/used yet or not\.\s*$/);
+  });
+});
+
 describe("an ordinary MCP tool's card is as it was", () => {
   it.each(["ask", "ask_risky"] as const)("%s: not red, starts on the conversation, which covers that tool only", (mode) => {
     const send = show(FRAMES[`${mode}-ordinary`]);

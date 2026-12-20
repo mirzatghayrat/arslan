@@ -266,10 +266,20 @@ async def test_the_web_tests_frames_are_the_ones_the_server_builds(mcp, monkeypa
     with permissions.asking_with(asker):
         await _run("mcp_2__browser_navigate", {"url": "https://example.com"})
     built["ask_risky-isolated"] = {k: v for k, v in asker.frames[0].items() if k not in ("call_id", "dedupe", "expires_at")}
+    async with maker() as db:
+        db.add(Tool(key="mcp_2__browser_run_code_unsafe", toolset_key="mcp_2", description="d", tier="orchestrator",
+                    status="wired", input_schema={}, external_name="browser_run_code_unsafe", annotations=HARMFUL))
+        await db.commit()
+    asker = Asker(yes(), yes())
+    with permissions.asking_with(asker):
+        await _run("mcp_2__browser_navigate", {"url": "https://example.com"})
+        await _run("mcp_2__browser_run_code_unsafe", {"code": "async (page) => {\n  return page.url();\n}"})
+    for name, frame in zip(("beside-code", "code"), asker.frames, strict=True):
+        built[f"ask_risky-{name}"] = {k: v for k, v in frame.items() if k not in ("call_id", "dedupe", "expires_at")}
     if os.environ.get("ARSLAN_WRITE_FRAMES"):
         FRAMES.parent.mkdir(exist_ok=True)
         FRAMES.write_text(json.dumps(built, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    assert json.loads(FRAMES.read_text(encoding="utf-8")) == built and len(built) == 9
+    assert json.loads(FRAMES.read_text(encoding="utf-8")) == built and len(built) == 11
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -349,6 +359,18 @@ async def test_the_real_card_keeps_its_warning_under_long_names(mcp):  # noqa: F
         await _run(key)
     assert asker.frames[0]["title"].endswith("? The server doesn’t say whether it changes or deletes things")
     assert asker.frames[0]["title"].startswith("Use LLL")
+
+
+@pytest.mark.parametrize("label, shown", [("a\u202eb\u200bc", "abc"), ("a\nb\x07c", "a bc"), ("S" * 80, "S" * 39 + "\u2026"), ("", "MCP")])
+async def test_the_servers_name_in_the_choices_is_cleaned_and_short(mcp, label, shown):  # noqa: F811
+    maker, _ = mcp
+    async with maker() as db:
+        (await db.get(MCPServer, 2)).label = label
+        await db.commit()
+    asker = Asker(no())
+    with permissions.asking_with(asker):
+        await _run(KEY)
+    assert asker.frames[0]["server_name"] == shown, ascii(asker.frames[0]["server_name"])
 
 
 async def test_removing_the_server_takes_the_yes_with_it(mcp):  # noqa: F811
@@ -580,7 +602,7 @@ def test_only_the_mcp_card_asks_as_destructive():
             if isinstance(node, ast.keyword) and node.arg == "kind" and any(
                     isinstance(n, ast.Constant) and n.value == "destructive" for n in ast.walk(node.value)):
                 found.append(str(path.relative_to(ROOT)))
-    assert found == ["server/mcp/executor.py"]
+    assert found == ["server/mcp/executor.py"] * 2                                # the second: code, this time only
     assert permissions.grant_is_live("destructive", "mcp_server:2:x")
     assert not permissions.grant_is_live("destructive", KEY) and not permissions.grant_is_live("destructive", "/a/file")
     assert discovery.mcp_tool_key(2, "delete_file") == KEY

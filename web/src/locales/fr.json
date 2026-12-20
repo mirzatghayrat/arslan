@@ -1249,6 +1249,7 @@
       "serverTools": "Ne plus demander dans cette conversation pour ce type d’outils de {{server}}",
       "serverToolsSub": "Ne plus demander dans cette sous-session pour ce type d’outils de {{server}}",
       "serverToolsCovers": "Couvre tout outil de {{server}} non marqué inoffensif, avec n’importe quels arguments, déjà utilisé ou non.",
+      "serverToolsStillAsks": "{{tool}}, qui exécute du code, demande toujours à chaque fois.",
       "anyServerDelete": "tous les outils de ce serveur qui peuvent supprimer ou modifier des choses ou qui ne l’indiquent pas (même ceux pas encore utilisés)",
       "always": "Toujours : {{label}}"
     },
@@ -1493,7 +1494,7 @@
     "plan": "Planifier",
     "planLine": "Lit et écrit un plan. Les commandes s’exécutent sans demander, en lecture seule et hors ligne. Ne change rien tant que vous n’appuyez pas sur Démarrer.",
     "ask": "Demander à chaque étape",
-    "askLine": "Vous demande avant chaque commande et chaque modification, sauf si vous avez autorisé cette conversation sur la carte.",
+    "askLine": "Vous demande avant chaque commande et chaque modification, sauf si une réponse précédente sur une carte la couvre.",
     "askRisky": "Demander seulement si risqué",
     "askRiskyLine": "Les modifications dans le dossier de travail et les commandes sûres s’exécutent. Tout ce qui est risqué vous demande d’abord.",
     "fullAccess": "Accès complet",

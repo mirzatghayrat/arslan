@@ -100,13 +100,15 @@ export function offeredScopes(options: string[] | undefined, permKind?: string):
  *  yes will send (`scopeToSend`), so a value the card does not show ticks its default. One choice
  *  (or none) needs no picker, so nothing is drawn — except Always, which is drawn even alone: it
  *  is only ever sent by being picked where the person can see it. */
-export function ScopeChoice({ options, value, onChange, alwaysLabel, conversationLabel, conversationServer, subSession, testId = "ask-scope" }: {
+export function ScopeChoice({ options, value, onChange, alwaysLabel, conversationLabel, conversationServer, stillAsks, subSession, testId = "ask-scope" }: {
   options: string[] | undefined; value: string; onChange: (v: string) => void; alwaysLabel?: string;
   /** What "In this conversation" covers when that is more than the request on the card (every command of its kind, any
    *  scheduled task, any file in the folder): said on the choice, as "Always" says its literal scope. */
   conversationLabel?: string;
   /** The MCP server whose tools "In this conversation" covers: named on the choice, with a line under it that says which. */
   conversationServer?: string;
+  /** That server's tool the yes doesn't cover, said on the same line. */
+  stillAsks?: string;
   /** SUB3: a sub-session's card, shown in the conversation that started it: the grant is the sub-session's, not this one's. */
   subSession?: boolean; testId?: string;
 }) {
@@ -119,7 +121,8 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
   const words = (o: string) => scopeWords(t, o, { alwaysLabel, conversationLabel, conversationServer, subSession, step: look.look === "step" });
   const covers = (o: string) => o === "conversation" && conversationServer ? (
     <span data-testid={`${testId}-covers`} className="block text-[12.5px] text-muted-foreground">
-      {t("kit.scope.serverToolsCovers", { server: isolate(conversationServer) })}</span>) : null;
+      {t("kit.scope.serverToolsCovers", { server: isolate(conversationServer) })}
+      {stillAsks ? ` ${t("kit.scope.serverToolsStillAsks", { tool: isolate(stillAsks) })}` : null}</span>) : null;
   // D6: what the yes will say on its folded row is the ticked row's words, as drawn.
   const noteScope = look.noteScope;
   const tickedWords = ticked ? words(ticked) : "";

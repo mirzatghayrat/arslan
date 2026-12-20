@@ -550,7 +550,8 @@ def decline_pending(call_ids: set[str], note: str, *, source: str,
 
     `source` is the surface that typed — "mac" for a window, "phone" for a message the phone sent
     during its turn — and every screen is told so (`card_resolved`): a card the phone answered
-    must not read "answered on Mac" (PR 2b plan review). Like `answer`, anything else is "mac".
+    must not read "answered on Mac" (PR 2b plan review). Anything else is "mac": unlike in `answer`, that gives
+    nothing away, since this only declines.
 
     With `mine` (call_id → how many of the card's waiters are the caller's), a card someone else
     waits on too — a job that asked the identical question — is left open for them: the caller
