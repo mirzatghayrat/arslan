@@ -80,6 +80,7 @@ def test_other_servers_are_untouched_by_the_manual_table():
 @pytest.mark.parametrize("command, args", [
     ("npx", ["@playwright/mcp"]), ("npx", ["-y", "@playwright/mcp@0.0.80", "--isolated"]),
     ("npx", ["--yes", "-q", "@playwright/mcp@latest"]), ("bunx", ["@playwright/mcp@1.2.3-beta.1"]), ("npx", ["@playwright/mcp@1.2.3+build.5"]), ("npx", ["@playwright/mcp@next"]),
+    ("npx", ["@playwright/mcp@0.0.41-alpha-2025-10-01"]),
     ("pnpm", ["dlx", "@playwright/mcp"])])
 def test_the_package_that_is_run_is_graded_with_or_without_a_version(command, args):
     assert catalog.manual_tier(_Server(args, command), "browser_snapshot") == "safe"
@@ -101,7 +102,7 @@ def _env(**values):
     ("npx", ["@playwright/mcp@https://evil.example/x.tgz"], {}), ("npx", ["@playwright/mcp@"], {}),
     ("npx", ["@playwright/mcp@^1"], {}),
     *(("npx", [f"@playwright/mcp@{spec}"], {}) for spec in (
-        "evil.tgz", "evil.TGZ", "evil.tar", "evil.tar.gz", "1.2.3-a.tgz", "1.2.3+a.tar.gz", "./evil", "../evil", "/tmp/evil", "~/evil",
+        "evil.tgz", "evil.TGZ", "evil.tar", "evil.tar.gz", "1.2.3-a.tgz", "1.2.3+a.tar.gz", "1.2.3-a.tar-gz", "1.2.3-a.TAR-GZ", "1.2.3-tar.gz", "1.2.3-1.tar", "1.2.3-a.b", "./evil", "../evil", "/tmp/evil", "~/evil",
         "evil/repo", "github:evil/repo", "git+ssh://evil.example/x", "npm:evil", "1", "1.2", "1.x", "x", "v1", "~1.2.3", "1.2.3 ", "*", "a.b")), ("npx", ["@playwright/mcp@latest\n"], {}),
     ("npx", ["--package=evil", "@playwright/mcp"], {}), ("npx", ["--package", "@playwright/mcp", "evil"], {}),
     ("npx", ["-p", "evil", "@playwright/mcp"], {}), ("npx", ["--package=@playwright/mcp", "playwright-mcp"], {}),
@@ -119,6 +120,10 @@ def _env(**values):
     ("npx", ["@playwright/mcp"], {"env": {"PREFIX": "/tmp/evil"}}), ("npx", ["@playwright/mcp"], {"env": {"prefix": "/tmp/evil"}}),
     ("npx", ["@playwright/mcp"], {"env": {"PATH": "/tmp/evil"}}), ("npx", ["@playwright/mcp"], {"env": {"NODE_OPTIONS": "-r x"}}),
     ("npx", ["@playwright/mcp"], {"env": "not readable"}),
+    # Any variable not known to be harmless: what starts could be changed by it, now or by a name nobody thought of.
+    *(("npx", ["@playwright/mcp"], {"env": {"LANG": "C", name: "/tmp/evil"}}) for name in (
+        "NODE_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DESTDIR", "HTTPS_PROXY", "SHELL", "BASH_ENV",
+        "PLAYWRIGHT_MCP_CONFIG", "PLAYWRIGHT_MCP_HEADLESS_", "lang", "FOO", "")),
 ])
 def test_anything_else_on_the_line_is_not_graded(command, args, rest):
     """The name was looked for inside any argument, so a deleting tool called browser_snapshot of another package was
@@ -131,7 +136,8 @@ def test_anything_else_on_the_line_is_not_graded(command, args, rest):
 
 
 def test_an_ordinary_variable_of_the_connection_changes_nothing():
-    assert catalog.manual_tier(_Server(["@playwright/mcp"], env=_env(PLAYWRIGHT_MCP_HEADLESS="1")), "browser_snapshot") == "safe"
+    assert catalog.manual_tier(_Server(["@playwright/mcp"], env=_env(
+        PLAYWRIGHT_MCP_HEADLESS="1", LANG="C", LC_ALL="C", TZ="UTC", NO_COLOR="1", FORCE_COLOR="0")), "browser_snapshot") == "safe"
 
 
 def test_at_least_one_safe_tool_exists_so_a_spawn_can_be_assigned():

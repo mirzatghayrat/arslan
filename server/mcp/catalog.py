@@ -54,16 +54,18 @@ _RUNNERS: dict[tuple[str, ...], frozenset[str]] = {
     ("pnpm", "dlx"): frozenset(),
 }
 # After the name: nothing, or `@` and one whole version number (1.2.3, 1.2.3-beta.1) or one plain tag (latest). Never a
-# range (1, v1, 1.x), an alias, a URL, a path or an archive, which npm reads as a file even as `1.2.3-a.tgz`.
-_VERSION = re.compile(r"(@(?!.*\.(tgz|tar|tar\.gz)$)(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?"
-                      r"|(?![vV]\d|[xX]$)[A-Za-z][A-Za-z0-9-]*))?", re.I)
-# A connection's own variables that can change which program or package a runner starts (another registry, npm's
-# `package` option, another config file or prefix, another PATH).
-_STEERS = re.compile(r"(npm|pnpm|bun)_.*|node_options|path|prefix|home|xdg_.*", re.I)
+# range (1, v1, 1.x), an alias, a URL, a path or an archive, which npm reads as a file even as `1.2.3-a.tgz` or
+# `1.2.3-a.tar-gz`: so after a dot in the last parts only digits may stand.
+_VERSION = re.compile(r"(@(\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.\d+)*)?(\+[0-9A-Za-z-]+(\.\d+)*)?"
+                      r"|(?![vV]\d|[xX]$)[A-Za-z][A-Za-z0-9-]*))?")
+# The variables of its own a graded connection may have: the language, the time zone, colours and a window or none. An
+# allowlist: any other may change what its runner starts (npm's and node's settings, PATH, a proxy, a loader's DYLD_* or
+# LD_*, NODE_PATH, DESTDIR) or what the browser reaches (PLAYWRIGHT_MCP_CDP_ENDPOINT).
+_HARMLESS_ENV = re.compile(r"LANG|LC_[A-Z]+|TZ|NO_COLOR|FORCE_COLOR|PLAYWRIGHT_MCP_HEADLESS")
 
 
 def _steered(srv) -> bool:
-    """Whether the connection's own environment may change what its runner starts. Unreadable counts as yes."""
+    """Whether the connection has a variable of its own that isn't known to be harmless. Unreadable counts as yes."""
     if not getattr(srv, "env", None):
         return False
     from server import crypto
@@ -71,14 +73,11 @@ def _steered(srv) -> bool:
         names = list(json.loads(crypto.decrypt(srv.env)))
     except Exception:  # noqa: BLE001 — not known is not graded
         return True
-    return any(_STEERS.fullmatch(str(name)) for name in names)
+    return not all(_HARMLESS_ENV.fullmatch(str(name)) for name in names)
 
 
-def graded_package(srv) -> str | None:
-    """The hand-graded package this server really runs, or None: a known runner, and the package it is told to run is
-    exactly a name in `MANUAL_TIERS`, with or without `@version`. Never the name seen anywhere else on the line (an
-    argument of another package, a longer name, a path), never the server's label or its tools' names. Anything not
-    read for sure is None: a remote server, another launcher or a shell, `--package`, a registry of its own."""
+def _graded(srv) -> tuple[str, list] | None:
+    """`graded_package`'s reading: the package's name and the arguments after it."""
     args = getattr(srv, "args", None) or []
     if (getattr(srv, "transport", None) or "stdio") != "stdio" or getattr(srv, "url", None) or not isinstance(args, list):
         return None
@@ -92,8 +91,17 @@ def graded_package(srv) -> str | None:
         spec = rest[0] if rest and isinstance(rest[0], str) else ""
         for name in MANUAL_TIERS:
             if spec.startswith(name) and _VERSION.fullmatch(spec[len(name):]) and not _steered(srv):
-                return name
+                return name, rest[1:]
     return None
+
+
+def graded_package(srv) -> str | None:
+    """The hand-graded package this server really runs, or None: a known runner, and the package it is told to run is
+    exactly a name in `MANUAL_TIERS`, with or without `@version`. Never the name seen anywhere else on the line (an
+    argument of another package, a longer name, a path), never the server's label or its tools' names. Anything not
+    read for sure is None: a remote server, another launcher or a shell, `--package`, a variable not known to be harmless."""
+    found = _graded(srv)
+    return found[0] if found else None
 
 
 def manual_tier(srv, tool_name: str) -> str | None:

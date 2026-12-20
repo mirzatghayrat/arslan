@@ -148,3 +148,5 @@ async def test_stop_leaves_a_window_card_another_of_its_asks_still_waits_on():
     pending.waiters = 0                                       # close_card unregistered it: nobody waits
     assert ws_arslan._window_copy_after(pending, unanswered, mine=0, typed=False, stopped=True) == "close"
     assert ws_arslan._window_copy_after(pending, unanswered, mine=0, typed=False, stopped=False) is None
+    for by, copy in (("mac", None), ("inbox", "close"), (approvals.UNKNOWN_SOURCE, "close")):      # answered elsewhere
+        assert ws_arslan._window_copy_after(pending, {**unanswered, "by": by}, mine=0, typed=False, stopped=False) == copy
