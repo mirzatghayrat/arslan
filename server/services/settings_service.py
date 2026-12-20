@@ -508,6 +508,14 @@ async def default_permission_mode(session: AsyncSession) -> str:
     return raw if raw in MODES else "ask"
 
 
+async def default_mode_unread(session: AsyncSession) -> bool:
+    """Whether the stored default isn't a known mode, so `default_permission_mode` reads "ask" though nobody chose it
+    (the window says so). Changes no decision."""
+    from server.services.permissions import MODES
+    raw = await _get_raw(session, "default_permission_mode")
+    return raw is not None and raw not in MODES
+
+
 async def background_job_budget(session: AsyncSession) -> str:
     """The work budget tier (0.1.43 for background jobs; K4a, v0.1.63: for chat turns too):
     lean | standard | ample. Anything else is the default tier. The key keeps its 0.1.43 name."""

@@ -18,10 +18,10 @@ import ja from "../locales/ja.json";
 import zh from "../locales/zh.json";
 
 const LINES = [
-  ["askRisky", en.modes.askRiskyLine],
-  ["ask", en.modes.askLine],
   ["plan", en.modes.planLine],
+  ["askRisky", en.modes.askRiskyLine],
   ["fullAccess", en.modes.fullAccessLine],
+  ["ask", en.modes.askLine],          // listed only while it is the stored mode (v0.1.67)
 ] as const;
 
 let i18n: I18n;
@@ -34,8 +34,9 @@ beforeEach(async () => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-function renderPill() {
-  const state: ModeState = { own: null, chosen: "ask_risky", mode: "ask_risky", fallback: "", previous: null };
+function renderPill(key?: string) {
+  const chosen = key === "ask" ? "ask" : "ask_risky";
+  const state: ModeState = { own: null, chosen, mode: chosen, fallback: "", previous: null };
   const pm = { state, defaultMode: "ask", saveFailed: false, inherited: false, pick, start: vi.fn() } as
     unknown as PermissionModeControl;
   render(<I18nextProvider i18n={i18n}><PermissionModePill pm={pm} /></I18nextProvider>);
@@ -53,7 +54,7 @@ describe("mode menu descriptions behind an info button", () => {
     renderPill();
     for (const [, line] of LINES) expect(visibleWith(line)).toEqual([]);
     expect(screen.queryByRole("tooltip")).toBeNull();
-    for (const key of ["askRisky", "ask", "plan", "fullAccess"] as const) {
+    for (const key of ["plan", "askRisky", "fullAccess"] as const) {
       expect(screen.getByRole("menuitemradio", { name: new RegExp(`^${en.modes[key]}\\b`) })).toBeTruthy();
     }
     expect(screen.getByRole("menuitemradio", { checked: true }).getAttribute("aria-labelledby")).toBeTruthy();
@@ -65,7 +66,7 @@ describe("mode menu descriptions behind an info button", () => {
   it.each(LINES)("%s: hovering the info button shows the full, unchanged description; leaving hides it",
     (key, line) => {
       vi.useFakeTimers();
-      renderPill();
+      renderPill(key);
       const button = info(en.modes[key]);
       fireEvent.mouseEnter(button);
       expect(screen.getByRole("tooltip").textContent).toBe(line);
@@ -100,7 +101,7 @@ describe("mode menu descriptions behind an info button", () => {
 
   it("Escape closes the description and leaves the menu open", () => {
     renderPill();
-    const button = info(en.modes.ask);
+    const button = info(en.modes.askRisky);
     fireEvent.click(button);
     fireEvent.keyDown(button, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).toBeNull();
@@ -109,7 +110,7 @@ describe("mode menu descriptions behind an info button", () => {
 
   it("a click outside closes it; a click inside the description keeps it and the menu", () => {
     renderPill();
-    fireEvent.click(info(en.modes.ask));
+    fireEvent.click(info(en.modes.askRisky));
     fireEvent.mouseDown(screen.getByRole("tooltip"));
     expect(screen.getByRole("tooltip")).toBeTruthy();
     expect(screen.getByRole("menu")).toBeTruthy();
@@ -156,12 +157,12 @@ describe("round 1", () => {
 
   it("Escape with focus on a row closes a hovered description only; a second Escape closes the menu", () => {
     renderPill();
-    act(() => row(en.modes.ask).focus());
+    act(() => row(en.modes.askRisky).focus());
     fireEvent.mouseEnter(info(en.modes.plan));
-    fireEvent.keyDown(row(en.modes.ask), { key: "Escape" });
+    fireEvent.keyDown(row(en.modes.askRisky), { key: "Escape" });
     expect(screen.queryByRole("tooltip")).toBeNull();
     expect(screen.getByRole("menu")).toBeTruthy();
-    fireEvent.keyDown(row(en.modes.ask), { key: "Escape" });
+    fireEvent.keyDown(row(en.modes.askRisky), { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
@@ -185,13 +186,13 @@ describe("round 1", () => {
 
   it("arrow keys from an info button go to the next / previous row", () => {
     renderPill();
-    const button = info(en.modes.ask);
+    const button = info(en.modes.askRisky);
     act(() => button.focus());
     fireEvent.keyDown(button, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(row(en.modes.fullAccess));
+    act(() => info(en.modes.askRisky).focus());
+    fireEvent.keyDown(info(en.modes.askRisky), { key: "ArrowUp" });
     expect(document.activeElement).toBe(row(en.modes.plan));
-    act(() => info(en.modes.ask).focus());
-    fireEvent.keyDown(info(en.modes.ask), { key: "ArrowUp" });
-    expect(document.activeElement).toBe(row(en.modes.askRisky));
   });
 
   it("the pointer can move from the info button into the description without it closing (WCAG 1.4.13)", () => {
@@ -212,7 +213,7 @@ describe("round 1", () => {
 // Cloud audit of 46e65acb7.
 describe("audit", () => {
   it.each(LINES)("%s: the row itself is described by the mode's line", (key, line) => {
-    renderPill();
+    renderPill(key);
     expect(screen.getByRole("menuitemradio", { name: new RegExp(`^${en.modes[key]}\\b`) }))
       .toHaveAccessibleDescription(line);
   });
@@ -244,7 +245,7 @@ describe("the info button's margin", () => {
 
   it.each(LINES)("%s: a press on the margin round the info button shows the description and never switches the mode",
     (key, line) => {
-      renderPill();
+      renderPill(key);
       const zone = margin(en.modes[key]);
       expect(zone).toHaveClass("pointer-events-auto");
       expect(zone.className).toMatch(/(^| )-ml-1 .*pl-1/);                // a 4px reach left: the gap to the name

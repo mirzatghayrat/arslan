@@ -382,6 +382,7 @@
     "orchestratorShellDesc": "Arslan erledigt Dinge im Terminal: lesen, umwandeln, bauen, Skripte ausführen. Alles, was sendet, veröffentlicht, löscht, installiert oder eine andere App steuert, fragt vorher. Passwörter aus dem Schlüsselbund lesen, sudo und Systemordner löschen ist nie erlaubt.",
     "labelDefaultPermissionMode": "Modus für neue Gespräche",
     "defaultPermissionModeDesc": "Jedes Gespräch kann ihn über die Taste an seinem Eingabefeld wechseln. Telefon und Island können ihn nicht wechseln.",
+    "defaultPermissionModeUnread": "Der gespeicherte Modus lässt sich nicht lesen. Neue Gespräche fragen deshalb bei jedem Schritt, bis du hier einen wählst.",
     "shellPolicyUndoPointer": "Hat ein Befehl im Arbeitsordner etwas geändert oder gelöscht, das du nicht wolltest, öffne ⋯ unter dieser Antwort, wähle „Diese Runde rückgängig machen…“ und dann „Dateien zurücksetzen“: Diese Dateien kommen in den Zustand vor der Runde zurück. Das geht, wenn der Arbeitsordner höchstens 20.000 Dateien und 5 GB hat, Python-Umgebungen, node_modules, Build-Ausgaben und Python-Caches nicht mitgezählt; diese werden nie zurückgeholt.",
     "labelMcpServer": "MCP-Server (eingehend)",
     "mcpServerDesc": "Erlaubt externen MCP-Clients (Claude Code, Codex) den Aufruf schreibgeschützter Tools. Standardmäßig deaktiviert; erfordert ein generiertes MCP-Token. Nur localhost.",
@@ -1509,6 +1510,9 @@
     "undoOffBanner": "Änderungen in diesem Ordner lassen sich nicht rückgängig machen: Arslan kann keinen Prüfpunkt davon speichern (zu viele oder zu große Dateien, ein anderes Laufwerk oder zu wenig freier Speicher). Schritte laufen weiter so, wie dein Modus es vorsieht, nur fragen Arslans Dateiwerkzeuge, bevor sie außerhalb von Arslans eigenem Ordner eine Datei überschreiben.",
     "sandboxOffBanner": "Vollzugriff, Sandbox aus: Befehle können deine Schlüssel lesen und das Netzwerk nutzen, die meisten laufen ohne Nachfrage. Du kannst die Sandbox in den Einstellungen einschalten.",
     "reasonHomeFolder": "Der Arbeitsordner ist dein ganzer Benutzerordner.",
+    "unreadBanner": "Fragt vorerst bei jedem Schritt: {{reason}}",
+    "reasonDefaultUnread": "Der gespeicherte Modus für neue Gespräche lässt sich nicht lesen. Wähle einen in den Einstellungen.",
+    "reasonChainUnread": "Der gespeicherte Modus dieses Gesprächs oder eines, aus dem es hervorging, lässt sich nicht lesen.",
     "start": "Starten",
     "startsIn": "Startet in {{mode}}",
     "saveFailed": "Der Modus ließ sich nicht ändern. Versuch es noch einmal."

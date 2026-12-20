@@ -382,6 +382,7 @@
     "orchestratorShellDesc": "Arslan uses the terminal to get things done: reading, converting, building, running scripts. Anything that sends, posts, deletes, installs or controls another app asks first. Reading passwords from the keychain, sudo and deleting system folders are never allowed.",
     "labelDefaultPermissionMode": "Mode for new conversations",
     "defaultPermissionModeDesc": "Each conversation can switch from the button by its input. The phone and the Island can't switch it.",
+    "defaultPermissionModeUnread": "The saved mode can’t be read, so new conversations ask every step until you choose one here.",
     "shellPolicyUndoPointer": "If a command changed or deleted something in the working folder that you didn't want, open ⋯ under that reply, choose “Undo this turn…”, then “Undo files”: those files go back to how they were before the turn. This works when the working folder has at most 20,000 files and 5 GB, not counting Python environments, node_modules, build output and Python caches; those are never put back.",
     "labelMcpServer": "MCP server (inbound)",
     "mcpServerDesc": "Let external MCP clients (Claude Code, Codex) call read-only tools. Off by default; requires a generated MCP token. Localhost only.",
@@ -1509,6 +1510,9 @@
     "undoOffBanner": "Changes in this folder can’t be undone: Arslan can’t save a checkpoint of it (too many or too large files, another disk, or low disk space). Steps still run as your mode says, except that Arslan’s file tools ask before writing over a file outside its own folder.",
     "sandboxOffBanner": "Full access, sandbox off: commands can read your keys and use the network, and most run without asking you first. You can turn the sandbox on in Settings.",
     "reasonHomeFolder": "the work folder is your whole home folder.",
+    "unreadBanner": "Asking every step for now: {{reason}}",
+    "reasonDefaultUnread": "the saved mode for new conversations can’t be read. Choose one in Settings.",
+    "reasonChainUnread": "the mode saved for this conversation, or for one it came from, can’t be read.",
     "start": "Start",
     "startsIn": "Starts in {{mode}}",
     "saveFailed": "Couldn’t change the mode. Try again."

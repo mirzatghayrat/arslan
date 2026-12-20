@@ -161,6 +161,7 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         orchestratorShellEnabled={localSettings.orchestratorShellEnabled ?? true}
         onOrchestratorShellChange={(v) => saveField({ orchestratorShellEnabled: v })}
         defaultPermissionMode={localSettings.defaultPermissionMode}
+        defaultPermissionModeUnread={localSettings.defaultPermissionModeUnread}
         onDefaultPermissionModeChange={(v) => saveField({ defaultPermissionMode: v })}
         terminalSandboxEnabled={localSettings.terminalSandboxEnabled ?? true}
         onTerminalSandboxChange={(v) => saveField({ terminalSandboxEnabled: v })}

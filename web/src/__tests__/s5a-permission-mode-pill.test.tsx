@@ -52,13 +52,13 @@ beforeEach(() => {
 });
 
 describe("the pill", () => {
-  it("shows the conversation's mode; the menu has four modes, Current on the chosen one, and the footnote", async () => {
+  it("shows the conversation's mode; the menu has three modes in order, Current on the chosen one, and the footnote", async () => {
     api.get.mockResolvedValue(state());
     render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().textContent).toContain("modes.askRisky"));
     expect(api.get).toHaveBeenCalledWith("conv-1");
     open();
-    expect(rows()).toHaveLength(4);
+    expect(rows().map(label)).toEqual(["modes.plan", "modes.askRisky modes.current", "modes.fullAccess"]);
     const checked = rows().filter((r) => r.getAttribute("aria-checked") === "true");
     expect(checked).toHaveLength(1);
     expect(label(checked[0])).toBe("modes.askRisky modes.current");
@@ -85,8 +85,8 @@ describe("the pill", () => {
     render(<Harness id="conv-1" />);
     await waitFor(() => expect(pill().textContent).toContain("modes.askRisky"));
     open();
-    fireEvent.click(rows()[1]);
-    expect(api.set).toHaveBeenCalledWith("conv-1", "ask");
+    fireEvent.click(rows()[0]);
+    expect(api.set).toHaveBeenCalledWith("conv-1", "plan");
     expect(await screen.findByRole("alert")).toHaveTextContent("modes.saveFailed");
     expect(pill().textContent).toContain("modes.askRisky");
   });
@@ -123,6 +123,107 @@ describe("the pill", () => {
       expect(el.className).toMatch(/min-h-\[44px\]|h-11/);
     }
   });
+});
+
+// v0.1.67: "Ask every step" isn't a choice any more; the server keeps it.
+describe("Ask every step, chosen before v0.1.67", () => {
+  const asks = { chosen: "ask", mode: "ask" } as const;
+
+  it.each([["this conversation's own", "ask"], ["the stored default", null]] as const)(
+    "%s: a fourth item while it applies, with no 'for now' and no banner", async (_, own) => {
+      api.get.mockResolvedValue(state({ ...asks, own, ask_reason: "" }));
+      render(<Harness id="conv-1" />);
+      await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+      expect(pill().textContent).toBe("modes.ask");
+      expect(screen.queryByTestId("mode-fallback")).toBeNull();
+      open();
+      expect(rows().map(label)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess", "modes.ask modes.current"]);
+    });
+
+  it("looking never changes it: opening, every arrow key, its own row, Escape and a settings change send nothing", async () => {
+    api.get.mockResolvedValue(state({ ...asks, own: "ask" }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+    open();
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "End", "Home"]) {
+      fireEvent.keyDown(document.activeElement!, { key });
+    }
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    open();
+    fireEvent.click(rows()[3]);
+    act(() => useSettingsStore.setState({ settings: { default_permission_mode: "full_access" } as AppSettings }));
+    await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(1));
+    expect(api.set).not.toHaveBeenCalled();
+    expect(api.start).not.toHaveBeenCalled();
+    expect(pill().textContent).toBe("modes.ask");
+  });
+
+  it("once left it is gone from the menu", async () => {
+    api.get.mockResolvedValue(state({ ...asks, own: "ask" }));
+    api.set.mockResolvedValue(state({ own: "ask_risky" }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+    open();
+    fireEvent.click(rows()[1]);
+    await waitFor(() => expect(pill().textContent).toBe("modes.askRisky"));
+    open();
+    expect(rows().map(label)).toEqual(["modes.plan", "modes.askRisky modes.current", "modes.fullAccess"]);
+  });
+
+  it("a change that fails leaves it in force and listed", async () => {
+    api.get.mockResolvedValue(state({ ...asks, own: "ask" }));
+    api.set.mockRejectedValue(new Error("offline"));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+    open();
+    fireEvent.click(rows()[2]);
+    await screen.findByRole("alert");
+    expect(pill().textContent).toBe("modes.ask");
+    open();
+    expect(rows()).toHaveLength(4);
+  });
+
+  it("Plan's Start names it when it was the mode before plan", async () => {
+    useSettingsStore.setState({ settings: { default_permission_mode: "full_access" } as AppSettings });
+    api.get.mockResolvedValue(state({ own: "plan", chosen: "plan", mode: "plan", previous: "ask" }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(screen.getByTestId("mode-starts-in").textContent).toContain("\"modes.ask\""));
+    open();
+    expect(rows()).toHaveLength(3);
+  });
+});
+
+describe("Ask every step that nobody chose", () => {
+  it.each([
+    ["default_unread", "modes.reasonDefaultUnread", null],
+    ["chain_unread", "modes.reasonChainUnread", null],
+    ["chain_unread", "modes.reasonChainUnread", "full_access"],
+  ] as const)("%s: 'for now', why above the composer, and never an item to pick (%s, own %s)",
+    async (ask_reason, reason, own) => {
+      api.get.mockResolvedValue(state({ chosen: "ask", mode: "ask", own, ask_reason }));
+      render(<Harness id="conv-1" />);
+      await waitFor(() => expect(pill().textContent).toBe("modes.askForNow"));
+      expect(screen.getByTestId("mode-fallback").textContent).toContain("modes.unreadBanner");
+      expect(screen.getByTestId("mode-fallback").textContent).toContain(reason);
+      open();
+      expect(rows().map(label)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
+      expect(screen.queryByTestId("permission-mode-narrowed")).toBeNull();
+    });
+
+  it("a side chat says why too, with no menu", async () => {
+    api.get.mockResolvedValue(state({ chosen: "ask", mode: "ask", ask_reason: "chain_unread" }));
+    render(<Harness id="side-0a1b2c3d" />);
+    await waitFor(() => expect(pill().textContent).toBe("modes.askForNow"));
+    expect(screen.getByTestId("mode-fallback").textContent).toContain("modes.reasonChainUnread");
+    expect(pill().getAttribute("aria-haspopup")).toBeNull();
+  });
+});
+
+it("the mode's name is always written out, never only on hover", async () => {
+  api.get.mockResolvedValue(state());
+  render(<Harness id="conv-1" />);
+  await waitFor(() => expect(pill().textContent).toBe("modes.askRisky"));
+  expect(pill().querySelector(".truncate")!.className.split(" ")).not.toContain("hidden");
 });
 
 describe("the fallback", () => {

@@ -1148,6 +1148,7 @@ async def test_one_whose_parent_is_out_of_reach_or_deleted_runs_in_ask_never_the
         assert (await permissions.mode_for(cid)).chosen == expected, (how, restarted)
         got = (await client.get(f"/api/v1/conversations/{cid}/permission-mode")).json()
         assert (got["own"], got["chosen"], got["mode"]) == (None, expected, expected)
+        assert got["ask_reason"] == ("chain_unread" if expected == "ask" else "")
 
 
 @pytest.mark.parametrize("stored, parent, expected", [
