@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { api } from "../../api/client";
@@ -33,17 +33,29 @@ const upward = (el: HTMLElement | null) => !el || el.getBoundingClientRect().top
 const iconBtn = "rounded-md p-1 text-subtle-foreground hover:bg-foreground/5 hover:text-foreground focus:opacity-100";
 
 /** "plan 4 of 8" for the pill: the plan's items not dropped, and how many are done. Read from the turn's steps: the ones in
- *  memory, or (a reloaded reply that kept a plan) the recorded run, fetched once like the opened list does. */
-function usePlanProgress(process: ReplyProcess): PlanProgress | null {
+ *  memory, or (a reloaded reply that kept a plan) the recorded run, fetched once like the opened list does, and only when the
+ *  row scrolls into view (a long conversation would otherwise fetch every plan run at once). Where the browser has no
+ *  IntersectionObserver it is fetched at once. A failed read shows no plan words. */
+function usePlanProgress(process: ReplyProcess, anchor: RefObject<HTMLElement | null>): PlanProgress | null {
   const { runId, entries, summary } = process;
   const live = planView(entries);
   const [recorded, setRecorded] = useState<PlanProgress | null>(null);
+  const [seen, setSeen] = useState(false);
+  const need = !live && !!summary.plan && !!runId;
   useEffect(() => {
-    if (live || !summary.plan || !runId) return;
+    if (!need || seen) return;
+    const el = anchor.current;
+    if (!el || typeof IntersectionObserver === "undefined") { setSeen(true); return; }
+    const io = new IntersectionObserver((hits) => { if (hits.some((h) => h.isIntersecting)) setSeen(true); });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [need, seen, anchor]);
+  useEffect(() => {
+    if (!need || !seen || !runId) return;
     let alive = true;
     fetchProcess(runId).then((out) => { if (alive) setRecorded(planProgress(planView(toEntries(out)))); }).catch(() => {});
     return () => { alive = false; };
-  }, [live ? 1 : 0, summary.plan, runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [need, seen, runId]);
   return live ? planProgress(live) : recorded;
 }
 
@@ -104,10 +116,10 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
   // the user's click opens it, and their choice wins.
   const [toggled, setOpen] = useState<boolean | null>(null);
   const open = toggled ?? false;
-  const planProgress = usePlanProgress(process);
   const [menu, setMenu] = useState(false);
   const [menuUp, setMenuUp] = useState(true);
   const rowRef = useRef<HTMLDivElement>(null);
+  const planProgress = usePlanProgress(process, rowRef);
   const [undo, setUndo] = useState<RunCheckpoint | null>(null);
   const { anchorRef, floatingRef } = useDismissable<HTMLButtonElement, HTMLDivElement>(menu, () => setMenu(false));
   const { summary, runId } = process;
