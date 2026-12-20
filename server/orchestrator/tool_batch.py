@@ -21,8 +21,8 @@ from server.orchestrator.command_gate import refuses_commands
 from server.orchestrator.model_step import _SENT_IS_FINAL
 from server.orchestrator.tool_loop import (  # tool_loop imports this module when a batch runs, not at its own import
     FINISH_TOOLS, WRAP_UP_TOOLS, _claim_results, _link_check_note, _native_tool_schemas, _parse_arguments,
-    _parse_clarify_args, _progress_note, _propose_plan_change, _record_tool_result, _run_tool, _schema_problem,
-    _tool_params, _tool_turn, _web_read_feedback)
+    _can_change, _parse_clarify_args, _progress_note, _propose_plan_change, _record_tool_result, _run_tool,
+    _schema_problem, _tool_params, _tool_turn, _web_read_feedback)
 from server.orchestrator.turn_state import StepMode, StepReply, TurnRequest, TurnState
 from server.orchestrator.turn_stream import _progress_updates, _shown
 from server.services import card_purpose, steering
@@ -543,7 +543,8 @@ async def _after_call(request: TurnRequest, state: TurnState, batch: StepBatch, 
     research_source_feedback, link_hints = state.research_source_feedback, state.link_hints
     provider_content, name, args = batch.provider_content, call.name, call.args
     busy = _browser_busy(state, name, result)
-    if not busy and not policy.observe(name, args, result) and policy.count >= 2 and convo \
+    acts = bool(result.get("ok")) and await _can_change(name, args)
+    if not busy and not policy.observe(name, args, result, acts=acts) and policy.count >= 2 and convo \
             and convo[-1].get("role") == "tool":
         convo[-1]["content"] += _progress_note(policy)
     # 0.1.50: a saved table of links gets the host link check (link_check).

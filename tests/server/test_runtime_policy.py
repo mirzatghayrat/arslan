@@ -8,6 +8,7 @@ from arslan.execution_budget import Budget, BudgetExceeded, Limits, current, sco
 from arslan.models import LLMResponse
 from arslan.runtime_policy import FailureKind, ProgressPolicy, bounded_history, exception_kind, tool_failure
 from server.orchestrator import answer_salvage, tool_loop
+from server.services import task_service
 from server.services.task_repository import TaskError
 
 
@@ -59,6 +60,7 @@ async def test_repeated_identical_work_stops_without_language_markers(monkeypatc
             return {"ok": True, "external": False, "summary": "same evidence"}
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: Adapter())
     monkeypatch.setitem(tool_loop.EXECUTORS, "fixture_read", Executor())
+    monkeypatch.setattr(task_service, "_READ_TOOLS", task_service._READ_TOOLS | {"fixture_read"})   # 4, not 12
     result = await tool_loop.run_native(system="s", user_content="Read evidence", history=[],
         resolve_tools=tools, emit=lambda event: None, on_chunk=lambda text: None)
     assert len(calls) == 5

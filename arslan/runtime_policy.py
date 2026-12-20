@@ -90,7 +90,7 @@ def _stable(text: str) -> str:
 @dataclass
 class ProgressPolicy:
     """Detect a loop that makes no progress (K4a, v0.1.63): the same returned evidence 4 times (a new
-    result resets that streak), or the same failing call — tool, arguments, error and output — 3 times.
+    result resets that streak; 12 times for a call that can change something), or the same failing call — tool, arguments, error and output — 3 times.
 
     Different failures don't add up: five blocked sites in a row are five calls, not one stuck step
     (web_extract's errors don't carry the URL, so the error alone can't tell them apart), and a check rerun
@@ -98,18 +98,33 @@ class ProgressPolicy:
     code; durations, clock times, timestamps and addresses in the output are masked). A failure with no output
     is fingerprinted as before. Before K4a any 4 failures in a row stopped the loop. Counters contain only
     hashes and structural classifications; global budgets remain the ultimate bounds.
+
+    Reads and acting calls (the caller says which: `acts`) are counted apart, so neither uses up the other's limit:
+    presses that return the same text don't end the turn at the next read. A new result from either starts both again.
+    Known limits: a page that changed while its text didn't counts as no progress; a screenshot's file name carries
+    the time, so it always counts as new.
     """
     max_stalled: int = 4
+    # 12 is a guess. If real data (`stopped_by` on receipts and task events) shows ONE false stop of this class (the
+    # page was in fact changing), don't raise it: drop the stop by result text for acting calls, and keep only the
+    # request, tool-call and time limits.
+    max_stalled_actions: int = 12
     max_same_failure: int = 3
-    stalled: int = 0
+    stalled: int = 0                                 # reads
+    stalled_actions: int = 0
     observations: int = 0
     seen: set[str] = field(default_factory=set)
     failures: dict[str, int] = field(default_factory=dict)
     last_failure: FailureKind | None = None
     _failed_call: str | None = field(default=None, repr=False)
+    acted: bool = False                              # the last observation: a successful call that can change something
+    times: int = 0                                   # how often its result was seen (one from before a resume: once)
+    _times: dict[str, int] = field(default_factory=dict, repr=False)
 
-    def observe(self, tool: str, arguments: dict, result: dict) -> bool:
+    def observe(self, tool: str, arguments: dict, result: dict, *, acts: bool = False) -> bool:
+        """`acts`: the call can change something (its effect, as the action journal records it, is not a read)."""
         self.observations += 1
+        self.acted = False
         self.last_failure = tool_failure(result)
         if self.last_failure is not None:
             failed = [tool, arguments, str(result.get("error") or result.get("code") or "")]
@@ -122,6 +137,7 @@ class ProgressPolicy:
             self.failures[self._failed_call] = self.failures.get(self._failed_call, 0) + 1
             return False
         self._failed_call = None
+        self.acted = acts
         evidence = result
         if tool == "web_extract" and isinstance(result.get("source"), dict):
             # Refetching identical evidence is not progress merely because the
@@ -135,22 +151,41 @@ class ProgressPolicy:
                              sort_keys=True, separators=(",", ":"), default=str)
         digest = hashlib.sha256(encoded.encode()).hexdigest()
         novel = digest not in self.seen
+        self.times = self._times[digest] = self._times.get(digest, int(not novel)) + 1
         self.seen.add(digest)
-        self.stalled = 0 if novel else self.stalled + 1
+        if novel:
+            self.stalled = self.stalled_actions = 0
+        elif acts:
+            self.stalled_actions += 1
+        else:
+            self.stalled += 1
         return novel
 
     @property
     def count(self) -> int:
         """How far the last observation is toward its stop: the same failing call, or the same result."""
-        return self.failures[self._failed_call] if self._failed_call else self.stalled
+        if self._failed_call:
+            return self.failures[self._failed_call]
+        return self.stalled_actions if self.acted else self.stalled
 
     @property
     def limit(self) -> int:
-        return self.max_same_failure if self._failed_call else self.max_stalled
+        if self._failed_call:
+            return self.max_same_failure
+        return self.max_stalled_actions if self.acted else self.max_stalled
+
+    @property
+    def stopped_by(self) -> str | None:
+        """Which of the three limits was reached; a label to count by (the task's reason is the same for all three)."""
+        if any(n >= self.max_same_failure for n in self.failures.values()):
+            return "no_progress_failures"
+        if self.stalled_actions >= self.max_stalled_actions:
+            return "no_progress_actions"
+        return "no_progress_reads" if self.stalled >= self.max_stalled else None
 
     @property
     def stopped(self) -> bool:
-        return self.stalled >= self.max_stalled or any(n >= self.max_same_failure for n in self.failures.values())
+        return self.stopped_by is not None
 
 
 def bounded_history(history: list[dict], *, max_chars: int = 64_000,

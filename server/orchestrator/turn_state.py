@@ -131,6 +131,7 @@ class TurnState:
     # SMART-5: whether a call so far changed something, and how far that was checked
     work: dict = field(default_factory=lambda: {"done": False, "seen": 0})
     link_hints: dict[str, int] = field(default_factory=dict)
+    no_progress: str | None = None   # which repeat ended the research (ProgressPolicy.stopped_by), recorded once
     # L7 goal mode, with `request.goal` set: the round, the rounds in a row without progress, and the checks not
     # met at the last verdict. Written with each verdict (L7-2); unused with no goal.
     goal_round: int = 0
