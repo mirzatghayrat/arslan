@@ -565,6 +565,11 @@ export default function OrchestratorChat({
               </div>
             )}
 
+            {/* Why the mode below says "(for now)". Only that: Start and the other notices belong to a running thread. */}
+            {(permissionMode.state?.fallback || permissionMode.state?.ask_reason) && (
+              <div className="w-full max-w-xl text-left"><ModeStrip pm={permissionMode} /></div>
+            )}
+
             {/* Luxurious prompt input box resembling Claude's container design */}
             <div
               className={`relative w-full max-w-xl bg-surface border rounded-2xl p-4 flex flex-col space-y-3 focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-ring/30 shadow-2xl transition-all ${attach.dragActive ? 'border-primary border-dashed' : 'border-border-strong'}`}

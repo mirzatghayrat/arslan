@@ -25,6 +25,9 @@ const TIP_MARGIN = 8;
 export default function PermissionModePill({ pm }: { pm: PermissionModeControl }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  // The rows are fixed when the menu opens: an answer that arrives while it is open must not move another mode (Full
+  // access has no confirmation) under a press already on its way.
+  const [rows, setRows] = useState<ReturnType<typeof listedModes>>([]);
   const { anchorRef, floatingRef } = useDismissable<HTMLButtonElement, HTMLDivElement>(open, () => setOpen(false));
   const onMenuKey = useMenuKeyboard(open, anchorRef, floatingRef);
   const [info, setInfo] = useState<InfoOpen>(null);
@@ -96,7 +99,7 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
 
   return (
     <span className="relative flex min-w-0 max-w-full items-center gap-1.5">
-      <button ref={anchorRef} type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
+      <button ref={anchorRef} type="button" onClick={() => { setRows(listedModes(chosen, unread)); setOpen((v) => !v); }} aria-haspopup="menu" aria-expanded={open}
         aria-label={t("modes.pillAria", { label })} title={label} data-testid="permission-mode-pill"
         className={`${pillClass} hover:border-primary/40`}>
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
@@ -105,7 +108,7 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
       {saveFailed && <span role="alert" className="text-[10px] text-danger">{t("modes.saveFailed")}</span>}
       {open && <div ref={floatingRef} role="menu" onKeyDown={onMenuKey}
         className="absolute bottom-full left-0 z-50 mb-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-1.5 shadow-lg">
-        {listedModes(chosen, unread).map((m, index) => {
+        {rows.map((m, index) => {
           const ids = `${baseId}-${m.mode}`;
           const showing = info?.mode === m.mode;
           // Owner request (12-14): the description sits behind an info button by the name, not under it. The info
