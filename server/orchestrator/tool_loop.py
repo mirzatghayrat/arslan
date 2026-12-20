@@ -1227,10 +1227,13 @@ async def _step_notes(request: TurnRequest, state: TurnState, mode: StepMode) ->
     # 0.1.50 S1: the system prompt stays byte-identical for the whole turn
     # (prefix cache); this step's notes go to the <agent_status> block.
     notes: list[str] = []
+    # An acting call's unchanged text doesn't show that nothing happened (`_progress_note`).
+    stuck = ("The same actions kept returning the same text" if state.no_progress == "no_progress_actions"
+             else "Repeated actions made no progress")
     if forced:
         notes.append("The deliverable is saved. Give the final answer now: where it is, what is verified and "
                      "what is missing. Text only." if saved else
-                     "Repeated actions made no progress. Explain what was verified and what is blocked. Text only."
+                     f"{stuck}. Explain what was verified and what is blocked. Text only."
                      if no_progress else
                      "Your tool calls kept exceeding the output limit and none of them ran. Report briefly what "
                      "was verified and what remains. Text only." if truncation_stop else
@@ -1250,7 +1253,7 @@ async def _step_notes(request: TurnRequest, state: TurnState, mode: StepMode) ->
                     if still_run else " No tool runs any more: answer in text.") if wrap_up else ""
     if finishing:
         finish_steps += 1
-        notes.append("Repeated actions made no progress, so research has stopped."
+        notes.append(f"{stuck}, so research has stopped."
                      " Using only what you already have, save the deliverable now if one was asked for "
                        "(write_file), marking anything missing or unverified; then give the final answer: "
                        "what was done, what is blocked." + allowed_note + offline_note)

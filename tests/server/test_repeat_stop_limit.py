@@ -186,6 +186,8 @@ async def test_the_twelfth_repeat_ends_the_research(monkeypatch, turn_db):
     turn = await _presses(monkeypatch, turn_db, 20)
     assert len(turn.ran) == 13 and turn.returned["stop_reason"] == "task_no_progress"
     assert turn.requests[-1]["tool_choice"] == "none"
+    last = turn.added(len(turn.requests) - 1)
+    assert "The same actions kept returning the same text" in last and "made no progress" not in last
 
 
 async def test_a_read_still_ends_at_its_fourth_repeat(monkeypatch, turn_db):
@@ -193,6 +195,7 @@ async def test_a_read_still_ends_at_its_fourth_repeat(monkeypatch, turn_db):
     await run_turn(turn, monkeypatch, turn_db, [call("read_file", {"path": "a"}, f"r{n}") for n in range(9)]
                    + [Reply("That is all it says.")] * 3, tools=table("read_file"))
     assert len(turn.ran) == 5 and turn.returned["stop_reason"] == "task_no_progress"
+    assert "Repeated actions made no progress" in turn.added(len(turn.requests) - 1)
 
 
 # ---- the three endings, told apart ----
