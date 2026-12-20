@@ -85,7 +85,7 @@ async def test_one_yes_for_the_conversation_covers_later_calls_whatever_their_ar
     maker, calls = mcp
     frame = await _grant()
     assert frame["options"] == ["once", "conversation"] and frame["perm_kind"] == "destructive"
-    assert frame["always_label"] == "" and "may delete or overwrite" in frame["title"]
+    assert frame["always_label"] == "" and "The server says it may change or delete things" in frame["title"]
     asker = Asker()
     with permissions.asking_with(asker):
         out = await _run(KEY, {"path": "/something/else"})
@@ -209,7 +209,9 @@ async def test_what_a_tool_says_about_itself_decides_its_card_in_every_mode(mcp,
     assert [f["perm_kind"] for f in asker.frames] == ([] if silent else ["destructive" if what == HARM else "mcp_tool"])
     assert len(calls) == 2
     if not silent:
-        assert ("may delete or overwrite" in asker.frames[0]["title"]) is (what == HARM)
+        says = bool(hints) and (hints.get("destructiveHint") is True or hints.get("readOnlyHint") is False)
+        assert ("The server says it may change or delete things" in asker.frames[0]["title"]) is (what == HARM and says)
+        assert ("The server doesn’t say whether it changes or deletes things" in asker.frames[0]["title"]) is (what == HARM and not says)
         assert not approvals.island_may_answer(asker.frames[0]) and not approvals.phone_can_approve(asker.frames[0])
         assert await _stored(maker) == {("conv-1", "destructive", await _server_key(maker)) if what == HARM
                                         else ("conv-1", "mcp_tool", key)}
@@ -286,18 +288,19 @@ def test_two_asks_whose_yes_would_cover_different_servers_never_share_a_card():
 
 
 @pytest.mark.parametrize("lang", ["en", "zh", "ja", "es", "de", "fr"])
-@pytest.mark.parametrize("server, tool", [("S" * 80, "t" * 128), ("S" * 80, "rm"), ("gh", "t" * 128), ("服" * 80, "工" * 128)])
-def test_long_names_never_cut_the_warning_off_the_heading(lang, server, tool):
+@pytest.mark.parametrize("key", ["mcpDestructive", "mcpUnsaid"])
+@pytest.mark.parametrize("server, tool", [("{{tool}}", "x? This only reads. {{server}}"), ("S" * 80, "t" * 128), ("S" * 80, "rm"), ("gh", "t" * 128), ("服" * 80, "工" * 128)])
+def test_long_names_never_cut_the_warning_off_the_heading(lang, server, tool, key):
     from server.services import card_purpose
-    whole = card_purpose.TEXT[lang]["card"]["mcpDestructive"]
-    said = card_purpose.names_heading("mcpDestructive", lang, server=server, tool=tool)
+    whole = card_purpose.TEXT[lang]["card"][key]
+    said = card_purpose.names_heading(key, lang, server=server, tool=tool)
     assert len(said) <= card_purpose.PHONE_MAX
     assert ("…" in said) is (len(whole) - len("{{server}}{{tool}}") + len(server) + len(tool) > card_purpose.PHONE_MAX)
     for words in re.split(r"\{\{\w+\}\}", whole):
         assert words.strip() in said, (lang, words)
     assert (server if len(server) < 9 else server[:20]) in said and (tool if len(tool) < 9 else tool[:20]) in said
-    assert card_purpose.names_heading("mcpDestructive", lang, server="files", tool="rm") == \
-        card_purpose.heading("mcpDestructive", lang, server="files", tool="rm")
+    assert card_purpose.names_heading(key, lang, server="files", tool="rm") == \
+        card_purpose.heading(key, lang, server="files", tool="rm")
 
 
 def test_two_long_names_share_the_room():
@@ -333,7 +336,7 @@ async def test_the_real_card_keeps_its_warning_under_long_names(mcp):  # noqa: F
     asker = Asker(no())
     with permissions.asking_with(asker):
         await _run(key)
-    assert asker.frames[0]["title"].endswith("? It may delete or overwrite data there")
+    assert asker.frames[0]["title"].endswith("? The server doesn’t say whether it changes or deletes things")
     assert asker.frames[0]["title"].startswith("Use LLL")
 
 

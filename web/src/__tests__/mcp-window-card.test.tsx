@@ -40,10 +40,13 @@ describe.each(MODES)("an MCP server's tool that may delete, in %s", (mode, order
       const send = show(frame);
       const card = screen.getByTestId("action-card");
       expect([card.dataset.look, card.dataset.irreversible, card.dataset.risky]).toEqual(["step", "true", "true"]);
-      expect(card).toHaveTextContent("It may delete or overwrite data there");
+      expect(card).toHaveTextContent(tool === "marked" ? "The server says it may change or delete things"
+        : "The server doesn’t say whether it changes or deletes things");
       expect(rows()).toEqual(order.map((o, i) => [o, i === 0]));
       expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent(
-        "Don't ask again for any of this server’s tools that may delete or change things or don’t say whether they do (even ones not used yet) in this conversation");
+        "Don't ask again in this conversation for \u2068files\u2069’s tools like this");
+      expect(screen.getByTestId("action-scope-covers")).toHaveTextContent(
+        "Covers every \u2068files\u2069 tool not marked harmless, with any arguments, used yet or not.");
       expect(screen.getByTestId("action-scope-once").parentElement).toHaveTextContent("Just this once");
       fireEvent.click(screen.getByTestId("action-allow"));
       expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: order[0] }]);
@@ -72,8 +75,11 @@ describe.each(MODES)("an MCP server's tool that may delete, in %s", (mode, order
     for (const lang of LANGS) {
       await i18n.changeLanguage(lang);
       show(FRAMES[`${mode}-marked`]);
-      const label = String(i18n.t("kit.scope.anyServerDelete"));
-      expect(screen.getByTestId("action-scope-conversation").parentElement, lang).toHaveTextContent(label);
+      for (const key of ["serverTools", "serverToolsCovers"]) {
+        expect(i18n.exists(`kit.scope.${key}`, { lng: lang, fallbackLng: false } as never)).toBe(true);
+        expect(screen.getByTestId("action-scope-conversation").parentElement, lang).toHaveTextContent(
+          String(i18n.t(`kit.scope.${key}`, { server: "\u2068files\u2069" })));
+      }
       cleanup();
       useArslanStore.setState(initialArslanState(), true);
     }

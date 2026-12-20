@@ -22,6 +22,7 @@ describe("connection language coverage", () => {
     expect(screen.getByRole("textbox", { name: messages.label })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: messages.transport })).toBeTruthy();
     expect(screen.getByRole("button", { name: messages.addServer })).toBeTruthy();
+    expect(screen.getByTestId("mcp-own-server-note").textContent).toBe(messages.ownServer);
     expect(screen.getByRole("button", { name: messages.removeRow })).toBeTruthy();
     expect(document.body.textContent).not.toContain("connectionsUI.");
   });

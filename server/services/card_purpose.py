@@ -905,8 +905,8 @@ def heading(key: str, lang: str = "en", **params) -> str:
 
 
 def names_heading(key: str, lang: str = "en", **names) -> str:
-    """`heading` for a sentence that must stay whole whatever its names are (an MCP card's "It may delete or overwrite
-    data there" comes last, so a cut heading lost it): only the names are shortened, each shown cut ("…"), to the
+    """`heading` for a sentence that must stay whole whatever its names are (an MCP card's "The server says it may change
+    or delete things" comes last, so a cut heading lost it): only the names are shortened, each shown cut ("…"), to the
     room the sentence leaves. A short name keeps its length, and the longer ones share the rest."""
     shown = {k: untrusted.clean_name(v, HEADING_PART_MAX) for k, v in names.items()}
     room, left = PHONE_MAX - len(_say(lang, "card", key, {k: "" for k in shown})), len(shown)
@@ -916,6 +916,16 @@ def names_heading(key: str, lang: str = "en", **names) -> str:
             shown[k] = shown[k][:share - 1].rstrip() + "…"
         room, left = room - len(shown[k]), left - 1
     return untrusted.clean_name(_say(lang, "card", key, shown), PHONE_MAX)
+
+
+#: How much of a server's name a card's choices say (`short_name`), so their own words stay in sight.
+CHOICE_NAME_MAX = 40
+
+
+def short_name(text) -> str:
+    """An outside name for a card's choices: cleaned as a name is, and shown cut ("…") past CHOICE_NAME_MAX."""
+    name = untrusted.clean_name(text, HEADING_PART_MAX)
+    return name if len(name) <= CHOICE_NAME_MAX else name[:CHOICE_NAME_MAX - 1].rstrip() + "…"
 
 
 def _purpose(lang: str, purpose: dict) -> str:

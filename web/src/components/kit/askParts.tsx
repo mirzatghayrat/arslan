@@ -5,6 +5,7 @@ import { appleScriptRisk } from "../../lib/scriptRisk";
 import { ArrowUp, Pencil } from "lucide-react";
 import { useAnswerGuard } from "./guard";
 import { cardDrafts, useCardLook } from "./cardLook";
+import { isolate } from "../../lib/outsideText";
 import { VERBATIM } from "../ComposerInput";
 
 /** A context line's icon, sized like the mock (15px, secondary label colour). */
@@ -99,11 +100,13 @@ export function offeredScopes(options: string[] | undefined, permKind?: string):
  *  yes will send (`scopeToSend`), so a value the card does not show ticks its default. One choice
  *  (or none) needs no picker, so nothing is drawn — except Always, which is drawn even alone: it
  *  is only ever sent by being picked where the person can see it. */
-export function ScopeChoice({ options, value, onChange, alwaysLabel, conversationLabel, subSession, testId = "ask-scope" }: {
+export function ScopeChoice({ options, value, onChange, alwaysLabel, conversationLabel, conversationServer, subSession, testId = "ask-scope" }: {
   options: string[] | undefined; value: string; onChange: (v: string) => void; alwaysLabel?: string;
   /** What "In this conversation" covers when that is more than the request on the card (every command of its kind, any
    *  scheduled task, any file in the folder): said on the choice, as "Always" says its literal scope. */
   conversationLabel?: string;
+  /** The MCP server whose tools "In this conversation" covers: named on the choice, with a line under it that says which. */
+  conversationServer?: string;
   /** SUB3: a sub-session's card, shown in the conversation that started it: the grant is the sub-session's, not this one's. */
   subSession?: boolean; testId?: string;
 }) {
@@ -113,7 +116,10 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
   const look = useCardLook();
   const shown = visibleScopes(options, alwaysLabel);
   const ticked = scopeToSend(options, value, alwaysLabel);
-  const words = (o: string) => scopeWords(t, o, { alwaysLabel, conversationLabel, subSession, step: look.look === "step" });
+  const words = (o: string) => scopeWords(t, o, { alwaysLabel, conversationLabel, conversationServer, subSession, step: look.look === "step" });
+  const covers = (o: string) => o === "conversation" && conversationServer ? (
+    <span data-testid={`${testId}-covers`} className="block text-[12.5px] text-muted-foreground">
+      {t("kit.scope.serverToolsCovers", { server: isolate(conversationServer) })}</span>) : null;
   // D6: what the yes will say on its folded row is the ticked row's words, as drawn.
   const noteScope = look.noteScope;
   const tickedWords = ticked ? words(ticked) : "";
@@ -141,10 +147,10 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
       <div role="radiogroup" aria-label={t("kit.scope.label")} data-testid={testId} className="flex flex-col">
         {shown.map((o) => (
           <label key={o} data-selected={ticked === o ? "true" : undefined}
-            className={`flex min-h-10 cursor-pointer items-center gap-2.5 rounded-[9px] px-2 text-[14px] hover:bg-surface-raised ${ticked === o ? "bg-surface-raised" : ""}`}>
+            className={`flex min-h-10 cursor-pointer items-center gap-2.5 rounded-[9px] px-2 py-1 text-[14px] hover:bg-surface-raised ${ticked === o ? "bg-surface-raised" : ""}`}>
             <input type="radio" name={name} value={o} checked={ticked === o} onChange={() => { if (!guarded()) onChange(o); }}
               data-testid={`${testId}-${o}`} className="accent-foreground" />
-            <span>{words(o)}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{words(o)}{covers(o)}</span>
           </label>
         ))}
       </div>
@@ -156,7 +162,7 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
         <label key={o} className="flex items-start gap-2 text-[13px] text-muted-foreground">
           <input type="radio" name={name} value={o} checked={ticked === o} onChange={() => { if (!guarded()) onChange(o); }}
             data-testid={`${testId}-${o}`} className="mt-[3px] accent-foreground" />
-          <span>{words(o)}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{words(o)}{covers(o)}</span>
         </label>
       ))}
     </div>
@@ -165,10 +171,13 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
 
 /** A choice's words. The float look (island, Inbox) keeps its words; the window's conversation (`step`) says them as board "卡 2" does:
  *  "只这一次", "这个对话里 git push 不再问", "以后 git push 都不再问". The same choices either way: only the words differ. */
-export function scopeWords(t: TFunction, o: string, { alwaysLabel, conversationLabel, subSession, step }: {
-  alwaysLabel?: string; conversationLabel?: string; subSession?: boolean; step?: boolean }): string {
+export function scopeWords(t: TFunction, o: string, { alwaysLabel, conversationLabel, conversationServer, subSession, step }: {
+  alwaysLabel?: string; conversationLabel?: string; conversationServer?: string; subSession?: boolean; step?: boolean }): string {
   const base = step ? "kit.step.scope" : "kit.scope";
   if (o === "always") return t(`${base}.always`, { label: alwaysLabel?.trim() ?? "" });
+  if (o === "conversation" && conversationServer) {
+    return t(subSession ? "kit.scope.serverToolsSub" : "kit.scope.serverTools", { server: isolate(conversationServer) });
+  }
   if (o === "conversation" && conversationLabel?.trim()) {
     return t(subSession ? `${base}.subSessionFor` : `${base}.conversationFor`, { label: conversationLabel.trim() });
   }

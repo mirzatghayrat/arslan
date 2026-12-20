@@ -334,6 +334,12 @@ def may_destroy(srv, tool_name: str, hints: dict | None) -> bool:
     return destructive(hints) and manual_tier(srv, tool_name) != "safe"
 
 
+def says_it_changes(hints: dict | None) -> bool:
+    """Whether the server itself says the tool may change or delete things, or only leaves it open: what the card's heading
+    tells apart. It says so with `destructiveHint: true` or `readOnlyHint: false`."""
+    return bool(hints) and (hints.get("destructiveHint") is True or hints.get("readOnlyHint") is False)
+
+
 def tool_hints(tool) -> dict | None:
     """The tool's declared MCP annotations (§B4): the known keys that are set — booleans for the
     hints, a title of at most 200 characters. None when it declares none. Hints are the server's

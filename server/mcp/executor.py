@@ -280,7 +280,7 @@ class MCPProxyExecutor:
         server asks once). Its yes and an ordinary tool's never stand for each other.
         With nobody to ask (a scheduled run) only read-only runs: the check above comes first (⓪Plan (i)). None means
         go ahead; otherwise the refusal, which never reached the server (`executed: False`) and is Arslan's own words."""
-        from server.mcp.discovery import may_destroy, mcp_server_key, read_only
+        from server.mcp.discovery import may_destroy, mcp_server_key, read_only, says_it_changes
         from server.services import background_jobs, permissions, personal_context
         from server.ws import protocol
         detail = json.dumps(args or {}, ensure_ascii=False)
@@ -295,7 +295,8 @@ class MCPProxyExecutor:
         # ACM (P2, SMART-8): the heading in the user's language; a tool that may delete or change
         # things says so, so its card never reads as a harmless call's.
         harmful = may_destroy(srv, self.external_name, self.annotations)
-        title = card_purpose.names_heading("mcpDestructive" if harmful else "mcpTool", await card_purpose.language(),
+        words = "mcpTool" if not harmful else "mcpDestructive" if says_it_changes(self.annotations) else "mcpUnsaid"
+        title = card_purpose.names_heading(words, await card_purpose.language(),
                                            server=untrusted.clean_name(srv.label, 80) or "MCP",
                                            tool=untrusted.clean_name(self.external_name, 128) or "tool")
         # The card shows the user the label as installed; the model reads it as a label (`label_of`, #495
@@ -319,6 +320,7 @@ class MCPProxyExecutor:
                                  f"({protocol.DETAIL_MAX}). Make smaller calls, or tell the user what you needed.")
         frame = protocol.propose_action(uuid.uuid4().hex, "mcp_tool", target, detail)
         if harmful:     # red on the web, never from the island, "delete" on the phone
+            frame["server_name"] = card_purpose.short_name(srv.label) or "MCP"     # for the words of its choices
             req = permissions.Request(kind="destructive", target=self.key, title=title, model_title=model_title,
                                       detail=detail, user_only=True, grant_target=mcp_server_key(srv),
                                       extra=extra, frame=frame)

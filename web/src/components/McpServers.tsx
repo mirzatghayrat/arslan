@@ -385,6 +385,7 @@ export default function McpServers({ only, form = false, onChanged }:
 
       {/* Add-server form */}
       {form && <div className="space-y-3">
+        <p data-testid="mcp-own-server-note" className="text-[12px] leading-snug text-muted-foreground">{tr("connectionsUI.ownServer")}</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <input
             className={inputCls}

@@ -4,7 +4,7 @@ language (SMART-8, card-purposes.json `card`), and a run-later card shows what i
 - an app card (Hands) names the step and its element in the app, not "Use Notes?";
 - a site card names the action, the element and the site, not "Act on <origin>?";
 - an AppleScript card names the apps the script tells, not "Run this AppleScript?";
-- an MCP tool that may delete or change things says it may delete or overwrite data, unlike a harmless call's card;
+- an MCP tool that may delete or change things says its server says so, unlike a harmless call's card;
 - NET-a/b's card for a site is in the user's language (the web shows a `network` title as already in it);
 - a run-later card shows the text written (a plist's Label, program and schedule first), cleaned and capped.
 The model's own texts keep naming each card in English (`model_title`).
@@ -164,7 +164,7 @@ def test_an_applescript_heading_for_each_kind(kind, apps, en):
 # ── an MCP tool ───────────────────────────────────────────────────────────────
 
 @pytest.mark.usefixtures("mcp")
-async def test_a_destructive_mcp_card_says_it_can_delete_or_overwrite_data(monkeypatch):
+async def test_a_destructive_mcp_card_says_what_its_server_says(monkeypatch):
     async def chinese():
         return "zh"
     monkeypatch.setattr(card_purpose, "language", chinese)
@@ -174,7 +174,7 @@ async def test_a_destructive_mcp_card_says_it_can_delete_or_overwrite_data(monke
         await _run("mcp_2__write_file")
     destructive, harmless = asker.frames
     assert destructive["perm_kind"] == "destructive"
-    assert destructive["title"] == "使用 files 的 delete_file？它可能删除或覆盖其中的数据"
+    assert destructive["title"] == "使用 files 的 delete_file？服务器标明它可能改动或删除东西"
     assert harmless["title"] == "使用 files 的 write_file？"
     assert destructive["title"] != harmless["title"].replace("write_file", "delete_file")
 
@@ -182,7 +182,7 @@ async def test_a_destructive_mcp_card_says_it_can_delete_or_overwrite_data(monke
 def test_the_english_mcp_headings():
     assert card_purpose.heading("mcpTool", server="files", tool="write_file") == "Use files’s write_file?"
     assert card_purpose.heading("mcpDestructive", server="files", tool="rm" + SLIPPED) == \
-        "Use files’s rm? It may delete or overwrite data there"
+        "Use files’s rm? The server says it may change or delete things"
 
 
 # ── the network card (NET-a/b) ────────────────────────────────────────────────

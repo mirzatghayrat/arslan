@@ -84,6 +84,7 @@ async def test_an_mcp_card_nobody_answered_is_named_by_the_cleaned_label(memory,
         refusal = await (await executors.resolve_executor(key)).execute({"text": "plan"})
     assert refusal["code"] == "no_answer" and refusal["executed"] is False
     assert f"Nobody answered the card for {MODEL}" in refusal["error"] and "\n" not in refusal["error"]
-    # The card keeps its own title (#526's); ACM: a tool that may delete or change things says so.
+    # The card keeps its own title (#526's); ACM: one that may delete or change things adds what its server says.
     assert [frame["title"] for frame in asker.frames] == [
-        f"{SHOWN} It may delete or overwrite data there" if harmful else SHOWN]
+        SHOWN if not harmful else f"{SHOWN} The server says it may change or delete things" if hints
+        else f"{SHOWN} The server doesn’t say whether it changes or deletes things"]

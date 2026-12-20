@@ -1246,6 +1246,9 @@
       "subSession": "In diesem Teilgespräch",
       "subSessionFor": "In diesem Teilgespräch: {{label}}",
       "anyToolUse": "jede Nutzung dieses Werkzeugs, mit beliebigen Argumenten",
+      "serverTools": "In diesem Gespräch bei solchen Werkzeugen von {{server}} nicht mehr fragen",
+      "serverToolsSub": "In dieser Unter-Sitzung bei solchen Werkzeugen von {{server}} nicht mehr fragen",
+      "serverToolsCovers": "Gilt für jedes nicht als harmlos markierte Werkzeug von {{server}}, mit beliebigen Argumenten, schon benutzt oder nicht.",
       "anyServerDelete": "alle Werkzeuge dieses Servers, die etwas löschen oder ändern können oder dazu nichts angeben (auch noch nie benutzte)",
       "always": "Immer: {{label}}"
     },
@@ -1490,7 +1493,7 @@
     "plan": "Planen",
     "planLine": "Liest und schreibt einen Plan. Befehle laufen ohne Nachfrage, nur lesend und offline. Ändert nichts, bis du auf Starten drückst.",
     "ask": "Bei jedem Schritt fragen",
-    "askLine": "Fragt dich vor jedem Befehl und jeder Änderung.",
+    "askLine": "Fragt dich vor jedem Befehl und jeder Änderung, außer du hast dieses Gespräch auf der Karte erlaubt.",
     "askRisky": "Nur bei Risiko fragen",
     "askRiskyLine": "Änderungen im Arbeitsordner und sichere Befehle laufen ohne Nachfrage. Alles Riskante fragt dich zuerst.",
     "fullAccess": "Vollzugriff",

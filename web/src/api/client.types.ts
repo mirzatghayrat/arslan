@@ -1181,6 +1181,8 @@ export interface CardV2Fields {
   always_label?: string;
   title?: string;
   perm_kind?: string;
+  /** The MCP server whose tools a yes covers, as its choices name it. */
+  server_name?: string;
   /** The model's one-line reason, if any: for a kind the card has no words for, it is the question (spec §A4). */
   why?: string;
   expires_at?: number;

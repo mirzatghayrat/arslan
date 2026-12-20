@@ -1246,6 +1246,9 @@
       "subSession": "In this sub-session",
       "subSessionFor": "In this sub-session: {{label}}",
       "anyToolUse": "any use of this tool, with any arguments",
+      "serverTools": "Don't ask again in this conversation for {{server}}’s tools like this",
+      "serverToolsSub": "Don't ask again in this sub-session for {{server}}’s tools like this",
+      "serverToolsCovers": "Covers every {{server}} tool not marked harmless, with any arguments, used yet or not.",
       "anyServerDelete": "any of this server’s tools that may delete or change things or don’t say whether they do (even ones not used yet)",
       "always": "Always: {{label}}"
     },
@@ -1490,7 +1493,7 @@
     "plan": "Plan",
     "planLine": "Reads and writes a plan. Commands run without asking, read-only and offline. Changes nothing until you press Start.",
     "ask": "Ask every step",
-    "askLine": "Asks you before every command and every change.",
+    "askLine": "Asks you before every command and every change, unless you allowed this conversation on the card.",
     "askRisky": "Ask only when risky",
     "askRiskyLine": "Edits in the work folder and safe commands go ahead. Anything risky asks you first.",
     "fullAccess": "Full access",

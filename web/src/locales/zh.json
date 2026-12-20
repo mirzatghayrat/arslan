@@ -1246,6 +1246,9 @@
       "subSession": "这个子会话内",
       "subSessionFor": "这个子会话内：{{label}}",
       "anyToolUse": "这个工具的任何调用，参数不限",
+      "serverTools": "这个对话里，{{server}} 的这类工具不再问",
+      "serverToolsSub": "这个子会话里，{{server}} 的这类工具不再问",
+      "serverToolsCovers": "包括 {{server}} 所有没标明无害的工具，参数不限，没用过的也算。",
       "anyServerDelete": "这个服务器所有可能删除或改动东西、或没说明会不会的工具（包括还没用过的）",
       "always": "始终允许：{{label}}"
     },
@@ -1490,7 +1493,7 @@
     "plan": "计划",
     "planLine": "读取并写出计划。命令不经询问运行，只读且不联网。按「开始」之前什么都不改。",
     "ask": "每一步都问",
-    "askLine": "每条命令、每处改动之前都先问你。",
+    "askLine": "每条命令、每处改动之前都先问你，除非你在卡片上允许了这个对话。",
     "askRisky": "只在有风险时问",
     "askRiskyLine": "工作文件夹里的改动和安全的命令直接进行，有风险的先问你。",
     "fullAccess": "完全访问",
