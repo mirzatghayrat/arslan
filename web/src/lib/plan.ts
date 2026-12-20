@@ -130,3 +130,12 @@ export function changedFiles(entries: ProcessEntry[]): string[] {
   }
   return out;
 }
+
+export interface PlanProgress { done: number; total: number }
+
+/** How far the plan got, for the pill's "plan 4 of 8": items not dropped, and those done. Null when the turn had no plan. */
+export function planProgress(view: PlanView | null): PlanProgress | null {
+  if (!view) return null;
+  const items = view.items.filter((r) => !r.dropped);
+  return items.length ? { done: items.filter((r) => r.status === "done").length, total: items.length } : null;
+}

@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { ProcessSummary } from "../../api/client.types";
 import { fmtSpan, kindsUsed, type ToolUse } from "../../lib/stepKinds";
+import type { PlanProgress } from "../../lib/plan";
 import StepIcon from "./StepIcon";
 
 /** Icons shown before "+N" (board New-5 variant 4). */
@@ -15,8 +16,8 @@ export const PILL_ICONS = 3;
  * an amber ring and glyph and the text says "1 步被沙盒拦下" in amber.
  * Every word comes from the program's record (the run's steps), never from the model's text.
  */
-export default function StepPill({ summary, tools, open, onToggle }: {
-  summary: ProcessSummary; tools: ToolUse[]; open: boolean; onToggle: () => void;
+export default function StepPill({ summary, tools, open, onToggle, plan }: {
+  summary: ProcessSummary; tools: ToolUse[]; open: boolean; onToggle: () => void; plan?: PlanProgress | null;
 }) {
   const { t } = useTranslation();
   const kinds = kindsUsed(tools);
@@ -53,6 +54,8 @@ export default function StepPill({ summary, tools, open, onToggle }: {
         {failed > 0 && <> · <span className="font-medium text-foreground/80" data-testid="pill-failed">{t("process.failed", { count: failed })}</span></>}
         {sandboxed > 0 && <> · <span className="text-warning" data-testid="pill-sandboxed">{t("process.ra_sandboxed", { count: sandboxed })}</span></>}
         {summary.ms != null && ` · ${fmtSpan(summary.ms, t)}`}
+        {plan && <> · <span className={plan.done < plan.total ? "font-medium text-foreground/80" : undefined} data-testid="pill-plan"
+          data-complete={plan.done >= plan.total ? "" : undefined}>{t("process.planOf", { done: plan.done, total: plan.total })}</span></>}
       </span>
       <Chevron className="h-3 w-3 text-subtle-foreground" aria-hidden />
     </button>

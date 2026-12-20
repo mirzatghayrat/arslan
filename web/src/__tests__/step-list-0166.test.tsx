@@ -154,6 +154,6 @@ describe("what Arslan said", () => {
     expect(screen.getByRole("img", { name: "process.stepRefused" })).toBeTruthy();
     const titles = screen.getAllByTestId("step-title").map((e) => e.textContent);
     expect(titles[1]).toBe('process.failed_x:{"x":"notes.md"}');               // not "Read notes.md"
-    expect(screen.getAllByTestId("step-time")).toHaveLength(1);                 // the time on the line is back
+    expect(screen.queryAllByTestId("step-time")).toHaveLength(0);               // no time on a step that did not wait for you
   });
 });

@@ -152,7 +152,9 @@ describe("the audit's points", () => {
     render(<ProcessList live={[{ ...run("rm -rf build"), ms: 9000, runMs: 1200, waitMs: 7800 },
       { ...run("ls"), ms: 300, runMs: 250, waitMs: 50 }]} />);
     expect(screen.queryAllByTestId("step-time")).toHaveLength(0);
-    expect(screen.getAllByTestId("step-tag").map((e) => e.textContent)).toEqual(["process.ra_tagConfirmed", "process.ra_tagConfirmed"]);
+    // the one time a line keeps is the wait for the user, and only where it was a real wait (a second or more)
+    expect(screen.getAllByTestId("step-tag").map((e) => e.textContent)).toEqual([
+      'process.waitedFor:{"time":"8s"}process.ra_tagConfirmed', "process.ra_tagConfirmed"]);
     expect(screen.queryByTestId("process-waited")).toBeNull();      // owner 2026-12-13: the total lives in the full run view
   });
 });
@@ -230,7 +232,7 @@ describe("a wait is measured, never inferred (#1096 audit)", () => {
       { ...run("rm -rf build"), ms: 9000, waitMs: 7400 }]} />);                         // a card, no run window
     const tags = screen.getAllByTestId("step-tag").map((e) => e.textContent ?? "");
     expect(tags[0]).toBe("");
-    expect(tags[1]).toBe("process.ra_tagConfirmed");
+    expect(tags[1]).toBe('process.waitedFor:{"time":"7s"}process.ra_tagConfirmed');
   });
 });
 

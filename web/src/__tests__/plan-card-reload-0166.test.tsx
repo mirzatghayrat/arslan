@@ -1,6 +1,6 @@
 /**
  * v0.1.66 plan card, #1096 review: a reloaded reply reads how its run ended (`ended`), so a stopped turn shows its
- * unfinished items as not done; and a turn that kept a plan opens with the card showing (the approved mock).
+ * unfinished items as not done; and a turn that kept a plan stays folded to its pill (2026-12-20).
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -51,8 +51,12 @@ describe("the reply's footer", () => {
       { kind: "tool", tool: "read_file", status: "ok", argsSummary: '{"path": "a.py"}' }],
       summary: { steps: 2, failed: 0, ms: 1000, plan } }} />);
 
-  it("opens with the plan card showing when the turn kept a plan, and a click folds it", () => {
+  // 2026-12-20, overturning v0.1.66's "opens with the plan card showing": a plan turn is folded to its one line too.
+  it("stays folded when the turn kept a plan, says how far the plan got, and a click opens it and a second folds it", () => {
     render(footer(true));
+    expect(screen.queryByTestId("plan-card")).toBeNull();
+    expect(screen.getByTestId("pill-plan")).toHaveTextContent('process.planOf:{"done":0,"total":1}');
+    fireEvent.click(screen.getByTestId("reply-steps"));
     expect(screen.getByTestId("plan-card")).toBeTruthy();
     fireEvent.click(screen.getByTestId("reply-steps"));
     expect(screen.queryByTestId("plan-card")).toBeNull();

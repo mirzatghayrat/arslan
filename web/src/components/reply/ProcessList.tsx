@@ -1,18 +1,34 @@
 import { createContext, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Clock, Smartphone, X } from "lucide-react";
 import { api } from "../../api/client";
 import type { RunProcessOut } from "../../api/client.types";
 import MarkdownLink from "../MarkdownLink";
 import MatrixSpinner from "../MatrixSpinner";
-import { familyOf, fmtDuration, group, leftRunning, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
+import { familyOf, fmtDuration, group, leftRunning, setMcpLabels, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
 import { planView } from "../../lib/plan";
 import PlanCard from "./PlanCard";
 import { failReason, rowKeys, runKeyOf, sandboxStopped } from "../../lib/stepKinds";
 export { rowKeys };
 import { useStepSlot } from "./stepSlot";
-import { FoldedCardRow } from "../cards/placement";
 import { useCardRecords, type CardRecord } from "../../stores/cardRecords";
+
+/** MCP server names for "server · tool" lines: fetched once (again after a minute), only when a step needs one. */
+let mcpLoaded: { at: number; p: Promise<void> } | null = null;
+function useMcpLabels(tool: string | undefined) {
+  const [, bump] = useState(0);
+  useEffect(() => {
+    if (!tool?.startsWith("mcp_") || typeof api.listMcpServers !== "function") return;
+    let alive = true;
+    if (!mcpLoaded || Date.now() - mcpLoaded.at > 60_000) {
+      const p = Promise.resolve().then(() => api.listMcpServers()).then(setMcpLabels).catch(() => { if (mcpLoaded?.p === p) mcpLoaded = null; });
+      mcpLoaded = { at: Date.now(), p };
+    }
+    mcpLoaded.p.then(() => { if (alive) bump((n) => n + 1); });
+    return () => { alive = false; };
+  }, [tool]);
+}
+export function _resetMcpLabels() { mcpLoaded = null; setMcpLabels([]); }
 
 /** #1194: the name Activity Monitor lists a process by (its program, without the path). */
 function programName(command: string): string {
@@ -207,12 +223,29 @@ export function Mark({ status, refused }: { status: ProcessEntry["status"] | "sa
 /** A wait shorter than this is the card's own round trip, not the user deciding: the line keeps one time. */
 export const WAIT_SHOWN_MS = 1000;
 
-/** A step's time: split into the wait for a card the user answered and the command's own run, only where that wait
- * was measured (a card was shown); never a span minus a run, which would call setup time a wait (#1096 audit). */
-function stepTime(entry: ProcessEntry, t: (k: string, o?: Record<string, unknown>) => string): string {
-  if (entry.waitMs == null || entry.waitMs < WAIT_SHOWN_MS) return fmtDuration(entry.ms ?? 0);
-  return entry.runMs != null ? t("process.waitRun", { wait: fmtDuration(entry.waitMs), run: fmtDuration(entry.runMs) })
-    : t("process.waitTotal", { wait: fmtDuration(entry.waitMs), total: fmtDuration(entry.ms ?? 0) });
+/** The only time a step line carries: how long it waited for the user, where that wait was measured (a card was shown).
+ *  Never a span minus a run, which would call setup time a wait (#1096 audit); the other steps show no time. */
+function WaitedTime({ entry }: { entry: ProcessEntry }) {
+  const { t } = useTranslation();
+  if (entry.waitMs == null || entry.waitMs < WAIT_SHOWN_MS) return null;
+  return <span className="shrink-0 font-mono text-[10.5px] text-subtle-foreground" data-testid="step-waited">
+    {t("process.waitedFor", { time: fmtDuration(entry.waitMs) })}</span>;
+}
+
+/** A card answered at a step, as a small mark at the end of the step's line (the folded row moved here): what was chosen
+ *  and its scope are in the words for a screen reader and on hover. Live window only: it reads the card's record. */
+export function CardMark({ record }: { record: CardRecord }) {
+  const { t } = useTranslation();
+  const phone = record.by === "phone";
+  const words = record.outcome === "approved"
+    ? (phone ? t("kit.step.approvedByPhone") : record.scopeText ? t("kit.step.approvedWith", { scope: record.scopeText }) : t("kit.step.approved"))
+    : record.outcome === "declined" ? (phone ? t("kit.step.declinedByPhone") : t("kit.step.declined"))
+    : t("kit.step.expired");
+  const Icon = phone ? Smartphone : record.outcome === "approved" ? Check : record.outcome === "declined" ? X : Clock;
+  const tone = record.outcome === "approved" ? "text-muted-foreground" : "text-ask";
+  return <span role="img" aria-label={words} title={words} data-testid="card-mark" data-outcome={record.outcome} data-call={record.callId}
+    className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] ${tone}`}>
+    <Icon className="h-2.5 w-2.5" aria-hidden /></span>;
 }
 
 /** What Arslan said, whole, as its own line before the steps it introduces (never cut, never a step's weight). */
@@ -243,7 +276,21 @@ export function PlanStepSlots({ entries, runKey, where, children }: {
   rowKeys(entries, runKey).forEach((k, i) => { if (k) keys.set(entries[i], k); });
   return <PlanStepKeys.Provider value={{ keys, where }}>{children}</PlanStepKeys.Provider>;
 }
-/** The cards that ended at this step, for their folded rows (U2's FoldedCardRow, the owner's 12-14 wording), in the order
+/** A running plan turn's steps (the plan card shows its list only): the step running now, and any step a card waits at, so
+ *  a waiting card keeps the host it has at its step (a step with no row has no host: its card would drop to the end block).
+ *  Inside PlanStepSlots, which gives each entry its key. */
+export function LiveSteps({ entries }: { entries: ProcessEntry[] }) {
+  const plan = useContext(PlanStepKeys);
+  const records = useCardRecords((s) => s.records);
+  const waiting = new Set(Object.values(records).flatMap((r) => (r.stepKey && !r.outcome && !r.gone ? [r.stepKey] : [])));
+  let current = -1;
+  entries.forEach((e, i) => { if (e.kind === "tool" && e.status === "running") current = i; });
+  const shown = entries.filter((e, i) => e.kind === "tool" && (i === current || waiting.has(plan?.keys.get(e) ?? "")));
+  if (!shown.length) return null;
+  return <div className="flex flex-col gap-2" data-testid="live-steps">{shown.map((e) => <StepLine key={plan?.keys.get(e) ?? entries.indexOf(e)} entry={e} />)}</div>;
+}
+
+/** The cards that ended at this step, for the marks on its line (CardMark), in the order
  *  they came: each keeps its own row. Only ones drawn here (one drawn in the end block keeps its row there, never two
  *  rows) and only ended ones (a card still waiting has no row). */
 export function answeredAt(records: Record<string, CardRecord>, stepKey: string | undefined): CardRecord[] {
@@ -280,6 +327,7 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
   const slot = useStepSlot({ stepKey: stepKey ?? "", tool: entry.tool, status: entry.status, where: plan?.where ?? "list" });
   const card = plan && stepKey ? slot : null;
   const answered = useAnsweredAt(plan ? stepKey : undefined);
+  useMcpLabels(entry.tool);
   return (
     <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey} data-state={card ? "card" : undefined}>
       <button type="button" disabled={!canOpen} onClick={onToggle} aria-expanded={canOpen ? !!open : undefined}
@@ -288,12 +336,11 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
           aria-label={t("process.ra_waiting")} />
           : <Mark status={entry.status} refused={!!entry.refused} />}
         <span className="min-w-0 flex-1 truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
-        {entry.ms != null && entry.status !== "running" && <span className="shrink-0 font-mono text-[10.5px] text-subtle-foreground"
-          data-testid="step-time">{stepTime(entry, t)}</span>}
+        {entry.status !== "running" && <WaitedTime entry={entry} />}
+        {answered.map((r) => <CardMark key={r.callId} record={r} />)}
       </button>
       {open && <StepDetailView detail={entry.detail} raw={entry.raw} />}
       {card}
-      {answered.map((r) => <FoldedCardRow key={r.callId} record={r} />)}
     </div>
   );
 }
@@ -382,6 +429,7 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
   const { t } = useTranslation();
   const card = useStepSlot({ stepKey, tool: entry.tool, status: entry.status, where });
   const answered = useAnsweredAt(stepKey);
+  useMcpLabels(entry.tool);
   const walled = sandboxStopped(entry);
   // A card answered here says how it ended on its own row (with its scope), so the tag doesn't repeat the yes; and when
   // a No or no answer kept the step from running (proof: neverRan), not the "didn't run" either. A step that ran and
@@ -402,7 +450,9 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
           <span className="truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
           {reason && <span className="truncate text-[12.5px] text-muted-foreground" data-testid="step-reason">{reason}</span>}
         </span>
-        <span className="whitespace-nowrap text-[12.5px]" data-testid="step-tag">
+        <span className="flex items-center gap-1.5 whitespace-nowrap text-[12.5px]" data-testid="step-tag">
+          {entry.status !== "running" && <WaitedTime entry={entry} />}
+          {answered.map((r) => <CardMark key={r.callId} record={r} />)}
           {walled ? <span className="text-warning">{t("process.ra_tagSandbox")}</span>
             : failed ? <span className="text-danger">{entry.refused ? t("process.stepRefused") : t("process.ra_tagFailed")}</span>
             : confirmed ? <span className="text-subtle-foreground">{t("process.ra_tagConfirmed")}</span> : null}
@@ -412,7 +462,6 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
       {open && entry.detail && (entry.detail.view === "command" ? <CommandBox detail={entry.detail} />
         : <div className={`${box} font-sans`} data-testid="step-box"><StepDetailView detail={entry.detail} raw={entry.raw} /></div>)}
       {card}
-      {answered.map((r) => <FoldedCardRow key={r.callId} record={r} />)}
     </div>
   );
 }
