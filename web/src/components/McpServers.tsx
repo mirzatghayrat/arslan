@@ -261,7 +261,7 @@ export default function McpServers({ only, form = false, onChanged }:
                       <p className="text-[10px] text-danger font-mono mt-1 break-words">{oauthError}</p>
                     )}
                     {s.last_error && (
-                      <p className="text-[10px] text-danger font-mono mt-1 break-words">
+                      <p className="text-[10px] text-danger font-mono mt-1 whitespace-pre-wrap break-words">
                         {s.last_error}
                       </p>
                     )}

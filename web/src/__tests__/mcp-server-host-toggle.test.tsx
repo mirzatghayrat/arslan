@@ -96,6 +96,14 @@ describe("server-level Allow Arslan", () => {
     expect(screen.getByLabelText("tier for searchdocs")).toBeTruthy();
   });
 
+  it("an error of several lines keeps its lines: a file's name never runs on into Arslan's words", async () => {
+    servers.mockResolvedValue([{ ...base, status: "error", last_error: 'stopped\n"/data/mcp/3/.npmrc"\nMove it.' }]);
+    render(<McpServers only={3} />);
+    const error = await screen.findByText(/stopped/);
+    expect(error.textContent).toBe('stopped\n"/data/mcp/3/.npmrc"\nMove it.');
+    expect(error).toHaveClass("whitespace-pre-wrap");
+  });
+
   it("the expose checkbox reflects the backend's real state, not a hardcoded false", async () => {
     servers.mockResolvedValue([{ ...base, exposed: true }]);
     render(<McpServers only={3} />);
