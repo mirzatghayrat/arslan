@@ -286,6 +286,23 @@ async def test_interceptor_failure_is_fail_open(maker, monkeypatch):
     assert any(m.role == "arslan" and PROMISING_LONG in m.content for m in msgs)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model, requests", [("claude-fable-5-2", 1), ("claude-opus-5-5", 2)])
+async def test_the_short_prompts_models_are_not_checked(maker, monkeypatch, model, requests):
+    """W2: a model on the short prompt keeps its words; any other still gets the one correction."""
+    from server.orchestrator import arslan, tool_loop
+
+    adapter = _SeqAdapter([PROMISING_LONG, HONEST_FIX])
+    adapter.model = model
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: adapter)
+    await arslan.handle_user_message("main", "make me something", lambda frame: None)
+    assert len(adapter.chat_calls) == requests
+    async with db_session.AsyncSessionLocal() as s:
+        stored = [m.content for m in (await s.execute(select(ArslanMessage))).scalars().all() if m.role == "arslan"]
+        events = [e for e in (await s.execute(select(ConversationEvent))).scalars().all() if e.kind == "promise_intercept"]
+    assert (stored == [PROMISING_LONG]) is (requests == 1) and len(events) == requests - 1
+
+
 # ---------------------------------------------------------------------------
 # A3 iron rule (constant-level pin, in addition to the flow assert above)
 # ---------------------------------------------------------------------------

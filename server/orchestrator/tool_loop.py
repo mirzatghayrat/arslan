@@ -908,7 +908,8 @@ def _after_shown(request: TurnRequest, state: TurnState, text: str) -> str:
     turn_text = state.turn_text
     if turn_text is not None:
         # #1128: after a folded tool step, the latest such text that passes the answer checks
-        turn_text.settle(lambda shown: answer_guards._stands(shown, state.tool_trace, state.wired_keys))
+        turn_text.settle(lambda shown: answer_guards._stands(shown, state.tool_trace, state.wired_keys,
+                                                              short_prompt=state.short_prompt))
         if turn_text.parts:
             turn_text.append(text, answer=False)    # K8a: after what this turn already showed
             return turn_text.text
@@ -955,6 +956,7 @@ async def run_native(**kwargs) -> dict:
         result = await _run_native(request, state)
         if isinstance(result, dict):
             result["external_seen"] = _untrusted.external_seen()
+            result["short_prompt"] = state.short_prompt
             # T1b: the turn's native messages for the next turns' replay (None where it can't be replayed)
             from server.orchestrator import turn_replay
             result["native_turn"] = (await turn_replay.capture(
@@ -985,7 +987,7 @@ async def run_native(**kwargs) -> dict:
             _stop_for_limit(task, "task_budget_exhausted", trace)
         return {"final": _after_shown(request, state, text), "escalation": None, "tool_trace": trace,
                 "stop_reason": "task_budget_exhausted", "history_compacted": False,
-                "external_seen": _untrusted.external_seen()}
+                "external_seen": _untrusted.external_seen(), "short_prompt": state.short_prompt}
     except asyncio.CancelledError:
         # A job's wall clock ran out: its timeout cancels this turn, so no BudgetExceeded reaches here. The job's
         # report gets the same closing as a budget stop (`background_jobs._execute`). The user's stop is not this.
@@ -1092,6 +1094,11 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     # v0.1.66 (7): the limits follow the model that answers, whatever an outer turn or `turn_budget` set (the audit).
     from server.orchestrator import context_window, memory
     context_window.use(memory.limits_for_adapter(a))
+    # W2: the short prompt for the models it is proven on; only here is the model that answers known
+    from server.orchestrator import answer_rules
+    full, (system, state.short_prompt) = system, answer_rules.for_model(system, getattr(a, "model", None))
+    if state.short_prompt:
+        run_trace.prompt_swapped(str(full), str(system))
     from arslan.execution_budget import current as current_budget
     from server.services.task_service import current as current_task
     budget = current_budget()
@@ -1520,7 +1527,8 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
         from server.services import host_run, runtime_messages
         stream.finish()
         # #1128: nothing of this step showed after a folded tool step: the latest such text that passes the checks
-        turn_text.settle(lambda shown: answer_guards._stands(shown, tool_trace, state.wired_keys))
+        turn_text.settle(lambda shown: answer_guards._stands(shown, tool_trace, state.wired_keys,
+                                                              short_prompt=state.short_prompt))
         turn_text.append(runtime_messages.render("stream_interrupted", await runtime_messages.selected_locale()),
                          answer=False)
         host_run.note_failure("model_error_after_text")

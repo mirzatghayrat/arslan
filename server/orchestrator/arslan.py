@@ -1196,7 +1196,8 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
         # correction ("nothing is running in the background") would be the lie.
         from server.services import background_jobs
         job_running = any(job.phase != "finished" for job in background_jobs.jobs_for(conversation_id))
-        check_generic = not result.get("tool_trace") and not job_running
+        # W2: not on the short prompt, as the other guards on wording (turn_answer.finish)
+        check_generic = not result.get("tool_trace") and not job_running and not result.get("short_prompt")
         if full and check_generic:
             outcome = await promise_guard.correct(full, conversation_id=conversation_id)
             if outcome is not None:

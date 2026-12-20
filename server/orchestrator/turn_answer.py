@@ -113,8 +113,12 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     # changed that text (an echo stripped, tool-call text replaced) it goes, as at the repair below.
     own_continuation = getattr(resp, "continuation", None) if final_text == (resp.content or "").strip() else None
     streamed = stream is not None and stream.released          # K8a: this step's text already went out
-    claimed = _unverified_claim(final_text, tool_trace, state.wired_keys)
-    deferred = _is_deferral_stub(final_text)
+    # W2: on the short prompt the guards that judge the answer's wording are off (a claim without its receipt, a short
+    # promise, a denied capability; arslan._answer_reply leaves out the promise check). A tool call written as text, an
+    # empty or cut reply and the task's own checks are handled for every model.
+    short = state.short_prompt
+    claimed = None if short else _unverified_claim(final_text, tool_trace, state.wired_keys)
+    deferred = not short and _is_deferral_stub(final_text)
     protocol_text = _embeds_protocol(final_text) or (stream is not None and stream.stopped)
     # A reply with no text and no call, cut by the output limit (its thinking used it all) or just empty: the same
     # conversation is asked again with a note saying so, never a fresh request without it. At most the same number
@@ -136,7 +140,7 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     # 0.1.50: an answer that denies a capability this turn had (bench: "no file
     # write ability" with write_file offered) gets one correction.
     from server.orchestrator import capability_truth
-    denied = (None if forced or turn_state.capability_bounced or claimed or deferred or protocol_text
+    denied = (None if short or forced or turn_state.capability_bounced or claimed or deferred or protocol_text
               else capability_truth.denied_capability(final_text, state.wired_keys, tool_trace))
     if denied:
         turn_state.capability_bounced = True
@@ -171,6 +175,8 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     #   • tool_trace EMPTY      → a chat/meta turn (or a first-step narration stub). There are NO
     #     findings and NOTHING is unfinished, so the "还没做完，回复继续" research nudge would be a
     #     lie. Salvage a direct plain-text answer instead.
+    def stands(text: str) -> bool:
+        return _stands(text, tool_trace, state.wired_keys, short_prompt=short)
     replaced = (not final_text) or protocol_text or deferred or claimed
     ending = None            # why the turn ends unfinished, if it returns that ending (set where the answer is made)
     if replaced:
@@ -186,7 +192,7 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
             final_text = await _unfinished_message(state, notice_locale, why)
             replacement = final_text
             ending = why
-            if turn_text is not None and (turn_text.settle(lambda text: _stands(text, tool_trace, state.wired_keys))
+            if turn_text is not None and (turn_text.settle(lambda text: stands(text))
                                           or turn_text.pending is not None):
                 # what the user already read stays, with the one note a rejected claim carries; the message follows
                 turn_text.keep_shown()
@@ -200,11 +206,11 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
             replacement = await _salvage_plain(a, system, user_content, history=earlier)
         if not honest and replacement:
             ending = answer_salvage.salvage_cut.get()      # a salvage that was itself cut is not finished either
-        if replacement and not honest and _unverified_claim(replacement, tool_trace, state.wired_keys):
+        if replacement and not honest and not short and _unverified_claim(replacement, tool_trace, state.wired_keys):
             replacement = None
         if replacement:
             final_text = replacement
-        elif turn_text is not None and (turn_text.settle(lambda text: _stands(text, tool_trace, state.wired_keys))
+        elif turn_text is not None and (turn_text.settle(lambda text: stands(text))
                                         or turn_text.pending is not None):
             # K8a (#694 review): nothing usable replaces what the user saw, so it stays, with one note. #1128: after
             # a folded tool step, what stays is the latest such text that passes the checks above (`settle`; none:
