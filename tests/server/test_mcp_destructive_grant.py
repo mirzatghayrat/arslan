@@ -361,11 +361,12 @@ async def test_the_real_card_keeps_its_warning_under_long_names(mcp):  # noqa: F
     assert asker.frames[0]["title"].startswith("Use LLL")
 
 
-@pytest.mark.parametrize("label, shown", [("a\u202eb\u200bc", "abc"), ("a\nb\x07c", "a bc"), ("S" * 80, "S" * 39 + "\u2026"), ("", "MCP")])
+@pytest.mark.parametrize("label, shown", [("a\u202eb\u200bc", "abc"), ("a\nb\x07c", "a bc"), ("S" * 80, "S" * 39 + "\u2026"), ("", "MCP"),
+                                          ("S" * 40, "S" * 40), ("S" * 41, "S" * 39 + "\u2026")])
 async def test_the_servers_name_in_the_choices_is_cleaned_and_short(mcp, label, shown):  # noqa: F811
     maker, _ = mcp
-    async with maker() as db:
-        (await db.get(MCPServer, 2)).label = label
+    async with maker() as db:                                  # straight into the table: the model cleans a label it writes
+        await db.execute(sa.update(MCPServer.__table__).where(MCPServer.__table__.c.id == 2).values(label=label))
         await db.commit()
     asker = Asker(no())
     with permissions.asking_with(asker):

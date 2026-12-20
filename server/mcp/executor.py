@@ -335,13 +335,14 @@ class MCPProxyExecutor:
                 kind="mcp_tool", target=self.key, title=title, model_title=model_title, detail=detail,
                 extra=extra), ctx, by="mode")
             return None
-        if len(detail) > protocol.DETAIL_MAX:
+        size = max(len(detail), len(code)) if runs_code else len(detail)      # a run of spaces is shown shorter than it is
+        if size > protocol.DETAIL_MAX:
             # ⓪Plan's review: a card shows at most DETAIL_MAX characters, so padding could push the real
             # target off it and the yes would cover arguments nobody saw. Refused, never cut (not even
             # under a grant: every call that is not read-only has arguments a card can show in full).
             return self._refusal("too_long_to_show",
                                  f"Not sent: the arguments of {shown}\u2019s {self.external_name} are "
-                                 f"{len(detail)} characters, more than a card can show the user "
+                                 f"{size} characters, more than a card can show the user "
                                  f"({protocol.DETAIL_MAX}). Make smaller calls, or tell the user what you needed.")
         if (catalog.shows_only(srv, self.external_name) and permissions.current_asker() is not None
                 and (await permissions.mode_for(ctx.conversation_id)).mode in ("ask_risky", "full_access")):
@@ -357,8 +358,10 @@ class MCPProxyExecutor:
                                       extra=extra, frame=frame)
         elif harmful:     # red on the web, never from the island, "delete" on the phone
             frame["server_name"] = card_purpose.short_name(srv.label) or "MCP"     # for the words of its choices
-            if catalog.runs_code(srv, catalog.RUNS_CODE) and await _has_tool(mcp_tool_key(srv.id, catalog.RUNS_CODE)):
-                frame["still_asks"] = catalog.RUNS_CODE     # the conversation's yes doesn't cover it: the card says so
+            asks = [name for name in catalog.RUNS_CODE
+                    if catalog.runs_code(srv, name) and await _has_tool(mcp_tool_key(srv.id, name))]
+            if asks:
+                frame["still_asks"] = ", ".join(asks)       # the conversation's yes doesn't cover it: the card says so
             req = permissions.Request(kind="destructive", target=self.key, title=title, model_title=model_title,
                                       detail=detail, user_only=True, grant_target=mcp_server_key(srv),
                                       conversation_first=catalog.isolated_browser(srv),

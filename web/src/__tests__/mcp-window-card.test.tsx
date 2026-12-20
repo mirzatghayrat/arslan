@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import AskSlot from "../components/AskSlot";
-import { ANSWER_GUARD_MS } from "../components/kit";
+import { ANSWER_GUARD_MS, AskCard } from "../components/kit";
 import { initialArslanState, useArslanStore } from "../stores/arslanStore";
 import FRAMES from "./fixtures/mcp-ask-frames.json";
 
@@ -142,6 +142,7 @@ describe("the choice the server starts a card on (`preselect`)", () => {
 
 describe("a tool that runs code on the Mac", () => {
   const frame = FRAMES["ask_risky-code"];
+  beforeEach(() => place(100));
   it("shows every line of the code as code, draws no choice and sends this time", () => {
     const send = show(frame);
     const code = screen.getByTestId("action-code");
@@ -170,6 +171,94 @@ describe("a tool that runs code on the Mac", () => {
     await i18n.changeLanguage("en");
     show(FRAMES["ask_risky-isolated"]);
     expect(screen.getByTestId("action-scope-covers").textContent).toMatch(/used yet or not\.\s*$/);
+  });
+});
+
+/** Where each card's title is on screen: jsdom lays nothing out. The window is 768 px tall. */
+let top = 0;
+function place(at: number) {
+  top = at;
+  const real = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.tagName === "H3" ? new DOMRect(0, top, 400, 24) : real.call(this);
+  });
+}
+
+describe("a code card taller than the window", () => {
+  const frame = FRAMES["ask_risky-code"];
+  let watch: { tell: (ratio: number) => void; el: Element }[] = [];
+  const scrolled = vi.fn();
+  beforeEach(() => {
+    watch = [];
+    scrolled.mockReset();
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private cb: (e: object[]) => void) {}
+      observe(el: Element) { watch.push({ el, tell: (ratio) => this.cb([{ target: el, intersectionRatio: ratio, isIntersecting: ratio > 0 }]) }); }
+      disconnect() {}
+    });
+    Element.prototype.scrollIntoView = function (this: Element, how?: unknown) { scrolled(this, how); };
+    place(-900);
+  });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); delete (Element.prototype as Partial<Element>).scrollIntoView; });
+  const allow = () => fireEvent.click(screen.getByTestId("action-allow"));
+
+  it("Allow goes to its top, as often as it is clicked, and answers only once the top is on screen", () => {
+    const send = show(frame);
+    allow();
+    allow();
+    expect(send).not.toHaveBeenCalled();
+    expect(scrolled.mock.calls).toEqual([1, 2].map(() => [screen.getByTestId("action-card"), { block: "start" }]));
+    top = 40;
+    allow();
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+    expect(scrolled).toHaveBeenCalledTimes(2);
+  });
+  it.each([[-2, false], [0, true], [744, true], [746, false]])("the whole title must be in the window (its top at %s: %s)", (at, seen) => {
+    const send = show(frame);
+    top = at;
+    allow();
+    expect(send).toHaveBeenCalledTimes(seen ? 1 : 0);
+  });
+  it("the top seen a moment ago is enough, so the code can be read down to Allow; passing by is not", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const send = show(frame);
+    const [title] = watch.filter((w) => w.el.tagName === "H3");
+    title.tell(1);
+    vi.advanceTimersByTime(250);
+    title.tell(0);
+    vi.advanceTimersByTime(1000);
+    allow();
+    title.tell(0.5);
+    vi.advanceTimersByTime(1000);
+    allow();
+    expect(send).not.toHaveBeenCalled();
+    title.tell(1);
+    vi.advanceTimersByTime(300);
+    title.tell(0);
+    allow();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  it("Don’t allow answers at once", () => {
+    const send = show(frame);
+    fireEvent.click(screen.getByTestId("action-deny"));
+    expect(sent(send)).toEqual([{ type: "cancel_action", call_id: "k" }]);
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+  it.each(["ask_risky-isolated", "ask-marked", "ask-ordinary"] as const)("another card (%s) is answered from where it is", (name) => {
+    const send = show(FRAMES[name]);
+    allow();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+  it("in the floating look its key goes to the top too", () => {
+    const onAllow = vi.fn();
+    render(<AskCard who="x" title="t" topFirst onAllow={onAllow} onDecline={() => {}} />);
+    const press = () => fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    press();
+    expect([onAllow.mock.calls.length, scrolled.mock.calls.length]).toEqual([0, 1]);
+    top = 40;
+    press();
+    expect(onAllow).toHaveBeenCalledTimes(1);
   });
 });
 

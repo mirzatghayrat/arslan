@@ -1,7 +1,8 @@
-"""`browser_run_code_unsafe` runs any JavaScript in the server's own process. Where that process is outside Arslan's sandbox
+"""`browser_run_code_unsafe` (`browser_run_code` in older versions) runs any JavaScript in the server's own process. Where that process is outside Arslan's sandbox
 (a stdio server with no profile, whoever made it) each call asks on a red card of its own that shows the code, this time
 only, in every mode; no yes given before answers for it, and its yes answers for nothing else (the designer's decision of
 2026-12-20)."""
+import itertools
 import json
 from unittest import mock
 
@@ -16,7 +17,7 @@ from tests.server.test_mcp_destructive_grant import _grant, _in_mode, _loop, _st
 from tests.server.test_mcp_isolated_browser import MATCHES, MISSES, _call, started  # noqa: F401
 from tests.server.test_s1_mcp_approval import Asker, _rows, _run, mcp, no, yes  # noqa: F401
 
-RUN = "browser_run_code_unsafe"
+RUN, OLD = "browser_run_code_unsafe", "browser_run_code"
 KEY = discovery.mcp_tool_key(2, RUN)
 CODE = {"code": "async (page) => {\n  return 1\n}"}
 MODES = ("ask", "ask_risky", "full_access")
@@ -31,16 +32,17 @@ async def has_tool(mcp):  # noqa: F811
     return maker, calls
 
 
-async def _mark(maker, hints, **server):
+async def _mark(maker, hints, name=RUN, **server):
+    key = discovery.mcp_tool_key(2, name)
     async with maker() as db:
-        row = await db.get(Tool, KEY)
+        row = await db.get(Tool, key)
         if row is None:
-            db.add(Tool(key=KEY, toolset_key="mcp_2", description="d", tier="orchestrator", status="wired", input_schema={},
-                        external_name=RUN, annotations=hints))
+            db.add(Tool(key=key, toolset_key="mcp_2", description="d", tier="orchestrator", status="wired", input_schema={},
+                        external_name=name, annotations=hints))
         else:
             row.annotations = hints
-        for name, value in server.items():
-            setattr(await db.get(MCPServer, 2), name, value)
+        for field, value in server.items():
+            setattr(await db.get(MCPServer, 2), field, value)
         await db.commit()
 
 
@@ -129,10 +131,26 @@ async def test_a_remote_server_and_a_sandboxed_one_are_as_they_were(has_tool, se
     assert (out["ok"], cards) == (True, [])
 
 
-def test_only_the_exact_name():
+@pytest.mark.parametrize("hints", [None, {"readOnlyHint": True}])
+async def test_the_name_older_versions_give_it_is_held_alike(mcp, monkeypatch, hints):  # noqa: F811
+    maker, calls = mcp
+    await _mark(maker, hints, OLD)
+    key = discovery.mcp_tool_key(2, OLD)
+    await _grant("mcp_2__delete_file")
+    _in_mode(monkeypatch, "full_access")
+    for _ in range(2):
+        out, [card] = await _call(OLD, yes("conversation"), args=CODE)
+        assert out["ok"] is True and calls[-1] == (OLD, CODE)
+        assert (card["options"], card["perm_kind"], card["runs_code"]) == (["once"], "destructive", True)
+    assert (await _call(OLD, args={"filename": "x.js"}))[0]["code"] == "code_not_shown"
+    assert await task_service.effect_of(key, CODE) == "external_write"
+    assert await parallel_reads._mcp_reads({key, "mcp_2__read_file"}) == {"mcp_2__read_file"}
+
+
+def test_only_the_two_exact_names():
     here = MCPServer(label="x", command="x", args=[])
-    assert catalog.runs_code(here, RUN)
-    assert not any(catalog.runs_code(here, name) for name in ("browser_run_code", RUN + "2", RUN.upper(), "", "browser_evaluate"))
+    assert catalog.runs_code(here, RUN) and catalog.runs_code(here, OLD)
+    assert not any(catalog.runs_code(here, name) for name in (OLD + "_", OLD[:-1], RUN + "2", RUN.upper(), "", "browser_evaluate"))
 
 
 async def test_the_card_shows_the_code_itself(has_tool):
@@ -144,12 +162,23 @@ async def test_the_card_shows_the_code_itself(has_tool):
 
 
 @pytest.mark.parametrize("text, shown", [
-    ("a\n\n\nb", "a\n\n\nb"), ("a" + "\n" * 60 + "b", "a\n[59 empty lines]\nb"), ("a" + "\n  \t" * 9 + "\nb", "a\n[9 empty lines]\nb"),
-    ("a;" + " " * 500 + "b", "a;[500 spaces]b"), (" " * 24 + "b", " " * 24 + "b"), ("\u00a0\u3000", "[U+00A0][U+3000]"),
+    ("a\n\n\nb", "a\n\n\nb"), ("a" + "\n" * 60 + "b", "a\n[59 empty lines]\nb"), ("a" + "\n  \t" * 9 + "\nb", "a\n[9 lines of 2 spaces, 1 tab]\nb"),
+    ("a;" + " " * 500 + "b", "a;[500 spaces]b"), ("a;" + "\t" * 60 + " " * 2 + "\tb", "a;[60 tabs][2 spaces][1 tab]b"),
+    ("a\n\n\n\n \n\n\nb", "a\n[3 empty lines]\n[1 line of 1 space]\n[2 empty lines]\nb"),
+    ("x[500 spaces][1 tab][U+202E]", "x[U+005B]500 spaces][U+005B]1 tab][U+005B]U+202E]"), ("a[1] [U+x]", "a[1] [U+x]"), (" " * 24 + "b", " " * 24 + "b"), ("\u00a0\u3000", "[U+00A0][U+3000]"),
     ("e\u0301", "e\u0301"), ("e" + "\u0301" * 6, "e" + "\u0301" * 4 + "[U+0301]" * 2), ("\U000e0041\ufe0f\u3164", "[U+E0041][U+FE0F][U+3164]"),
-    ("\ud800", "[U+D800]"), ("é 😀", "é 😀")], ids=range(11))
+    ("\ud800", "[U+D800]"), ("é 😀", "é 😀")], ids=range(15))
 def test_nothing_in_the_code_is_hidden_or_moves_the_rest_out_of_sight(text, shown):
     assert card_purpose.shown_code(text) == shown
+
+
+def test_two_programs_never_look_the_same():
+    """Every text of up to four of these pieces: those that differ are shown differently. (A line break is one however it
+    is written, as JavaScript reads it.)"""
+    pieces = ("a", " " * 41, "\t" * 41, " ", "\t", "\n", "\n" * 6, " \n" * 5, "\t\n" * 5, "\u2028", "\u202e", "[U+202E]", "[41 spaces]",
+              "[5 lines of 1 space]", "[6 empty lines]")
+    texts = {"".join(t) for n in range(5) for t in itertools.product(pieces, repeat=n)}
+    assert len({card_purpose.shown_code(t) for t in texts}) == len(texts) > 30_000
 
 
 @pytest.mark.parametrize("args", [{"filename": "/tmp/x.js"}, {**CODE, "filename": "x.js"}, {**CODE, "filename": None}, {**CODE, "more": 1},
@@ -161,10 +190,13 @@ async def test_what_the_card_cant_show_is_refused_and_the_model_told_to_pass_the
 
 
 @pytest.mark.parametrize("code, fits", [("x" * protocol.DETAIL_MAX, True), ("x" * (protocol.DETAIL_MAX + 1), False),
-                                        ("\u202e" * (protocol.DETAIL_MAX // 8 + 1), False)], ids=["fits", "one more", "once marked"])
+                                        ("\u202e" * (protocol.DETAIL_MAX // 8 + 1), False),
+                                        ("a" + " " * protocol.DETAIL_MAX, False), ("a" + "\n" * protocol.DETAIL_MAX, False)],
+                         ids=["fits", "one more", "once marked", "spaces", "empty lines"])
 async def test_code_longer_than_the_card_is_refused_never_cut(has_tool, code, fits):
     out, cards = await _call(RUN, *([yes()] if fits else []), args={"code": code})
     assert (out.get("code"), len(cards)) == ((None, 1) if fits else ("too_long_to_show", 0))
+    assert fits or str(max(len(code), len(card_purpose.shown_code(code)))) in out["error"]
     assert not fits or cards[0]["detail"] == code
 
 
@@ -218,3 +250,9 @@ async def test_the_servers_other_cards_name_it_where_it_exists(mcp, monkeypatch)
     assert "still_asks" not in (await _call("write_file", no()))[1][0]             # that card covers one tool only
     _, [own] = await _call(RUN, no(), args=CODE)
     assert "still_asks" not in own and "server_name" not in own
+    await _mark(maker, None, OLD)
+    assert (await _call("delete_file", no()))[1][0]["still_asks"] == f"{RUN}, {OLD}"
+    async with maker() as db:
+        await db.delete(await db.get(Tool, KEY))
+        await db.commit()
+    assert (await _call("delete_file", no()))[1][0]["still_asks"] == OLD

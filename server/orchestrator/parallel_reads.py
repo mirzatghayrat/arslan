@@ -87,7 +87,7 @@ async def _mcp_reads(keys: set[str]) -> set[str]:
         from server.mcp.discovery import read_only
         async with db_session.AsyncSessionLocal() as db:
             rows = (await db.execute(select(Tool.key, Tool.annotations).where(
-                Tool.key.in_(keys), Tool.external_name != RUNS_CODE))).all()
+                Tool.key.in_(keys), Tool.external_name.not_in(RUNS_CODE)))).all()
         return {key for key, hints in rows if read_only(hints)}
     except Exception:  # noqa: BLE001 — not knowing is not a read
         return set()

@@ -28,6 +28,21 @@ const LookContext = createContext<CardLook>(FLOAT);
 export const CardLookScope = LookContext.Provider;
 export const useCardLook = (): CardLook => useContext(LookContext);
 
+/** Whether an element is wholly on screen: in the window, and in what scrolls around it. One drawn at no size (collapsed,
+ *  display:none) is not. */
+export function whollyOnScreen(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  let top = 0, bottom = window.innerHeight;
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight) {
+      const b = p.getBoundingClientRect(); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); break;
+    }
+  }
+  return r.top >= top - 1 && r.bottom <= bottom + 1;
+}
+
 /** What was typed or ticked on a card, by its call id, so a card that is drawn again elsewhere (its step row appears, the list opens
  *  or closes) keeps it. Taken out when the card ends (AskSlot). */
 export const cardDrafts = new Map<string, { note?: string; scope?: string }>();

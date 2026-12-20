@@ -116,7 +116,7 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
         <span data-testid="action-title" lang={fromFrame && englishTitle ? "en" : undefined} className="min-w-0 [overflow-wrap:anywhere]">{heading}</span></span>}
       said={known && modelLine && !appData ? modelLine : null} saidTestId="action-said"
       risk={script ? scriptRiskLine(detail, t) : appData ? t("hands.appData.risk") : null}
-      destructive={red}
+      destructive={red} topFirst={runsCode}
       // The owner (2026-12-13): an action card that pays or cannot be undone is D7 in the window's conversation.
       irreversible={red || undefined}
       // The one red card whose yes may last: an MCP server's (the owner, 2026-12-19). Its rows say what that yes covers.

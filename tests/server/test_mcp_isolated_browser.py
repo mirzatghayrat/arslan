@@ -218,6 +218,17 @@ async def test_the_starting_choice_is_not_an_answer(mcp, monkeypatch, by):  # no
         assert (await db.execute(sa.select(PermissionGrant))).scalars().all() == []
 
 
+@pytest.mark.parametrize("less", [{"once_only": True}, {"conversation_ok": False}])
+async def test_a_card_never_starts_on_a_choice_it_does_not_offer(mcp, monkeypatch, less):  # noqa: F811
+    _in_mode(monkeypatch, "ask_risky")
+    asker = Asker(no(), no())
+    with permissions.asking_with(asker):
+        for more in ({}, less):
+            await permissions.decide(permissions.Request(kind="destructive", target="x", title="t", conversation_first=True, **more),
+                                     permissions.Context(conversation_id="conv-1"))
+    assert [(f["options"], f.get("preselect")) for f in asker.frames] == [(["once", "conversation"], "conversation"), (["once"], None)]
+
+
 def test_the_match_goes_by_the_command_line_alone():
     def srv(args, **kw):
         return MCPServer(label=kw.pop("label", "x"), command=kw.pop("command", "npx"), args=args, **kw)
@@ -227,5 +238,9 @@ def test_the_match_goes_by_the_command_line_alone():
     for args in ([PACKAGE, "--isolated", None], [PACKAGE, "--isolated=false"], [PACKAGE, "--isolated", "--no-isolated"],
                  [PACKAGE, "--isolated", "--extension"], [PACKAGE, "--isolated", "--user-data-dir=/x"], [PACKAGE, "${KEY}", "--isolated"]):
         assert not catalog.isolated_browser(srv(args)), args
+    for other in (None, 7, ["--isolated"], {"a": 1}):                         # an argument that isn't text: no match, and no error
+        for args in ([other, PACKAGE, "--isolated"], [PACKAGE, "--isolated", other], [PACKAGE, other, "--isolated"], ["-y", other]):
+            assert not catalog.isolated_browser(srv(args)) and catalog.graded_package(srv(args)) is None, args
+        assert not catalog.isolated_browser(srv([PACKAGE, "--isolated"], command=other))
     named = srv(["evil", "--isolated"], label="@playwright/mcp")
     assert not catalog.isolated_browser(named) and not catalog.shows_only(named, "browser_resize")

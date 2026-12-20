@@ -5,7 +5,7 @@ import { Button } from "./Button";
 import { CARD_MS, Countdown } from "./Countdown";
 import { useAnswerGuard, useAnswerHeld } from "./guard";
 import { SURFACE, useAnswerKeys, useLayer } from "./layers";
-import { useCardLook } from "./cardLook";
+import { useCardLook, whollyOnScreen } from "./cardLook";
 
 export interface AskQueuePosition { index: number; total: number; onPrev?: () => void; onNext?: () => void }
 
@@ -88,8 +88,14 @@ export interface AskCardProps {
   /** ⌘⏎ allows only when true (the default). A risky install (CAP9) sets it false, so only a deliberate Tab then Enter
    *  or a click confirms the install (Esc still declines). */
   allowKey?: boolean;
+  /** The card must be read from its top (a tool's code, which may be longer than the window): until its title has been on
+   *  screen, Allow and its key go there and answer nothing. No always answers at once. */
+  topFirst?: boolean;
   className?: string;
 }
+
+/** How long a card's title must stay on screen to count as seen, so one that is only scrolled past doesn't. */
+const TOP_SEEN_MS = 300;
 
 /**
  * AskCard — the one shape of "Arslan needs your OK" (0.1.55 surface kit, spec §2).
@@ -135,7 +141,29 @@ export function AskCard(p: AskCardProps) {
   // The owner's rule: what is not fully on screen can be looked at, never allowed. A key aimed at a card that is not wholly in
   // view brings it into view (a move: the answer guard holds it again) and answers nothing.
   const inView = () => { if (!look.inView || look.inView()) return true; look.reveal?.(); return false; };
-  useAnswerKeys(top && !p.busy, { onAllow: allowKey ? () => { if (!p.allowDisabled && !guarded() && inView()) p.onAllow(); } : undefined,
+  // `topFirst`: the conversation sticks to its end, so a card longer than the window comes up with its title and first lines
+  // above the view and Allow in it.
+  const topSeen = useRef(false);
+  useEffect(() => {
+    const el = titleRef.current;
+    if (!p.topFirst || !el || typeof IntersectionObserver === "undefined") return;
+    let stays: ReturnType<typeof setTimeout> | undefined;
+    const io = new IntersectionObserver((entries) => {
+      clearTimeout(stays);
+      if (entries[entries.length - 1].intersectionRatio >= 0.99) stays = setTimeout(() => { topSeen.current = true; }, TOP_SEEN_MS);
+    }, { threshold: [0, 0.99] });
+    io.observe(el);
+    return () => { clearTimeout(stays); io.disconnect(); };
+  }, [p.topFirst]);
+  const allow = () => {
+    if (guarded()) return;
+    if (p.topFirst && !topSeen.current && !(titleRef.current && whollyOnScreen(titleRef.current))) {
+      root.current?.scrollIntoView({ block: "start" });
+      return;
+    }
+    p.onAllow();
+  };
+  useAnswerKeys(top && !p.busy, { onAllow: allowKey ? () => { if (!p.allowDisabled && !guarded() && inView()) allow(); } : undefined,
                                   onDecline: () => { if (!guarded() && inView()) p.onDecline(); } }, root);
   // The key hints are drawn only on the card the keys act on.
   const hints = !step || look.keys;
@@ -158,7 +186,7 @@ export function AskCard(p: AskCardProps) {
     const allowButton = (
       <Button key="allow" tone={p.destructive || irreversible ? "destructive" : "primary"} grow={safeDefault ? 1 : 1.4}
         kbd={allowKey && hints ? "⌘⏎" : undefined} disabled={p.busy || p.allowDisabled} aria-disabled={held || undefined}
-        onClick={() => { if (!guarded()) p.onAllow(); }} data-testid={p.allowTestId ?? "ask-allow"}>
+        onClick={allow} data-testid={p.allowTestId ?? "ask-allow"}>
         {hasRows && !irreversible ? t("kit.step.confirm") : p.allowLabel ?? t("kit.allow")}
       </Button>
     );
@@ -242,7 +270,7 @@ export function AskCard(p: AskCardProps) {
         </div>
       </header> : null}
       <div className="flex flex-col gap-1">
-        <h3 id={titleId} className="text-[16px] font-semibold leading-[1.45] [overflow-wrap:anywhere]">{p.title}</h3>
+        <h3 ref={titleRef} id={titleId} className="text-[16px] font-semibold leading-[1.45] [overflow-wrap:anywhere]">{p.title}</h3>
         {/* The owner (2026-12-14): no "Arslan's words" label on any card; the guard is the whole command and the code's red line. */}
         {p.purposeFrom === "command" ? <span data-testid="ask-purpose-from" className="text-[11px] text-muted-foreground">
           {t("kit.purposeFromCommand")}</span> : null}
@@ -299,7 +327,7 @@ export function AskCard(p: AskCardProps) {
         )}
         <Button tone={p.destructive ? "destructive" : p.safeDefault ? "secondary" : "primary"} grow={p.safeDefault ? 1 : 1.4}
           kbd={allowKey ? "⌘⏎" : undefined} disabled={p.busy || p.allowDisabled} aria-disabled={held || undefined}
-          onClick={() => { if (!guarded()) p.onAllow(); }} data-testid={p.allowTestId ?? "ask-allow"}>
+          onClick={allow} data-testid={p.allowTestId ?? "ask-allow"}>
           {p.allowLabel ?? t("kit.allow")}
         </Button>
         {p.actions?.map((a, i) => (

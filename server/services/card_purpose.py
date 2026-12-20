@@ -23,6 +23,7 @@ the purpose is cut to fit the phone's heading (#689 review 1).
 """
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -922,14 +923,35 @@ def _mark(ch: str) -> str:
     return f"[U+{ord(ch):04X}]"
 
 
+def _count(n: int, what: str) -> str:
+    return f"{n} {what}{'' if n == 1 else 's'}"
+
+
+def _gaps(space: str) -> list[str]:
+    """Spaces and tabs in words, in their order: `2 spaces`, `1 tab`."""
+    return [_count(len(list(run)), "tab" if ch == "\t" else "space") for ch, run in itertools.groupby(space)]
+
+
+def _blank_lines(m: re.Match) -> str:
+    """A block of lines that show nothing, in words; lines that differ in their spaces and tabs are said apart."""
+    said = [(len(list(same)), _gaps(line)) for line, same in itertools.groupby(m.group(1).split("\n")[:-1])]
+    return "\n" + "".join(f"[{_count(n, 'line')} of {', '.join(gaps)}]\n" if gaps else f"[{_count(n, 'empty line')}]\n"
+                          for n, gaps in said)
+
+
+# What `shown_code` writes for something else: where the code itself has these words, their bracket is marked.
+_SHOWN_MARK = re.compile(r"\[(?=U\+[0-9A-F]{4,6}\]|\d+ (?:space|tab|empty line)s?\]|\d+ lines? of )")
+
+
 def shown_code(text: str) -> str:
     """Code as a card shows it: its own line breaks and tabs, and every character that shows nothing or would move the
     text around it (control, format, bidi, zero-width, an odd space, a stack of combining marks) as `[U+202E]`. A long run
-    of empty lines or spaces, which could push the rest out of sight, is said by its length. Only for showing: what is
-    sent is the code as given."""
+    of spaces and tabs or of blank lines, which could push the rest out of sight, is said by what it holds. Two texts that
+    differ are shown differently, but for how a line break is written (one and the same to JavaScript, in a string too).
+    Only for showing: what is sent is the code as given."""
     import unicodedata
     out, marks = [], 0
-    for ch in text.replace("\r\n", "\n").replace("\r", "\n"):
+    for ch in _SHOWN_MARK.sub(_mark("["), text.replace("\r\n", "\n").replace("\r", "\n")):
         category = unicodedata.category(ch)
         marks = marks + 1 if category[0] == "M" else 0
         if ch in "\n\t ":
@@ -940,8 +962,8 @@ def shown_code(text: str) -> str:
             out.append(_mark(ch))
         else:
             out.append(ch)
-    said = re.sub(r"\n((?:[ \t]*\n){5,})", lambda m: f"\n[{m.group(1).count(chr(10))} empty lines]\n", "".join(out))
-    return re.sub(r"[ \t]{41,}", lambda m: f"[{len(m.group())} spaces]", said)
+    said = re.sub(r"\n((?:[ \t]*\n){5,})", _blank_lines, "".join(out))
+    return re.sub(r"[ \t]{41,}", lambda m: "".join(f"[{gap}]" for gap in _gaps(m.group())), said)
 
 
 #: How much of a server's name a card's choices say (`short_name`), so their own words stay in sight.

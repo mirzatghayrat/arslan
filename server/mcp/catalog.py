@@ -54,8 +54,9 @@ SHOWS_ONLY: dict[str, frozenset[str]] = {
     "@playwright/mcp": frozenset({"browser_resize", "browser_emulate_media"}),
 }
 # Playwright's tool that runs any JavaScript in the server's own process, as its description says. It asks at every call
-# (`runs_code`; the designer's decision of 2026-12-20). Only this name: the same thing under another isn't known (SECURITY.md).
-RUNS_CODE = "browser_run_code_unsafe"
+# (`runs_code`; the designer's decision of 2026-12-20). Its name now, and in older versions (0.0.50 and 0.0.60 seen). Only
+# these two: the same thing under another isn't known (SECURITY.md).
+RUNS_CODE = ("browser_run_code_unsafe", "browser_run_code")
 # The options it may be started with there. An allowlist: `--cdp-endpoint`, `--extension`, `--config` or `--user-data-dir`
 # beside `--isolated` can still reach the user's own browser.
 _ISOLATED_OPTIONS = frozenset({"--isolated", "--headless"})
@@ -93,7 +94,8 @@ def _steered(srv) -> bool:
 def _graded(srv) -> tuple[str, list] | None:
     """`graded_package`'s reading: the package's name and the arguments after it."""
     args = getattr(srv, "args", None) or []
-    if (getattr(srv, "transport", None) or "stdio") != "stdio" or getattr(srv, "url", None) or not isinstance(args, list):
+    if (getattr(srv, "transport", None) or "stdio") != "stdio" or getattr(srv, "url", None) or not isinstance(args, list)\
+            or not all(isinstance(arg, str) for arg in args):
         return None
     line = [getattr(srv, "command", None), *args]
     for runner, options in _RUNNERS.items():
@@ -102,7 +104,7 @@ def _graded(srv) -> tuple[str, list] | None:
         rest = line[len(runner):]
         while rest and rest[0] in options:
             rest = rest[1:]
-        spec = rest[0] if rest and isinstance(rest[0], str) else ""
+        spec = rest[0] if rest else ""
         for name in MANUAL_TIERS:
             if spec.startswith(name) and _VERSION.fullmatch(spec[len(name):]) and not _steered(srv):
                 return name, rest[1:]
@@ -135,7 +137,7 @@ def runs_code(srv, tool_name: str) -> bool:
     starts without a sandbox profile. By the tool's name, whatever the command line or the hints say: `graded_package` is
     a list for asking less, and what it doesn't match must not lose the stricter rule. Not a remote server (its process is
     elsewhere), nor one Arslan installed in its sandbox."""
-    return (tool_name == RUNS_CODE and (getattr(srv, "transport", None) or "stdio") == "stdio"
+    return (tool_name in RUNS_CODE and (getattr(srv, "transport", None) or "stdio") == "stdio"
             and not getattr(srv, "sandbox", None))
 
 
