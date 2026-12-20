@@ -189,6 +189,10 @@ describe('#1374 bug 2: model picker placement stays inside the viewport', () => 
       expect(dialog.className).toContain('top-full');
       expect(Number.parseInt(dialog.style.maxHeight, 10)).toBeGreaterThan(0);
       expect(Number.parseInt(dialog.style.maxHeight, 10)).toBeLessThanOrEqual(900 - 348 - PICKER_MARGIN - PICKER_GAP);
+      const popover = screen.getByTestId('model-popover');
+      expect(popover.className).toContain('min-h-0');
+      // The full list, behind "All", scrolls inside the same capped dialog.
+      fireEvent.click(screen.getByTestId('model-all'));
       const picker = screen.getByTestId('model-picker');
       expect(picker.className).toContain('min-h-0');
       expect(picker.className).not.toContain('max-h-[60vh]');
@@ -264,6 +268,7 @@ describe('#1374 bug 3: workbench panel clamping and container-query composer', (
     expect(root.className).toContain('@container');
     expect(root.className).toContain('min-w-0');
     const tools = screen.getByTestId('composer-input-tools');
-    expect(tools.className).toContain('flex-wrap');
+    // Upwards: a chip that takes a line of its own must not move the mode button and its open menu.
+    expect(tools.className).toContain('flex-wrap-reverse');
   });
 });

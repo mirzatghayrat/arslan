@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, ChevronRight, Search, Star } from "lucide-react";
-import { fetchProviderModels } from "../../api/client";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Search, Star } from "lucide-react";
 import type { ModelInfo, ProviderConfig } from "../../api/client.types";
 import { providerStatus } from "../../lib/providerStatus";
 import UnpricedNote from "./UnpricedNote";
+import { providerCatalog } from "./catalogCache";
 
 /** What a role needs from a model (the conversation needs tools; 看图 needs image input). */
 export type ModelNeed = "tools" | "vision" | null;
@@ -17,11 +17,24 @@ export function loadFavourites(): string[] {
   try { const v = JSON.parse(localStorage.getItem(FAV_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; }
   catch { return []; }
 }
-const favKey = (c: ModelChoice) => `${c.configId}::${c.model}`;
+export const favKey = (c: ModelChoice) => `${c.configId}::${c.model}`;
+/** Add or remove one favourite and store the list (favourites live in this window's storage only). */
+export function toggleFavourite(c: ModelChoice): string[] {
+  const f = loadFavourites();
+  const next = f.includes(favKey(c)) ? f.filter((x) => x !== favKey(c)) : [...f, favKey(c)];
+  try { localStorage.setItem(FAV_KEY, JSON.stringify(next)); } catch { /* storage off */ }
+  return next;
+}
 
 export function fmtContext(n: number | null | undefined): string {
   if (!n) return "";
   return n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}K`;
+}
+/** Real prices only: both sides known, else null (the bottom line stays empty). */
+export function priceParts(m: Pick<ModelInfo, "price_in" | "price_out"> | undefined): { input: string; output: string } | null {
+  if (!m || m.price_in == null || m.price_out == null) return null;
+  const [input, output] = fmtPrice(m).split(" / ");
+  return { input, output };
 }
 export function fmtPrice(m: Pick<ModelInfo, "price_in" | "price_out">): string {
   if (m.price_in == null || m.price_out == null) return "";
@@ -48,9 +61,11 @@ function matches(q: string, ...fields: (string | null | undefined)[]): boolean {
  * included) — each row with context length, price per million tokens and what it can do. A row
  * the role cannot use is disabled with the reason.
  */
-export default function ModelPicker({ configs, current, need, onPick, label, constrained = false }: {
+export default function ModelPicker({ configs, current, need, onPick, label, constrained = false, onBack }: {
   configs: ProviderConfig[]; current: ModelChoice | null; need: ModelNeed;
   onPick: (choice: ModelChoice) => void; label: (c: ProviderConfig) => string; constrained?: boolean;
+  /** The layer opened from the composer popover: a way back to it. */
+  onBack?: () => void;
 }) {
   const { t } = useTranslation();
   const [q, setQ] = useState("");
@@ -61,17 +76,16 @@ export default function ModelPicker({ configs, current, need, onPick, label, con
   const load = (id: number) => {
     if (catalogs[id]) return;
     setCatalogs((c) => ({ ...c, [id]: "loading" }));
-    fetchProviderModels(id).then((r) => setCatalogs((c) => ({ ...c, [id]: r.models })))
+    providerCatalog(id).then((models) => setCatalogs((c) => ({ ...c, [id]: models })))
       .catch(() => setCatalogs((c) => ({ ...c, [id]: "failed" })));
   };
+  // Opened on purpose, so each provider's list is asked for now (the shared cache answers what is already known):
+  // the rows show their context length and price, and "All N" has its count.
+  useEffect(() => { configs.forEach((c) => load(c.id)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // A search looks through every provider's catalog.
   useEffect(() => { if (q.trim()) configs.forEach((c) => load(c.id)); }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const toggleFav = (c: ModelChoice) => setFavs((f) => {
-    const next = f.includes(favKey(c)) ? f.filter((x) => x !== favKey(c)) : [...f, favKey(c)];
-    try { localStorage.setItem(FAV_KEY, JSON.stringify(next)); } catch { /* storage off */ }
-    return next;
-  });
+  const toggleFav = (c: ModelChoice) => setFavs(toggleFavourite(c));
   const info = (configId: number, model: string): ModelInfo | undefined => {
     const cat = catalogs[configId];
     return Array.isArray(cat) ? cat.find((m) => m.id === model) : undefined;
@@ -124,11 +138,15 @@ export default function ModelPicker({ configs, current, need, onPick, label, con
 
   return (
     <div className={`flex w-[440px] flex-col gap-1 ${constrained ? "min-h-0 flex-1 max-w-full" : "max-h-[60vh] max-w-[90vw]"}`} data-testid="model-picker">
-      <label className="flex shrink-0 items-center gap-2 rounded-lg bg-fill px-2.5 py-1.5 text-[12.5px]">
-        <Search size={13} className="text-subtle-foreground" />
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("models.search")}
-          className="min-w-0 flex-1 bg-transparent outline-none" data-testid="model-search" />
-      </label>
+      <div className="flex shrink-0 items-center gap-1">
+        {onBack && <button type="button" onClick={onBack} data-testid="model-back" aria-label={t("models.back")} title={t("models.back")}
+          className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-fill hover:text-foreground"><ChevronLeft size={14} /></button>}
+        <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-fill px-2.5 py-1.5 text-[12.5px]">
+          <Search size={13} className="shrink-0 text-subtle-foreground" />
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("models.search")}
+            className="min-w-0 flex-1 bg-transparent outline-none" data-testid="model-search" />
+        </label>
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {favRows.length > 0 && <>
           <div className="px-2 pb-0.5 pt-2 text-[10.5px] font-semibold uppercase tracking-wide text-subtle-foreground">★ {t("models.favorites")}</div>
@@ -143,7 +161,7 @@ export default function ModelPicker({ configs, current, need, onPick, label, con
           if (q.trim() && !showOwn && !list.length && cat !== "loading") return null;
           return (
             <div key={cfg.id} data-testid={`model-provider-${cfg.id}`}>
-              <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-2 text-[10.5px] font-semibold uppercase tracking-wide text-subtle-foreground">
+              <div className="sticky top-0 z-[1] flex items-center justify-between gap-2 bg-background px-2 pb-0.5 pt-2 text-[10.5px] font-semibold uppercase tracking-wide text-subtle-foreground">
                 <span className="truncate">{label(cfg)}</span>
                 {!q.trim() && <button type="button" data-testid={`model-all-${cfg.id}`} className="flex shrink-0 items-center gap-0.5 whitespace-nowrap normal-case tracking-normal hover:text-foreground"
                   onClick={() => { load(cfg.id); setOpen((o) => ({ ...o, [cfg.id]: !o[cfg.id] })); }}>

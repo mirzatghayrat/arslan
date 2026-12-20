@@ -54,4 +54,24 @@ describe("BackgroundProcesses (L6, #1266)", () => {
     fireEvent.click(screen.getByText("running.stopAll:2"));
     await waitFor(() => expect(api.stop).toHaveBeenCalledWith("b2"));
   });
+
+  it("is a small chip with no show/hide text, and its panel is moved in from the window's edge", async () => {
+    api.list.mockResolvedValue({ tasks: [task({})], other_conversations: [] });
+    const w = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 560 });
+    try {
+      render(<BackgroundProcesses conversationId="main" />);
+      const chip = await screen.findByTestId("running-chip");
+      expect(chip.textContent).toBe("running.chip:1");
+      expect(chip.className).toContain("rounded-full");
+      expect(screen.getByTestId("running-chip").getAttribute("aria-expanded")).toBe("false");
+      expect(screen.queryByTestId("running-panel")).toBeNull();           // closed by default
+      vi.spyOn(chip, "getBoundingClientRect").mockReturnValue({ top: 700, bottom: 728, left: 300, right: 380, width: 80, height: 28, x: 300, y: 700, toJSON: () => ({}) });
+      fireEvent.click(chip);
+      // 300 + 448 - (560 - 12): the panel's right edge stays inside the window.
+      expect(screen.getByTestId("running-panel").style.left).toBe("-200px");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: w });
+    }
+  });
 });
