@@ -1061,12 +1061,16 @@ async def _budget_closing(trace: list, ws_root, started: float) -> str:
         if budget is not None and budget.stop_reason else "?"
     pages = sum(1 for t in trace if t.get("tool") in ("web_extract", "browser_open")
                 and (t.get("result") or {}).get("ok"))
-    saved = agent_status.owned_outputs(trace, ws_root, started)
-    if not saved:
-        return runtime_messages.render("budget_closing_unsaved", locale, reason=reason, sources=pages)
+    saved, changed = agent_status.split_outputs(trace, ws_root, started)
     where = f" ({agent_status.home_relative(ws_root)})" if ws_root is not None else ""
-    return runtime_messages.render("budget_closing_saved", locale, reason=reason, sources=pages,
+    if not saved and not changed:
+        return runtime_messages.render("budget_closing_unsaved", locale, reason=reason, sources=pages)
+    found = ", ".join(changed) + where
+    if not saved:     # neither "saved" nor "nothing was saved": a command of this turn may have written them, or not
+        return runtime_messages.render("budget_closing_changed_only", locale, reason=reason, sources=pages, files=found)
+    text = runtime_messages.render("budget_closing_saved", locale, reason=reason, sources=pages,
                                    files=", ".join(saved) + where)
+    return f"{text} {runtime_messages.render('budget_closing_changed', locale, files=found)}" if changed else text
 
 
 async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
@@ -1485,10 +1489,11 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     # facts live in the tool descriptions (S5); the block starts with work.
     # 0.1.63 D1: turn_notes are host facts about this whole turn (a turn from the iPhone).
     turn_lines = list(turn_notes or ())
+    reported_files, changed_files = agent_status.split_outputs(tool_trace, ws_root, turn_started)
     status = "" if not (tool_trace or notes or plan.items or lesson_notes or turn_lines) else agent_status.render(
         workspace=agent_status.home_relative(ws_root) if ws_root is not None else None,
         writers=[k for k in ("write_file", "edit_file", "run_command") if k in offered],
-        own_folder=own_folder, saved=agent_status.owned_outputs(tool_trace, ws_root, turn_started),
+        own_folder=own_folder, saved=reported_files, changed=changed_files,
         plan=plan.render(), tool_calls=budget.tool_calls, model_calls=budget.model_requests,
         wrap_up_at=budget.soft.tool_calls if budget.soft is not None else None,
         notes=lesson_notes + turn_lines + list(request.quiet_notes or ()) + notes)

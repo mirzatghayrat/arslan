@@ -281,3 +281,10 @@ async def test_the_phone_line_stays_on_every_step(maker, monkeypatch):  # noqa: 
     monkeypatch.setattr(turn_facts, "extract", _no_facts)
     await arslan.handle_user_message("c-d1b", "send me the report", _events([]), source="phone")
     assert len(model.seen) >= 2 and all("on their iPhone" in str(step["user"]) for step in model.seen)
+
+
+def test_the_description_says_a_picture_the_chat_shows_needs_no_saving():
+    from server.registry.tool_defs import files
+    said = files.ATTACH_FILE.description
+    assert "already shows needs no saving" in said and "files the user wants to take away" in said
+    assert "Save a screenshot you take with a command to a file first" in said

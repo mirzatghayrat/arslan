@@ -89,15 +89,25 @@ def recent_files(root: Path, since: float, *, max_entries: int = 4000, max_depth
     return [rel for _, rel in sorted(found)]
 
 
-def owned_outputs(tool_trace: list[dict], root: Path | None, since: float) -> list[str]:
-    """What this turn saved: write tool results, plus files a successful
-    run_command left in the workspace. The newest MAX_SAVED, oldest first."""
-    names = saved_by_tools(tool_trace)
+def split_outputs(tool_trace: list[dict], root: Path | None, since: float) -> tuple[list[str], list[str]]:
+    """What this turn saved, in two parts: files a write tool reported, and files that only turned up in the folder
+    after a successful run_command (which may have been made by anything, not only by this turn). Together they are
+    `owned_outputs`: the newest MAX_SAVED, oldest first."""
+    reported = saved_by_tools(tool_trace)
+    names = list(reported)
     ran_command = any(item.get("tool") == "run_command" and (item.get("result") or {}).get("ok")
                       for item in tool_trace)
     if root is not None and ran_command:
         names += [n for n in recent_files(root, since) if n not in names]
-    return names[-MAX_SAVED:]
+    names = names[-MAX_SAVED:]
+    return [n for n in names if n in reported], [n for n in names if n not in reported]
+
+
+def owned_outputs(tool_trace: list[dict], root: Path | None, since: float) -> list[str]:
+    """What this turn saved: write tool results, plus files a successful
+    run_command left in the workspace. The newest MAX_SAVED, oldest first."""
+    reported, changed = split_outputs(tool_trace, root, since)
+    return reported + changed
 
 
 def _count(n: int, noun: str) -> str:
@@ -105,7 +115,7 @@ def _count(n: int, noun: str) -> str:
 
 
 def render(*, workspace: str | None, writers: list[str], own_folder: bool, saved: list[str],
-           plan: str, tool_calls: int, model_calls: int, wrap_up_at: int | None,
+           changed: list[str] = (), plan: str, tool_calls: int, model_calls: int, wrap_up_at: int | None,
            notes: list[str]) -> str:
     """The block, or "" when there is nothing to say."""
     lines: list[str] = []
@@ -120,6 +130,8 @@ def render(*, workspace: str | None, writers: list[str], own_folder: bool, saved
             f"you can create and edit files here ({tools}). Depending on the mode, the user may be asked first."))
     if saved:
         lines.append("Saved this turn: " + ", ".join(saved))
+    if changed:
+        lines.append("Changed in the folder since this turn began (not only by you): " + ", ".join(changed))
     if plan:
         lines.append(f"Plan (your list): {plan}")
     if tool_calls or model_calls:
