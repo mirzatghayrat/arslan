@@ -119,7 +119,7 @@ trust decisions; see THIRD_PARTY_NOTICES.md and docs/RELIABILITY.md.
 
 | Source | SHA-256 |
 | --- | --- |
-| `server/registry/executors.py` | `7603dc1282e26b963d48d57fd101f4d98d7ab03f58eb71a01dd664771bd43b37` |
+| `server/registry/executors.py` | `586cf34d103471e6a31560e6ab70e3cbfcd74a2323d14fe76c48053fc6733873` |
 | `server/registry/file_tools.py` | `86cd2250e7704c8461f0fa65829db7ac429449de2806a059b6952f8f0c3e7a55` |
 | `server/registry/hands_tools.py` | `304e5a26be249a37a9389eb7430e49816a0ba49e493333947f6b0fbb64b0644e` |
 | `server/registry/lan_tools.py` | `34778593e80f8276d545f4ab569803a208a290d5fe4e8d52402f7a876b6f63b1` |

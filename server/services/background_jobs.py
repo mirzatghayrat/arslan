@@ -410,8 +410,9 @@ async def _run(job: Job) -> None:
             if callable(job.outside_seen):                # S64-0: ask the starting turn, now
                 job.outside_seen = bool(job.outside_seen())
             # each of its turns starts from it; NET-a: with the sites its goal and a summary turn's reports name, which
-            # else would be unknown at the proxy here, and pass
-            with untrusted.carried(job.outside_seen, text="\n\n".join(filter(None, (job.goal, job.reports)))) as run:
+            # else would be unknown at the proxy here, and pass. Not a `/goal`'s objective: the user's own words
+            brought = (None if job.goal_spec is not None else job.goal, job.reports)
+            with untrusted.carried(job.outside_seen, text="\n\n".join(filter(None, brought))) as run:
                 final_text, phase, reason = await _execute(job)
             job.outside_seen = run["seen"]          # S64-0b: or one of its turns read outside content
             job.external_seen = bool(run["seen"])   # SUB4: only a job that ended on its own is believed

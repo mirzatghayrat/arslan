@@ -2,7 +2,7 @@
 
 The reader's verdict (clean, a card's rule, or unread) is the reader's alone: it says nothing about whether the
 sandbox then lets the command work, and this change doesn't touch it. The network outcome is what the gate settles,
-driven through the tool loop with someone to ask, "judge each site" on, every card answered yes: before (main:
+driven through the tool loop with someone to ask, every card answered yes: before (main:
 `_unread_goes_online` never) and after. Only the unread rows move, from offline to online through the proxy, where
 only approved sites are reached (`Run.unread`). The set leans towards unread commands; it is no rate for real use.
 """
