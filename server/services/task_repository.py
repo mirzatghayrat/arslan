@@ -491,6 +491,10 @@ class TaskRepository:
         # An action that succeeded may run again in the same attempt, whatever its tool (a key pressed again, a test after
         # an edit); it passed the same gates and card as the first. Not in a later attempt: a resumed task's model works
         # from saved progress, and this fence is what keeps it from doing a finished action (a push, a message) twice.
+        # Accepted by the owner, 2026-12-20 (#1412, P3): within an attempt this holds for every tool, outward sends
+        # included, and after a trim only a list the model reads (`finished_actions`) reminds it. A send may then go out
+        # again with no card, where the conversation's yes covers its server. At the first real duplicate send, add a
+        # refusal in code for that class of tool.
         # So nothing in the host may start the model over within an attempt once a step ran (`tool_loop._picture_refused`).
         # L7-5 (reviewer decision): the host's own run of a goal's `check:` line may run again after it succeeded, in a
         # resumed goal too, so each verdict reads a fresh run. Only with `host_check` (set by `goal_checks` alone), and only when the
