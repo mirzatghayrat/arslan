@@ -482,3 +482,30 @@ async def test_a_job_result_inside_a_turn_does_not_make_it_another_runs(executio
     out = await turn_undo.undo(answer)
     assert out["messages"] == 3 and asked
     assert await _messages(execution_db, A) == [("user", "start a long job"), ("arslan", "done start a long job")]
+
+
+async def test_an_earlier_turns_job_result_is_no_part_of_a_later_turn(execution_db):
+    """The result posted after the later turn carries the job's run: undoing that turn takes the message, as before, but
+    not what the job saved, and a check the job left open doesn't hold it up."""
+    first = await _turn(execution_db, CID, "start the research")
+    async with execution_db() as db:
+        (await db.get(ArslanMessage, first.mid)).timestamp = datetime.utcnow() - timedelta(minutes=10)
+        run = Run(conversation_id=CID, user_message="research it", status="completed")
+        db.add(run)
+        db.add(CompanionTask(id="job-1", conversation_id=CID, attempt_id="a1", budget={}, phase="waiting_user",
+                             created_at=datetime.utcnow() - timedelta(minutes=9)))
+        await db.flush()
+        db.add(TaskAttempt(id="a1", task_id="job-1", number=1, spec_revision=1, status="ended", run_ids=[run.id]))
+        await db.commit()
+    async with repository() as repo:
+        saved = (await repo.create(MemoryWrite(content="The garden faces south.", scope=MemoryScope(kind="global")),
+                                   MemoryActor(origin="user", source_run_id=run.id, conversation_id=CID)))["id"]
+    second = await _turn(execution_db, CID, "meanwhile")
+    await background_jobs._report(background_jobs.Job(
+        job_id="job-1", conversation_id=CID, goal="research it", acceptance=[], outside_seen=False, run_id=run.id,
+        outcome="done", phase="finished"), "Here it is")
+    shown = await turn_undo.preview(second.run)
+    assert (shown["conversation"], shown["reason"], shown["facts"]) == (True, None, 0)
+    await turn_undo.undo(second.run)
+    assert await _messages(execution_db, CID) == [("user", "start the research"), ("arslan", "done")]
+    assert await _status(execution_db, saved) == "active"

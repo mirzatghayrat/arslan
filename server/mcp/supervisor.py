@@ -107,6 +107,7 @@ SAFE_REASON_PREFIXES = (
     "the MCP URL answered HTTP ", "the connection ended the start without a reason",
     REDIRECT_PREFIX,
     "its tools changed since it was installed",                                 # CAP5a (discovery.ToolsChanged)
+    discovery.FOLDER_LINE,
     "its Registry entry ",                                                      # CAP4a-3d (capability_recheck)
 )
 

@@ -445,6 +445,13 @@ async def lifespan(app: FastAPI):
             logger.info("removed the pictures of %d deleted conversation(s)", removed)
     except Exception as exc:  # noqa: BLE001 — must never block boot
         logger.warning("pasted pictures of gone conversations were not swept at boot (non-fatal): %s", exc)
+    try:        # the pictures connected servers' tools returned, the same
+        from server.mcp import pictures
+
+        if removed := await pictures.sweep():
+            logger.info("removed %d tool picture(s) of deleted conversations", removed)
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("tool pictures of gone conversations were not swept at boot (non-fatal): %s", exc)
     try:        # #1188: verify's root made (every profile holds it closed) and the areas a cleanup left removed
         from server.services import project_verify
 

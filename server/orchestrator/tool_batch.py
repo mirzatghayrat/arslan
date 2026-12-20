@@ -288,6 +288,7 @@ async def _find_tools(request: TurnRequest, state: TurnState, call: Call) -> Cal
         request.emit, state.tool_trace, state.convo, state.policy, state.resolve_callable)
     name, args = call.name, call.args
     if name == "find_tools" and "find_tools" in state.wired_keys:
+        state.host_steps += 1
         emit({"type": "tool_call", "tool": name, "args_summary": card_purpose.args_summary(args)})
         unseen = [t for t in await resolve_callable() if t["key"] not in state.wired_keys]
         result = _record_tool_result(name, args, on_demand.find(str(args.get("query") or ""), unseen, _tool_params),
@@ -337,6 +338,7 @@ async def _plan_change(request: TurnRequest, state: TurnState, call: Call, assis
     emit, tool_trace, convo = request.emit, state.tool_trace, state.convo
     name, args, on_demand_call = call.name, call.args, call.on_demand_call
     if name == "propose_plan_change" and (name in state.wired_keys or on_demand_call):
+        state.host_steps += 1
         # 0.1.56 §7: bookkeeping like update_plan — the proposal waits for the
         # user on a card; nothing in the plan changes here.
         emit({"type": "tool_call", "tool": name,
@@ -363,6 +365,7 @@ async def _capability_card(request: TurnRequest, state: TurnState, call: Call,
         # memory import card. A blocking ask in THIS window (confirm_command carries it); a job or a
         # turn nobody watches adds nothing. On success the tools are read again, so the new
         # capability (or read_skill's list) is there for the rest of this turn.
+        state.host_steps += 1
         emit({"type": "tool_call", "tool": name,
               "args_summary": card_purpose.args_summary(args)})
         from server.services import background_jobs, capability_flow, memory_import, skill_forge
@@ -390,6 +393,7 @@ async def _update_plan(request: TurnRequest, state: TurnState, call: Call, assis
     emit, tool_trace, convo, plan = request.emit, state.tool_trace, state.convo, state.plan
     name, args = call.name, call.args
     if name == "update_plan" and "update_plan" in state.wired_keys:
+        state.host_steps += 1
         emit({"type": "tool_call", "tool": name,
               "args_summary": card_purpose.args_summary(args)})
         outcome = plan.update(args)

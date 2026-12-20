@@ -56,6 +56,13 @@ describe("capability list", () => {
     expect(screen.getByTestId("cap-mcp:3")).toHaveTextContent("401");
   });
 
+  it("a connection's error of several lines keeps its lines", async () => {
+    vi.spyOn(capabilitiesApi, "list").mockResolvedValue([row({ key: "mcp:3", section: "connections", origin: "manual",
+      state: "setup", reason: "mcp_error", name: "Broken", detail: 'stopped\n"/data/mcp/3/.npmrc"' })]);
+    render(<CapabilitySwitches />);
+    expect(await screen.findByText(/^stopped/)).toHaveClass("whitespace-pre-wrap");
+  });
+
   it("three sections in order, each row with where it came from and when it was last used", async () => {
     vi.spyOn(capabilitiesApi, "list").mockResolvedValue(ROWS);
     render(<CapabilitySwitches />);

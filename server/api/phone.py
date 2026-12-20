@@ -387,6 +387,8 @@ async def phone_file(file_id: str, db: AsyncSession = Depends(get_session)):
         metadata, data = artifact_store.read_owned(int(match.group(1)), file_id)
     except (OSError, ValueError):
         raise HTTPException(404, "file_unavailable") from None
+    if metadata.get("from_tool"):              # never offered to the phone (phone_reads.run_files)
+        raise HTTPException(404, "file_unavailable")
     reference = file_reference(metadata)
     if reference is None:
         raise HTTPException(413, "too_large")

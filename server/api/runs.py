@@ -438,6 +438,7 @@ async def download_run_artifact(run_id: int, filename: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="artifact not found")
     return FileResponse(path, media_type="application/octet-stream", filename=filename,
                         headers={"X-Content-Type-Options": "nosniff",
+                                 "Cache-Control": "no-store",     # a deleted file leaves no copy in WebKit's cache
                                  "Content-Security-Policy": "sandbox"})
 
 

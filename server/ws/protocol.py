@@ -78,7 +78,8 @@ def tool_call(tool: str, args_summary: str, call: int | None = None, why: str | 
 
 def tool_result(tool: str, ok: bool, summary: str, artifact: dict | None = None,
                 artifacts: list[dict] | None = None, *, call: int | None = None,
-                sandbox_denied: bool = False, exit_code: int | None = None) -> dict[str, Any]:
+                sandbox_denied: bool = False, exit_code: int | None = None,
+                pictures: list[dict] | None = None) -> dict[str, Any]:
     frame: dict[str, Any] = {"type": "tool_result", "tool": tool, "ok": ok, "summary": summary}
     if isinstance(exit_code, int) and not isinstance(exit_code, bool):
         frame["exit_code"] = exit_code    # v0.1.66 reply area: the command ran (a card's No leaves none)
@@ -90,6 +91,8 @@ def tool_result(tool: str, ok: bool, summary: str, artifact: dict | None = None,
         frame["artifact"] = artifact
     if artifacts:
         frame["artifacts"] = artifacts
+    if pictures:
+        frame["pictures"] = pictures      # what a connected server's tool returned: shown, never a deliverable
     return frame
 
 

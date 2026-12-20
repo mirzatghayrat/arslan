@@ -91,6 +91,8 @@ def _render_request(convo: list[dict], current_request: dict, status: str = "") 
     rides at the end of the last message (agent_status.attach), never stored."""
     from server.orchestrator import agent_status
     messages = convo if any(item is current_request for item in convo) else [current_request, *convo]
+    # to_legacy skips the kept status blocks: attached to one of those, this step's status would be lost with it.
+    messages = [item for item in messages if not item.get("_status")]
     rendered = trajectory.to_legacy(messages)
     # Last means last: after the legacy trailer too. A Gemini function-response
     # turn (list content) carries it inside the newest result instead.
@@ -264,7 +266,7 @@ async def _images_to_text(convo: list[dict], why: str = _CANNOT) -> int:
 async def _model_call(a, system: str, convo: list[dict], current_request: dict, *,
                       tools, schemas, forced: bool, state, status: str = "",
                       drops: _SchemaDrops | None = None, conversation_id: str | None = None,
-                      step: "_StepStream | None" = None):
+                      step: "_StepStream | None" = None, after_trim=None, trimmed: bool = False):
     """The one model call of a run_native step, with recovery (0.1.49 S6).
 
     Native adapters (OpenAI-compatible and Gemini; Claude from K1b;
@@ -293,7 +295,8 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
     from server.orchestrator import model_call as mc
 
     call = _Call(a, system, convo, current_request, tools=tools, schemas=schemas, forced=forced, state=state,
-                 status=status, drops=drops, conversation_id=conversation_id, step=step)
+                 status=status, drops=drops, conversation_id=conversation_id, step=step, after_trim=after_trim,
+                 trimmed=trimmed)
     await _prepare(call)
     remaining = _remaining_seconds()
     call.change, state.next_change = dict(state.next_change), {}
@@ -363,6 +366,8 @@ class _Call:
     drops: _SchemaDrops | None
     conversation_id: str | None
     step: _StepStream | None
+    after_trim: object = None               # what the turn already did (finished_actions.note), for the resend
+    trimmed: bool = False                   # this turn's history was trimmed before this request
     native: bool = False
     native_refused: bool = False            # v0.1.66: a 403 on the native request, resent as the legacy one
     change: dict = field(default_factory=dict)   # what this step's requests change: the effort, or a raised limit
@@ -475,6 +480,7 @@ async def _prepare(call: _Call) -> None:
         # rendering skips kept blocks, so this step's status carries them (an endpoint another run just had refused,
         # or a history that no longer validates).
         _keep_evidence(call, had_evidence)
+        await _keep_list(call)
     # 0.1.63 K1: a provider that must never see history edited (Claude's preserved thinking; Gemini
     # too) keeps each step's status in the trajectory, as its own block after the step's results,
     # instead of having it glued onto the last message for one request and gone the next.
@@ -542,18 +548,22 @@ async def _recover(call: _Call, exc) -> bool | None:
         state.note("switched to the legacy tool protocol (403 on the native request)")
         logger.warning("native request refused (403), sending the legacy one: %s", exc.excerpt[:200])
         _keep_evidence(call, had_evidence)       # #1115 audit round 4: the legacy resend skips the kept status
+        await _keep_list(call)
     elif exc.kind == "protocol" and call.native and not state.exhausted:
         call.native = False
         state.legacy, state.reason = True, f"endpoint rejected native history: {exc.excerpt[:200]}"
         state.note("switched to the legacy tool protocol")
         logger.warning("native tool protocol degraded to legacy: %s", exc.excerpt[:200])
         _keep_evidence(call, had_evidence)
+        await _keep_list(call)
     elif exc.kind == "context" and not state.context_retry_used and not state.exhausted:
         state.context_retry_used = True
         convo[:], _ = bounded_history(convo, max_chars=max(8_000, _rendered_size(convo) // 2),
                                       size_of=_rendered_size)
         call.messages = call.build_messages()
         _keep_evidence(call, had_evidence)
+        call.trimmed = True
+        await _keep_list(call)
         state.note("compacted context")
         if _SENT_IS_FINAL.get():
             # K1b: the one edit of sent history this path allows; thinking blocks after it drop.
@@ -590,7 +600,19 @@ def _keep_evidence(call: _Call, had: bool) -> None:
     if not had or _carries_evidence(call):
         return
     from server.orchestrator.answer_rules import EVIDENCE_RULES
-    call.status = (f"{call.status}\n\n" if call.status else "") + EVIDENCE_RULES
+    _add_to_status(call, EVIDENCE_RULES)
+
+
+async def _keep_list(call: _Call) -> None:
+    """Once the history was trimmed, what the turn already did (finished_actions.note) goes into this step's status
+    wherever `_keep_evidence` puts the rules back, and for the same reason: the block that held it isn't sent."""
+    if call.trimmed and call.after_trim is not None and (done := await call.after_trim()) and done not in call.status:
+        _add_to_status(call, done)
+
+
+def _add_to_status(call: _Call, text: str) -> None:
+    """`text` joins this step's status, which the provider hasn't accepted yet (as relax() edits it)."""
+    call.status = (f"{call.status}\n\n" if call.status else "") + text
     if call.status_record is not None:
         call.status_record["content"] = call.status
     call.messages = call.build_messages()

@@ -151,6 +151,8 @@ class ServerGone(ValueError):
 
 #: CAP5a: the parked line for a server whose tools changed (Arslan's own words, in the supervisor's safe reasons).
 TOOLS_CHANGED_LINE = "its tools changed since it was installed — review the change in Capabilities"
+#: A hand-added server's launcher could act on something in its folder or the one above (`spawn_env.launcher_input`).
+FOLDER_LINE = "something in or above its folder could change what gets started — Capabilities says what"
 #: Parks only the user's own review ends (the supervisor's fix line says so, never "press Reconnect"): CAP5a's,
 #: and CAP4a-3d's (capability_recheck.LINES, which all start so).
 HELD_REASONS = (TOOLS_CHANGED_LINE, "its Registry entry ")

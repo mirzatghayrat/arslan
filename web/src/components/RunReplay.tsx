@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { toUiRun } from "../api/adapters";
 import type { UiRun } from "../types";
 import ArtifactDownloads from "./ArtifactDownloads";
+import ToolPictures from "./reply/ToolPictures";
 import { triggerDownload } from "./MessageBody";
 import { Notice, confirmSheet } from "./kit";
 import { fetchProcess, waitedMs } from "./reply/ProcessList";
@@ -188,7 +189,8 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
       </header>
 
       <p className="run-replay__usermsg">{run.userMessage}</p>
-      <ArtifactDownloads files={run.artifacts} />
+      <ArtifactDownloads files={run.artifacts?.filter((f) => !f.from_tool)} />
+      <ToolPictures pictures={run.artifacts?.filter((f) => f.from_tool)} />
 
       {run.errorText != null && (
         <Notice tone="error" testId="run-replay-error-banner" title={run.errorKind ?? undefined}>{run.errorText}</Notice>

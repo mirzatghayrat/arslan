@@ -753,7 +753,7 @@ export default function OrchestratorChat({
                       }
                       {msg.cancelled && <RunCancelledMarker />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
-                      {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} />}
+                      {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
 {hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
 
                       {/* Routed Indicator - specifically asked in prompt */}
@@ -842,7 +842,7 @@ export default function OrchestratorChat({
                   }
                   {msg.cancelled && <RunCancelledMarker />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
-                  {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} />}
+                  {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
 {hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
 
                   {/* Routed branch block */}
@@ -917,7 +917,7 @@ export default function OrchestratorChat({
                   <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans leading-relaxed text-[12.5px] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
                   {msg.cancelled && <RunCancelledMarker />}
                   {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
-                  {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} />}
+                  {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
 {hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
 
                   {/* Linear clean route badge */}

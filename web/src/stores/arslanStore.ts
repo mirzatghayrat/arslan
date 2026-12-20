@@ -568,6 +568,7 @@ function makeActions(set: SetState, get: GetState) {
         source?: string | null;
         process?: ProcessSummary;
         files?: StoredArtifact[];
+        pictures?: StoredArtifact[];
       }): ArslanThreadItem => {
         // C7c-5c: migration 0103 turned the old experts' `spawn_summary` rows into plain `arslan` replies.
         const reply = row.role === "arslan";
@@ -579,6 +580,7 @@ function makeActions(set: SetState, get: GetState) {
           runId: row.run_id ?? undefined,
           ...(row.process && reply ? { processSummary: row.process } : {}),
           ...(row.files?.length && reply ? { files: row.files } : {}),
+          ...(row.pictures?.length && reply ? { pictures: row.pictures } : {}),
           // 0.1.42: a background job's result keeps its label across reloads.
           ...(row.job_outcome ? { jobId: `message-${row.message_id}`, jobOutcome: row.job_outcome } : {}),
           ...(row.role === "user" && row.source === "phone" ? { fromPhone: true } : {}),
@@ -830,6 +832,7 @@ function makeActions(set: SetState, get: GetState) {
                 status: frame.ok ? "ok" : "error",
                 resultSummary: frame.summary,
                 ...(Array.isArray(frame.plan) ? { plan: frame.plan } : {}),
+                ...(frame.pictures?.length ? { pictures: frame.pictures } : {}),
                 // 0.1.58 §2: a file the step wrote rides as the singular `artifact` (kind "file",
                 // write_file / edit_file); it was dropped here, so written files never showed.
                 artifacts: [...(frame.artifacts ?? []), ...(frame.artifact?.kind === "file" ? [frame.artifact as StoredArtifact] : [])],

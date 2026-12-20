@@ -142,7 +142,9 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
         kept = result.get("_plan")
         out = {"view": "plan", "items": items_of({"items": kept}) if isinstance(kept, list) else items_of(args)}
     elif tool.startswith("mcp_"):
-        out = {"view": "mcp", "args": _kv(args), "head": _head(_mcp_text(result))}
+        # A result too long to be stored whole reads as {} here: its summary then, which names a picture not kept too.
+        said = "\n".join(x for x in (result.get("picture_not_kept"), _mcp_text(result)) if isinstance(x, str) and x)
+        out = {"view": "mcp", "args": _kv(args), "head": _head(said if result else summary)}
     else:
         out = {"view": "generic", "args": _kv(args), "head": _head(_generic_text(result, summary))}
     out["error"] = error
