@@ -10,9 +10,8 @@ the permissions.
 
 SUB3: `start` opens one and runs it as a background job of its own conversation (`background_jobs.start` with a
 `parent_id`). Its cards are asked in the parent's conversation and answered for the sub-session
-(`approvals.SubSessionAsker`); it is offered `TOOLS` only (`arslan.background_body`); one tree shares a spending limit,
-read before each model request, that wraps a run up before it stops it (`check_tree_spend`). SUB5e: the model reaches
-`start` through the `start_sub_session` tool (tool_defs.tasks), on demand, in a turn someone can be asked in.
+(`approvals.SubSessionAsker`); it is offered `TOOLS` only (`arslan.background_body`). SUB5e: the model reaches `start`
+through the `start_sub_session` tool (tool_defs.tasks), on demand, in a turn someone can be asked in.
 
 SUB4: a sub-session that ends leaves a report (`ended`); its result is posted in its own conversation only. Once
 nothing under its parent is at work and the parent is idle, one summary turn runs there with every report framed as
@@ -54,7 +53,6 @@ from uuid import uuid4
 
 from sqlalchemy import select, update
 
-from arslan.execution_budget import BudgetExceeded
 from server.db.companion_models import ConversationContext
 from server.services import phone_ids
 
@@ -75,13 +73,11 @@ CHILD_PREFIX = "sub-"
 #: user named (`net_policy._named`).
 BRIEF_SOURCE = "brief"
 #: SUB3 (card, rule 10): how many sub-sessions one conversation may start, by its layer (a commander, a sub-session),
-#: and how many may be alive at once in one tree. The bench may move these numbers.
+#: and how many may be alive at once in one tree. The bench may move these numbers. These counts, MAX_DEPTH, and each
+#: run's own token, request, tool-call and time limits (`execution_budget.TIERS`) are all that hold a tree: nothing
+#: limits what it spends together.
 MAX_CHILDREN = {1: 4, 2: 2}
 MAX_ALIVE = 6
-#: SUB3 (the user, 2026-11-07): what one tree's sub-sessions may spend together is this many times the per-run dollar
-#: cap (K4a, Settings → Advanced; $10 by default, so $30), besides each run's own cap. Read where that cap is read
-#: (`settings_service.task_usd_cap`), so it follows it: no cap, no tree limit. Step and token limits are each run's.
-TREE_CAP_MULTIPLIER = 3
 #: SUB3 (card, rule 6): all a sub-session is offered. No browser (there is one, shared by every run), no Hands, no
 #: desktop, no memory tools, no find_tools: those stay with the commander.
 TOOLS = frozenset({"read_file", "list_dir", "search_files", "write_file", "edit_file", "run_command",
@@ -127,15 +123,6 @@ class SubSessionError(Exception):
     def __init__(self, code: str, **extra):
         super().__init__(code)
         self.code, self.extra = code, extra
-
-
-class TreeLimitReached(BudgetExceeded):
-    """A sub-session's model request would go past its tree's spending limit. A budget stop like any other: the run
-    records it and ends (out_of_budget); the job card says which limit (`stop`)."""
-
-    def __init__(self, spent: float, limit: float):
-        super().__init__(f"Execution budget exhausted: the sub-sessions' shared limit (${limit:.2f}).")
-        self.stop = {"reason": "usd", "scope": "tree", "used": f"${max(spent, limit):.2f}", "limit": f"${limit:.2f}"}
 
 
 @dataclass(frozen=True)
@@ -387,36 +374,13 @@ async def tree_spend(db, conversation_ids, summaries_in: str | None = None) -> f
     return sum(_usd(budget) for _, budget in tasks) + sum(_usd(budget) for run_id, budget in runs if run_id not in held)
 
 
-async def check_tree_spend(conversation_id: str) -> None:
-    """Before a sub-session's model request, with the request's own snapshot saved: stop at the tree's limit,
-    TREE_CAP_MULTIPLIER times the per-run dollar cap as `settings_service.task_usd_cap` reads it (None: no cap, so no
-    tree limit either). The tree is every sub-session under the same commander; the commander's own turns are not in
-    it (they are the user's conversation, and a long one would stop every sub-session it starts). SUB4: its summary
-    turns are, and are checked here too (`is_summary`).
-
-    Completion first, as with the run's own cap: what the rest of the tree spent goes into the run's budget
-    (`Budget.shared_usd`), so the run wraps up at limit / HARD_OVER_SOFT through `soft_reached` (the tool loop's "Work
-    budget nearly used" step, the same as for its own cap) and is stopped here at the limit only if it doesn't."""
-    from arslan.execution_budget import current
+async def refuse_deleted(conversation_id: str) -> None:
+    """Before a sub-session's model request, and a summary turn's (`is_summary`): a deleted conversation's run is
+    refused, so one that outlives its delete makes no further request."""
     from server.db import session as db_session
-    from server.services import settings_service
-    budget = current()
     async with db_session.AsyncSessionLocal() as db:
-        # SUB5a: a deleted one is out of its tree, so its tree would read as one that spent nothing.
         if is_deleted(conversation_id, await db.get(ConversationContext, conversation_id)):
             raise SubSessionError("conversation_deleted")
-        usd_cap = await settings_service.task_usd_cap(db)
-        if usd_cap is None:
-            if budget is not None:
-                budget.shared_usd = None
-            return
-        limit = TREE_CAP_MULTIPLIER * usd_cap
-        root = await root_of(db, conversation_id)
-        spent = await tree_spend(db, (await tree(db, root))[1:], summaries_in=root)
-    if budget is not None:          # its own spend is in `spent` already: the snapshot was saved just before
-        budget.shared_usd = (max(0.0, spent - budget.usd), limit)
-    if spent >= limit:
-        raise TreeLimitReached(spent, limit)
 
 
 # -- SUB4: the report, and the commander's summary turn ----------------------------------------------------------
@@ -527,7 +491,7 @@ async def _summarise(parent_id: str) -> None:
     the user isn't) and it is idle. Reports that come in meanwhile go to the next one. A background job in the
     commander's conversation (for a sub-session commander, a job of that sub-session), so `said=False` and its
     cards are asked as for any job; it starts as having read outside content when any report's sub-session did
-    (`untrusted.carried`), and it counts in the tree's spending limit (`check_tree_spend`)."""
+    (`untrusted.carried`), and what it spends counts in the tree's (`tree_spend`)."""
     from server.db import session as db_session
     from server.orchestrator import untrusted
     from server.services import background_jobs, runtime_messages
@@ -666,8 +630,8 @@ def deleted(conversation_id: str) -> bool:
 def is_deleted(conversation_id: str, row: ConversationContext | None) -> bool:
     """Whether this conversation was deleted: its row is a tombstone (`tombstone`), or a delete of it began in this
     process (`deleted`). Nothing of a deleted conversation runs: its context load (`task_context.load`, which every
-    turn and job goes through), a sub-session under it (`create_child`) and its tree's limit (`check_tree_spend`) are
-    refused with `conversation_deleted`, and the phone's and the settings' routes leave the tombstone as it is.
+    turn and job goes through), a sub-session under it (`create_child`) and its sub-sessions' model requests
+    (`refuse_deleted`) are refused with `conversation_deleted`, and the phone's and the settings' routes leave the tombstone as it is.
 
     Why a tombstone: there is no conversations table. A conversation is its messages and, once a setting changes,
     its context row, and a first message to an id nothing has seen is what makes one (the window's `thread-<uuid>`,

@@ -6,7 +6,9 @@ Anthropic key) serves Claude Code and Arslan-on-Claude. `start_proxy.sh anthropi
 
 - Holds the only real key (BENCH_REAL_KEY); candidates send a dummy key, which is replaced.
 - Counts usage from OpenAI-style and Anthropic-style responses, streamed or not.
-- Hard cap: refuses new requests once the conservative (peak-price) total reaches BENCH_CAP_USD.
+- Hard caps, the bench's only dollar limits (Arslan has none): refuses new requests once the conservative (peak-price)
+  total reaches BENCH_CAP_USD, or one run's label reaches BENCH_RUN_CAP_USD. Spend is added after each response, so a
+  run stops between two requests of a turn; it can go over by the responses then in flight.
 - Logs one JSON line per request to usage.jsonl (no key, no prompt text), with the tool names the request offered
   and its sampling, output and thinking settings (`req`, H0: what the instance actually sent).
 - A 401 from the upstream prints one clear line to stderr: the bench key was rejected (expired or revoked?), so a

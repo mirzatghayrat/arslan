@@ -1126,11 +1126,11 @@ class TaskRuntime:
             self.emit(_state_frame(value))
         context = personal_context.current()
         if reason == "before_model" and context is not None:
-            # SUB3: and its tree's shared limit, with this request's own spend saved just above; SUB4: a summary
-            # turn's too, in its commander's conversation.
+            # SUB5a: a deleted sub-session's run is refused here; SUB4: a summary turn's too, in its commander's
+            # conversation.
             from server.services import sub_sessions
             if context.sub_session or sub_sessions.is_summary(self.task_id):
-                await sub_sessions.check_tree_spend(context.conversation_id)
+                await sub_sessions.refuse_deleted(context.conversation_id)
 
     def capture(self, event: dict):
         if event.get("type") == "run_cancelled":
@@ -1494,8 +1494,7 @@ async def run_turn(function, conversation_id: str, user_message: str, emit, *arg
         locale = await db.scalar(select(Setting.value).where(Setting.key == "language")) or "en"
         if (budget := current_budget() or _budget) is None:
             from server.services import settings_service
-            budget = run_budget(await settings_service.background_job_budget(db),     # K4a: the user's tier
-                                usd_cap=await settings_service.task_usd_cap(db))
+            budget = run_budget(await settings_service.background_job_budget(db))     # K4a: the user's tier
     if ctx.project_id:
         await _note_project_activity(ctx.project_id)
     if _goal_row is not None and _goal_resume is not None:

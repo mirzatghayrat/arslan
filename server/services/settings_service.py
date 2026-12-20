@@ -23,9 +23,7 @@ _PLAIN_KEYS = (
                "orchestrator_shell_enabled",
                # S5a (migration 0098): the permission mode of a new conversation (`permissions.MODES`); it replaced
                # `shell_confirm_policy`.
-               "default_permission_mode", "background_job_budget", "task_usd_cap",
-               # K4a (v0.1.64): the dollar cap's off switch ("true" | "false"; default on).
-               "task_usd_cap_enabled",
+               "default_permission_mode", "background_job_budget",
                # v0.1.64 ROUTE1: "pending" when migration 0086 cleared the old model roles; Settings says so once, then
                # writes "seen".
                "model_roles_reset_notice",
@@ -518,31 +516,6 @@ async def background_job_budget(session: AsyncSession) -> str:
     return raw if raw in TIERS else DEFAULT_TIER
 
 
-async def task_usd_cap_enabled(session: AsyncSession) -> bool:
-    """Whether the per-task dollar cap applies (K4a off switch, v0.1.64). Default ON; only an explicit
-    'false' turns it off. Off removes the dollar cap only: the tier's step and token limits still hold."""
-    raw = await _get_raw(session, "task_usd_cap_enabled")
-    return raw is None or str(raw).strip().lower() != "false"
-
-
-async def task_usd_cap(session: AsyncSession) -> float | None:
-    """The per-task dollar cap (K4a): $10 by default; anything unreadable or not above zero is the default,
-    and at most MAX_USD_CAP. None when the user turned the cap off (no dollar limit; the amount stays
-    stored for when it is turned back on)."""
-    import math
-
-    from arslan.execution_budget import DEFAULT_USD_CAP, MAX_USD_CAP
-    if not await task_usd_cap_enabled(session):
-        return None
-    try:
-        value = float(str(await _get_raw(session, "task_usd_cap") or "").strip())
-    except ValueError:
-        return DEFAULT_USD_CAP
-    if not math.isfinite(value) or value <= 0:
-        return DEFAULT_USD_CAP
-    return min(value, MAX_USD_CAP)
-
-
 async def run_budget_from_settings():
     """The budget of a run that starts at an entry point (`execution_budget.governed`, a chat turn): the
     tier the user picked. Registered at startup (server/main.py); the default tier if settings can't be
@@ -551,7 +524,7 @@ async def run_budget_from_settings():
     from server.db import session as db_session
     try:
         async with db_session.AsyncSessionLocal() as db:
-            return run_budget(await background_job_budget(db), usd_cap=await task_usd_cap(db))
+            return run_budget(await background_job_budget(db))
     except Exception:  # noqa: BLE001 — a run must not fail to start over its budget tier
         logger.warning("work budget tier not read; using the default", exc_info=True)
         return run_budget()
@@ -602,7 +575,6 @@ _BOOL_ACCESSORS = {
     "learned_practices_take_effect": learned_practices_take_effect,
     "phone_bridge_enabled": phone_bridge_enabled,
     "mcp_server_enabled": mcp_server_enabled,
-    "task_usd_cap_enabled": task_usd_cap_enabled,
     "sandbox_net_judgement": sandbox_net_judgement,
 }
 

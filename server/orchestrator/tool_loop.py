@@ -1427,7 +1427,7 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
         logger.warning("context parts not measured", exc_info=True)
         usage_sink.note_context_parts(None)      # say nothing rather than show an older request's
     if state.steers:
-        # K9b: this request carries them, once it is sure to go (its tokens and dollars too, which the
+        # K9b: this request carries them, once it is sure to go (its tokens too, which the
         # provider checks as it sends; a stop here hands them back).
         budget.check_request()
         await _commit_steers(state.steers, conversation_id)

@@ -94,11 +94,11 @@ class Job:
     goal_spec: object = field(default=None, repr=False)
     # L7-4: the goal row's version when the user resumed it; None for a Start (and every other job).
     goal_resume: int | None = field(default=None, repr=False)
-    # L7-6: a goal job's card state: its last verdict, that verdict's receipts, the spend and cap, its status once
+    # L7-6: a goal job's card state: its last verdict, that verdict's receipts, the spend, its status once
     # it ended, and a `/goal pause` waiting for the stop.
     goal_progress: object = field(default=None, repr=False)
     goal_items: dict = field(default_factory=dict, repr=False)
-    goal_spend: tuple = field(default=(None, None), repr=False)
+    goal_spend: float | None = field(default=None, repr=False)
     goal_status: str | None = field(default=None, repr=False)
     # L7-5h: a newer goal took over from this one before it ran again (its card never edits; buttons name its id).
     goal_left: bool = field(default=False, repr=False)
@@ -113,7 +113,7 @@ class Job:
             from server.services import goal_mode
             frame["goal_state"] = goal_mode.goal_state(
                 self.goal_spec, self.goal_progress, status=self.goal_status or "active", items=self.goal_items,
-                finished=self.phase == "finished", spend_usd=self.goal_spend[0], cap_usd=self.goal_spend[1])
+                finished=self.phase == "finished", spend_usd=self.goal_spend)
             frame["goal_state"]["left"] = self.goal_left
         return frame
 
@@ -331,7 +331,7 @@ def goal_round(record, items: dict, budget) -> None:
     if job is None or job.goal_spec is None:
         return
     job.goal_progress, job.goal_items = record, dict(items)
-    job.goal_spend = (round(budget.usd, 4) if budget.usd else None, budget.usd_cap)
+    job.goal_spend = round(budget.usd, 4) if budget.usd else None
     _emit(job)
 
 
@@ -548,7 +548,6 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
     from server.services.task_repository import repository
     async with db_session.AsyncSessionLocal() as db:
         tier = await settings_service.background_job_budget(db)
-        usd_cap = await settings_service.task_usd_cap(db)
     ctx = await task_context.load(job.conversation_id, user_message=job.goal)
     ctx = replace(ctx, task_id=job.job_id, run_id=f"job-{job.job_id}", explicit_save_digest=None,
                   explicit_save_ref=None, allow_global_save=False)    # SUB5c: `sub_folder` kept from the load
@@ -556,7 +555,6 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
     confirmations = approvals.JobConfirmations(job.conversation_id, job_id=job.job_id,
                                                **({"ask_in": job.parent_id} if job.parent_id else {}))
     downstream = run_registry.make_emit(job.conversation_id)
-    tree_stop = None
 
     async def function(conversation_id, instruction, emit):
         async def body(sink):
@@ -591,7 +589,7 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
             output = await task_service.run_turn(function, job.conversation_id, job.goal,
                                                  _job_sink(job, downstream, counts_steps=False),
                                                  _driver={"kind": "background", **({"goal": True} if goal_row else {})},
-                                                 _acceptance=job.acceptance, _budget=run_budget(tier, usd_cap=usd_cap),
+                                                 _acceptance=job.acceptance, _budget=run_budget(tier),
                                                  **goal_row, **({"_goal_resume": (job.goal_resume,
                                                                                  job.goal_spec.objective)}
                                                                 if job.goal_resume is not None else {}))
@@ -605,8 +603,6 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
             # TimeoutError) by the turn it cut off. Anything else, or one with none, never keeps an older one.
             job.closing = (exc.closing if isinstance(exc, BudgetExceeded)
                            else job.wall_closing if isinstance(exc, TimeoutError) else "")
-            if isinstance(exc, sub_sessions.TreeLimitReached):
-                tree_stop = {**exc.stop, "tier": tier}
         finally:
             if goal_row:
                 steering.close_box(job.job_id)  # a note it never read goes back to the job's own queue
@@ -617,8 +613,7 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
         if row.results:
             from server.services import task_validation
             job.report = await task_validation.latest_report(repo, row)
-        job.budget_stop = tree_stop or budget_stop_of(row.budget or {}, pause_reason=row.pause_reason,
-                                                      tier=tier) or job.budget_stop
+        job.budget_stop = budget_stop_of(row.budget or {}, pause_reason=row.pause_reason, tier=tier) or job.budget_stop
         text = output if isinstance(output, str) else (output or {}).get("final") if isinstance(output, dict) else ""
         return text or "", row.phase, row.pause_reason
 
@@ -630,7 +625,7 @@ _CLOCK_LAG_S = 60.0      # a wall-clock stop's saved count may lag the clock by 
 def _reached(budget: dict) -> dict | None:
     """L7-5i: the limit the budget's own counts reached, a hard one always before a soft one: a counted hard limit;
     the hard wall clock (time used within `_CLOCK_LAG_S` of it: None here, the caller's wall-clock stop); then a
-    counted soft limit, the soft dollar limit (the cap / HARD_OVER_SOFT, `Budget.soft_reached`), the soft wall time.
+    counted soft limit, the soft dollar limit a run before v0.1.67 had (below), the soft wall time.
     None when none was reached."""
     from arslan.execution_budget import HARD_OVER_SOFT
     used, hard, soft = budget.get("used") or {}, budget.get("limits") or {}, budget.get("soft_limits") or {}
@@ -649,6 +644,7 @@ def _reached(budget: dict) -> dict | None:
         return None                     # the hard clock fired, whatever soft count came before it
     if (stop := counted(soft)) is not None:
         return {**stop, "soft": True}
+    # DELETE-BY: v0.1.69 — only a run saved before v0.1.67 carries a dollar cap (it wrapped up at cap / HARD_OVER_SOFT).
     spend = budget.get("spend") or {}
     usd, cap = spend.get("usd"), spend.get("usd_cap")
     if isinstance(usd, (int, float)) and isinstance(cap, (int, float)) and cap > 0 and usd >= cap / HARD_OVER_SOFT:
@@ -659,7 +655,7 @@ def _reached(budget: dict) -> dict | None:
 
 
 def budget_stop_of(budget: dict, *, pause_reason: str | None, tier: str) -> dict | None:
-    """What a job card says about the limit that stopped it, or None. K4a: a dollar stop shows dollars."""
+    """What a job card says about the limit that stopped it, or None."""
     reason = budget.get("stop_reason")
     if not reason and pause_reason == "task_budget_exhausted":
         # L7-5i (L7-7 r3, T20): a goal that wrapped up at a soft limit records no stop reason either; it said
@@ -671,7 +667,7 @@ def budget_stop_of(budget: dict, *, pause_reason: str | None, tier: str) -> dict
         reason = "wall_seconds"   # asyncio.timeout ends the turn without recording a stop reason
     if not reason:
         return None
-    if reason == "usd":
+    if reason == "usd":     # DELETE-BY: v0.1.69 — a run the dollar limit stopped before v0.1.67 still says so
         spend = budget.get("spend") or {}
         used, limit = spend.get("usd") or 0.0, spend.get("usd_cap")
         if isinstance(limit, (int, float)):
@@ -752,14 +748,6 @@ async def _budget_note(job: Job) -> str:
     from server.services import runtime_messages
     locale = await runtime_messages.selected_locale()
     stop = job.budget_stop or {}
-    if stop.get("scope") == "tree":           # SUB3: the sub-sessions' shared limit, not this job's own
-        return runtime_messages.render("job_out_of_budget_tree", locale, goal=job.goal[:200],
-                                       used=stop.get("used", "?"), limit=stop.get("limit", "?"),
-                                       steps=job.tool_calls_seen)
-    if stop.get("reason") == "usd":           # K4a: the dollar cap, set in Settings → Advanced
-        return runtime_messages.render("job_out_of_budget_usd", locale, goal=job.goal[:200],
-                                       used=stop.get("used", "?"), limit=stop.get("limit", "?"),
-                                       steps=job.tool_calls_seen)
     what = runtime_messages.render(f"budget_{stop.get('reason', 'tokens')}", locale)
     return runtime_messages.render("job_out_of_budget", locale, goal=job.goal[:200], what=what,
                                    used=stop.get("used", "?"), limit=stop.get("limit", "?"),

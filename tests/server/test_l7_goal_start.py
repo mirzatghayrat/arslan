@@ -141,6 +141,20 @@ async def test_setting_a_goal_drafts_once_with_no_tools_and_runs_nothing(executi
     assert "not_started" in await _say("/goal status")
 
 
+@pytest.mark.parametrize("text, told", [(f"$5 {PROMPT}", True), ("$50 gift ideas for Ada, in notes.md", True),
+                                        ("Find gifts under $50 and list them in notes.md", False), (PROMPT, False)],
+                         ids=["a limit", "an amount first", "an amount inside", "no amount"])
+async def test_a_dollar_amount_is_no_limit_is_said_once_and_stays_in_the_objective(execution_db, active, model, jobs,
+                                                                                    text, told):
+    line = await _say(f"/goal {text}")
+    said = runtime_messages.render("goal_no_dollar_limit", "en")
+    assert line.count(said) == (1 if told else 0)
+    assert all(word in said for word in ("no dollar limit", "tokens", "requests", "time"))
+    spec = GoalSpec.model_validate((await _row(execution_db)).privacy["goal_spec"])
+    assert spec.objective == text and "Budget: standard." in line
+    assert said not in await _say("/goal status")
+
+
 async def test_start_with_a_flagged_check_lists_it_and_start_confirm_makes_it_the_users(execution_db, active, model,
                                                                                          jobs):
     await _say(f"/goal {PROMPT}")

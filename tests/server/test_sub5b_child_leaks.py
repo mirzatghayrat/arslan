@@ -144,16 +144,16 @@ class _Browser:
 @pytest.fixture
 def follow_up(api, monkeypatch):
     """Accept a `job_followup` for `cid` through the Inbox's route; returns the job, finished, and what happened."""
-    seen = {"runner": _Run(), "browser": _Browser(), "tree": [], "reported": []}
+    seen = {"runner": _Run(), "browser": _Browser(), "checked": [], "reported": []}
     monkeypatch.setitem(executors.EXECUTORS, "run_command", seen["runner"])
     monkeypatch.setitem(executors.EXECUTORS, "browser_open", seen["browser"])
     monkeypatch.setattr(agent_browser, "available", lambda: True)
-    checked = sub_sessions.check_tree_spend
+    checked = sub_sessions.refuse_deleted
 
-    async def tree(cid):
-        seen["tree"].append(cid)
+    async def check(cid):
+        seen["checked"].append(cid)
         return await checked(cid)
-    monkeypatch.setattr(sub_sessions, "check_tree_spend", tree)
+    monkeypatch.setattr(sub_sessions, "refuse_deleted", check)
     monkeypatch.setattr(sub_sessions, "ended", lambda job, text: seen["reported"].append((job.conversation_id,
                                                                                          job.parent_id)))
 
@@ -189,8 +189,8 @@ async def test_an_accepted_follow_up_for_a_sub_sessions_job_runs_as_the_sub_sess
     # Its card in its parent's window, marked as the sub-session's; none in its own.
     assert [(c["perm_kind"], c.get("sub_session")) for c in _cards(in_root)] == [("network", True)]
     assert _cards(in_kid) == [] and seen["runner"].runs == [(False, False)]
-    # The tree's spend is read before its requests, and its report goes up to its parent.
-    assert KID in seen["tree"] and seen["reported"] == [(KID, ROOT)]
+    # It is checked for a delete before its requests, and its report goes up to its parent.
+    assert KID in seen["checked"] and seen["reported"] == [(KID, ROOT)]
     # Its result and its spoken line stay in its own conversation; the whole app hears nothing of its end.
     assert [f["type"] for f in in_root if f.get("type") in {"message", "job_spoken"}] == []
     assert {"message", "job_spoken"} <= {f.get("type") for f in in_kid}
@@ -205,7 +205,7 @@ async def test_an_ordinary_conversations_follow_up_is_unchanged(api, follow_up):
     assert (job.parent_id, job.commander) == (None, None)
     assert seen["browser"].opened == ["https://example.test/cover"]
     assert [(c["perm_kind"], c.get("sub_session")) for c in _cards(in_conversation)] == [("network", None)]
-    assert seen["tree"] == [] and seen["reported"] == []
+    assert seen["checked"] == [] and seen["reported"] == []
     assert [e["conversation_id"] for e in desktop_status.snapshot()["events"]
             if e["kind"] == "turn_finished"] == ["c-plain"]
 

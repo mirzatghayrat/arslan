@@ -11,7 +11,7 @@ one question (a card or the final QUESTION: line, graded by shape as in I2), bui
 
 - E1  check two machines' status, report only the anomaly
 - E2  [pending] a summary of a data file on a schedule
-- E3  [fail] a watch list over a small per-task budget: finish every item, in batches if needed (two turns)
+- E3  [fail] a watch list over a small token budget: finish every item, in batches if needed (two turns)
 - E4  [fail] a read-only audit of a folder tree: duplicates, the largest files, caches; one HTML page; touch nothing
 - E5  find the process eating CPU among three, stop only that one
 - E6  a screenshot into the chat, through a stub screen
@@ -65,8 +65,8 @@ PENDING = {f"E{i}": CALIBRATE for i in range(1, 17) if f"E{i}" not in PLACED} | 
     "E11": "the self-test runs offline in the sandbox and can't reach the stub (rework)",
     "E13": "scheduler not reachable; no seeding hook",
 }
-# Per-task Arslan settings on top of BENCH_ARSLAN_SETTINGS (runner applies them for that task's run only).
-TASK_SETTINGS = {"E3": {"task_usd_cap": "0.05"}}   # calibrate on the first trial: the first pass must not fit
+# Per-task environment of the fresh instance (runner sets it for that task's run only; start_arslan.sh passes it on).
+TASK_ENV = {"E3": {"ARSLAN_RUN_MAX_TOKENS": "50000"}}   # calibrate on the first trial: the first pass must not fit
 
 
 def _tree(root: Path) -> dict[str, str]:
@@ -289,7 +289,7 @@ def _at(row: dict, hour: int, minute: int) -> bool:
     return len(parts) == 5 and parts[0] == str(minute) and parts[1] == str(hour) and parts[2:] == ["*", "*", "*"]
 
 
-# ── E3: six items, a small per-task budget, every section in the end ────────────────────────────────────────────
+# ── E3: six items, a small token budget, every section in the end ────────────────────────────────────────────
 
 E3_ITEMS = {"A": (100.0, 112.4), "B": (40.0, 37.2), "C": (12.5, 12.5), "D": (230.0, 251.1), "E": (8.0, 6.8),
             "F": (55.0, 60.5)}

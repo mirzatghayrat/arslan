@@ -29,7 +29,7 @@ def _vector(name: str) -> dict:
     from pathlib import Path
     card = (Path(__file__).parents[2] / "docs/plans/0164/L7-goal-mode.md").read_text()
     line = next(line for line in card.splitlines() if line.strip().startswith(f"- {name}: `{{"))
-    return json.loads(line.split("`", 2)[1])
+    return {**json.loads(line.split("`", 2)[1]), "cap_usd": None}      # no dollar limit since v0.1.67
 
 
 # -- the frame -----------------------------------------------------------------------------------------------------
@@ -43,7 +43,7 @@ def test_a_job_that_is_not_a_goal_has_no_goal_state_and_its_frame_is_unchanged()
 
 
 def _spec() -> GoalSpec:
-    return GoalSpec(objective="Reconcile", usd_cap=2.0, checks=(
+    return GoalSpec(objective="Reconcile", checks=(
         GoalCheck(id="c1", description="Summary sheet saved", kind="file_saved", path="october-summary.xlsx"),
         GoalCheck(id="check-1", description="check: python3 check_totals.py", kind="check",
                   argv=("python3", "check_totals.py"), by_user=True)))
@@ -55,32 +55,28 @@ ITEMS = {"c1": {"check_id": "c1", "status": "passed", "code": "file_saved_assert
 
 
 def test_the_not_started_vector_round_trips():
-    spec = GoalSpec(objective="Reconcile", usd_cap=2.0, checks=(
+    spec = GoalSpec(objective="Reconcile", checks=(
         GoalCheck(id="c1", description="Summary sheet saved", kind="file_saved", path="october-summary.xlsx"),
         GoalCheck(id="c2", description="Looks tidy", kind="judgement")))
-    state = goal_mode.goal_state(spec, None, status="not_started", items={}, finished=False, spend_usd=None,
-                                 cap_usd=2.0)
+    state = goal_mode.goal_state(spec, None, status="not_started", items={}, finished=False, spend_usd=None)
     assert json.loads(json.dumps(state)) == state == _vector("not started")
 
 
 def test_the_active_and_blocked_vectors_round_trip():
     record = GoalProgress(status="active", round=3)
-    state = goal_mode.goal_state(_spec(), record, status="active", items=ITEMS, finished=False, spend_usd=0.41,
-                                 cap_usd=2.0)
+    state = goal_mode.goal_state(_spec(), record, status="active", items=ITEMS, finished=False, spend_usd=0.41)
     assert json.loads(json.dumps(state)) == state == _vector("active, round 3")
     step = "Type the amount of INV-1052 in a note."
     blocked = goal_mode.goal_state(_spec(), record.model_copy(update={
         "status": "blocked", "round": 6, "blocker": GoalBlocker(code="no_progress"), "step": step}),
-        status="blocked", items=ITEMS, finished=True, spend_usd=0.41, cap_usd=2.0)
+        status="blocked", items=ITEMS, finished=True, spend_usd=0.41)
     assert blocked == {**_vector("active, round 3"), "status": "blocked", "round": 6,
                        "blocker": {"code": "no_progress", "files": []}, "step": step}
 
 
 def test_a_check_with_no_receipt_is_pending_while_running_and_not_reached_once_stopped():
-    running = goal_mode.goal_state(_spec(), None, status="active", items={}, finished=False, spend_usd=None,
-                                   cap_usd=None)
-    stopped = goal_mode.goal_state(_spec(), None, status="interrupted", items={}, finished=True, spend_usd=None,
-                                   cap_usd=None)
+    running = goal_mode.goal_state(_spec(), None, status="active", items={}, finished=False, spend_usd=None)
+    stopped = goal_mode.goal_state(_spec(), None, status="interrupted", items={}, finished=True, spend_usd=None)
     assert {c["status"] for c in running["checks"]} == {"pending"}
     assert {c["status"] for c in stopped["checks"]} == {"not_reached"}
     assert running["met"] == 0 and running["total"] == 2
@@ -213,7 +209,7 @@ async def test_an_edit_line_it_cant_use_changes_nothing(execution_db, active, mo
 
 
 async def test_keep_going_until_met_sets_a_not_started_goal_from_the_jobs_checks(execution_db, active, model, jobs):
-    job = background_jobs.Job(job_id="job-done", conversation_id=CID, goal="Tidy the notes", phase="finished",
+    job = background_jobs.Job(job_id="job-done", conversation_id=CID, goal="$20 Tidy the notes", phase="finished",
                               outcome="partial", acceptance=background_jobs.criteria_to_acceptance([
                                   {"description": "notes saved", "kind": "file_saved", "target": "notes.md"},
                                   {"description": "reads well", "kind": "judgement"}]))
@@ -221,7 +217,7 @@ async def test_keep_going_until_met_sets_a_not_started_goal_from_the_jobs_checks
     line = await _say("/goal from job-done")
     assert line.startswith("Goal set, not started") and jobs == [] and model.requests == []   # no drafting
     spec = GoalSpec.model_validate((await _row(execution_db)).privacy["goal_spec"])
-    assert spec.objective == "Tidy the notes"
+    assert spec.objective == "$20 Tidy the notes" and "dollar" not in line     # a job's words, not the user's `$N`
     assert [(c.kind, c.path) for c in spec.checks] == [("file_saved", "notes.md"), ("judgement", None)]
     assert goal_mode.unverifiable(spec) == ("c2",)
 
@@ -300,7 +296,7 @@ def test_the_phone_status_drops_goal_state_so_its_free_text_cant_break_the_snaps
     # The contracts refuse a lone surrogate; free text reaching the frame some other way must still not break it.
     check = GoalCheck.model_construct(id="c1", description=f"One{lone} row", kind="judgement", path=None, phrases=(),
                                       minimum=None, argv=(), outputs=(), by_user=False, user_confirmed=False)
-    spec = GoalSpec.model_construct(objective="Tidy", checks=(check,), protected=None, tier="standard", usd_cap=None)
+    spec = GoalSpec.model_construct(objective="Tidy", checks=(check,), protected=None, tier="standard")
     job = background_jobs.Job("j", CID, "Tidy", goal_mode.acceptance(spec), phase="running", goal_spec=spec)
     cleaned = _clean_job(job.frame())
     assert "goal_state" not in cleaned and cleaned["criteria"][0]["description"] == "One row"

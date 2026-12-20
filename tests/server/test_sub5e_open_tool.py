@@ -19,7 +19,7 @@ from server.orchestrator.tool_caller import ToolCaller
 from server.registry import executors, hands_tools
 from server.registry.task_tools import StartSubSessionExecutor
 from server.services import (agent_browser, approvals, background_jobs, permissions, personal_context as pc,
-                             run_registry, settings_service, sub_sessions, task_service)
+                             run_registry, sub_sessions, task_service)
 from tests.server.test_s64_0_outside_content_gaps import (  # noqa: F401  (the fixture)
     _Page, memory)
 from tests.server.test_sub3_runner import (BRIEF, ROOT, _Asker, _Cards, _ctx, _Model, _spent_task, _steps, _sub,
@@ -175,17 +175,13 @@ async def test_a_typed_turn_in_a_sub_session_reaches_it_and_one_on_the_bottom_la
     assert set(layers) == {"sub-a", "sub-b", started["sub_session_id"]}
 
 
-async def test_a_sub_session_started_through_the_tables_stops_at_its_trees_limit(real, monkeypatch):
-    """As test_sub3's, reached through use_tool: a sibling spent $5.50 of the tree's $6; this child pays $0.30 a
-    request, far from its own $2, and is stopped by the tree's limit."""
-    async def cap(db):
-        return 2.0
-    monkeypatch.setattr(settings_service, "task_usd_cap", cap)
+async def test_a_sub_session_started_through_the_tables_is_not_stopped_by_money(real, monkeypatch):
+    """As test_sub3's, reached through use_tool: a sibling spent $500 and this child pays $200 a request."""
     async with real() as db:
         await _sub(db, ROOT, "c-sibling")
-        await _spent_task(db, "c-sibling", 5.5)
+        await _spent_task(db, "c-sibling", 500.0)
     plan = {"items": [{"text": "outline", "status": "in_progress"}]}
-    model = _Seeing(host=_steps(USE), child=_steps(*[("update_plan", plan)] * 3), price=0.3)
+    model = _Seeing(host=_steps(USE), child=_steps(*[("update_plan", plan)] * 3), price=200.0)
     trace = await _turn(monkeypatch, model)
     job = await _finished(_result(trace, "start_sub_session")[0]["sub_session_id"])
-    assert (job.outcome, job.budget_stop["scope"], job.budget_stop["limit"]) == ("out_of_budget", "tree", "$6.00")
+    assert (job.outcome, job.budget_stop, len(model.requests["child"])) == ("done", None, 4)

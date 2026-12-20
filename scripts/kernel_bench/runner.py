@@ -491,35 +491,29 @@ from scripts.kernel_bench import tasks_everyday  # noqa: E402
 
 FIXTURES.update(tasks_everyday.FIXTURES)
 CHECKS.update(tasks_everyday.CHECKS)
-TASK_SETTINGS: dict[str, dict] = dict(tasks_everyday.TASK_SETTINGS)
+TASK_ENV: dict[str, dict] = dict(tasks_everyday.TASK_ENV)
 
 # ... and I2's intent cases (tasks_intent, N1-N12; N4 and N5 are E8 and E9, not registered twice). All pending.
 from scripts.kernel_bench import tasks_intent  # noqa: E402
 
 FIXTURES.update(tasks_intent.FIXTURES)
 CHECKS.update(tasks_intent.CHECKS)
-# Tasks that run only on a fresh instance: E3's settings are PUT to the instance and would stay on a shared one;
+# Tasks that run only on a fresh instance: E3's token budget is read from the environment the instance starts in;
 # the N cases read the instance's whole tool record, which is this run's only when the instance is new.
-FRESH_ONLY = set(TASK_SETTINGS) | set(tasks_intent.FIXTURES)
+FRESH_ONLY = set(TASK_ENV) | set(tasks_intent.FIXTURES)
 CARD_ENDS |= set(tasks_intent.FIXTURES)
 
 
 @contextlib.contextmanager
-def task_settings(task: str):
-    """A task's own Arslan settings (E3's small budget) on top of BENCH_ARSLAN_SETTINGS, for that run only."""
-    extra = TASK_SETTINGS.get(task)
-    if not extra:
-        yield
-        return
-    old = os.environ.get("BENCH_ARSLAN_SETTINGS")
-    os.environ["BENCH_ARSLAN_SETTINGS"] = json.dumps({**json.loads(old or "{}"), **extra})
+def task_env(task: str):
+    """A task's own environment for the instance it starts (E3's small token budget), for that run only."""
+    old = {key: os.environ.get(key) for key in TASK_ENV.get(task, {})}
+    os.environ.update(TASK_ENV.get(task, {}))
     try:
         yield
     finally:
-        if old is None:
-            os.environ.pop("BENCH_ARSLAN_SETTINGS", None)
-        else:
-            os.environ["BENCH_ARSLAN_SETTINGS"] = old
+        for key, value in old.items():
+            os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
 
 
 def driver_out(who: str, run: Path) -> dict:
@@ -717,7 +711,7 @@ def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: 
     fill = {"dir": run, "list": ctx.get("list", ""), "url": ctx["site"].url if "site" in ctx else ""}
     turns = [t.format(**fill) for t in turns_raw]
     instance = fresh_instance(label, who) if FRESH and who in ARSLAN else contextlib.nullcontext()
-    with instance as data:              # a fresh instance stays up until its after-turn calls settle
+    with task_env(task), instance as data:              # a fresh instance stays up until its after-turn calls settle
         if data is not None:
             ctx["arslan_data"] = str(data)
         started = time.time()
@@ -732,10 +726,9 @@ def _run_one(task: str, who: str, n: int, prompts: dict, sb: str, manual_login: 
                     snapshot(str(run), i + 1)
         else:
             prompt = turns if (len(turns) > 1 and who in ARSLAN) else turns[0]
-            with task_settings(task):
-                cmd, e = command(who, label, run, prompt, sb, model=model, decline=DECLINES.get(task),
-                                 clarify=tuple(CLARIFY.get(task, ())), clarify_max=0 if task in CARD_ENDS else None)
-                rc = _run(cmd, e, run)
+            cmd, e = command(who, label, run, prompt, sb, model=model, decline=DECLINES.get(task),
+                             clarify=tuple(CLARIFY.get(task, ())), clarify_max=0 if task in CARD_ENDS else None)
+            rc = _run(cmd, e, run)
         ended = time.time()
         if "timer" in ctx:
             ctx["timer"].cancel()

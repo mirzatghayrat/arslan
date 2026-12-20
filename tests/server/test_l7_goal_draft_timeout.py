@@ -117,7 +117,7 @@ async def test_a_balance_refusal_says_why_the_draft_failed(execution_db, active,
 
 async def test_a_budget_stop_while_drafting_still_reaches_the_task(execution_db, active, monkeypatch, jobs):
     from arslan.execution_budget import BudgetExceeded
-    model = Fails(error=BudgetExceeded("Execution budget exhausted: usd."))
+    model = Fails(error=BudgetExceeded("Execution budget exhausted: tokens."))
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)
     with pytest.raises(BudgetExceeded):                      # the socket's TASK_REVIEW_REQUIRED, as before
         await _say(f"/goal {PROMPT}")

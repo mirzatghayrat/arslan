@@ -184,9 +184,8 @@ async def search_conversations(q: str = Query(min_length=1, max_length=SEARCH_QU
 
 @router.get("/conversations/{conversation_id}/sub-sessions/spend")
 async def sub_session_spend(conversation_id: str, db: AsyncSession = Depends(get_session)) -> dict:
-    """SUB5d: what the tree this conversation is in has spent, as its limit counts it (`sub_sessions.check_tree_spend`:
-    every sub-session under the commander and its summary turns, not the commander's own turns). The window reads the
-    limit itself from the per-task dollar cap in Settings."""
+    """SUB5d: what the tree this conversation is in has spent (`sub_sessions.tree_spend`): every sub-session
+    under the commander and its summary turns, not the commander's own turns."""
     from server.db.companion_models import ConversationContext
     from server.services import sub_sessions
     row = await db.get(ConversationContext, conversation_id)

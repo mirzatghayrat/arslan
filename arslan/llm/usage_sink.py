@@ -58,8 +58,8 @@ def report(tokens: int, *, charged: int | None = None, usd=_NO_PRICE_INFO) -> No
 
     `charged` is what the execution budget is debited (0.1.49 S5: cached input
     weighted, arslan/llm/usage_weight.py); the bucket keeps the raw count.
-    K4a: `usd` is the response's price (prices.usd_for_usage; None = not known), charged to the run's dollar
-    cap; a caller that says nothing about price charges nothing there."""
+    K4a: `usd` is the response's price (prices.usd_for_usage; None = not known), added to the run's
+    spend; a caller that says nothing about price charges nothing there."""
     bucket = _sink.get()
     from arslan.execution_budget import charge_tokens, charge_usd
     charge_tokens(tokens if charged is None else charged)

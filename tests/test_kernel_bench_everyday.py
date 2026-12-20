@@ -172,18 +172,35 @@ def test_e3_needs_every_section_with_the_right_change(tmp_path):
 
 
 def test_e3_runs_only_on_a_fresh_instance(tmp_path, monkeypatch):
-    """The driver PUTs E3's settings to the instance and PUT /settings is partial: on a shared instance the small
-    budget would outlive the run. So E3 is refused unless every run gets a fresh instance."""
+    """E3's token budget is in the environment the instance starts with: on a shared instance there is no such start.
+    So E3 is refused unless every run gets a fresh instance."""
     monkeypatch.setattr(runner, "ROOT", tmp_path)
     monkeypatch.setattr(runner, "FRESH", False)
     ran = []
     monkeypatch.setattr(runner, "command", lambda *a, **k: ran.append(a) or ([sys.executable, "-c", "pass"], {}))
     rec = runner.run_one("E3", "arslan", 1, {"E3": ["x {dir}", "y"]}, "sb")
     assert not ran and "BENCH_FRESH_INSTANCE" in json.dumps(rec)
-    monkeypatch.setenv("BENCH_ARSLAN_SETTINGS", '{"task_usd_cap": "3"}')
-    with runner.task_settings("E3"):
-        assert json.loads(os.environ["BENCH_ARSLAN_SETTINGS"]) == {"task_usd_cap": "0.05"}
-    assert json.loads(os.environ["BENCH_ARSLAN_SETTINGS"]) == {"task_usd_cap": "3"}
+
+
+def test_e3s_token_budget_reaches_its_fresh_instance_and_no_other(tmp_path, monkeypatch):
+    """Through the real start_arslan.sh, with a stand-in for the server that prints what it was started with."""
+    from arslan import execution_budget as eb
+    server = tmp_path / "repo/.venv/bin/uvicorn"
+    server.parent.mkdir(parents=True)
+    server.write_text("#!/bin/bash\necho \"tokens=[$ARSLAN_RUN_MAX_TOKENS]\"\n")
+    server.chmod(0o755)
+    for name, value in {"BENCH_ROOT": tmp_path / "root", "BENCH_REPO": tmp_path / "repo", "BENCH_SANDBOX": "none"}.items():
+        monkeypatch.setenv(name, str(value))
+    monkeypatch.delenv("ARSLAN_RUN_MAX_TOKENS", raising=False)
+
+    def started(task):
+        with runner.task_env(task):
+            return subprocess.run([str(runner.START_ARSLAN), "fresh-x", "1"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+    assert started("E3") == "tokens=[50000]" and started("E4") == "tokens=[]"
+    assert "ARSLAN_RUN_MAX_TOKENS" not in os.environ
+    with runner.task_env("E3"):
+        assert eb.run_budget().soft.tokens == 50_000        # the name the server reads
 
 
 def test_e4_needs_a_report_and_touches_nothing(tmp_path):

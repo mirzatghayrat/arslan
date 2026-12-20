@@ -10,7 +10,7 @@ scripted model.
 - A report from a sub-session that read outside content (or that nobody can vouch for) starts the summary flagged:
   Arslan's own note waits for the user, and a command that reaches the network asks first.
 - The summary waits for every sub-session (one waiting for the user's answer doesn't hold it) and for an idle
-  commander, and counts against the tree's spending limit.
+  commander, and what it spends counts in the tree's.
 - A sub-session's `done` ticks no project checkpoint.
 """
 import asyncio
@@ -26,7 +26,7 @@ from server.db.models import ArslanMessage, MemoryEntry
 from server.orchestrator import arslan as arslan_mod, untrusted
 from server.registry import executors
 from server.services import (approvals, background_jobs, personal_context as pc, project_evidence, run_registry,
-                             settings_service, sub_sessions)
+                             sub_sessions)
 from tests.server.test_project_evidence import _active, _conversation, api  # noqa: F401  (the fixture)
 from tests.server.test_s64_0_outside_content_gaps import (  # noqa: F401  (the fixture)
     NETWORK, NOTE, POISON, _Page, _Run, memory)
@@ -69,7 +69,7 @@ def _steps(*steps, final="done"):
 
 class _Model:
     """Every run scripted by where it is: the commander's summary turns (in ROOT), and each sub-session by its brief.
-    A request goes through what a provider does first (count it, save before it: where the tree's limit is read) and
+    A request goes through what a provider does first (count it, save before it: where a deleted one is refused) and
     is charged `price[side]` after. `hold[side]`, an Event, keeps that side's request open until it is set."""
 
     def __init__(self, children: dict, summary=(), price=None):
@@ -465,31 +465,27 @@ async def test_the_summary_waits_while_the_commander_is_busy(runs, monkeypatch, 
 
 # -- spend --------------------------------------------------------------------------------------------------------
 
-async def _cap(monkeypatch, usd):
-    async def setting(db):
-        return usd
-    monkeypatch.setattr(settings_service, "task_usd_cap", setting)
+async def test_a_summary_turn_runs_however_much_its_tree_spent_and_is_checked_for_a_delete(runs, monkeypatch):
+    """No dollar limit stops it. Each of its requests still asks whether its conversation was deleted."""
+    asked, refuse = [], sub_sessions.refuse_deleted
 
-
-async def test_a_summary_turn_is_stopped_at_its_trees_limit(runs, monkeypatch):
-    """The sub-sessions spent the tree's $6 between them: the summary turn's first request is stopped there."""
-    await _cap(monkeypatch, 2.0)
+    async def counted(cid):
+        asked.append(cid)
+        return await refuse(cid)
+    monkeypatch.setattr(sub_sessions, "refuse_deleted", counted)
     _sink(ROOT)
     model = _Model({OUTLINE: _steps(final="outline ready"), COVER: _steps(final="cover ready")},
-                   summary=_steps(final="summed up"), price={OUTLINE: 3.0, COVER: 3.2})
+                   summary=_steps(final="summed up"), price={OUTLINE: 300.0, COVER: 320.0})
     monkeypatch.setattr("server.orchestrator.tool_loop._get_adapter", lambda: model)
     await _start(OUTLINE, COVER)
     await _wait(_settled)
     [summary] = _summaries()
-    assert model.requests["summary"] == []
-    assert (summary.outcome, summary.budget_stop["scope"], summary.budget_stop["limit"]) == ("out_of_budget", "tree",
-                                                                                             "$6.00")
+    assert (summary.outcome, summary.budget_stop, len(model.requests["summary"])) == ("done", None, 1)
+    assert asked.count(ROOT) == 1 and len(asked) == 3
 
 
 async def test_what_a_summary_turn_spends_counts_in_its_tree(runs, monkeypatch):
-    """Three sub-sessions spent $4.50 of the tree's $6 and the summary $1.80, under each run's own $2 (read back from
-    the stored snapshots): a sub-session's next request finds the tree past its limit."""
-    await _cap(monkeypatch, 2.0)
+    """Three sub-sessions spent $4.50 and the summary $1.80 (read back from the stored snapshots)."""
     _sink(ROOT)
     plan = ("update_plan", {"items": [{"text": "sum up", "status": "in_progress"}]})
     third = "Write the voice-over"
@@ -499,16 +495,15 @@ async def test_what_a_summary_turn_spends_counts_in_its_tree(runs, monkeypatch):
     monkeypatch.setattr("server.orchestrator.tool_loop._get_adapter", lambda: model)
     from server.ws import arslan as ws_arslan
     # As in the product, a commander's turn starts them: its summary waits for that turn, so it sums up all three at
-    # once. Started with no turn, one that ended before the next started got a summary of its own, and the second
-    # summary was stopped at the tree's limit (SUB5a review: a test artifact, not a race in the product).
+    # once. Started with no turn, one that ended before the next started got a summary of its own.
     async with ws_arslan._turn_lock(ROOT):
         await _start(OUTLINE, COVER, third)
     await _wait(_settled)
     assert [s.outcome for s in _summaries()] == ["done"] and len(model.requests["summary"]) == 2
     async with runs() as db:
-        assert await sub_sessions.tree_spend(db, [c.conversation_id for c in _children()]) == pytest.approx(4.5)
-    with pytest.raises(sub_sessions.TreeLimitReached):
-        await sub_sessions.check_tree_spend(_children()[0].conversation_id)
+        under = [c.conversation_id for c in _children()]
+        assert await sub_sessions.tree_spend(db, under) == pytest.approx(4.5)
+        assert await sub_sessions.tree_spend(db, under, summaries_in=ROOT) == pytest.approx(6.3)
 
 
 # -- the project ----------------------------------------------------------------------------------------------------

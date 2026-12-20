@@ -26,7 +26,9 @@ logger = logging.getLogger(__name__)
 
 COMMAND = re.compile(r"\s*/goal(?:\s+|$)(.*)", re.S)
 CHECK_LINE = re.compile(r"^\s*`?check:\s*(.+?)`?\s*$", re.I | re.M)
-CAP = re.compile(r"\$(\d+(?:\.\d+)?)\s+")
+#: `/goal $5 …` set a dollar limit until v0.1.67. It is no limit now and the reply says so; the words stay in the
+#: objective, since `$50 gift ideas` reads the same.
+DOLLARS = re.compile(r"\$\d+(?:\.\d+)?\s+")
 DRAFTED_KINDS = {"file_saved", "file_contains", "sources_read", "judgement"}
 DRAFT_SYSTEM = (
     "Draft the acceptance checks for the user's goal: at most 5, each one a condition on the result that the host "
@@ -252,9 +254,9 @@ def earlier_files(conversation_id: str) -> tuple[str, ...]:
 
 async def _set(conversation_id: str, rest: str, say, *, given: tuple[GoalCheck, ...] | None = None,
                drafting=None, replacing=None) -> str:
-    """`/goal [$N] <objective>`: drafts the checks with one request and no tools, then writes the not-started row.
+    """`/goal <objective>`: drafts the checks with one request and no tools, then writes the not-started row.
     L7-6: `given` (a finished job's checks, `/goal from`) replaces the drafting."""
-    from arslan.execution_budget import MAX_USD_CAP, run_budget
+    from arslan.execution_budget import run_budget
     from server.db import session as db_session
     from server.orchestrator.answer_salvage import _chat_retry
     from server.orchestrator.tool_loop import _adapter_for_turn
@@ -264,8 +266,7 @@ async def _set(conversation_id: str, rest: str, say, *, given: tuple[GoalCheck, 
     from server.services.task_repository import repository
     if not await main_conversation(conversation_id):
         return say("goal_main_only")
-    cap = CAP.match(rest)
-    objective = rest[cap.end():].strip()[:OBJECTIVE_MAX] if cap else rest[:OBJECTIVE_MAX]
+    objective = rest[:OBJECTIVE_MAX]
     try:
         # L7-6: a job's goal (`/goal from`) may be the model's words: its `check:` lines are never the user's commands,
         # so they are dropped; only the user's own `/goal` text makes a command check.
@@ -312,15 +313,12 @@ async def _set(conversation_id: str, rest: str, say, *, given: tuple[GoalCheck, 
                         if check.kind == "judgement" and check.path in earlier else check for check in drafted)
     async with db_session.AsyncSessionLocal() as db:
         tier = await settings_service.background_job_budget(db)
-        usd_cap = await settings_service.task_usd_cap(db)
-    if cap:                                 # Q3: a per-goal cap, up to the Settings maximum; never raised later
-        usd_cap = min(float(cap.group(1)), MAX_USD_CAP) or usd_cap
     try:
-        spec = GoalSpec(objective=objective, checks=(*drafted, *own), tier=tier, usd_cap=usd_cap)
+        spec = GoalSpec(objective=objective, checks=(*drafted, *own), tier=tier)
     except ValidationError:
         return say("goal_draft_failed")
     task_id = f"job-{uuid.uuid4()}"
-    budget = run_budget(spec.tier, usd_cap=spec.usd_cap)
+    budget = run_budget(spec.tier)
     from arslan.companion.contracts import TaskSpec
     from server.services.runtime_messages import normalize, selected_locale
     task = TaskSpec.model_validate({
@@ -339,8 +337,9 @@ async def _set(conversation_id: str, rest: str, say, *, given: tuple[GoalCheck, 
         await repo.park_goal(task_id, spec.model_dump(mode="json"), owner_id=ctx.owner_id)
         if replacing is not None:           # L7-5h: in the same transaction; one that started meanwhile refuses both
             await repo.leave_goal(replacing, task_id)
-    cost = f"{spec.tier}" + (f", ${spec.usd_cap:.2f}" if spec.usd_cap is not None else "")
-    line = say("goal_set", objective=objective[:200], checks=_listed(spec, unverifiable(spec)), budget=cost)
+    line = say("goal_set", objective=objective[:200], checks=_listed(spec, unverifiable(spec)), budget=spec.tier)
+    if given is None and DOLLARS.match(rest):       # only the user's own words, never a job's goal (`/goal from`)
+        line += "\n\n" + say("goal_no_dollar_limit")
     return line + ("\n\n" + await _left_line(replacing, say) if replacing is not None else "")
 
 
@@ -553,8 +552,7 @@ def edited_spec(old: GoalSpec, text: str) -> GoalSpec:
     fresh = (f"c{n}" for n in range(1, 100) if f"c{n}" not in used)
     added_checks = [GoalCheck(id=next(fresh), description=description, kind="judgement", user_confirmed=mine)
                     for description, mine in added]
-    return GoalSpec(objective=objective, checks=(*kept, *added_checks, *user_checks(objective)), tier=old.tier,
-                    usd_cap=old.usd_cap)
+    return GoalSpec(objective=objective, checks=(*kept, *added_checks, *user_checks(objective)), tier=old.tier)
 
 
 async def _edit(conversation_id: str, row, rest: str, say, *, source: str | None, start: bool = False) -> str:
@@ -649,7 +647,7 @@ async def frame_of(row) -> dict:
     started = status != "not_started"
     spend = (row.budget or {}).get("spend") or {}
     state = goal_state(spec, record, status=status, items=items if started else {}, finished=started,
-                       spend_usd=spend.get("usd") or None if started else None, cap_usd=spec.usd_cap)
+                       spend_usd=spend.get("usd") or None if started else None)
     return {"type": "job_update", "job_id": row.id, "conversation_id": row.conversation_id, "goal": spec.objective,
             "phase": "finished" if started else "queued", "step": None, "outcome": FRAME_OUTCOME.get(status),
             "detail": row.pause_reason if started else None, "budget": None, "run_id": None, "origin": "mac",
