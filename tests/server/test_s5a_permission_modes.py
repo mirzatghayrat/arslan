@@ -293,6 +293,10 @@ async def test_settings_say_when_the_stored_default_isnt_a_mode_and_nothing_rewr
     async def stored():
         async with client.db_maker() as db:
             return (await db.get(Setting, "default_permission_mode")).value
+    async with client.db_maker() as db:         # never set: nothing to call unreadable
+        assert await db.get(Setting, "default_permission_mode") is None
+    body = (await client.get("/api/v1/settings")).json()
+    assert (body["default_permission_mode"], body["default_permission_mode_unread"]) == ("ask_risky", False)
     for value, unread in (("garbage", True), ("ask", False)):
         await _raw_default(value)
         body = (await client.get("/api/v1/settings")).json()

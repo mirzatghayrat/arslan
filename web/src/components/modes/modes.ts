@@ -18,7 +18,10 @@ export const modeInfo = (mode: PermissionMode): ModeInfo => MODES.find((m) => m.
 /** DELETE-BY: v0.1.69 — what a menu lists. An "Ask every step" someone chose before v0.1.67 is listed too while it
  *  is the selected one; once left it is gone. It sits at the end away from the control (first in the
  *  composer's menu, which opens upwards; last in Settings, which opens down), so coming or going it moves no other row.
- *  One nobody chose (`temporary`) is never an item. */
+ *  One nobody chose (`temporary`) is never an item.
+ *  Before deleting: "ask" can still be stored without a menu, by the conversation's mode route and the Settings
+ *  schema (both accept it) and by `sub_sessions._promote` (a sub-session that outlives its parent gets its chain's
+ *  strictest mode). */
 export const listedModes = (selected: PermissionMode, temporary: boolean, opensDown = false): ModeInfo[] =>
   selected !== "ask" || temporary ? MODES : opensDown ? [...MODES, ASK] : [ASK, ...MODES];
 

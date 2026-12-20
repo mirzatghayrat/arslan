@@ -168,9 +168,16 @@ describe("locales", () => {
     de: "das nichts über sich angibt, zählt dazu", fr: "un outil qui ne dit rien de lui-même compte comme tel",
     es: "una herramienta que no dice nada de sí misma cuenta como una de ellas",
   };
-  it.each(Object.keys(all))("%s: the Full access line says a server's deleting tools ask once per server, silent ones too", (l) => {
+  // `browser_run_code_unsafe` on a server outside the sandbox: a card at each call, in every mode (SECURITY.md).
+  const codeAsks: Record<string, string> = {
+    en: "run code outside the sandbox ask every time", zh: "在沙盒外运行代码的工具每次都问", ja: "コードを実行する一部のツールは、毎回確認します",
+    de: "Code außerhalb der Sandbox ausführen, fragen jedes Mal", fr: "du code hors du bac à sable demandent à chaque fois",
+    es: "ejecutan código fuera del entorno aislado preguntan cada vez",
+  };
+  it.each(Object.keys(all))("%s: the Full access line says a server's deleting tools ask once per server, silent ones too, and code every time", (l) => {
     expect(all[l].modes.fullAccessLine).toContain(perServer[l]);
     expect(all[l].modes.fullAccessLine).toContain(silentCounts[l]);
+    expect(all[l].modes.fullAccessLine).toContain(codeAsks[l]);
     expect(all[l].modes.fullAccessLine).not.toMatch(/even ones that delete|会删除东西的|削除するものも|auch löschende|même ceux qui suppriment|incluso las que borran/);
   });
 });
