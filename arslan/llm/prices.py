@@ -23,6 +23,10 @@ PRICES: dict[str, tuple[float, float]] = {
     # Anthropic — https://platform.claude.com/docs/en/about-claude/pricing (read 2026-10-20). "Claude 4.6
     # and later models (except Claude Haiku 5.5) ... include the full 1M token context window at standard
     # pricing" — Haiku 5.5's prompts over 100,000 tokens are in LONG_PROMPT_PRICES.
+    "claude-fable-5-2": (8.0, 40.0),          # this and the Mythos rows: same page, read 2026-12-20
+    "claude-mythos-5-2": (8.0, 40.0),
+    "claude-mythos-5-1": (10.0, 50.0),
+    "claude-mythos-5": (10.0, 50.0),
     "claude-fable-5-1": (10.0, 50.0),
     "claude-fable-5": (10.0, 50.0),
     "claude-opus-5-5": (4.0, 20.0),
@@ -76,6 +80,10 @@ LOCAL_PRICES: dict[str, tuple[float, float]] = {
 # cites its page and the date read).
 CACHE_PRICES: dict[str, tuple[float | None, float | None, float | None]] = {
     # Anthropic (same page): "Cache hits and refreshes", "5m cache writes", "1h cache writes".
+    "claude-fable-5-2": (0.20, 10.0, 16.0),
+    "claude-mythos-5-2": (0.20, 10.0, 16.0),
+    "claude-mythos-5-1": (0.25, 12.50, 20.0),
+    "claude-mythos-5": (1.0, 12.50, 20.0),
     "claude-fable-5-1": (0.25, 12.50, 20.0),
     "claude-fable-5": (1.0, 12.50, 20.0),
     "claude-opus-5-5": (0.20, 5.0, 8.0),

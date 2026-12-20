@@ -1,7 +1,10 @@
+import re
+
 import pytest
 
 from arslan.llm import prices
-from arslan.llm.prices import LOCAL_PRICES, PRICES, fmt_usd, usd
+from arslan.llm.output_budget import CLAUDE_MAX_OUTPUT
+from arslan.llm.prices import CACHE_PRICES, LOCAL_PRICES, PRICES, fmt_usd, usd, usd_for_usage
 
 
 # --- prefix matching -------------------------------------------------------
@@ -94,6 +97,10 @@ def test_cloud_entries_unaffected_by_provider_arg():
 def test_every_planned_entry_present():
     # K4a: the official pages read 2026-10-20 (prices.py cites each); gemini-3.5-flash is gone (no price).
     expected = {
+        "claude-fable-5-2": (8.0, 40.0),
+        "claude-mythos-5-2": (8.0, 40.0),
+        "claude-mythos-5-1": (10.0, 50.0),
+        "claude-mythos-5": (10.0, 50.0),
         "claude-fable-5-1": (10.0, 50.0),
         "claude-fable-5": (10.0, 50.0),
         "claude-opus-5-5": (4.0, 20.0),
@@ -150,3 +157,21 @@ def test_fmt_four_decimal_places():
     assert fmt_usd(0.0031) == "$0.0031"
     assert fmt_usd(0.0105) == "$0.0105"
     assert fmt_usd(12.34567) == "$12.3457"
+
+
+@pytest.mark.parametrize("model", ["claude-mythos-5-2", "claude-fable-5-2"])
+def test_the_current_mythos_and_fable_have_every_price(model):
+    """Without a row the dollar limit per task does nothing for the model: each request counts as unpriced."""
+    usage = {"input_tokens": 1_000_000, "output_tokens": 1_000_000}
+    assert usd_for_usage(model, usage) == pytest.approx(48.0)
+    assert usd_for_usage(model, {**usage, "cache_read_input_tokens": 1_000_000}) == pytest.approx(48.2)
+    assert usd_for_usage(model, {**usage, "cache_creation_input_tokens": 1_000_000}) == pytest.approx(58.0)
+    assert usd_for_usage(model, {**usage, "cache_creation_input_tokens": 1_000_000},
+                         long_cache=True) == pytest.approx(64.0)
+
+
+def test_every_claude_5_model_with_an_output_ceiling_has_its_prices():
+    """Mythos 5.2 once had its ceiling but no price, so the dollar limit didn't hold it."""
+    claude_5 = [m for m in CLAUDE_MAX_OUTPUT if re.match(r"claude-[a-z]+-5", m)]
+    assert "claude-mythos-5-2" in claude_5
+    assert [m for m in claude_5 if m not in PRICES or m not in CACHE_PRICES] == []
