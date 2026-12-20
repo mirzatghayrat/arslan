@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import secrets
 import shutil
 import signal
 import subprocess
 import threading
+from pathlib import Path
 
 _FALLBACK_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 #: SMART-1: where user-level installers put their tools, under ~ (added even when the shell can't answer).
@@ -224,6 +226,46 @@ def pinned_command(command: str) -> tuple[str, str | None]:
     if not (capability_runtime.ready(entry[0]) and path.is_file()):
         return command, None
     return str(path), str(path.parent)
+
+
+# ── what a launcher takes from its working folder ────────────────────────────────────────
+
+_JS = (".npmrc", "package.json", "node_modules", "pnpm-workspace.yaml", ".pnpmfile.cjs", ".pnpmfile.mjs",
+       ".yarnrc", ".yarnrc.yml")
+_BUN = (*_JS, "bunfig.toml", "tsconfig.json", ".env", ".env.local", ".env.development", ".env.production",
+        ".env.test")
+#: launcher → the names in its working folder that can change what it runs. `uvx` has none (measured, uv 0.11.14:
+#: it reads the user's own settings only). npx was measured with npm 10.9.8. pnpm, yarn, bun, tsx and ts-node weren't
+#: run or looked up: their names are the ones known to be theirs.
+_LAUNCHER_INPUTS = {
+    **dict.fromkeys(("npx", "npm", "pnpm", "pnpx", "yarn", "corepack"), _JS),
+    **dict.fromkeys(("bun", "bunx"), _BUN),
+    **dict.fromkeys(("tsx", "ts-node"), ("tsconfig.json",)),
+    "uv": ("uv.toml", "pyproject.toml", ".python-version", ".python-versions", ".venv"),
+}
+_PYTHON = re.compile(r"(python|pypy)[\d.]*")
+_PYTHON_MODULE = re.compile(r"-[a-zA-Z]*[mc]")            # -m, -c, -um: Python then searches the working folder first
+_NODE_BY_NAME = ("-r", "--require", "--import", "--loader", "--experimental-loader", "-e", "--eval", "-p", "--print")
+_PYTHON_SUFFIXES = (".py", ".pyc", ".so")
+
+
+def launcher_input(command: str, args: list, folder: Path) -> str | None:
+    """The name of something in `folder` that can change what this command starts there, or None. A hand-added
+    server's own tools can write to the folder it starts in, so what is there isn't the user's word on what to run.
+    Every word of the command line is looked at, so a launcher behind `env` or `bash -c` is found too."""
+    words = [word for part in (command, *args) for word in str(part).split()]
+    programs = {os.path.basename(word).split("@")[0].lower() for word in words}
+    names = [name for program in programs for name in _LAUNCHER_INPUTS.get(program, ())]
+    if "node" in programs and any(word.split("=")[0] in _NODE_BY_NAME for word in words):
+        names.append("node_modules")                       # a module given by name is looked up from the folder
+    for name in sorted(names):
+        if os.path.lexists(folder / name):                 # the file system's own idea of the name (letter case)
+            return name
+    if (any(program == "uv" or _PYTHON.fullmatch(program) for program in programs)
+            and any(_PYTHON_MODULE.fullmatch(word) for word in words)):
+        return next((entry.name for entry in sorted(folder.iterdir())
+                     if entry.name.endswith(_PYTHON_SUFFIXES) or any(entry.glob("__init__.*"))), None)
+    return None
 
 
 # ── 0.1.61 §B1: a server's own secrets never leave in its error text ──────────────────────

@@ -395,7 +395,16 @@ class MCPSessionManager:
                     profile = command_sandbox.profile_path(args)
                     stack.callback(command_sandbox.remove_profile, profile)
                 else:
-                    cwd = str(server_dir(sid))
+                    folder = server_dir(sid)
+                    found = await asyncio.to_thread(spawn_env.launcher_input, server["command"], args, folder)
+                    if found is not None:
+                        from server.mcp.discovery import FOLDER_LINE, Parked
+
+                        # The name may be the server's own text: below the line, never in the prompt, and escaped.
+                        raise Parked(sid, f"{FOLDER_LINE}\n{folder}/{ascii(found)[1:-1]}\nArslan didn't start the "
+                                          "server and left this where it is. If you didn't put it there, move it "
+                                          "out of that folder, then press Reconnect.")
+                    cwd = str(folder)
                 params = StdioServerParameters(command=command, args=args, env=env, cwd=cwd)
                 path = server_dir(sid) / "stderr.log"
                 await asyncio.to_thread(cap_log, path)
