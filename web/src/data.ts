@@ -26,7 +26,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   orchestratorShellEnabled: true,
   defaultPermissionMode: 'ask',   // strict until the server says what the default is
   backgroundJobBudget: 'standard',
-  taskUsdCap: 2,
   runDebugRetentionDays: 30,
   mcpServerEnabled: false
 };

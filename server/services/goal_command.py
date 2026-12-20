@@ -145,7 +145,7 @@ async def _goal_row(conversation_id: str):
 
 async def main_conversation(conversation_id: str) -> bool:
     """Whether goals may run here: a main conversation. Not a side chat (its four read-only tools), a sub-session
-    (its own few tools, its parent's cards and tree limit) or a deleted conversation: a goal job is a top-level
+    (its own few tools, its parent's cards and tree) or a deleted conversation: a goal job is a top-level
     background job with the background tools, which would be wider than either. A goal in a sub-session is out of
     the card's scope, so it is refused, never placed."""
     from server.db import session as db_session

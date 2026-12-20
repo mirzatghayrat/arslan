@@ -49,16 +49,6 @@ describe("toUiSettings", () => {
     expect(ui.apiKeySearch).toBe("");
   });
 
-  it("task_usd_cap reads as dollars: $10 by default or when unusable, at most $100 (K4a)", () => {
-    const read = (v: string | undefined) => toUiSettings({ task_usd_cap: v } as any).taskUsdCap;
-    expect(read("5")).toBe(5);
-    expect(read("7.5")).toBe(7.5);
-    expect(read("")).toBe(10);
-    expect(read(undefined)).toBe(10);
-    expect(read("abc")).toBe(10);
-    expect(read("0")).toBe(10);
-    expect(read("500")).toBe(100);
-  });
 
   it("voice_endpoint_silence_ms is clamped to 300–3000 on read, and defaults to 900 when unusable", () => {
     const read = (v: string | undefined) => toUiSettings({ voice_endpoint_silence_ms: v } as any).voiceEndpointSilenceMs;
@@ -83,20 +73,15 @@ describe("toBackendSettings", () => {
     theme: "dark",
     telemetry: false,
     orchestratorShellEnabled: false,
-    defaultPermissionMode: "ask", backgroundJobBudget: "standard", taskUsdCap: 2, workspaceDir: "", heartbeatEnabled: false, heartbeatChecklist: "", lanDiscoveryEnabled: false, sshEnabled: false, defaultReadEnabled: true, voiceInputLocale: "", voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900,
+    defaultPermissionMode: "ask", backgroundJobBudget: "standard", workspaceDir: "", heartbeatEnabled: false, heartbeatChecklist: "", lanDiscoveryEnabled: false, sshEnabled: false, defaultReadEnabled: true, voiceInputLocale: "", voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900,
     mcpServerEnabled: false,
   };
 
-  it("sends the dollar cap as text (K4a)", () => {
-    expect(toBackendSettings({ ...baseUi, taskUsdCap: 5 }).task_usd_cap).toBe("5");
-  });
-
-  it("the dollar cap's switch is on unless the server says off, and goes out as a bool (K4a)", () => {
-    expect(toUiSettings({} as any).taskUsdCapEnabled).toBe(true);
-    expect(toUiSettings({ task_usd_cap_enabled: false } as any).taskUsdCapEnabled).toBe(false);
-    expect(toUiSettings({ task_usd_cap_enabled: true } as any).taskUsdCapEnabled).toBe(true);
-    expect(toBackendSettingsPatch({ taskUsdCapEnabled: false })).toEqual({ task_usd_cap_enabled: false });
-    expect(toBackendSettingsPatch({ taskUsdCapEnabled: true })).toEqual({ task_usd_cap_enabled: true });
+  it("reads and sends no dollar limit, even from an older server that still reports one", () => {
+    const ui = toUiSettings({ task_usd_cap: "5", task_usd_cap_enabled: true } as any) as any;
+    expect("taskUsdCap" in ui || "taskUsdCapEnabled" in ui).toBe(false);
+    expect(Object.keys(toBackendSettings(baseUi)).some((k) => k.startsWith("task_usd_cap"))).toBe(false);
+    expect(toBackendSettingsPatch({ taskUsdCap: 5, taskUsdCapEnabled: false } as any)).toEqual({});
   });
 
   it("omits search_api_key when empty", () => {

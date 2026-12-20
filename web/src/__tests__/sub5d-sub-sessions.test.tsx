@@ -301,35 +301,29 @@ describe("the delete dialog", () => {
 describe("inside a conversation", () => {
   it("in a sub-session: whose it is, and the way back", () => {
     const onOpen = vi.fn();
-    render(<SubSessionBar conversationId="s1a" threads={threads} meta={tree()} usdCap={2} usdCapEnabled onOpen={onOpen} />);
+    render(<SubSessionBar conversationId="s1a" threads={threads} meta={tree()} onOpen={onOpen} />);
     expect(screen.getByTestId("sub-session-header")).toHaveTextContent('subTree.header {"name":"T-s1"}');
     fireEvent.click(screen.getByTestId("sub-session-back"));
     expect(onOpen).toHaveBeenCalledWith("s1");
     expect(screen.queryByTestId("sub-session-panel")).toBeNull();
   });
 
-  it("in a commander: each sub-session with its status and Open, and the tree's spend against its limit", async () => {
+  it("in a commander: each sub-session with its status and Open, and what the tree has spent, with no limit", async () => {
     const calls = fetchAnswers({ status: 200, body: { spent_usd: 1.5 } });
     const onOpen = vi.fn();
-    render(<SubSessionBar conversationId="cmd" threads={threads} meta={tree()} usdCap={2} usdCapEnabled onOpen={onOpen} />);
+    render(<SubSessionBar conversationId="cmd" threads={threads} meta={tree()} onOpen={onOpen} />);
     const panel = screen.getByTestId("sub-session-panel");
     expect(within(screen.getByTestId("sub-session-item-s1")).getByRole("img", { name: "subTree.status.running" })).toBeInTheDocument();
     expect(within(panel).getAllByRole("listitem")).toHaveLength(3);
     fireEvent.click(within(screen.getByTestId("sub-session-item-s2")).getByRole("button", { name: "subTree.open" }));
     expect(onOpen).toHaveBeenCalledWith("s2");
     await waitFor(() => expect(screen.getByTestId("sub-session-spend")).toHaveTextContent(
-      'subTree.spend {"spent":"$1.50","limit":"$6.00","each":"$2.00","times":3}'));
+      'subTree.spend {"spent":"$1.50"}'));
     expect(calls[0].url).toMatch(/\/conversations\/cmd\/sub-sessions\/spend$/);
   });
 
-  it("says there is no dollar limit when the user turned it off", async () => {
-    fetchAnswers({ status: 200, body: { spent_usd: 0.25 } });
-    render(<SubSessionBar conversationId="cmd" threads={threads} meta={tree()} usdCap={2} usdCapEnabled={false} onOpen={vi.fn()} />);
-    await waitFor(() => expect(screen.getByTestId("sub-session-spend")).toHaveTextContent('subTree.spendNoLimit {"spent":"$0.25"}'));
-  });
-
   it("shows nothing in a conversation that is in no tree", () => {
-    render(<SubSessionBar conversationId="plain" threads={threads} meta={tree()} usdCap={2} usdCapEnabled onOpen={vi.fn()} />);
+    render(<SubSessionBar conversationId="plain" threads={threads} meta={tree()} onOpen={vi.fn()} />);
     expect(screen.queryByTestId("sub-session-bar")).toBeNull();
   });
 });

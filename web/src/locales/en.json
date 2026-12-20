@@ -1436,8 +1436,7 @@
     "back": "Back to «{{name}}»",
     "panel": "Sub-sessions",
     "open": "Open",
-    "spend": "Spent {{spent}}, limit {{limit}} (each task's {{each}} × {{times}})",
-    "spendNoLimit": "Spent {{spent}}, no dollar limit",
+    "spend": "Spent {{spent}}",
     "delete": {
       "title": "Delete «{{name}}»?",
       "also_one": "Also delete its sub-session",

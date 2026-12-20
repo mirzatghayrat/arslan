@@ -1436,8 +1436,7 @@
     "back": "「{{name}}」に戻る",
     "panel": "サブセッション",
     "open": "開く",
-    "spend": "使用 {{spent}}、上限 {{limit}}（タスクごと {{each}} × {{times}}）",
-    "spendNoLimit": "使用 {{spent}}、ドル上限なし",
+    "spend": "使用 {{spent}}",
     "delete": {
       "title": "「{{name}}」を削除しますか？",
       "also_one": "サブセッション {{count}} 件も削除",
