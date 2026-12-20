@@ -148,17 +148,21 @@ def test_the_refusal_names_an_earlier_run_the_only_case_left():
 
 
 async def _calls(*calls, **turn):
-    """The calls, one after another, through every gate of the real tool path in one task; their results."""
+    """The calls, one after another, through every gate of the real tool path in one task; their results. A function
+    among them is called in its turn."""
     results = []
-    keys = sorted({key for key, _ in calls})
+    keys = sorted({step[0] for step in calls if not callable(step)})
 
     async def tools():
         return [{"key": key, "description": key} for key in keys]
 
     async def function(conversation, message, emit):
         async def body(sink):
-            for key, arguments in calls:
-                results.append(await tool_loop._run_tool(key, dict(arguments), "{}", ToolTurn(
+            for step in calls:
+                if callable(step):
+                    step()
+                    continue
+                results.append(await tool_loop._run_tool(step[0], dict(step[1]), "{}", ToolTurn(
                     resolve_tools=tools, emit=emit, tool_timeout_s=20, tool_trace=[], convo=[],
                     conversation_id=conversation, **turn)))
             return "Done"
@@ -308,3 +312,193 @@ async def test_a_file_deleted_made_again_and_deleted_goes_back_to_before_the_fir
     assert not (folder / "notes.md").exists()
     undone = await _undo(execution_db)
     assert undone["restored"] == ["notes.md"] and (folder / "notes.md").read_text() == "before"
+
+
+# A repeat that did nothing keeps the earlier success: a later attempt must not do the action again.
+
+def _hold():
+    """The turn ends waiting for the user, so its task can be resumed."""
+    task_service.current().pause_reason = "task_input_required"
+
+
+async def _resumed(db, *calls, **turn):
+    """The user resumes the task `_calls` ran; the calls go through the real tool path again, in its next attempt."""
+    from server.db.models import CompanionTask
+    results = []
+    async with db() as session:
+        task = (await session.scalars(select(CompanionTask))).one()
+
+    async def tools():
+        return [{"key": key, "description": key} for key, _ in calls]
+
+    async def body(emit):
+        for key, arguments in calls:
+            results.append(await tool_loop._run_tool(key, dict(arguments), "{}", ToolTurn(
+                resolve_tools=tools, emit=emit, tool_timeout_s=20, tool_trace=[], convo=[], conversation_id="live",
+                **turn)))
+        _hold()
+        return "Done"
+    async with repository() as repo:
+        value = await repo.start(task.id, task.version, explicit_resume=True)
+    await task_service._run(value, lambda event: None, lambda emit: host_run.execute("live", "go on", lambda event: None, body))
+    return results
+
+
+async def _actions(db):
+    async with db() as session:
+        return [(row.status, row.error_code) for row in (await session.scalars(select(TaskAction))).all()]
+
+
+@pytest.mark.parametrize("repeat", ["declined", "not ready", "nobody to ask", "plan mode"])
+async def test_a_send_whose_repeat_never_ran_is_not_sent_again_after_a_resume(mcp, monkeypatch, repeat):  # noqa: F811
+    from sqlalchemy import update
+
+    from server.db.models import MCPServer
+    from server.mcp import session as mcp_session
+    maker, sent = mcp
+    send = ("mcp_2__write_file", {"path": "/a"})
+    real = mcp_session.manager.call_tool
+
+    async def call_tool(server, name, args):
+        out = await real(server, name, args)
+        async with maker() as db:                          # right after the first send
+            if repeat == "not ready":
+                await db.execute(update(MCPServer).values(state="starting"))
+            if repeat == "plan mode":
+                db.add(Setting(key="default_permission_mode", value="plan"))
+            await db.commit()
+        if repeat == "nobody to ask":
+            monkeypatch.setattr(permissions, "current_asker", lambda: None)
+        return out
+    monkeypatch.setattr(mcp_session.manager, "call_tool", call_tool)
+    with permissions.asking_with(Asker(yes(), no())):
+        first, second = await _calls(send, send, _hold)
+    assert first["ok"] is True and second["ok"] is False and len(sent) == 1, second
+    before_the_journal = repeat == "plan mode"              # its gate refuses first: the row isn't touched
+    assert await _actions(maker) == [("succeeded", None if before_the_journal else "not_run")]
+    async with maker() as db:
+        ended = (await db.scalars(select(TaskEvent.payload).where(TaskEvent.kind == "action_finished"))).all()
+        assert [event["status"] for event in ended] == ["succeeded", "failed"][:1 if before_the_journal else 2]
+        await db.execute(update(MCPServer).values(state="ready"))
+        await db.execute(Setting.__table__.delete())
+        await db.commit()
+    with permissions.asking_with(Asker(yes())):
+        [again] = await _resumed(maker, send)
+    assert again["ok"] is False and "earlier run of this task" in str(again) and len(sent) == 1
+
+
+async def test_a_file_whose_second_write_is_refused_is_not_written_again_after_a_resume(execution_db, folder,
+                                                                                         monkeypatch):
+    write, ended = ("write_file", {"path": "made.md", "content": "new"}), [{"ok": True, "path": "made.md"},
+                                                                            {"ok": False, "error": "cannot write"}]
+
+    class Writes:
+        async def execute(self, args):
+            return ended.pop(0)
+    monkeypatch.setitem(executors.EXECUTORS, "write_file", Writes())
+    first, second = await _calls(write, write, _hold, confirm_workspace_write=_allow)
+    assert first["ok"] is True and second["ok"] is False
+    assert await _actions(execution_db) == [("succeeded", "known_local_failure")]
+    [again] = await _resumed(execution_db, write, confirm_workspace_write=_allow)
+    assert "earlier run of this task" in str(again)
+
+
+async def test_a_command_that_ran_and_failed_may_run_again_after_a_resume(execution_db, folder, monkeypatch):
+    """Its newest outcome counts (#1384). A repeat that never ran leaves what the newest real run did."""
+    ended = [command_result(0), command_result(1), {"ok": False, "executed": False, "error": "declined"},
+             command_result(0), {"ok": False, "executed": False, "error": "declined"}, command_result(0)]
+
+    class Runs:
+        async def execute(self, args):
+            return ended.pop(0)
+    monkeypatch.setitem(executors.EXECUTORS, "run_command", Runs())
+    command = ("run_command", TESTS)
+    with permissions.asking_with(Asker()):
+        await _calls(command, command, command, _hold, confirm_command=_allow)
+        assert await _actions(execution_db) == [("failed", "not_run")]
+        rerun, declined = await _resumed(execution_db, command, command, confirm_command=_allow)
+        assert rerun["ok"] is True and declined["ok"] is False
+        assert await _actions(execution_db) == [("succeeded", "not_run")]
+        [again] = await _resumed(execution_db, command, confirm_command=_allow)
+    assert "earlier run of this task" in str(again) and len(ended) == 1
+
+
+_ENDS = {"ok": ("succeeded", None), "never ran": ("failed", "not_run"), "known": ("failed", "known_local_failure"),
+         "error": ("failed", "tool_failed"), "raised": ("failed", "tool_exception")}
+DELETE = ("mcp_9__delete_mail", {"id": 1}, "destructive")
+
+
+@pytest.mark.parametrize("action", [SEND, WRITE, DELETE, COMMAND], ids=["send", "write", "delete", "command"])
+async def test_a_success_of_an_earlier_attempt_is_never_done_again_in_a_random_sequence(execution_db, action):
+    """60 seeded sequences of runs, crashes, reviews and resumes of one action, each step checked against the rule
+    itself: what an earlier attempt did is not done again, whatever the row says now. The one exception is a command
+    whose newest real run exited with an error. An unknown outcome is never repeated."""
+    import random
+
+    from arslan.companion.contracts import ResourceRef
+    tool, arguments, effect = action
+    proof = ResourceRef(id="review:1", kind="document", revision=1, locator="/x")
+    refused, ran, dice = 0, 0, random.Random(1412)
+    for number in range(60):
+        name = f"fuzz-{number}"
+        spec = TaskSpec.model_validate({"id": name, "instruction": "Do it", "locale": "en",
+                                        "scope": {"kind": "task", "owner_id": "local", "task_id": name},
+                                        "acceptance": [check("text", contains=["Done"]).model_dump()]})
+        async with repository() as repo:
+            created = await repo.create(spec, name)
+            await repo.start(name, created["version"])
+        attempt, done_in, unknown, path = 1, None, False, []
+        for _ in range(12):
+            step = dice.choice([*_ENDS, "ok", "never ran", "crash", "resume", "resume"])
+            path.append(step)
+            async with repository() as repo:
+                row = await repo.get(name)
+            if step in ("crash", "resume"):
+                started = None
+                if step == "crash" and not unknown and done_in in (None, attempt):
+                    async with repository() as repo:
+                        started = await repo.prepare_action(name, row.attempt_id, tool_key=tool, arguments=arguments,
+                                                            effect=effect)
+                    if dice.random() < .5:
+                        async with repository() as repo:
+                            await repo.action_started(name, row.attempt_id, started["id"], arguments=arguments)
+                    unknown = True
+                async with repository() as repo:
+                    await repo.recover_interrupted()
+                if unknown:
+                    async with execution_db() as db:
+                        held = (await db.scalars(select(TaskAction).where(TaskAction.task_id == name))).one()
+                    assert held.status == "uncertain", path
+                    applied = dice.random() < .3
+                    async with repository() as repo:
+                        await repo.reconcile_action(name, held.id, expected_version=held.version, applied=applied,
+                                                    evidence=(proof,))
+                    unknown, done_in = False, attempt if applied else done_in
+                async with repository() as repo:
+                    await repo.start(name, (await repo.get(name)).version, explicit_resume=True)
+                attempt += 1
+                continue
+            async def once(ended=step, attempt_id=row.attempt_id):
+                async with repository() as repo:
+                    prepared = await repo.prepare_action(name, attempt_id, tool_key=tool, arguments=arguments,
+                                                         effect=effect)
+                async with repository() as repo:
+                    await repo.action_started(name, attempt_id, prepared["id"], arguments=arguments)
+                async with repository() as repo:
+                    await repo.action_finished(name, attempt_id, prepared["id"], status=_ENDS[ended][0],
+                                               error_code=_ENDS[ended][1])
+            if unknown or done_in not in (None, attempt):
+                with pytest.raises(TaskError, match="reconciliation_required" if unknown else "already_completed"):
+                    await once()
+                    pytest.fail(f"ran again: {path}")
+                refused += 1
+                continue
+            await once()
+            ran += 1
+            if step == "ok":
+                done_in = attempt
+            elif step == "raised" or (step == "error" and effect != "local_write"):
+                unknown = True
+            elif step == "known" and tool == "run_command":
+                done_in = None
+    assert refused > 50 and ran > 50             # both sides of the rule were reached

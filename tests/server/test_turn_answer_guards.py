@@ -205,7 +205,7 @@ async def test_earlier_turns_are_compacted_and_the_model_is_told(history, step, 
         replies, own = [call("web_search", {"query": "a"}), Reply("Done.")], {}
     await run_turn(turn, monkeypatch, turn_db, replies, history=history, **own)
     sent = turn.requests[step]["messages"]
-    assert "Earlier conversation turns were compacted. Do not repeat completed effects." in str(sent[-1]["content"])
+    assert "Earlier conversation turns were compacted." in str(sent[-1]["content"])
     assert not any("old question" in str(message["content"]) for message in sent)
     if step:
         assert [message.get("tool_call_id") for message in sent[2:5]] == ["a", "b", "c"]

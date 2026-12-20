@@ -502,6 +502,7 @@ class TaskRepository:
         if previous and previous.status not in {"not_applied", "failed"} and not again:
             code = "task_action_already_completed" if previous.status == "succeeded" else "task_reconciliation_required"
             raise TaskError(code)
+        repeats_success = previous is not None and previous.status == "succeeded"
         if previous:
             action = previous
             action.attempt_id, action.status = attempt_id, "prepared"
@@ -512,7 +513,8 @@ class TaskRepository:
                                 spec_revision=row.spec_revision, tool_key=tool_key,
                                 intent_hash=digest, effect=effect, status="prepared")
             self.db.add(action)
-        await self._advance(row, "action_prepared", payload={"action_id": action.id, "effect": effect})
+        await self._advance(row, "action_prepared", payload={
+            "action_id": action.id, "effect": effect, **({"repeats_success": True} if repeats_success else {})})
         return {"id": action.id, "version": action.version, "status": action.status}
 
     async def steps_started(self, task_id: str, attempt_id: str) -> int:
@@ -555,10 +557,16 @@ class TaskRepository:
         # 0.1.59: and a failure task_service.known_local_failure recognised (a local command that ran
         # and exited with a code, outside every outbound rule) is known, not uncertain.
         if status == "failed" and action.effect != "read" and not (
-                action.effect == "local_write" and error_code == "tool_failed") and error_code != "known_local_failure":
+                action.effect == "local_write" and error_code == "tool_failed") and error_code not in {"known_local_failure", "not_run"}:
             status = "uncertain"
-        action.status, action.version, action.updated_at = status, action.version + 1, datetime.utcnow()
-        action.evidence = [item.model_dump(mode="json") for item in evidence]
+        # A command that ran and exited with an error is the one repeat whose failure counts: a resumed task may run it
+        # again (a test). The event below still says how this run ended, and `error_code` why.
+        stands = status == "failed" and not (
+            action.tool_key == "run_command" and error_code == "known_local_failure") and await self._repeats_success(action)
+        action.status, action.version, action.updated_at = (
+            "succeeded" if stands else status, action.version + 1, datetime.utcnow())
+        if not stands:
+            action.evidence = [item.model_dump(mode="json") for item in evidence]
         action.error_code = error_code
         await self._advance(row, "action_finished", payload={"action_id": action.id, "status": status})
 
@@ -573,10 +581,20 @@ class TaskRepository:
             raise TaskError("task_action_stale")
         if not evidence:
             raise TaskError("task_reconciliation_evidence_required")
-        action.status = "succeeded" if applied else "not_applied"
+        action.status = "succeeded" if applied or await self._repeats_success(action) else "not_applied"
         action.evidence = [item.model_dump(mode="json") for item in evidence]
         action.version, action.updated_at = action.version + 1, datetime.utcnow()
-        await self._advance(row, "action_reconciled", payload={"action_id": action.id, "status": action.status})
+        await self._advance(row, "action_reconciled", payload={
+            "action_id": action.id, "status": "succeeded" if applied else "not_applied"})
+
+    async def _repeats_success(self, action: TaskAction) -> bool:
+        """Whether the action's latest run repeated one that had succeeded. Such a success stands when the repeat did
+        nothing: one row holds every run of an action, and a later attempt may run a `failed` or `not_applied` one, so
+        losing it would send a message twice after a resume."""
+        latest = await self.db.scalar(select(TaskEvent.payload).where(
+            TaskEvent.task_id == action.task_id, TaskEvent.kind == "action_prepared",
+            TaskEvent.payload["action_id"].as_string() == action.id).order_by(TaskEvent.sequence.desc()).limit(1))
+        return bool((latest or {}).get("repeats_success"))
 
     async def _mark_uncertain(self, task_id: str):
         await self.db.execute(update(TaskAction).where(

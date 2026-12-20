@@ -13,7 +13,7 @@ from arslan.runtime_policy import ProgressPolicy, bounded_history
 from server.orchestrator import run_trace
 from server.orchestrator.answer_salvage import _CHAT_TIMEOUT_S
 from server.orchestrator import (
-    answer_guards, command_gate, on_demand, tool_execute, tool_gates, turn_answer, turn_context)
+    answer_guards, command_gate, finished_actions, on_demand, tool_execute, tool_gates, turn_answer, turn_context)
 from server.orchestrator.command_gate import _scheduled_command_refused, refuses_commands
 from server.orchestrator.model_step import (
     _SENT_IS_FINAL, _SchemaDrops, _context_parts, _hiding, _model_call, _rendered_size, _rendered_tokens,
@@ -880,7 +880,7 @@ async def _picture_refused(request: TurnRequest, state: TurnState, exc: Exceptio
         return None
     logger.warning("picture refused after %s steps; the turn ends without a restart", started)
     if runtime is not None and not runtime.pause_reason:
-        _stop_for_limit(runtime, PICTURE_REFUSED, state.tool_trace)
+        runtime.pause_reason = PICTURE_REFUSED      # not `_stop_for_limit`: a saved file doesn't make this turn done
     await personal_context.note_request(history=len(request.history or ()), finish=PICTURE_REFUSED, kind="normal")
     text = runtime_messages.render("picture_refused_after_steps", await runtime_messages.selected_locale(), count=started)
     return {"final": _after_shown(request, state, text), "escalation": None, "tool_trace": state.tool_trace,
@@ -1419,7 +1419,7 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
                      "content; request smaller sequential reads or disclose the limitation within remaining budgets.")
     history_compacted = history_compacted or compacted
     if history_compacted:
-        notes.append("Earlier conversation turns were compacted. Do not repeat completed effects." + (
+        notes.append("Earlier conversation turns were compacted." + (
             " Saved task progress and owned outputs remain available through task_progress."
             if "task_progress" in wired_keys else
             " task_progress is not available in this turn; do not invent a call to it."))
@@ -1475,7 +1475,8 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     try:
         resp = await _model_call(a, system, convo, current_request, tools=step_tools,
                                  schemas=schemas, forced=forced, state=turn_state, status=status,
-                                 drops=drops, conversation_id=conversation_id, step=stream)
+                                 drops=drops, conversation_id=conversation_id, step=stream,
+                                 after_trim=lambda: finished_actions.note(state))
     except TextShown:
         # K8a (⓪Plan Q2): part of the answer is out; resending would show it twice. The turn ends with
         # what was shown and says so, and the run records a failure (no `error` frame: the window
@@ -1551,6 +1552,9 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
         notes, wrap_up = await _step_notes(request, state, mode)
         at = len(notes)
         _fit_history(state, notes)
+        if state.history_compacted and (done := await finished_actions.note(state)) and not finished_actions.kept(
+                state, done):
+            notes.append(done)
         _add_evidence(request, state, notes, at)
         _add_cleared_note(state, notes, at)
         reply = await _request(request, state, mode, notes)

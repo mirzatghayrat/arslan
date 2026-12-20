@@ -264,7 +264,7 @@ async def _images_to_text(convo: list[dict], why: str = _CANNOT) -> int:
 async def _model_call(a, system: str, convo: list[dict], current_request: dict, *,
                       tools, schemas, forced: bool, state, status: str = "",
                       drops: _SchemaDrops | None = None, conversation_id: str | None = None,
-                      step: "_StepStream | None" = None):
+                      step: "_StepStream | None" = None, after_trim=None):
     """The one model call of a run_native step, with recovery (0.1.49 S6).
 
     Native adapters (OpenAI-compatible and Gemini; Claude from K1b;
@@ -293,7 +293,7 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
     from server.orchestrator import model_call as mc
 
     call = _Call(a, system, convo, current_request, tools=tools, schemas=schemas, forced=forced, state=state,
-                 status=status, drops=drops, conversation_id=conversation_id, step=step)
+                 status=status, drops=drops, conversation_id=conversation_id, step=step, after_trim=after_trim)
     await _prepare(call)
     remaining = _remaining_seconds()
     call.change, state.next_change = dict(state.next_change), {}
@@ -363,6 +363,7 @@ class _Call:
     drops: _SchemaDrops | None
     conversation_id: str | None
     step: _StepStream | None
+    after_trim: object = None               # what the turn already did (finished_actions.note), for the resend
     native: bool = False
     native_refused: bool = False            # v0.1.66: a 403 on the native request, resent as the legacy one
     change: dict = field(default_factory=dict)   # what this step's requests change: the effort, or a raised limit
@@ -554,6 +555,8 @@ async def _recover(call: _Call, exc) -> bool | None:
                                       size_of=_rendered_size)
         call.messages = call.build_messages()
         _keep_evidence(call, had_evidence)
+        if call.after_trim is not None and (done := await call.after_trim()) and done not in call.status:
+            _add_to_status(call, done)
         state.note("compacted context")
         if _SENT_IS_FINAL.get():
             # K1b: the one edit of sent history this path allows; thinking blocks after it drop.
@@ -590,7 +593,12 @@ def _keep_evidence(call: _Call, had: bool) -> None:
     if not had or _carries_evidence(call):
         return
     from server.orchestrator.answer_rules import EVIDENCE_RULES
-    call.status = (f"{call.status}\n\n" if call.status else "") + EVIDENCE_RULES
+    _add_to_status(call, EVIDENCE_RULES)
+
+
+def _add_to_status(call: _Call, text: str) -> None:
+    """`text` joins this step's status, which the provider hasn't accepted yet (as relax() edits it)."""
+    call.status = (f"{call.status}\n\n" if call.status else "") + text
     if call.status_record is not None:
         call.status_record["content"] = call.status
     call.messages = call.build_messages()

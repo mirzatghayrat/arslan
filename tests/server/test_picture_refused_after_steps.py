@@ -14,7 +14,7 @@ from server.registry import executors
 from server.services import host_run, ocr_fallback, pasted_images, runtime_messages
 from server.services.task_repository import repository
 from tests.server.scripted_turn import (  # noqa: F401 — the fixtures
-    LONG, Reply, Turn, booted_db_fixture, call, refusal, run_turn, table, turn_db_fixture)
+    LONG, SKILL, Reply, Turn, booted_db_fixture, call, refusal, run_turn, table, turn_db_fixture)
 from tests.server.test_s64_0b_attachments_and_job_results import CID, PICTURE, _turn, chat  # noqa: F401
 
 SEND, PUSH = "mcp_9__send_message", ("run_command", {"command": "git push"})
@@ -187,6 +187,73 @@ async def test_any_other_failure_after_a_step_is_raised_as_before(monkeypatch, t
     with pytest.raises(Exception, match="400|bad request|image"):
         await run_turn(Turn(), monkeypatch, turn_db, [call("read_file", {"path": "a.md"}), *[Reply(raises=failure)] * 6],
                        tools=table("read_file"), has_images=pictures)
+
+
+async def _scripted(monkeypatch, turn_db, replies, tools, before=None, **own):
+    """A scripted turn inside a real task, whose step answers the picture with a refusal; (turn, task)."""
+    from server.services import task_service
+    from tests.server.test_task_service import run
+    turn = Turn()
+
+    async def function(conversation, message, emit):
+        async def body(sink):
+            if before:
+                before(task_service.current())
+            await run_turn(turn, monkeypatch, turn_db, [*replies, Reply(raises=refusal(400, REFUSED))], tools=tools,
+                           has_images=True, budget=task_service.current_budget(), **own)
+            return turn.returned["final"]
+        return await host_run.execute(conversation, message, emit, body)
+    await run(function)
+    async with turn_db() as db:
+        return turn, (await db.scalars(select(CompanionTask))).one()
+
+
+HOST_ANSWERED = {"find_tools": {"query": "mail"}, "propose_plan_change": {"reason": "x", "levels": [{"name": "a", "band": "doing"}]},
+                 "propose_capability": {"candidate_id": "a", "why": "x"}, "create_skill": SKILL,
+                 "import_memories": {"path": "a.md"}}
+
+
+@pytest.mark.parametrize("tool", HOST_ANSWERED)
+async def test_a_call_the_host_answers_itself_is_a_started_step(monkeypatch, turn_db, tool):
+    from server.orchestrator import tool_batch
+    from server.services import capability_flow, memory_import, skill_forge
+
+    async def answered(*_args, **_own):
+        return {"ok": False, "error": "declined"}
+    monkeypatch.setattr(tool_batch, "_propose_plan_change", answered)
+    for module in (capability_flow, memory_import, skill_forge):
+        monkeypatch.setattr(module, "propose", answered)
+    turn, task = await _scripted(monkeypatch, turn_db, [call(tool, HOST_ANSWERED[tool])], table(tool))
+    assert turn.returned["final"] == runtime_messages.render(REASON, "en", count=1) and task.pause_reason == REASON
+
+
+async def test_a_file_saved_before_the_refusal_does_not_make_the_task_done(monkeypatch, turn_db):
+    """The reply says the turn stopped; the task must not say it succeeded, whatever its checks found."""
+    from server.services import task_service, task_validation
+    monkeypatch.setattr(task_service, "_file_checked", lambda runtime: True)
+
+    async def passed(runtime, output, trace, **_own):
+        from arslan.companion.contracts import ValidationResult
+        runtime.validation_results = tuple(ValidationResult(check_id=check.id, evaluator="deterministic", status="passed")
+                                           for check in runtime.spec.acceptance)
+        return {"output_sha256": "", "artifacts": []}
+    monkeypatch.setattr(task_validation, "validate_output", passed)
+    turn, task = await _scripted(monkeypatch, turn_db, [call("write_file", {"path": "a.md", "content": "x"})],
+                                 table("write_file"))
+    assert turn.returned["stop_reason"] == REASON and (task.phase, task.pause_reason) == ("waiting_user", REASON)
+
+
+async def test_an_earlier_reason_to_hold_the_task_stays(monkeypatch, turn_db):
+    def held(runtime):
+        runtime.pause_reason = "task_input_required"
+    turn, task = await _scripted(monkeypatch, turn_db, [call("read_file", {"path": "a.md"})], table("read_file"), held)
+    assert turn.returned["stop_reason"] == REASON and task.pause_reason == "task_input_required"
+
+
+@pytest.mark.parametrize("tool,args,outside", [("web_search", {"query": "a"}, True), ("list_dir", {"path": "."}, False)])
+async def test_the_ending_says_whether_the_turn_read_outside_content(monkeypatch, turn_db, tool, args, outside):
+    turn, _ = await _scripted(monkeypatch, turn_db, [call(tool, args)], table(tool))
+    assert turn.returned["external_seen"] is outside
 
 
 async def test_only_this_attempts_steps_count(execution_db):
