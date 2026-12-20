@@ -169,7 +169,7 @@ export function mcpName(tool: string): string {
   return tool.replace(/^mcp_\d*_*/, "") || tool;
 }
 
-/** An MCP server's name by its id, as the settings list it; filled once by `loadMcpLabels` (steps carry only the id). */
+/** An MCP server's name by its id, as the settings list it; filled by `useMcpLabels` in reply/ProcessList (steps carry only the id). */
 const mcpLabels = new Map<number, string>();
 export function setMcpLabels(list: { id: number; label: string }[]) {
   mcpLabels.clear();

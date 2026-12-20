@@ -290,7 +290,7 @@ export function LiveSteps({ entries }: { entries: ProcessEntry[] }) {
   return <div className="flex flex-col gap-2" data-testid="live-steps">{shown.map((e) => <StepLine key={plan?.keys.get(e) ?? entries.indexOf(e)} entry={e} />)}</div>;
 }
 
-/** The cards that ended at this step, for their folded rows (U2's FoldedCardRow, the owner's 12-14 wording), in the order
+/** The cards that ended at this step, for the marks on its line (CardMark), in the order
  *  they came: each keeps its own row. Only ones drawn here (one drawn in the end block keeps its row there, never two
  *  rows) and only ended ones (a card still waiting has no row). */
 export function answeredAt(records: Record<string, CardRecord>, stepKey: string | undefined): CardRecord[] {
