@@ -14,6 +14,7 @@ minimal environment. The commands run later read none of the user's shell startu
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import re
@@ -22,6 +23,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import zipfile
 from pathlib import Path
 
 _FALLBACK_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
@@ -230,41 +232,72 @@ def pinned_command(command: str) -> tuple[str, str | None]:
 
 # ── what a launcher takes from its working folder ────────────────────────────────────────
 
-_JS = (".npmrc", "package.json", "node_modules", "pnpm-workspace.yaml", ".pnpmfile.cjs", ".pnpmfile.mjs",
-       ".yarnrc", ".yarnrc.yml")
-_BUN = (*_JS, "bunfig.toml", "tsconfig.json", ".env", ".env.local", ".env.development", ".env.production",
-        ".env.test")
-#: launcher → the names in its working folder that can change what it runs. `uvx` has none (measured, uv 0.11.14:
-#: it reads the user's own settings only). npx was measured with npm 10.9.8. pnpm, yarn, bun, tsx and ts-node weren't
-#: run or looked up: their names are the ones known to be theirs.
+#: launcher → names in its working folder, or in the one above, that can change what it starts. Kept by hand: it can
+#: miss one. Seen to act, run offline: npm's (10 to 12; `.npm-extension.*` from 12), uv's (0.11), tsx's (4) and yarn 1's
+#: `.yarnrc`. From their documentation or source only: pnpm's, bun's, ts-node's and yarn's others. `uvx` reads none.
+_JS = (".npmrc", ".npm-extension.mjs", ".npm-extension.cjs", "package.json", "package.yaml", "package.json5",
+       "node_modules", "pnpm-workspace.yaml", ".pnpmfile.cjs", ".pnpmfile.mjs", ".yarnrc", ".yarnrc.yml", ".env.yarn")
+_BUN = (*_JS, "bunfig.toml", "tsconfig.json", "jsconfig.json")                 # and whatever starts with .env
 _LAUNCHER_INPUTS = {
     **dict.fromkeys(("npx", "npm", "pnpm", "pnpx", "yarn", "corepack"), _JS),
     **dict.fromkeys(("bun", "bunx"), _BUN),
     **dict.fromkeys(("tsx", "ts-node"), ("tsconfig.json",)),
-    "uv": ("uv.toml", "pyproject.toml", ".python-version", ".python-versions", ".venv"),
+    "uv": ("uv.toml", "pyproject.toml", ".python-version", ".python-versions", ".venv", "pyvenv.cfg"),
 }
-_PYTHON = re.compile(r"(python|pypy)[\d.]*")
-_PYTHON_MODULE = re.compile(r"-[a-zA-Z]*[mc]")            # -m, -c, -um: Python then searches the working folder first
-_NODE_BY_NAME = ("-r", "--require", "--import", "--loader", "--experimental-loader", "-e", "--eval", "-p", "--print")
+#: Node then looks a module up from the working folder: in its `node_modules`, or by its `package.json`'s own name.
+_NODE_BY_NAME = re.compile(r"-[rep].*|--(require|import|(experimental-)?loader|eval|print)")
+_PYTHON = re.compile(r"(python|pypy)\w*")
+_PYTHON_MODULE = re.compile(r"-[a-zA-Z]*[mc].*|--module")   # -m, -c, -um: Python then searches the working folder first
 _PYTHON_SUFFIXES = (".py", ".pyc", ".so")
+_SCAN_LIMIT = 500_000                                      # files and folders: about 0.4 s
 
 
-def launcher_input(command: str, args: list, folder: Path) -> str | None:
-    """The name of something in `folder` that can change what this command starts there, or None. A hand-added
+def launcher_input(command: str, args: list, folder: Path) -> Path | None:
+    """What in `folder`, or in the one above, can change what this command starts there, or None. A hand-added
     server's own tools can write to the folder it starts in, so what is there isn't the user's word on what to run.
-    Every word of the command line is looked at, so a launcher behind `env` or `bash -c` is found too."""
-    words = [word for part in (command, *args) for word in str(part).split()]
-    programs = {os.path.basename(word).split("@")[0].lower() for word in words}
-    names = [name for program in programs for name in _LAUNCHER_INPUTS.get(program, ())]
-    if "node" in programs and any(word.split("=")[0] in _NODE_BY_NAME for word in words):
-        names.append("node_modules")                       # a module given by name is looked up from the folder
-    for name in sorted(names):
-        if os.path.lexists(folder / name):                 # the file system's own idea of the name (letter case)
-            return name
-    if (any(program == "uv" or _PYTHON.fullmatch(program) for program in programs)
-            and any(_PYTHON_MODULE.fullmatch(word) for word in words)):
-        return next((entry.name for entry in sorted(folder.iterdir())
-                     if entry.name.endswith(_PYTHON_SUFFIXES) or any(entry.glob("__init__.*"))), None)
+    Every word of the command line is looked at, so a launcher behind `env` or `bash -c` is found too. What can't be
+    listed counts: its files can still be read by name."""
+    words = [word for part in (command, *args) for word in re.findall(r"[\w-]+", str(part))]    # /, @, =, ;, ' end one
+    programs = {word.lower() for word in words}
+    names = {name for program in programs for name in _LAUNCHER_INPUTS.get(program, ())}
+    if programs & {"node", "nodejs", "tsx", "ts-node"} and any(_NODE_BY_NAME.fullmatch(word) for word in words):
+        names |= {"node_modules", "package.json"}
+    try:
+        for place in (folder, folder.parent):
+            for name in sorted(names):
+                if os.path.lexists(place / name):          # the file system's own idea of the name (letter case)
+                    return place / name
+            if programs & {"bun", "bunx"}:
+                for name in os.listdir(place):
+                    if name.lower().startswith(".env"):
+                        return place / name
+        if "uv" in programs:                               # `uv run NAME` starts a program called NAME there first
+            for path in (folder / word for word in words):
+                if os.path.lexists(path / "__main__.py") or os.path.isfile(path) and zipfile.is_zipfile(path):
+                    return path
+        if (any(program == "uv" or _PYTHON.fullmatch(program) for program in programs)
+                and any(_PYTHON_MODULE.fullmatch(word) for word in words)):
+            return _python_input(folder)
+    except OSError as error:
+        return Path(error.filename)
+    return None
+
+
+def _python_input(folder: Path) -> Path | None:
+    """The first file in `folder` that Python could load code from: at any depth, since a folder needs no `__init__`.
+    With more in it than Arslan looks through, the folder itself."""
+    waiting, left = [folder], _SCAN_LIMIT
+    while waiting:
+        # A folder gone since it was listed holds nothing.
+        with contextlib.suppress(FileNotFoundError), os.scandir(waiting.pop()) as entries:
+            for entry in entries:
+                left -= 1
+                if left < 0:
+                    return folder
+                if entry.name.endswith(_PYTHON_SUFFIXES):
+                    return Path(entry)
+                if not entry.is_file(follow_symlinks=False) and os.path.isdir(entry):
+                    waiting.append(entry)
     return None
 
 

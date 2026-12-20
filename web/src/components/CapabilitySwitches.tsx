@@ -175,7 +175,7 @@ export default function CapabilitySwitches() {
           {r.section === "builtin" && r.detail && NOTES.has(r.detail) ? <> · {t(`capabilityList.detail_${r.detail}`)}</> : null}
           {/* CAP6a: a skill from ~/.agents/skills that needs its card (new, or changed since the last yes). */}
           {r.section === "skills" && r.reason ? <> · <span className="text-ask" data-testid={`cap-reason-${r.key}`}>{reason(r)}</span></> : null}
-          {r.state === "setup" && r.reason === "mcp_error" && r.detail ? <> · <span className="font-mono">{r.detail}</span></> : null}
+          {r.state === "setup" && r.reason === "mcp_error" && r.detail ? <> · <span className="font-mono whitespace-pre-wrap">{r.detail}</span></> : null}
         </span>
       </button>
       {switchable ? <input type="checkbox" role="switch" className="kit-switch" aria-label={name(r)} data-testid={`cap-switch-${r.key}`}

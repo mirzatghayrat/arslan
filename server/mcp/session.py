@@ -396,14 +396,23 @@ class MCPSessionManager:
                     stack.callback(command_sandbox.remove_profile, profile)
                 else:
                     folder = server_dir(sid)
+                    # After an edit the last run can still be closing, and writing there.
+                    closing = [task for task in self._closes if task.get_name() == f"mcp-close-{sid}"
+                               and task.get_loop() is asyncio.get_running_loop()]
+                    if closing:
+                        await asyncio.wait(closing)
                     found = await asyncio.to_thread(spawn_env.launcher_input, server["command"], args, folder)
                     if found is not None:
                         from server.mcp.discovery import FOLDER_LINE, Parked
 
-                        # The name may be the server's own text: below the line, never in the prompt, and escaped.
-                        raise Parked(sid, f"{FOLDER_LINE}\n{folder}/{ascii(found)[1:-1]}\nArslan didn't start the "
-                                          "server and left this where it is. If you didn't put it there, move it "
-                                          "out of that folder, then press Reconnect.")
+                        # A name there may be the server's own text: below the line, never in the prompt, and
+                        # escaped, so that it can't end the quotes or the line.
+                        name = json.dumps(str(found.relative_to(folder.parent)))[1:-1]
+                        raise Parked(sid, f'{FOLDER_LINE}\n"{folder.parent}/{name}"\n'
+                                          "Arslan didn't start the server and left this where it is: the server's "
+                                          "launcher could use it, or Arslan can't look through all of it. Move it "
+                                          "out of the mcp folder, even if you put it there yourself, then press "
+                                          "Reconnect.")
                     cwd = str(folder)
                 params = StdioServerParameters(command=command, args=args, env=env, cwd=cwd)
                 path = server_dir(sid) / "stderr.log"
@@ -646,7 +655,7 @@ class MCPSessionManager:
         shutdown) hangs until the server exits by itself, and a server that ignores stdin EOF never
         does. So the close runs as its own task, held in `_closes`: a cancelled caller leaves at once,
         the close finishes (the terminate runs), and `aclose_all` waits for the ones still running."""
-        closing = asyncio.ensure_future(self._close(server_id, entry))
+        closing = asyncio.create_task(self._close(server_id, entry), name=f"mcp-close-{server_id}")
         self._closes.add(closing)
         closing.add_done_callback(self._closes.discard)
         await asyncio.shield(closing)
