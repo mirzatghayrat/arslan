@@ -1,5 +1,4 @@
-"""NET-a (v0.1.64): with `sandbox_net_judgement` on (the default), S2a-1's whole-network rule after outside content gives
-way to the proxy's judgement of each site (tests/server/sbx/test_net_a_proxy.py).
+"""NET-a (v0.1.64): in the sandbox, S2a-1's whole-network rule after outside content gave way to the proxy's judgement of each site (tests/server/sbx/test_net_a_proxy.py).
 
 - In the sandbox a command after outside content stays online with no card: no offline run, no `network:*` card,
   and `network: true` is no longer needed (still accepted). Outside the sandbox nothing changes (asked, this time
@@ -10,7 +9,7 @@ way to the proxy's judgement of each site (tests/server/sbx/test_net_a_proxy.py)
   result or a sub-session's brief framed in the history, an attachment, a folder's rules.
 - `sandbox_allowed_sites` is checked and kept in one spelling when it is saved.
 
-With the switch off S2a-1 is as it was: its tests (test_s2a1_sandbox.py, piece 2) run with it off.
+v0.1.67: its switch (`sandbox_net_judgement`) and the old rule in the sandbox are gone.
 """
 import json
 from contextlib import contextmanager
@@ -31,30 +30,7 @@ def _fresh():
     net_policy._reset_for_tests()
 
 
-# ── the switch ───────────────────────────────────────────────────────────────
-
-async def test_the_switch_is_on_unless_the_user_turns_it_off(execution_db):
-    from server.schemas import SettingsIn, SettingsOut
-    from server.services import settings_service
-    assert SettingsOut.model_fields["sandbox_net_judgement"].default is True
-    assert "sandbox_net_judgement" in SettingsIn.model_fields and "sandbox_net_judgement" in settings_service._BOOL_KEYS
-    assert await net_policy.judging() is True
-    async with execution_db() as db:
-        await settings_service._set_raw(db, "sandbox_net_judgement", "false")
-        await db.commit()
-    assert await net_policy.judging() is False
-
-
-async def test_an_unreadable_switch_reads_as_its_default(monkeypatch):
-    from server.db import session as db_session
-
-    def broken():
-        raise RuntimeError("no database")
-    monkeypatch.setattr(db_session, "AsyncSessionLocal", broken)
-    assert await net_policy.judging() is True
-
-
-# ── the gate, the switch on ──────────────────────────────────────────────────
+# ── the gate ──────────────────────────────────────────────────
 
 class _Exec:
     """Stand-in run_command executor: records (outside the sandbox, offline) for each run."""

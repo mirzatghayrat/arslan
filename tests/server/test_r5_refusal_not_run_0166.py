@@ -11,7 +11,7 @@ import pytest
 
 from server.orchestrator import command_gate, tool_loop, untrusted
 from server.orchestrator.turn_state import ToolTurn
-from server.services import card_purpose, command_sandbox, net_policy, permissions, settings_service
+from server.services import card_purpose, command_sandbox, permissions, settings_service
 
 NETWORK = "curl -fsS https://example.invalid/data.json -o data.json"
 
@@ -45,7 +45,6 @@ def gate(monkeypatch):
     monkeypatch.setattr(command_gate, "_work_folder_holds_home", yes)
     monkeypatch.setattr(command_gate, "_unattended", unattended)
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
-    monkeypatch.setattr(net_policy, "judging", yes)
     monkeypatch.setattr(card_purpose, "language", english)
     permissions.LAST_DECISION.set(None)
     return monkeypatch

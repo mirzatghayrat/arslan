@@ -1012,7 +1012,7 @@ def said_on_phone(frame: dict, why: str) -> None:
         frame["phone"] = {**(frame.get("phone") or {}), "said": said}
 
 
-def phrase(shell: str, why: str = "", rules: str | list[str] | None = None, *, lang: str = "en",
+def phrase(shell: str, why: str = "", *, lang: str = "en",
            outside: bool = False, unsandboxed: bool = False, host: str | None = None, shortcut_as_you: bool = False,
            network: bool = False, delete_mode: str = "", reading: dict | None = None, run_later=()) -> str:
     """The card's title in `lang`: first the code's facts, where it runs when that is not this Mac's sandbox and
@@ -1022,8 +1022,8 @@ def phrase(shell: str, why: str = "", rules: str | list[str] | None = None, *, l
     nor the command's carry a bidi or zero-width character into the heading. HR-3 review round 1: the reason and the
     machine's label (`host`) lose a url's userinfo before either is cut (`shown_name`).
     `reading`: `summarize(shell)` when the caller already has it (the card's frame `summary`, read from the same
-    text), so a long command is read once per card (#817 review); it is not changed. `rules` is not read: the reading
-    does not depend on them (#817 review). DELETE-BY: v0.1.65, with its callers' argument.
+    text), so a long command is read once per card (#817 review); it is not changed. The reading
+    does not depend on the command's rules (#817 review).
     `run_later` (HR-3 part 1): what `terminal_policy.run_later_targets` found, on a card the gate asks because the
     command writes a file that runs later where the kernel's hold doesn't stand; a fact names the first file (or the
     git setting), or, for a line the reader understood but couldn't pin down, says it may."""
@@ -1110,6 +1110,6 @@ def _cut(text: str, room: int) -> str:
     return text if len(text) <= room else text[:max(room - 1, 0)].rstrip() + "\u2026"
 
 
-async def title(shell: str, why: str = "", rules: str | list[str] | None = None, **where) -> str:
+async def title(shell: str, why: str = "", **where) -> str:
     """`phrase` in the user's language."""
-    return phrase(shell, why, rules, lang=await language(), **where)
+    return phrase(shell, why, lang=await language(), **where)

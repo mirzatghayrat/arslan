@@ -225,11 +225,13 @@ ABSOLUTE: tuple[HardRule, ...] = (
     _cut("mark", "gate", "server.orchestrator.untrusted:counts_as_external",
          _T + "test_core_memory.py::test_what_counts_as_reading_from_outside"),
     _cut("in-the-sandbox", "gate", f"{_GATE}:_network_after_outside_content",
-         _S2A1 + "test_after_outside_content_a_command_in_the_sandbox_runs_offline"),
+         _T + "test_ask1b_scheduled_commands.py::"
+         "test_with_net_a_a_fires_harmless_command_runs_offline_after_outside_content_and_judged_if_clean"),
     _cut("outside-the-sandbox", "gate", f"{_GATE}:_network_after_outside_content",
          _S2A1 + "test_outside_the_sandbox_after_outside_content_a_command_runs_offline_too"),
     _cut("nobody-to-ask", "gate", f"{_GATE}:_network_after_outside_content",
-         _S2A1 + "test_with_nobody_to_ask_a_network_command_in_the_sandbox_runs_offline"),
+         _T + "test_ask1b_scheduled_commands.py::"
+         "test_with_net_a_a_fires_network_command_after_outside_content_runs_offline_and_is_told"),
     _cut("bare-shortcut", "gate", f"{_GATE}:_network_after_outside_content",
          _S2A1 + "test_after_outside_content_a_bare_shortcut_asks_for_the_network_this_time_only"),
     _cut("no-isolation", "gate", "server.services.terminal_exec:_run",

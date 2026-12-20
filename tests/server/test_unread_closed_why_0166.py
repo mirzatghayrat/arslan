@@ -177,11 +177,6 @@ async def test_a_run_command_result_carries_the_closed_note(execution_db, monkey
     from server.services import command_sandbox
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
 
-    async def off(_db):
-        return False
-    from server.services import settings_service
-    monkeypatch.setattr(settings_service, "sandbox_net_judgement", off)
-
     async def port():
         return 9
     monkeypatch.setattr(sandbox_proxy, "port", port)

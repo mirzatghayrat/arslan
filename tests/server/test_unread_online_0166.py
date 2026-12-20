@@ -1,8 +1,8 @@
 """v0.1.66 (the restriction review's loosening 2, docs/plans/0166/unread-commands-online.md): a command Arslan can't
 read, with no card, runs online through the proxy instead of offline, where a card can follow its run. Its proxy run
 (`Run.unread`) reaches only approved sites: an `unknown` host is refused as `outside_only` is, and the card after the
-run says why. `network: true` takes the same path. It stays offline with nobody to ask, in a sub-session, with
-"judge each site" off, in plan mode and wrap-up."""
+run says why. `network: true` takes the same path. It stays offline with nobody to ask, in a sub-session,
+in plan mode and wrap-up."""
 from __future__ import annotations
 
 import sys
@@ -47,15 +47,11 @@ async def test_an_unread_command_runs_online_with_no_card(unread, monkeypatch, a
     assert WHY in note and "only sites the user approved" in note
 
 
-@pytest.mark.parametrize("why", ["nobody to ask", "judge each site off", "a sub-session"])
-async def test_it_stays_offline_where_no_card_can_follow_or_nothing_judges(unread, monkeypatch, why):  # noqa: F811
+@pytest.mark.parametrize("why", ["nobody to ask", "a sub-session"])
+async def test_it_stays_offline_where_no_card_can_follow(unread, monkeypatch, why):  # noqa: F811
     asker = ASKER
     if why == "nobody to ask":
         asker = None
-    elif why == "judge each site off":
-        async def off():
-            return False
-        monkeypatch.setattr(net_policy, "judging", off)
     else:
         # #1104 review: a real sub-session's command (its own folder), not `_unread_goes_online` patched
         from server.services import settings_service
@@ -70,7 +66,7 @@ async def _never(_d):
 
 
 async def test_a_sub_session_never_goes_online():
-    """With someone to ask and "judge each site" on, only `own` (a sub-session's command) keeps it offline."""
+    """With someone to ask, only `own` (a sub-session's command) keeps it offline."""
     from server.services import permissions
 
     async def asker(frame):
@@ -160,7 +156,7 @@ async def test_the_command_runner_hands_the_mark_to_its_proxy_run(tmp_path, monk
     seen = []
     real = net_policy.start_run
 
-    async def start_run(command="", *, judged=None, unread=False):  # noqa: F811
+    async def start_run(command="", *, judged=True, unread=False):  # noqa: F811
         seen.append(unread)
         return await real(command, judged=judged, unread=unread)
 

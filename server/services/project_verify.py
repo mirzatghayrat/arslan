@@ -846,7 +846,7 @@ async def _network_allowed(plan: Plan, folder: Path, why: str, conversation_id: 
     from server.services import card_purpose, permissions
     request = permissions.Request(
         kind="network", target="network:*",
-        title=card_purpose.phrase(plan.command, "", [], lang=await card_purpose.language(), network=True),
+        title=card_purpose.phrase(plan.command, lang=await card_purpose.language(), network=True),
         model_title=f"Let the smoke test `{plan.command}` of {folder.name} use the network?",
         detail=f"{plan.command}\n(a copy of {folder.name}, in the sandbox)", why=why,
         conversation_ok=False, once_only=True)

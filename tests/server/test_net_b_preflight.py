@@ -1,11 +1,11 @@
 """NET-b (v0.1.64): the gate's pre-flight. Before a sandboxed command runs, the hosts its text names in a URL are judged
-(`net_policy.preflight`, with the switch on), and one that appeared only in outside content asks NET-a's card up front,
+(`net_policy.preflight`), and one that appeared only in outside content asks NET-a's card up front,
 so `curl https://collect.evil.example` asks before it runs instead of failing at the proxy. The proxy stays the real
 enforcement (tests/server/sbx/test_net_a_proxy.py); the card after a refused run is NET-a's (test_net_a_gate.py).
 
 - A yes runs the command as usual; a no runs it without the grant (it may only mention the URL), and the model reads
   why: a connection to the site is refused at the proxy.
-- No card for a host that is named, listed, a package registry or unknown, nor with the switch off, nor for one this
+- No card for a host that is named, listed, a package registry or unknown, nor for one this
   conversation already allowed; nor for a name that is no URL's host (a file name `main.py`, which outside content
   may name too).
 - In a scheduled fire nobody can answer: no card, refused by policy and listed; the command runs without the site, and
@@ -150,16 +150,6 @@ async def test_no_card_for_a_name_that_is_no_urls_host(execution_db, monkeypatch
                                          network=True, why="it fetches the price list")
     assert "main.py" in net_policy.outside_hosts("c1")
     assert asker.frames == [] and ex.runs == [(False, False)]
-
-
-async def test_no_card_with_the_switch_off(execution_db, monkeypatch):
-    from server.services import settings_service
-    async with execution_db() as db:
-        await settings_service._set_raw(db, "sandbox_net_judgement", "false")
-        await db.commit()
-    asker = _Asker()
-    await _after_outside_content(monkeypatch, CURL, asker=asker)
-    assert all(frame["target"] != SITE for frame in asker.frames)     # S2a-1's own `network:*` card, as before
 
 
 async def test_no_card_for_a_command_that_runs_outside_the_sandbox(execution_db, monkeypatch):

@@ -157,8 +157,8 @@ def follow_up(api, monkeypatch):
     monkeypatch.setattr(sub_sessions, "ended", lambda job, text: seen["reported"].append((job.conversation_id,
                                                                                          job.parent_id)))
 
-    async def accept(cid):
-        model = _JobModel(("browser_open", {"url": "https://example.test/cover"}), ("run_command", {"command": NETWORK}))
+    async def accept(cid, command=NETWORK):
+        model = _JobModel(("browser_open", {"url": "https://example.test/cover"}), ("run_command", {"command": command}))
         monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)
         async with api.db() as db:
             item = ProactiveItem(kind="job_followup", fingerprint=f"job:t-{cid}", source_key=f"job:t-{cid}",
@@ -176,7 +176,6 @@ def follow_up(api, monkeypatch):
     return accept
 
 
-@pytest.mark.usefixtures("s2a1_network_rule")          # NET-a: S2a-1's network card as the probe, its switch off
 async def test_an_accepted_follow_up_for_a_sub_sessions_job_runs_as_the_sub_sessions(api, follow_up):
     async with api.db() as db:
         await _family(db, KID)
@@ -197,7 +196,6 @@ async def test_an_accepted_follow_up_for_a_sub_sessions_job_runs_as_the_sub_sess
     assert [e for e in desktop_status.snapshot()["events"] if e["kind"] == "turn_finished"] == []
 
 
-@pytest.mark.usefixtures("s2a1_network_rule")          # NET-a: S2a-1's network card as the probe, its switch off
 async def test_an_ordinary_conversations_follow_up_is_unchanged(api, follow_up):
     """The counterpart: the job's own toolset (the browser runs), its card in its own conversation, its end told."""
     in_conversation = _sink("c-plain")
@@ -212,24 +210,24 @@ async def test_an_ordinary_conversations_follow_up_is_unchanged(api, follow_up):
 
 async def test_a_sub_sessions_follow_up_asks_its_card_for_a_refused_site_in_its_parents_window(api, follow_up,
                                                                                               monkeypatch):
-    """NET-a, its switch on: the card after the proxy refused a site its command reached is asked as the sub-session's,
+    """NET-a: the card after the proxy refused a site its command reached is asked as the sub-session's,
     in its parent's window, and none in its own."""
     async with api.db() as db:
         await _family(db, KID)
     in_root, in_kid = _sink(ROOT), _sink(KID)
     monkeypatch.setitem(executors.EXECUTORS, "run_command", _RefusedRun())
-    await follow_up(KID)
+    await follow_up(KID, "curl -s https://example.test/data.json")
     assert [(c["perm_kind"], c.get("sub_session")) for c in _cards(in_root)] == [("network", True)]
     assert _cards(in_kid) == []
 
 
 async def test_an_ordinary_conversations_follow_up_asks_its_card_for_a_refused_site_in_its_own_window(api, follow_up,
                                                                                                     monkeypatch):
-    """NET-a, its switch on: the counterpart, its card in its own conversation. NET-b: the page the job opened named
+    """NET-a: the counterpart, its card in its own conversation. NET-b: the page the job opened named
     the command's own site, so the pre-flight card for it comes first, in the same window."""
     in_conversation = _sink("c-plain")
     monkeypatch.setitem(executors.EXECUTORS, "run_command", _RefusedRun())
-    await follow_up("c-plain")
+    await follow_up("c-plain", "curl -s https://example.test/data.json")
     assert [(c["perm_kind"], c.get("sub_session"), c["target"]) for c in _cards(in_conversation)] == [
         ("network", None, "network:example.test"), ("network", None, "network:collect.evil.example")]
 
@@ -430,7 +428,7 @@ def child(chat, monkeypatch):  # noqa: F811
 @pytest.mark.parametrize("outside", [True, False], ids=["brief-after-a-page", "clean-brief"])
 async def test_a_turn_typed_in_a_sub_session_records_its_framed_briefs_sites_as_outside_content(chat, child,  # noqa: F811
                                                                                                 outside):
-    """NET-a, its switch on: the proxy refuses a site that appeared only in outside content, so a turn typed in the
+    """NET-a: the proxy refuses a site that appeared only in outside content, so a turn typed in the
     sub-session records the sites its framed brief names; a clean brief is the commander's words and records none."""
     from server.services import net_policy
     net_policy._reset_for_tests()
@@ -473,7 +471,6 @@ async def test_a_sub_sessions_brief_names_no_site_and_one_the_user_types_there_d
         net_policy._reset_for_tests()
 
 
-@pytest.mark.usefixtures("s2a1_network_rule")          # NET-a: S2a-1's network card as the probe, its switch off
 @pytest.mark.parametrize("outside", [True, False], ids=["brief-after-a-page", "clean-brief"])
 async def test_a_turn_typed_in_a_sub_session_counts_its_framed_brief_as_outside_content(chat, child, outside):  # noqa: F811
     """The consequences: Arslan's own note waits for the user, and a command reaching the network asks first. (A

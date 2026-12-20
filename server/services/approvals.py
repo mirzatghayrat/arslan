@@ -692,7 +692,7 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
         # #817 review: the frame's reading of the same text, when it has one, so the command is read once.
         # v0.1.66 (the user's decision of 2026-12-02): the title is the code's reading; Arslan's reason goes in the
         # frame's `phone.said`, its own row on the phone (`marked`, and `permissions._ask` for a frame without one).
-        return card_purpose.phrase(shell, "", rules, lang=lang, network=network, delete_mode=delete_mode,
+        return card_purpose.phrase(shell, lang=lang, network=network, delete_mode=delete_mode,
                                    reading=card_purpose.frame_reading(frame, shell), run_later=run_later,
                                    **where) if lang else old
 

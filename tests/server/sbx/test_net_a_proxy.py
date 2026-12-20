@@ -343,7 +343,7 @@ async def _turn(conversation: str = CONV, *, asker=None):
 
 
 @contextlib.asynccontextmanager
-async def _run(conversation: str = CONV, *, asker=None, judged=None):
+async def _run(conversation: str = CONV, *, asker=None, judged=True):
     """A run whose process is this test's: the clients it opens here are the run's own (F1, `net_policy.bind`)."""
     async with _turn(conversation, asker=asker):
         run = await net_policy.start_run("python3 fetch.py", judged=judged)
@@ -551,15 +551,11 @@ async def test_a_lan_address_nobody_named_is_nets_refusal_and_once_allowed_meets
 
 
 async def test_an_unjudged_run_passes_what_a_judged_one_refuses(execution_db, proxy, origin, monkeypatch):
-    """An MCP server's token (design item 7: out of NET's scope) and every run with the switch off."""
+    """An MCP server's token (design item 7: out of NET's scope)."""
     _pin_to(monkeypatch, origin[0])
     net_policy.note_outside(CONV, "collect.evil.example")
     async with _run(judged=False) as run:
         untrusted.mark_external("collect.evil.example")
-        assert (await _connect(proxy.port, "collect.evil.example", run.token)).endswith(b"ok")
-    await _setting("sandbox_net_judgement", "false")
-    async with _run() as run:
-        assert not run.judged
         assert (await _connect(proxy.port, "collect.evil.example", run.token)).endswith(b"ok")
 
 

@@ -222,7 +222,6 @@ async def test_a_restart_voids_a_sub_sessions_waiting_card_for_a_refused_site(ru
     assert runner.runs == []
 
 
-@pytest.mark.usefixtures("s2a1_network_rule")          # NET-a: S2a-1's network card as the waiting card, its switch off
 async def test_a_restart_voids_a_sub_sessions_waiting_card(runs, restart, monkeypatch):  # noqa: F811
     """Row 2. The cover's network card waits in the commander's window. After the restart nobody can answer it, its
     command never runs, the cover records `interrupted`, and the commander gets one line."""

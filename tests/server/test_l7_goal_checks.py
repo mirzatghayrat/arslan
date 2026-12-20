@@ -140,18 +140,14 @@ async def test_a_check_command_is_refused_or_carded_exactly_as_the_models(
     assert bool(model.ran) is (how == "ran" or answer and how == "carded")
 
 
-@pytest.mark.parametrize("command", ["ls", "python3 -c pass"])
+@pytest.mark.parametrize("command", ["ls", "curl -s http://203.0.113.7/in"])
 async def test_after_outside_content_a_check_command_gets_the_same_network_rule_as_the_models(
         command, _a_mac_with_a_sandbox, monkeypatch, tmp_path):
     """The real outside-content path (`_network_after_outside_content` not stubbed): after this turn read outside
-    content, the host's run is held offline exactly as the model's is; it never starts with a clean mark."""
+    content, the host's run goes online to the proxy exactly as the model's does, and a command to an address the
+    user never named gets the model's own refusal note; it never starts with a clean mark."""
     from server.orchestrator import untrusted
-    from server.services import net_policy
     monkeypatch.setattr(command_gate, "_network_after_outside_content", _REAL_NETWORK_RULE)
-
-    async def not_judging():
-        return False
-    monkeypatch.setattr(net_policy, "judging", not_judging)
     token = untrusted.track_turn("c1")
     try:
         untrusted.mark_external()
@@ -162,7 +158,8 @@ async def test_after_outside_content_a_check_command_gets_the_same_network_rule_
     finally:
         untrusted.end_turn(token)
     assert host_result == model_result and host.cards == model.cards
-    assert host.ran == model.ran == [(command, True)]                 # offline, as the rule says
+    assert host.ran == model.ran == [(command, False)]                # online: the proxy judges each site
+    assert ("203.0.113.7" in json.dumps(model_result)) is command.startswith("curl")
 
 
 async def test_a_second_check_line_that_doesnt_fit_the_hard_limit_is_not_started(
