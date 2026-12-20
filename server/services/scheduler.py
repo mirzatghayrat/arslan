@@ -63,6 +63,7 @@ from server.db.models import ScheduledTask, ScheduledTaskRun
 from server.orchestrator import memory
 from server.services import recap_service, run_registry
 from arslan.aio import within
+from arslan.execution_budget import wall_clock_expired
 
 logger = logging.getLogger(__name__)
 
@@ -558,39 +559,67 @@ async def _fire_body(task: ScheduledTask) -> None:
                 _pause_no_future(db_task, exc)
         await db.commit()
 
-    from server.services.task_service import current as current_task
-    # INB6: "fire now" from a present turn runs inside that turn's task (task_context.execute_entry hands the body
-    # the current runtime), whose run_ids already hold the turn's own run: only ids added from here are the fire's.
-    outer = current_task()
-    before = set(outer.run_ids) if outer else set()
-
-    def made_run() -> int | None:
-        # INB6: the run the fire's turn recorded (host_run links it to the task), so the Scheduled page opens each
-        # run, a failed one included. The newest, if the turn recorded more than one; None if it recorded none.
-        runtime = current_task()
-        made = runtime.run_ids - before if runtime else set()
-        return max(made) if made else None
+    made_run = lambda: None  # noqa: E731 — replaced below; the exits that follow may run before it exists
     try:
-        await run_arslan_turn(cid, prompt)
-    except Exception as exc:  # noqa: BLE001 — a failed fire is an error outcome, not a crash
-        if current_task():
-            current_task().saw_error = True
-        logger.warning("scheduled task %s fire failed: %s", task_id, exc)
-        await record_outcome(task_id, False, row_id=row_id, run_id=made_run(), reason=str(exc))
-        return
-    runtime = current_task()
-    if runtime and (runtime.saw_error or runtime.pause_reason or runtime.cancelled):
-        await record_outcome(task_id, False, row_id=row_id, run_id=made_run(),
-            reason=runtime.pause_reason or ("cancelled by user" if runtime.cancelled else "execution failed"),
-            count_failure=not runtime.cancelled)
-        return
-    run_id = made_run()
-    await record_outcome(task_id, True, row_id=row_id, run_id=run_id)
-    # Best-effort timeline entry (log_event never raises) — the recap shows the fire
-    # even when nobody was online to see the stream.
-    await recap_service.log_event(
-        cid, "scheduled_fire", {"task_id": task_id, "run_id": run_id},
-        f"定时任务「{name}」已执行")
+        from server.services.task_service import current as current_task
+        # INB6: "fire now" from a present turn runs inside that turn's task (task_context.execute_entry hands the body
+        # the current runtime), whose run_ids already hold the turn's own run: only ids added from here are the fire's.
+        outer = current_task()
+        before = set(outer.run_ids) if outer else set()
+
+        def made_run() -> int | None:
+            # INB6: the run the fire's turn recorded (host_run links it to the task), so the Scheduled page opens each
+            # run, a failed one included. The newest, if the turn recorded more than one; None if it recorded none.
+            runtime = current_task()
+            made = runtime.run_ids - before if runtime else set()
+            return max(made) if made else None
+        try:
+            await run_arslan_turn(cid, prompt)
+        except Exception as exc:  # noqa: BLE001 — a failed fire is an error outcome, not a crash
+            if current_task():
+                current_task().saw_error = True
+            logger.warning("scheduled task %s fire failed: %s", task_id, exc)
+            await record_outcome(task_id, False, row_id=row_id, run_id=made_run(), reason=str(exc))
+            return
+        runtime = current_task()
+        if runtime and (runtime.saw_error or runtime.pause_reason or runtime.cancelled):
+            await record_outcome(task_id, False, row_id=row_id, run_id=made_run(),
+                reason=runtime.pause_reason or ("cancelled by user" if runtime.cancelled else "execution failed"),
+                count_failure=not runtime.cancelled)
+            return
+        run_id = made_run()
+        await record_outcome(task_id, True, row_id=row_id, run_id=run_id)
+        # Best-effort timeline entry (log_event never raises) — the recap shows the fire
+        # even when nobody was online to see the stream.
+        await recap_service.log_event(
+            cid, "scheduled_fire", {"task_id": task_id, "run_id": run_id},
+            f"定时任务「{name}」已执行")
+    except asyncio.CancelledError:
+        # The run's wall-time limit cancels the turn, and asyncio.timeout turns that into TimeoutError only outside
+        # this function, so it lands here as a cancel (which `except Exception` does not catch); a stop of the fire or
+        # the app's shutdown lands here too. Either way the row is the single-flight gate: finish it, then let the
+        # cancel go on. Only the limit counts as a failure; a stop does not.
+        limit = wall_clock_expired()
+        await _finish_if_open(task_id, row_id, made_run(), "time limit reached" if limit else "cancelled",
+                              count_failure=limit)
+        raise
+    except Exception as exc:  # noqa: BLE001 — an error outside the turn's own handler (or record_outcome's) still closes the row
+        await _finish_if_open(task_id, row_id, made_run(), str(exc))
+        raise
+
+
+async def _finish_if_open(task_id: int, row_id: int, run_id: int | None, reason: str, *, count_failure: bool = True) -> None:
+    """Finish the fire's row through record_outcome unless it is already finished (so one outcome is counted once).
+    Shielded: on a cancel the write still completes, and bounded so a shutdown is not held."""
+    async def write() -> None:
+        async with db_session.AsyncSessionLocal() as db:
+            row = await db.get(ScheduledTaskRun, row_id)
+        if row is not None and row.outcome is None:
+            await record_outcome(task_id, False, row_id=row_id, run_id=run_id, reason=reason, count_failure=count_failure)
+    try:
+        await within(asyncio.shield(_supervise(write())), timeout=5.0)
+    except Exception as exc:  # noqa: BLE001 — closing the row is best-effort; the restart sweep covers a failure
+        logger.warning("scheduled task %s: finishing its run row failed: %s", task_id, exc)
 
 
 # ── the loop ─────────────────────────────────────────────────────────────────────────
