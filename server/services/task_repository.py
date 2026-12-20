@@ -514,6 +514,11 @@ class TaskRepository:
         await self._advance(row, "action_prepared", payload={"action_id": action.id, "effect": effect})
         return {"id": action.id, "version": action.version, "status": action.status}
 
+    async def steps_started(self, task_id: str, attempt_id: str) -> int:
+        """How many tool calls this attempt started, reads and repeats included (a repeat reuses its action's row)."""
+        return await self.db.scalar(select(func.count()).select_from(TaskEvent).where(
+            TaskEvent.task_id == task_id, TaskEvent.attempt_id == attempt_id, TaskEvent.kind == "action_started"))
+
     async def action_started(self, task_id: str, attempt_id: str, action_id: str, *,
                              grant_id: str | None = None, arguments: dict | None = None):
         row = await self._active(task_id, attempt_id)

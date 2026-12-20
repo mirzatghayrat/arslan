@@ -35,6 +35,7 @@ MESSAGES = {
         "stream_unverified_note": "Note: part of the answer above couldn’t be checked, so it may not be right.",  # K8a (#694 review)
         "links_not_verified": "These links were not verified: {links}",  # K8a
         "image_refused": "The model you configured could not read the image. It may not support image input. Choose a model with image support, or describe the picture in words.",
+        "picture_refused_after_steps": "The model could not read the picture, so I stopped here. Steps already run in this turn: {count}; the step list shows them. None of them was done again.",
         "image_refused_named": "{model} ({provider}) can't read images. Switch this chat to a model that can, or describe the picture in words.",
         "image_refused_slot": "{model} ({provider}), the image model, can't read images. Choose another image model in Settings, or describe the picture in words.",
         "proposal_handled": "This proposal has already been handled, or there is no pending proposal. Tell me what you would like to do next.",
@@ -157,6 +158,7 @@ MESSAGES = {
         "stream_unverified_note": "注：上面的回答有一部分没能核实，可能不对。",  # K8a (#694 review)
         "links_not_verified": "这些链接未经验证：{links}",  # K8a
         "image_refused": "当前模型无法读取这张图片，可能不支持图片输入。请选择支持图片的模型，或用文字描述图片。",
+        "picture_refused_after_steps": "模型无法读取这张图片，所以我停在这里。这一轮已经执行的步骤数：{count}，步骤列表里可以看到。没有任何一步被重复执行。",
         "image_refused_named": "{model}（{provider}）无法读取图片。请把这个对话换成能看图的模型，或用文字描述图片。",
         "image_refused_slot": "看图用的模型 {model}（{provider}）无法读取图片。请在设置里换一个看图模型，或用文字描述图片。",
         "proposal_handled": "这个提案已经处理过了，或目前没有待处理的提案。直接告诉我接下来要做什么就好。",
@@ -273,6 +275,7 @@ MESSAGES = {
         "stream_unverified_note": "注：上の回答の一部は確認できなかったため、正しくない可能性があります。",  # K8a (#694 review)
         "links_not_verified": "次のリンクは検証されていません：{links}",  # K8a
         "image_refused": "設定したモデルは画像を読み取れませんでした。画像入力に対応していない可能性があります。画像対応モデルを選ぶか、画像の内容を文章で説明してください。",
+        "picture_refused_after_steps": "モデルが画像を読み取れなかったため、ここで止めました。このターンで実行済みのステップ数：{count}（ステップ一覧で確認できます）。どのステップもやり直していません。",
         "image_refused_named": "{model}（{provider}）は画像を読み取れません。この会話を画像対応のモデルに切り替えるか、画像の内容を文章で説明してください。",
         "image_refused_slot": "画像用のモデル {model}（{provider}）は画像を読み取れません。設定で別の画像用モデルを選ぶか、画像の内容を文章で説明してください。",
         "proposal_handled": "この提案はすでに処理済みか、現在保留中の提案はありません。次に行いたいことを教えてください。",
@@ -389,6 +392,7 @@ MESSAGES = {
         "stream_unverified_note": "Nota: una parte de la respuesta anterior no se pudo comprobar, así que puede no ser correcta.",  # K8a (#694 review)
         "links_not_verified": "Estos enlaces no se verificaron: {links}",  # K8a
         "image_refused": "El modelo configurado no pudo leer la imagen. Es posible que no admita imágenes. Elige un modelo compatible o describe la imagen con palabras.",
+        "picture_refused_after_steps": "El modelo no pudo leer la imagen, así que me detuve aquí. Pasos ya ejecutados en este turno: {count}; aparecen en la lista de pasos. Ninguno se repitió.",
         "image_refused_named": "{model} ({provider}) no puede leer imágenes. Cambia esta conversación a un modelo que pueda, o describe la imagen con palabras.",
         "image_refused_slot": "{model} ({provider}), el modelo de imágenes, no puede leer imágenes. Elige otro modelo de imágenes en los ajustes, o describe la imagen con palabras.",
         "proposal_handled": "Esta propuesta ya se ha gestionado o no hay ninguna pendiente. Dime qué quieres hacer a continuación.",
@@ -505,6 +509,7 @@ MESSAGES = {
         "stream_unverified_note": "Hinweis: Ein Teil der Antwort oben ließ sich nicht prüfen und ist vielleicht nicht richtig.",  # K8a (#694 review)
         "links_not_verified": "Diese Links wurden nicht geprüft: {links}",  # K8a
         "image_refused": "Das konfigurierte Modell konnte das Bild nicht lesen. Möglicherweise unterstützt es keine Bildeingaben. Wähle ein Modell mit Bildunterstützung oder beschreibe das Bild mit Worten.",
+        "picture_refused_after_steps": "Das Modell konnte das Bild nicht lesen, deshalb habe ich hier aufgehört. In diesem Durchgang bereits ausgeführte Schritte: {count}; die Schrittliste zeigt sie. Keiner davon wurde wiederholt.",
         "image_refused_named": "{model} ({provider}) kann keine Bilder lesen. Stelle diese Unterhaltung auf ein Modell um, das es kann, oder beschreibe das Bild mit Worten.",
         "image_refused_slot": "{model} ({provider}), das Bildmodell, kann keine Bilder lesen. Wähle in den Einstellungen ein anderes Bildmodell oder beschreibe das Bild mit Worten.",
         "proposal_handled": "Dieser Vorschlag wurde bereits bearbeitet, oder es gibt keinen ausstehenden Vorschlag. Sag mir, was du als Nächstes tun möchtest.",
@@ -621,6 +626,7 @@ MESSAGES = {
         "stream_unverified_note": "Remarque : une partie de la réponse ci-dessus n’a pas pu être vérifiée ; elle n’est peut-être pas juste.",  # K8a (#694 review)
         "links_not_verified": "Ces liens n’ont pas été vérifiés : {links}",  # K8a
         "image_refused": "Le modèle configuré n’a pas pu lire l’image. Il ne prend peut-être pas en charge les images. Choisis un modèle compatible ou décris l’image avec des mots.",
+        "picture_refused_after_steps": "Le modèle n’a pas pu lire l’image, je me suis donc arrêté ici. Étapes déjà exécutées pendant ce tour : {count} ; la liste des étapes les montre. Aucune n’a été refaite.",
         "image_refused_named": "{model} ({provider}) ne peut pas lire les images. Passe cette conversation sur un modèle qui le peut, ou décris l’image avec des mots.",
         "image_refused_slot": "{model} ({provider}), le modèle d’images, ne peut pas lire les images. Choisis un autre modèle d’images dans les réglages, ou décris l’image avec des mots.",
         "proposal_handled": "Cette proposition a déjà été traitée, ou aucune proposition n’est en attente. Dis-moi ce que tu souhaites faire ensuite.",

@@ -106,6 +106,7 @@ class TurnState:
     history_compacted: bool = False
     browser_busy: int = 0                            # browser actions in a row refused as another user's interruption
     stop_reason: str | None = None                   # kept from the step that set it to the answer
+    host_steps: int = 0                              # calls the host answered itself (a plan, a card): not in the journal
     # 0.1.50 completion first after a stop (S6 bench, T2): repeated failure ends RESEARCH, not the
     # deliverable. The run enters finish mode once (sticky): up to two steps where only the save tools
     # run (K3: the table stays, other calls are refused), then text only. Without save tools a
