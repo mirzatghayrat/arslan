@@ -397,6 +397,11 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
       };
     }
 
+    if (item.backgroundEnd) {
+      return { id, sender: "arslan", senderName: "Arslan", senderAvatar: "🦁", text: item.content, timestamp,
+        backgroundEnd: item.backgroundEnd };
+    }
+
     // role === "arslan" (default)
     return {
       id,

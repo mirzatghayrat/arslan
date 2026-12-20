@@ -8,14 +8,14 @@ import { backgroundTasksApi, isRunning, type BackgroundTask, type BackgroundTask
  *  `GET /background-tasks` every few seconds while the chat is open (the list is small and local). */
 const POLL_MS = 3000;
 
-function duration(seconds: number): string {
+export function duration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   if (s < 90) return `${s} s`;
   if (s < 5400) return `${Math.round(s / 60)} min`;
   return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
 }
 
-function endedLine(task: BackgroundTask, t: (key: string, vars?: Record<string, string>) => string): string {
+export function endedLine(task: Pick<BackgroundTask, "state" | "exit_code" | "stopped_by" | "ran_s">, t: (key: string, vars?: Record<string, string>) => string): string {
   const ran = duration(task.ran_s);
   const code = String(task.exit_code ?? "?");
   if (task.state === "time_limit") return t("running.ended.timeLimit", { ran });

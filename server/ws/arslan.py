@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import time
 from collections.abc import Coroutine
@@ -127,6 +128,8 @@ async def _history(conversation_id: str) -> list[dict]:
             "job_outcome": m.job_outcome,
             # Mobile bridge: "phone" when a paired iPhone sent it (shown "from iPhone").
             "source": m.source,
+            # 0110: a background command's end notice carries the program's record of it (one quiet line).
+            **({"background_end": json.loads(m.background_end)} if m.background_end else {}),
             **(made.get(m.run_id, {}) if m.role != "user" else {}),
         }
         for m in msgs

@@ -102,6 +102,10 @@ class ArslanMessage(Base):
     # Set together with native_turn, only through turn_replay.stored_columns (memory.add_message's Core insert skips
     # ORM hooks); every other write clears both.
     native_receipt = Column(Text, nullable=True)
+    # 0110: set only on the notice of a background command's end (background_tasks._post): the program's own record of it
+    # (JSON: task, command, state, exit_code, stopped_by, ran_s, log) which the window draws as one quiet line. NULL on
+    # every other row, and on notices from before 0110. Display only: `content`, what the model reads, never changes.
+    background_end = Column(Text, nullable=True)
 
 
 class ArslanSummary(Base):

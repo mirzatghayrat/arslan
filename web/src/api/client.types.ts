@@ -779,6 +779,8 @@ export interface ArslanThreadItem {
   sandboxCard?: SandboxCardItem;
   /** kind === "capability" (0.1.57): how an install the user approved ended. */
   capabilityResult?: CapabilityResult;
+  /** A background command's end notice (0110): one quiet line, not a message. */
+  backgroundEnd?: BackgroundEnd;
   /** kind === "plan" (0.1.56 §7): Arslan's proposed new plan for this conversation's project. */
   planProposal?: import("./projects").PlanProposal & { projectId: string };
   /** kind === "job": the background job whose live card sits at this point in the
@@ -833,6 +835,19 @@ export interface ArslanThreadItem {
   clarifyOptions?: { question: string; options: ClarifyOption[]; answered?: boolean };
 }
 
+/** 0110: the program's own record of a background command that ended (server `background_tasks.ended_record`), kept on
+ *  the notice of its end and sent with it live and in the history: the window draws one quiet line from it. */
+export interface BackgroundEnd {
+  id: string;
+  command: string;
+  state: "exited" | "failed" | "stopped" | "time_limit";
+  exit_code: number | null;
+  stopped_by: "user" | "model" | "conversation" | "app_quit" | null;
+  ran_s: number;
+  /** Where its output was saved; null: nothing was saved. */
+  log: string | null;
+}
+
 /** A row from the server `history` frame. */
 export interface ArslanHistoryRow {
   message_id: number;
@@ -846,6 +861,8 @@ export interface ArslanHistoryRow {
   job_outcome?: JobOutcome | null;
   /** Mobile bridge: "phone" when a paired iPhone sent it; null/absent = the window. */
   source?: string | null;
+  /** 0110: set only on the notice of a background command's end. */
+  background_end?: BackgroundEnd;
   /** 0.1.58 §1: the reply's footer row (steps, time, model, usage), from its Run. */
   process?: ProcessSummary;
   /** 0.1.58 §2: the files the reply produced — its file cards after a reload. */
@@ -918,7 +935,7 @@ export type ArslanServerMessage =
   | { type: "lesson_learned"; lesson: { id: number; text: string; status: string; not_in_effect?: string | null } }
   // source "phone": the paired iPhone's message, shown live in a window open on its conversation.
   | { type: "message"; message_id: number; content: string; role: string; job_id?: string; outcome?: JobOutcome | null;
-      source?: string | null; run_id?: number | null; process?: ProcessSummary; files?: StoredArtifact[]; pictures?: StoredArtifact[] }
+      source?: string | null; background_end?: BackgroundEnd; run_id?: number | null; process?: ProcessSummary; files?: StoredArtifact[]; pictures?: StoredArtifact[] }
   // A card shown in more than one place (a background job's, or a turn the iPhone started)
   // was decided — by this window, another, or the phone — or expired: close this copy.
   | { type: "card_resolved"; call_id: string; outcome: "approved" | "declined" | "expired"; by?: "phone" | "mac" | "inbox" | "island" }

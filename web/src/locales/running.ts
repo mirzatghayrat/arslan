@@ -1,6 +1,9 @@
 /** L6 (#1266): the Running chip and panel (components/BackgroundProcesses.tsx), from the approved mock. */
 export const runningMessages = {
   "en": {
+    "viewLog": "View log",
+    "logGone": "The log is gone",
+    "noLog": "No log was saved",
     "chip": "{{count}} running",
     "show": "Show",
     "hide": "Hide",
@@ -29,6 +32,9 @@ export const runningMessages = {
     },
   },
   "zh": {
+    "viewLog": "查看日志",
+    "logGone": "日志已不在",
+    "noLog": "没有保存日志",
     "chip": "{{count}} 个在运行",
     "show": "显示",
     "hide": "收起",
@@ -57,6 +63,9 @@ export const runningMessages = {
     },
   },
   "ja": {
+    "viewLog": "ログを見る",
+    "logGone": "ログはもうありません",
+    "noLog": "ログは保存されませんでした",
     "chip": "{{count}} 件実行中",
     "show": "表示",
     "hide": "閉じる",
@@ -85,6 +94,9 @@ export const runningMessages = {
     },
   },
   "es": {
+    "viewLog": "Ver registro",
+    "logGone": "El registro ya no está",
+    "noLog": "No se guardó ningún registro",
     "chip": "{{count}} en marcha",
     "show": "Mostrar",
     "hide": "Ocultar",
@@ -113,6 +125,9 @@ export const runningMessages = {
     },
   },
   "de": {
+    "viewLog": "Protokoll ansehen",
+    "logGone": "Das Protokoll ist nicht mehr da",
+    "noLog": "Es wurde kein Protokoll gespeichert",
     "chip": "{{count}} laufen",
     "show": "Anzeigen",
     "hide": "Ausblenden",
@@ -141,6 +156,9 @@ export const runningMessages = {
     },
   },
   "fr": {
+    "viewLog": "Voir le journal",
+    "logGone": "Le journal n'existe plus",
+    "noLog": "Aucun journal n'a été enregistré",
     "chip": "{{count}} en cours",
     "show": "Afficher",
     "hide": "Masquer",
