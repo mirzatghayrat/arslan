@@ -18,6 +18,7 @@ MESSAGES = {
         "limit_artifact_bytes": "file size",
         "limit_usd": "dollar limit",                          # K4a
         "turn_long": "This turn has been working for {minutes} minutes; if what is left is long, Arslan may continue it in the background.",  # K4b
+        "unpriced_model": "{model} has no known price, so this task isn't limited by money. It is still limited by usage (tokens), number of requests and time. Its spend isn't shown.",  # unpriced-model notice
         "basic_mode": "{provider} refused requests carrying newer options ({options}; HTTP 403) and answered without them, so Arslan is using its basic mode with this model: old tool results aren't cleared on {provider}'s side, so the standard limits apply. The cause can be the account or the network route.",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} refused this request for {model} (403). The usual causes are the account's or workspace's policy, the network's region, or an identity verification that isn't done yet.",  # v0.1.66: a 403 that persists without them
         "model_access": "The provider refused this request (403). The usual causes are the account's or workspace's policy, the network's region, or an identity verification that isn't done yet.",
@@ -141,6 +142,7 @@ MESSAGES = {
         "limit_artifact_bytes": "文件大小",
         "limit_usd": "美元上限",                          # K4a
         "turn_long": "这一轮已经做了 {minutes} 分钟；剩下的如果很长，Arslan 可能转到后台继续。",  # K4b
+        "unpriced_model": "{model} 没有已知价格，所以这个任务不受金额限制；它仍受用量（token）、请求次数和时间限制。花费不会显示。",  # unpriced-model notice
         "basic_mode": "{provider} 拒绝了带有较新选项（{options}；HTTP 403）的请求，去掉这些选项后正常应答，所以 Arslan 对这个模型改用基础模式：旧的工具结果不再由 {provider} 一侧清理，因此按标准上限处理。原因可能在账号，也可能在网络线路。",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} 拒绝了对 {model} 的这次请求（403）。常见原因是账号或工作区的策略、网络所在地区，或尚未完成的身份验证。",  # v0.1.66: a 403 that persists without them
         "model_access": "服务商拒绝了这次请求（403）。常见原因是账号或工作区的策略、网络所在地区，或尚未完成的身份验证。",
@@ -258,6 +260,7 @@ MESSAGES = {
         "limit_artifact_bytes": "ファイルサイズ",
         "limit_usd": "ドル上限",                          # K4a
         "turn_long": "このターンは {minutes} 分続いています。残りが長ければ、Arslan はバックグラウンドで続けることがあります。",  # K4b
+        "unpriced_model": "{model} には既知の価格がないため、このタスクは金額では制限されません。使用量（トークン）、リクエスト数、時間では引き続き制限されます。支出は表示されません。",  # unpriced-model notice
         "basic_mode": "{provider} は新しいオプション（{options}、HTTP 403）を含むリクエストを拒否し、それらを外すと応答しました。そのため Arslan はこのモデルで基本モードを使っています。古いツール結果は {provider} 側で消去されないため、標準の上限が適用されます。原因はアカウントかネットワーク経路の可能性があります。",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} が {model} へのこのリクエストを拒否しました（403）。よくある原因は、アカウントやワークスペースのポリシー、ネットワークの地域、または未完了の本人確認です。",  # v0.1.66: a 403 that persists without them
         "model_access": "プロバイダーがこのリクエストを拒否しました（403）。よくある原因は、アカウントやワークスペースのポリシー、ネットワークの地域、または未完了の本人確認です。",
@@ -375,6 +378,7 @@ MESSAGES = {
         "limit_artifact_bytes": "tamaño de archivo",
         "limit_usd": "límite en dólares",                          # K4a
         "turn_long": "Este turno lleva {minutes} minutos trabajando; si lo que queda es largo, Arslan puede continuarlo en segundo plano.",  # K4b
+        "unpriced_model": "{model} no tiene un precio conocido, así que esta tarea no está limitada por dinero. Sigue limitada por el uso (tokens), el número de solicitudes y el tiempo. No se muestra su gasto.",  # unpriced-model notice
         "basic_mode": "{provider} rechazó las solicitudes con opciones más nuevas ({options}; HTTP 403) y respondió sin ellas, así que Arslan usa su modo básico con este modelo: los resultados antiguos de herramientas no se borran del lado de {provider}, así que se aplican los límites estándar. La causa puede ser la cuenta o la ruta de red.",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} rechazó esta solicitud para {model} (403). Las causas habituales son la política de la cuenta o del espacio de trabajo, la región de la red o una verificación de identidad pendiente.",  # v0.1.66: a 403 that persists without them
         "model_access": "El proveedor rechazó esta solicitud (403). Las causas habituales son la política de la cuenta o del espacio de trabajo, la región de la red o una verificación de identidad pendiente.",
@@ -492,6 +496,7 @@ MESSAGES = {
         "limit_artifact_bytes": "Dateigröße",
         "limit_usd": "Dollar-Limit",                          # K4a
         "turn_long": "Dieser Durchgang läuft seit {minutes} Minuten; wenn noch viel übrig ist, kann Arslan im Hintergrund weitermachen.",  # K4b
+        "unpriced_model": "{model} hat keinen bekannten Preis, daher ist diese Aufgabe nicht durch Geld begrenzt. Sie bleibt durch Nutzung (Tokens), Anzahl der Anfragen und Zeit begrenzt. Die Ausgaben werden nicht angezeigt.",  # unpriced-model notice
         "basic_mode": "{provider} hat Anfragen mit neueren Optionen abgelehnt ({options}; HTTP 403) und ohne sie geantwortet, daher nutzt Arslan mit diesem Modell den Basismodus: Alte Werkzeugergebnisse werden nicht auf der Seite von {provider} gelöscht, daher gelten die Standardgrenzen. Die Ursache kann das Konto oder der Netzwerkweg sein.",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} hat diese Anfrage für {model} abgelehnt (403). Übliche Ursachen sind die Richtlinie des Kontos oder Workspaces, die Region des Netzwerks oder eine noch nicht abgeschlossene Identitätsprüfung.",  # v0.1.66: a 403 that persists without them
         "model_access": "Der Anbieter hat diese Anfrage abgelehnt (403). Übliche Ursachen sind die Richtlinie des Kontos oder Workspaces, die Region des Netzwerks oder eine noch nicht abgeschlossene Identitätsprüfung.",
@@ -609,6 +614,7 @@ MESSAGES = {
         "limit_artifact_bytes": "taille de fichier",
         "limit_usd": "plafond en dollars",                          # K4a
         "turn_long": "Ce tour travaille depuis {minutes} minutes ; s'il reste beaucoup à faire, Arslan peut continuer en arrière-plan.",  # K4b
+        "unpriced_model": "{model} n'a pas de prix connu, donc cette tâche n'est pas limitée en argent. Elle reste limitée par l'usage (tokens), le nombre de requêtes et le temps. Sa dépense n'est pas affichée.",  # unpriced-model notice
         "basic_mode": "{provider} a refusé les requêtes portant des options récentes ({options} ; HTTP 403) et a répondu sans elles ; Arslan utilise donc son mode de base avec ce modèle : les anciens résultats d'outils ne sont pas effacés côté {provider}, donc les limites standard s'appliquent. La cause peut être le compte ou l'itinéraire réseau.",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} a refusé cette requête pour {model} (403). Les causes habituelles sont la politique du compte ou de l'espace de travail, la région du réseau, ou une vérification d'identité pas encore faite.",  # v0.1.66: a 403 that persists without them
         "model_access": "Le fournisseur a refusé cette requête (403). Les causes habituelles sont la politique du compte ou de l'espace de travail, la région du réseau, ou une vérification d'identité pas encore faite.",

@@ -1013,6 +1013,23 @@ async def _budget_closing(trace: list, ws_root, started: float) -> str:
                                    files=", ".join(saved) + where)
 
 
+_UNPRICED_TOLD: set[tuple[str, str]] = set()      # (conversation, model) told in this process; a restart tells once more
+
+
+async def _tell_unpriced(a, conversation_id: str | None, emit, *, host: bool) -> None:
+    """A model with no known price is told to the user once per conversation and model, as a quiet note: the dollar
+    cap can't count it (arslan.llm.prices.is_unpriced), the other limits still hold."""
+    from arslan.llm import prices
+    model = str(getattr(a, "model", "") or "")
+    key = (conversation_id or "", model)
+    if not host or key in _UNPRICED_TOLD or not prices.is_unpriced(model, getattr(a, "report_provider", None)):
+        return
+    _UNPRICED_TOLD.add(key)
+    from server.services import runtime_messages
+    emit({"type": "note", "text": runtime_messages.render(
+        "unpriced_model", await runtime_messages.selected_locale(), model=model)})
+
+
 async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     """LOOP1 c3, the first phase: the turn's model, budget and task, the acceptance checks in the system text, the
     tool table, the trajectory, the lessons in view and what the turn shows as it is written. A turn that streams
@@ -1029,6 +1046,7 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     # than something guessed further down.
     a = adapter_override if adapter_override is not None else await _adapter_for_turn(
         has_images=has_images, conversation_id=conversation_id)
+    await _tell_unpriced(a, conversation_id, emit, host=_host_turn(caller, progress_lane))
     # v0.1.66 (7): the limits follow the model that answers, whatever an outer turn or `turn_budget` set (the audit).
     from server.orchestrator import context_window, memory
     context_window.use(memory.limits_for_adapter(a))
