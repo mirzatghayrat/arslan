@@ -134,7 +134,7 @@ export default function GoalCard({ job, onSend }: { job: Job; onSend?: SendLine 
     <div data-testid="goal-meta" className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
       <span className="font-medium text-foreground">{g.status === "active" ? t("jobs.goal.round", { n }) : t(`jobs.goal.roundAt.${g.status}`, { n })}</span>
       <span>{t("jobs.goal.metOf", { met: String(g.met), total: String(g.total) })}</span>
-      {g.cap_usd != null && <span>{t("jobs.goal.spend", { spend: (g.spend_usd ?? 0).toFixed(2), cap: g.cap_usd.toFixed(2) })}</span>}
+      {g.spend_usd != null && <span data-testid="goal-spend">{t("jobs.goal.spend", { spend: g.spend_usd.toFixed(2) })}</span>}
       {g.status === "active" && <span>{t(`jobs.goal.tier.${g.tier}`)}</span>}
     </div>
     {g.status === "budget_limited" ? <>

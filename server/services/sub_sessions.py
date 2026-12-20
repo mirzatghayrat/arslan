@@ -546,7 +546,7 @@ async def sub_ids(db, ids: list[str]) -> set[str]:
 def refusal(conversation_id: str, row: ConversationContext | None) -> str | None:
     """Why no job may start in this conversation (None: it may). Fail closed: a sub-session is never read as an
     ordinary conversation, which would give its job every tool, memory and learning, its cards in its own window, no
-    tree limit and no report up.
+    count limits (depth, children, alive) and no report up.
     - `conversation_deleted`: it was deleted (`is_deleted`: its tombstone, or this process's mark).
     - `sub_session_parent_missing`: it is a sub-session whose parent can't be named. Its row says sub-session with no
       parent, or it has no row but the id only `create_child` gives (CHILD_PREFIX), read from the id as
@@ -882,7 +882,7 @@ async def _stop_for_delete(gone: list[str], sub_session: str | None, parent_id: 
     to its parent, one still waiting or the one that stop leaves, reads `stopped`, with no result: the user deleted
     what it said. A turn in flight (#910 review: a side chat's, deleted with its parent or alone; any conversation's)
     stops as the window's Stop stops it (POST /runs/{id}/cancel): through its task, else its run. One that outlives
-    STOP_WAIT_S is refused its next context load and its tree's limit (`deleted`), and the message it would write
+    STOP_WAIT_S is refused its next context load and its next model request (`deleted`), and the message it would write
     once the delete commits (`memory.add_message`)."""
     from server.services import background_jobs, run_registry, task_service
     from server.services.task_repository import TaskError

@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronRight, Search, Star } from "lucide-react";
 import { fetchProviderModels } from "../../api/client";
 import type { ModelInfo, ProviderConfig } from "../../api/client.types";
 import { providerStatus } from "../../lib/providerStatus";
+import UnpricedNote from "./UnpricedNote";
 
 /** What a role needs from a model (the conversation needs tools; 看图 needs image input). */
 export type ModelNeed = "tools" | "vision" | null;
@@ -161,6 +162,7 @@ export default function ModelPicker({ configs, current, need, onPick, label, con
           && configs.every((cfg) => !matches(q, cfg.model, label(cfg)) && !(Array.isArray(catalogs[cfg.id]) && (catalogs[cfg.id] as ModelInfo[]).some((m) => matches(q, m.id, m.display_name, label(cfg)))))
           && <p className="px-2 py-3 text-[12px] text-subtle-foreground">{t("models.noMatch")}</p>}
       </div>
+      {current && <UnpricedNote className="shrink-0 px-2" provider={configs.find((c) => c.id === current.configId)?.provider ?? ""} model={current.model} />}
       <p className="shrink-0 px-2 text-[10.5px] text-subtle-foreground">{t("models.perMillion")}</p>
     </div>
   );

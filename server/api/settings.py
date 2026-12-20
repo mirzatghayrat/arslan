@@ -287,6 +287,14 @@ async def write_settings(
     return await _settings_out(session)
 
 
+@router.get("/settings/model-unpriced")
+async def model_unpriced(provider: str = Query(max_length=100), model: str = Query(max_length=200)) -> dict:
+    """Whether this model has no known price (arslan.llm.prices.is_unpriced): the one answer the model pickers
+    and Add model read, so no model list lives in the web code."""
+    from arslan.llm import prices
+    return {"unpriced": prices.is_unpriced(model.strip(), provider.strip())}
+
+
 @router.get("/settings/provider-configs", response_model=list[ProviderConfigOut])
 async def list_provider_configs(session: AsyncSession = Depends(get_session)):
     return await provider_config_service.list_configs(session)

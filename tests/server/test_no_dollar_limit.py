@@ -234,8 +234,7 @@ async def test_a_job_stopped_by_the_old_limit_says_so_in_dollars(monkeypatch, lo
 # -- settings -----------------------------------------------------------------------------------------------------
 
 async def test_stored_cap_settings_still_load_and_limit_nothing(client, monkeypatch):
-    """The settings v0.1.66 stored stay in the table, unread. The window reads a missing switch as on, so GET says
-    off."""
+    """The settings v0.1.66 stored stay in the table, unread, and GET no longer reports them."""
     from server.db import session as db_session
     from server.db.models import Setting
     from server.services import settings_service
@@ -244,7 +243,7 @@ async def test_stored_cap_settings_still_load_and_limit_nothing(client, monkeypa
         db.add_all([Setting(key="task_usd_cap", value="5"), Setting(key="task_usd_cap_enabled", value="true")])
         await db.commit()
     got = (await client.get("/api/v1/settings")).json()
-    assert got["task_usd_cap_enabled"] is False and "task_usd_cap" not in got
+    assert "task_usd_cap_enabled" not in got and "task_usd_cap" not in got
     budget = await settings_service.run_budget_from_settings()
     budget.charge_usd(1_000.0)
     assert budget.soft == eb.tier_limits() and not budget.soft_reached() and budget.model_request(10) == 10
@@ -256,6 +255,6 @@ async def test_a_put_from_todays_window_with_the_cap_is_accepted_and_keeps_its_o
                                                    "background_job_budget": "ample"})
     assert r.status_code == 200, r.text
     got = (await client.get("/api/v1/settings")).json()
-    assert (got["background_job_budget"], got["task_usd_cap_enabled"]) == ("ample", False)
+    assert got["background_job_budget"] == "ample" and "task_usd_cap_enabled" not in got
     async with client.db_maker() as db:
         assert await db.get(Setting, "task_usd_cap") is None

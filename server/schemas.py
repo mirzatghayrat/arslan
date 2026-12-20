@@ -135,10 +135,6 @@ class SettingsOut(BaseModel):
     default_permission_mode: str = "ask_risky"      # S5a: as read (settings_service.default_permission_mode)
     model_roles_reset_notice: str = ""              # v0.1.64 ROUTE1: "pending" after 0086 cleared the old roles, then "seen"
     background_job_budget: str = "standard"
-    # Always off: there is no dollar limit since v0.1.67, and a window that doesn't know it reads a missing key as on.
-    # A PUT still carrying it or `task_usd_cap` is accepted and drops them. DELETE-BY: v0.1.69, once the window
-    # no longer reads it.
-    task_usd_cap_enabled: bool = False
     run_debug_retention_days: int = 30
     router_model: str = ""
     vision_model: str = ""

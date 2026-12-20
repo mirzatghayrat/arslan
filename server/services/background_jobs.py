@@ -312,7 +312,7 @@ def start_goal(conversation_id: str, task_id: str, spec, *, origin: str = "mac",
                left: bool = False) -> Job:
     """L7-3: the user pressed Start goal (or sent `/goal start`): the goal's not-started row runs as a job, its id
     the row's, its acceptance the goal's checks. The objective is the user's own words (S64-0: False). L7-4:
-    `resume` (the row's version) re-queues a goal the user resumed: the same row, a fresh budget of its tier and cap,
+    `resume` (the row's version) re-queues a goal the user resumed: the same row, a fresh budget of its tier,
     its saved progress carried; that progress is earlier output, so the job starts as having read outside content."""
     from server.services import goal_mode
     job = Job(job_id=task_id, conversation_id=conversation_id, goal=_goal(spec.objective),

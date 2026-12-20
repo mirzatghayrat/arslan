@@ -827,12 +827,12 @@
       },
       loop: {
         x: 260, y: 170, w: 262, h: 98, layer: '02 Core Engine',
-        title: 'Unified Agent Loop (Core)', sub: 'tool_loop.py · 64K Chunk · $2 Cap',
+        title: 'Unified Agent Loop (Core)', sub: 'tool_loop.py · 64K Chunk · Run Limits',
         files: 'server/orchestrator/tool_loop.py · arslan.py · parallel_reads.py · arslan/execution_budget.py',
-        plain: 'The central coordinator. It sends your goal to the model, runs approved tools, tracks time and spending caps, and keeps iterating until the job is done.',
+        plain: 'The central coordinator. It sends your goal to the model, runs approved tools, tracks time, token and step limits, records what it spends, and keeps iterating until the job is done.',
         dev: 'One Arslan single native tool-calling loop (replaced legacy multi-expert routing in 0.1.48). Supports 4-way parallel read calls, chunked 64K-char trimming, and soft/hard budget governance.',
-        ai: 'Core thesis: the model only proposes tool_calls while the host owns plans, budgets (default $2 / 120 calls / 80 tools / 1,800s), prefix-cache chunk cuts, and truncation rejection (truncated batches never run).',
-        limits: 'Approval wait time does not count against execution timeout; dollar cap tracks models with known pricing while token/call limits still apply to local models.'
+        ai: 'Core thesis: the model only proposes tool_calls while the host owns plans, budgets (default tier: 600K tokens / 120 requests / 80 tool calls / 1,800s), prefix-cache chunk cuts, and truncation rejection (truncated batches never run).',
+        limits: 'Approval wait time does not count against execution timeout; there is no dollar limit; token, request, tool-call and time limits apply to every model, local ones included, and spend is shown only for models with a known price.'
       },
       guards: {
         x: 542, y: 176, w: 192, h: 86, layer: '02 Delivery QA',
@@ -1238,7 +1238,7 @@
             title: 'Split independent work into bounded sub-sessions',
             nodes: ['loop', 'async_work'], secondary: ['sandbox'], wires: ['w-loop-async'], packetColor: 'primary',
             plain: 'For large tasks with separable parts, Arslan can delegate pieces to isolated sub-sessions working in their own folders and combine their reports afterward.',
-            dev: 'start_sub_session allows up to 4 children per chat, max depth 3, max 6 active per tree. Each writes only to sub/<name>/ under sandbox, routes approvals to the parent chat, and shares a 3x tree dollar budget.',
+            dev: 'start_sub_session allows up to 4 children per chat, max depth 3, max 6 active per tree. Each writes only to sub/<name>/ under sandbox, routes approvals to the parent chat, and runs under its own token, request, tool-call and time limits; the tree has no shared dollar limit.',
             ai: 'Preserves single-loop simplicity while enabling bounded parallel divide-and-conquer without persistent expert rosters.'
           },
           {

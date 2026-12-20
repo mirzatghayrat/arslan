@@ -21,7 +21,6 @@ import SshIdentityPanel from './SshIdentityPanel';
 import SshNodesPanel from './SshNodesPanel';
 import SandboxNetworkPanel from './SandboxNetworkPanel';
 import BrowserPanel from '../BrowserPanel';
-import { DEFAULT_TASK_USD_CAP } from '../../api/adapters';
 import type { VoiceMode } from '../../types';
 import type { PermissionMode } from '../../api/permissionMode';
 import { MODES } from '../modes/modes';
@@ -34,9 +33,6 @@ export const JOB_TIER_NUMBERS: Record<BackgroundJobBudget, { requests: number; t
   standard: { requests: 120, tools: 80, tokens: '600k', minutes: 30 },
   ample: { requests: 240, tools: 160, tokens: '1.2M', minutes: 60 },
 };
-
-/** K4a: per-task dollar caps offered, US$ (the server takes up to 100). */
-export const USD_CAPS = [0.5, 1, 2, 5, 10, 20];
 
 export interface AdvancedSectionProps {
   /** Diagnostic-telemetry opt-in. */
@@ -57,12 +53,6 @@ export interface AdvancedSectionProps {
   /** 0.1.43: where a background job wraps up. Optional so older hosts still render. */
   backgroundJobBudget?: BackgroundJobBudget;
   onBackgroundJobBudgetChange?: (value: BackgroundJobBudget) => void;
-  /** K4a: the per-task dollar cap (US$). Optional so older hosts still render. */
-  taskUsdCap?: number;
-  onTaskUsdCapChange?: (value: number) => void;
-  /** K4a: the dollar cap's off switch (default on). Off keeps the amount for when it is turned back on. */
-  taskUsdCapEnabled?: boolean;
-  onTaskUsdCapEnabledChange?: (value: boolean) => void;
   /** Directory the file tools may work in. Empty = unset = tools not offered. */
   workspaceDir: string;
   onWorkspaceDirChange: (value: string) => void;
@@ -117,10 +107,6 @@ export default function AdvancedSection({
   onSandboxSystemCertificatesChange,
   backgroundJobBudget = 'standard',
   onBackgroundJobBudgetChange,
-  taskUsdCap = DEFAULT_TASK_USD_CAP,
-  onTaskUsdCapChange,
-  taskUsdCapEnabled = true,
-  onTaskUsdCapEnabledChange,
   workspaceDir,
   onWorkspaceDirChange,
   workspaceOtherVolume = false,
@@ -476,42 +462,6 @@ export default function AdvancedSection({
           />
         </div>
         </>}
-        {/* K4a: the per-task dollar cap, on by default. A stored value outside the list is shown as itself. */}
-        {onTaskUsdCapChange && (
-        <div className="flex items-center justify-between gap-4 mt-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">{t('jobs.usdCapLabel')}</h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl" data-testid="task-usd-cap-desc">
-              {t('jobs.usdCapDesc')}
-            </p>
-            {!taskUsdCapEnabled && (
-              <p className="text-[12px] leading-snug text-muted-foreground mt-1 max-w-xl" data-testid="task-usd-cap-off-note">
-                {t('jobs.usdCapOffNote')}
-              </p>
-            )}
-          </div>
-          <div className="flex items-center gap-3 shrink-0">
-            {/* K4a (v0.1.64): off = no dollar cap; the amount stays stored, disabled, for when it is back on. */}
-            {onTaskUsdCapEnabledChange && (
-              <input
-                id="settings-task-usd-cap-enabled"
-                data-testid="settings-task-usd-cap-enabled"
-                type="checkbox"
-                aria-label={t('jobs.usdCapEnabledLabel')}
-                checked={taskUsdCapEnabled}
-                onChange={(e) => onTaskUsdCapEnabledChange(e.target.checked)}
-                className="kit-switch"
-              />
-            )}
-            <select data-testid="settings-task-usd-cap" aria-label={t('jobs.usdCapLabel')} value={taskUsdCap}
-              disabled={!taskUsdCapEnabled}
-              onChange={(e) => onTaskUsdCapChange(Number(e.target.value))}
-              className="rounded-lg border border-border bg-background px-2 py-1 text-xs text-foreground w-40 disabled:opacity-50 disabled:cursor-not-allowed">
-              {(USD_CAPS.includes(taskUsdCap) ? USD_CAPS : [...USD_CAPS, taskUsdCap].sort((a, b) => a - b))
-                .map((value) => <option key={value} value={value}>{`$${value.toFixed(2)}`}</option>)}
-            </select>
-          </div>
-        </div>)}
     </>)],
     ['browser', (<>
         {/* 0.1.42: moved here from the work panel's footer — this is the one

@@ -149,7 +149,10 @@ async def test_a_dollar_amount_is_no_limit_is_said_once_and_stays_in_the_objecti
     line = await _say(f"/goal {text}")
     said = runtime_messages.render("goal_no_dollar_limit", "en")
     assert line.count(said) == (1 if told else 0)
-    assert all(word in said for word in ("no dollar limit", "tokens", "requests", "time"))
+    assert all(word in said for word in ("no dollar limit", "tokens", "requests", "tool calls", "time"))
+    for locale, calls in {"zh": "工具调用次数", "ja": "ツール呼び出し回数", "es": "llamadas a herramientas",
+                          "de": "Werkzeugaufrufe", "fr": "appels d’outils"}.items():   # named in every language
+        assert calls in runtime_messages.render("goal_no_dollar_limit", locale)
     spec = GoalSpec.model_validate((await _row(execution_db)).privacy["goal_spec"])
     assert spec.objective == text and "Budget: standard." in line
     assert said not in await _say("/goal status")
