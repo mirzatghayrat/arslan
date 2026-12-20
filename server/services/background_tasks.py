@@ -543,9 +543,18 @@ async def _post(task: Task, note: str) -> None:
         stored = untrusted.job_result(f"{note}\n\nIts last lines:\n{tail}" if tail else note)
     else:
         stored = f"{note}\n\nIts last lines:\n{untrusted.wrap_tool_output(tail)}" if tail else note
-    message_id = await memory.add_message(task.conversation_id, "arslan", stored, display_content=shown)
+    record = ended_record(task)
+    message_id = await memory.add_message(task.conversation_id, "arslan", stored, display_content=shown,
+                                          background_end=json.dumps(record))
     run_registry.make_emit(task.conversation_id)(protocol.message(message_id, shown, "arslan")
-                                                 | {"background_task": task.id})
+                                                 | {"background_task": task.id, "background_end": record})
+
+
+def ended_record(task: Task) -> dict:
+    """The program's own record of how a task ended, as the window's quiet line shows it (never model text)."""
+    return {"id": task.id, "command": task.summary, "state": task.state, "exit_code": task.exit_code,
+            "stopped_by": task.stopped_by, "ran_s": round((task.ended or time.time()) - task.started, 1),
+            "log": str(task.log.path) if task.log.path else None}
 
 
 def _idle(conversation_id: str) -> bool:

@@ -124,6 +124,7 @@ from .versions._0106_rule_conversation import upgrade_sync as _m0106
 from .versions._0107_run_input_and_price import upgrade_sync as _m0107
 from .versions._0108_message_tool_results import upgrade_sync as _m0108
 from .versions._0109_drop_run_evaluations import upgrade_sync as _m0109
+from .versions._0110_message_background_end import upgrade_sync as _m0110
 
 # VERBATIM order from the old main.py boot chain — do NOT reorder/add/drop.
 MIGRATIONS: list[tuple[str, Callable]] = [
@@ -226,6 +227,7 @@ MIGRATIONS: list[tuple[str, Callable]] = [
     ("0107", _m0107),
     ("0108", _m0108),
     ("0109", _m0109),
+    ("0110", _m0110),
 ]
 
 

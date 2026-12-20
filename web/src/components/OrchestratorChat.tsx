@@ -13,6 +13,7 @@ import JobCard, { JobResultLabel } from './JobCard';
 import { GoalChip, GoalDraftingChip } from './GoalCard';
 import { BackgroundProcesses } from './BackgroundProcesses';
 import RememberedLine from './RememberedLine';
+import BackgroundEndLine from './BackgroundEndLine';
 import CapabilityResultLine from './capabilities/CapabilityResultLine';
 import PlanProposalCard from './projects/PlanProposalCard';
 import SandboxCard from './SandboxCard';
@@ -663,6 +664,7 @@ export default function OrchestratorChat({
             // 0.1.42: a background job's live card sits where the job was started.
             if (msg.jobId) return <JobCard key={msg.id} jobId={msg.jobId} goalMode={settings?.goal_mode === 'true'}
               onSend={sendMessage ? (line) => sendMessage(line) : undefined} />;
+            if (msg.backgroundEnd) return <BackgroundEndLine key={msg.id} end={msg.backgroundEnd} />;
             if (msg.capabilityResult) return <CapabilityResultLine key={msg.id} result={msg.capabilityResult} />;
             if (msg.planProposal) return <PlanProposalCard key={msg.id} projectId={msg.planProposal.projectId} proposal={msg.planProposal} />;
             if (msg.sandboxCard) return <SandboxCard key={msg.id} card={msg.sandboxCard} />;
