@@ -1436,8 +1436,7 @@
     "back": "回到「{{name}}」",
     "panel": "子会话",
     "open": "打开",
-    "spend": "已花 {{spent}}，上限 {{limit}}（每个任务 {{each}} × {{times}}）",
-    "spendNoLimit": "已花 {{spent}}，不限美元",
+    "spend": "已花 {{spent}}",
     "delete": {
       "title": "删除「{{name}}」？",
       "also_one": "也删掉它下面的 {{count}} 个子会话",

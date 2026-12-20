@@ -1622,7 +1622,7 @@ async def prepare_resume(task_id, expected_version, conversation_id, ctx, *, ins
                 if driver is not None and checked_driver(driver) != saved_driver:
                     raise TaskError("task_goal_changed")
                 start_version = expected_version    # a local, so the retry below starts again from the caller's version
-                if goal:                            # never a not-started row; a fresh budget of the goal's own tier and cap
+                if goal:                            # never a not-started row; a fresh budget of the goal's own tier
                     start_version = await repo.resume_goal(task_id, expected_version)
                 saved = await repo.latest_checkpoint(task_id)
                 value = await repo.start(task_id, start_version, explicit_resume=True)

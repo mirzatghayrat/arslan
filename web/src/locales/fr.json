@@ -1436,8 +1436,7 @@
     "back": "Revenir à « {{name}} »",
     "panel": "Sous-sessions",
     "open": "Ouvrir",
-    "spend": "Dépensé {{spent}}, limite {{limit}} ({{each}} par tâche × {{times}})",
-    "spendNoLimit": "Dépensé {{spent}}, pas de limite en dollars",
+    "spend": "Dépensé {{spent}}",
     "delete": {
       "title": "Supprimer « {{name}} » ?",
       "also_one": "Supprimer aussi sa sous-session",

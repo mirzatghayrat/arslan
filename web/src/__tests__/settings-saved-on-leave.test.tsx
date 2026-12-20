@@ -47,7 +47,7 @@ import type { AppSettings } from "../types";
 const base: AppSettings = {
   searchProvider: "tavily", searchBaseUrl: "", apiKeySearch: "tvly-••••", githubToken: "",
   language: "en", theme: "dark", telemetry: false, orchestratorShellEnabled: false,
-  defaultPermissionMode: "ask", backgroundJobBudget: "standard", taskUsdCap: 2, workspaceDir: "",
+  defaultPermissionMode: "ask", backgroundJobBudget: "standard", workspaceDir: "",
   heartbeatEnabled: false, heartbeatChecklist: "", lanDiscoveryEnabled: false, sshEnabled: false,
   defaultReadEnabled: true, voiceInputLocale: "", voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900,
   mcpServerEnabled: false,
@@ -85,6 +85,15 @@ describe("settings saved when leaving", () => {
     expect(h.onPersisted).toHaveBeenCalledWith({ orchestratorShellEnabled: true });
     await act(async () => { vi.advanceTimersByTime(5000); });
     expect(mockUpdateSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("the work budget tier, flipped just before leaving, is saved alone (no dollar limit rides along)", async () => {
+    const h = hook();
+    act(() => h.result.current.saveField({ backgroundJobBudget: "ample" }));
+    h.unmount();
+    await act(async () => {});
+    expect(mockUpdateSettings).toHaveBeenCalledTimes(1);
+    expect(mockUpdateSettings.mock.calls[0][0]).toEqual({ background_job_budget: "ample" });
   });
 
   it("flip, save finishes, then leave: no second save", async () => {

@@ -20,6 +20,7 @@ import Select from '../Select';
 import type { SelectOption } from '../Select';
 import ModelCombobox from '../ModelCombobox';
 import CapabilityBadges from './CapabilityBadges';
+import UnpricedNote from '../models/UnpricedNote';
 import ToolTransportWarning from './ToolTransportWarning';
 import { maskSecretForDisplay } from '../../lib/maskSecretForDisplay';
 
@@ -309,6 +310,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
           onRefresh={props.onModelRefresh}
           ariaLabel="Model"
         />
+        <UnpricedNote className="mt-1" provider={config.provider} model={config.model} />
         {props.showOllamaHint && (
           <p
             data-testid={`provider-config-ollama-hint-${index}`}

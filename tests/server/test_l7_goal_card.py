@@ -29,7 +29,7 @@ def _vector(name: str) -> dict:
     from pathlib import Path
     card = (Path(__file__).parents[2] / "docs/plans/0164/L7-goal-mode.md").read_text()
     line = next(line for line in card.splitlines() if line.strip().startswith(f"- {name}: `{{"))
-    return {**json.loads(line.split("`", 2)[1]), "cap_usd": None}      # no dollar limit since v0.1.67
+    return {k: v for k, v in json.loads(line.split("`", 2)[1]).items() if k != "cap_usd"}   # the card predates its removal
 
 
 # -- the frame -----------------------------------------------------------------------------------------------------

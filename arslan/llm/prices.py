@@ -155,6 +155,13 @@ def _row(table: dict, model: str):
     return match
 
 
+def is_unpriced(model: str | None, provider: str | None = None) -> bool:
+    """True when no response of this model can be priced: a named model with no row in PRICES (ollama is
+    free, not unpriced). A priced model that meets cache tokens with no cache row is still priced here:
+    only those responses come back unpriced (execution_budget's unpriced_requests counts them)."""
+    return bool(model) and provider != "ollama" and _row(PRICES, str(model)) is None
+
+
 def _int(value) -> int | None:
     return value if type(value) is int and value >= 0 else None
 

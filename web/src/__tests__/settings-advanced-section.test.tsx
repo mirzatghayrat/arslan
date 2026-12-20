@@ -155,54 +155,19 @@ describe("AdvancedSection · background job budget (0.1.43)", () => {
   });
 });
 
-describe("AdvancedSection · per-task dollar cap (K4a)", () => {
-  it("offers $0.50 to $20, shows the stored cap, and saves a new one", () => {
-    const onTaskUsdCapChange = vi.fn();
-    setup({ backgroundJobBudget: "standard", onBackgroundJobBudgetChange: vi.fn(), taskUsdCap: 2, onTaskUsdCapChange });
-    expect(screen.getByText("jobs.usdCapLabel")).toBeInTheDocument();
-    expect(screen.getByTestId("task-usd-cap-desc")).toHaveTextContent("jobs.usdCapDesc");
-    const select = screen.getByTestId("settings-task-usd-cap") as HTMLSelectElement;
-    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(
-      ["$0.50", "$1.00", "$2.00", "$5.00", "$10.00", "$20.00"]);
-    expect(select.value).toBe("2");
-    fireEvent.change(select, { target: { value: "5" } });
-    expect(onTaskUsdCapChange).toHaveBeenCalledWith(5);
+describe("AdvancedSection · no per-task dollar limit", () => {
+  it("shows the work budget tier and no dollar-limit control or text", () => {
+    setup({ backgroundJobBudget: "standard", onBackgroundJobBudgetChange: vi.fn() });
+    expect(screen.getByTestId("job-budget-desc")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-task-usd-cap")).toBeNull();
+    expect(screen.queryByTestId("settings-task-usd-cap-enabled")).toBeNull();
+    expect(screen.queryByTestId("task-usd-cap-desc")).toBeNull();
+    expect(screen.queryByText(/usdCap/)).toBeNull();
   });
 
-  it("shows $10.00, one of the choices, when no cap was passed in (the default)", () => {
-    setup({ backgroundJobBudget: "standard", onBackgroundJobBudgetChange: vi.fn(), onTaskUsdCapChange: vi.fn() });
-    const select = screen.getByTestId("settings-task-usd-cap") as HTMLSelectElement;
-    expect(select.value).toBe("10");
-    expect(Array.from(select.options).map((o) => o.textContent)).toContain("$10.00");
-  });
-
-  it("has an off switch, on by default, that saves and disables the amount", () => {
-    const onTaskUsdCapEnabledChange = vi.fn();
-    const base = { backgroundJobBudget: "standard" as const, onBackgroundJobBudgetChange: vi.fn(), taskUsdCap: 2,
-      onTaskUsdCapChange: vi.fn(), onTaskUsdCapEnabledChange };
-    setup(base);
-    const toggle = screen.getByTestId("settings-task-usd-cap-enabled") as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
-    expect((screen.getByTestId("settings-task-usd-cap") as HTMLSelectElement).disabled).toBe(false);
-    expect(screen.queryByTestId("task-usd-cap-off-note")).toBeNull();
-    fireEvent.click(toggle);
-    expect(onTaskUsdCapEnabledChange).toHaveBeenCalledWith(false);
-  });
-
-  it("when off, the amount is disabled but kept, and a line says the other limits still apply", () => {
-    setup({ backgroundJobBudget: "standard", onBackgroundJobBudgetChange: vi.fn(), taskUsdCap: 5,
-      onTaskUsdCapChange: vi.fn(), taskUsdCapEnabled: false, onTaskUsdCapEnabledChange: vi.fn() });
-    expect((screen.getByTestId("settings-task-usd-cap-enabled") as HTMLInputElement).checked).toBe(false);
-    const select = screen.getByTestId("settings-task-usd-cap") as HTMLSelectElement;
-    expect(select.disabled).toBe(true);
-    expect(select.value).toBe("5");
-    expect(screen.getByTestId("task-usd-cap-off-note")).toHaveTextContent("jobs.usdCapOffNote");
-  });
-
-  it("shows a stored cap outside the list as itself", () => {
-    setup({ backgroundJobBudget: "standard", onBackgroundJobBudgetChange: vi.fn(), taskUsdCap: 7.5, onTaskUsdCapChange: vi.fn() });
-    const select = screen.getByTestId("settings-task-usd-cap") as HTMLSelectElement;
-    expect(select.value).toBe("7.5");
-    expect(Array.from(select.options).map((o) => o.textContent)).toContain("$7.50");
+  it("is not in the settings registry, so settings search can't find it", async () => {
+    const { FIELD_HOMES } = await import("../components/settings/sectionRegistry");
+    expect(Object.keys(FIELD_HOMES).filter((k) => /usd|dollar/i.test(k))).toEqual([]);
+    expect(FIELD_HOMES["advanced.background_job_budget"]).toBe("background");
   });
 });

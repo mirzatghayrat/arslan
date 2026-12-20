@@ -1436,8 +1436,7 @@
     "back": "Volver a «{{name}}»",
     "panel": "Subsesiones",
     "open": "Abrir",
-    "spend": "Gastado {{spent}}, límite {{limit}} ({{each}} por tarea × {{times}})",
-    "spendNoLimit": "Gastado {{spent}}, sin límite en dólares",
+    "spend": "Gastado {{spent}}",
     "delete": {
       "title": "¿Eliminar «{{name}}»?",
       "also_one": "Eliminar también su subsesión",

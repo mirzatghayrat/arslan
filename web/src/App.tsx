@@ -776,7 +776,6 @@ export default function App() {
                 }}
                 conversationId={activeThreadId}
                 header={<><SubSessionBar conversationId={activeThreadId} threads={threads} meta={conversationIndex.meta}
-                  usdCap={settings.taskUsdCap} usdCapEnabled={settings.taskUsdCapEnabled !== false}
                   onOpen={(id) => openCardConversation(id, false)} />{header}</>}
                 footer={footer}
               />

@@ -98,13 +98,21 @@ describe("objective", () => {
 });
 
 describe("goal card", () => {
-  it("shows the round, n of m, spend against the cap, the tier and each receipt", () => {
+  it("shows the round, n of m, the spend with no limit, the tier and each receipt", () => {
     show(ACTIVE);
     expect(screen.getByTestId("goal-meta").textContent).toBe(
-      "jobs.goal.round:3jobs.goal.metOf:1|2jobs.goal.spend:0.41|2.00jobs.goal.tier.standard");
+      "jobs.goal.round:3jobs.goal.metOf:1|2jobs.goal.spend:0.41jobs.goal.tier.standard");
     expect(screen.getByTestId("goal-check-c1").textContent).toContain("october-summary.xlsx");
     expect(screen.getByTestId("goal-check-check-1").textContent).toContain("jobs.goal.exited:1");
     expect(screen.getByText("Reconcile the October invoices")).toBeInTheDocument();   // no check: line in the title
+  });
+
+  it("shows the spend alone, and nothing before the goal has started", () => {
+    show(ACTIVE);
+    expect(screen.getByTestId("goal-spend").textContent).toBe("jobs.goal.spend:0.41");
+    cleanup();
+    show({ ...ACTIVE, spend_usd: null });
+    expect(screen.queryByTestId("goal-spend")).toBeNull();
   });
 
   it("sends Pause and Note as chat lines, and Edit opens the same form", () => {

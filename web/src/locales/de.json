@@ -1436,8 +1436,7 @@
     "back": "Zurück zu „{{name}}“",
     "panel": "Teilgespräche",
     "open": "Öffnen",
-    "spend": "Ausgegeben {{spent}}, Limit {{limit}} (je Aufgabe {{each}} × {{times}})",
-    "spendNoLimit": "Ausgegeben {{spent}}, kein Dollar-Limit",
+    "spend": "Ausgegeben {{spent}}",
     "delete": {
       "title": "„{{name}}“ löschen?",
       "also_one": "Auch sein Teilgespräch löschen",

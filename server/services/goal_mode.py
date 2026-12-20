@@ -294,7 +294,6 @@ def goal_state(spec: GoalSpec, progress: GoalProgress | None, *, status: str, it
     files = spec.protected.files if spec.protected is not None else ()
     return {"status": status, "round": record.round, "met": sum(c["status"] == "passed" for c in checks),
             "total": len(checks), "spend_usd": spend_usd,
-            "cap_usd": None,        # no dollar limit since v0.1.67. DELETE-BY: v0.1.69, once the window's card drops it
             "tier": spec.tier,
             "blocker": record.blocker.model_dump(mode="json", exclude={"schema_version"}) if record.blocker else None,
             "step": record.step, "unprotected": unprotected(spec.protected),

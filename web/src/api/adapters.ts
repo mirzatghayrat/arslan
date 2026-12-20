@@ -35,16 +35,6 @@ function looksMasked(value: string): boolean {
  * `voice_conversation_start`, so a clamp that only lived in the adapter was a
  * clamp on the path nobody took.
  */
-/** The default per-task dollar cap; the server's DEFAULT_USD_CAP (arslan/execution_budget.py) is the same number. */
-export const DEFAULT_TASK_USD_CAP = 10;
-
-/** K4a: the per-task dollar cap as the server reads it (settings_service.task_usd_cap): $10 when unset or
- * unusable, at most $100. */
-export function readTaskUsdCap(raw: string | number | undefined): number {
-  const n = typeof raw === "number" ? raw : Number.parseFloat(raw ?? "");
-  return Number.isFinite(n) && n > 0 ? Math.min(100, n) : DEFAULT_TASK_USD_CAP;
-}
-
 /** v0.1.66 (7): a tool's time limit in seconds, 10-120; 20 when unset or unreadable (the server clamps the same way). */
 export function clampToolTimeoutS(raw: string | number | undefined): number {
   const n = typeof raw === "number" ? Math.trunc(raw) : Number.parseInt(raw ?? "", 10);
@@ -110,8 +100,6 @@ export function toUiSettings(backend: BackendAppSettings): Omit<AppSettings, "th
       ? backend.voice_mode : "push_to_talk") as AppSettings["voiceMode"],
     voiceEndpointSilenceMs: clampEndpointSilenceMs(backend.voice_endpoint_silence_ms),
     toolTimeoutS: clampToolTimeoutS(backend.tool_timeout_s),
-    taskUsdCap: readTaskUsdCap(backend.task_usd_cap),
-    taskUsdCapEnabled: backend.task_usd_cap_enabled ?? true,
     embeddingConfigId: backend.embedding_config_id ?? "",
   routerConfigId: backend.router_config_id ?? "",
   visionConfigId: backend.vision_config_id ?? "",
@@ -155,8 +143,6 @@ const SETTINGS_WIRE: Record<string, { key: keyof BackendAppSettings; to?: (v: un
   orchestratorShellEnabled: { key: "orchestrator_shell_enabled", to: (v) => (v ? "true" : "false") },
   defaultPermissionMode: { key: "default_permission_mode" },
   backgroundJobBudget: { key: "background_job_budget" },
-  taskUsdCap: { key: "task_usd_cap", to: (v) => String(v) },
-  taskUsdCapEnabled: { key: "task_usd_cap_enabled", to: (v) => (v as boolean) ?? true },
   workspaceDir: { key: "workspace_dir", to: (v) => (v as string) ?? "" },
   heartbeatEnabled: { key: "heartbeat_enabled", to: (v) => (v ? "true" : "false") },
   heartbeatChecklist: { key: "heartbeat_checklist", to: (v) => (v as string) ?? "" },
