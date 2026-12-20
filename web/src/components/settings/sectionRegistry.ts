@@ -108,7 +108,6 @@ export const FIELD_HOMES: Record<string, SettingsSectionId> = {
   'advanced.orchestrator_shell': 'abilities',
   'abilities.default_permission_mode': 'abilities',
   'advanced.background_job_budget': 'background',
-  'advanced.task_usd_cap': 'background',
   // S6: the old terminal-rules list (`advanced.terminal_rules`) and the outside-the-sandbox list fold into this one.
   'abilities.remembered_answers': 'abilities',
   'general.voice_mode': 'general',

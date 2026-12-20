@@ -8,20 +8,15 @@ import { threadDisplayTitle } from "../lib/threadTitles";
 import SubStatusIcon from "./SubStatusIcon";
 import { Button } from "./kit";
 
-/** Each tree's sub-sessions may spend this many times the per-task dollar limit together (sub_sessions.TREE_CAP_MULTIPLIER). */
-export const TREE_CAP_MULTIPLIER = 3;
-
 interface Thread { id: string; title: string; defaultTitle?: boolean }
 
 /** SUB5d (the approved mock), above a conversation's messages. In a sub-session: whose it is, with the way back. In a
  *  conversation that started sub-sessions: each one's status, name and an Open button, as a progress view that stays,
- *  and what the tree has spent against its limit (the per-task dollar limit × 3, as Settings → Advanced has it). */
-export default function SubSessionBar({ conversationId, threads, meta, usdCap, usdCapEnabled, onOpen }: {
+ *  and what the tree has spent. */
+export default function SubSessionBar({ conversationId, threads, meta, onOpen }: {
   conversationId: string;
   threads: Thread[];
   meta: Record<string, ConversationMeta | undefined>;
-  usdCap: number;
-  usdCapEnabled: boolean;
   onOpen: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -61,9 +56,7 @@ export default function SubSessionBar({ conversationId, threads, meta, usdCap, u
         </li>)}
       </ul>
       {spent !== null && <div className="mt-1 border-t border-border pt-1.5 text-[12px] tabular-nums text-subtle-foreground" data-testid="sub-session-spend">
-        {usdCapEnabled
-          ? t("subTree.spend", { spent: usd(spent), limit: usd(usdCap * TREE_CAP_MULTIPLIER), each: usd(usdCap), times: TREE_CAP_MULTIPLIER })
-          : t("subTree.spendNoLimit", { spent: usd(spent) })}
+        {t("subTree.spend", { spent: usd(spent) })}
       </div>}
     </section>}
   </div>;

@@ -161,7 +161,7 @@ def test_fmt_four_decimal_places():
 
 @pytest.mark.parametrize("model", ["claude-mythos-5-2", "claude-fable-5-2"])
 def test_the_current_mythos_and_fable_have_every_price(model):
-    """Without a row the dollar limit per task does nothing for the model: each request counts as unpriced."""
+    """Without a row the model's spend can't be shown: each request counts as unpriced."""
     usage = {"input_tokens": 1_000_000, "output_tokens": 1_000_000}
     assert usd_for_usage(model, usage) == pytest.approx(48.0)
     assert usd_for_usage(model, {**usage, "cache_read_input_tokens": 1_000_000}) == pytest.approx(48.2)
@@ -171,7 +171,7 @@ def test_the_current_mythos_and_fable_have_every_price(model):
 
 
 def test_every_claude_5_model_with_an_output_ceiling_has_its_prices():
-    """Mythos 5.2 once had its ceiling but no price, so the dollar limit didn't hold it."""
+    """Mythos 5.2 once had its ceiling but no price, so its spend wasn't shown."""
     claude_5 = [m for m in CLAUDE_MAX_OUTPUT if re.match(r"claude-[a-z]+-5", m)]
     assert "claude-mythos-5-2" in claude_5
     assert [m for m in claude_5 if m not in PRICES or m not in CACHE_PRICES] == []
