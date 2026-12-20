@@ -32,7 +32,7 @@
 <p>有些操作只有应用在前台才能完成，比如弹出菜单。这时 Hands 会等你打字停顿一秒，借用前台约一秒，期间所有显示器的边缘亮起蓝光，你这时按下的键先被保留，等你的应用回到前台后再补上。如果应用的窗口在另一个桌面上，Hands 会按同样的规则去那里，在工作结束、15 秒没有动作或你第一次输入时回来。较长的工作可以由后台任务请求接管屏幕，最多 30 分钟；任何键盘或鼠标输入都会让它暂停，直到你让它继续。“我离开时”默认关闭；打开后，三分钟没有输入，接管可以不经卡片开始。借用前台可以关闭，关闭后 Hands 会拒绝而不是借用。</p>
 <p class="evidence">源码：{{source:desktop/hands/src/capture.m|只取一个窗口，不写入任何地方}}；{{source:desktop/hands/src/borrow.rs|借用前台}}；{{source:desktop/hands/src/visit.rs|另一个桌面}}；{{source:desktop/hands/src/takeover.rs|接管与输入暂停}}；{{source:server/registry/hands_tools.py|聊天回复里的动作、批量与菜单}}；{{source:server/services/hands_service.py|设置 → Hands}}。</p>
 <h3>搜索与读取网页</h3>
-<p>自 0.1.63 起，<code>web_search</code> 首先使用这一回合所跑的模型自己的搜索：Anthropic 自己 API 上的 Claude 对话用 Anthropic 自己的网页搜索，DeepSeek 模型用 DeepSeek 的搜索。使用本地模型的对话绝不会把查询发给提供商自己的搜索。在设置中选择的 Tavily 或自托管 SearXNG，要么是唯一的搜索，要么是模型自己的搜索之后的备用；没有明确选择时，尽力而为的 DuckDuckGo 抓取排在最后。当某个搜索服务拒绝 Arslan 时，结果会说明搜索被拦截、什么也没有搜到，绝不会说“没有结果”。</p>
+<p>自 0.1.63 起，<code>web_search</code> 首先使用这一回合所跑的模型自己的搜索：Anthropic 自己 API 上的 Claude 对话用 Anthropic 自己的网页搜索，DeepSeek 模型用 DeepSeek 的搜索。使用本地模型的对话绝不会把查询发给提供商自己的搜索。在设置中选择的 Tavily 或自托管 SearXNG，在模型没有自带搜索或自带搜索失败时使用；没有明确选择时，尽力而为的 DuckDuckGo 抓取排在最后。当某个搜索服务拒绝 Arslan 时，结果会说明搜索被拦截、什么也没有搜到，绝不会说“没有结果”。模型自带搜索要付提供商每次搜索的费用，加上另一次便宜小模型的短调用（Claude Haiku 5.5 或 deepseek-v4-flash），两笔都计入花费。</p>
 <p>页面读取和浏览器保留对外访问的防护：本地名称、真实的私有地址以及含控制字符的主机会被拒绝。自 0.1.61 起，在代理或 VPN 用假地址（198.18.0.0/15）回答 DNS 的 Mac 上，通过 <code>https</code> 在 443 端口请求、且所有地址都落在该段内的名称会被放行，而对这类名称使用普通 http 或其他端口则被拒绝。对这样的名称，由代理决定请求实际去往哪里；仍然有效的是 TLS，它按真实名称校验。</p>
 <p class="evidence">源码：{{source:server/registry/executors.py|搜索顺序与被拦截的搜索}}；{{source:server/registry/search_providers.py|各提供商的搜索}}；{{source:server/registry/net_pin.py|对外访问防护与假 IP 例外}}。</p>
 <h3>为何有子会话</h3>

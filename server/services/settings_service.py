@@ -18,8 +18,6 @@ logger = logging.getLogger(__name__)
 # Plain (non-secret) keys returned verbatim.
 _PLAIN_KEYS = (
     "llm_provider", "llm_model", "llm_base_url", "language", "first_run_seen", "search_provider", "search_base_url",
-               # 0.1.63 D5: how a chosen Tavily / SearXNG is used: "" or "only" (as before D5) | "backup".
-               "search_provider_role",
                "orchestrator_shell_enabled",
                # S5a (migration 0098): the permission mode of a new conversation (`permissions.MODES`); it replaced
                # `shell_confirm_policy`.

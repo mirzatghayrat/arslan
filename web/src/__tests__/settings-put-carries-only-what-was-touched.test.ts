@@ -104,7 +104,6 @@ describe("every settings field the UI can edit is mappable", () => {
     const uiNameFor: Record<string, unknown> = {
       search_provider: { searchProvider: "duckduckgo" },
       search_base_url: { searchBaseUrl: "http://x" },
-      search_provider_role: { searchProviderRole: "backup" },
       language: { language: "en" },
       orchestrator_shell_enabled: { orchestratorShellEnabled: false },
       default_permission_mode: { defaultPermissionMode: "ask" },
