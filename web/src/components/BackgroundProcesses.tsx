@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Square, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { backgroundTasksApi, isRunning, type BackgroundTask, type BackgroundTaskList } from "../api/backgroundTasks";
+import { usePickerPlacement } from "./models/ConversationModelChip";
 
 /** L6 (#1266): the commands this conversation runs in the background, from the approved mock (states 1, 2, 6): a
  *  "Running" chip above the composer while anything runs here, opening a list with Stop on each row. Read from
  *  `GET /background-tasks` every few seconds while the chat is open (the list is small and local). */
 const POLL_MS = 3000;
+const PANEL_WIDTH = 448;
 
 export function duration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
@@ -32,6 +34,8 @@ export function BackgroundProcesses({ conversationId }: { conversationId: string
   const [list, setList] = useState<BackgroundTaskList | null>(null);
   const [open, setOpen] = useState(false);
   const [stopping, setStopping] = useState<Set<string>>(new Set());
+  const chipRef = useRef<HTMLButtonElement>(null);
+  const place = usePickerPlacement(open, chipRef, false, PANEL_WIDTH);
 
   const refresh = useCallback(() => {
     try {
@@ -60,15 +64,16 @@ export function BackgroundProcesses({ conversationId }: { conversationId: string
   if (!running.length && !open) return null;
   const now = Date.now() / 1000;
 
-  return <div className="relative self-start" data-testid="running">
-    <button type="button" data-testid="running-chip" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-      className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-primary/35 bg-primary/10 px-2 py-[3px] text-[10px] leading-snug">
+  return <div className="relative flex shrink-0" data-testid="running">
+    <button ref={chipRef} type="button" data-testid="running-chip" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+      title={t(open ? "running.hide" : "running.show")}
+      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-primary/35 bg-primary/10 px-2 py-[3px] text-[10px] leading-snug hover:border-primary/60">
       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${running.length ? "animate-pulse bg-emerald-500" : "bg-muted-foreground"}`} aria-hidden />
       <span className="font-semibold">{running.length ? t("running.chip", { count: String(running.length) }) : t("running.nothing")}</span>
-      <span className="text-muted-foreground underline">{open ? t("running.hide") : t("running.show")}</span>
     </button>
     {open && <div role="dialog" aria-label={t("running.title")} data-testid="running-panel"
-      className="absolute bottom-full left-0 z-20 mb-2 w-[min(36rem,90vw)] rounded-xl border border-border bg-background p-3 text-xs shadow-lg">
+      style={{ left: place.shiftX, maxHeight: place.maxHeight }}
+      className="absolute bottom-full z-20 mb-2 w-[min(28rem,calc(100vw-24px))] overflow-y-auto rounded-xl border border-border bg-background p-3 text-xs shadow-lg">
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="font-semibold">{running.length ? t("running.summary", { count: String(running.length) }) : t("running.nothing")}</span>
         {running.length > 1 && <button type="button" className="rounded-md border border-border px-2 py-0.5 hover:bg-muted"

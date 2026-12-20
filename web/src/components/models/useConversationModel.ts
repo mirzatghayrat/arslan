@@ -1,22 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchProviderModels } from "../../api/client";
 import { conversationModelApi, type EffectiveModel } from "../../api/conversationModel";
 import type { ContextParts, ModelInfo, ProviderConfig } from "../../api/client.types";
 import { useArslanStore } from "../../stores/arslanStore";
 import type { ModelChoice } from "./ModelPicker";
+import { providerCatalog, resetCatalogCache } from "./catalogCache";
 
 /** Sent with the conversation id and its new choice when its model changes, so every place showing it
  *  follows without another request (WB1-2: the chip under the composer and the one in Overview). */
 export const MODEL_CHANGED_EVENT = "arslan:conversation-model-changed";
 
-/** One catalog fetch per provider per window, shared by every chip (for the ring's context size). */
-const catalogs = new Map<number, Promise<ModelInfo[]>>();
-function catalog(id: number): Promise<ModelInfo[]> {
-  let p = catalogs.get(id);
-  if (!p) { p = Promise.resolve().then(() => fetchProviderModels(id)).then((r) => r.models).catch(() => []); catalogs.set(id, p); }
-  return p;
-}
-export function _resetChipCatalogs() { catalogs.clear(); }
+/** The ring's context size: the shared catalog, empty when it can't be read. */
+const catalog = (id: number): Promise<ModelInfo[]> => providerCatalog(id).catch(() => []);
+export function _resetChipCatalogs() { resetCatalogCache(); }
 
 /** PR 691's review (4): saves of a conversation's model in flight, so the composer holds a send that would race the row. */
 const SAVING_EVENT = "arslan:conversation-model-saving";

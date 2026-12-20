@@ -130,6 +130,7 @@ describe("the model under the composer", () => {
     chip();
     expect(screen.getByTestId("model-chip").textContent).toContain("deepseek · deepseek-chat");
     fireEvent.click(screen.getByTestId("model-chip"));
+    fireEvent.click(screen.getByTestId("model-all"));   // the main popover opens the full list
     fireEvent.click(screen.getByTestId("model-all-2"));
     const row = await screen.findByTestId("model-row-2-anthropic/claude-sonnet-4.5");
     await act(async () => { fireEvent.click(within(row).getAllByRole("button")[0]); });
@@ -202,6 +203,7 @@ describe("the model under the composer", () => {
     chip();
     await act(async () => {});
     fireEvent.click(screen.getByTestId("model-chip"));
+    fireEvent.click(screen.getByTestId("model-all"));   // the main popover opens the full list
     fireEvent.click(screen.getByTestId("model-all-2"));
     const row = await screen.findByTestId("model-row-2-anthropic/claude-sonnet-4.5");
     await act(async () => { fireEvent.click(within(row).getAllByRole("button")[0]); });
@@ -248,6 +250,7 @@ describe("the model under the composer", () => {
     chip();
     await waitFor(() => expect(screen.getByTestId("model-chip").textContent).toContain("gpt-4o-mini"));
     fireEvent.click(screen.getByTestId("model-chip"));
+    fireEvent.click(screen.getByTestId("model-all"));   // the main popover opens the full list
     fireEvent.click(screen.getByTestId("model-all-1"));
     const row = await screen.findByTestId("model-row-1-deepseek-chat");
     await act(async () => { fireEvent.click(within(row).getAllByRole("button")[0]); });
@@ -261,6 +264,7 @@ describe("the model under the composer", () => {
     chip();
     await act(async () => {});
     fireEvent.click(screen.getByTestId("model-chip"));
+    fireEvent.click(screen.getByTestId("model-all"));   // the main popover opens the full list
     fireEvent.click(screen.getByTestId("model-all-2"));
     const row = await screen.findByTestId("model-row-2-anthropic/claude-sonnet-4.5");
     await act(async () => { fireEvent.click(within(row).getAllByRole("button")[0]); });
@@ -285,6 +289,7 @@ describe("the model under the composer", () => {
     chip();
     await act(async () => {});
     fireEvent.click(screen.getByTestId("model-chip"));
+    fireEvent.click(screen.getByTestId("model-all"));   // the main popover opens the full list
     fireEvent.click(screen.getByTestId("model-all-2"));
     const row = await screen.findByTestId("model-row-2-anthropic/claude-sonnet-4.5");
     await act(async () => { fireEvent.click(within(row).getAllByRole("button")[0]); });
@@ -302,6 +307,7 @@ describe("the model under the composer", () => {
     rerender(<ConversationModelChip conversationId="c1" llmProviders={[]} onSetDefault={onSetDefault}
       configs={[cfg(1, "deepseek", "deepseek-chat", { last_health: "failed" }), configs[1]]} />);   // asks again; no answer yet
     fireEvent.click(screen.getByTestId("model-chip"));
+    fireEvent.click(screen.getByTestId("model-all"));   // the main popover opens the full list
     fireEvent.click(screen.getByTestId("model-all-2"));
     const row = await screen.findByTestId("model-row-2-anthropic/claude-sonnet-4.5");
     await act(async () => { fireEvent.click(within(row).getAllByRole("button")[0]); });
@@ -320,6 +326,7 @@ describe("the model under the composer", () => {
       await act(async () => {});
       const asked = conv.get.mock.calls.length;
       fireEvent.click(screen.getByTestId("model-chip"));
+      fireEvent.click(screen.getByTestId("model-all"));   // the main popover opens the full list
       fireEvent.click(screen.getByTestId("model-all-2"));
       const row = await screen.findByTestId("model-row-2-anthropic/claude-sonnet-4.5");
       await act(async () => { fireEvent.click(within(row).getAllByRole("button")[0]); });
@@ -342,6 +349,7 @@ describe("the model under the composer", () => {
       chip();
       await act(async () => {});
       fireEvent.click(screen.getByTestId("model-chip"));
+      fireEvent.click(screen.getByTestId("model-all"));   // the main popover opens the full list
       fireEvent.click(screen.getByTestId("model-all-2"));
       const row = await screen.findByTestId("model-row-2-anthropic/claude-sonnet-4.5");
       await act(async () => { fireEvent.click(within(row).getAllByRole("button")[0]); });
@@ -412,5 +420,29 @@ describe("模型分工", () => {
     const row = await screen.findByTestId("model-row-2-meta/llama-free");
     expect(within(row).getByTestId("model-why").textContent).toBe("models.noVision");
     expect(within(screen.getByTestId("model-row-2-anthropic/claude-sonnet-4.5")).queryByTestId("model-why")).toBeNull();
+  });
+});
+
+describe("the full list in Settings keeps its selection rules and is not cut", () => {
+  it("RolePicker opens the same list, picks one, and opens inward at the window's edge", async () => {
+    const onPick = vi.fn();
+    const w = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 820 });
+    try {
+      render(<RolePicker id="role-x" configs={configs} current={null} need="tools" onPick={onPick} />);
+      const btn = screen.getByTestId("role-x");
+      vi.spyOn(btn, "getBoundingClientRect").mockReturnValue({ top: 200, bottom: 230, left: 600, right: 700, width: 100, height: 30, x: 600, y: 200, toJSON: () => ({}) });
+      fireEvent.click(btn);
+      expect(screen.getByRole("dialog").style.left).toBe("-264px");        // 600 + 472 - 808
+      fireEvent.click(screen.getByTestId("model-all-2"));
+      const dead = await screen.findByTestId("model-row-2-old/no-tools");
+      fireEvent.click(within(dead).getAllByRole("button")[0]);
+      expect(onPick).not.toHaveBeenCalled();                              // a model the role cannot use stays disabled
+      fireEvent.click(within(screen.getByTestId("model-row-2-openai/gpt-4o-mini")).getAllByRole("button")[0]);
+      expect(onPick).toHaveBeenCalledWith({ configId: 2, model: "openai/gpt-4o-mini" });
+      expect(screen.queryByTestId("model-back")).toBeNull();               // no popover behind it here
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: w });
+    }
   });
 });

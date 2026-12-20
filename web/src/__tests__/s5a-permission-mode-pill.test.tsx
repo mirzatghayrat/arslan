@@ -91,6 +91,22 @@ describe("the pill", () => {
     expect(pill().textContent).toContain("modes.askRisky");
   });
 
+  it("the open menu closes when the line under its rows comes (it moves them)", async () => {
+    const saved = deferred<ModeState>();
+    api.get.mockResolvedValue(state({ own: "plan", chosen: "plan", mode: "plan" }));
+    api.set.mockReturnValue(saved.promise);
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().textContent).toBe("modes.plan"));
+    open();
+    fireEvent.click(rows()[2]);
+    open();
+    expect(rows()).toHaveLength(3);
+    await act(async () => { saved.resolve(state({ own: "full_access" })); });       // its parent holds it to ask_risky
+    expect(screen.queryByRole("menu")).toBeNull();
+    open();
+    expect(screen.getByTestId("permission-mode-narrowed")).toBeTruthy();
+  });
+
   it("a sub-session narrowed by its parent says so under the menu (Q4)", async () => {
     api.get.mockResolvedValue(state({ own: "full_access", chosen: "ask", mode: "ask" }));
     render(<Harness id="conv-1" />);

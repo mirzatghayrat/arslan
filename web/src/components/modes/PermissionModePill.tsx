@@ -4,6 +4,7 @@ import { ChevronDown, Info } from "lucide-react";
 import AnchoredPortal from "../AnchoredPortal";
 import { useDismissable } from "../../hooks/useDismissable";
 import { useMenuKeyboard } from "../../hooks/useMenuKeyboard";
+import { usePickerPlacement } from "../models/ConversationModelChip";
 import type { PermissionMode } from "../../api/permissionMode";
 import { listedModes, modeInfo } from "./modes";
 import type { PermissionModeControl } from "./usePermissionMode";
@@ -15,6 +16,7 @@ const HOVER_CLOSE_MS = 300;
 /** AnchoredPortal's default gap, and the margin kept from the window's edge. */
 const TIP_GAP = 6;
 const TIP_MARGIN = 8;
+const MENU_WIDTH = 320;
 
 /**
  * S5a: the conversation's permission mode, by the composer (both composers). The menu picks one of the three for this
@@ -22,7 +24,7 @@ const TIP_MARGIN = 8;
  * nobody chose that (the strip above says why).
  * Until the server answers it shows the default, dimmed, never the last conversation's mode.
  */
-export default function PermissionModePill({ pm }: { pm: PermissionModeControl }) {
+export default function PermissionModePill({ pm, bare }: { pm: PermissionModeControl; bare?: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   // The rows are fixed when the menu opens: an answer that arrives while it is open must not move another mode (Full
@@ -30,6 +32,8 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
   const [rows, setRows] = useState<ReturnType<typeof listedModes>>([]);
   const { anchorRef, floatingRef } = useDismissable<HTMLButtonElement, HTMLDivElement>(open, () => setOpen(false));
   const onMenuKey = useMenuKeyboard(open, anchorRef, floatingRef);
+  // The menu is 20rem wide: placed and shifted so a narrow window never cuts it.
+  const placement = usePickerPlacement(open, anchorRef, false, MENU_WIDTH);
   const [info, setInfo] = useState<InfoOpen>(null);
   const { anchorRef: infoAnchorRef, floatingRef: infoFloatingRef } =
     useDismissable<HTMLButtonElement, HTMLDivElement>(info !== null, () => setInfo(null));
@@ -85,7 +89,11 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
   const dot = modeInfo(forNow ? "ask" : chosen).dot;
   // A sub-session never runs wider than the one that started it (Q4).
   const narrowed = state?.own != null && state.own !== state.chosen && !unread;
-  const pillClass = `flex min-h-[44px] min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border bg-background/40 px-2.5 text-[11px] text-muted-foreground${state ? "" : " opacity-60"}`;
+  // Its line sits under the rows and moves them too (the menu hangs from its bottom).
+  const [wasNarrowed, setWasNarrowed] = useState(narrowed);
+  if (wasNarrowed !== narrowed) { setWasNarrowed(narrowed); setOpen(false); }
+  // In the composer's shared label the mode has no border or fill of its own (the label draws them).
+  const pillClass = `flex ${bare ? "min-h-[28px]" : "min-h-[44px] rounded-full border border-border bg-background/40"} min-w-0 max-w-full items-center gap-1.5 rounded-full px-2.5 text-[11px] text-muted-foreground${state ? "" : " opacity-60"}`;
 
   // SIDE-1 (user decision): a side chat only inherits its parent's mode, so it shows it with no menu to change it.
   if (pm.inherited) {
@@ -105,13 +113,14 @@ export default function PermissionModePill({ pm }: { pm: PermissionModeControl }
     <span className="relative flex min-w-0 max-w-full items-center gap-1.5">
       <button ref={anchorRef} type="button" onClick={() => { setRows(listedModes(chosen, unread)); setOpen((v) => !v); }} aria-haspopup="menu" aria-expanded={open}
         aria-label={t("modes.pillAria", { label })} title={label} data-testid="permission-mode-pill"
-        className={`${pillClass} hover:border-primary/40`}>
+        className={`${pillClass} ${bare ? "hover:text-foreground" : "hover:border-primary/40"}`}>
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
         <span className="truncate">{label}</span><ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-60" />
       </button>
       {saveFailed && <span role="alert" className="text-[10px] text-danger">{t("modes.saveFailed")}</span>}
-      {open && <div ref={floatingRef} role="menu" onKeyDown={onMenuKey}
-        className="absolute bottom-full left-0 z-50 mb-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-background p-1.5 shadow-lg">
+      {open && <div ref={floatingRef} role="menu" onKeyDown={onMenuKey} data-placement={placement.openBelow ? "below" : "above"}
+        style={{ maxHeight: placement.maxHeight, left: placement.shiftX }}
+        className={`absolute ${placement.openBelow ? "top-full mt-2" : "bottom-full mb-2"} z-50 w-80 max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-border bg-background p-1.5 shadow-lg`}>
         {rows.map((m, index) => {
           const ids = `${baseId}-${m.mode}`;
           const showing = info?.mode === m.mode;

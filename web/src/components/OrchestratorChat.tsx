@@ -606,9 +606,9 @@ export default function OrchestratorChat({
                       multi-config list became the source of truth, so the chip
                       rendered a bare "·" forever. */}
                   {/* 0.1.58 §6: this conversation's model — any model of any provider. */}
-                  <ConversationModelChip conversationId={conversationId ?? 'main'} configs={providerConfigs ?? []}
-                    llmProviders={llmProviders ?? []} onSetDefault={(id) => onSelectModel?.(id)} onManage={onOpenSettings} />
-                  <PermissionModePill pm={permissionMode} />
+                  <ConversationModelChip bare conversationId={conversationId ?? 'main'} configs={providerConfigs ?? []}
+                    llmProviders={llmProviders ?? []} onSetDefault={(id) => onSelectModel?.(id)} onManage={onOpenSettings}
+                    mode={<PermissionModePill bare pm={permissionMode} />} />
                 </div>
 
                 <button
@@ -620,7 +620,7 @@ export default function OrchestratorChat({
                       handleSendMessage(e);
                     }
                   }}
-                  className="shrink-0 p-1.5 bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-surface-raised/80 disabled:text-subtle-foreground rounded-lg transition-all flex items-center justify-center ml-1"
+                  className="shrink-0 h-8 w-8 bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-surface-raised/80 disabled:text-subtle-foreground rounded-full transition-all flex items-center justify-center ml-1"
                 >
                   <ArrowRight className="w-4 h-4" />
                 </button>
@@ -1046,7 +1046,6 @@ export default function OrchestratorChat({
             >
               <GoalChip />
               <GoalDraftingChip />
-              <BackgroundProcesses conversationId={conversationId ?? 'main'} />
               <AttachChips attachments={attachments} onRemove={attach.removeAt} />
               <ComposerInput
                 id="chat-message-input"
@@ -1059,13 +1058,16 @@ export default function OrchestratorChat({
                 className="block w-full bg-transparent text-xs text-foreground placeholder-subtle-foreground focus:outline-none resize-none font-sans leading-relaxed px-1 py-1.5"
               />
               <div className="composer-row flex-wrap gap-2">
-                <div data-testid="composer-input-tools" className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                {/* Wrapped upwards: in a narrow window the "N running" chip takes a line of its own when a command starts,
+                    and it must not push the mode button, with its menu open, under a press aimed at another mode. */}
+                <div data-testid="composer-input-tools" className="flex flex-wrap-reverse items-center gap-2 min-w-0 flex-1">
                   <AttachControl busy={attach.busy} onPickFiles={attach.addFiles} />
                   {micControl}
                   {/* 0.1.58 §6: the model picker sits under EVERY composer, not only the empty one. */}
-                  <ConversationModelChip conversationId={conversationId ?? 'main'} configs={providerConfigs ?? []}
-                    llmProviders={llmProviders ?? []} onSetDefault={(id) => onSelectModel?.(id)} onManage={onOpenSettings} />
-                  <PermissionModePill pm={permissionMode} />
+                  <ConversationModelChip bare conversationId={conversationId ?? 'main'} configs={providerConfigs ?? []}
+                    llmProviders={llmProviders ?? []} onSetDefault={(id) => onSelectModel?.(id)} onManage={onOpenSettings}
+                    mode={<PermissionModePill bare pm={permissionMode} />} />
+                  <BackgroundProcesses conversationId={conversationId ?? 'main'} />
                 </div>
                 {/* Right-side action group: composer-row is space-between, so stop
                     must share a wrapper with send to sit NEXT to it (not centered). */}
@@ -1081,7 +1083,7 @@ export default function OrchestratorChat({
                       aria-label={t('chat.stopRun')}
                       disabled={stopPending}
                       onClick={handleStopRun}
-                      className="p-2 bg-danger/15 text-danger hover:bg-danger/25 disabled:opacity-50 rounded-lg transition-all"
+                      className="flex h-8 w-8 items-center justify-center bg-danger/15 text-danger hover:bg-danger/25 disabled:opacity-50 rounded-full transition-all"
                     >
                       <Square className="w-4 h-4" fill="currentColor" />
                     </button>
@@ -1090,7 +1092,7 @@ export default function OrchestratorChat({
                     id="chat-send-submit"
                     type="submit"
                     disabled={!inputValue.trim() || savingModel}
-                    className="p-2 bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-surface-raised disabled:text-subtle-foreground disabled:opacity-50 font-bold uppercase rounded-lg transition-all"
+                    className="flex h-8 w-8 items-center justify-center bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-surface-raised disabled:text-subtle-foreground disabled:opacity-50 font-bold uppercase rounded-full transition-all"
                   >
                     <ArrowRight className="w-4 h-4" />
                   </button>

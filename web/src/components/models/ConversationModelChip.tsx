@@ -1,12 +1,14 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Cpu } from "lucide-react";
 import { updateProviderConfig } from "../../api/client";
 import { conversationModelApi } from "../../api/conversationModel";
 import type { ContextParts, ProviderConfig, ProviderOption } from "../../api/client.types";
 import { useDismissable } from "../../hooks/useDismissable";
+import { useMenuKeyboard } from "../../hooks/useMenuKeyboard";
 import { providerStatus, type ProviderStatus } from "../../lib/providerStatus";
 import ModelPicker, { type ModelChoice } from "./ModelPicker";
+import ModelPopover from "./ModelPopover";
 import { beginModelSave, useConversationModel } from "./useConversationModel";
 
 export { _resetChipCatalogs } from "./useConversationModel";
@@ -18,7 +20,8 @@ export const SAVE_TIMEOUT_MS = 15_000;
 export const PICKER_TOP_SAFE = 60;
 export const PICKER_MARGIN = 12;
 export const PICKER_GAP = 8;
-const PICKER_DIALOG_WIDTH = 456;
+export const PICKER_DIALOG_WIDTH = 456;
+const POPOVER_WIDTH = 380;
 
 export interface PickerPlacement {
   openBelow: boolean;
@@ -36,6 +39,7 @@ export function computePickerPlacement(
   viewportWidth: number,
   viewportHeight: number,
   preferBelow = false,
+  width = PICKER_DIALOG_WIDTH,
 ): PickerPlacement {
   const vh = Math.max(200, viewportHeight);
   const vw = Math.max(240, viewportWidth);
@@ -52,11 +56,34 @@ export function computePickerPlacement(
   const available = openBelow ? spaceBelow : spaceAbove;
   const maxHeight = Math.max(120, Math.min(cap, Math.floor(available)));
 
-  const dialogW = Math.min(PICKER_DIALOG_WIDTH, vw - PICKER_MARGIN * 2);
+  const dialogW = Math.min(width, vw - PICKER_MARGIN * 2);
   const overflowRight = anchorRect.left + dialogW - (vw - PICKER_MARGIN);
   const shiftX = overflowRight > 0 ? Math.max(PICKER_MARGIN - anchorRect.left, -overflowRight) : 0;
 
   return { openBelow, maxHeight, shiftX: Math.round(shiftX) };
+}
+
+/** Where a popover of this width opens, kept up to date while it is open (resize, scroll): the side with more room,
+ *  its height capped, and shifted in from either edge so a narrow window never cuts it. */
+export function usePickerPlacement(open: boolean, anchorRef: RefObject<HTMLElement | null>, below: boolean, width: number): PickerPlacement {
+  const [placement, setPlacement] = useState<PickerPlacement>(() => ({
+    openBelow: below, maxHeight: Math.floor((typeof window !== "undefined" ? window.innerHeight : 800) * 0.6), shiftX: 0,
+  }));
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = () => {
+      const el = anchorRef.current;
+      if (el) setPlacement(computePickerPlacement(el.getBoundingClientRect(), window.innerWidth, window.innerHeight, below, width));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [open, below, width, anchorRef]);
+  return placement;
 }
 
 /** The request, or a "timeout" error after SAVE_TIMEOUT_MS. When the timeout wins, `whenSettled` still runs once the
@@ -120,7 +147,7 @@ function Ring({ pct }: { pct: number }) {
  * message; "设为默认" makes it the default for new conversations. Beside it, how full the
  * context is (the last call's input against the model's context window).
  */
-export default function ConversationModelChip({ conversationId, configs, llmProviders, onSetDefault, onManage, below, noRing }: {
+export default function ConversationModelChip({ conversationId, configs, llmProviders, onSetDefault, onManage, below, noRing, bare, mode }: {
   conversationId: string; configs: ProviderConfig[]; llmProviders: ProviderOption[];
   /** Make this config primary (App refreshes the list). */
   onSetDefault: (configId: number) => Promise<void> | void;
@@ -129,6 +156,10 @@ export default function ConversationModelChip({ conversationId, configs, llmProv
   below?: boolean;
   /** WB1-2: no ring beside the chip (Overview shows the context as its own section). */
   noRing?: boolean;
+  /** The composer: no border of its own, it sits in the shared model + mode label. */
+  bare?: boolean;
+  /** With `bare`: the permission mode, drawn in the same small label after the model. */
+  mode?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -138,34 +169,22 @@ export default function ConversationModelChip({ conversationId, configs, llmProv
   const { choice, setChoice, refresh, current, lastInput, parts, pct: ringPct } = useConversationModel(conversationId, configs);
   // v0.1.64: a switch the server didn't store is never shown as made; the chip says why instead.
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [placement, setPlacement] = useState<PickerPlacement>(() => ({
-    openBelow: Boolean(below),
-    maxHeight: Math.floor((typeof window !== "undefined" ? window.innerHeight : 800) * 0.6),
-    shiftX: 0,
-  }));
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const measure = () => {
-      const el = anchorRef.current;
-      if (!el) return;
-      setPlacement(computePickerPlacement(el.getBoundingClientRect(), window.innerWidth, window.innerHeight, Boolean(below)));
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, true);
-    return () => {
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure, true);
-    };
-  }, [open, below, anchorRef]);
+  const ringPlace = usePickerPlacement(ringOpen, ringFloat.anchorRef, false, 256);
+  const [layer, setLayer] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const onMenuKey = useMenuKeyboard(open, anchorRef, menuRef, layer);
+  const placement = usePickerPlacement(open, anchorRef, Boolean(below), layer ? PICKER_DIALOG_WIDTH : POPOVER_WIDTH);
+  const toggle = () => { setLayer(false); setOpen((v) => !v); };
 
   const label = (c: ProviderConfig) => llmProviders.find((p) => p.key === c.provider)?.label ?? c.label ?? c.provider;
 
+  // The shared label: model, a thin divider, mode, in one rounded border. Outside the composer it adds nothing.
+  const labelClass = bare ? "flex min-w-0 max-w-full items-center rounded-full border border-border bg-background/40" : "contents";
+  const modeSlot = bare && mode ? <><span className="h-3.5 w-px shrink-0 bg-border" aria-hidden />{mode}</> : null;
   if (!current) {
-    return <button type="button" onClick={onManage} data-testid="model-chip-empty"
-      className="flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 font-mono text-[10px] text-subtle-foreground">
-      <Cpu className="h-3 w-3" />{t("settings.modelSwitcherNone")}</button>;
+    return <span className={labelClass} data-testid={bare ? "composer-label" : undefined}><button type="button" onClick={onManage} data-testid="model-chip-empty"
+      className={`flex items-center gap-1.5 px-2.5 py-1 font-mono text-[10px] text-subtle-foreground ${bare ? "rounded-full" : "rounded-full border border-border"}`}>
+      <Cpu className="h-3 w-3" />{t("settings.modelSwitcherNone")}</button>{modeSlot}</span>;
   }
   const cfg = configs.find((c) => c.id === current.configId)!;
   const pct = noRing ? null : ringPct;
@@ -239,13 +258,16 @@ export default function ConversationModelChip({ conversationId, configs, llmProv
 
   return (
     <span className="relative flex min-w-0 max-w-full items-center gap-1.5">
-      <button ref={anchorRef} type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="dialog" aria-expanded={open}
-        data-testid="model-chip"
-        title={health.status === "failed" && health.reason ? health.reason : `${label(cfg)} · ${current.model} — ${t("models.pick")}`}
-        className="flex min-w-0 max-w-[160px] @[520px]:max-w-[260px] items-center gap-1.5 rounded-full border border-border bg-background/40 px-2.5 py-1 font-mono text-[10px] text-muted-foreground hover:border-primary/40">
-        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT[health.status]}`} data-testid="model-chip-dot" data-status={health.status} />
-        <span className="truncate">{shortProvider(label(cfg))} · {current.model}</span><ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-60" />
-      </button>
+      <span className={labelClass} data-testid={bare ? "composer-label" : undefined}>
+        <button ref={anchorRef} type="button" onClick={toggle} aria-haspopup="dialog" aria-expanded={open}
+          data-testid="model-chip"
+          title={health.status === "failed" && health.reason ? health.reason : `${label(cfg)} · ${current.model} — ${t("models.pick")}`}
+          className={`flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-[10px] text-muted-foreground ${bare ? "max-w-[200px] @[520px]:max-w-[260px] hover:text-foreground" : "max-w-[160px] @[520px]:max-w-[260px] border border-border bg-background/40 hover:border-primary/40"}`}>
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT[health.status]}`} data-testid="model-chip-dot" data-status={health.status} />
+          <span className="truncate">{shortProvider(label(cfg))} · {current.model}</span><ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-60" />
+        </button>
+        {modeSlot}
+      </span>
       {saveError && <span role="alert" data-testid="model-chip-error" className="max-w-[260px] truncate text-[10px] text-danger" title={saveError}>
         {saveError}</span>}
       {pct != null && rows.length === 0 && <span className="flex items-center gap-1 text-[10px] text-subtle-foreground" title={t("models.context", { pct })} data-testid="context-ring">
@@ -256,7 +278,8 @@ export default function ConversationModelChip({ conversationId, configs, llmProv
           className="flex items-center gap-1 rounded-full text-[10px] text-subtle-foreground hover:text-foreground">
           <Ring pct={pct} />{pct}%</button>
         {ringOpen && <div ref={ringFloat.floatingRef} role="dialog" data-testid="context-breakdown"
-          className="absolute bottom-full left-0 z-50 mb-2 w-64 rounded-xl border border-border bg-background p-3 text-[11.5px] shadow-lg">
+          style={{ left: ringPlace.shiftX, maxHeight: ringPlace.maxHeight }}
+          className="absolute bottom-full z-50 mb-2 w-64 overflow-y-auto rounded-xl border border-border bg-background p-3 text-[11.5px] shadow-lg">
           <div className="font-medium text-foreground">{t("models.contextParts")}</div>
           <div className="mb-2 text-muted-foreground">{t("models.contextTotal", { tokens: fmt(lastInput!) })}</div>
           <ul className="space-y-1">
@@ -272,7 +295,10 @@ export default function ConversationModelChip({ conversationId, configs, llmProv
       {open && <div ref={floatingRef} role="dialog" data-placement={placement.openBelow ? "below" : "above"}
         style={{ maxHeight: placement.maxHeight, left: placement.shiftX }}
         className={`absolute ${placement.openBelow ? "top-full mt-2" : "bottom-full mb-2"} z-50 flex max-w-[calc(100vw-24px)] flex-col rounded-xl border border-border bg-background p-2 shadow-lg`}>
-        <ModelPicker constrained configs={configs} current={current} need="tools" onPick={(c) => void pick(c)} label={label} />
+        {layer
+          ? <ModelPicker constrained configs={configs} current={current} need="tools" onPick={(c) => void pick(c)} label={label} onBack={() => setLayer(false)} />
+          : <ModelPopover configs={configs} current={current} need="tools" onPick={(c) => void pick(c)} label={label}
+            onAll={() => setLayer(true)} menuRef={menuRef} onMenuKeyDown={onMenuKey} />}
         <div className="mt-1 flex shrink-0 items-center gap-2 border-t border-border px-2 pt-2 text-[11.5px] text-muted-foreground">
           <span className="flex-1">{t("models.thisConvOnly")}</span>
           {!isDefault && <button type="button" onClick={() => void useDefault()}
