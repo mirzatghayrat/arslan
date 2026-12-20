@@ -918,7 +918,7 @@ export type ArslanServerMessage =
   | { type: "lesson_learned"; lesson: { id: number; text: string; status: string; not_in_effect?: string | null } }
   // source "phone": the paired iPhone's message, shown live in a window open on its conversation.
   | { type: "message"; message_id: number; content: string; role: string; job_id?: string; outcome?: JobOutcome | null;
-      source?: string | null }
+      source?: string | null; run_id?: number | null; process?: ProcessSummary; files?: StoredArtifact[]; pictures?: StoredArtifact[] }
   // A card shown in more than one place (a background job's, or a turn the iPhone started)
   // was decided — by this window, another, or the phone — or expired: close this copy.
   | { type: "card_resolved"; call_id: string; outcome: "approved" | "declined" | "expired"; by?: "phone" | "mac" | "inbox" | "island" }

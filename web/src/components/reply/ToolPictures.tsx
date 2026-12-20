@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api/client";
 import type { StoredArtifact } from "../../api/client.types";
@@ -42,10 +42,13 @@ function ToolPicture({ file }: { file: StoredArtifact }) {
 export default function ToolPictures({ pictures = [] }: { pictures?: StoredArtifact[] }) {
   const { t } = useTranslation();
   const [all, setAll] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
+  // "more" goes with the click: the keyboard goes on from the first picture it brought, not from the page's top.
+  useEffect(() => { if (all) row.current?.children[INLINE_PICTURES]?.querySelector("button")?.focus(); }, [all]);
   if (!pictures.length) return null;
   const shown = all ? pictures : pictures.slice(0, INLINE_PICTURES);
   return (
-    <div className="flex flex-wrap items-start gap-2" data-testid="tool-pictures">
+    <div ref={row} className="flex flex-wrap items-start gap-2" data-testid="tool-pictures">
       {shown.map((p) => <ToolPicture key={p.filename} file={p} />)}
       {pictures.length > shown.length && <button type="button" onClick={() => setAll(true)} data-testid="tool-pictures-more"
         className="self-center text-[12px] text-subtle-foreground hover:text-foreground">{t("workbench.morePaths", { count: pictures.length - shown.length })} ›</button>}

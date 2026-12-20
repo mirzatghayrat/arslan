@@ -391,8 +391,13 @@ async def activity(db: AsyncSession, now: float | None = None) -> dict:
     files = 0
     directory = artifact_store.root()
     if directory.exists():
-        files = sum(1 for path in directory.glob("run_*.manifest.json")
-                    if path.stat().st_mtime >= midnight.timestamp() and b'"from_tool"' not in path.read_bytes())
+        for path in directory.glob("run_*.manifest.json"):
+            try:
+                today = path.stat().st_mtime >= midnight.timestamp()
+            except OSError:                     # deleted since it was listed
+                continue
+            if today and (item := artifact_store.read_manifest(path)):
+                files += len(artifact_store.deliverables([item]))
     # The cards waiting now, for the phone: the retired pocket's are answered on the Mac only (Q1 #4).
     from server.services import phone_ids
     waiting = desktop_status.awaiting_count(excluding=phone_ids.POCKET)

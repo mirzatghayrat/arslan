@@ -23,6 +23,9 @@ MAX_FILES = 32
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
 
+_MAX_MANIFEST_BYTES = 16_384
+_MANIFEST = re.compile(r"run_(\d+)_.*\.manifest\.json\Z", re.DOTALL)
+
 _stamp_lock = threading.Lock()
 _last_stamp = 0
 
@@ -189,6 +192,36 @@ def deliverables(items: list[dict]) -> list[dict]:
     return [item for item in items if not item.get("from_tool")]
 
 
+def read_manifest(path: str | Path, *, dir_fd: int | None = None) -> dict | None:
+    """A stored file's manifest, read within a bound and through no link; None for one that is gone or can't be read
+    (RecursionError: nested too deep), so one odd file never fails a whole pass over the folder."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+        with os.fdopen(fd, "rb") as stream:
+            item = json.loads(stream.read(_MAX_MANIFEST_BYTES) or b"")
+    except (OSError, ValueError, RecursionError):
+        return None
+    return item if isinstance(item, dict) else None
+
+
+def _tool_picture(manifest: str | Path, *, dir_fd: int | None = None) -> str | None:
+    """The file name of the tool's picture this manifest was written for, None when it is not one's: the mark counts
+    only in a manifest that names its own run and its own file."""
+    name = os.path.basename(manifest)
+    owner = _MANIFEST.match(name)
+    item = read_manifest(manifest, dir_fd=dir_fd) if owner else None
+    if not item or not item.get("from_tool"):
+        return None
+    run_id, filename = int(owner[1]), name.removesuffix(".manifest.json")
+    return filename if (item.get("run_id") == run_id and item.get("filename") == filename
+                        and safe_filename(run_id, filename)) else None
+
+
+def tool_picture_files(paths) -> set[Path]:
+    """The pictures connected servers' tools returned, each with its manifest, found by the manifests among `paths`."""
+    return {each for path in paths if (filename := _tool_picture(path)) for each in (path, path.with_name(filename))}
+
+
 def delete_tool_pictures(run_ids) -> int:
     """Delete the pictures connected servers' tools returned in these runs (`from_tool`), each with its manifest, and
     nothing else a run stored. How many went. Through one handle on the folder, following no link, as `read_owned`
@@ -203,18 +236,11 @@ def delete_tool_pictures(run_ids) -> int:
         return 0
     try:
         for name in os.listdir(directory):
-            owner = re.match(r"run_(\d+)_.*\.manifest\.json\Z", name, re.DOTALL)
+            owner = _MANIFEST.match(name)
             if not owner or int(owner[1]) not in wanted:
                 continue
-            run_id, filename = int(owner[1]), name.removesuffix(".manifest.json")
-            try:
-                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-                with os.fdopen(fd, "rb") as stream:
-                    item = json.loads(stream.read(16_384))
-                if (not isinstance(item, dict) or not item.get("from_tool") or item.get("run_id") != run_id
-                        or item.get("filename") != filename or not safe_filename(run_id, filename)):
-                    continue
-            except (OSError, ValueError):           # not a manifest `store_bytes` wrote: not known to be a picture
+            filename = _tool_picture(name, dir_fd=directory)
+            if filename is None:                    # not a manifest `store_bytes` wrote: not known to be a picture
                 continue
             try:
                 try:
@@ -224,7 +250,7 @@ def delete_tool_pictures(run_ids) -> int:
                 os.unlink(name, dir_fd=directory)
                 gone += 1
             except OSError as exc:
-                logger.warning("a tool's picture of run %d could not be deleted: %s", run_id, type(exc).__name__)
+                logger.warning("a tool's picture of run %d could not be deleted: %s", int(owner[1]), type(exc).__name__)
     finally:
         os.close(directory)
     return gone
@@ -273,7 +299,7 @@ def artifacts_by_run(run_ids: list[int] | None, *, per_run: int | None = 20,
             continue
     # The latest `per_run`: a long turn's last files are the ones its reply is about.
     def cap(items: list[dict]) -> list[dict]:
-        return items if per_run is None else items[len(items) - per_run:] if per_run > 0 else []
+        return items if per_run is None else items[-per_run:] if per_run > 0 else []
     out = {}
     for run_id, entries in found.items():
         items = final_versions(_in_order(entries))

@@ -88,6 +88,23 @@ def effective_risk(remote_host: str | None, command: str, argv: list, *, outside
     return terminal_policy.risk_grade(terminal_policy.as_shell(command, argv), outside=outside)
 
 
+async def reply_extras(db, run_ids: list[int]) -> dict[int, dict]:
+    """What a reply shows besides its words, by its run: a reload's rows and a background job's result as it is posted
+    (background_jobs._report) both carry it, so they show the same."""
+    from server.services import artifact_store, run_process
+    # 0.1.58 §1: each reply's footer row (steps, time, model, usage), so a reloaded
+    # conversation shows what a live one showed.
+    out = {run: {"process": row} for run, row in (await run_process.summaries(db, run_ids)).items()}
+    # 0.1.58 §2: and the files each reply produced (its file cards after a reload).
+    stored = await asyncio.to_thread(artifact_store.artifacts_by_run, run_ids, tool_pictures=True)
+    for run, items in stored.items():
+        if files := artifact_store.deliverables(items):
+            out.setdefault(run, {})["files"] = files
+        if pictures := [i for i in items if i.get("from_tool")]:
+            out.setdefault(run, {})["pictures"] = pictures
+    return out
+
+
 async def _history(conversation_id: str) -> list[dict]:
     async with db_session.AsyncSessionLocal() as db:
         rows = await db.execute(
@@ -96,16 +113,7 @@ async def _history(conversation_id: str) -> list[dict]:
             .order_by(ArslanMessage.id)
         )
         msgs = rows.scalars().all()
-        # 0.1.58 §1: each reply's footer row (steps, time, model, usage), so a reloaded
-        # conversation shows what a live one showed.
-        from server.services import run_process
-        process = await run_process.summaries(db, [m.run_id for m in msgs if m.run_id and m.role != "user"])
-    # 0.1.58 §2: and the files each reply produced (its file cards after a reload).
-    from server.services import artifact_store
-    files = await asyncio.to_thread(artifact_store.artifacts_by_run,
-                                    [m.run_id for m in msgs if m.run_id and m.role != "user"], tool_pictures=True)
-    pictures = {run: shown for run, items in files.items() if (shown := [i for i in items if i.get("from_tool")])}
-    files = {run: made for run, items in files.items() if (made := artifact_store.deliverables(items))}
+        made = await reply_extras(db, [m.run_id for m in msgs if m.run_id and m.role != "user"])
     return [
         {
             "message_id": m.id,
@@ -119,9 +127,7 @@ async def _history(conversation_id: str) -> list[dict]:
             "job_outcome": m.job_outcome,
             # Mobile bridge: "phone" when a paired iPhone sent it (shown "from iPhone").
             "source": m.source,
-            **({"process": process[m.run_id]} if m.role != "user" and m.run_id in process else {}),
-            **({"files": files[m.run_id]} if m.role != "user" and m.run_id in files else {}),
-            **({"pictures": pictures[m.run_id]} if m.role != "user" and m.run_id in pictures else {}),
+            **(made.get(m.run_id, {}) if m.role != "user" else {}),
         }
         for m in msgs
     ]

@@ -20,6 +20,7 @@ import asyncio
 import base64
 import logging
 import re
+import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
@@ -36,6 +37,9 @@ MAX_PICTURES = IMAGES_KEPT
 KINDS = frozenset({"png", "jpeg", "gif", "webp"})
 #: One picture's reading; the call's backstop (`MCPProxyExecutor.timeout_s`) has room for all of them.
 READ_BOUND_S = 10.0
+#: Held from the count of a run's files to the write (`_store`, in a thread): read-only calls run in parallel, and each
+#: would count the same files and pass the limit.
+_STORING = threading.Lock()
 _READERS = ThreadPoolExecutor(2, thread_name_prefix="mcp-pictures")
 #: 1280 x 16,384, the tallest full-page screenshot Chromium takes at that width. Below read_file's 40 million.
 MAX_PIXELS = 21_000_000
@@ -215,21 +219,22 @@ def _store(run_id: int, images: list[dict], source: dict, conversation_id: str |
     most = artifact_store.MAX_FILES // 2
     for image in images:
         data = base64.b64decode(image["data"])
-        files = artifact_store.list_artifacts(run_id)
-        if len(files) - len(artifact_store.deliverables(files)) >= most:
-            why = f"this answer already has {most} pictures from tools, the most one run keeps"
-        elif len(files) >= artifact_store.MAX_FILES:
-            why = f"this answer already has {artifact_store.MAX_FILES} files, the most one run can hold"
-        elif budget is not None and budget.artifact_bytes + len(data) > budget.limits.artifact_bytes:
-            why = f"it does not fit this turn's file budget ({budget.limits.artifact_bytes // 2**20} MB in all)"
-        else:
-            try:
-                kept.append(artifact_store.store_bytes(
-                    run_id, "tool-picture" + (".jpg" if image["mime_type"] == "image/jpeg" else ".png"), data,
-                    from_tool=source))
-            except (OSError, ValueError, BudgetExceeded) as exc:
-                logger.warning("mcp: a picture could not be kept (%s)", type(exc).__name__)
-                why = "it could not be saved"
+        with _STORING:
+            files = artifact_store.list_artifacts(run_id)
+            if len(files) - len(artifact_store.deliverables(files)) >= most:
+                why = f"this answer already has {most} pictures from tools, the most one run keeps"
+            elif len(files) >= artifact_store.MAX_FILES:
+                why = f"this answer already has {artifact_store.MAX_FILES} files, the most one run can hold"
+            elif budget is not None and budget.artifact_bytes + len(data) > budget.limits.artifact_bytes:
+                why = f"it does not fit this turn's file budget ({budget.limits.artifact_bytes // 2**20} MB in all)"
+            else:
+                try:
+                    kept.append(artifact_store.store_bytes(
+                        run_id, "tool-picture" + (".jpg" if image["mime_type"] == "image/jpeg" else ".png"), data,
+                        from_tool=source))
+                except (OSError, ValueError, BudgetExceeded) as exc:
+                    logger.warning("mcp: a picture could not be kept (%s)", type(exc).__name__)
+                    why = "it could not be saved"
     if conversation_id is not None and sub_sessions.deleted(conversation_id):
         artifact_store.delete_tool_pictures([run_id])
         return [], "this conversation was deleted"

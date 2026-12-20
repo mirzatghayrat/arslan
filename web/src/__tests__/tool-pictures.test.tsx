@@ -63,6 +63,21 @@ describe("pictures from a connected server's tool", () => {
     expect(await screen.findByAltText("Picture from Playwright's browser_take_screenshot")).toBeInTheDocument();
   });
 
+  it("shows a background job's pictures and files under its own result, never under the next reply", () => {
+    const frame = useArslanStore.getState().handleFrame as (f: unknown) => void;
+    const job = { ...picture(3), run_id: 8 }, report = { ...job, title: "report.md", filename: "run_8_report.md", from_tool: undefined };
+    frame({ type: "tool_call", tool: "mcp_1__shot", args_summary: "{}" });            // the job's frames come in between
+    frame({ type: "tool_result", tool: "mcp_1__shot", ok: true, summary: "ok", pictures: [job], artifacts: [report] });
+    frame({ type: "message", message_id: 4, role: "arslan", content: "job done", job_id: "j", outcome: "done", run_id: 8,
+      pictures: [job], files: [report] });
+    live();
+    expect(reply().pictures).toEqual([picture(1), picture(2)]);
+    expect(reply().files).toEqual([]);
+    const result = toUiMessages(useArslanStore.getState().items).find((m) => m.text === "job done")!;
+    expect(result.pictures).toEqual([job]);
+    expect(result.files).toEqual([report]);
+  });
+
   it("says when the stored copy is gone, and still where it came from", async () => {
     apiMock.downloadRunArtifact.mockRejectedValue(new Error("404"));
     render(<ReplyArtifacts pictures={[picture()]} />);
@@ -83,6 +98,7 @@ describe("pictures from a connected server's tool", () => {
     expect(screen.getAllByTestId("tool-picture")).toHaveLength(3);
     fireEvent.click(screen.getByTestId("tool-pictures-more"));
     await waitFor(() => expect(screen.getAllByTestId("tool-picture")).toHaveLength(5));
+    expect(screen.getAllByTestId("tool-picture")[3]).toContainElement(document.activeElement as HTMLElement);   // the first new one
   });
 
   it("is a picture in the run's replay too, not one of its saved files", async () => {
