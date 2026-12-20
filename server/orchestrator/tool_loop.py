@@ -1476,7 +1476,7 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
         resp = await _model_call(a, system, convo, current_request, tools=step_tools,
                                  schemas=schemas, forced=forced, state=turn_state, status=status,
                                  drops=drops, conversation_id=conversation_id, step=stream,
-                                 after_trim=lambda: finished_actions.note(state))
+                                 after_trim=lambda: finished_actions.note(state), trimmed=history_compacted)
     except TextShown:
         # K8a (⓪Plan Q2): part of the answer is out; resending would show it twice. The turn ends with
         # what was shown and says so, and the run records a failure (no `error` frame: the window
@@ -1552,8 +1552,7 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
         notes, wrap_up = await _step_notes(request, state, mode)
         at = len(notes)
         _fit_history(state, notes)
-        if state.history_compacted and (done := await finished_actions.note(state)) and not finished_actions.kept(
-                state, done):
+        if state.history_compacted and (done := await finished_actions.note(state)) and not finished_actions.kept(state):
             notes.append(done)
         _add_evidence(request, state, notes, at)
         _add_cleared_note(state, notes, at)

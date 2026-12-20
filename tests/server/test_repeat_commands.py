@@ -104,6 +104,43 @@ async def test_a_repeat_cut_short_by_a_quit_is_unknown_and_blocks_the_resume(exe
             await repo.start("again", (await repo.get("again")).version, explicit_resume=True)
 
 
+async def test_another_action_started_meanwhile_does_not_lose_the_success(execution_db):
+    """Two calls of one batch run side by side: the repeat of a send, and after it a first write. The repeat never ran,
+    so the send stays done, whatever the newest event of the task says."""
+    again = await _task(*SEND)
+    attempt, send = await again()
+    async with repository() as repo:
+        await repo.prepare_action("again", attempt, tool_key=WRITE[0], arguments=WRITE[1], effect=WRITE[2])
+    async with repository() as repo:
+        await repo.action_finished("again", attempt, send, status="failed", error_code="not_run")
+    async with execution_db() as db:
+        assert (await db.get(TaskAction, send)).status == "succeeded"
+
+
+async def test_a_repeat_that_did_nothing_keeps_the_proof_of_the_success_and_its_own_ending(execution_db):
+    from arslan.companion.contracts import ResourceRef
+    first, review = (ResourceRef(id=f"proof:{n}", kind="document", revision=1, locator=f"/{n}") for n in (1, 2))
+    again = await _task(*SEND)
+    for ended in ({"status": "succeeded", "evidence": (first,)}, {"status": "failed", "error_code": "not_run"}):
+        attempt, send = await again()
+        async with repository() as repo:
+            await repo.action_finished("again", attempt, send, **ended)
+    async with execution_db() as db:
+        row = await db.get(TaskAction, send)
+    assert row.status == "succeeded" and [proof["id"] for proof in row.evidence] == ["proof:1"]
+    await again()                                                      # running when the app quits; a review: not applied
+    async with repository() as repo:
+        await repo.recover_interrupted()
+    async with execution_db() as db:
+        version = (await db.get(TaskAction, send)).version
+    async with repository() as repo:
+        await repo.reconcile_action("again", send, expected_version=version, applied=False, evidence=(review,))
+    async with execution_db() as db:
+        assert (await db.get(TaskAction, send)).status == "succeeded"
+        told = (await db.scalars(select(TaskEvent.payload).where(TaskEvent.kind == "action_reconciled"))).one()
+    assert told["status"] == "not_applied"
+
+
 async def test_a_repeated_command_passes_the_gate_and_its_card_again(execution_db, monkeypatch):
     """The card is asked before each run, and a No to a repeat runs nothing."""
     answers, cards, ran, results = [True, True, False], [], [], []

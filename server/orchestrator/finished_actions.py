@@ -65,10 +65,16 @@ async def note(state: TurnState) -> str:
         more = sum(older.values()) - sum(count for _, count in older.most_common(COUNTED))
         lines.append("earlier: " + ", ".join(named) + (f", and {more} more" if more else ""))
     lines += [line for _, line in done[-LISTED:]]
-    return f"{HEAD}\n{untrusted.wrap_tool_output(chr(10).join(lines))}"
+    text = f"{HEAD}\n{untrusted.wrap_tool_output(chr(10).join(lines))}"
+    state.finished_told.add(text)
+    return text
 
 
-def kept(state: TurnState, text: str) -> bool:
-    """Whether an earlier step's status block still in the trajectory says exactly this (as `_evidence_kept`)."""
-    return not getattr(state.recovery, "legacy", False) and any(
-        isinstance(m, dict) and m.get("_status") and text in str(m.get("content") or "") for m in state.convo or [])
+def kept(state: TurnState) -> bool:
+    """Whether an earlier step's status block still in the trajectory holds a list (as `_evidence_kept`). An older list
+    is enough: a trim drops the oldest first, so the calls made after it are still there too. Only a whole list this
+    turn was given counts: a block also holds model-written text (a saved file's name), which can start like one."""
+    if getattr(state.recovery, "legacy", False):
+        return False
+    blocks = [str(m.get("content") or "") for m in state.convo or [] if isinstance(m, dict) and m.get("_status")]
+    return any(text in block for block in blocks for text in state.finished_told)
