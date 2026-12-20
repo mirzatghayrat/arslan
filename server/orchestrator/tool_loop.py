@@ -13,7 +13,7 @@ from arslan.runtime_policy import ProgressPolicy, bounded_history
 from server.orchestrator import run_trace
 from server.orchestrator.answer_salvage import _CHAT_TIMEOUT_S
 from server.orchestrator import (
-    answer_guards, command_gate, on_demand, tool_execute, tool_gates, turn_answer, turn_context)
+    answer_guards, command_gate, finished_actions, on_demand, tool_execute, tool_gates, turn_answer, turn_context)
 from server.orchestrator.command_gate import _scheduled_command_refused, refuses_commands
 from server.orchestrator.model_step import (
     _SENT_IS_FINAL, _SchemaDrops, _context_parts, _hiding, _model_call, _rendered_size, _rendered_tokens,
@@ -94,6 +94,8 @@ async def _adapter_for_turn(*, has_images: bool, conversation_id: str | None = N
 
 
 def _summarize_result(result: dict) -> str:
+    if result.get("picture_not_kept"):
+        return f"{result['picture_not_kept']} {_summarize_result({**result, 'picture_not_kept': None})}"
     if not result.get("ok"):
         return str(result.get("error") or "failed")
     if result.get("summary"):
@@ -167,11 +169,14 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
                         mcp_fail_counts: dict | None = None) -> dict:
     # Hands v2 screenshots (spec 2026-10-08-0157 §4.2-4.5): `images` go to the model as image
     # parts of this result and nowhere else - not the payload text, the trace, the run trace,
-    # the UI event or any file. The result everyone else sees says only that one was taken.
+    # the UI event or any file. The result everyone else sees says only that one was taken. Only a
+    # connected server's have a copy for the chat (`picture_files`: mcp/pictures.keep), named in the UI event alone.
     images = result.get("images") if isinstance(result.get("images"), list) else None
     image_label = str(result.get("image_label") or tool_key)
+    picture_files = result.get("picture_files") or []
     if "images" in result or "image_label" in result:
-        result = {k: v for k, v in result.items() if k not in ("images", "image_label")}
+        result = {k: v for k, v in result.items()
+                  if k not in ("images", "image_label", "picture_from", "picture_files")}
     web_feedback = _web_read_feedback(tool_key, args, result)
     if web_feedback is not None:
         result, raw_payload = web_feedback
@@ -195,6 +200,7 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     emit({"type": "tool_result", "tool": tool_key, "ok": bool(result.get("ok")),
           "summary": _summarize_result(result), "artifact": result.get("artifact"),
           "artifacts": result.get("artifacts") or [],
+          **({"pictures": picture_files} if picture_files else {}),
           # The phone's quick review (mobile bridge): recorded with the step, never framed.
           "review": tool_review.capture(tool_key, args, result),
           # v0.1.66 reply area: the sandbox stopped this command; the window's step says so ("被沙盒拦下")
@@ -672,7 +678,8 @@ async def _after(tool_key, args, result, assistant_content, turn: ToolTurn) -> d
     emit, tool_trace, convo = turn.emit, turn.tool_trace, turn.convo
     mcp_fail_counts, mcp_hint_logged = turn.mcp_fail_counts, turn.mcp_hint_logged
     conversation_id, log_events = turn.conversation_id, turn.log_events
-    out = _record_tool_result(tool_key, args, result, emit, tool_trace,
+    from server.mcp import pictures
+    out = _record_tool_result(tool_key, args, await pictures.keep(result), emit, tool_trace,
                               assistant_content, convo, mcp_fail_counts=mcp_fail_counts)
     if (log_events and mcp_fail_counts is not None and mcp_hint_logged is not None
             and mcp_fail_counts.get(tool_key, 0) >= _MCP_FAIL_HINT_AT
@@ -867,6 +874,49 @@ async def _tool_timeout_s() -> float:
         return TOOL_TIMEOUT_S
 
 
+#: The ending of `_picture_refused`: a turn's `stop_reason`, its task's reason and its receipt's `finish`.
+PICTURE_REFUSED = "picture_refused_after_steps"
+
+
+async def _picture_refused(request: TurnRequest, state: TurnState, exc: Exception) -> dict | None:
+    """The model refused the turn's picture after steps had started: the turn ends here, saying so. None when that
+    isn't what happened, or nothing had started: the caller then runs the loop again without the picture
+    (`arslan._answer_dispatch`). Never after a step, reads included: the new run would know nothing of the steps done,
+    and the model would do them again (a message sent twice). If the recorded endings show this is common, the way
+    forward is to go on with the steps already done and the picture removed, not to bring the restart back."""
+    from server.services import ocr_fallback, personal_context, runtime_messages
+    from server.services.task_repository import repository
+    if not (request.has_images and ocr_fallback.model_refused_the_image(str(exc))):
+        return None
+    runtime, started = state.acceptance_runtime, len(state.tool_trace)
+    if runtime is not None:
+        async with repository() as repo:
+            started = state.host_steps + await repo.steps_started(runtime.task_id, runtime.attempt_id)
+    if not started:
+        return None
+    logger.warning("picture refused after %s steps; the turn ends without a restart", started)
+    if runtime is not None and not runtime.pause_reason:
+        runtime.pause_reason = PICTURE_REFUSED      # not `_stop_for_limit`: a saved file doesn't make this turn done
+    await personal_context.note_request(history=len(request.history or ()), finish=PICTURE_REFUSED, kind="normal")
+    text = runtime_messages.render("picture_refused_after_steps", await runtime_messages.selected_locale(), count=started)
+    return {"final": _after_shown(request, state, text), "escalation": None, "tool_trace": state.tool_trace,
+            "stop_reason": PICTURE_REFUSED, "history_compacted": state.history_compacted}
+
+
+def _after_shown(request: TurnRequest, state: TurnState, text: str) -> str:
+    """The host's closing `text`, shown after what this turn already showed; returns the whole reply."""
+    turn_text = state.turn_text
+    if turn_text is not None:
+        # #1128: after a folded tool step, the latest such text that passes the answer checks
+        turn_text.settle(lambda shown: answer_guards._stands(shown, state.tool_trace, state.wired_keys))
+        if turn_text.parts:
+            turn_text.append(text, answer=False)    # K8a: after what this turn already showed
+            return turn_text.text
+    if text:
+        request.on_chunk(text)
+    return text
+
+
 @governed
 async def run_native(**kwargs) -> dict:
     """One answer turn: `_run_native` below, plus completion first at the hard stop
@@ -933,15 +983,7 @@ async def run_native(**kwargs) -> dict:
         task = current_task()
         if task is not None:
             _stop_for_limit(task, "task_budget_exhausted", trace)
-        if (turn_text := state.turn_text) is not None:
-            # #1128: after a folded tool step, the latest such text that passes the answer checks
-            turn_text.settle(lambda shown: answer_guards._stands(shown, trace, state.wired_keys))
-        if turn_text is not None and turn_text.parts:
-            turn_text.append(text, answer=False)    # K8a: after what this turn already showed
-            text = turn_text.text
-        elif text:
-            request.on_chunk(text)
-        return {"final": text, "escalation": None, "tool_trace": trace,
+        return {"final": _after_shown(request, state, text), "escalation": None, "tool_trace": trace,
                 "stop_reason": "task_budget_exhausted", "history_compacted": False,
                 "external_seen": _untrusted.external_seen()}
     except asyncio.CancelledError:
@@ -953,6 +995,11 @@ async def run_native(**kwargs) -> dict:
                 and wall_clock_expired()):
             background_jobs.note_wall_closing(await _stop_records(request, state))
         raise
+    except Exception as exc:
+        ended = await _picture_refused(request, state, exc)
+        if ended is None:
+            raise
+        return {**ended, "external_seen": _untrusted.external_seen()}
     finally:
         # First, so a raise below (end_turn, record_outside) can't leak this run's limits or turn into the run around it.
         this_run.end()                 # #1124 review: a later run's strike counts as a second only after this
@@ -1403,7 +1450,7 @@ def _fit_history(state: TurnState, notes: list[str]) -> None:
                      "content; request smaller sequential reads or disclose the limitation within remaining budgets.")
     history_compacted = history_compacted or compacted
     if history_compacted:
-        notes.append("Earlier conversation turns were compacted. Do not repeat completed effects." + (
+        notes.append("Earlier conversation turns were compacted." + (
             " Saved task progress and owned outputs remain available through task_progress."
             if "task_progress" in wired_keys else
             " task_progress is not available in this turn; do not invent a call to it."))
@@ -1459,7 +1506,8 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     try:
         resp = await _model_call(a, system, convo, current_request, tools=step_tools,
                                  schemas=schemas, forced=forced, state=turn_state, status=status,
-                                 drops=drops, conversation_id=conversation_id, step=stream)
+                                 drops=drops, conversation_id=conversation_id, step=stream,
+                                 after_trim=lambda: finished_actions.note(state), trimmed=history_compacted)
     except TextShown:
         # K8a (⓪Plan Q2): part of the answer is out; resending would show it twice. The turn ends with
         # what was shown and says so, and the run records a failure (no `error` frame: the window
@@ -1537,6 +1585,8 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
         notes, wrap_up = await _step_notes(request, state, mode)
         at = len(notes)
         _fit_history(state, notes)
+        if state.history_compacted and (done := await finished_actions.note(state)) and not finished_actions.kept(state):
+            notes.append(done)
         _add_evidence(request, state, notes, at)
         _add_cleared_note(state, notes, at)
         reply = await _request(request, state, mode, notes)

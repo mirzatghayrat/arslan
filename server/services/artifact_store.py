@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -16,9 +17,14 @@ import time
 import uuid
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
+
 MAX_FILES = 32
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
+
+_MAX_MANIFEST_BYTES = 16_384
+_MANIFEST = re.compile(r"run_(\d+)_.*\.manifest\.json\Z", re.DOTALL)
 
 _stamp_lock = threading.Lock()
 _last_stamp = 0
@@ -50,7 +56,11 @@ def safe_filename(run_id: int, filename: str) -> bool:
             and not filename.endswith(".manifest.json"))
 
 
-def store_bytes(run_id: int, title: str, data: bytes, *, logical_key: str | None = None) -> dict:
+def store_bytes(run_id: int, title: str, data: bytes, *, logical_key: str | None = None,
+                from_tool: dict | None = None) -> dict:
+    """`from_tool`: {server, tool} of a picture a connected server's tool returned (mcp/pictures.keep). The chat shows
+    it with that source; it is nobody's deliverable (`deliverables`), and it goes with its conversation
+    (`delete_tool_pictures`)."""
     if run_id <= 0 or len(data) > MAX_FILE_BYTES:
         raise ValueError("invalid artifact owner or oversized file")
     if logical_key is not None and (not isinstance(logical_key, str) or re.fullmatch(r"[a-f0-9]{64}", logical_key) is None):
@@ -75,6 +85,7 @@ def store_bytes(run_id: int, title: str, data: bytes, *, logical_key: str | None
         "url": f"/api/v1/runs/{run_id}/artifacts/{filename}",
         # v0.1.64 BR2: storage order. Filenames carry a random id, so they do not sort by time.
         "stored_at_ns": _stamp(),
+        **({"from_tool": from_tool} if from_tool else {}),
     }
     # UUID + exclusive create: never overwrite another deliverable or a planted link.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -176,6 +187,75 @@ def list_artifacts(run_id: int) -> list[dict]:
     return _in_order(found)
 
 
+def deliverables(items: list[dict]) -> list[dict]:
+    """What the run made, without the pictures connected servers' tools returned."""
+    return [item for item in items if not item.get("from_tool")]
+
+
+def read_manifest(path: str | Path, *, dir_fd: int | None = None) -> dict | None:
+    """A stored file's manifest, read within a bound and through no link; None for one that is gone or can't be read
+    (RecursionError: nested too deep), so one odd file never fails a whole pass over the folder."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+        with os.fdopen(fd, "rb") as stream:
+            item = json.loads(stream.read(_MAX_MANIFEST_BYTES) or b"")
+    except (OSError, ValueError, RecursionError):
+        return None
+    return item if isinstance(item, dict) else None
+
+
+def _tool_picture(manifest: str | Path, *, dir_fd: int | None = None) -> str | None:
+    """The file name of the tool's picture this manifest was written for, None when it is not one's: the mark counts
+    only in a manifest that names its own run and its own file."""
+    name = os.path.basename(manifest)
+    owner = _MANIFEST.match(name)
+    item = read_manifest(manifest, dir_fd=dir_fd) if owner else None
+    if not item or not item.get("from_tool"):
+        return None
+    run_id, filename = int(owner[1]), name.removesuffix(".manifest.json")
+    return filename if (item.get("run_id") == run_id and item.get("filename") == filename
+                        and safe_filename(run_id, filename)) else None
+
+
+def tool_picture_files(paths) -> set[Path]:
+    """The pictures connected servers' tools returned, each with its manifest, found by the manifests among `paths`."""
+    return {each for path in paths if (filename := _tool_picture(path)) for each in (path, path.with_name(filename))}
+
+
+def delete_tool_pictures(run_ids) -> int:
+    """Delete the pictures connected servers' tools returned in these runs (`from_tool`), each with its manifest, and
+    nothing else a run stored. How many went. Through one handle on the folder, following no link, as `read_owned`
+    reads. The picture goes first: one that can't be deleted keeps its manifest, so the next pass finds it again. It is
+    logged and the rest still go."""
+    wanted, gone = set(run_ids), 0
+    if not wanted:
+        return 0
+    try:
+        directory = os.open(root(), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return 0
+    try:
+        for name in os.listdir(directory):
+            owner = _MANIFEST.match(name)
+            if not owner or int(owner[1]) not in wanted:
+                continue
+            filename = _tool_picture(name, dir_fd=directory)
+            if filename is None:                    # not a manifest `store_bytes` wrote: not known to be a picture
+                continue
+            try:
+                try:
+                    os.unlink(filename, dir_fd=directory)
+                except FileNotFoundError:
+                    pass
+                os.unlink(name, dir_fd=directory)
+                gone += 1
+            except OSError as exc:
+                logger.warning("a tool's picture of run %d could not be deleted: %s", int(owner[1]), type(exc).__name__)
+    finally:
+        os.close(directory)
+    return gone
+
+
 def final_versions(items: list[dict]) -> list[dict]:
     """v0.1.64 BR2 / M3 #12: one entry per file, its last version, from a list in storage order.
     `write_file` / `edit_file` store a snapshot on every write and `attach_file` stores the file
@@ -193,11 +273,13 @@ def final_versions(items: list[dict]) -> list[dict]:
     return [item for index, item in enumerate(items) if index in keep]
 
 
-def artifacts_by_run(run_ids: list[int] | None, *, per_run: int | None = 20) -> dict[int, list[dict]]:
+def artifacts_by_run(run_ids: list[int] | None, *, per_run: int | None = 20,
+                     tool_pictures: bool = False) -> dict[int, list[dict]]:
     """0.1.58 §2: the files several runs produced, in ONE pass over the folder (history rows
     carry each reply's files, so a reloaded reply shows its file cards). One card per file:
     each run's final versions (BR2), the latest `per_run` of them. `run_ids=None` is every run and
-    `per_run=None` no cap (the phone's per-conversation file counts); `per_run=0` is none."""
+    `per_run=None` no cap (the phone's per-conversation file counts); `per_run=0` is none.
+    Pictures from connected servers' tools come only with `tool_pictures`, after the files and with a cap of their own."""
     wanted = None if run_ids is None else {i for i in run_ids if isinstance(i, int) and i > 0}
     found: dict[int, list[tuple[int, str, dict]]] = {}
     if wanted is not None and not wanted or not root().is_dir():
@@ -217,8 +299,13 @@ def artifacts_by_run(run_ids: list[int] | None, *, per_run: int | None = 20) -> 
             continue
     # The latest `per_run`: a long turn's last files are the ones its reply is about.
     def cap(items: list[dict]) -> list[dict]:
-        return items if per_run is None else items[len(items) - per_run:] if per_run > 0 else []
-    return {run_id: cap(final_versions(_in_order(entries))) for run_id, entries in found.items()}
+        return items if per_run is None else items[-per_run:] if per_run > 0 else []
+    out = {}
+    for run_id, entries in found.items():
+        items = final_versions(_in_order(entries))
+        out[run_id] = cap(deliverables(items)) + (
+            cap([i for i in items if i.get("from_tool")]) if tool_pictures else [])
+    return out
 
 
 def read_owned(run_id: int, filename: str) -> tuple[dict, bytes]:

@@ -108,7 +108,8 @@ async def _find(db, run_id: int) -> _Turn:
     if any(first.id < row.id < reply.id and row.role == "arslan" and row.run_id is not None
            and row.job_outcome is None for row in rows):
         raise Refused("not_own_turn")
-    runs = {row.run_id for row in rows if row.run_id is not None} | {run_id}
+    # Never a job's run, which its posted result carries: it may be an earlier turn's job, and what that saved stays.
+    runs = {row.run_id for row in rows if row.run_id is not None and row.job_outcome is None} | {run_id}
     # A turn's task starts just before its message is stored: found by its runs; a task started after
     # the first message that has no run yet, by its time.
     holders = ", ".join(str(int(r)) for r in runs)

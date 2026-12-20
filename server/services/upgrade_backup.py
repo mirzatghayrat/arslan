@@ -6,7 +6,7 @@ import tempfile
 from uuid import uuid4
 import hashlib
 
-from server.services import backup
+from server.services import artifact_store, backup
 
 ERROR = "database_upgrade_backup_failed"
 _prepared: dict[tuple, tuple[Path, str]] = {}
@@ -21,8 +21,9 @@ def check_space(database: Path, *, include_uploads: bool = True) -> None:
     """Room for the backup: three times what it will hold, and 64 MiB. D4: the pasted pictures (`backup.OPTIONAL_DIRS`)
     count only where the backup takes them: never for the upgrade backup (`include_uploads=False`), and for a regular
     one only within the backup's limits (past them it skips the folder). A link among them is left out, as the backup
-    leaves it, never a refusal."""
+    leaves it, never a refusal. Tools' pictures (`backup.TOOL_PICTURES`) the same, with everything that must be there."""
     size = database.stat().st_size
+    must, must_files, pictures = size, 1, []
     for name in backup.ASSET_DIRS:
         optional = name in backup.OPTIONAL_DIRS
         if optional and not include_uploads:
@@ -35,6 +36,7 @@ def check_space(database: Path, *, include_uploads: bool = True) -> None:
         if root.exists():
             files = 0
             folder = 0
+            aside = artifact_store.tool_picture_files(root.rglob("*.manifest.json")) if name == "artifacts" else ()
             for path in root.rglob("*"):
                 if path.is_symlink():
                     if optional:
@@ -42,6 +44,9 @@ def check_space(database: Path, *, include_uploads: bool = True) -> None:
                     raise ValueError("unsafe asset")
                 if path.is_file():
                     one = path.stat().st_size
+                    if path in aside:
+                        pictures.append(one)
+                        continue
                     if optional and one > backup.MAX_FILE:
                         folder = None
                         break
@@ -50,6 +55,10 @@ def check_space(database: Path, *, include_uploads: bool = True) -> None:
             if optional and (folder is None or files > backup.MAX_FILES or folder > backup.MAX_TOTAL):
                 continue                    # the backup skips it (`backup.create`)
             size += folder
+            if not optional:
+                must, must_files = must + folder, must_files + files
+    if include_uploads and must_files + len(pictures) <= backup.MAX_FILES and must + sum(pictures) <= backup.MAX_TOTAL:
+        size += sum(pictures)
     wal = database.with_name(database.name + "-wal")
     if wal.exists():
         size += wal.stat().st_size

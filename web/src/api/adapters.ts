@@ -1,5 +1,5 @@
 import type { AppSettings, Message, UiRun, UiRunStep } from "../types";
-import type { AppSettings as BackendAppSettings, ArslanThreadItem, RunDetailDto, RunStepDto } from "./client.types";
+import type { AppSettings as BackendAppSettings, ArslanThreadItem, RunDetailDto, RunStepDto, StoredArtifact } from "./client.types";
 import { fromSteps, summarize } from "../lib/process";
 import { lastVersions } from "../components/reply/ReplyArtifacts";
 import { asMode } from "../components/modes/modes";
@@ -360,7 +360,12 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
     const entries = fromSteps(item.toolSteps);
     const live = summarize(entries, item.elapsedMs ?? null, item.usage ?? null);
     // 0.1.58 §2: the reply's files — from its steps live, from the history row after a reload.
-    const files = lastVersions([...(item.files ?? []), ...(item.toolSteps ?? []).flatMap((s) => s.artifacts ?? [])]);
+    // Its own run's only: a background job's steps land among the live ones, and its own result shows what it made.
+    const own = (f: StoredArtifact) => item.runId == null || f.run_id === item.runId;
+    const files = lastVersions([...(item.files ?? []), ...(item.toolSteps ?? []).flatMap((s) => s.artifacts ?? [])].filter(own));
+    // What connected servers' tools returned: apart from the files, one per stored picture.
+    const pictures = [...new Map([...(item.pictures ?? []), ...(item.toolSteps ?? []).flatMap((s) => s.pictures ?? [])]
+      .filter(own).map((p) => [p.filename, p])).values()];
     const process = {
       runId: item.runId ?? null,
       entries,
@@ -388,6 +393,7 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
         usage: item.usage,
         process,
         files,
+        pictures,
       };
     }
 
@@ -416,6 +422,7 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
       jobOutcome: item.jobOutcome ?? undefined,
       process,
       files,
+      pictures,
     };
   });
 }

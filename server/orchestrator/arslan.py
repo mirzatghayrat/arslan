@@ -1101,7 +1101,9 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
     refusals = pasted_images.refusals
     try:
         result = await _dispatch(llm_user)
-        if images and pasted_images.refusals == refusals:
+        if result.get("stop_reason") == tool_loop.PICTURE_REFUSED:
+            pasted_images.note_refused(conversation_id, turn.picture_model, True)     # as below, with no restart
+        elif images and pasted_images.refusals == refusals:
             # this turn's own pictures went through with no refusal on the way (model_step notes one): this model
             # takes pictures, so the earlier ones go to it again
             pasted_images.note_refused(conversation_id, turn.picture_model, False)
@@ -1129,6 +1131,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         else:
             history, earlier = None, ""
         if recovered or (refused and turn.resent and not images):
+            # No step had started, or `run_native` would have ended the turn itself (`tool_loop._picture_refused`).
             # Retry WITHOUT the picture. Sending it again to a model that just
             # rejected it fails identically; what changed is that the words are
             # now in the text, so the turn can finish.

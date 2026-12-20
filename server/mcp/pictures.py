@@ -1,5 +1,6 @@
 """Pictures in an MCP tool's result (hands-off design 6.4, item 5): checked here, then sent to the model by the route
 read_file's pictures take (`images` of the result: tool_loop._record_tool_result), as bytes Arslan encoded itself.
+The chat shows those same bytes, stored with the run (`keep`).
 
 The data is hostile. Nothing is believed but the bytes: strict base64, the type by its first bytes (never `mimeType`),
 size caps before base64 and before a decoder sees it, a walk of the file's layout (`_check_layout`), the pixel cap
@@ -19,6 +20,7 @@ import asyncio
 import base64
 import logging
 import re
+import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
@@ -35,6 +37,9 @@ MAX_PICTURES = IMAGES_KEPT
 KINDS = frozenset({"png", "jpeg", "gif", "webp"})
 #: One picture's reading; the call's backstop (`MCPProxyExecutor.timeout_s`) has room for all of them.
 READ_BOUND_S = 10.0
+#: Held from the count of a run's files to the write (`_store`, in a thread): read-only calls run in parallel, and each
+#: would count the same files and pass the limit.
+_STORING = threading.Lock()
 _READERS = ThreadPoolExecutor(2, thread_name_prefix="mcp-pictures")
 #: 1280 x 16,384, the tallest full-page screenshot Chromium takes at that width. Below read_file's 40 million.
 MAX_PIXELS = 21_000_000
@@ -195,6 +200,94 @@ async def read(content) -> dict:
         reasons = "; ".join(reason if len(why) == 1 else f"{n} {reason}" for reason, n in why.items())
         lines.append(f"{_count(missed)} {'was' if missed == 1 else 'were'} not passed on: {reasons}.")
     return {"pictures": " ".join(lines), **({"images": images, "image_label": LABEL} if images else {})}
+
+
+def _store(run_id: int, images: list[dict], source: dict, conversation_id: str | None) -> tuple[list[dict], str]:
+    """Each picture as a file of the run, and why one was not kept. The run's own limits, as attach_file reads them: one
+    over them is left out and never ends the turn (`reserve_artifact` would). Runs in a thread.
+
+    Tools' pictures take at most half of a run's files, so the files the run makes always have room. Known limit: the
+    first ones are kept, so a late screenshot of a long task may be missing. Whether to keep the latest instead is left
+    to v0.1.68; nothing stored is removed to make room.
+
+    A conversation deleted meanwhile keeps none. Checked here after writing, not in `keep`: a stop ends `keep` at its
+    await while this thread goes on. The delete marks the conversation (`sub_sessions.deleted`) before it looks for
+    pictures (`forget`), so either this sees the mark or `forget` sees the files."""
+    from arslan.execution_budget import BudgetExceeded, current
+    from server.services import artifact_store, sub_sessions
+    kept, why, budget = [], "", current()
+    most = artifact_store.MAX_FILES // 2
+    for image in images:
+        data = base64.b64decode(image["data"])
+        with _STORING:
+            files = artifact_store.list_artifacts(run_id)
+            if len(files) - len(artifact_store.deliverables(files)) >= most:
+                why = f"this answer already has {most} pictures from tools, the most one run keeps"
+            elif len(files) >= artifact_store.MAX_FILES:
+                why = f"this answer already has {artifact_store.MAX_FILES} files, the most one run can hold"
+            elif budget is not None and budget.artifact_bytes + len(data) > budget.limits.artifact_bytes:
+                why = f"it does not fit this turn's file budget ({budget.limits.artifact_bytes // 2**20} MB in all)"
+            else:
+                try:
+                    kept.append(artifact_store.store_bytes(
+                        run_id, "tool-picture" + (".jpg" if image["mime_type"] == "image/jpeg" else ".png"), data,
+                        from_tool=source))
+                except (OSError, ValueError, BudgetExceeded) as exc:
+                    logger.warning("mcp: a picture could not be kept (%s)", type(exc).__name__)
+                    why = "it could not be saved"
+    if conversation_id is not None and sub_sessions.deleted(conversation_id):
+        artifact_store.delete_tool_pictures([run_id])
+        return [], "this conversation was deleted"
+    return kept, why
+
+
+async def keep(result: dict) -> dict:
+    """The chat's copy of the pictures the model gets: the same bytes, stored with the run under Arslan's own name and
+    marked with the tool they came from (`picture_from`, set by the executor only). `picture_files` is for the window's
+    frame alone; `picture_not_kept` stays in the result, so the step's detail and the model both say it."""
+    from server.db import session as db_session
+    from server.db.models import Run
+    from server.services import execution_context
+    source, run_id = result.get("picture_from"), execution_context.current_run_id()
+    if not source or not result.get("images") or run_id is None:
+        return result
+    async with db_session.AsyncSessionLocal() as db:
+        run = await db.get(Run, run_id)
+    kept, why = await asyncio.to_thread(_store, run_id, result["images"], source, run and run.conversation_id)
+    missed = len(result["images"]) - len(kept)
+    return {**({"picture_not_kept": f"{_count(missed)} not kept in the chat: {why}."} if missed else {}),
+            **result, "picture_files": kept}
+
+
+async def forget(db, conversation_ids: list[str]) -> None:
+    """DELETE /conversations/{id}: the pictures tools returned go with the conversation, as pasted ones do. They are
+    found by its runs, which stay with every other file they stored. Never raises: the conversation is already deleted,
+    and what is left goes at the next start (`sweep`)."""
+    from sqlalchemy import select
+
+    from server.db.models import Run
+    from server.services import artifact_store
+    try:
+        runs = (await db.execute(select(Run.id).where(Run.conversation_id.in_(conversation_ids)))).scalars().all()
+        await asyncio.to_thread(artifact_store.delete_tool_pictures, runs)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("the pictures of a deleted conversation's tools were not deleted: %s", type(exc).__name__)
+
+
+async def sweep() -> int:
+    """At startup: the pictures of tools that a deleted conversation (its tombstone) still has, because one could not be
+    deleted or Arslan ended first. How many went."""
+    from sqlalchemy import select
+
+    from server.db import session as db_session
+    from server.db.companion_models import ConversationContext
+    from server.db.models import Run
+    from server.services import artifact_store, sub_sessions
+    async with db_session.AsyncSessionLocal() as db:
+        runs = (await db.execute(select(Run.id).join(
+            ConversationContext, ConversationContext.id == Run.conversation_id).where(
+            ConversationContext.kind == sub_sessions.DELETED))).scalars().all()
+    return await asyncio.to_thread(artifact_store.delete_tool_pictures, runs)
 
 
 def returned(content) -> str:
