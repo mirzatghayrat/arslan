@@ -703,9 +703,10 @@ async def _report(job: Job, text: str) -> str:
             # reaches later turns framed; the user sees it as written. Only a job known clean is not.
             framed = untrusted.job_result(shown) if job.outside_seen is not False else None
             message_id = await memory.add_message(job.conversation_id, "arslan", framed or shown,
-                                                  display_content=shown if framed else None, job_outcome=job.outcome)
+                                                  display_content=shown if framed else None, job_outcome=job.outcome,
+                                                  run_id=job.run_id)
             run_registry.make_emit(job.conversation_id)(protocol.message(message_id, shown, "arslan") | {
-                "job_id": job.job_id, "outcome": job.outcome, "run_id": job.run_id})
+                "job_id": job.job_id, "outcome": job.outcome, "run_id": job.run_id, **await _made(job)})
     except Exception as exc:  # noqa: BLE001
         logger.warning("background job %s result not posted: %s", job.job_id, type(exc).__name__)
     if not job.parent_id:     # SUB5b: a sub-session's end is told once, by its commander's summary turn
@@ -715,6 +716,21 @@ async def _report(job: Job, text: str) -> str:
     run_registry.make_emit(job.conversation_id)({"type": "job_spoken", "job_id": job.job_id,
                                                  "outcome": job.outcome, "goal": job.goal[:200]})
     return body
+
+
+async def _made(job: Job) -> dict:
+    """The files, pictures and footer of a job's result, as a reload shows them (`reply_extras`). Without them when they
+    can't be read: the result is posted either way."""
+    from server.db import session as db_session
+    from server.ws import arslan as ws_arslan
+    if job.run_id is None:
+        return {}
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            return (await ws_arslan.reply_extras(db, [job.run_id])).get(job.run_id, {})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("what background job %s made is not shown live: %s", job.job_id, type(exc).__name__)
+        return {}
 
 
 async def _sheet_or_answer(job: Job, body: str) -> tuple[str, int]:

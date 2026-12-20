@@ -4,6 +4,7 @@ import DeckDownloadCard from "../DeckDownloadCard";
 import type { StoredArtifact } from "../../api/client.types";
 import { useWorkbench } from "../../stores/workbenchStore";
 import FileCard from "./FileCard";
+import ToolPictures from "./ToolPictures";
 import { useTranslation } from "react-i18next";
 
 /** Cards shown inline; the rest are one click away in the workbench's 任务 tab. */
@@ -26,16 +27,17 @@ export function lastVersions(files: StoredArtifact[] = []): StoredArtifact[] {
  * 🔒 SECURITY: artifactSvg/artifactChart/artifactPptx are populated ONLY from the backend
  * render_chart/render_deck tool_result frame (arslanStore), NEVER from LLM message text.
  */
-export default function ReplyArtifacts({ activity, files = [] }: { activity?: ToolActivity; files?: StoredArtifact[] }) {
+export default function ReplyArtifacts({ activity, files = [], pictures = [] }: { activity?: ToolActivity; files?: StoredArtifact[]; pictures?: StoredArtifact[] }) {
   const { t } = useTranslation();
   const show = useWorkbench((s) => s.show);
-  const has = activity?.artifactChart || activity?.artifactSvg || activity?.artifactPptx || files.length;
+  const has = activity?.artifactChart || activity?.artifactSvg || activity?.artifactPptx || files.length || pictures.length;
   if (!has) return null;
   return (
     <div className="flex max-w-xl flex-col gap-2" data-testid="reply-artifacts">
       {activity?.artifactChart && <EChart option={activity.artifactChart} className="tool-chart" />}
       {activity?.artifactSvg && <div className="tool-chart" dangerouslySetInnerHTML={{ __html: activity.artifactSvg }} />}
       {activity?.artifactPptx && <DeckDownloadCard {...activity.artifactPptx} />}
+      <ToolPictures pictures={pictures} />
       {files.length > 0 && <div className="flex flex-wrap gap-2" data-testid="reply-files">
         {files.slice(0, INLINE_FILES).map((f) => <FileCard key={`${f.run_id}-${f.filename}`} file={f} />)}
         {files.length > INLINE_FILES && <button type="button" onClick={() => show("overview")} data-testid="reply-more-files"

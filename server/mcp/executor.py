@@ -426,6 +426,10 @@ class MCPProxyExecutor:
         supervisor.note_ok(self.server_id)
         content = getattr(result, "content", None)
         seen = await pictures.read(content)       # an error's too: often a screenshot of what went wrong
+        if seen.get("images"):                    # whose they are, for the chat's copy (pictures.keep)
+            from server.orchestrator.untrusted import clean_name
+            seen["picture_from"] = {"server": clean_name(srv.label, 80) or f"MCP {srv.id}",
+                                    "tool": clean_name(self.external_name, 80) or "tool"}
         if getattr(result, "isError", False):
             return {**await self._fail(_summarize_content(content, cap=None), prefix, server), **seen}
         text = _summarize_content(content)

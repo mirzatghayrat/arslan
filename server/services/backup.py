@@ -18,6 +18,8 @@ import tempfile
 import zipfile
 from typing import BinaryIO
 
+from server.services import artifact_store
+
 FORMAT = 1
 MAX_FILE = 512 * 1024 * 1024
 MAX_TOTAL = 2 * 1024 * 1024 * 1024
@@ -27,6 +29,10 @@ ASSET_DIRS = ("artifacts", "spawns", "skill_scripts", "uploads")
 #: backup (migrations never touch them) and, when they would pass this backup's limits, out of a regular one with a
 #: note, so a large picture folder never stops a backup, or the app's start after an upgrade.
 OPTIONAL_DIRS = ("uploads",)
+#: The pictures connected servers' tools returned, among the artifacts: left out the same way. Copies of what a tool
+#: showed, so they are counted last and never push out, or fail, what the user or a run made.
+TOOL_PICTURES = "artifacts: tools' pictures"
+_OVER = "over the backup's size or file-count limit"
 
 
 def _digest(data: bytes) -> str:
@@ -88,8 +94,8 @@ def _restore_language_hint(staged: Path) -> None:
 def create(data_dir: Path, destination: Path, *, db_path: Path | None = None,
            spawns_dir: Path | None = None, include_uploads: bool = True) -> dict:
     """Caller must stop the app; archive contains private data but not the key.
-    `include_uploads`: False for the upgrade backup (`OPTIONAL_DIRS`). The result's `skipped` names a folder left out
-    because it would pass the limits, with the reason, and so does the manifest's `excluded`."""
+    `include_uploads`: False for the upgrade backup (`OPTIONAL_DIRS`, `TOOL_PICTURES`). The result's
+    `skipped` names a folder left out because it would pass the limits, with the reason, and so does the manifest's `excluded`."""
     data_dir, destination = data_dir.resolve(), destination.absolute()
     source_db = (db_path or data_dir / "arslan.db").resolve()
     if not source_db.is_file():
@@ -123,7 +129,12 @@ def create(data_dir: Path, destination: Path, *, db_path: Path | None = None,
                 z.writestr(name, data)
                 manifest["files"][name] = {"bytes": len(data), "sha256": _digest(data)}
 
+            def over(sizes: list[int]) -> bool:
+                return (len(manifest["files"]) + len(sizes) > MAX_FILES or total + sum(sizes) > MAX_TOTAL
+                        or any(size > MAX_FILE for size in sizes))
+
             add("arslan.db", snapshot)
+            pictures: list[tuple[str, Path]] = []
             for directory in ASSET_DIRS:
                 optional = directory in OPTIONAL_DIRS
                 if optional and not include_uploads:
@@ -148,13 +159,23 @@ def create(data_dir: Path, destination: Path, *, db_path: Path | None = None,
                         files.append(path)
                 if optional:
                     sizes = [p.stat().st_size for p in files]
-                    if (len(manifest["files"]) + len(files) > MAX_FILES or total + sum(sizes) > MAX_TOTAL
-                            or any(size > MAX_FILE for size in sizes)):
-                        skipped.append({"folder": directory, "reason": "over the backup's size or file-count limit",
-                                        "files": len(files), "bytes": sum(sizes)})
+                    if over(sizes):
+                        skipped.append({"folder": directory, "reason": _OVER, "files": len(files), "bytes": sum(sizes)})
                         continue
+                aside = artifact_store.tool_picture_files(files) if directory == "artifacts" else ()
                 for path in files:
-                    add(f"{directory}/{path.relative_to(root).as_posix()}", path)
+                    name = f"{directory}/{path.relative_to(root).as_posix()}"
+                    if path in aside:
+                        pictures.append((name, path))
+                    else:
+                        add(name, path)
+            if pictures and not include_uploads:
+                manifest["excluded"].append(TOOL_PICTURES)
+            elif over(sizes := [path.stat().st_size for _, path in pictures]):
+                skipped.append({"folder": TOOL_PICTURES, "reason": _OVER, "files": len(pictures), "bytes": sum(sizes)})
+            else:
+                for name, path in pictures:
+                    add(name, path)
             manifest["excluded"] += [f"{skip['folder']} ({skip['reason']})" for skip in skipped]
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, sort_keys=True))
         # Exclusive create: never replace a previous backup even after a race.
@@ -199,7 +220,8 @@ def _restore_stopped(archive: Path | BinaryIO, destination: Path, *, deletion_ma
             expected = manifest.get("files", {})
             if manifest.get("format") != FORMAT or set(names) != set(expected) | {"manifest.json"}:
                 raise ValueError("unsupported or inconsistent backup manifest")
-            if "arslan.db" not in expected or sum(i.file_size for i in infos) > MAX_TOTAL:
+            # Without the manifest (bounded above), as `create` counts: a backup made just at the limit restores.
+            if "arslan.db" not in expected or sum(i.file_size for i in infos if i.filename != "manifest.json") > MAX_TOTAL:
                 raise ValueError("missing database or oversized archive")
             for info in infos:
                 if info.filename == "manifest.json":

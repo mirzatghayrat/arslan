@@ -94,6 +94,8 @@ async def _adapter_for_turn(*, has_images: bool, conversation_id: str | None = N
 
 
 def _summarize_result(result: dict) -> str:
+    if result.get("picture_not_kept"):
+        return f"{result['picture_not_kept']} {_summarize_result({**result, 'picture_not_kept': None})}"
     if not result.get("ok"):
         return str(result.get("error") or "failed")
     if result.get("summary"):
@@ -167,11 +169,14 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
                         mcp_fail_counts: dict | None = None) -> dict:
     # Hands v2 screenshots (spec 2026-10-08-0157 §4.2-4.5): `images` go to the model as image
     # parts of this result and nowhere else - not the payload text, the trace, the run trace,
-    # the UI event or any file. The result everyone else sees says only that one was taken.
+    # the UI event or any file. The result everyone else sees says only that one was taken. Only a
+    # connected server's have a copy for the chat (`picture_files`: mcp/pictures.keep), named in the UI event alone.
     images = result.get("images") if isinstance(result.get("images"), list) else None
     image_label = str(result.get("image_label") or tool_key)
+    picture_files = result.get("picture_files") or []
     if "images" in result or "image_label" in result:
-        result = {k: v for k, v in result.items() if k not in ("images", "image_label")}
+        result = {k: v for k, v in result.items()
+                  if k not in ("images", "image_label", "picture_from", "picture_files")}
     web_feedback = _web_read_feedback(tool_key, args, result)
     if web_feedback is not None:
         result, raw_payload = web_feedback
@@ -195,6 +200,7 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     emit({"type": "tool_result", "tool": tool_key, "ok": bool(result.get("ok")),
           "summary": _summarize_result(result), "artifact": result.get("artifact"),
           "artifacts": result.get("artifacts") or [],
+          **({"pictures": picture_files} if picture_files else {}),
           # The phone's quick review (mobile bridge): recorded with the step, never framed.
           "review": tool_review.capture(tool_key, args, result),
           # v0.1.66 reply area: the sandbox stopped this command; the window's step says so ("被沙盒拦下")
@@ -663,7 +669,8 @@ async def _after(tool_key, args, result, assistant_content, turn: ToolTurn) -> d
     emit, tool_trace, convo = turn.emit, turn.tool_trace, turn.convo
     mcp_fail_counts, mcp_hint_logged = turn.mcp_fail_counts, turn.mcp_hint_logged
     conversation_id, log_events = turn.conversation_id, turn.log_events
-    out = _record_tool_result(tool_key, args, result, emit, tool_trace,
+    from server.mcp import pictures
+    out = _record_tool_result(tool_key, args, await pictures.keep(result), emit, tool_trace,
                               assistant_content, convo, mcp_fail_counts=mcp_fail_counts)
     if (log_events and mcp_fail_counts is not None and mcp_hint_logged is not None
             and mcp_fail_counts.get(tool_key, 0) >= _MCP_FAIL_HINT_AT

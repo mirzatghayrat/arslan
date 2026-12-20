@@ -297,6 +297,9 @@ async def delete_conversation(
     from server.services import pasted_images
     for gone in ids:
         await asyncio.to_thread(pasted_images.delete, gone)
+    # So do the pictures connected servers' tools returned in it; its runs' other files stay.
+    from server.mcp import pictures
+    await pictures.forget(db, ids)
     return {"ok": True, "deleted": deleted, **({"kept": kept} if kept else {})}
 
 
