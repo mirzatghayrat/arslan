@@ -13,6 +13,14 @@ import { api } from "../api/client";
 import type { PhoneStatus } from "../api/client.types";
 import { FIELD_HOMES, SETTINGS_SECTIONS } from "../components/settings/sectionRegistry";
 import { ConfirmHost } from "../components/kit";
+import en from "../locales/en.json";
+import zh from "../locales/zh.json";
+import ja from "../locales/ja.json";
+import de from "../locales/de.json";
+import fr from "../locales/fr.json";
+import es from "../locales/es.json";
+
+const APP_STORE = "https://apps.apple.com/us/app/arslan-ai-agent-for-your-mac/id6819063473";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -20,16 +28,40 @@ const online = (over: Partial<PhoneStatus> = {}): PhoneStatus => ({
   connected: true, bridge: { device_id: "mac-1" }, devices: [], pending: [], code: null, ...over });
 
 describe("Settings › iPhone", () => {
-  it("tells everyone the iPhone app is coming, switch on or off, and the switch still works", async () => {
+  it("links to the iPhone app on the App Store, switch on or off, and the switch still works", async () => {
     vi.spyOn(api, "phoneStatus").mockResolvedValue({ connected: false, bridge: {}, devices: [], pending: [], code: null });
     const onChange = vi.fn();
     const { rerender } = render(<PhoneSection pollMs={60_000} enabled={false} onEnabledChange={onChange} />);
-    expect(screen.getByTestId("phone-coming-soon")).toHaveTextContent("settings.phoneComingSoon");
+    const card = screen.getByTestId("phone-app-link");
+    expect(card).toHaveTextContent("settings.phoneAppAvailable");
+    expect(within(card).getByRole("link")).toHaveAttribute("href", APP_STORE);
+    expect(card).not.toHaveTextContent(/coming|soon/i);
     fireEvent.click(screen.getByTestId("settings-phone-enabled"));
     expect(onChange).toHaveBeenCalledWith(true);
     rerender(<PhoneSection pollMs={60_000} enabled onEnabledChange={onChange} />);
-    expect(screen.getByTestId("phone-coming-soon")).toBeInTheDocument();
+    expect(screen.getByTestId("phone-app-link")).toBeInTheDocument();
     await waitFor(() => expect(api.phoneStatus).toHaveBeenCalled());
+  });
+
+  it("opens the App Store link in the default browser in the packaged app", async () => {
+    vi.spyOn(api, "phoneStatus").mockResolvedValue(online());
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = { invoke };
+    try {
+      render(<PhoneSection pollMs={60_000} />);
+      fireEvent.click(within(screen.getByTestId("phone-app-link")).getByRole("link"));
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith("open_external", { url: APP_STORE }));
+    } finally { delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; }
+  });
+
+  it("every locale says the app is available and carries no coming-soon text for it", () => {
+    for (const [name, loc] of Object.entries({ en, zh, ja, de, fr, es })) {
+      const s = (loc as unknown as { settings: Record<string, string> }).settings;
+      expect(s.phoneAppAvailable, name).toBeTruthy();
+      expect(s.phoneAppLink, name).toBeTruthy();
+      expect(s.phoneComingSoon, name).toBeUndefined();
+      expect(s.phoneComingSoonDesc, name).toBeUndefined();
+    }
   });
 
   it("says so when the Bridge is not running and offers no code", async () => {

@@ -13,6 +13,10 @@ import { api } from "../../api/client";
 import type { PhoneCode, PhoneDevice, PhoneRequest, PhoneStatus } from "../../api/client.types";
 import { formatRelativeTime } from "./relativeTime";
 import { confirmSheet } from "../kit";
+import MarkdownLink from "../MarkdownLink";
+
+/** Arslan for iPhone on the App Store. */
+export const IPHONE_APP_STORE_URL = "https://apps.apple.com/us/app/arslan-ai-agent-for-your-mac/id6819063473";
 
 const EMPTY: PhoneStatus = { connected: false, bridge: {}, devices: [], pending: [], code: null };
 /** How long an allowed phone shows as Connecting… before the Bridge's own list must take over. */
@@ -59,11 +63,11 @@ export default function PhoneSection({ pollMs = 3000, enabled = false, onEnabled
         <h3 className="text-xs font-semibold font-mono uppercase tracking-widest text-foreground leading-none">{t("settings.navPhone")}</h3>
       </div>
       <p className="text-[11px] text-muted-foreground max-w-xl">{t("settings.phoneIntro")}</p>
-      {/* 0.1.53: the iPhone app is not on the App Store yet; shown as a teaser (user, 2026-10-05). The
-          switch stays usable. Remove this when the app is out (its pairing QR becomes a link then). */}
-      <div data-testid="phone-coming-soon" className="flex items-start gap-2 rounded-xl border border-primary/30 bg-primary/5 p-3 max-w-xl">
-        <span className="shrink-0 rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">{t("settings.phoneComingSoon")}</span>
-        <p className="text-[11px] text-muted-foreground">{t("settings.phoneComingSoonDesc")}</p>
+      {/* The iPhone app is on the App Store. The link goes through MarkdownLink: in the packaged app it opens in the
+          default browser (open_external, https only); the window itself may not navigate away (main_navigation_allowed). */}
+      <div data-testid="phone-app-link" className="rounded-xl border border-primary/30 bg-primary/5 p-3 max-w-xl space-y-1">
+        <p className="text-[11px] text-muted-foreground">{t("settings.phoneAppAvailable")}</p>
+        <p className="text-[11px]"><MarkdownLink href={IPHONE_APP_STORE_URL}>{t("settings.phoneAppLink")}</MarkdownLink></p>
       </div>
 
       <div className="flex items-start justify-between gap-4">
