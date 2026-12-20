@@ -275,11 +275,14 @@ def launcher_input(command: str, args: list, folder: Path) -> Path | None:
             for path in (folder / word for word in words):
                 if os.path.lexists(path / "__main__.py") or os.path.isfile(path) and zipfile.is_zipfile(path):
                     return path
+            for path in (folder / word for part in args for word in re.findall(r"[\w.-]+", str(part))):
+                if os.path.lexists(path / "__main__.py"):   # a name with a dot: a folder only, for a spreadsheet is a zip
+                    return path
         if (any(program == "uv" or _PYTHON.fullmatch(program) for program in programs)
                 and any(_PYTHON_MODULE.fullmatch(word) for word in words)):
             return _python_input(folder)
     except OSError as error:
-        return Path(error.filename)
+        return Path(error.filename or folder)
     return None
 
 
