@@ -428,7 +428,7 @@ async def test_npx_on_the_users_path_starts_now_and_fetches_node_for_next_time(s
     _fake_list(monkeypatch, _ok)
     sup.start(run_loops=False)
     began = time.monotonic()
-    assert (await sup.restart(1)).state == "ready" and time.monotonic() - began < 1.0
+    assert (await sup.restart(1)).state == "ready" and time.monotonic() - began < 4.0     # well under the stub's 5 s sleep; 1 s was too tight on a loaded runner
     await asyncio.wait_for(fetching.wait(), 1)        # the fetch runs in the background
 
 

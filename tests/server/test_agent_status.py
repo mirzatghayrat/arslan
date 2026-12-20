@@ -134,3 +134,24 @@ def test_attach_to_a_user_turn_and_to_parts():
 def test_attach_nothing_is_identity():
     convo = [{"role": "user", "content": "q"}]
     assert st.attach(convo, "") is convo and st.attach([], "<s>") == []
+
+
+def test_files_no_tool_reported_are_listed_apart_from_the_ones_a_tool_did():
+    import tempfile
+    import time
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as d:
+        root, since = Path(d), time.time() - 5
+        (root / "made.csv").write_text("x")
+        write = {"tool": "write_file", "args": {}, "result": {"ok": True, "path": "r.md"}}
+        cmd = {"tool": "run_command", "args": {}, "result": {"ok": True}}
+        assert st.split_outputs([write, cmd], root, since) == (["r.md"], ["made.csv"])
+        assert st.owned_outputs([write, cmd], root, since) == ["r.md", "made.csv"]        # the same files as before
+        block = st.render(workspace=None, writers=[], own_folder=False, saved=["r.md"], changed=["made.csv"], plan="",
+                          tool_calls=2, model_calls=1, wrap_up_at=None, notes=[])
+        assert "Saved this turn: r.md\n" in block
+        assert "Changed in the folder since this turn began (not only by you): made.csv" in block
+        assert "Saved this turn: r.md, made.csv" not in block
+        only = st.render(workspace=None, writers=[], own_folder=False, saved=[], changed=["made.csv"], plan="",
+                         tool_calls=1, model_calls=1, wrap_up_at=None, notes=[])
+        assert "Saved this turn" not in only and "made.csv" in only

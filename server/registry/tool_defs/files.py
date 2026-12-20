@@ -105,7 +105,9 @@ FILES = (
 ATTACH_FILE = Tool("attach_file",
                    "Send an existing file to the user with your answer (a file card on the Mac, the file on their "
                    "iPhone). Use it whenever they ask for a file, a screenshot included, instead of naming its path. "
-                   "Save a screenshot to a file first, under a new name each time.",
+                   "Save a screenshot you take with a command to a file first, under a new name each time. A picture "
+                   "a tool returned that the chat already shows needs no saving: attach_file is for files the user "
+                   "wants to take away.",
                    {"type": "object", "properties": {
                        "path": {"type": "string", "minLength": 1,
                                 "description": "Absolute, ~/ or workspace-relative."},

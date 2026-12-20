@@ -255,8 +255,16 @@ async def keep(result: dict) -> dict:
         run = await db.get(Run, run_id)
     kept, why = await asyncio.to_thread(_store, run_id, result["images"], source, run and run.conversation_id)
     missed = len(result["images"]) - len(kept)
+    # What the model reads next: only pictures really stored (and so shown by the chat) are called shown.
+    shown = ""
+    if kept and not missed:
+        shown = "Shown to the user in this chat and kept with the answer; no need to save it or take it again."
+    elif kept:
+        shown = (f"Only {len(kept)} of these {len(result['images'])} pictures were shown to the user in this chat and "
+                 f"kept with the answer; the other {missed} were not.")
+    said = {"pictures": f"{result['pictures']} {shown}"} if shown and result.get("pictures") else {}
     return {**({"picture_not_kept": f"{_count(missed)} not kept in the chat: {why}."} if missed else {}),
-            **result, "picture_files": kept}
+            **result, **said, "picture_files": kept}
 
 
 async def forget(db, conversation_ids: list[str]) -> None:

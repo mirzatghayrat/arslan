@@ -151,6 +151,23 @@ async def test_past_the_file_count_the_model_still_gets_it_and_the_chat_says_so(
     assert said in json.dumps(run_process.plain(KEY, {}, {}, ok=True, summary=event["summary"]))    # stored cut
 
 
+SHOWN = "Shown to the user in this chat and kept with the answer; no need to save it or take it again."
+
+
+async def test_the_model_is_told_a_kept_picture_is_shown_and_only_a_kept_one(execution_db, monkeypatch):
+    await seed(execution_db)
+    one = await kept(text("the page"), pic(), monkeypatch=monkeypatch)
+    assert one["pictures"].endswith(f"px. {SHOWN}") and len(one["picture_files"]) == 1
+    for n in range(artifact_store.MAX_FILES - 2):                  # the picture above is one file: room for one more
+        artifact_store.store_bytes(7, f"{n}.txt", b"x")
+    some = await kept(text("the page"), pic(), pic(), monkeypatch=monkeypatch)       # room for one of the two
+    assert len(some["picture_files"]) == 1 and SHOWN not in some["pictures"]
+    assert "Only 1 of these 2 pictures were shown to the user in this chat" in some["pictures"]
+    assert some["pictures"].endswith("the other 1 were not.")
+    none = await kept(text("the page"), pic(), monkeypatch=monkeypatch)              # no room at all
+    assert none["picture_files"] == [] and "shown" not in none["pictures"].lower() and "kept with" not in none["pictures"]
+
+
 async def test_tools_pictures_take_half_the_files_and_attach_file_still_has_room(execution_db, tmp_path, monkeypatch):
     from server.registry import file_tools
     from server.services import file_reader
@@ -744,6 +761,7 @@ async def test_the_picture_is_in_the_request_sent(execution_db, monkeypatch, end
     assert (artifacts / shown["filename"]).read_bytes() == base64.b64decode(data)       # the chat's is the one sent
     assert ws_arslan._to_frame(step)["pictures"] == [shown]
     assert shown["filename"].encode() not in fake.bodies[1]                             # its place is never told
+    assert SHOWN.encode() in fake.bodies[1]                       # the model is told the chat shows it
 
 
 async def test_a_model_that_cant_see_gets_no_picture_and_is_told_so(execution_db, monkeypatch, endpoint):
