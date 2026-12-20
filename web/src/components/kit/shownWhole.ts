@@ -52,7 +52,7 @@ export function useShownWhole(on: boolean, card: RefObject<HTMLElement | null>, 
     return () => { cancelAnimationFrame(frame); inputs.forEach((type) => window.removeEventListener(type, input, { capture: true })); };
   }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
   return () => {
-    const gap = on ? look(true) : null;
+    const gap = on ? look(false) : null;                              // only a drawn frame (tick) counts a place as shown
     if (gap === null) return true;
     const el = card.current, title = from.current;
     if (!el || !title) return false;

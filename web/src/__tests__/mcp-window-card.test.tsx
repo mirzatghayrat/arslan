@@ -152,6 +152,7 @@ describe("a tool that runs code on the Mac", () => {
     expect(screen.getByTestId("action-card")).toHaveTextContent("Let playwright run this code on this Mac, outside Arslan’s sandbox?");
     expect(screen.getByTestId("action-card").dataset.irreversible).toBe("true");
     expect(rows()).toEqual([]);
+    draw(10);
     fireEvent.click(screen.getByTestId("action-allow"));
     expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
   });
@@ -277,6 +278,29 @@ describe("a code card taller than the window", () => {
     allow();
     expect(send).not.toHaveBeenCalled();
   });
+  it("counts a place only once a frame has drawn it", () => {
+    const send = show(frame);
+    draw(10);
+    for (let i = 0; i < 10; i++) allow();
+    expect(send).not.toHaveBeenCalled();
+    expect(top).toBe(13);
+    draw(10);
+    allow();
+    draw(10);
+    allow();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  it("a wheel some time ago doesn't make a later jump count as reading", () => {
+    const send = show(frame);
+    top = 13;
+    draw(10);
+    wheel();
+    draw(30);
+    scroll(END, 100);
+    draw(10);
+    allow();
+    expect(send).not.toHaveBeenCalled();
+  });
   it("starts again when the code is laid out anew", () => {
     const send = show(frame);
     top = 13;
@@ -289,15 +313,17 @@ describe("a code card taller than the window", () => {
     expect(top).toBe(13);
   });
   it.each([[-2, false], [0, true], [568, true], [570, false]])("one that fits answers at a click when all of it is in the window (at %s: %s)", (at, seen) => {
-    place(at);
+    [top, tall] = [at, 200];
     const send = show(frame);
+    draw(10);
     allow();
     expect(send).toHaveBeenCalledTimes(seen ? 1 : 0);
   });
   it("drawn at no size, it isn't seen", () => {
-    place(100);
+    [top, tall] = [100, 200];
     const send = show(frame);
     wide = 0;
+    draw(10);
     allow();
     expect(send).not.toHaveBeenCalled();
   });
