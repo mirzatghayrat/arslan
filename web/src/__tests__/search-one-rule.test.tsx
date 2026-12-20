@@ -63,6 +63,7 @@ describe("the search note", () => {
     for (const lang of ["en", "zh", "ja", "es", "de", "fr"] as const) {
       expect(uiMessages[lang].searchRuleNote, lang).toBeTruthy();
       expect(uiMessages[lang].searchCostNote, lang).toBeTruthy();
+      expect(uiMessages[lang].searchRuleNote, lang).toMatch(/Anthropic.*DeepSeek/);      // where the query goes
       expect((uiMessages[lang] as Record<string, string>).searchRoleLabel, lang).toBeUndefined();
     }
     expect(uiMessages.zh.searchRuleNote).not.toBe(uiMessages.en.searchRuleNote);
