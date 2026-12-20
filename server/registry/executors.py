@@ -54,9 +54,6 @@ class SearchConfig(NamedTuple):
     # constant destination genuinely has no base_url, so "" is the honest value rather
     # than a placeholder.
     base_url: str = ""      # only meaningful for a provider with a user-set address
-    # 0.1.63 D5: how a chosen Tavily / SearXNG is used. "" (every choice saved before D5) or "only": it is the
-    # one search, as before. "backup": the turn model's own search first, then it. Never DuckDuckGo either way.
-    role: str = ""
 
 
 class ResolvedProvider(NamedTuple):
@@ -69,7 +66,7 @@ class ResolvedProvider(NamedTuple):
 
     provider: object | None
     reason: str | None      # None | "no-key" | "key-undecryptable" | "unknown-provider"
-    role: str = ""          # 0.1.63 D5: SearchConfig.role, for a chosen provider
+    name: str = ""          # the service Settings chose, so a reason can say which one it is about
 
 
 #: Settings values meaning "no deliberate choice": search picks the provider
@@ -91,7 +88,6 @@ async def _read_search_config() -> SearchConfig:
         key=key,
         key_state=cfg.get("search_api_key_status", "unset"),
         base_url=cfg.get("search_base_url", ""),
-        role=cfg.get("search_provider_role", "") or "",
     )
 
 
@@ -109,18 +105,18 @@ async def _search_provider() -> ResolvedProvider:
     try:
         provider = get_provider(cfg.name, api_key=cfg.key, base_url=cfg.base_url)
     except ValueError:
-        return ResolvedProvider(None, "unknown-provider")
+        return ResolvedProvider(None, "unknown-provider", cfg.name)
     # A provider that needs an address and has none is its OWN reason. Folding it into
     # "no-key" would tell someone to enter a key for a provider that never wanted one —
     # the same shape of wrong advice this NamedTuple was introduced to end.
     if getattr(provider, "requires_base_url", False) and not cfg.base_url.strip():
-        return ResolvedProvider(None, "no-base-url")
+        return ResolvedProvider(None, "no-base-url", cfg.name)
     if provider.requires_key and not cfg.key:
         # Two different facts, kept apart: nothing was ever entered, versus something
         # IS stored and this process cannot open it (spec ⓪ made that knowable).
         return ResolvedProvider(
-            None, "key-undecryptable" if cfg.key_state == "undecryptable" else "no-key")
-    return ResolvedProvider(provider, None, (cfg.role or "").strip().lower())
+            None, "key-undecryptable" if cfg.key_state == "undecryptable" else "no-key", cfg.name)
+    return ResolvedProvider(provider, None, cfg.name)
 
 
 #: Why there is no provider -> what the model and the user are told. Distinct strings on
@@ -192,13 +188,14 @@ async def _auto_search_providers() -> list:
     """Automatic search order, as mainstream agents do it (0.1.49): the search of the model provider this turn
     runs on first (DeepSeek's or, since 0.1.63 D5, Anthropic's: same key and party as the conversation), the
     best-effort DuckDuckGo scrape last. A deliberate choice in Settings (Tavily, SearXNG) never reaches this
-    path: as "only" it is the one search, as "backup" it replaces the scrape (`_backup_order`)."""
+    path: it replaces the scrape (`_backup_order`)."""
     return [*_native_providers(), DuckDuckGoHtmlProvider()]
 
 
 def _backup_order(chosen) -> list:
-    """D5: the turn model's own search, then the provider the user chose as a backup. Never DuckDuckGo: someone
-    who picked Tavily or a self-hosted SearXNG did not pick the scrape."""
+    """The one rule: the turn model's own search, then the service the user chose. Never DuckDuckGo: someone
+    who picked Tavily or a self-hosted SearXNG did not pick the scrape. A local model has no own search, so
+    its order is the chosen service alone."""
     return [*_native_providers(), chosen]
 
 
@@ -235,8 +232,8 @@ def _refused_hint(exc: Exception, provider) -> str:
 
 
 _SEARCH_ADVICE = ("Web search needs a working provider: choose Tavily (free key) or a self-hosted "
-                  "SearXNG in Settings (as the only search, or as a backup to the model's own), or use a "
-                  "DeepSeek or Claude model, whose own search Arslan uses automatically.")
+                  "SearXNG in Settings (used when the model's own search is not available), or use a "
+                  "DeepSeek or Claude model, whose own search Arslan uses first.")
 _KEY_ADVICE = "the search key was rejected: re-enter it in Settings"
 
 
@@ -255,10 +252,21 @@ class WebSearchExecutor:
         if resolved.provider is AUTO_SEARCH:
             return await self._auto(query, num_results)
         if resolved.provider is None:
-            return {"ok": False, "error": _SEARCH_UNAVAILABLE[resolved.reason]}
-        provider = resolved.provider
-        if getattr(resolved, "role", "") == "backup":
-            return await self._auto(query, num_results, providers=_backup_order(provider))
+            # The chosen service can't run. The model's own search still can: it goes first, and if it fails
+            # too the answer still says what is wrong with the chosen service. With no own search (a local
+            # model) there is only the reason.
+            native = _native_providers()
+            if not native:
+                return {"ok": False, "error": _SEARCH_UNAVAILABLE[resolved.reason]}
+            return await self._auto(query, num_results, providers=native,
+                                    unusable=f"{resolved.name or 'chosen service'}: {_SEARCH_UNAVAILABLE[resolved.reason]}")
+        order = _backup_order(resolved.provider)
+        if len(order) > 1:
+            return await self._auto(query, num_results, providers=order)
+        return await self._single(resolved.provider, query, num_results)
+
+    async def _single(self, provider, query: str, num_results: int) -> dict:
+        """The chosen service alone (a model with no own search): its failures are reported as its own."""
         try:
             results = await _search_with_one_retry(provider, query, num_results)
         except Exception as exc:  # noqa: BLE001
@@ -281,9 +289,12 @@ class WebSearchExecutor:
             return {"ok": False, "code": "search_failed", "error": error, "provider": name}
         return self._found(provider, results)
 
-    async def _auto(self, query: str, num_results: int, providers: list | None = None) -> dict:
+    async def _auto(self, query: str, num_results: int, providers: list | None = None,
+                    unusable: str = "") -> dict:
         """Try an order of providers (the automatic one unless given); a blocked or failed provider is
-        reported, not mistaken for "nothing found", and the next one is tried."""
+        reported, not mistaken for "nothing found", and the next one is tried. `unusable` is the chosen
+        service that could not even be built (no key, say): if every provider tried fails, the answer says
+        so, because that is what the user can fix."""
         failures = []
         # Counted in the branch, never read back out of the failure text: "blocked" is also a
         # word in the guard's own category ("blocked address (local network)"), and an
@@ -309,6 +320,9 @@ class WebSearchExecutor:
             if failures:
                 found["fallback_from"] = failures
             return found
+        if unusable:
+            failures.append(unusable)
+            other_failures += 1
         blocked = other_failures == 0
         advice = f"{_KEY_ADVICE}. " if key_rejected else ""
         # "search blocked:" leads every blocked error, here and on the single-provider path: the error is the

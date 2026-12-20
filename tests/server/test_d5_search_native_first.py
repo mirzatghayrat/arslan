@@ -1,5 +1,5 @@
 """0.1.63 D5: web_search uses the search of the model THIS turn runs on (Anthropic's for Claude on its own host,
-DeepSeek's for DeepSeek), a chosen Tavily / SearXNG is "only" or "backup" and never falls to DuckDuckGo, and a
+DeepSeek's for DeepSeek), a chosen Tavily / SearXNG comes after it (one rule, no "only" setting) and never falls to DuckDuckGo, and a
 provider that refuses (403, 429, an anti-bot page) is reported as blocked, while 401 is a rejected key."""
 import json
 
@@ -45,10 +45,10 @@ def _primary(monkeypatch, endpoint):
     monkeypatch.setattr("server.services.llm_factory.primary_chat_endpoint", primary)
 
 
-def _settings(monkeypatch, name="", role="", key=""):
+def _settings(monkeypatch, name="", key="", key_state=None):
     async def cfg():
-        return executors.SearchConfig(name=name, key=key, key_state="set" if key else "unset",
-                                      base_url="http://10.0.0.5:8080" if name == "searxng" else "", role=role)
+        return executors.SearchConfig(name=name, key=key, key_state=key_state or ("set" if key else "unset"),
+                                      base_url="http://10.0.0.5:8080" if name == "searxng" else "")
     monkeypatch.setattr(executors, "_read_search_config", cfg)
 
     async def no_wait(seconds):
@@ -241,44 +241,94 @@ async def test_no_service_chosen_claude_then_the_scrape(monkeypatch):
     assert called == ["anthropic", "duckduckgo"] and out["ok"] and out["provider"] == "duckduckgo"
 
 
-@pytest.mark.parametrize("role", ["", "only"])
-async def test_a_service_saved_before_d5_or_only_is_the_one_search(monkeypatch, role):
-    """Every Tavily / SearXNG choice saved before D5 has role "": it behaves exactly as before."""
-    _settings(monkeypatch, name="searxng", role=role)
-    _turn(monkeypatch, LLMAdapter(**CLAUDE))
-    called = _calls(monkeypatch, {"anthropic": ROWS, "searxng": ValueError("instance down"), "duckduckgo": ROWS})
-    out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
-    assert called == ["searxng"]                                    # no model search, no scrape
-    assert out["ok"] is False and out["code"] == "search_failed" and out["provider"] == "searxng"
-
-
-async def test_backup_comes_after_the_models_own_search(monkeypatch):
-    _settings(monkeypatch, name="searxng", role="backup")
+async def test_the_chosen_service_comes_after_the_models_own_search(monkeypatch):
+    _settings(monkeypatch, name="searxng")
     _turn(monkeypatch, LLMAdapter(**CLAUDE))
     called = _calls(monkeypatch, {"anthropic": ROWS, "searxng": ROWS, "duckduckgo": ROWS})
     out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
     assert called == ["anthropic"] and out["provider"] == "anthropic"
 
 
-async def test_backup_is_used_when_the_models_search_fails_and_never_the_scrape(monkeypatch):
-    _settings(monkeypatch, name="searxng", role="backup")
+async def test_the_chosen_service_is_used_when_the_models_search_fails_and_never_the_scrape(monkeypatch):
+    _settings(monkeypatch, name="searxng")
     _turn(monkeypatch, LLMAdapter(**CLAUDE))
     called = _calls(monkeypatch, {"anthropic": ValueError("no block"), "searxng": ROWS, "duckduckgo": ROWS})
     out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
     assert called == ["anthropic", "searxng"] and out["provider"] == "searxng"
-    assert out["fallback_from"][0].startswith("anthropic:")
+    assert out["fallback_from"][0].startswith("anthropic:")          # the result says who failed first
     called.clear()
     _calls(monkeypatch, {"anthropic": ValueError("no block"), "searxng": ValueError("down"), "duckduckgo": ROWS})
     out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
     assert out["ok"] is False and "duckduckgo" not in out["error"]
 
 
-async def test_backup_on_a_local_turn_is_just_the_chosen_service(monkeypatch):
-    _settings(monkeypatch, name="searxng", role="backup")
+async def test_a_deepseek_turn_also_goes_to_its_own_search_first(monkeypatch):
+    _settings(monkeypatch, name="tavily", key="tvly-test")
+    _turn(monkeypatch, LLMAdapter(**DEEPSEEK))
+    called = _calls(monkeypatch, {"deepseek": ROWS, "tavily": ROWS, "duckduckgo": ROWS})
+    out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
+    assert called == ["deepseek"] and out["provider"] == "deepseek"
+
+
+async def test_a_local_turn_gets_just_the_chosen_service(monkeypatch):
+    _settings(monkeypatch, name="searxng")
     _turn(monkeypatch, LLMAdapter(**OLLAMA))
     called = _calls(monkeypatch, {"anthropic": ROWS, "deepseek": ROWS, "searxng": ROWS, "duckduckgo": ROWS})
     out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
     assert called == ["searxng"] and out["provider"] == "searxng"
+
+
+async def test_a_local_turn_whose_chosen_service_fails_never_reaches_a_cloud_model_or_the_scrape(monkeypatch):
+    _settings(monkeypatch, name="searxng")
+    _turn(monkeypatch, LLMAdapter(**OLLAMA))
+    called = _calls(monkeypatch, {"anthropic": ROWS, "deepseek": ROWS, "searxng": ValueError("down"), "duckduckgo": ROWS})
+    out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
+    assert called == ["searxng"] and out["ok"] is False and out["code"] == "search_failed"
+
+
+# --- The chosen service cannot run: the model's own search still can, and the answer still says what is wrong ----
+
+
+@pytest.mark.parametrize("name, key, state, words", [
+    ("tavily", "", "unset", "no API key set"),
+    ("tavily", "", "undecryptable", "cannot be decrypted"),
+    ("searxng-missing-address", "", "unset", "no address"),
+    ("no-such-provider", "", "unset", "provider this build does not know"),
+])
+async def test_an_unusable_chosen_service_does_not_stop_the_models_own_search(monkeypatch, name, key, state, words):
+    if name == "searxng-missing-address":
+        async def cfg():
+            return executors.SearchConfig(name="searxng", key="", key_state="unset", base_url="")
+        monkeypatch.setattr(executors, "_read_search_config", cfg)
+    else:
+        _settings(monkeypatch, name=name, key=key, key_state=state)
+    _turn(monkeypatch, LLMAdapter(**CLAUDE))
+    called = _calls(monkeypatch, {"anthropic": ROWS, "tavily": ROWS, "searxng": ROWS, "duckduckgo": ROWS})
+    out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
+    assert called == ["anthropic"] and out["ok"] and out["provider"] == "anthropic"
+
+
+@pytest.mark.parametrize("name, key, state, words", [
+    ("tavily", "", "unset", "no API key set"),
+    ("tavily", "", "undecryptable", "cannot be decrypted"),
+    ("no-such-provider", "", "unset", "provider this build does not know"),
+])
+async def test_when_both_fail_the_answer_names_what_is_wrong_with_the_chosen_service(monkeypatch, name, key, state, words):
+    _settings(monkeypatch, name=name, key=key, key_state=state)
+    _turn(monkeypatch, LLMAdapter(**CLAUDE))
+    called = _calls(monkeypatch, {"anthropic": ValueError("no block"), "duckduckgo": ROWS})
+    out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
+    assert called == ["anthropic"]                                   # still never the scrape
+    assert out["ok"] is False and out["code"] == "search_failed"
+    assert "anthropic:" in out["error"] and f"{name}:" in out["error"] and words in out["error"]
+
+
+async def test_an_unusable_chosen_service_on_a_local_turn_says_only_its_own_reason(monkeypatch):
+    _settings(monkeypatch, name="tavily")
+    _turn(monkeypatch, LLMAdapter(**OLLAMA))
+    called = _calls(monkeypatch, {"anthropic": ROWS, "deepseek": ROWS, "tavily": ROWS, "duckduckgo": ROWS})
+    out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
+    assert called == [] and out == {"ok": False, "error": executors._SEARCH_UNAVAILABLE["no-key"]}
 
 
 # --- Blocked is blocked, for every provider; a rejected key is not ------------------------------------------------
@@ -287,7 +337,7 @@ async def test_backup_on_a_local_turn_is_just_the_chosen_service(monkeypatch):
 @pytest.mark.parametrize("code", [429, 403])
 async def test_tavily_refusing_is_search_blocked_not_no_results(monkeypatch, code):
     _settings(monkeypatch, name="tavily", key="tvly-test")
-    _turn(monkeypatch, LLMAdapter(**CLAUDE))
+    _turn(monkeypatch, None)
     _calls(monkeypatch, {"tavily": _status(code)})
     out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
     assert out["ok"] is False and out["code"] == "search_blocked" and out["provider"] == "tavily"
@@ -318,8 +368,8 @@ async def test_a_rejected_tavily_key_is_search_failed_with_re_enter_the_key(monk
     assert "re-enter it in Settings" in out["error"] and "blocked" not in out["error"]
 
 
-async def test_backup_with_a_rejected_key_is_search_failed_with_re_enter_the_key(monkeypatch):
-    _settings(monkeypatch, name="tavily", role="backup", key="tvly-wrong")
+async def test_a_rejected_key_after_the_models_search_failed_is_search_failed_with_re_enter_the_key(monkeypatch):
+    _settings(monkeypatch, name="tavily", key="tvly-wrong")
     _turn(monkeypatch, LLMAdapter(**CLAUDE))
     _calls(monkeypatch, {"anthropic": _status(429, "https://api.anthropic.com/v1/messages"),
                          "tavily": _status(401)})
@@ -328,8 +378,8 @@ async def test_backup_with_a_rejected_key_is_search_failed_with_re_enter_the_key
     assert "re-enter it in Settings" in out["error"]
 
 
-async def test_backup_with_everything_refusing_is_search_blocked(monkeypatch):
-    _settings(monkeypatch, name="tavily", role="backup", key="tvly-test")
+async def test_everything_refusing_is_search_blocked(monkeypatch):
+    _settings(monkeypatch, name="tavily", key="tvly-test")
     _turn(monkeypatch, LLMAdapter(**CLAUDE))
     _calls(monkeypatch, {"anthropic": _status(429, "https://api.anthropic.com/v1/messages"),
                          "tavily": _status(403)})
@@ -340,16 +390,32 @@ async def test_backup_with_everything_refusing_is_search_blocked(monkeypatch):
 # --- The setting ------------------------------------------------------------------------------------------------
 
 
-def test_search_provider_role_is_registered_in_all_three_places():
-    assert "search_provider_role" in settings_service._PLAIN_KEYS
-    assert "search_provider_role" in schemas.SettingsIn.model_fields
-    assert schemas.SettingsOut.model_fields["search_provider_role"].default == ""   # saved before D5 = "only"
+def test_the_role_setting_is_gone_from_the_schemas_and_the_settings_keys():
+    assert "search_provider_role" not in settings_service._PLAIN_KEYS
+    assert "search_provider_role" not in schemas.SettingsIn.model_fields
+    assert "search_provider_role" not in schemas.SettingsOut.model_fields
+    # An older window that still sends the field is not an error: it is ignored.
+    assert not hasattr(schemas.SettingsIn(search_provider_role="backup"), "search_provider_role")
 
 
-def test_search_provider_role_takes_only_its_three_values():
-    assert schemas.SettingsIn(search_provider_role="backup").search_provider_role == "backup"
-    with pytest.raises(ValueError):
-        schemas.SettingsIn(search_provider_role="sometimes")
+async def test_an_older_window_sending_the_role_gets_200_and_it_is_ignored(client):
+    """A PUT carrying the removed field is not an error; the service, key and address it also carries are kept,
+    and a role row already stored is never read back."""
+    from server.db import session as db_session
+    from server.db.models import Setting
+    async with db_session.AsyncSessionLocal() as session:
+        session.add(Setting(key="search_provider_role", value="only"))           # a row from before the change
+        await session.commit()
+    reply = await client.put("/api/v1/settings", json={
+        "search_provider": "searxng", "search_base_url": "http://10.0.0.5:8080", "search_provider_role": "backup"})
+    assert reply.status_code == 200
+    body = (await client.get("/api/v1/settings")).json()
+    assert "search_provider_role" not in body
+    assert body["search_provider"] == "searxng" and body["search_base_url"] == "http://10.0.0.5:8080"
+    async with db_session.AsyncSessionLocal() as session:
+        stored = (await session.get(Setting, "search_provider_role")).value
+    assert stored == "only"                                    # untouched: nothing reads it, nothing rewrites it
+    assert not hasattr(executors.SearchConfig(name="", key="", key_state="unset"), "role")
 
 
 # --- What the activity line reads -------------------------------------------------------------------------------
@@ -367,6 +433,7 @@ async def test_every_blocked_error_leads_with_the_marker_and_a_mixed_failure_doe
     out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
     assert out["code"] == "search_failed" and not out["error"].startswith("search blocked:")
     _settings(monkeypatch, name="tavily", key="tvly-test")
+    _turn(monkeypatch, None)
     _calls(monkeypatch, {"tavily": _status(403)})
     out = await executors.EXECUTORS["web_search"].execute({"query": "q"})
     assert out["error"].startswith("search blocked:")

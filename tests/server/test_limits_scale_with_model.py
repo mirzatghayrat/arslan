@@ -149,7 +149,7 @@ async def test_web_search_uses_the_count_asked_within_1_to_10(monkeypatch, asked
 
     async def provider():
         class Resolved:
-            provider, role, reason = executors.AUTO_SEARCH, "", None
+            provider, reason = executors.AUTO_SEARCH, None
         return Resolved()
 
     async def auto(self, query, num_results, providers=None):
