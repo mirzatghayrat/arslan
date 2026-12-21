@@ -115,6 +115,7 @@ async def _history(conversation_id: str) -> list[dict]:
         )
         msgs = rows.scalars().all()
         made = await reply_extras(db, [m.run_id for m in msgs if m.run_id and m.role != "user"])
+    pasted = await _pasted(conversation_id, msgs)
     return [
         {
             "message_id": m.id,
@@ -131,9 +132,25 @@ async def _history(conversation_id: str) -> list[dict]:
             # 0110: a background command's end notice carries the program's record of it (one quiet line).
             **({"background_end": json.loads(m.background_end)} if m.background_end else {}),
             **(made.get(m.run_id, {}) if m.role != "user" else {}),
+            # The pictures the user pasted into it that are still saved: their ids, for the window to show them.
+            **({"pasted": pasted[m.id]} if m.id in pasted else {}),
         }
         for m in msgs
     ]
+
+
+async def _pasted(conversation_id: str, msgs) -> dict[int, list[dict]]:
+    """By user message: what the window shows of its picture lines (`pasted_images.shown`), read off the stored text
+    (`content`, which names where each picture was saved; the window's copy names the files only)."""
+    from server.services import pasted_images
+    named = [m for m in msgs if m.role == "user" and pasted_images.PICTURE_LINE in (m.content or "")]
+    if not named:
+        return {}
+    folders = await pasted_images.conversation_folders(conversation_id)
+
+    def read() -> dict[int, list[dict]]:
+        return {m.id: got for m in named if (got := pasted_images.shown(m.content, folders))}
+    return await asyncio.to_thread(read)
 
 
 def message_source(frame: dict) -> str | None:

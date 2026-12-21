@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import time
 import uuid
 from pathlib import Path
@@ -207,6 +208,70 @@ def references(text: str, folders: list[Path]) -> list[dict]:
                           "now": f"{PICTURE_LINE}{match['name']}, saved at {path} ({match['mime']}, {match['size']}, "
                                  f"id {match['id']})]"})
     return found
+
+
+#: What a saved picture is sent to the window as (`served`), by its file's extension: a fixed list of picture types,
+#: the ones `save` names a file by (`_EXTENSIONS`). No other file under `uploads/` is ever served (not the text read
+#: off a picture, not a `.img` of an unknown type, never SVG).
+SERVED_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+                ".heic": "image/heic", ".heif": "image/heif", ".bmp": "image/bmp", ".tiff": "image/tiff",
+                ".avif": "image/avif"}
+
+
+def served(picture_id: str) -> tuple[bytes, str] | None:
+    """The window's read of one saved picture (GET /api/v1/pasted-pictures/{folder}/{file}), by the id its stored line
+    names (`<conversation folder>/<file>`): its bytes and picture type, None for anything else. Only a file `save`
+    could have written: the id's two parts shaped as `save` names them (`_SAFE_ID`, `_FILE`), a picture type of
+    `SERVED_TYPES`, directly in a conversation's folder under `root()` (its real path too), and a regular file reached
+    with no link on the way (the folder and the file are opened without following one). Read-only."""
+    folder_part, sep, name = str(picture_id or "").partition("/")
+    if not sep or not _SAFE_ID.fullmatch(folder_part) or not _FILE.fullmatch(name) or name.endswith(OCR_SUFFIX):
+        return None
+    media_type = SERVED_TYPES.get(os.path.splitext(name)[1].lower())
+    if media_type is None:
+        return None
+    base = root()
+    where = base / folder_part
+    if Path(os.path.realpath(where / name)).parent != where or where.parent != base:
+        return None
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    try:
+        if not os.path.isdir(base) or os.path.islink(where):
+            return None
+        folder_fd = os.open(where, flags | os.O_DIRECTORY)
+        try:
+            fd = os.open(name, flags | os.O_NONBLOCK, dir_fd=folder_fd)
+        finally:
+            os.close(folder_fd)
+        with os.fdopen(fd, "rb") as handle:
+            st = os.fstat(handle.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_INPUT_BYTES:
+                return None
+            return handle.read(MAX_INPUT_BYTES + 1)[:MAX_INPUT_BYTES], media_type
+    except OSError:
+        return None
+
+
+def shown(text: str, folders: list[Path]) -> list[dict]:
+    """What the window shows of a stored user message's picture lines (its history row's `pasted`): one entry per line
+    that starts as a picture's does, in order, with the picture's id when the line names one saved in `folders` (this
+    conversation's) that is still there and is served (`served`), else None (shown as its name, as before). Empty when
+    no line has an id. The stored text is not changed: the window's copy names the files only."""
+    out, any_id = [], False
+    base = root()
+    for line in str(text or "").split("\n"):
+        if not line.startswith(PICTURE_LINE):
+            continue
+        match = _LINE.fullmatch(line)
+        picture_id = None
+        if match:
+            path = base / match["id"]
+            if path.parent in folders and _ours(path) and path.suffix.lower() in SERVED_TYPES:
+                picture_id = match["id"]
+        name = match["name"] if match else line[len(PICTURE_LINE):].removesuffix("]")
+        out.append({"name": name, "id": picture_id})
+        any_id = any_id or picture_id is not None
+    return out if any_id else []
 
 
 def block(ref: dict, *, resent: bool = True) -> dict | None:

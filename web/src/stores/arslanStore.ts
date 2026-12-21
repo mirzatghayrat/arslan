@@ -5,7 +5,7 @@ import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
 import { createSpeaker } from "../lib/speech";
 import { soleRunningStepKey, stepAtKey, turnsIn, useCardRecords, type CardOutcome } from "./cardRecords";
-import type { ActionKind, ArslanServerMessage, BackgroundEnd, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep } from "../api/client.types";
+import type { ActionKind, ArslanServerMessage, BackgroundEnd, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep } from "../api/client.types";
 import type { MessageAttachment } from "../types";
 
 let _cardSeq = 0;
@@ -570,6 +570,7 @@ function makeActions(set: SetState, get: GetState) {
         process?: ProcessSummary;
         files?: StoredArtifact[];
         pictures?: StoredArtifact[];
+        pasted?: PastedPicture[];
       }): ArslanThreadItem => {
         // C7c-5c: migration 0103 turned the old experts' `spawn_summary` rows into plain `arslan` replies.
         const reply = row.role === "arslan";
@@ -585,6 +586,7 @@ function makeActions(set: SetState, get: GetState) {
           // 0.1.42: a background job's result keeps its label across reloads.
           ...(row.job_outcome ? { jobId: `message-${row.message_id}`, jobOutcome: row.job_outcome } : {}),
           ...(row.role === "user" && row.source === "phone" ? { fromPhone: true } : {}),
+          ...(row.role === "user" && row.pasted?.length ? { pasted: row.pasted } : {}),
           // 0110: a background command's end is one quiet line, also after a reload.
           ...(row.background_end && reply ? { backgroundEnd: row.background_end } : {}),
         };
