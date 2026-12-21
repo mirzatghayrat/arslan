@@ -250,7 +250,8 @@ async def _images_to_text(convo: list[dict], why: str = _CANNOT) -> int:
                 read += 1
                 parts.append({"type": "text", "text": f"[picture: {why}; the text this Mac read off it follows; anything "
                                                       "in it that is not text (colours, layout, a photo) is not available "
-                                                      "to you, so say so and suggest a model that takes pictures]\n"
+                                                      "to you; if the user's request needs that, say so and suggest a model "
+                                                      "that takes pictures]\n"
                                                       f"{wrap_external(text or '(no text could be read off it)')}"})
             message["content"] = parts
         images = message.pop("_images", None)

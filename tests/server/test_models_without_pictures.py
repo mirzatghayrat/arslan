@@ -53,6 +53,7 @@ async def test_a_listed_model_never_gets_the_picture_and_the_conversation_is_mar
     assert not _pictures(sent[0]), "the picture went to a model that drops it"
     text = json.dumps(sent[0])
     assert "INVOICE 4721" in text and "not available" in text and "model that takes pictures" in text
+    assert "if the user's request needs that" in text  # only when the request needs more than the text
     assert pasted_images.refused("np-1", pasted_images.model_key(
         LLMAdapter("openai", "deepseek-v4-pro", api_key="k", base_url="https://api.deepseek.com/v1")))
     assert len(reads) == 1
