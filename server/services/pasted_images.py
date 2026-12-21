@@ -189,7 +189,7 @@ def for_side_call(stored: str) -> str:
     for line in str(stored or "").split("\n"):
         if not line.startswith(PICTURE_LINE):
             continue
-        match = _LINE.fullmatch(line) if len(line) <= 8192 else None   # a real stored line is under ~4.4 KB
+        match = _LINE.fullmatch(line) if len(line) <= MAX_LINE else None
         name = match["name"] if match else line[len(PICTURE_LINE):len(PICTURE_LINE) + 300].removesuffix("]")
         lines.append(f"{PICTURE_LINE}{name.split(', saved at ', 1)[0]}]")
         n += 1
