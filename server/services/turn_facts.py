@@ -232,9 +232,15 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
     _after_reply.set(answers_earlier_reply(ctx["history"], ctx.get("summary") or ""))
     known = await _known()
     own = await _own_words(conversation_id, ctx["history"])
+    from server.orchestrator.arslan import typed_text
+    from server.services import pasted_images
+    notes = [pasted_images.for_side_call(c) for c in own[-8:]]
+    recent = [f"{typed_text(c)}\n{note}" if note else c for c, note in zip(own[-8:], notes)]
+    # The latest message's own pictures: the last recent entry when it is this message (same typed words).
+    pictures = notes[-1] if own and typed_text(own[-1]).strip() == user_message.strip() else ""
     prompt = (
-        "The user's recent messages:\n" + ("\n".join(f"- {c}" for c in own[-8:]) or "(none)")
-        + f"\n\n{known}\n\nUser's latest message:\n{user_message}"
+        "The user's recent messages:\n" + ("\n".join(f"- {c}" for c in recent) or "(none)")
+        + f"\n\n{known}\n\nUser's latest message:\n{user_message}" + (f"\n{pictures}" if pictures else "")
     )
     async with usage_ledger.scope("memory_facts", conversation_id):
         response = await (await _get_adapter()).chat(system=build_cached_system(_SYSTEM, ""), user=prompt)
