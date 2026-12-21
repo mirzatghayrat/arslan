@@ -232,9 +232,21 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
     _after_reply.set(answers_earlier_reply(ctx["history"], ctx.get("summary") or ""))
     known = await _known()
     own = await _own_words(conversation_id, ctx["history"])
+    from server.orchestrator import untrusted
+    from server.orchestrator.arslan import typed_text
+    from server.services import pasted_images
+    # A framed row (a brief or a bring-back carrying outside content) stays whole, frame and all.
+    notes = ["" if c.startswith(untrusted.USER_FRAMES) else pasted_images.for_side_call(c) for c in own[-8:]]
+    recent = [f"{typed_text(c)}\n{note}" if note else c for c, note in zip(own[-8:], notes)]
+    # The latest message's pictures, by count only and apart from its words (a file's name is not the user's words):
+    # the last recent entry when it is this message (same typed words).
+    count = sum(line.startswith(pasted_images.PICTURE_LINE) for line in notes[-1].split("\n")) \
+        if own and typed_text(own[-1]).strip() == user_message.strip() else 0
     prompt = (
-        "The user's recent messages:\n" + ("\n".join(f"- {c}" for c in own[-8:]) or "(none)")
+        "The user's recent messages:\n" + ("\n".join(f"- {c}" for c in recent) or "(none)")
         + f"\n\n{known}\n\nUser's latest message:\n{user_message}"
+        + (f"\n\n(Attached to the latest message and not shown to you: {count} picture{'' if count == 1 else 's'}.)"
+           if count else "")
     )
     async with usage_ledger.scope("memory_facts", conversation_id):
         response = await (await _get_adapter()).chat(system=build_cached_system(_SYSTEM, ""), user=prompt)

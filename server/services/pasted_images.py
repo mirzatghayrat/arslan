@@ -181,6 +181,25 @@ def reference(name: str, saved: dict | None) -> str:
             f"id {saved['id']})]")
 
 
+def for_side_call(stored: str) -> str:
+    """The picture part of a stored user message, as a side call that never sees pictures (the title, the memory
+    read) is told of it: each picture's window line (name only, no path, no id) and one sentence saying N were
+    attached and are not shown to it. "" when the message has none."""
+    lines, n = [], 0
+    for line in str(stored or "").split("\n"):
+        if not line.startswith(PICTURE_LINE):
+            continue
+        match = _LINE.fullmatch(line) if len(line) <= MAX_LINE else None
+        name = match["name"] if match else line[len(PICTURE_LINE):len(PICTURE_LINE) + 300].removesuffix("]")
+        lines.append(f"{PICTURE_LINE}{name.split(', saved at ', 1)[0]}]")
+        n += 1
+    if not n:
+        return ""
+    lines.append(f"({n} picture{' was' if n == 1 else 's were'} attached to this message and not shown to you: "
+                 "treat it as a message that came with a picture.)")
+    return "\n".join(lines)
+
+
 def _ours(path: Path) -> bool:
     """A file `save` wrote: a regular file (no link) directly in a conversation's folder, named as `save` names them,
     never the text read off one."""

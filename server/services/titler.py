@@ -58,6 +58,30 @@ async def _adapter(conversation_id: str | None):
     return await _llm_factory.build_adapter(role="execute")
 
 
+async def _with_pictures(text: str, conversation_id: str | None) -> str:
+    """The words, plus the window's lines for the pictures the conversation's first message came with (names only)
+    and a sentence saying they are not shown here. Unchanged when it had none or cannot be read."""
+    if not conversation_id:
+        return text
+    try:
+        from sqlalchemy import select
+
+        from server.db import session as db_session
+        from server.db.models import ArslanMessage
+        from server.services import pasted_images, side_chats, sub_sessions
+        async with db_session.AsyncSessionLocal() as db:
+            row = (await db.execute(select(ArslanMessage.content, ArslanMessage.display_content,
+                                           ArslanMessage.source).where(
+                ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user")
+                .order_by(ArslanMessage.id).limit(1))).first()
+        # Never a row the user didn't type (a sub-session's brief, a reply brought back), as the window's `pasted` rule.
+        typed = row and row[2] not in (sub_sessions.BRIEF_SOURCE, side_chats.BACK_SOURCE)
+        note = pasted_images.for_side_call((row[1] or row[0]) if typed else "")
+    except Exception:  # noqa: BLE001 — a title without the note is still a title
+        return text
+    return f"{text}\n{note}" if note else text
+
+
 async def generate_title(first_message: str, conversation_id: str | None = None) -> str:
     """Generate a short conversation title from the user's first message only (D8): never the
     reply, which may carry local-only memory, and never the host's turn-context block.
@@ -84,7 +108,7 @@ async def generate_title(first_message: str, conversation_id: str | None = None)
 
         async with usage_ledger.scope("titler", conversation_id):
             adapter = await _adapter(conversation_id)
-            response = await adapter.chat(_SYSTEM, first_message)
+            response = await adapter.chat(_SYSTEM, await _with_pictures(first_message, conversation_id))
         content = response.content
         if not content or not content.strip():
             return _fallback(first_message)
