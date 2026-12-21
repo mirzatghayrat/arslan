@@ -10,7 +10,10 @@ from server.orchestrator import context_window as cw
 
 @pytest.mark.parametrize("model,window", [
     ("deepseek-chat", 128_000), ("deepseek-reasoner", 128_000),
-    ("claude-opus-5-5", 200_000), ("claude-sonnet-5-5", 200_000),
+    ("claude-opus-5-5", 1_000_000), ("claude-sonnet-5-5", 1_000_000), ("claude-fable-5-2", 1_000_000),
+    ("claude-mythos-5-2", 1_000_000), ("claude-haiku-5-5", 1_000_000), ("claude-opus-4-6", 1_000_000),
+    ("claude-opus-4-5", 200_000), ("claude-sonnet-4-5", 200_000), ("claude-haiku-4-5", 200_000),
+    ("claude-3-7-sonnet", 200_000), ("claude-next-9", 200_000),       # not in the table: the old, small guess
     ("gpt-4o-mini", 128_000), ("gpt-4.1", 1_047_576), ("gemini-2.5-pro", 1_048_576),
 ])
 def test_a_known_family_gets_its_window_from_the_table(model, window):

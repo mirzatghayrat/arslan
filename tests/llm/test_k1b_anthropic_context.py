@@ -19,13 +19,13 @@ from server.orchestrator import model_step, tool_loop
 from server.registry import executors
 
 CONTEXT_BETA = "context-management-2025-06-27"
-# T1 (the user's decision, 2026-12-12): by Claude's 200k window, trigger 80% of it, keep the newest 10, clear at least
-# a quarter of the trigger at once (were E22's 100k / keep 6 / 40k, K3b). A clearing rewrites everything after the
+# T1 (the user's decision, 2026-12-12): keep the newest 10, clear at least a quarter of the trigger at once (were E22's
+# 100k / keep 6 / 40k, K3b). W3: the trigger is 400k on a 1M window at a flat price (model_windows.clear_trigger). A clearing rewrites everything after the
 # system prompt once, so it still clears only near the window and a lot at once.
 CLEAR = {"type": "clear_tool_uses_20250919",
-         "trigger": {"type": "input_tokens", "value": 160_000},
+         "trigger": {"type": "input_tokens", "value": 400_000},
          "keep": {"type": "tool_uses", "value": 10},
-         "clear_at_least": {"type": "input_tokens", "value": 40_000}}
+         "clear_at_least": {"type": "input_tokens", "value": 100_000}}
 
 
 def tool_reply(call_id, query, sig):

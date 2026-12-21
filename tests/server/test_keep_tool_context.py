@@ -31,17 +31,23 @@ def _clearing(model):
     return provider._payload(messages, 0.7, tools)["context_management"]["edits"][0]
 
 
-@pytest.mark.parametrize("window, trigger, at_least", [
-    (100_000, 80_000, 20_000),                     # 80% of the window, a quarter of that at once
-    (200_000, 160_000, 40_000),                    # Claude today
-    (1_000_000, 160_000, 40_000),                  # capped: the long-context price tier
+@pytest.mark.parametrize("model, trigger, at_least", [
+    ("claude-fable-5-2", 400_000, 100_000),        # W3: 1M at a flat price
+    ("claude-opus-5-5", 400_000, 100_000),
+    ("claude-haiku-5-5", 160_000, 40_000),         # 1M, but dearer past 100k input tokens
+    ("claude-opus-4-5", 160_000, 40_000),          # 200k: 80% of the window, a quarter of that at once
 ])
-def test_claudes_clearing_scales_with_the_models_window(monkeypatch, window, trigger, at_least):
-    monkeypatch.setitem(model_windows.FAMILIES, "claude", window)
-    edit = _clearing("claude-opus-5-5")
+def test_claudes_clearing_follows_the_model(model, trigger, at_least):
+    edit = _clearing(model)
     assert edit["trigger"] == {"type": "input_tokens", "value": trigger}
     assert edit["clear_at_least"] == {"type": "input_tokens", "value": at_least}
     assert edit["keep"] == {"type": "tool_uses", "value": model_windows.KEEP_TOOL_USES} and model_windows.KEEP_TOOL_USES > 6
+
+
+def test_only_anthropics_own_clearing_moved():
+    """W3: the bound for local trimming stays at the shared cap on a 1M window (Gemini's price tier)."""
+    assert model_windows.in_turn_trigger(1_048_576) == model_windows.IN_TURN_CAP == 160_000
+    assert model_windows.clear_at_least(1_048_576) == 40_000
 
 
 class _Deepseek:
