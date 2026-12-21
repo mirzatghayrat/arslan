@@ -186,10 +186,12 @@ def for_side_call(stored: str) -> str:
     attached and are not shown to it. "" when the message has none."""
     lines, n = [], 0
     for line in str(stored or "").split("\n"):
-        match = _LINE.fullmatch(line)
-        if match or line.startswith(PICTURE_LINE):
-            lines.append(f"{PICTURE_LINE}{match['name']}]" if match else line)
-            n += 1
+        if not line.startswith(PICTURE_LINE):
+            continue
+        match = _LINE.fullmatch(line) if len(line) <= 8192 else None   # a real stored line is under ~4.4 KB
+        name = match["name"] if match else line[len(PICTURE_LINE):len(PICTURE_LINE) + 300].removesuffix("]")
+        lines.append(f"{PICTURE_LINE}{name.split(', saved at ', 1)[0]}]")
+        n += 1
     if not n:
         return ""
     lines.append(f"({n} picture{' was' if n == 1 else 's were'} attached to this message and not shown to you: "

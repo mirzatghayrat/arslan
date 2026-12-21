@@ -91,3 +91,11 @@ async def test_the_facts_call_without_a_picture_is_unchanged(execution_db, monke
     await turn_facts.extract(C, ASK)
     sent = model.prompts[0]
     assert f"- {ASK}\n" in sent and sent.endswith(f"User's latest message:\n{ASK}")
+
+
+def test_a_line_that_does_not_parse_never_brings_its_saved_path():
+    from server.services import pasted_images
+    odd = f"{pasted_images.PICTURE_LINE}x.png, saved at /secret/uploads/c/f.png (weird/type, 1 KB, id c/f.png)]"
+    out = pasted_images.for_side_call(f"hi\n{odd}\n{pasted_images.PICTURE_LINE}{'a' * 20000}]")
+    assert "saved at" not in out and "/secret" not in out and "2 pictures were attached" in out
+    assert len(out) < 1000
