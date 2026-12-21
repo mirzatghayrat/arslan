@@ -110,6 +110,20 @@ CONTINUE_PROMPT = ("Your previous reply was cut off by the output limit. Continu
 _REFUSES_IMAGES: set[tuple[str, str, str]] = set()
 
 
+# Models that accept a picture in the request and drop it without an error, so the refusal above never happens
+# for them: (provider, model name as answer_rules.model_name_key writes it). Their pictures are read locally before
+# the first request of a turn. Delete an entry when its model takes image input (probe it again with a picture
+# that has a known answer) or when the model catalog states each model's input kinds.
+_TAKES_NO_PICTURES: frozenset[tuple[str, str]] = frozenset({("deepseek", "deepseek-v4-pro")})
+
+
+def _takes_no_pictures(a) -> bool:
+    from server.orchestrator.answer_rules import model_name_key
+    provider = getattr(a, "_provider", None)
+    reported = str(getattr(a, "report_provider", "") or "").lower()
+    return (reported, model_name_key(getattr(provider, "model", None))) in _TAKES_NO_PICTURES
+
+
 # 0.1.62 F3: (model, tool key, sha256 of the schema as the server wrote it) for MCP schemas a
 # provider refused this process. A changed schema hashes differently and is tried again.
 _BAD_TOOLS: set[tuple[tuple[str, str, str], str, str]] = set()
@@ -234,7 +248,9 @@ async def _images_to_text(convo: list[dict], why: str = _CANNOT) -> int:
                     if status in (ocr_vision.OK, ocr_vision.NO_TEXT):
                         pasted_images.keep_ocr(b.get("_saved_path"), text if status == ocr_vision.OK else "")
                 read += 1
-                parts.append({"type": "text", "text": f"[picture: {why}; the text this Mac read off it follows]\n"
+                parts.append({"type": "text", "text": f"[picture: {why}; the text this Mac read off it follows; anything "
+                                                      "in it that is not text (colours, layout, a photo) is not available "
+                                                      "to you, so say so and suggest a model that takes pictures]\n"
                                                       f"{wrap_external(text or '(no text could be read off it)')}"})
             message["content"] = parts
         images = message.pop("_images", None)
@@ -455,7 +471,17 @@ async def _prepare(call: _Call) -> None:
     a, convo, state = call.a, call.convo, call.state
     had_evidence = _rules_in(call.status) or any(              # before the native decision (#1115 review round 5)
         isinstance(m, dict) and m.get("_status") and _rules_in(m.get("content")) for m in convo)
-    if trajectory.image_count(convo) and _model_key(a) in _REFUSES_IMAGES:
+    if trajectory.image_count(convo) and _takes_no_pictures(a):
+        # Listed: it would answer without the picture and no error would say so. Marked as a refusal marks it, with no
+        # failed request first.
+        if not state.images_read_locally:
+            state.images_read_locally = True
+            if _content_pictures(convo):
+                from server.services import pasted_images
+                pasted_images.note_refused(call.conversation_id, pasted_images.model_key(a), True)
+            state.note("read screenshots as text (this model cannot take images)")
+        await _images_to_text(convo)
+    elif trajectory.image_count(convo) and _model_key(a) in _REFUSES_IMAGES:
         await _images_to_text(convo)          # known not to take images: read them first
     elif trajectory.image_count(convo) and state.images_read_locally:
         # #1135 review round 2 (N1): images were refused earlier in this turn (in words vision_errors doesn't know,

@@ -412,11 +412,16 @@ SHORT_PROMPT = (
 SHORT_STABLE_PREFIX = f"{SHORT_PROMPT}\n\nYou are Arslan {_settings.app_version}."
 
 
+def model_name_key(model: str | None) -> str:
+    """A model id as the lists of models match it: lower case, without a provider's prefix ("anthropic/…") and
+    without a date suffix."""
+    return re.sub(r"-\d{8}$", "", str(model or "").lower().rsplit("/", 1)[-1])
+
+
 def takes_short_prompt(model: str | None) -> bool:
     """Whether this model id is on the list: in any case, with or without a provider's prefix ("anthropic/…") and a
     date suffix. Any other spelling gets the prefix above."""
-    name = re.sub(r"-\d{8}$", "", str(model or "").lower().rsplit("/", 1)[-1])
-    return name in SHORT_PROMPT_MODELS
+    return model_name_key(model) in SHORT_PROMPT_MODELS
 
 
 def for_model(system: str, model: str | None) -> tuple[str, bool]:
