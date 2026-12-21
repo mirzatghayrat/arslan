@@ -187,3 +187,180 @@ async def test_the_history_row_carries_the_ids_and_keeps_its_text(client, upload
     assert rows[1]["pasted"] == [{"name": "other.png", "id": "conv1/20261201-101501-0a1b2c3e-other.png"}]
     assert "pasted" not in rows[2] and "pasted" not in rows[3]
     assert os.path.basename(rows[1]["pasted"][0]["id"]) in os.listdir(base / "conv1")
+
+
+# --- Review fixes (max security review of #1433) ---------------------------------------------------------------------
+
+def _swap_after_realpath(monkeypatch, swap):
+    """Run `swap` once, right after `served`'s name check (os.path.realpath) and before its open: a process that
+    replaces a folder or a file between the check and the open."""
+    real_realpath = os.path.realpath
+    done = []
+
+    def swapping(p, *a, **k):
+        out = real_realpath(p, *a, **k)
+        if not done and str(p).endswith(FILE):       # served's check of the picture's own path, not root()'s
+            done.append(True)
+            swap()
+        return out
+    monkeypatch.setattr(os.path, "realpath", swapping)
+
+
+def test_a_conversation_folder_swapped_for_a_link_after_the_check_is_refused(uploads, monkeypatch):
+    """The folder is opened refusing a link (O_NOFOLLOW / O_NOFOLLOW_ANY): swapped for a link to another
+    conversation's folder (which the descriptor's judgement alone would let through, it is in `uploads/` too), it
+    serves nothing."""
+    base, _ = uploads
+    (base / "conv2").mkdir()
+    (base / "conv2" / FILE).write_bytes(b"\x89PNG another conversation")
+
+    def swap():
+        os.rename(base / "conv1", base / "conv1.real")
+        os.symlink(base / "conv2", base / "conv1", target_is_directory=True)
+    _swap_after_realpath(monkeypatch, swap)
+    assert pasted_images.served(f"conv1/{FILE}") is None
+
+
+def test_a_folder_followed_where_links_on_the_way_are_not_refused_is_judged_where_it_is(uploads, monkeypatch):
+    """Where the open can follow a link on the way (no O_NOFOLLOW_ANY), the open folder is judged where its descriptor
+    really is: a folder outside `uploads/` swapped in serves nothing."""
+    base, outside = uploads
+    monkeypatch.setattr(pasted_images, "_NOFOLLOW_OPEN", 0)
+
+    def swap():
+        os.rename(base / "conv1", base / "conv1.real")
+        os.symlink(outside, base / "conv1", target_is_directory=True)
+    _swap_after_realpath(monkeypatch, swap)
+    assert pasted_images.served(f"conv1/{FILE}") is None
+
+
+def test_a_file_swapped_for_a_link_after_the_check_is_refused(uploads, monkeypatch):
+    base, outside = uploads
+
+    def swap():
+        os.unlink(base / "conv1" / FILE)
+        os.symlink(outside / FILE, base / "conv1" / FILE)
+    _swap_after_realpath(monkeypatch, swap)
+    assert pasted_images.served(f"conv1/{FILE}") is None
+
+
+def test_a_hard_link_to_another_file_is_refused(uploads):
+    """`save` writes each picture new (O_EXCL): a file with a second name is not one it wrote."""
+    base, outside = uploads
+    secret = outside / "key"
+    secret.write_bytes(b"SYNTHETIC-SECRET")
+    os.link(secret, base / "conv1" / "20261201-101500-0a1b2c3d-hl.png")
+    assert pasted_images.served("conv1/20261201-101500-0a1b2c3d-hl.png") is None
+    assert pasted_images.served(f"conv1/{FILE}") == (PNG, "image/png")
+
+
+def test_a_file_over_the_size_cap_is_refused(uploads):
+    base, _ = uploads
+    name = "20261201-101500-0a1b2c3d-big.png"
+    with open(base / "conv1" / name, "wb") as f:
+        f.truncate(pasted_images.MAX_INPUT_BYTES + 1)
+    assert pasted_images.served(f"conv1/{name}") is None
+
+
+class _Handle:
+    """A read handle standing in for the real one: records whether the descriptor still waits on nothing (O_NONBLOCK)
+    when read, and can come back short or empty-handed."""
+
+    def __init__(self, real, result, seen):
+        self.real, self.result, self.seen = real, result, seen
+
+    def fileno(self):
+        return self.real.fileno()
+
+    def read(self, n=-1):
+        import fcntl
+        self.seen.append(bool(fcntl.fcntl(self.real.fileno(), fcntl.F_GETFL) & os.O_NONBLOCK))
+        data = self.real.read(n)
+        return data if self.result == "real" else None if self.result is None else data[: len(data) // 2]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.real.close()
+
+
+def _reads(monkeypatch, result):
+    seen: list[bool] = []
+    real_fdopen = os.fdopen
+    monkeypatch.setattr(os, "fdopen", lambda fd, *a, **k: _Handle(real_fdopen(fd, *a, **k), result, seen))
+    return seen
+
+
+def test_the_file_is_read_with_its_descriptor_blocking(uploads, monkeypatch):
+    """#1143: O_NONBLOCK only keeps a FIFO from waiting at the open; it is cleared before the read, so a regular file
+    is read whole (a network or cloud volume too)."""
+    seen = _reads(monkeypatch, "real")
+    assert pasted_images.served(f"conv1/{FILE}") == (PNG, "image/png")
+    assert seen == [False]
+
+
+@pytest.mark.parametrize("result", [None, "short"])
+async def test_a_read_that_comes_back_empty_handed_or_short_is_a_404(client, uploads, monkeypatch, result):
+    _reads(monkeypatch, result)
+    assert (await client.get(url(f"conv1/{FILE}"))).status_code == 404
+
+
+def test_shown_gives_an_id_only_to_a_served_picture_type(uploads):
+    base, _ = uploads
+    odd = "20261201-101500-0a1b2c3e-odd.img"
+    (base / "conv1" / odd).write_bytes(b"not served")
+    text = "\n".join([_line("shot.png", "conv1", FILE), _line("odd.img", "conv1", odd)])
+    assert pasted_images.shown(text, [base / "conv1"]) == [{"name": "shot.png", "id": f"conv1/{FILE}"},
+                                                           {"name": "odd.img", "id": None}]
+
+
+def test_shown_never_sends_the_stored_path_as_a_name(uploads):
+    """A picture line that doesn't parse (here: not a picture's type) is shown by its name only, up to where the stored
+    line names where it was saved."""
+    base, _ = uploads
+    stored = "\n".join([_line("shot.png", "conv1", FILE),
+                        pasted_images.reference("odd.pdf", {"name": "odd.pdf", "id": "conv1/x.pdf",
+                                                            "path": "/Users/someone/data/uploads/conv1/x.pdf",
+                                                            "mime_type": "application/pdf", "bytes": 10})])
+    got = pasted_images.shown(stored, [base / "conv1"])
+    assert got[1] == {"name": "odd.pdf", "id": None}
+    assert all("saved at" not in e["name"] and "/Users/someone" not in e["name"] for e in got)
+
+
+def test_shown_never_parses_a_line_longer_than_any_stored_one(uploads):
+    """A real stored line is under ~4.4 KB; one longer than `MAX_LINE` is never matched (so a crafted line can't make
+    the line pattern's backtracking add up), and gets no id even when it would parse."""
+    import time
+    base, _ = uploads
+    long_name = "n" * pasted_images.MAX_LINE
+    assert pasted_images.shown(_line(long_name, "conv1", FILE), [base / "conv1"]) == []
+    assert pasted_images.shown(_line("shot.png", "conv1", FILE), [base / "conv1"])[0]["id"] == f"conv1/{FILE}"
+    crafted = pasted_images.PICTURE_LINE + ", saved at / (image/a, " * 20_000
+    started = time.perf_counter()
+    assert pasted_images.shown("\n".join([crafted] * 5), [base / "conv1"]) == []
+    assert time.perf_counter() - started < 1.0
+
+
+async def test_rows_the_user_did_not_type_get_no_pictures(client, uploads):
+    """A sub-session's brief (the commander's words) and a side chat's reply brought back are user-role rows the model
+    wrote: their picture lines name nothing to show, by the row's source (framed or not)."""
+    from server.orchestrator import untrusted
+    from server.services import side_chats, sub_sessions
+    from server.ws.arslan import _history
+    text = "please look\n" + _line("x.png", "conv1", FILE)
+    async with client.db_maker() as db:
+        db.add_all([
+            ArslanMessage(conversation_id="conv1", role="user", content=untrusted.sub_session_brief(text),
+                          display_content=text, source=sub_sessions.BRIEF_SOURCE),
+            ArslanMessage(conversation_id="conv1", role="user", content=untrusted.brought_back(text),
+                          display_content=text, source=side_chats.BACK_SOURCE),
+            ArslanMessage(conversation_id="conv1", role="user", content=text, source=sub_sessions.BRIEF_SOURCE),
+            ArslanMessage(conversation_id="conv1", role="user", content=text, source=side_chats.BACK_SOURCE),
+            ArslanMessage(conversation_id="conv1", role="user", content=text),
+            ArslanMessage(conversation_id="conv1", role="user", content=text, source="phone"),
+        ])
+        await db.commit()
+    rows = await _history("conv1")
+    assert ["pasted" in r for r in rows] == [False, False, False, False, True, True]
+    assert rows[4]["pasted"] == [{"name": "x.png", "id": f"conv1/{FILE}"}]

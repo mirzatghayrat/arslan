@@ -34,4 +34,18 @@ describe("api.pastedPicture", () => {
     await expect(api.pastedPicture(id)).rejects.toThrow();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["conv1/a?b#c.png", "a%3Fb%23c.png"], ["conv1/a b.png", "a%20b.png"], ["conv1/%2e%2e", "%252e%252e"],
+    ["conv1/.%2e", ".%252e"], ["conv1/a\rb.png", "a%0Db.png"], ["conv1/a;b.png", "a%3Bb.png"],
+  ])("encodes the file part of %s so the request stays on the route", async (id, encoded) => {
+    const fetchMock = answer("image/png");
+    await api.pastedPicture(id);
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url.endsWith(`/pasted-pictures/conv1/${encoded}`)).toBe(true);
+    const parsed = new URL(url, "http://127.0.0.1:1");
+    expect(parsed.pathname).toMatch(/\/api\/v1\/pasted-pictures\/conv1\/[^/]+$/);
+    expect(parsed.search).toBe("");
+    expect(parsed.hash).toBe("");
+  });
 });

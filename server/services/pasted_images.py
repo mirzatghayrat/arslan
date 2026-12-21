@@ -222,8 +222,12 @@ def served(picture_id: str) -> tuple[bytes, str] | None:
     """The window's read of one saved picture (GET /api/v1/pasted-pictures/{folder}/{file}), by the id its stored line
     names (`<conversation folder>/<file>`): its bytes and picture type, None for anything else. Only a file `save`
     could have written: the id's two parts shaped as `save` names them (`_SAFE_ID`, `_FILE`), a picture type of
-    `SERVED_TYPES`, directly in a conversation's folder under `root()` (its real path too), and a regular file reached
-    with no link on the way (the folder and the file are opened without following one). Read-only."""
+    `SERVED_TYPES`, a regular file with one name (`save` writes it new, O_EXCL, so a hard link to another file is
+    refused) of at most `MAX_INPUT_BYTES`. The folder is opened with no link on the way (O_NOFOLLOW_ANY where there is
+    one) and judged where its descriptor really is (directly in `root()`, by identity, as
+    `workspace_paths.open_checked` judges a read, #1195); the file is opened inside that open folder, with no link,
+    and its bytes read from that descriptor. Read-only."""
+    from server.services import workspace_paths
     folder_part, sep, name = str(picture_id or "").partition("/")
     if not sep or not _SAFE_ID.fullmatch(folder_part) or not _FILE.fullmatch(name) or name.endswith(OCR_SUFFIX):
         return None
@@ -234,41 +238,69 @@ def served(picture_id: str) -> tuple[bytes, str] | None:
     where = base / folder_part
     if Path(os.path.realpath(where / name)).parent != where or where.parent != base:
         return None
-    flags = os.O_RDONLY | os.O_NOFOLLOW
     try:
-        if not os.path.isdir(base) or os.path.islink(where):
-            return None
-        folder_fd = os.open(where, flags | os.O_DIRECTORY)
+        folder_fd = os.open(where, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | _NOFOLLOW_OPEN)
         try:
-            fd = os.open(name, flags | os.O_NONBLOCK, dir_fd=folder_fd)
+            real, opened, above = workspace_paths.fd_path(folder_fd), _identity(where, folder_fd), _identity(base)
+            if real is None or opened is None or above is None or _identity(real) != opened \
+                    or _identity(real.parent) != above:
+                return None
+            fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=folder_fd)
         finally:
             os.close(folder_fd)
         with os.fdopen(fd, "rb") as handle:
             st = os.fstat(handle.fileno())
-            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_INPUT_BYTES:
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > MAX_INPUT_BYTES:
                 return None
-            return handle.read(MAX_INPUT_BYTES + 1)[:MAX_INPUT_BYTES], media_type
+            # #1143: O_NONBLOCK only kept a FIFO from waiting; a regular file is read whole (a network volume too).
+            workspace_paths.blocking(handle.fileno())
+            data = handle.read(MAX_INPUT_BYTES + 1)
     except OSError:
         return None
+    # A read that came back empty-handed or not the size the file had when checked (a file being written or changed
+    # meanwhile) is a 404 like any other refusal, never a partial picture or a 500.
+    if not isinstance(data, bytes) or len(data) != st.st_size:
+        return None
+    return data, media_type
+
+
+#: macOS 11+: no component of the path may be a link at the open; elsewhere only the last one, and the descriptor's
+#: judgement (`served`: where the open folder really is) refuses a folder on the way swapped for a link.
+_NOFOLLOW_OPEN = getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW
+#: A real stored picture line is under ~4.4 KB (a 120-character id, an 80-character file name, the saved path); a
+#: longer one is never parsed (`shown`), so a crafted line can't make the line pattern's backtracking cost add up.
+MAX_LINE = 8192
+
+
+def _identity(path: Path, fd: int | None = None) -> tuple[int, int] | None:
+    """(st_dev, st_ino) of the open descriptor when given, else of `path`; None when it can't be read."""
+    try:
+        st = os.fstat(fd) if fd is not None else os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
 
 
 def shown(text: str, folders: list[Path]) -> list[dict]:
     """What the window shows of a stored user message's picture lines (its history row's `pasted`): one entry per line
     that starts as a picture's does, in order, with the picture's id when the line names one saved in `folders` (this
     conversation's) that is still there and is served (`served`), else None (shown as its name, as before). Empty when
-    no line has an id. The stored text is not changed: the window's copy names the files only."""
+    no line has an id. The stored text is not changed: the window's copy names the files only. A line longer than
+    `MAX_LINE` is never parsed and gets no id; the name of a line that doesn't parse stops before ", saved at " (the
+    stored path is never sent as a name)."""
     out, any_id = [], False
     base = root()
     for line in str(text or "").split("\n"):
         if not line.startswith(PICTURE_LINE):
             continue
-        match = _LINE.fullmatch(line)
+        match = _LINE.fullmatch(line) if len(line) <= MAX_LINE else None
         picture_id = None
         if match:
             path = base / match["id"]
             if path.parent in folders and _ours(path) and path.suffix.lower() in SERVED_TYPES:
                 picture_id = match["id"]
-        name = match["name"] if match else line[len(PICTURE_LINE):].removesuffix("]")
+        name = match["name"] if match else \
+            line[len(PICTURE_LINE):len(PICTURE_LINE) + MAX_LINE].removesuffix("]").split(", saved at ", 1)[0]
         out.append({"name": name, "id": picture_id})
         any_id = any_id or picture_id is not None
     return out if any_id else []

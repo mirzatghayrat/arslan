@@ -142,8 +142,13 @@ async def _history(conversation_id: str) -> list[dict]:
 async def _pasted(conversation_id: str, msgs) -> dict[int, list[dict]]:
     """By user message: what the window shows of its picture lines (`pasted_images.shown`), read off the stored text
     (`content`, which names where each picture was saved; the window's copy names the files only)."""
-    from server.services import pasted_images
-    named = [m for m in msgs if m.role == "user" and pasted_images.PICTURE_LINE in (m.content or "")]
+    from server.services import pasted_images, side_chats, sub_sessions
+    # Never a row the user didn't type: a sub-session's brief (the commander's words) or a side chat's reply brought
+    # back carrying outside content are user-role rows the model wrote, so a picture line in them names nothing to show
+    # (as the model's own read of history leaves them, arslan._history_pictures). By the row's `source`, not its text.
+    outside = (sub_sessions.BRIEF_SOURCE, side_chats.BACK_SOURCE)
+    named = [m for m in msgs if m.role == "user" and m.source not in outside
+             and pasted_images.PICTURE_LINE in (m.content or "")]
     if not named:
         return {}
     folders = await pasted_images.conversation_folders(conversation_id)

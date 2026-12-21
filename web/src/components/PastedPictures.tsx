@@ -7,26 +7,34 @@ import { useWorkbench } from "../stores/workbenchStore";
 /** How a stored user message starts each picture's line (server: pasted_images.PICTURE_LINE). */
 // Written as escapes: it is a stored-format marker, not text the window shows (no-hardcoded-cjk).
 export const PICTURE_LINE = "[\u56fe\u7247:";
-/** A picture's full stored line (server: pasted_images._LINE): name, where it was saved, type, size and its id. */
-const FULL_LINE = new RegExp(`^\\${PICTURE_LINE}(.*), saved at /.* \\(image/[A-Za-z0-9.+-]+, [^(),\\n]*, `
-  + "id ([A-Za-z0-9_-]{1,100}/[^/()\\n]{1,120})\\)\\]$");
 
-/** The user message's text with each picture line that has an id taken out, and those pictures in order. A line's id
- *  comes from the line itself (a full stored line) or from the history row's `pasted`, the entry at the same place
- *  among the picture lines, when it names the same picture. A line with no id stays text, as it was. */
+/** Whether a picture line of the shown text is the line `entry` describes: the window's copy (`[...name]`), or, for an
+ *  older row whose shown text is still the stored line, that line (`[...name, saved at /... id <id>)]`). Plain string
+ *  comparisons, no pattern: their cost is linear in the line however it is crafted. */
+function sameLine(line: string, entry: { name: string; id: string }): boolean {
+  const head = `${PICTURE_LINE}${entry.name}`;
+  return line === `${head}]` || (line.startsWith(`${head}, saved at /`) && line.endsWith(`, id ${entry.id})]`));
+}
+
+/** The user message's text with each picture line the server gave an id taken out, and those pictures in order. Ids
+ *  come only from the history row's `pasted` (the entry at the same place among the picture lines, when it names the
+ *  same picture): the server judged each one (this conversation's picture, still saved, never in a row the model
+ *  wrote). A picture line in the text itself never names a picture to fetch; a line with no id stays text, as it
+ *  was. */
 export function pastedPictures(text: string, pasted?: PastedPicture[]): { text: string; pictures: { name: string; id: string }[] } {
   const pictures: { name: string; id: string }[] = [];
+  if (!pasted?.some((entry) => entry?.id)) return { text, pictures };
   const kept: string[] = [];
   let at = 0;
   for (const line of text.split("\n")) {
     if (!line.startsWith(PICTURE_LINE)) { kept.push(line); continue; }
-    const full = FULL_LINE.exec(line);
-    const entry = pasted?.[at++];
-    if (full) pictures.push({ name: full[1], id: full[2] });
-    else if (entry?.id && line === `${PICTURE_LINE}${entry.name}]`) pictures.push({ name: entry.name, id: entry.id });
+    const entry = pasted[at++];
+    if (entry?.id && sameLine(line, { name: entry.name, id: entry.id })) pictures.push({ name: entry.name, id: entry.id });
     else kept.push(line);
   }
-  return { text: pictures.length ? kept.join("\n").replace(/\n+$/, "") : text, pictures };
+  if (!pictures.length) return { text, pictures };
+  while (kept.length > 1 && kept[kept.length - 1] === "") kept.pop();
+  return { text: kept.join("\n"), pictures };
 }
 
 function Thumbnail({ name, id }: { name: string; id: string }) {
