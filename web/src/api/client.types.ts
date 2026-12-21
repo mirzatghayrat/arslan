@@ -826,6 +826,8 @@ export interface ArslanThreadItem {
   files?: StoredArtifact[];
   /** The pictures connected servers' tools returned in the turn, from a history row. */
   pictures?: StoredArtifact[];
+  /** role === "user": its picture lines' saved pictures, from a history row (`ArslanHistoryRow.pasted`). */
+  pasted?: PastedPicture[];
   /** role === "user": attachments sent with this message (session-only display echo —
    *  set client-side on send, never present on history-restored items). */
   attachments?: MessageAttachment[];
@@ -868,7 +870,12 @@ export interface ArslanHistoryRow {
   /** 0.1.58 §2: the files the reply produced — its file cards after a reload. */
   files?: StoredArtifact[];
   pictures?: StoredArtifact[];
+  /** A user message: its picture lines in order, each with the saved picture's id (null: not saved or gone). */
+  pasted?: PastedPicture[];
 }
+
+/** One picture line of a stored user message (server: pasted_images.shown); `id` is `<conversation folder>/<file>`. */
+export interface PastedPicture { name: string; id: string | null }
 
 // Server -> client frames on /ws/arslan
 export type ArslanServerMessage =

@@ -269,6 +269,20 @@ export const api = {
     if (!response.ok) throw new ApiError(`Download failed: HTTP ${response.status}`, response.status);
     return new Blob([await response.arrayBuffer()], { type: 'application/octet-stream' });
   },
+  /** A picture the user pasted, as Arslan saved it, by the id its stored line names (`<conversation folder>/<file>`;
+   *  server: GET /pasted-pictures/{folder}/{file}). Only a picture type comes back. */
+  pastedPicture: async (id: string): Promise<Blob> => {
+    const parts = /^([A-Za-z0-9_-]{1,100})\/([^/\\\u0000]{1,120})$/.exec(id);
+    if (!parts || parts[2] === '.' || parts[2] === '..') throw new Error('Invalid picture id');
+    const token = useAuthStore.getState().token;
+    const response = await fetch(`${BASE}/pasted-pictures/${encodeURIComponent(parts[1])}/${encodeURIComponent(parts[2])}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) throw new ApiError(`Picture failed: HTTP ${response.status}`, response.status);
+    const type = response.headers.get('content-type') ?? '';
+    if (!type.startsWith('image/') || type.startsWith('image/svg')) throw new ApiError('Not a picture', 415);
+    return new Blob([await response.arrayBuffer()], { type });
+  },
   /** 0.1.58 §7: Activity's list — a page of 20 back from `beforeId`, narrowed to a chart
    *  slice (epoch seconds) and/or one model. */
   listRuns: (o: { limit?: number; beforeId?: number; since?: number; until?: number; model?: string;

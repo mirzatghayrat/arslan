@@ -40,10 +40,11 @@ type FileSource = Exclude<ReaderSource, { kind: "diff" } | { kind: "repo-diff" }
 
 export default function Reader({ source, onBack }: { source: FileSource; onBack: () => void }) {
   const { t } = useTranslation();
-  const name = source.kind === "artifact" ? baseName(source.file.title) : source.kind === "text" ? baseName(source.name)
-    : baseName(source.path);
+  const name = source.kind === "artifact" ? baseName(source.file.title)
+    : source.kind === "text" || source.kind === "pasted" ? baseName(source.name) : baseName(source.path);
   const path = source.kind === "path" ? source.path : null;
-  const kind = kindOf(name);
+  // A pasted picture is a picture whatever its name says (the server serves picture types only).
+  const kind = source.kind === "pasted" ? "image" : kindOf(name);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [bytes, setBytes] = useState<number | null>(source.kind === "artifact" ? source.file.bytes
@@ -65,7 +66,7 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
       if (path && kind === "doc") { const r = await filesApi.html(path); if (alive) setLoaded({ kind: "html", html: r.html }); return; }
       const blob = source.kind === "artifact"
         ? await api.downloadRunArtifact(source.file.run_id, source.file.filename)
-        : await filesApi.read(source.path);
+        : source.kind === "pasted" ? await api.pastedPicture(source.id) : await filesApi.read(source.path);
       const buf = await blob.arrayBuffer();
       if (!alive) return;
       setBytes(buf.byteLength);
@@ -79,7 +80,7 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
         if (name.toLowerCase().endsWith(".json")) { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* keep as is */ } }
         setLoaded({ kind: "text", text: text.slice(0, TEXT_CAP), cut: text.length > TEXT_CAP });
       } else if (kind === "image" || kind === "video" || kind === "audio" || kind === "pdf") {
-        url = URL.createObjectURL(new Blob([buf], { type: mimeOf(name) }));
+        url = URL.createObjectURL(new Blob([buf], { type: source.kind === "pasted" ? blob.type : mimeOf(name) }));
         setLoaded({ kind: "url", url });
       } else if (kind === "doc" || kind === "xlsx") {
         // A delivered snapshot has no path to convert: its text, as the attachment reader gets it.
@@ -102,7 +103,8 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
   }
 
   const act = "rounded-md p-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
-  const shownPath: string | null = path ?? (source.kind === "artifact" ? source.file.title : source.kind === "text" ? source.name : null);
+  const shownPath: string | null = path ?? (source.kind === "artifact" ? source.file.title
+    : source.kind === "text" || source.kind === "pasted" ? source.name : null);
   async function download() {
     if (source.kind !== "artifact") return;
     const blob = await api.downloadRunArtifact(source.file.run_id, source.file.filename);

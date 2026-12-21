@@ -50,6 +50,8 @@ export interface Message {
   timestamp: string;
   /** Attachments sent with this user message (session-only display echo; see MessageAttachment). */
   attachments?: MessageAttachment[];
+  /** The pictures the user pasted, saved by Arslan, from the history row (see PastedPictures). */
+  pasted?: import('./api/client.types').PastedPicture[];
   /** Sent from a paired iPhone through the Arslan Bridge (shown "from iPhone"). */
   fromPhone?: boolean;
   spawnId?: string;
