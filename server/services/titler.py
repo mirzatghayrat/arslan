@@ -68,12 +68,15 @@ async def _with_pictures(text: str, conversation_id: str | None) -> str:
 
         from server.db import session as db_session
         from server.db.models import ArslanMessage
-        from server.services import pasted_images
+        from server.services import pasted_images, side_chats, sub_sessions
         async with db_session.AsyncSessionLocal() as db:
-            row = (await db.execute(select(ArslanMessage.content, ArslanMessage.display_content).where(
+            row = (await db.execute(select(ArslanMessage.content, ArslanMessage.display_content,
+                                           ArslanMessage.source).where(
                 ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user")
                 .order_by(ArslanMessage.id).limit(1))).first()
-        note = pasted_images.for_side_call((row[1] or row[0]) if row else "")
+        # Never a row the user didn't type (a sub-session's brief, a reply brought back), as the window's `pasted` rule.
+        typed = row and row[2] not in (sub_sessions.BRIEF_SOURCE, side_chats.BACK_SOURCE)
+        note = pasted_images.for_side_call((row[1] or row[0]) if typed else "")
     except Exception:  # noqa: BLE001 — a title without the note is still a title
         return text
     return f"{text}\n{note}" if note else text

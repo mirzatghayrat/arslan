@@ -21,10 +21,10 @@ def _no_leak(text: str) -> None:
         assert bit not in text
 
 
-async def _say(maker, content, display=None):
+async def _say(maker, content, display=None, source=None):
     async with maker() as db:
         db.add(ArslanMessage(conversation_id=C, role="user", content=content, display_content=display,
-                             timestamp=datetime(2026, 12, 21, 8, 0, 0)))
+                             source=source, timestamp=datetime(2026, 12, 21, 8, 0, 0)))
         await db.commit()
 
 
@@ -151,3 +151,11 @@ async def test_no_latest_note_when_the_last_row_is_an_earlier_message(execution_
     monkeypatch.setattr(turn_facts, "_own_words", _fixed([f"{ASK}\n{FULL}"]))   # this message not stored yet
     await turn_facts.extract(C, "ok")
     assert "not shown to you" not in model.prompts[0].split("User's latest message:")[1]
+
+
+
+async def test_the_title_call_skips_a_first_row_the_user_did_not_type(execution_db, title_model):
+    from server.services import sub_sessions
+    await _say(execution_db, f"{ASK}\n{FULL}", f"{ASK}\n{WINDOW}", source=sub_sessions.BRIEF_SOURCE)
+    await titler.generate_title(ASK, conversation_id=C)
+    assert title_model.prompts == [ASK]
