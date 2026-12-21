@@ -103,6 +103,19 @@ async def pdf_page(path: str = Query(min_length=1, max_length=4096), page: int =
     return response
 
 
+@router.get("/pasted-pictures/{folder}/{name}")
+async def pasted_picture(folder: str, name: str) -> Response:
+    """A picture the user pasted into a chat, as it was saved (server/services/pasted_images.py), by the id its stored
+    line names: the window shows it in the user's message. Read-only, one file, no listing; anything `served` refuses
+    is a 404, whatever the reason."""
+    from server.services import pasted_images
+    got = await asyncio.to_thread(pasted_images.served, f"{folder}/{name}")
+    if got is None:
+        raise HTTPException(404, detail={"code": "missing"})
+    data, media_type = got
+    return _attachment(data, name, media_type)
+
+
 async def _open(args: list[str]) -> None:
     if sys.platform != "darwin":
         raise HTTPException(501, detail={"code": "macos_only"})

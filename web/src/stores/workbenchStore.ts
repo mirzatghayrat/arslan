@@ -14,7 +14,9 @@ export type ReaderSource = { kind: "artifact"; file: StoredArtifact } | { kind: 
   | { kind: "diff"; conversationId: string; runId: number; folder: string; path: string }
   | { kind: "repo-diff"; conversationId: string; folder: string; path: string }
   /** L11-0: a folder-rules file Overview already holds the text of (it may sit above the readable folders). */
-  | { kind: "text"; name: string; text: string };
+  | { kind: "text"; name: string; text: string }
+  /** A picture the user pasted into a chat, as Arslan saved it (`id`: `<conversation folder>/<file>`). */
+  | { kind: "pasted"; id: string; name: string };
 
 const WIDTH_KEY = "arslan.workbench.width.v1";
 export const MIN_WIDTH = 320;

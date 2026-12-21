@@ -243,7 +243,7 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
             conversationId={reader.conversationId} runId={reader.kind === "diff" ? reader.runId : undefined}
             folder={reader.folder} path={reader.path} onBack={closeReader} />
           : <Reader key={reader.kind === "path" ? reader.path : reader.kind === "text" ? `text:${reader.name}`
-            : `${reader.file.run_id}/${reader.file.filename}`}
+            : reader.kind === "pasted" ? `pasted:${reader.id}` : `${reader.file.run_id}/${reader.file.filename}`}
             source={reader} onBack={closeReader} />}</div>}
       </div>
     </aside>
