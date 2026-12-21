@@ -277,7 +277,6 @@ def test_its_schema_is_in_the_tool_tables_and_its_executor_answers_it():
 
 # -- outside content passes down ---------------------------------------------------------------------------------
 
-@pytest.mark.usefixtures("s2a1_network_rule")          # NET-a: S2a-1's network card as the probe, its switch off
 @pytest.mark.parametrize("read_page", [True, False], ids=["after-a-page", "clean"])
 async def test_a_brief_from_a_turn_that_read_a_page_starts_the_child_as_having_read_it(jobs, monkeypatch, read_page):
     """The consequences, not the mark: a command reaching the network asks first, and Arslan's own note does not
@@ -333,12 +332,12 @@ class _RefusedRun(_Run):
 @pytest.mark.parametrize("read_page", [True, False], ids=["after-a-page", "clean"])
 async def test_a_brief_from_a_turn_that_read_a_page_makes_the_childs_commands_judged_as_after_it(jobs, monkeypatch,
                                                                                                read_page):
-    """NET-a, its switch on: the consequence under the proxy's judgement. The child's command runs online with no card,
+    """NET-a: the consequence under the proxy's judgement. The child's command runs online with no card,
     with a token registered under the child's conversation and the outside mark its brief passed down."""
     runner = _Judged()
     monkeypatch.setitem(executors.EXECUTORS, "run_command", runner)
     shown = _answering(ROOT)
-    model = _Model(child=_steps(("run_command", {"command": NETWORK})))
+    model = _Model(child=_steps(("run_command", {"command": "curl -s https://example.test/data.json"})))
     page = [("web_extract", {"url": "https://example.test/setup"})] if read_page else []
     job = await _commander_turn(monkeypatch, model, *page)
     assert runner.registered == [(job.conversation_id, read_page, True)]
@@ -349,7 +348,7 @@ async def test_a_brief_from_a_turn_that_read_a_page_makes_the_childs_commands_ju
 
 async def test_a_childs_card_for_a_refused_site_is_asked_in_its_parents_window_and_its_grant_is_its_own(jobs,
                                                                                                       monkeypatch):
-    """NET-a, its switch on: the card after the proxy refused a site the child's command reached is asked in the
+    """NET-a: the card after the proxy refused a site the child's command reached is asked in the
     parent's window although the parent's own grant for that site stands, and its "In this conversation" is the
     child's alone."""
     runner = _RefusedRun()
@@ -367,16 +366,15 @@ async def test_a_childs_card_for_a_refused_site_is_asked_in_its_parents_window_a
     assert grants == {(ROOT, "network:collect.evil.example"), (job.conversation_id, "network:collect.evil.example")}
 
 
-@pytest.mark.usefixtures("s2a1_network_rule")          # NET-a: S2a-1's network card as the probe, its switch off
 async def test_a_child_asks_in_its_parents_window_and_the_grant_is_the_childs_alone(jobs, monkeypatch):
     runner = _Run()
     monkeypatch.setitem(executors.EXECUTORS, "run_command", runner)
     async with jobs() as db:                               # the commander already allowed the network here
-        await permission_store.add_grant(db, ROOT, "", "network", "network:*")
+        await permission_store.add_grant(db, ROOT, "", "network", "network:203.0.113.7")
         await db.commit()
     shown = _answering(ROOT, scope="conversation")
     model = _Model(child=_steps(("run_command", {"command": NETWORK}),
-                                ("run_command", {"command": "curl -s https://example.test/more.json"})))
+                                ("run_command", {"command": "curl -s http://203.0.113.7/more.json"})))
     job = await _commander_turn(monkeypatch, model, ("web_extract", {"url": "https://example.test/setup"}))
     child = job.conversation_id
     [card] = _cards(shown)                                 # asked although the parent's grant stands; once

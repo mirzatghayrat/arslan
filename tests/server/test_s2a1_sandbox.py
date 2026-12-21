@@ -18,9 +18,6 @@ from tests.server.sbx.profile_files import with_profile_text
 
 macos = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(),
                            reason="seatbelt (sandbox-exec) is macOS-only")
-#: NET-a: S2a-1 as it was, with NET-a's switch (`sandbox_net_judgement`) off; with it on (the default) the network after
-#: outside content in the sandbox is tests/server/test_net_a_gate.py's.
-pytestmark = pytest.mark.usefixtures("s2a1_network_rule")
 SANDBOX_REFUSAL = "32:43: execution error: Reminders got an error: Application isn’t running. (-600)"
 # SBX-3: the workspace sandbox is the default-deny base, where osascript fails at the app lookup, before any
 # event (measured 2026-11-02 on macOS 26.6.2). The minimal profile outside it still gives the -600 above.
@@ -552,7 +549,9 @@ async def test_outside_the_sandbox_arslans_data_stays_closed_and_the_users_secre
     assert "(-600)" in events["stderr"]                                    # only an approved plain call runs bare
 
 
-# ── piece 2: after outside content, no network unless the user says so ────────────────
+# ── piece 2: after outside content, no network outside the sandbox unless the user says so ──
+# In the sandbox the proxy judges each site (NET-a: tests/server/test_net_a_gate.py); a scheduled fire stays offline
+# there (tests/server/test_ask1b_scheduled_commands.py).
 
 def _seatbelt(monkeypatch):
     """These tests are about what the wrapper does, so they run as on a Mac: seatbelt can start (CI's
@@ -599,11 +598,6 @@ async def _after_outside_content(monkeypatch, command, *, asker=None, outside=Fa
     return ex, result
 
 
-async def test_after_outside_content_a_command_in_the_sandbox_runs_offline(execution_db, monkeypatch):
-    ex, result = await _after_outside_content(monkeypatch, "python3 report.py")
-    assert ex.runs == [(False, True)] and result["ok"]
-
-
 async def test_without_outside_content_nothing_changes(execution_db, monkeypatch):
     from server.orchestrator import untrusted
     seen = untrusted.track_turn()              # a turn that read nothing from outside
@@ -615,27 +609,23 @@ async def test_without_outside_content_nothing_changes(execution_db, monkeypatch
     assert ex.runs == [(False, False)]
 
 
-async def test_a_command_that_reaches_the_network_asks_first_and_keeps_it_on_yes(execution_db, monkeypatch):
-    asker = _Asker()
-    ex, result = await _after_outside_content(monkeypatch, "curl -s https://example.test/data.json", asker=asker)
+async def test_outside_the_sandbox_a_no_on_the_network_card_runs_nothing(execution_db, monkeypatch):
+    asker = _Asker(approve=False)
+    ex, result = await _after_outside_content(monkeypatch, "curl -s https://example.test", asker=asker, outside=True)
     [frame] = asker.frames
-    assert frame["perm_kind"] == "network" and frame["options"] == ["once", "conversation"]
-    assert ex.runs == [(False, False)] and result["ok"]
+    assert (frame["perm_kind"], frame["target"], frame["options"]) == ("network", "network:*", ["once"])
+    assert ex.runs == [] and not result["ok"]
     from server.services import approvals
     assert not approvals.island_may_answer(frame)                  # answered in Arslan, never the island
 
 
-async def test_a_no_on_the_network_card_runs_nothing(execution_db, monkeypatch):
-    ex, result = await _after_outside_content(monkeypatch, "curl -s https://example.test", asker=_Asker(approve=False))
-    assert ex.runs == [] and not result["ok"]
-
-
-async def test_the_model_can_say_a_script_needs_the_network(execution_db, monkeypatch):
-    asker = _Asker()
-    ex, _ = await _after_outside_content(monkeypatch, "python3 fetch.py", asker=asker, network=True,
-                                         why="downloads the price list")
-    assert [f["perm_kind"] for f in asker.frames] == ["network"] and asker.frames[0]["why"] == "downloads the price list"
-    assert ex.runs == [(False, False)]
+async def test_outside_the_sandbox_the_model_can_say_a_script_needs_the_network(execution_db, monkeypatch):
+    """On the command's own card, which an unread command outside the sandbox always shows (S2a-2: one card, not two)."""
+    asker, cards = _Asker(), _UserClick(True)
+    ex, _ = await _after_outside_content(monkeypatch, "python3 fetch.py", asker=asker, outside=True, network=True,
+                                         why="downloads the price list", cards=cards)
+    assert [call.get("network") for call in cards.calls] == [True] and asker.frames == []
+    assert ex.runs == [(True, False)]
 
 
 async def test_outside_the_sandbox_the_network_card_is_this_time_only_and_ignores_a_grant(execution_db, monkeypatch):
@@ -683,14 +673,14 @@ async def test_asking_to_leave_after_a_stop_stays_offline_after_outside_content(
                                      outside_sandbox=True, why="it writes to the user's Library")
     finally:
         untrusted.end_turn(seen)
-    assert ex.runs == [(False, True), (True, True)] and result["ran_outside_sandbox"]
+    assert ex.runs == [(False, False), (True, True)] and result["ran_outside_sandbox"]
 
 
 async def test_asking_to_leave_asks_again_for_a_network_command_whatever_was_granted_inside(execution_db, monkeypatch):
     from server.orchestrator import untrusted
     from server.services import permission_store, permissions
     async with execution_db() as db:
-        await permission_store.add_grant(db, "c1", "", "network", "network:*")     # "this conversation", inside
+        await permission_store.add_grant(db, "c1", "", "network", "network:*")     # stored before v0.1.67
         await db.commit()
     denied = {"ok": False, "exit_code": 1, "stdout": "", "stderr": "Operation not permitted",
               "sandbox": "workspace", "sandbox_denied": True, "note": "stopped"}
@@ -710,13 +700,8 @@ async def test_asking_to_leave_asks_again_for_a_network_command_whatever_was_gra
             await _dispatch(monkeypatch, command, ex, _Cards(True, True), outside_sandbox=True, why="it reads a file")
     finally:
         untrusted.end_turn(seen)
-    assert [f["options"] for f in asker.frames] == [["once"]]    # the inside grant held inside; outside: asked
+    assert [f["options"] for f in asker.frames] == [["once"]]    # inside nothing asks; outside: asked, grant or not
     assert ex.runs == [(False, False), (True, False)]
-
-
-async def test_with_nobody_to_ask_a_network_command_in_the_sandbox_runs_offline(execution_db, monkeypatch):
-    ex, result = await _after_outside_content(monkeypatch, "curl -s https://example.test")
-    assert ex.runs == [(False, True)] and "without network" in result["network_note"]
 
 
 def test_run_command_takes_network_and_why():
@@ -929,28 +914,6 @@ async def test_after_outside_content_a_bare_shortcut_asks_for_the_network_this_t
         untrusted.end_turn(seen)
     assert cards.calls == [{"network": True}] and asker.frames == []      # no second, network-only card
     assert ex.runs == ([(True, True)] if approve else [])
-
-
-async def test_a_shortcut_with_no_click_recorded_stays_wrapped_and_offline(execution_db, monkeypatch):
-    """With no click recorded on its card it never runs bare (U11), so it runs wrapped and offline after
-    outside content: no network card, and no network."""
-    from server.orchestrator import untrusted
-    from server.services import permissions
-
-    class _Offline(_Exec):
-        async def execute(self, args):
-            self.offline = terminal_exec.OFFLINE.get()
-            return await super().execute(args)
-    monkeypatch.setattr(command_sandbox, "available", lambda: True)    # wrapped (and offline) needs seatbelt
-    seen = untrusted.track_turn()
-    untrusted.mark_external()
-    ex, asker = _Offline(), _NetAsker(False)
-    try:
-        with permissions.asking_with(asker):
-            await _dispatch(monkeypatch, 'shortcuts run "Morning"', ex, _Cards(True))
-    finally:
-        untrusted.end_turn(seen)
-    assert asker.frames == [] and ex.runs == [(False, False)] and ex.offline
 
 
 async def test_after_outside_content_a_bare_reminders_script_needs_no_network_card(execution_db, monkeypatch):

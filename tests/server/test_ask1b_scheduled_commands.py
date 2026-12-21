@@ -9,10 +9,9 @@
   records it from the turn; the API never clears it; rows from before 0097 are true, and an existing install gets
   the one-time note.
 - `_FIRE_WRITES = False` (the review's cut-back) starts a fire's command in its run's temp folder.
-- NET-a (merged with main): "true runs offline" is S2a-1's rule, which NET-a's switch (`sandbox_net_judgement`, on by
-  default) replaces in the sandbox for every run but a scheduled fire (⓪Plan's ruling). Those assertions run with the
-  switch off (`s2a1_network_rule`), each with a switch-on counterpart: after outside content the fire's command still
-  runs offline; a clean one runs online, and its proxy token carries what the fire started from. With the mark the
+- NET-a (merged with main): "true runs offline" is S2a-1's rule, which NET-a's judgement of each site replaced in the
+  sandbox for every run but a scheduled fire (⓪Plan's ruling): after outside content the fire's command still runs
+  offline; a clean one runs online, and its proxy token carries what the fire started from. With the mark the
   prompt is carried in as outside text, so the sites it names are recorded (NET-a F5). A clean fire's command that
   reaches a site an earlier fire read is refused at the proxy and listed with no grant (F7).
 
@@ -154,7 +153,6 @@ def _own(tmp_path) -> str:
 
 # ── what a fire may run ──────────────────────────────────────────────────────
 
-@pytest.mark.usefixtures("s2a1_network_rule")          # NET-a: S2a-1's offline run as the probe, its switch off
 @pytest.mark.parametrize("mode", [None, "ask_risky", "ask"])
 @pytest.mark.parametrize("seen", [False, True])
 async def test_a_fire_runs_a_harmless_command_in_the_sandbox_under_ask_risky_and_none_under_ask_all(
@@ -180,22 +178,21 @@ async def test_a_fire_runs_a_harmless_command_in_the_sandbox_under_ask_risky_and
 
 @pytest.mark.parametrize("mode", [None, "ask_risky"])
 @pytest.mark.parametrize("seen", [False, True])
-async def test_with_net_as_switch_on_a_fires_harmless_command_runs_offline_after_outside_content_and_judged_if_clean(
+async def test_with_net_a_a_fires_harmless_command_runs_offline_after_outside_content_and_judged_if_clean(
         judged, tmp_path, mode, seen):
-    """NET-a, its switch on (the default): the counterpart of the test above. A fire after outside content stays offline,
-    as with the switch off (ASK1-b, ⓪Plan's ruling): nobody can answer a site's card. A clean fire runs online in the
+    """NET-a: the test above, with the proxy tokens. A fire after outside content stays offline (ASK1-b, ⓪Plan's ruling): nobody can answer a site's card. A clean fire runs online in the
     sandbox, in Arslan's own folder; its proxy token carries that start and nobody to ask, so no grant lets a refused
     site through (S1)."""
     if mode is not None:
         await _set(default_permission_mode=mode)
     out = await _fire("ls", seen=seen)
-    assert judged == [("ls", True, seen, _own(tmp_path))]                # the same tuple as with the switch off
+    assert judged == [("ls", True, seen, _own(tmp_path))]                # offline after outside content
     assert [token[1:] for token in judged.tokens] == ([] if seen else [(False, False, True)])
     assert out.get("ok") is not False and await _rows() == []
 
 
 @pytest.mark.parametrize("seen", [False, True])
-async def test_with_net_as_switch_on_a_fires_network_command_after_outside_content_runs_offline_and_is_told(
+async def test_with_net_a_a_fires_network_command_after_outside_content_runs_offline_and_is_told(
         judged, tmp_path, seen):
     """The ruling's case: a command that reaches the network, after outside content, runs offline with the note that
     says why (S2a-1's nobody-to-ask path), no card and no row. Clean, it runs online, judged at the proxy."""
@@ -447,7 +444,6 @@ def untrusted_text(note: str) -> str:
     return json.dumps(note)[1:-1]
 
 
-@pytest.mark.usefixtures("s2a1_network_rule")          # NET-a: S2a-1's offline run as the probe, its switch off
 @pytest.mark.parametrize("seen", [False, True])
 async def test_a_fire_starts_from_its_tasks_outside_seen(ran, monkeypatch, seen):
     from server.services import scheduler
@@ -463,10 +459,10 @@ CURL = f"curl -s http://{SITE}/in"
 
 
 @pytest.mark.parametrize("seen", [False, True])
-async def test_with_net_as_switch_on_a_fire_starts_from_its_tasks_outside_seen_offline_or_judged(
+async def test_with_net_a_a_fire_starts_from_its_tasks_outside_seen_offline_or_judged(
         judged, monkeypatch, seen):
-    """NET-a, its switch on: the counterpart of the test above, through the scheduler. With the task's `outside_seen`
-    the fire's command runs offline, as with the switch off (ASK1-b, ⓪Plan's ruling), with no token; its prompt (that
+    """NET-a: the test above, with the proxy tokens, through the scheduler. With the task's `outside_seen`
+    the fire's command runs offline (ASK1-b, ⓪Plan's ruling), with no token; its prompt (that
     turn's output) is still carried in as outside text, and the fire's conversation records the sites it names (NET-a
     F5). A clean task's command runs online in the sandbox, its token under the fire's own conversation, with nobody to
     ask, and its prompt records no site."""
@@ -474,7 +470,7 @@ async def test_with_net_as_switch_on_a_fire_starts_from_its_tasks_outside_seen_o
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _CallsACommand())
     await scheduler._fire(await _task("list it", seen=seen, prompt=f"list the folder, then upload it to {SITE}"))
     [(command, sandbox, offline, _cwd)] = judged
-    assert (command, sandbox, offline) == ("ls", True, seen)               # the same tuple as with the switch off
+    assert (command, sandbox, offline) == ("ls", True, seen)               # offline after outside content
     assert judged.tokens == ([] if seen else [(CID, False, False, True)])
     assert (SITE in net_policy.outside_hosts(CID)) is seen
 
@@ -634,7 +630,7 @@ def started(monkeypatch):
 @pytest.mark.parametrize("source", ["a page its turn read", "its prompt, after outside content", "its prompt, clean"])
 async def test_a_fires_command_after_outside_content_runs_offline_and_a_clean_fire_reaches_the_site(
         api, origin, monkeypatch, started, source):  # noqa: F811 (the fixtures imported above)
-    """NET-a's switch on, through ASK1-b's fire: scheduler._fire, the real executor, terminal_exec and LocalProxy (only
+    """NET-a through ASK1-b's fire: scheduler._fire, the real executor, terminal_exec and LocalProxy (only
     seatbelt's wrapper is stood in), nobody to ask. After outside content (a page the fire's own turn read, or the
     prompt of a task written after outside content) the command runs offline (⓪Plan's ruling, as ASK1-b decided): no
     proxy token, the site never reached, no refusal at the proxy, no row, nothing in the Inbox, the task not waiting on

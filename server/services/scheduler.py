@@ -466,7 +466,7 @@ async def _fire(task: ScheduledTask) -> None:
         started = True
         return await _fire_body(task)
     # ASK1-b: the fire starts from what the turn that wrote or last changed its prompt had read (`outside_seen`,
-    # migration 0097; true for tasks from before it). True: its commands run offline, with NET-a's switch on or off
+    # migration 0097; true for tasks from before it). True: its commands run offline
     # (command_gate._network_after_outside_content: nobody is there to answer a site's card). NET-a F5, met here: the
     # prompt is that turn's own output, so with the mark it is carried in as outside text, and the fire's conversation
     # records the sites it names. That turn's record lives in memory under its own conversation (a new task's is

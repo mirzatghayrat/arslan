@@ -60,7 +60,6 @@ from __future__ import annotations
 
 import asyncio
 import bisect
-import contextvars
 import functools
 import ipaddress
 import json
@@ -489,7 +488,7 @@ def outside_hosts(conversation_id: str | None) -> frozenset[str]:
     return frozenset(_outside.get(conversation_id or "", ()))
 
 
-# ── the settings: the switch and the sites list ──────────────────────────────
+# ── the settings: the sites list ─────────────────────────────────────────────
 
 async def remembered_sites() -> list[str]:
     """v0.1.66 (remembered sites): the hosts the user said "Always" to on a site card (`network:<host>` rules), each
@@ -514,27 +513,6 @@ async def _remembered_rules() -> dict[str, int]:
         if host is not None and listable(host):
             out.setdefault(host, rule.id)
     return out
-
-
-#: #1100 MF2: the command gate's own reading, for the length of its check (`command_gate._check`): every stage decides
-#: by the value it records in `GateReadings`, however the switch moves while a card waits.
-GATE_JUDGING: contextvars.ContextVar[bool | None] = contextvars.ContextVar("net_policy_gate_judging", default=None)
-
-
-async def judging() -> bool:
-    """The user's `sandbox_net_judgement` (default on): the proxy judges each site, instead of S2a-1's whole-network
-    rule after outside content. DELETE-BY: v0.1.65, with that old path (command_gate). Inside the command gate, its
-    reading (`GATE_JUDGING`)."""
-    pinned = GATE_JUDGING.get()
-    if pinned is not None:
-        return pinned
-    from server.db import session as db_session
-    from server.services import settings_service
-    try:
-        async with db_session.AsyncSessionLocal() as db:
-            return await settings_service.sandbox_net_judgement(db)
-    except Exception:  # noqa: BLE001 — unreadable means the default (on): every connection is still judged at the proxy
-        return True
 
 
 def parse_sites(raw, *, strict: bool = False) -> list[str]:
@@ -693,7 +671,7 @@ class Run:
     command: str
     seen: Callable[[], bool]                # its turn's outside-content mark as it stands (`untrusted.turn_so_far`)
     asks: bool                              # someone can be asked here: only then does a grant count (S1)
-    judged: bool                            # off: an MCP server (design item 7), or every run with the switch off
+    judged: bool                            # False: an MCP server (design item 7)
     # v0.1.66 (loosening 2): a command Arslan can't read, run online: it may reach only `allow` hosts or this
     # conversation's grants; an `unknown` host is refused as `outside_only` is (`admits`), and the card follows the run
     unread: bool = False
@@ -726,14 +704,15 @@ _REFUSED_KEPT = 8
 _START_WAIT_S = 5
 
 
-async def start_run(command: str = "", *, judged: bool | None = None, unread: bool = False) -> Run:
+async def start_run(command: str = "", *, judged: bool = True, unread: bool = False) -> Run:
     """A run's token, registered until `end_run`, with what the proxy judges it by: this turn's conversation and job,
-    its outside-content mark, and whether someone can be asked. `judged` None: the switch says."""
+    its outside-content mark, and whether someone can be asked. `judged` False: an MCP server's
+    (design item 7)."""
     from server.orchestrator import untrusted
     from server.services import background_jobs, permissions, tool_outputs
     run = Run(secrets.token_hex(16), tool_outputs.conversation.get(), background_jobs._inside_job.get(),
               command[:300], untrusted.turn_so_far(), permissions.current_asker() is not None,
-              await judging() if judged is None else judged, unread=unread)
+              judged, unread=unread)
     if run.judged:
         run.sites = await _remembered_rules()      # once a run: a rule given or taken back meanwhile counts next run
     _runs[run.token] = run
@@ -1009,7 +988,7 @@ def command_hosts(command: str) -> set[str]:
 
 
 async def preflight(command: str, conversation_id: str | None) -> dict:
-    """NET-b: before a sandboxed command runs (command_gate, the switch on), NET-a's card up front for each host its
+    """NET-b: before a sandboxed command runs (command_gate), NET-a's card up front for each host its
     text names (`command_hosts`) that is `outside_only` here and not already allowed for this conversation, so a plain
     `curl https://evil.example` asks before it runs instead of failing at the proxy. The proxy stays the enforcement:
     this only asks earlier. {} when every such host is allowed. Else (a no, or with nobody to ask: a scheduled fire,

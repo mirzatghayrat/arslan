@@ -69,7 +69,7 @@ OPEN_ONCE: contextvars.ContextVar[Path | None] = contextvars.ContextVar("termina
 # sandbox or not at all (`executors.RunCommand`).
 SANDBOX_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_sandbox_only", default=False)
 # v0.1.66 (the read-twice property, the #1079 audit): set by the tool loop only, from the gate's plan: the settings the
-# gate read (`command_gate.GateReadings`: the sandbox switch, the work folder, judge-each-site, the permission mode). Its
+# gate read (`command_gate.GateReadings`: the sandbox switch, the work folder, the permission mode). Its
 # cards, its floor and every hold were decided from them, so a command that finds one read differently as it starts
 # doesn't run (`executors.RunCommand`). None: no gate reading (a caller outside the tool loop), so nothing is compared.
 GATE_READINGS: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_gate_readings", default=None)
@@ -508,9 +508,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         if proxy_port is not None:
             # NET-a: its own token in its proxy address, registered until it exits (whatever ended it), so the proxy
             # judges each site it reaches for this conversation (net_policy); bound to its process as that starts.
-            # #1100 MF1: judged as the gate read the switch (`GateReadings`), not read again here
-            readings = GATE_READINGS.get()
-            run = await net_policy.start_run(command, judged=getattr(readings, "judging", None), unread=UNREAD.get())
+            run = await net_policy.start_run(command, unread=UNREAD.get())
             via = sandbox_proxy.proxy_url(proxy_port, run.token)
             env.update({name: via for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
                                                "http_proxy", "https_proxy", "all_proxy")})

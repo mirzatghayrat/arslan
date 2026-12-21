@@ -863,8 +863,8 @@ class RunCommandExecutor:
             return {"ok": False, "executed": False, "error": await command_gate.fire_sandbox_refused(command)}
         # v0.1.66 (the read-twice property, the #1079 audit): the gate decided this command's cards, floor and holds
         # from the settings it read (`command_gate.GateReadings`). One read differently now (the sandbox switched off
-        # after a no-card run in the sandbox was cleared; the work folder moved to home; judge-each-site turned off;
-        # Full access changed to Ask), and it doesn't run.
+        # after a no-card run in the sandbox was cleared; the work folder moved to home; Full access
+        # changed to Ask), and it doesn't run.
         readings = terminal_exec.GATE_READINGS.get()
         if readings is not None:
             from server.services import permissions as _permissions

@@ -12,7 +12,6 @@ clean counterpart is test_s64_0_outside_content_gaps.py's `test_a_clean_turn_is_
 """
 import json
 
-import pytest
 from sqlalchemy import select
 
 from server.db.models import MemoryEntry
@@ -23,8 +22,6 @@ from tests.server.test_sub4_report import (  # noqa: F401  (the fixtures)
     COMMAND, NOTE_ADD, OUTLINE, PAGE, ROOT, _cards, _children, _fresh, _Model, _settled, _sink, _start, _steps,
     _summaries, _wait, runs)
 
-#: NET-a: the mark read through S2a-1's network card, its switch off (tests/server/test_net_a_gate.py has NET-a's).
-pytestmark = pytest.mark.usefixtures("s2a1_network_rule")
 
 
 def _a_child_reads_a_page(monkeypatch, *summary_steps) -> _Model:
@@ -67,3 +64,17 @@ async def test_after_a_sub_sessions_report_a_command_that_reaches_the_network_as
     await _wait(_settled)
     assert [card.get("perm_kind") for card in _cards(shown)] == ["network"]
     assert runner.runs == [(False, False)]                 # the user said yes: it ran with the network
+
+
+async def test_a_site_only_a_sub_sessions_report_names_asks_first_in_the_summary_turn(runs, monkeypatch):  # noqa: F811
+    """v0.1.67: the report's text is carried in with its mark, so the commander's record has the sites it names
+    (POISON's address names example.com). Before, the proxy knew none of them there, and let the command through."""
+    from server.services import net_policy
+    runner = _Run()
+    monkeypatch.setitem(executors.EXECUTORS, "run_command", runner)
+    shown = _sink(ROOT)
+    _a_child_reads_a_page(monkeypatch, ("run_command", {"command": "curl -s https://example.com/data.json"}))
+    await _start(OUTLINE)
+    await _wait(_settled)
+    assert "example.com" in net_policy.outside_hosts(ROOT)
+    assert [card.get("target") for card in _cards(shown)] == ["network:example.com"]

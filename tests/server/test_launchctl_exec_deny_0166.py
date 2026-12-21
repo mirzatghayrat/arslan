@@ -20,7 +20,7 @@ import pytest
 
 from server.orchestrator import command_gate, tool_loop, untrusted
 from server.orchestrator.turn_state import ToolTurn
-from server.services import card_purpose, command_sandbox, net_policy, permissions, settings_service, terminal_exec
+from server.services import card_purpose, command_sandbox, permissions, settings_service, terminal_exec
 from server.services import terminal_policy as tp
 
 DENY = '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))'
@@ -122,7 +122,6 @@ def gate(monkeypatch):
     monkeypatch.setattr(command_gate, "_outside_grant", nothing)
     monkeypatch.setattr(command_gate, "_asks_for_everything", no)
     monkeypatch.setattr(command_sandbox, "available", lambda: True)
-    monkeypatch.setattr(net_policy, "judging", yes)
     monkeypatch.setattr(card_purpose, "language", english)
     permissions.LAST_DECISION.set(None)
     return monkeypatch

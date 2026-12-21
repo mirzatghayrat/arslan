@@ -194,28 +194,25 @@ async def _outside_grant(conversation_id: str | None, command: str):
 
 
 async def _network_after_outside_content(command: str, args: dict, *, sandbox_on: bool, run_outside: bool,
-                                         unwrapped: bool, conversation_id: str | None, cwd=None) -> dict:
+                                         unwrapped: bool, conversation_id: str | None) -> dict:
     """S2a-1 piece 2. After this turn read outside content (a page, a file, an MCP tool), a command
-    runs offline under the kernel's rule — in the sandbox, and outside it under the minimal profile,
-    which carries the same rule (card, piece 4; the internal review's case: a script refused inside for
-    reading a secret, let out by its outside card, must not get the network with it). One that reaches the
-    network (by its text, or the model's `network: true`) asks first: this time or this conversation
-    inside the sandbox, this time only outside it, where the user's secrets are readable (a stored grant
-    does not count there). The island never answers it. With nobody to ask: offline. An approved plain
+    outside the sandbox runs offline under the kernel's rule, which the minimal profile carries (card, piece 4; the
+    internal review's case: a script refused inside for reading a secret, let out by its outside card, must
+    not get the network with it). One that reaches the network (by its text, or the model's `network: true`)
+    asks first, this time only: the user's secrets are readable there (a stored grant does not count).
+    The island never answers it. With nobody to ask: offline. An approved plain
     osascript (U11) runs with no wrapper and is not a network command; an approved bare Shortcut asks for
     the network, this time only, and does not run without it. Where seatbelt cannot start nothing is
     wrapped, so only the card holds.
 
-    NET-a (the switch `sandbox_net_judgement`, on by default): in the sandbox a command stays online, through the
-    proxy that judges each site it reaches (net_policy), with no card here; outside it, and a bare Shortcut, as above.
-    Not a scheduled task's own fire (ASK1-b, ⓪Plan's ruling): after outside content (a page its turn read, or an
+    NET-a: in the sandbox a command stays online, through the proxy that judges each site it reaches (net_policy), with
+    no card here. Not a scheduled task's own fire (ASK1-b, ⓪Plan's ruling): after outside content (a page its turn read, or an
     `outside_seen` task's prompt carried in marked) it stays offline, as above with nobody to ask. Nobody is there to
     answer a site's card, and a site the creating turn read but the prompt doesn't name would pass the proxy as unknown.
 
     Returns {"offline": bool, "note": str} or {"refused": model text}."""
     from server.orchestrator import untrusted as _untrusted
-    from server.services import (background_jobs, command_sandbox, net_policy, permissions, task_service,
-                                 terminal_policy)
+    from server.services import background_jobs, command_sandbox, permissions, task_service
     if not _untrusted.external_seen():
         return {}
     if unwrapped:
@@ -230,8 +227,7 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
         # review 3): the Mac's action card shows the title as the server's own words under it.
         request = permissions.Request(
             kind="network", target="network:*", title=card_purpose.phrase(
-                command, "", sorted(terminal_policy.ask_rules(command, cwd=cwd)), lang=await card_purpose.language(),
-                network=True),
+                command, lang=await card_purpose.language(), network=True),
             model_title=f"Let the Shortcut `{command[:80]}` use the network?",
             detail=command, why=why, conversation_ok=False, once_only=True)
         if permissions.current_asker() is None:
@@ -243,11 +239,8 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
     wrapped = command_sandbox.available()
     inside = sandbox_on and not run_outside and wrapped
     # NET-a: online in the sandbox, judged at the proxy; a scheduled fire stays offline below (ASK1-b, the docstring).
-    if inside and await net_policy.judging() and not fire_runs_commands(conversation_id):
+    if inside and not fire_runs_commands(conversation_id):
         return {}
-    # DELETE-BY: v0.1.65 (NET-a's switch, once it has shipped on): S2a-1's whole-network rule in the sandbox below, the
-    # `network:*` card for this conversation, for every run but a scheduled fire. Keep a fire's offline run in the
-    # sandbox (nobody to ask: `{"offline": True, ...}` below) and the rule outside the sandbox (this time only).
     if not (args.get("network") is True or _untrusted.reaches_network(command)):
         return {"offline": True} if wrapped else {}
     if wrapped and permissions.current_asker() is None:
@@ -256,29 +249,27 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
     from server.services import card_purpose
     why = str(args.get("why") or "").strip()[:300]
     decision = await permissions.decide(permissions.Request(   # SMART-8: the plain purpose, never `why` (as above)
-        kind="network", target="network:*", title=card_purpose.phrase(   # read with its rules (Astra 5)
-            command, "", sorted(terminal_policy.ask_rules(command, cwd=cwd, outside=not inside)),
-            lang=await card_purpose.language(),
-            network=True), detail=command,
-        model_title=f"Let `{command[:80]}` use the network?", why=why, conversation_ok=inside, once_only=not inside),
+        kind="network", target="network:*", title=card_purpose.phrase(
+            command, lang=await card_purpose.language(), network=True), detail=command,
+        model_title=f"Let `{command[:80]}` use the network?", why=why, conversation_ok=False, once_only=True),
         permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()))
     if decision.allowed:
         return {}
     return {"refused": decision.model_text or "the user did not allow this command to use the network"}
 
 
-def _network_card_due(command: str, args: dict, *, judged: bool = False) -> bool:
+def _network_card_due(command: str, args: dict, *, sandboxed: bool = False) -> bool:
     """S2a-2: whether `_network_after_outside_content` would ask for the network, known before the
     command's own card, so that card asks for both (one card, not two). A click on it stands for the
     network this time; a grant or rule that answers it does not, and the network card still comes.
-    NET-a: `judged`, the command runs in the sandbox with the switch on, where nothing asks for the network."""
+    NET-a: `sandboxed`, the command runs in the sandbox, where the proxy judges each site and nothing asks here."""
     from server.orchestrator import untrusted as _untrusted
     from server.services import task_service
     if not _untrusted.external_seen():
         return False
     if task_service.unwrapped_once(command):
         return task_service.bare_shortcut(command)       # a bare osascript is not a network command
-    return not judged and (args.get("network") is True or _untrusted.reaches_network(command))
+    return not sandboxed and (args.get("network") is True or _untrusted.reaches_network(command))
 
 
 def _bare_once(command: str, *, by_user: bool, cwd=None) -> tuple[bool, bool]:
@@ -375,12 +366,11 @@ FELL_OFFLINE_NOTE = ("ran offline in the sandbox: Arslan couldn't start its prox
 async def _unread_goes_online(d) -> bool:
     """v0.1.66 (the restriction review's loosening 2, docs/plans/0166/unread-commands-online.md): an unread command
     with no card runs online, judged by destination (`net_policy.Run.unread`), where a card can follow its run:
-    NET-a's "judge each site" is on, someone can be asked (not a scheduled fire), and it isn't a sub-session's. Plan
+    someone can be asked (not a scheduled fire), and it isn't a sub-session's. Plan
     mode stays offline on its own path (B5's read-only plan); so does wrap-up (#1104 review: its offline mark,
     `terminal_exec.OFFLINE`, is read here, so the gate doesn't say it ran online). A scheduled fire has nobody to ask."""
-    from server.services import net_policy, permissions, terminal_exec
-    return (not d.own and permissions.current_asker() is not None and not terminal_exec.OFFLINE.get()
-            and await net_policy.judging())
+    from server.services import permissions, terminal_exec
+    return not d.own and permissions.current_asker() is not None and not terminal_exec.OFFLINE.get()
 
 
 async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: bool, outside_grant, cwd=None,
@@ -395,7 +385,7 @@ async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: b
     working folder holding home no longer brings the card back. There a command Arslan reads already runs in the
     sandbox with no card, writing all of home as this one would; the card only made Full access ask what it trusts
     (29 such cards in the user's data). Everything else here still holds under Full access: in the sandbox, the
-    network as for any unread command (judged by destination, or offline), `network: true` where sites can't be judged
+    network as for any unread command (judged by destination, or offline), `network: true` where it can't go online
     keeps its card, a named rule beside `unreadable`, leaving the sandbox, or no sandbox still asks, and so does a
     working folder that can't be told (`_where_the_work_folder_is`)."""
     from server.services import terminal_policy
@@ -495,7 +485,6 @@ class GateReadings:
     twice is one more field here, not a new mechanism."""
     sandbox_on: bool                # the sandbox switch
     folder: str | None              # the work folder (`run_folder`); None when it couldn't be read
-    judging: bool                   # NET-a's "judge each site" (`net_policy.judging`)
     mode: str                       # the permission mode the conversation chose (`permissions._chosen`)
 
     async def changed(self, *, sandboxed: bool, folder, conversation_id: str | None, in_sub: bool,
@@ -503,14 +492,12 @@ class GateReadings:
         """The first field read differently now, or "". A sub-session always runs in the sandbox, so its switch isn't
         compared; the work folder is compared only for a run with someone to ask (a fire works in its own folder)."""
         from pathlib import Path
-        from server.services import net_policy, permissions
+        from server.services import permissions
         if not in_sub and self.sandbox_on != sandboxed:
             return "sandbox"
         if interactive and self.folder is not None and folder is not None \
                 and Path(self.folder).resolve() != Path(folder).resolve():
             return "work_folder"
-        if self.judging != await net_policy.judging():
-            return "network_judgement"
         if self.mode != await permissions._chosen(conversation_id):
             return "permission_mode"
         return ""
@@ -633,22 +620,19 @@ async def check(tool_key, args: dict, turn: ToolTurn) -> dict | CommandPlan:
 
 
 async def _check(args: dict, turn: ToolTurn) -> dict | CommandPlan:
-    """#1100 MF2: judge-each-site and the chosen mode are read once, here, and every stage decides by those readings
-    (`net_policy.GATE_JUDGING`, `permissions.GATE_MODE`), which `GateReadings` records: a card waiting meanwhile can't
-    make the decision and the record differ. The executor reads them again as the command starts (`changed`)."""
-    from server.services import net_policy, permissions
-    judging = await net_policy.judging()
+    """#1100 MF2: the chosen mode is read once, here, and every stage decides by that reading (`permissions.GATE_MODE`),
+    which `GateReadings` records: a card waiting meanwhile can't make the decision and the record differ. The executor
+    reads it again as the command starts (`changed`)."""
+    from server.services import permissions
     mode = await permissions._chosen(turn.conversation_id)
-    judged = net_policy.GATE_JUDGING.set(judging)
     chosen = permissions.GATE_MODE.set((turn.conversation_id, mode))
     try:
-        return await _stages(args, turn, judging, mode)
+        return await _stages(args, turn, mode)
     finally:
         permissions.GATE_MODE.reset(chosen)
-        net_policy.GATE_JUDGING.reset(judged)
 
 
-async def _stages(args: dict, turn: ToolTurn, judging: bool, mode: str) -> dict | CommandPlan:
+async def _stages(args: dict, turn: ToolTurn, mode: str) -> dict | CommandPlan:
     # 0.1.48: one shell string; a forbidden command is refused here, before any
     # card, so nobody is ever asked to approve wiping the disk.
     from server.services import terminal_policy
@@ -681,8 +665,7 @@ async def _stages(args: dict, turn: ToolTurn, judging: bool, mode: str) -> dict 
     if refused is not None:
         return refused
     _own_folder_holds(draft)
-    readings = GateReadings(sandbox_on=draft.sandbox_on, folder=str(draft.cwd) if draft.cwd is not None else None,
-                            judging=judging, mode=mode)
+    readings = GateReadings(sandbox_on=draft.sandbox_on, folder=str(draft.cwd) if draft.cwd is not None else None, mode=mode)
     return replace(draft.plan(), git_config=git_config, open_once=opened if draft.confined and not draft.run_outside
                    else None, sandbox_only=fire_runs_commands(turn.conversation_id), readings=readings)
 
@@ -887,9 +870,7 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     unread = d.later == (terminal_policy.RUN_LATER_UNKNOWN,) and terminal_policy.reading(command).refused
     d.later_line = () if unread else d.later
     d.lift = bool(d.later) and d.outside        # the command's own click is the only thing that lets it run
-    from server.services import net_policy
-    d.net_due = _network_card_due(command, args, judged=d.confined and not d.wants_out and not d.run_outside
-                                  and await net_policy.judging())
+    d.net_due = _network_card_due(command, args, sandboxed=d.confined and not d.wants_out and not d.run_outside)
     d.net_kw = {"network": True} if d.net_due else {}
     return None
 
@@ -1188,13 +1169,13 @@ async def _network(d: _Draft, args: dict, conversation_id: str | None) -> dict |
         kept = d.network.get("note") if d.unread_online else None      # v0.1.66: the unread-online note stays
         d.network = {} if d.net_clicked else await _network_after_outside_content(
             d.command, args, sandbox_on=d.sandbox_on, run_outside=d.run_outside, unwrapped=d.unwrapped,
-            conversation_id=conversation_id, cwd=d.cwd)
+            conversation_id=conversation_id)
         if kept:
             d.network = {**d.network, "note": " ".join(filter(None, (kept, d.network.get("note"))))}
     if d.network.get("refused"):
         result = {"ok": False, "error": d.network["refused"]}
         return result
-    # NET-b: the pre-flight, beside NET-a's judging() checks above (`_network_after_outside_content`, `_where_it_runs`):
+    # NET-b: the pre-flight, beside NET-a's rule above (`_network_after_outside_content`, `_where_it_runs`):
     # a command that will run online in the sandbox, through the proxy that judges each site (not offline, not let out
     # of the sandbox, not bare), asks NET-a's card up front for a site its text names that only outside content named.
     # Here, after the command's own card, so a command refused anyway asks nothing more. The proxy stays the enforcement:
@@ -1202,7 +1183,7 @@ async def _network(d: _Draft, args: dict, conversation_id: str | None) -> dict |
     # card after the run isn't asked again for those hosts (`preflight_refused`, tool_execute).
     from server.services import command_sandbox, net_policy
     if (not d.network.get("offline") and not d.offline_reason and d.sandbox_on and command_sandbox.available()
-            and not d.run_outside and not d.unwrapped and await net_policy.judging()):
+            and not d.run_outside and not d.unwrapped):
         refused = await net_policy.preflight(d.command, conversation_id)
         if refused:
             d.network = {**d.network, "note": " ".join(filter(None, (d.network.get("note"), refused["note"]))),

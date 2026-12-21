@@ -1,5 +1,4 @@
-"""NET-a (v0.1.64): with `sandbox_net_judgement` on (the default), S2a-1's whole-network rule after outside content gives
-way to the proxy's judgement of each site (tests/server/sbx/test_net_a_proxy.py).
+"""NET-a (v0.1.64): in the sandbox, S2a-1's whole-network rule after outside content gave way to the proxy's judgement of each site (tests/server/sbx/test_net_a_proxy.py).
 
 - In the sandbox a command after outside content stays online with no card: no offline run, no `network:*` card,
   and `network: true` is no longer needed (still accepted). Outside the sandbox nothing changes (asked, this time
@@ -10,7 +9,7 @@ way to the proxy's judgement of each site (tests/server/sbx/test_net_a_proxy.py)
   result or a sub-session's brief framed in the history, an attachment, a folder's rules.
 - `sandbox_allowed_sites` is checked and kept in one spelling when it is saved.
 
-With the switch off S2a-1 is as it was: its tests (test_s2a1_sandbox.py, piece 2) run with it off.
+v0.1.67: its switch (`sandbox_net_judgement`) and the old rule in the sandbox are gone.
 """
 import json
 from contextlib import contextmanager
@@ -31,30 +30,7 @@ def _fresh():
     net_policy._reset_for_tests()
 
 
-# ── the switch ───────────────────────────────────────────────────────────────
-
-async def test_the_switch_is_on_unless_the_user_turns_it_off(execution_db):
-    from server.schemas import SettingsIn, SettingsOut
-    from server.services import settings_service
-    assert SettingsOut.model_fields["sandbox_net_judgement"].default is True
-    assert "sandbox_net_judgement" in SettingsIn.model_fields and "sandbox_net_judgement" in settings_service._BOOL_KEYS
-    assert await net_policy.judging() is True
-    async with execution_db() as db:
-        await settings_service._set_raw(db, "sandbox_net_judgement", "false")
-        await db.commit()
-    assert await net_policy.judging() is False
-
-
-async def test_an_unreadable_switch_reads_as_its_default(monkeypatch):
-    from server.db import session as db_session
-
-    def broken():
-        raise RuntimeError("no database")
-    monkeypatch.setattr(db_session, "AsyncSessionLocal", broken)
-    assert await net_policy.judging() is True
-
-
-# ── the gate, the switch on ──────────────────────────────────────────────────
+# ── the gate ──────────────────────────────────────────────────
 
 class _Exec:
     """Stand-in run_command executor: records (outside the sandbox, offline) for each run."""
@@ -203,6 +179,20 @@ async def test_a_shortcut_with_no_click_recorded_stays_wrapped_and_online_throug
     assert cards.calls == [{"network": True}] and asker.frames == [] and ex.runs == [(False, False)]
 
 
+@pytest.mark.parametrize("unwrapped, available", [(True, True), (False, False)],
+                         ids=["a bare Shortcut", "a sandbox that can't start"])
+async def test_the_gates_own_network_card_is_this_time_only(execution_db, monkeypatch, unwrapped, available):
+    """Its own card, where the command's card didn't ask for the network: outside content came in while that one waited."""
+    monkeypatch.setattr(command_sandbox, "available", lambda: available)
+    asker = _Asker()
+    command = 'shortcuts run "Morning"' if unwrapped else "curl -s https://example.test"
+    with _read_a_page(), permissions.asking_with(asker):
+        for _ in range(2):                          # asked again: the answer for the conversation was kept nowhere
+            assert await command_gate._network_after_outside_content(
+                command, {}, sandbox_on=True, run_outside=False, unwrapped=unwrapped, conversation_id="c1") == {}
+    assert [(f["target"], f["options"]) for f in asker.frames] == [("network:*", ["once"])] * 2
+
+
 # ── the card after a refusal ─────────────────────────────────────────────────
 
 REFUSED = {"ok": False, "exit_code": 56, "stdout": "", "stderr": "curl: (56) CONNECT tunnel failed, response 403",
@@ -265,7 +255,7 @@ def test_the_cards_request_is_this_conversation_only_and_its_grant_is_live():
     # v0.1.66: "network" left _NEVER_ALWAYS; its "Always" is a Mac window's only
     assert "network" not in permissions._NEVER_ALWAYS and "network" in permissions._WINDOW_ALWAYS_ONLY
     assert permissions.grant_is_live("network", "network:collect.evil.example")
-    assert permissions.grant_is_live("network", "network:*") and not permissions.grant_is_live("network", "network:")
+    assert not any(permissions.grant_is_live("network", target) for target in ("network:*", "network:"))     # v0.1.67
 
 
 # ── verify's run: the same refusal and the same card (Codex round 1, F8) ──────
