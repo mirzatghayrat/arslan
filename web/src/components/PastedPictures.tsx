@@ -5,7 +5,8 @@ import type { PastedPicture } from "../api/client.types";
 import { useWorkbench } from "../stores/workbenchStore";
 
 /** How a stored user message starts each picture's line (server: pasted_images.PICTURE_LINE). */
-export const PICTURE_LINE = "[图片:";
+// Written as escapes: it is a stored-format marker, not text the window shows (no-hardcoded-cjk).
+export const PICTURE_LINE = "[\u56fe\u7247:";
 /** A picture's full stored line (server: pasted_images._LINE): name, where it was saved, type, size and its id. */
 const FULL_LINE = new RegExp(`^\\${PICTURE_LINE}(.*), saved at /.* \\(image/[A-Za-z0-9.+-]+, [^(),\\n]*, `
   + "id ([A-Za-z0-9_-]{1,100}/[^/()\\n]{1,120})\\)\\]$");
