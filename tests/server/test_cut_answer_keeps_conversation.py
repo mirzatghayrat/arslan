@@ -20,6 +20,7 @@ from sqlalchemy import select
 from arslan.llm.adapter import LLMAdapter
 from arslan.llm.providers.anthropic_provider import AnthropicProvider
 from server.db.models import ContextReceiptRecord
+from server.orchestrator import answer_rules
 from server.orchestrator import arslan as arslan_mod
 from server.orchestrator import tool_loop as tool_loop_mod
 from server.orchestrator.turn_answer import CUT_NOTE, EMPTY_NOTE
@@ -355,9 +356,10 @@ def test_openai_style_provider_a_cut_call_is_never_run_and_a_cut_empty_reply_wit
     assert guard.violations == []
 
 
-def test_the_salvage_that_remains_carries_the_conversation(make_client, world):
+def test_the_salvage_that_remains_carries_the_conversation(make_client, world, monkeypatch):
     """A short promise three times in a row ends in the plain-answer salvage; it carries turn 1, and the receipt
     says which request was the salvage and how much history it had."""
+    monkeypatch.setattr(answer_rules, "SHORT_PROMPT_MODELS", ())      # W2: this guard is off on the short prompt
     wire, *_ = world
     stub = text_reply("好的，我这就去搜索。", out=30)
     p = wire([text_reply(PLAN), stub, stub, stub, text_reply("这是结果。", out=20)], False)
@@ -562,7 +564,8 @@ def test_after_a_refused_cap_the_repeat_is_never_the_same_limit_again():
     assert repeat_change(adapter, TurnRecovery()) is None
 
 
-def test_the_findings_salvage_carries_the_conversation_and_is_named_in_the_receipt(make_client, world):
+def test_the_findings_salvage_carries_the_conversation_and_is_named_in_the_receipt(make_client, world, monkeypatch):
+    monkeypatch.setattr(answer_rules, "SHORT_PROMPT_MODELS", ())      # W2: this guard is off on the short prompt
     wire, *_ = world
     stub = text_reply("好的，我这就去搜索。", out=30)
     p = wire([text_reply(PLAN), tool_reply("fixture_read", {"tag": "a"}, "c1"), stub, stub, stub,
@@ -576,7 +579,8 @@ def test_the_findings_salvage_carries_the_conversation_and_is_named_in_the_recei
     assert kinds[-1] == ("salvage_findings", 2)
 
 
-def test_a_salvage_that_is_itself_cut_is_not_left_looking_finished(make_client, world):
+def test_a_salvage_that_is_itself_cut_is_not_left_looking_finished(make_client, world, monkeypatch):
+    monkeypatch.setattr(answer_rules, "SHORT_PROMPT_MODELS", ())      # W2: this guard is off on the short prompt
     wire, *_ = world
     stub = text_reply("好的，我这就去搜索。", out=30)
     wire([text_reply(PLAN), stub, stub, stub, cut_text_reply("这是结果的前半")], False)

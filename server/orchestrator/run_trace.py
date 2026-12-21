@@ -150,6 +150,13 @@ def record_prompt(*, system_prompt: str | None, injected_kb: str | None = None,
     d["injected_kb_sources"] = injected_kb_sources
 
 
+def prompt_swapped(old: str, new: str) -> None:
+    """W2: the recorded prompt names the system text really sent, once the turn knows its model."""
+    d = _prompt.get()
+    if d is not None and str(d.get("system_prompt") or "").startswith(old):
+        d["system_prompt"] = new + d["system_prompt"][len(old):]
+
+
 def prompt() -> dict:
     d = _prompt.get()
     return dict(d) if d else {"system_prompt": None, "injected_kb": None, "injected_kb_sources": None}

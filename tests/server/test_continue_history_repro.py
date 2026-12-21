@@ -193,6 +193,8 @@ def test_A4_history_over_budget_is_cut_newest_first(make_client, monkeypatch):
 
 
 def test_A6_short_promise_is_bounced_with_history(make_client, monkeypatch):
+    from server.orchestrator import answer_rules
+    monkeypatch.setattr(answer_rules, "SHORT_PROMPT_MODELS", ())      # W2: this guard is off on the short prompt
     client = make_client()
     p, _ = two_turns(client, monkeypatch, [text_reply("好的，我这就去搜索。", out=30), text_reply("好的，开始整理。", out=30)])
     report("A6 deferral stub -> bounce", p)

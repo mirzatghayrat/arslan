@@ -81,6 +81,7 @@ class TurnState:
     policy: Any = None
     request_ceiling: int = 0
     system: str = ""
+    short_prompt: bool = False      # W2: this turn runs on answer_rules.SHORT_PROMPT, without the guards on wording
     drops: Any = None
     resolve_tools: ResolveTools | None = None
     resolve_callable: ResolveTools | None = None
