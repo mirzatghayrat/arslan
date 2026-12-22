@@ -28,7 +28,7 @@ async function blob(path: string): Promise<Response> {
 
 export interface ConversationChangeTurn {
   run_id: number; at: string | null; undone: boolean;
-  // HR-2b: `ci`, a CI file. v0.1.66: `by`, how the path is tied to the turn, and its `group`
+  // HR-2b: `ci`, a CI file. v0.1.66: `by`, how the path is tied to the turn, and its `group` in an undo
   // (components/changes/ChangeTie); neither on a run recorded before v0.1.66.
   paths: { folder: string; path: string; kind: "made" | "edited" | "deleted"; ci?: boolean; by?: ChangeBy;
     group?: ChangeGroup; undone?: boolean }[];

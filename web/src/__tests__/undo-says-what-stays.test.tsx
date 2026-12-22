@@ -58,7 +58,7 @@ const undoFiles = async (run: object, info = BOX) => {
 describe("before the click", () => {
   it("names a secret file the turn changed or deleted, and says nothing when there is none", () => {
     open({ ...BOX, unsaved: { ...NONE, secret: [row(".env")] }, unsaved_counts: { ...ZERO, secret: 1 } });
-    expect(text("undo-unsaved-secret")).toBe('process.undoUnsaved_secret:{"names":".env"}');
+    expect(text("undo-unsaved-secret")).toBe('process.undoUnsaved_secret:{"names":".env","count":1}');
     for (const id of ["maybe", "other", "unreadable"]) expect(screen.queryByTestId(`undo-unsaved-${id}`)).toBeNull();
     cleanup();
     // the record tells a deleted file from a changed one, so the line does too
@@ -75,8 +75,8 @@ describe("before the click", () => {
   it("says only what is certain when the record can't tell, and what couldn't be read or copied", () => {
     open({ ...BOX, unsaved: { ...NONE, maybe: [row(".env")], other: [row("big.bin")] },
       unsaved_counts: { ...ZERO, maybe: 1, other: 1 } });
-    expect(text("undo-unsaved-maybe")).toBe('process.undoUnsaved_maybe:{"names":".env"}');
-    expect(text("undo-unsaved-other")).toBe('process.undoUnsaved_other:{"names":"big.bin"}');
+    expect(text("undo-unsaved-maybe")).toBe('process.undoUnsaved_maybe:{"names":".env","count":1}');
+    expect(text("undo-unsaved-other")).toBe('process.undoUnsaved_other:{"names":"big.bin","count":1}');
     expect(screen.queryByTestId("undo-unsaved-secret")).toBeNull();
   });
 
@@ -133,7 +133,7 @@ describe("after the click", () => {
   it("a file changed since is named, and the list stays until it is read", async () => {
     const closed = await undoFiles({ restored: ["a.md"], trash: { "a.md": "a 2.md" }, user_changed: ["b.md"] });
     await screen.findByTestId("undo-stayed");
-    expect(text("undo-kept-changed")).toBe('process.undoKept_changed:{"names":"b.md"}');
+    expect(text("undo-kept-changed")).toBe('process.undoKept_changed:{"names":"b.md","count":1}');
     expect(text("undo-result-line")).toBe('process.undoDoneTrash:{"count":1}');
     expect(screen.getByText("process.undoStayedTitle")).toBeTruthy();
     expect(toast).not.toHaveBeenCalled();
@@ -171,7 +171,7 @@ describe("after the click", () => {
   it("what wasn't in the copy is named", async () => {
     await undoFiles({ restored: ["a.md"], not_saved: [".env"] });
     await screen.findByTestId("undo-stayed");
-    expect(text("undo-kept-missing")).toBe('process.undoKept_missing:{"names":".env"}');
+    expect(text("undo-kept-missing")).toBe('process.undoKept_missing:{"names":".env","count":1}');
   });
 
   it("one that was deleted is called gone, by the newest run's word", async () => {
@@ -188,8 +188,8 @@ describe("after the click", () => {
       { paths: ["x.md", "y.md"], changed_since: [], copy_changed: ["y.md"] }] });
     await screen.findByTestId("undo-stayed");
     expect(text("undo-kept-changed")).toContain('"names":"new.md"');
-    expect(text("undo-kept-copy")).toBe('process.undoKept_copy:{"names":"y.md"}');
-    expect(text("undo-kept-with")).toBe('process.undoKept_with:{"names":"old.md, x.md"}');
+    expect(text("undo-kept-copy")).toBe('process.undoKept_copy:{"names":"y.md","count":1}');
+    expect(text("undo-kept-with")).toBe('process.undoKept_with:{"names":"old.md, x.md","count":2}');
   });
 
   it("a path a later run kept and this turn's undo then put back is not called kept", async () => {
@@ -230,7 +230,7 @@ describe("after the click", () => {
     undoTurn.mockReset();
     await undoRuns([{ run_id: 7, restored: ["a.md", "d.md"], trash: { "a.md": "a.md" } }]);
     await screen.findByTestId("undo-stayed");
-    expect(text("undo-kept-changed")).toBe('process.undoKept_changed:{"names":"b.md"}');
+    expect(text("undo-kept-changed")).toBe('process.undoKept_changed:{"names":"b.md","count":1}');
     expect(text("undo-kept-missing")).toContain(".env");
     expect(text("undo-result-line")).toBe('process.undoDoneTrash:{"count":2}');
     cleanup();
@@ -256,8 +256,8 @@ describe("after the click", () => {
     const skipped = { path: "/w2", reason: "too_large" };
     await undoRuns([{ run_id: 7, restored: ["a.md"] }], { ...BOX, ...maybe, skipped: [{ ...skipped, wrote: true }, { ...skipped, path: "/w3", wrote: false }] });
     await screen.findByTestId("undo-stayed");
-    expect(text("undo-kept-skipped")).toBe('process.undoSkipped:{"names":"/w2 (process.undoSkip_too_large)"}');
-    expect(text("undo-kept-maybe")).toBe('process.undoUnsaved_maybe:{"names":".env"}');
+    expect(text("undo-kept-skipped")).toBe('process.undoSkipped:{"names":"/w2 (process.undoSkip_too_large)","count":1}');
+    expect(text("undo-kept-maybe")).toBe('process.undoUnsaved_maybe:{"names":".env","count":1}');
     expect(toast).not.toHaveBeenCalled();
     cleanup();
     useUndoResult.setState({ shown: null });

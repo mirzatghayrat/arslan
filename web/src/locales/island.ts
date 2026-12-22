@@ -148,7 +148,7 @@ const zh: Messages = {
   pausedContinue: '继续',
   pausedMeNote: '我来 = 作业等着，你手动弄完点「继续」',
   thumbAlt: '正在操作的窗口',
-  ask: { run_command: '跑一条命令', workspace_write: '写到你的文件夹', workspace_write_no_undo: '覆盖一个撤销不回来的文件', schedule: '建一个定时任务', browser_site: '在网站上操作', desktop_app: '查看并操作应用', desktop_risky: '可能删除、发送或付款的一步', mac_shortcut: '运行快捷指令', mac_script: '运行 AppleScript', desktop_takeover: '接管屏幕', other: '需要你点头' },
+  ask: { run_command: '跑一条命令', workspace_write: '写到你的文件夹', workspace_write_no_undo: '覆盖一个撤回不了的文件', schedule: '建一个定时任务', browser_site: '在网站上操作', desktop_app: '查看并操作应用', desktop_risky: '可能删除、发送或付款的一步', mac_shortcut: '运行快捷指令', mac_script: '运行 AppleScript', desktop_takeover: '接管屏幕', other: '需要你点头' },
   step: {
     desktop_apps: '列出打开的应用', desktop_look: '查看 {{t}}', desktop_click: '点击 {{t}}', desktop_type: '在 {{t}} 输入', desktop_select: '在 {{t}} 选择', desktop_scroll: '滚动 {{t}}', desktop_press: '按键 {{t}}',
     desktop_menu: '在菜单里选 {{t}}', desktop_batch: '在 {{t}} 里做几步', desktop_open: '打开 {{t}}', desktop_takeover: '接管屏幕', desktop_access: '申请使用 {{t}}',

@@ -1,15 +1,15 @@
 import { useTranslation } from "react-i18next";
 
 /**
- * v0.1.66 (the user's decision of 2026-12-02): "Undo this turn" puts back everything that changed while the turn ran;
- * the list says how sure it is that the turn wrote each path (server: checkpoints.CERTAIN), in two groups:
- * - certain, "certainly written by this turn": `wrote` (a file tool) and `named` (an output a command of the turn named,
- *   during that command's own run), nothing else;
- * - changed, "changed while this turn ran": everything else, worded as when it changed, never who changed it.
+ * A turn's changes in the groups "Undo this turn" has (server: checkpoints._groups):
+ * - certain, "this turn's changes": what it undoes unless the user unticks it;
+ * - changed, "changed while this turn ran": what it undoes only if the user ticks it, worded as when it changed, never
+ *   who changed it;
+ * - new: the new files that aren't as Arslan's file tools left them. An undo leaves them and has no tick for them.
  * A run recorded before v0.1.66 has no `by` and no groups (`legacy`).
  */
 export type ChangeBy = "wrote" | "named" | "changed";
-export type ChangeGroup = "certain" | "changed";
+export type ChangeGroup = "certain" | "changed" | "new";
 const CERTAIN: ReadonlySet<string> = new Set(["wrote", "named"]);
 
 /** The path's group: the server's when given, else from `by`. A path with no `by` (a legacy run) counts as certain. */
@@ -29,7 +29,7 @@ export function TieChip({ by }: { by?: ChangeBy }) {
 /** Above the first path of each group (none for a legacy run). */
 export function GroupHeading({ group }: { group: ChangeGroup }) {
   const { t } = useTranslation();
-  const [title, note] = group === "certain" ? ["certainH", null] : ["changedH", "changedNote"];
+  const [title, note] = { certain: ["certainH", null], changed: ["changedH", "changedNote"], new: ["newH", "newNote"] }[group];
   return <li className="pt-1.5" data-testid={`changes-group-${group}`}>
     <div className="text-[11.5px] font-medium text-muted-foreground">{t(`workbench.${title}`)}</div>
     {note && <div className="text-[11px] text-subtle-foreground">{t(`workbench.${note}`)}</div>}

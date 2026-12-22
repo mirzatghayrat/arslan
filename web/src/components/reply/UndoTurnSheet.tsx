@@ -74,11 +74,12 @@ export function groupRows(listed: Listed[], group = ""): Row[] {
   return rows;
 }
 
-/** One group of the box. D1 (2026-12-12, like Claude Code): what the turn certainly wrote is ticked, what else changed
- *  while it ran is unticked (not undone); `flipped` are the rows the user changed from that default. New files of unknown
- *  origin ("new") have no box: nothing shows the turn made them, and the server refuses them too (spec 8.8). */
-function TickList({ group, rows, count, shown, flipped, flip, more }: {
-  group: "certain" | "changed" | "new"; rows: Row[]; count: number; shown: number; flipped?: ReadonlySet<string>;
+/** One group of the box. D1 (2026-12-12, like Claude Code): what the turn certainly changed is ticked, what else changed
+ *  while it ran is unticked (not undone); `flipped` are the rows the user changed from that default, and `says` is the
+ *  heading's number when it isn't `count`. New files that aren't as Arslan's file tools left them ("new") have no box:
+ *  the server refuses them too (spec 8.8). */
+function TickList({ group, rows, count, says = count, shown, flipped, flip, more }: {
+  group: "certain" | "changed" | "new"; rows: Row[]; count: number; says?: number; shown: number; flipped?: ReadonlySet<string>;
   flip?: (key: string) => void; more: () => void;
 }) {
   const { t } = useTranslation();
@@ -100,7 +101,7 @@ function TickList({ group, rows, count, shown, flipped, flip, more }: {
         data-testid={`undo-more-${group}`}>{t("process.undoMore", { count: count - shown })}</button></li>}
   </ul>;
   return <div className="flex flex-col gap-1" data-testid={`undo-group-${group}`}>
-    <p className="text-[13.5px] font-medium text-foreground">{t(`process.undoGroup_${group}`, { count })}</p>
+    <p className="text-[13.5px] font-medium text-foreground">{t(`process.undoGroup_${group}`, { count: says })}</p>
     {group === "changed" && <p className="text-[12.5px] leading-normal text-warning" data-testid="undo-changed-note">
       {t("process.undoChangedNote")}</p>}
     {group === "new" && <p className="text-[12.5px] leading-normal text-muted-foreground" data-testid="undo-new-note">
@@ -130,7 +131,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const failure = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (notBack) failure.current?.scrollIntoView?.({ block: "nearest" }); }, [notBack]);
   const files = info.exists && info.saved !== false && !info.restored_at && !info.running;
-  // D1 (2026-12-12): what the turn certainly wrote goes back, ticked; what else changed while it ran is listed unticked
+  // D1 (2026-12-12): what the turn certainly changed goes back, ticked; what else changed while it ran is listed unticked
   // and stays unless ticked. A change of several paths (a move, `.git`, a large new folder) is one tick, so a tick never
   // splits it (server: units). The server takes the default plus these flips (`keep`, `add`), so a row past the 200
   // listed keeps its default.
@@ -154,10 +155,11 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const pairs = (rows: Row[]) => rows.filter((row) => flipped.has(row.key))
     .flatMap((row) => row.paths.map(({ folder, path }) => ({ folder, path })));
   // Said by name: files that weren't saved and have another name now, and saved files whose version now isn't only
-  // Arslan's own, while they are ticked (one that isn't stays; one that `waits` isn't at first).
+  // Arslan's own, while they are ticked (one that isn't stays; one that `waits` isn't at first, and its box may be
+  // another path's: `tick`).
   const turned = new Set(pairs([...certainRows, ...changedRows]).map((p) => `${p.folder}\u0000${p.path}`));
   const named = { ...kept,
-    over: kept?.over?.filter((one) => one.later || turned.has(`${one.folder}\u0000${one.path}`) === !!one.waits) };
+    over: kept?.over?.filter((one) => one.later || turned.has(`${one.folder}\u0000${one.tick ?? one.path}`) === !!one.waits) };
   // Nothing would go back: every certain row unticked (and none past the listed ones), no other row ticked.
   const nothingTicked = !!shown && pairs(changedRows).length === 0
     && (info.counts?.certain ?? 0) <= shown.certain.length && certainRows.every((row) => flipped.has(row.key));
@@ -287,6 +289,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
           {info.partly && <p className={line} data-testid="undo-partly">{t("process.undoPartly")}</p>}
           {shown && <>
             <TickList group="certain" rows={certainRows} count={info.counts?.certain ?? 0} shown={shown.certain.length}
+              says={(info.counts?.certain ?? 0) - pairs(certainRows).length}
               flipped={flipped} flip={flip} more={more} />
             <TickList group="changed" rows={changedRows} count={info.counts?.changed ?? 0} shown={shown.changed.length}
               flipped={flipped} flip={flip} more={more} />

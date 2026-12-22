@@ -7,13 +7,14 @@ import { Button, Dialog } from "../kit";
 
 export type Failed = Omit<UndoneRun, "run_id">;
 
-const KEPT = ["changed", "with", "copy", "missing"] as const;
+const KEPT = ["again", "changed", "with", "copy", "missing"] as const;
 type Moved = { path: string; from: string | null };
 export type Stayed = Record<(typeof KEPT)[number], string[]> & { git: boolean; gone: string[];
   renamed: Moved[]; only: Moved[]; trashed: Moved[] };
 
 /** What an undo left as it was although it was asked for (what couldn't be put back is `failedPaths`), or null when it
- *  all came back. `changed`: changed since the run; `copy`: its saved copy isn't as saved; `with`: the rest of a change
+ *  all came back. `changed`: changed since the run; `again`: such a saved file, whose version from before the run is
+ *  still saved, so another undo can bring it back; `copy`: its saved copy isn't as saved; `with`: the rest of a change
  *  that goes back whole or not at all; `missing`: not in the saved copy, and `gone`: those of them
  *  deleted; `git`: the repository, kept; `renamed`, `only`: is, or may be, the only copy of a file that wasn't saved;
  *  `trashed`: may be one too, in the Trash. The runs come newest first, so a path a later run kept and an earlier one
@@ -34,7 +35,7 @@ export function whatStayed(runs: Failed[]): Stayed | null {
         if (!rel.startsWith(".git/")) why.set(rel, unit.copy_changed.includes(rel) ? "copy" : "with");
       }
     }
-    for (const rel of r.user_changed ?? []) why.set(rel, "changed");
+    for (const rel of r.user_changed ?? []) why.set(rel, r.again?.includes(rel) ? "again" : "changed");
     for (const rel of r.not_saved ?? []) {
       why.set(rel, "missing");
       if (!gone.has(rel)) gone.set(rel, !!r.gone?.includes(rel));            // the newest run's word
@@ -43,7 +44,7 @@ export function whatStayed(runs: Failed[]): Stayed | null {
   }
   if (!why.size && !git && !held.size && !trashed.length) return null;
   const of = (kind: string) => [...why].filter(([, one]) => one === kind).map(([rel]) => rel);
-  return { changed: of("changed"), with: of("with"), copy: of("copy"), missing: of("missing"), git, trashed,
+  return { again: of("again"), changed: of("changed"), with: of("with"), copy: of("copy"), missing: of("missing"), git, trashed,
     gone: of("missing").filter((rel) => gone.get(rel)),
     renamed: [...held.values()].filter((one) => one.renamed), only: [...held.values()].filter((one) => !one.renamed) };
 }
@@ -62,7 +63,7 @@ export function Names({ text, names, count = names.length, id, className, more }
   if (count === 0) return null;
   const shown = all ? names : names.slice(0, OPEN_ROWS);
   return <p className={`${className} break-words`} data-testid={id}>
-    {t(text, { names: shown.join(", ") })}
+    {t(text, { names: shown.join(", "), count })}
     {count > shown.length && <> <button type="button" className="text-primary-text hover:underline" data-testid={`${id}-more`}
       onClick={() => { setAll(true); if (names.length < count) more?.(); }}>
       {t("process.undoMore", { count: count - shown.length })}</button></>}

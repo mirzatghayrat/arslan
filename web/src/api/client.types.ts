@@ -128,9 +128,9 @@ export interface RunCheckpoint {
   /** What else the sheet names, cut and counted as `listed` is. Files with no saved copy that have another name now,
    *  `from` the old one, which an undo leaves: `renamed`, unchanged, and `maybe`, changed too. `over`: saved files that
    *  not only Arslan's own tools changed; the older version goes back and this one to the Trash (`later`: a later
-   *  run's; `waits`: only once it is ticked, so not counted). */
+   *  run's; `waits`: only once it is ticked, or `tick`, the path of the box that does it, so not counted). */
   kept?: Record<"renamed" | "maybe" | "over",
-    { folder: string; path: string; from: string | null; later?: boolean; waits?: boolean }[]>;
+    { folder: string; path: string; from: string | null; later?: boolean; waits?: boolean; tick?: string }[]>;
   kept_counts?: Record<"renamed" | "maybe" | "over", number>;
   conversation: boolean;
   /** Why the conversation can't be undone: none | job | not_own_turn | already | summarised | running | finishing. */
@@ -141,10 +141,10 @@ export interface RunCheckpoint {
   later_turns?: number;
   facts?: number;
   /** D1 (2026-12-12): `changed`/`created` count what "Undo this turn" puts back by default: what the turn certainly
-   *  wrote. `listed` names the paths by group (at most 200 rows of each; `counts` has the totals), each row one tick, a
+   *  changed. `listed` names the paths by group (at most 200 rows of each; `counts` has the totals), each row one tick, a
    *  move or `.git` one row with its `unit`, a large new folder one row (`dir/`, `count`). `legacy`: recorded before
-   *  v0.1.66 (no list, undo takes all). `new`: new files of unknown origin, which can't be ticked: the server refuses
-   *  them too. Older servers list them under `changed`. */
+   *  v0.1.66 (no list, undo takes all). `new`: new files that aren't as Arslan's file tools left them; they can't be
+   *  ticked, the server refuses them too. Older servers list them under `changed`. */
   legacy?: boolean;
   /** v0.1.66: an earlier undo of this turn left some paths; the counts and lists are what's still undoable. */
   partly?: boolean;
@@ -173,6 +173,8 @@ export interface UndoneRun { run_id: number; trash?: Record<string, string>; lef
   gone?: string[];
   /** left, because it is (`renamed`) or may be the only copy of `from`, which wasn't saved */
   held?: { path: string; from: string; renamed: boolean }[];
+  /** those of `user_changed` whose version from before the run is still saved: another undo can bring it back */
+  again?: string[];
   /** a version in the Trash (by its name there) that may be the only copy of a file that wasn't saved */
   only_copy?: Record<string, string | null>;
   kept_whole?: { paths: string[]; changed_since: string[]; copy_changed: string[] }[] }

@@ -46,9 +46,11 @@ describe("before the click", () => {
 
   it("names a saved file that a command, too, changed; not once it's unticked: then it stays", () => {
     open({ ...BOX, ...kept("over", "a.md", null) });
-    expect(text("undo-held-over")).toBe('process.undoHeld_over:{"names":"a.md"}');
+    expect(text("undo-held-over")).toBe('process.undoHeld_over:{"names":"a.md","count":1}');
+    expect(text("undo-group-certain")).toContain('process.undoGroup_certain:{"count":1}');
     fireEvent.click(screen.getByTestId("undo-tick"));
     expect(screen.queryByTestId("undo-held-over")).toBeNull();
+    expect(text("undo-group-certain")).toContain('process.undoGroup_certain:{"count":0}');      // what will be undone
     expect((screen.getByTestId("undo-files") as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -58,9 +60,32 @@ describe("before the click", () => {
     open({ ...BOX, kept: { ...NOTHING, over }, kept_counts: { renamed: 0, maybe: 0, over: 1 },
       counts: { certain: 1, changed: 1, new: 0 },
       listed: { ...BOX.listed!, changed: [{ folder: "/w", path: "log.txt", kind: "edited", by: "changed" }] } });
-    expect(text("undo-held-over")).toBe('process.undoHeld_over:{"names":"a.md"}');
+    expect(text("undo-held-over")).toBe('process.undoHeld_over:{"names":"a.md","count":1}');
     fireEvent.click(screen.getAllByTestId("undo-tick")[1]);
-    expect(text("undo-held-over")).toBe('process.undoHeld_over:{"names":"a.md, log.txt"}');
+    expect(text("undo-held-over")).toBe('process.undoHeld_over:{"names":"a.md, log.txt","count":2}');
+  });
+
+  it("says how many there are when the server cut the names, from the start and after a tick", () => {
+    const over = [...Array.from({ length: 200 }, (_, n) => ({ folder: "/w", path: `f${n}.md`, from: null })),
+      { folder: "/w", path: "log.txt", from: null, waits: true }];
+    open({ ...BOX, kept: { ...NOTHING, over }, kept_counts: { renamed: 0, maybe: 0, over: 250 },
+      counts: { certain: 1, changed: 1, new: 0 }, listed: { ...BOX.listed!,
+        certain: over.slice(0, 200).map(({ folder, path }) => ({ folder, path, kind: "edited", by: "changed" })),
+        changed: [{ folder: "/w", path: "log.txt", kind: "edited", by: "changed" }] } });
+    expect(text("undo-held-over")).toContain('"count":250}');
+    expect(text("undo-held-over-more")).toBe('process.undoMore:{"count":242}');
+    fireEvent.click(screen.getAllByTestId("undo-tick")[200]);
+    expect(text("undo-held-over")).toContain('"count":251}');
+  });
+
+  it("names what a tick replaces through a later turn's move, at another path than its own", () => {
+    const over = [{ folder: "/w", path: "b.txt", from: null, waits: true, tick: "a.txt" }];
+    open({ ...BOX, kept: { ...NOTHING, over }, kept_counts: { renamed: 0, maybe: 0, over: 0 },
+      counts: { certain: 1, changed: 1, new: 0 },
+      listed: { ...BOX.listed!, changed: [{ folder: "/w", path: "a.txt", kind: "edited", by: "changed" }] } });
+    expect(screen.queryByTestId("undo-held-over")).toBeNull();
+    fireEvent.click(screen.getAllByTestId("undo-tick")[1]);
+    expect(text("undo-held-over")).toBe('process.undoHeld_over:{"names":"b.txt","count":1}');
   });
 
   it("goes on naming it when undoing a later turn does it, which no tick here stops", () => {
@@ -105,12 +130,23 @@ describe("before the click", () => {
     expect(screen.queryByTestId("undo-files")).toBeNull();
     expect(screen.queryByTestId("undo-both")).toBeNull();
     expect(screen.getByTestId("undo-conversation")).toBeTruthy();
-    expect(text("undo-nothing-saved")).toBe('process.undoNothingSaved:{"names":"/w (process.undoSkip_too_large)"}');
+    expect(text("undo-nothing-saved")).toBe('process.undoNothingSaved:{"names":"/w (process.undoSkip_too_large)","count":1}');
     expect(screen.queryByTestId("undo-skipped")).toBeNull();                 // not said twice
   });
 });
 
 describe("after it", () => {
+  it("says which saved file it couldn't put back but still has; not one an earlier turn's undo then put back", async () => {
+    undoTurn.mockResolvedValue({ run_id: 7, later: [8], runs: [
+      { run_id: 8, user_changed: ["b.md"], again: ["b.md"] },
+      { run_id: 7, restored: ["b.md"], user_changed: ["a.md", "new.md"], again: ["a.md"] }] });
+    open(BOX);
+    fireEvent.click(screen.getByTestId("undo-files"));
+    await waitFor(() => screen.getByTestId("undo-stayed"));
+    expect(text("undo-kept-again")).toBe('process.undoKept_again:{"names":"a.md","count":1}');
+    expect(text("undo-kept-changed")).toBe('process.undoKept_changed:{"names":"new.md","count":1}');
+  });
+
   it("says again what it left, and which version in the Trash may be the only copy", async () => {
     undoTurn.mockResolvedValue({ run_id: 7, later: [], runs: [{ run_id: 7, restored: ["config.txt"], trash: { "config.txt": "T config.txt" },
       held: [{ path: "settings.txt", from: ".env", renamed: true }, { path: "out.txt", from: ".env", renamed: false }],
@@ -129,12 +165,13 @@ describe("after it", () => {
 it("every language has the words, with the places for the names", () => {
   for (const [lang, all] of Object.entries(processMessages)) {
     const words = all as Record<string, string>;
-    for (const key of ["undoHeld_renamed", "undoHeld_maybe", "undoHeld_over", "undoOnlyCopy", "undoNothingSaved"]) {
+    for (const key of ["undoHeld_renamed", "undoHeld_maybe", "undoHeld_over", "undoOnlyCopy", "undoNothingSaved",
+      "undoKept_again"]) {
       expect(words[key], `${lang} ${key}`).toContain("{{names}}");
     }
     for (const key of ["undoGone", "undoChangedName"]) expect(words[key], `${lang} ${key}`).toContain("{{name}}");
     for (const key of ["undoWas", "undoFrom"]) expect(words[key], `${lang} ${key}`).toMatch(/{{name}}.*{{from}}/);
-    expect(words.undoGroup_new, lang).toContain("{{count}}");
+    for (const key of ["undoGroup_certain", "undoGroup_new", "undoHeld_over"]) expect(words[key], `${lang} ${key}`).toContain("{{count}}");
     expect(words.undoNewNote, lang).toBeTruthy();
   }
 });
