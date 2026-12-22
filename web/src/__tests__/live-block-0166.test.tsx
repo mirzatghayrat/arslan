@@ -122,7 +122,11 @@ describe("the running block (New-4)", () => {
   it("a click opens the full list", () => {
     render(<LiveActivity steps={[...done(2), step("run_command", "running")]} startedAt={Date.now()} />);
     fireEvent.click(screen.getByTestId("live-window"));
-    expect(within(screen.getByTestId("live-full")).getAllByTestId("process-step")).toHaveLength(3);
+    const rows = within(screen.getByTestId("live-full")).getAllByTestId("process-step");
+    expect(rows).toHaveLength(3);
+    // the step that runs has an open ring, a finished one a filled dot: told apart by shape too
+    expect(rows[2].querySelector("[data-dot]")).toHaveClass("bg-background", "border-muted-foreground");
+    expect(rows[0].querySelector("[data-dot]")).toHaveClass("bg-subtle-foreground");
   });
 
   it("a confirmed step says so in place of its seconds", () => {

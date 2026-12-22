@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (k: string) => k, i18n: { language: "en" } }) }));
 import ReplyFooter from "../components/reply/ReplyFooter";
 import ProcessList, { Timeline } from "../components/reply/ProcessList";
+import StepBox from "../components/reply/StepBox";
 import type { ProcessEntry } from "../lib/process";
 import { useCardRecords, type CardRecord } from "../stores/cardRecords";
 
@@ -143,5 +144,68 @@ describe("where the box is used", () => {
     render(<ReplyFooter text="Done." latest process={{ runId: null, entries: many(14), summary: { steps: 14, failed: 0, ms: 1000, usage: null } }} />);
     fireEvent.click(screen.getByTestId("reply-steps"));
     expect(screen.getByTestId("step-frame")).toBeInTheDocument();
+  });
+});
+
+describe("following a running turn, with a scroll position that is clamped as in a browser", () => {
+  let height = 0, top = 0, resized: (() => void)[] = [];
+  const view = (el: HTMLElement) => Math.min(height, parseInt(el.style.maxHeight || "9999", 10));
+  const grow = (px: number) => { height += px; act(() => resized.forEach((cb) => cb())); };
+  const list = (count: number, openRow: number | null = null) => <StepBox follow count={count} openRow={openRow}><div /></StepBox>;
+  beforeEach(() => {
+    height = 320; top = 0; resized = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private cb: () => void) { resized.push(cb); }
+      observe() {}
+      disconnect() { resized = resized.filter((cb) => cb !== this.cb); }
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => height);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return view(this); });
+    vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(() => top);
+    vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, v: number) {
+      top = Math.max(0, Math.min(v, height - view(this as HTMLElement)));
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([0, 18])("stays at the newest step after the last row grew by %i px (its reason line, wrapped words)", (px) => {
+    const { rerender } = render(list(10));
+    expect(top).toBe(320 - 212);
+    grow(px);
+    expect(top).toBe(height - 212);
+    height += 32;
+    rerender(list(11));
+    expect(top).toBe(height - 212);
+  });
+
+  it("a reader who scrolled up stays there when rows grow, and is followed again once back at the end", () => {
+    const { rerender } = render(list(10));
+    top = 40;
+    fireEvent.scroll(box());
+    grow(18);
+    height += 32;
+    rerender(list(11));
+    expect(top).toBe(40);
+    top = height - 212;
+    fireEvent.scroll(box());
+    height += 32;
+    rerender(list(12));
+    expect(top).toBe(height - 212);
+  });
+
+  it("a step the reader has open is not pulled away, even read to its end; closing it follows again", () => {
+    height = 900;
+    const { rerender } = render(list(10));
+    rerender(list(10, 9));
+    grow(200);
+    top = height - 380;
+    fireEvent.scroll(box());                            // read down to the end of the opened step
+    const place = top;
+    height += 32;
+    rerender(list(11, 9));
+    grow(18);
+    expect(top).toBe(place);
+    rerender(list(11));
+    expect(top).toBe(height - 212);
   });
 });

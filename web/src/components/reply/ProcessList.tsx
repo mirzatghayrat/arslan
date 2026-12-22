@@ -385,11 +385,11 @@ export function StepItems({ entries, openStep: shared, setOpenStep: setShared }:
 }
 
 
-/** The rail's dot for a step: grey done and running, red failed, dark stopped by the sandbox, a ring in the ask
+/** The rail's dot for a step: grey done, an open grey ring while running, red failed, dark stopped by the sandbox, a ring in the ask
  * colour where a card is drawn at it (lane U2). Words always ride beside it (the row's tag), so colour is never alone. */
 export function RailDot({ tone, small }: { tone: "ok" | "error" | "sandbox" | "card" | "running" | "say"; small?: boolean }) {
   const fill = { ok: "bg-subtle-foreground", error: "bg-danger", sandbox: "bg-foreground", card: "bg-background ring-2 ring-ask",
-    running: "bg-subtle-foreground", say: "bg-subtle-foreground" }[tone];
+    running: "border-[1.5px] border-muted-foreground bg-background", say: "bg-subtle-foreground" }[tone];
   const size = small ? "h-[5px] w-[5px] -left-[22px] -mt-[2.5px]" : "h-[7px] w-[7px] -left-[23px] -mt-[3.5px]";
   return <span aria-hidden data-dot={tone}
     className={`absolute top-1/2 rounded-full shadow-[0_0_0_3px_var(--background)] ${size} ${fill}`} />;
