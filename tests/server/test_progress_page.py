@@ -1,0 +1,389 @@
+"""The progress page's list (`progress_page.listing`, GET /progress/runs): a task is one run with what works for it folded
+in, counted and costed once, on the owner's own day. Money that no task holds has its own place, so that everything adds
+up to what the usage page's records say. The invented runs here are stored as the recorder stores them."""
+import json
+import time
+from datetime import datetime, timedelta
+
+import pytest
+from sqlalchemy import event
+
+from arslan.llm import prices
+from server.db.companion_models import ConversationContext
+from server.db.models import ArslanMessage, Run, RunStep, ScheduledTask, ScheduledTaskRun, UsageLedger
+from server.db.task_models import CompanionTask, TaskAttempt
+from server.services import approvals, background_jobs, progress_page, sub_sessions
+
+NOW = datetime(2026, 12, 22, 12, 0, 0)
+
+
+@pytest.fixture(autouse=True)
+def local_time(monkeypatch):
+    """The Mac's time zone, as the server's process reads it."""
+    def use(zone: str) -> None:
+        monkeypatch.setenv("TZ", zone)
+        time.tzset()
+    use("UTC")
+    yield use
+    monkeypatch.undo()
+    time.tzset()
+
+
+class World:
+    """Runs, sub-sessions and helper calls, by the minute after 08:00 of 22 December."""
+
+    def __init__(self, maker):
+        self.maker, self.now = maker, NOW
+
+    async def add(self, *rows):
+        async with self.maker() as db:
+            db.add_all(rows)
+            await db.commit()
+            return rows[0]
+
+    async def run(self, conversation="c", start=0, minutes=1, *, status="completed", usd=0.1, **kw) -> int:
+        began = kw.pop("at", None) or datetime(2026, 12, 22, 8) + timedelta(minutes=start)
+        live = status == "recording"
+        run = await self.add(Run(**{
+            "conversation_id": conversation, "kind": "host", "spawn_name": "Arslan", "user_message": "Compare laptops",
+            "started_at": began, "created_at": began, "ended_at": None if live else began + timedelta(minutes=minutes),
+            "status": status, "model": "model-x", "provider": "example", "tokens_in": 10, "tokens_out": 5,
+            "usd": None if live else usd, "priced": None if live else True, **kw}))
+        return run.id
+
+    async def sub(self, name, parent, start, minutes=1, *, started_by=None, usd=0.01, **kw) -> int:
+        """A sub-session and its first run. `started_by`: the run whose step names it."""
+        at = datetime(2026, 12, 22, 8) + timedelta(minutes=start)
+        await self.add(ConversationContext(id=name, kind="sub", parent_id=parent, created_at=at))
+        if started_by is not None:
+            await self.add(RunStep(run_id=started_by, seq=start, kind="tool_call", ref={"tool": "start_sub_session", "ok": True},
+                                   detail={"args_full": "{}", "result_raw": json.dumps({"ok": True, "sub_session_id": name})}))
+        return await self.run(name, start, minutes, usd=usd, user_message="Find prices", **kw)
+
+    async def summary(self, conversation, start, minutes=1, *, usd=0.02, **kw) -> int:
+        run_id = await self.run(conversation, start, minutes, usd=usd, user_message="Sum up", **kw)
+        task = f"{sub_sessions.SUMMARY_JOB}{run_id}"
+        await self.add(CompanionTask(id=task, conversation_id=conversation, attempt_id="a", budget={}, phase="succeeded"),
+                       TaskAttempt(id=f"at-{run_id}", task_id=task, number=1, spec_revision=1, run_ids=[run_id]))
+        return run_id
+
+    async def call(self, usd=0.001, *, run_id=None, conversation="c", start=1, **kw):
+        await self.add(UsageLedger(scope="titler", ts=datetime(2026, 12, 22, 8) + timedelta(minutes=start), usd=usd,
+                                   conversation_id=conversation, run_id=run_id, **{"priced": True, **kw}))
+
+    async def list(self, days=7) -> dict:
+        async with self.maker() as db:
+            return await progress_page.listing(db, days, self.now)
+
+
+@pytest.fixture
+def world(client):
+    return World(client.db_maker)
+
+
+def _card(monkeypatch, *cards):
+    monkeypatch.setattr(approvals, "all_pending", lambda: [
+        {"call_id": f"card-{n}", "opened_at": 1_766_390_400.0 + n, "expires_at": 1_766_394_000.0 + n, "island_ok": True, **card}
+        for n, card in enumerate(cards)])
+
+
+def _brief(rows) -> list[tuple]:
+    return [(row["run_id"], row["state"], row["usd"], row["sub_sessions"]) for row in rows]
+
+
+async def _adds_up(world, found: dict) -> None:
+    """Everything in the answer is what the usage page's own records hold for the same days."""
+    from server.api.usage import fetch_usage_items, item_cost
+    since = progress_page._utc(progress_page._local_day(world.now) - timedelta(days=found["days"] - 1))
+    prices = [item_cost(item) for item in await fetch_usage_items(since=since)]
+    totals = found["totals"]
+    assert (totals["usd"] + totals["usd_partial"] + totals["not_in_tasks"]["usd"] + found["left_out"]["side_chats"]["usd"]
+            == pytest.approx(sum(price or 0.0 for price in prices), abs=1e-6))
+    states = ("done", "stopped", "failed", "running", "waiting")
+    assert totals["tasks"] == sum(totals[state] for state in states) == found["rows_total"] + totals["waiting"]
+    for key in ("tasks", "cost_unknown", *states):
+        assert totals[key] == sum(day[key] for day in found["by_day"]), key
+    assert totals["usd"] == pytest.approx(sum(row["usd"] or 0.0 for row in found["rows"]), abs=1e-6)
+
+
+# -- folding ------------------------------------------------------------------------------------------------------
+
+async def test_a_task_holds_its_sub_sessions_their_own_and_every_helper_call(world):
+    root = await world.run(minutes=2)
+    first = await world.sub("sub-1", "c", 1, minutes=10, started_by=root)
+    await world.sub("sub-2", "sub-1", 3, minutes=1)                       # no step names it: the run going when it began
+    await world.call(run_id=root)
+    await world.call(run_id=first, conversation="sub-1")
+    found = await world.list()
+    assert _brief(found["rows"]) == [(root, "done", 0.122, 2)]
+    row = found["rows"][0]
+    assert (row["ended_at"], row["duration_ms"]) == ("2026-12-22T08:11:00Z", 11 * 60_000)
+    assert found["totals"]["tasks"] == 1 and found["totals"]["not_in_tasks"] == {"usd": 0.0, "calls": 0, "unknown": 0}
+    await _adds_up(world, found)
+
+
+async def test_what_the_user_types_into_a_sub_session_later_is_a_task_of_its_own(world):
+    root = await world.run()
+    await world.sub("sub-1", "c", 0, started_by=root)
+    later = await world.run("sub-1", 30)
+    assert _brief((await world.list())["rows"]) == [(later, "done", 0.1, 0), (root, "done", 0.11, 1)]
+
+
+async def test_a_deleted_sub_session_stays_in_its_task_and_one_nothing_names_is_never_guessed(world):
+    root = await world.run()
+    await world.sub("sub-1", None, 1, started_by=root)                    # a tombstone: no parent any more
+    alone = await world.sub("sub-9", None, 2)
+    async with world.maker() as db:
+        for name in ("sub-1", "sub-9"):
+            (await db.get(ConversationContext, name)).kind = "deleted"
+        await db.commit()
+    found = await world.list()
+    assert _brief(found["rows"]) == [(alone, "done", 0.01, 0), (root, "done", 0.11, 1)]
+    await _adds_up(world, found)
+
+
+async def test_the_summary_turn_is_the_end_and_the_outcome_of_the_task_whose_sub_sessions_it_sums_up(world):
+    root = await world.run()
+    await world.sub("sub-1", "c", 0, minutes=5, started_by=root)
+    await world.summary("c", 6, minutes=2, status="failed", error_kind="ProviderError", error_text="boom")
+    row = (await world.list())["rows"][0]
+    assert (row["run_id"], row["state"], row["reason"]) == (root, "failed", {"code": "error", "detail": None, "text": "boom"})
+    assert (row["usd"], row["ended_at"]) == (0.13, "2026-12-22T08:08:00Z")
+
+
+async def test_two_summaries_close_together_each_go_to_their_own_task(world):
+    """The second sub-session ends while the first summary is being written: that summary took its reports before, so it
+    covers the first one only, and the next covers the second."""
+    one = await world.run(minutes=1)
+    await world.sub("sub-1", "c", 0, minutes=4, started_by=one)           # ends 08:04
+    two = await world.run(start=2, minutes=1)
+    await world.sub("sub-2", "c", 2, minutes=4, started_by=two)           # ends 08:06
+    await world.summary("c", 5, minutes=2, usd=0.02)                      # 08:05 to 08:07
+    await world.summary("c", 7, minutes=1, usd=0.04)
+    assert _brief((await world.list())["rows"]) == [(two, "done", 0.15, 1), (one, "done", 0.13, 1)]
+
+
+async def test_a_summary_of_two_tasks_is_a_row_of_its_own(world):
+    one, two = await world.run(minutes=1), await world.run(start=2, minutes=1)
+    await world.sub("sub-1", "c", 0, minutes=4, started_by=one)
+    await world.sub("sub-2", "c", 2, minutes=2, started_by=two)
+    summary = await world.summary("c", 5)
+    found = await world.list()
+    assert _brief(found["rows"]) == [(summary, "done", 0.02, 0), (two, "done", 0.11, 1), (one, "done", 0.11, 1)]
+    assert [row["origin"] for row in found["rows"]] == ["summary", "chat", "chat"]
+    await _adds_up(world, found)
+
+
+# -- money --------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("what", ["its run", "its sub-session", "a helper call"])
+async def test_one_unknown_part_makes_the_cost_unknown_never_zero(world, what):
+    root = await world.run(usd=None if what == "its run" else 0.1)
+    await world.sub("sub-1", "c", 0, started_by=root, usd=None if what == "its sub-session" else 0.01)
+    await world.call(None if what == "a helper call" else 0.001, run_id=root)
+    priced = await world.run("d", 5, usd=0.2)
+    found = await world.list()
+    rows = {row["run_id"]: row for row in found["rows"]}
+    known = {"its run": 0.011, "its sub-session": 0.101, "a helper call": 0.11}[what]
+    assert (rows[root]["usd"], rows[root]["cost"], rows[root]["usd_known"]) == (None, "unknown", known)
+    assert (rows[priced]["usd"], rows[priced]["cost"]) == (0.2, "known")
+    assert (found["totals"]["usd"], found["totals"]["cost_unknown"], found["totals"]["usd_partial"]) == (0.2, 1, known)
+    await _adds_up(world, found)
+
+
+async def test_what_no_task_holds_is_named_apart_and_so_are_side_chats(world):
+    await world.run()
+    await world.call(0.005)                                                # before the ledger named runs
+    await world.call(None, conversation=None)
+    side = await world.run("side-1", 3, usd=0.07)
+    await world.call(0.002, run_id=side, conversation="side-1")
+    await world.call(0.003, conversation="side-1")
+    await world.call(9.0, start=-60 * 24 * 30)                            # not in these days
+    found = await world.list()
+    assert found["totals"]["tasks"] == 1 and found["totals"]["usd"] == 0.1
+    assert found["totals"]["not_in_tasks"] == {"usd": 0.005, "calls": 2, "unknown": 1}
+    assert found["left_out"]["side_chats"] == {"runs": 1, "usd": 0.075, "calls": 3, "unknown": 0}
+    await _adds_up(world, found)
+
+
+async def test_a_sub_sessions_run_whose_task_began_before_these_days_is_not_lost(world):
+    root = await world.run(at=datetime(2026, 12, 15, 23, 59))              # the day before the first of the seven
+    await world.add(ConversationContext(id="sub-1", kind="sub", parent_id="c", created_at=datetime(2026, 12, 15, 23, 59, 30)))
+    await world.run("sub-1", at=datetime(2026, 12, 16, 0, 1), usd=0.03)
+    found = await world.list()
+    assert found["rows"] == [] and found["totals"]["not_in_tasks"] == {"usd": 0.03, "calls": 1, "unknown": 0}
+    await _adds_up(world, found)
+    assert _brief((await world.list(30))["rows"]) == [(root, "done", 0.13, 1)]
+
+
+async def test_a_summary_just_after_midnight_goes_where_its_task_went(world):
+    """Its task and the sub-session were the day before these days: it is no task of its own."""
+    before = datetime(2026, 12, 15, 23, 50)
+    root = await world.run(at=before)
+    await world.sub("sub-1", "c", 0, started_by=root, at=before)
+    async with world.maker() as db:
+        (await db.get(ConversationContext, "sub-1")).created_at = before
+        await db.commit()
+    await world.summary("c", 0, at=datetime(2026, 12, 16, 0, 1))
+    found = await world.list()
+    assert found["rows"] == [] and found["totals"]["not_in_tasks"] == {"usd": 0.02, "calls": 1, "unknown": 0}
+
+
+# -- days ---------------------------------------------------------------------------------------------------------
+
+async def test_a_run_belongs_to_the_owners_day_across_the_clock_change(world, local_time):
+    """New York puts its clocks back on 1 November 2026: that day has 25 hours, and midnight is 04:00 UTC before it and
+    05:00 after."""
+    local_time("America/New_York")
+    world.now = datetime(2026, 11, 3, 17)
+    for at in ("2026-10-28T03:59", "2026-10-28T04:00", "2026-11-01T03:59", "2026-11-01T04:00", "2026-11-02T04:59",
+               "2026-11-02T05:00", "2026-11-03T04:59"):
+        await world.run(at=datetime.fromisoformat(at))
+    found = await world.list()
+    assert (found["from"], found["today"]) == ("2026-10-28", "2026-11-03")
+    assert {day["day"]: day["tasks"] for day in found["by_day"]} == {
+        "2026-10-28": 1, "2026-10-29": 0, "2026-10-30": 0, "2026-10-31": 1, "2026-11-01": 2, "2026-11-02": 2, "2026-11-03": 0}
+    assert [row["day"] for row in found["rows"]] == [
+        "2026-11-02", "2026-11-02", "2026-11-01", "2026-11-01", "2026-10-31", "2026-10-28"]
+
+
+# -- how it stands ------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("run,state,code,detail", [
+    ({"status": "cancelled"}, "stopped", "user", None),
+    ({"status": "failed", "error_kind": "X", "error_text": "Traceback"}, "failed", "error", None),
+    ({"status": "failed", "error_kind": "X", "error_text": "HTTP 429 insufficient_quota"}, "failed", "provider", "payment"),
+    ({"status": "failed", "error_kind": "model_error_after_text", "error_text": "cut"}, "failed", "broke_off", None),
+    ({"status": "completed", "execution_budget": {"stop_reason": "tokens"}}, "stopped", "limit", "tokens"),
+])
+async def test_why_a_run_ended_short_is_a_code(world, run, state, code, detail):
+    await world.run(**run)
+    row = (await world.list())["rows"][0]
+    assert (row["state"], row["reason"]["code"], row["reason"]["detail"], row["crashed"]) == (state, code, detail, False)
+    assert row["ended_at"] == "2026-12-22T08:01:00Z"
+
+
+async def test_the_windows_own_sentence_about_a_provider_is_told_by_its_code_in_every_language(world):
+    from server.services.provider_error_messages import MESSAGES
+    for locale in MESSAGES:
+        for category, sentence in MESSAGES[locale].items():
+            assert progress_page._provider_problem(sentence.format(status=401)) == category, locale
+    assert progress_page._provider_problem("The network is down") is None and progress_page._provider_problem(None) is None
+
+
+async def test_a_crash_has_no_end_and_no_known_cost(world):
+    """Its zero tokens would be a price of 0 for a model that has one."""
+    assert prices.usd("gpt-5.6-terra", 0, 0, provider="openai") == 0
+    await world.run(status="interrupted", usd=None, priced=None, model="gpt-5.6-terra", provider="openai", tokens_in=0,
+                    tokens_out=0)
+    row = (await world.list())["rows"][0]
+    assert (row["state"], row["crashed"], row["reason"]["code"]) == ("stopped", True, "interrupted")
+    assert [row[key] for key in ("ended_at", "duration_ms", "usd", "cost")] == [None, None, None, "unknown"]
+
+
+async def test_a_task_whose_sub_session_was_cut_by_a_restart_is_cut_unless_a_summary_followed(world):
+    root = await world.run()
+    await world.sub("sub-1", "c", 0, started_by=root, status="interrupted")
+    assert (await world.list())["rows"][0]["crashed"] is True
+    await world.summary("c", 9)
+    row = (await world.list())["rows"][0]
+    assert (row["state"], row["crashed"], row["ended_at"]) == ("done", False, "2026-12-22T08:10:00Z")
+
+
+async def test_the_next_start_is_never_the_end_of_a_task_that_failed(world):
+    root = await world.run(status="failed", error_kind="X", error_text="boom")
+    await world.sub("sub-1", "c", 0, minutes=300, started_by=root, status="interrupted")
+    row = (await world.list())["rows"][0]
+    assert (row["state"], row["ended_at"]) == ("failed", "2026-12-22T08:01:00Z")
+
+
+async def test_a_running_sub_session_keeps_its_task_running(world):
+    root = await world.run(minutes=1)
+    await world.sub("sub-1", "c", 0, started_by=root, status="recording")
+    found = await world.list()
+    row = found["rows"][0]
+    assert (row["state"], row["ended_at"], row["duration_ms"], row["usd"], row["cost"], row["usd_known"]) == (
+        "running", None, None, None, "running", 0.1)
+    assert found["totals"]["cost_unknown"] == 0 and found["totals"]["running"] == 1
+    await _adds_up(world, found)
+
+
+async def test_a_task_whose_sub_session_waits_for_a_card_waits_exactly_once(world, monkeypatch):
+    root = await world.run(minutes=1)
+    sub = await world.sub("sub-1", "c", 0, started_by=root, status="recording")
+    other = await world.run("d", 5, status="recording")
+    frame = {"sub_session": True, "background": True, "title": "Delete 14 files?", "perm_kind": "destructive"}
+    _card(monkeypatch, {"conversation_id": "c", "frame": {**frame, "dedupe": "sub:sub-1:k1"}},
+          {"conversation_id": "c", "frame": {**frame, "dedupe": "sub:sub-1:k2"}})
+    found = await world.list()
+    assert [(one["run_id"], one["sub_session_id"], one["title"], one["ask"], one["ask_kind"], one["more"], one["day"])
+            for one in found["waiting"]] == [(root, "sub-1", "Compare laptops", "Delete 14 files?", "destructive", 1, "2026-12-22")]
+    assert (found["waiting"][0]["since"], found["waiting"][0]["expires_at"]) == ("2025-12-22T08:00:00Z", "2025-12-22T09:00:00Z")
+    assert [row["run_id"] for row in found["rows"]] == [other] and sub not in {row["run_id"] for row in found["rows"]}
+    assert (found["totals"]["waiting"], found["totals"]["running"], found["totals"]["tasks"]) == (1, 1, 2)
+    await _adds_up(world, found)
+
+
+async def test_a_card_goes_to_the_turn_or_to_the_job_that_asks_and_to_neither_when_two_jobs_could(world, monkeypatch):
+    turn = await world.run(status="recording")
+    job = await world.run(start=1, status="recording")
+    jobs = [job]
+    monkeypatch.setattr(background_jobs, "active", lambda: [type("Job", (), {"run_id": run_id}) for run_id in jobs])
+    await world.add(ArslanMessage(conversation_id="c", role="user", content="Plan my week"))
+    for background, run_id in ((False, turn), (True, job)):
+        _card(monkeypatch, {"conversation_id": "c", "frame": {"title": "Run it?", "background": background}})
+        found = await world.list()
+        assert [one["run_id"] for one in found["waiting"]] == [run_id]
+    assert [(row["run_id"], row["origin"]) for row in found["rows"]] == [(turn, "chat")]
+    jobs.append(await world.run(start=2, status="recording"))
+    found = await world.list()
+    assert [(one["run_id"], one["title"], one["day"]) for one in found["waiting"]] == [(None, "Plan my week", None)]
+    assert found["totals"]["waiting"] == 0 and found["totals"]["running"] == 3
+
+
+async def test_where_a_run_came_from(world):
+    scheduled = await world.run()
+    old_scheduled = await world.run("d", 1, kind="scheduled")
+    await world.add(ScheduledTask(id=1, name="n", prompt="p", schedule_kind="cron", cron="0 9 * * *"), ScheduledTaskRun(task_id=1, run_id=scheduled))
+    assert {row["run_id"]: row["origin"] for row in (await world.list())["rows"]} == {
+        scheduled: "scheduled", old_scheduled: "scheduled"}
+
+
+# -- the route ----------------------------------------------------------------------------------------------------
+
+async def test_the_route_needs_the_token_and_offers_seven_or_thirty_days(client, monkeypatch):
+    from server import auth
+    with monkeypatch.context() as patch:
+        patch.setattr(auth, "active_token", lambda: "synthetic-token")
+        for path in ("runs", "runs/1"):
+            for headers in ({}, {"Authorization": "Bearer wrong"}):
+                assert (await client.get(f"/api/v1/progress/{path}", headers=headers)).status_code == 401
+        right = {"Authorization": "Bearer synthetic-token"}
+        assert (await client.get("/api/v1/progress/runs", headers=right)).status_code == 200
+    assert (await client.get("/api/v1/progress/runs?days=8")).status_code == 422
+    assert ((await client.get("/api/v1/progress/runs")).json()["days"],
+            (await client.get("/api/v1/progress/runs?days=30")).json()["days"]) == (7, 30)
+
+
+async def test_the_queries_do_not_grow_with_the_runs(world):
+    count = [0]
+    engine = world.maker.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", lambda *_: count.__setitem__(0, count[0] + 1))
+
+    async def fill(n: int, start: int) -> int:
+        for i in range(n):
+            root = await world.run(f"c{start + i}", i)
+            await world.sub(f"sub-{start + i}", f"c{start + i}", i, started_by=root)
+            await world.summary(f"c{start + i}", i + 2)
+        count[0] = 0
+        assert len((await world.list())["rows"]) == start + n
+        return count[0]
+    assert await fill(2, 0) == await fill(20, 2) <= 12
+
+
+async def test_a_cut_list_says_how_many_there_are_and_still_counts_them_all(world, monkeypatch):
+    monkeypatch.setattr(progress_page, "ROWS_MAX", 2)
+    runs = [await world.run(start=n) for n in range(4)]
+    found = await world.list()
+    assert [row["run_id"] for row in found["rows"]] == [runs[3], runs[2]]
+    assert (found["rows_total"], found["totals"]["tasks"], found["totals"]["usd"]) == (4, 4, 0.4)

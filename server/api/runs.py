@@ -534,21 +534,7 @@ async def run_changes(run_id: int, db: AsyncSession = Depends(get_session)) -> d
     base = {"undone": False, "paths": [], "conversation_id": run.conversation_id}
     if run.status == "recording":
         return {"state": "running", **base}
-    not_before = _started(run)
-
-    def read() -> tuple[str, dict]:
-        data = checkpoints.manifest(run_id)
-        if data is None or data["created_at"] < not_before:
-            return "missing", {}
-        roots = data.get("roots") or []
-        if roots and all(entry.get("skipped") for entry in roots):
-            return "not_saved", {}
-        if any(entry.get("skipped") is None and entry.get("finished") is None for entry in roots):
-            # Being finished only while this process holds it; else finish will never run (⓪Plan's re-check of PR 629).
-            return ("finishing" if checkpoints.holding(run_id) else "interrupted"), {}
-        found = checkpoints.changes(run_id, not_before) or {"paths": [], "undone": False}
-        return ("kept" if found["paths"] else "none"), found
-    state, found = await asyncio.to_thread(read)
+    state, found = await asyncio.to_thread(checkpoints.state, run_id, _started(run))
     if state == "missing":
         tools = (await db.execute(select(RunStep.ref).where(RunStep.run_id == run_id, RunStep.kind == "tool_call"))).scalars()
         # Only a call that ran saves the folder: a failed write_file or edit_file, or a refused command, never does.
