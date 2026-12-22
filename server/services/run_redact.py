@@ -31,8 +31,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import String, and_, cast, func, literal, null, or_, select, true, update
 
 from server.db import session as db_session
-from server.db.models import (ApprovalEvent, ArslanMessage, CompanionTask, Judgment, Run, RunStep, TaskAttempt,
-                              TaskRevision)
+from server.db.models import (ApprovalEvent, ArslanMessage, CompanionTask, Judgment, Run, RunStep, ScheduledTaskRun,
+                              TaskAttempt, TaskRevision)
 from server.services import permission_store
 
 logger = logging.getLogger(__name__)
@@ -102,6 +102,8 @@ async def erase(db, runs: set[int] | None) -> set[int]:
     await db.execute(update(Run).where(of(Run.id), Run.final_output.is_not(None), Run.id.not_in(shown.correlate(None)))
                      .values(final_output=None).execution_options(synchronize_session=False))
     await db.execute(update(Judgment).where(of(Judgment.run_id)).values(state={}, state_hash=""))
+    await db.execute(update(ScheduledTaskRun).where(ScheduledTaskRun.run_id.is_not(None), of(ScheduledTaskRun.run_id))
+                     .values(reason=None))                  # the run's error text
     from server.orchestrator import turn_tools
     for answer in (await db.execute(select(ArslanMessage).where(
             messages, ArslanMessage.role == "arslan", ArslanMessage.display_content.is_not(None),
