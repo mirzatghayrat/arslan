@@ -8,7 +8,7 @@ import { Button, Dialog } from "../kit";
 export type Failed = Omit<UndoneRun, "run_id">;
 
 const KEPT = ["changed", "with", "copy", "missing"] as const;
-type Moved = { path: string; from: string };
+type Moved = { path: string; from: string | null };
 export type Stayed = Record<(typeof KEPT)[number], string[]> & { git: boolean; gone: string[];
   renamed: Moved[]; only: Moved[]; trashed: Moved[] };
 
@@ -16,7 +16,8 @@ export type Stayed = Record<(typeof KEPT)[number], string[]> & { git: boolean; g
  *  all came back. `changed`: changed since the run; `copy`: its saved copy isn't as saved; `with`: the rest of a change
  *  that goes back whole or not at all; `missing`: not in the saved copy, and `gone`: those of them
  *  deleted; `git`: the repository, kept; `renamed`, `only`: is, or may be, the only copy of a file that wasn't saved;
- *  `trashed`: may be one too, in the Trash. The runs come newest first, so a path a later run kept and an earlier one then put back came back. */
+ *  `trashed`: may be one too, in the Trash. The runs come newest first, so a path a later run kept and an earlier one
+ *  then put back came back. */
 export function whatStayed(runs: Failed[]): Stayed | null {
   const why = new Map<string, (typeof KEPT)[number]>();
   const held = new Map<string, NonNullable<Failed["held"]>[number]>();
@@ -71,7 +72,8 @@ export function Names({ text, names, count = names.length, id, className, more }
 /** What stayed, a line for each reason, and what went to the Trash though it may be an only copy. */
 export function StayedLines({ stayed, className }: { stayed: Stayed; className: string }) {
   const { t } = useTranslation();
-  const named = (key: string) => (one: Moved) => t(key, { name: isolate(one.path), from: isolate(one.from) });
+  const named = (key: string) => (one: Moved) => (one.from == null ? isolate(one.path)
+    : t(key, { name: isolate(one.path), from: isolate(one.from) }));
   return <>
     <Names text="process.undoOnlyCopy" names={stayed.trashed.map(named("process.undoFrom"))} id="undo-only-copy"
       className="text-[13.5px] leading-normal text-warning" />

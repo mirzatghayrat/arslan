@@ -27,7 +27,7 @@ const BOX: RunCheckpoint = {
 };
 const made = (path: string, more = {}) => ({ folder: "/w", path, kind: "made" as const, by: "changed" as const, ...more });
 const NOTHING = { renamed: [], maybe: [], replaces: [] };
-const kept = (kind: keyof typeof NOTHING, path: string, from: string): Partial<RunCheckpoint> => ({
+const kept = (kind: keyof typeof NOTHING, path: string, from: string | null): Partial<RunCheckpoint> => ({
   kept: { ...NOTHING, [kind]: [{ folder: "/w", path, from }] },
   kept_counts: { renamed: 0, maybe: 0, replaces: 0, [kind]: 1 } });
 /** A line's text without the marks that keep a file name's own direction (isolate). */
@@ -42,6 +42,13 @@ describe("before the click", () => {
     const said = `process.${kind === "renamed" ? "undoWas" : "undoFrom"}:{"name":"settings.txt","from":".env"}`;
     expect(text(`undo-held-${kind}`)).toContain(JSON.stringify(said).slice(1, -1));
     expect(screen.getAllByTestId("undo-tick")).toHaveLength(1);              // a.md's alone
+  });
+
+  it("names the file alone where nobody can say what it was called before, and its tick comes off", async () => {
+    open({ ...BOX, ...kept("replaces", "a.md", null) });
+    expect(text("undo-held-replaces")).toBe('process.undoHeld_replaces:{"names":"a.md"}');
+    fireEvent.click(screen.getByTestId("undo-tick"));
+    expect((screen.getByTestId("undo-files") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("lists a new file of unknown origin without a box to tick, a large new folder with its count", () => {
@@ -74,7 +81,7 @@ describe("after it", () => {
   it("says again what it left, and which version in the Trash may be the only copy", async () => {
     undoTurn.mockResolvedValue({ run_id: 7, later: [], runs: [{ run_id: 7, restored: ["config.txt"], trash: { "config.txt": "T config.txt" },
       held: [{ path: "settings.txt", from: ".env", renamed: true }, { path: "out.txt", from: ".env", renamed: false }],
-      only_copy: { "T config.txt": "dist/.env" } }] });
+      only_copy: { "T config.txt": "dist/.env", "T b.txt": null } }] });
     open(BOX);
     fireEvent.click(screen.getByTestId("undo-files"));
     await waitFor(() => screen.getByTestId("undo-stayed"));
@@ -82,6 +89,7 @@ describe("after it", () => {
     expect(text("undo-kept-maybe-only")).toContain("out.txt");
     expect(text("undo-only-copy")).toContain("T config.txt");
     expect(text("undo-only-copy")).toContain("dist/.env");
+    expect(text("undo-only-copy")).toMatch(/, T b\.txt"/);
   });
 });
 

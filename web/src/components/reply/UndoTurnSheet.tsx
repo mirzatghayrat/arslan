@@ -264,8 +264,9 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
             count={info.unsaved_counts?.[kind] ?? 0} more={more}
             id={`undo-unsaved-${kind}`} className={kind === "secret" ? "text-[13.5px] leading-normal text-warning" : line} />)}
           {(["replaces", "renamed", "maybe"] as const).map((kind) => <Names key={kind} text={`process.undoHeld_${kind}`}
-            names={(kept?.[kind] ?? []).map((one) => t(kind === "renamed" ? "process.undoWas" : "process.undoFrom",
-              { name: where(one), from: isolate(one.from) }))}
+            names={(kept?.[kind] ?? []).map((one) => (one.from == null ? where(one)
+              : t(kind === "renamed" ? "process.undoWas" : "process.undoFrom",
+                { name: where(one), from: isolate(one.from) })))}
             count={info.kept_counts?.[kind] ?? 0} more={more} id={`undo-held-${kind}`}
             className={kind === "replaces" ? "text-[13.5px] leading-normal text-warning" : line} />)}
           <Names text="process.undoSkipped" names={notSaved} more={more} id="undo-skipped" className={line}

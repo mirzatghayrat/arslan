@@ -127,8 +127,9 @@ export interface RunCheckpoint {
   unsaved_counts?: Record<"secret" | "maybe" | "other" | "unreadable", number>;
   /** Files with no saved copy that have another name or place now, `from` the old one, cut and counted as `listed` is.
    *  `renamed`: certainly that file; `maybe`: perhaps its only copy; an undo leaves both. `replaces`: perhaps its only
-   *  copy, in the place of a saved file: that one goes back, so this goes to the Trash. */
-  kept?: Record<"renamed" | "maybe" | "replaces", { folder: string; path: string; from: string }[]>;
+   *  copy, in the place of a saved file: that one goes back, so this goes to the Trash (`from` null: it was somewhere
+   *  before the turn). */
+  kept?: Record<"renamed" | "maybe" | "replaces", { folder: string; path: string; from: string | null }[]>;
   kept_counts?: Record<"renamed" | "maybe" | "replaces", number>;
   conversation: boolean;
   /** Why the conversation can't be undone: none | job | not_own_turn | already | summarised | running | finishing. */
@@ -172,7 +173,7 @@ export interface UndoneRun { run_id: number; trash?: Record<string, string>; lef
   /** left, because it is (`renamed`) or may be the only copy of `from`, which wasn't saved */
   held?: { path: string; from: string; renamed: boolean }[];
   /** a version in the Trash (by its name there) that may be the only copy of a file that wasn't saved */
-  only_copy?: Record<string, string>;
+  only_copy?: Record<string, string | null>;
   kept_whole?: { paths: string[]; changed_since: string[]; copy_changed: string[] }[] }
 
 /** INB7-c3: GET /runs/{id}/changes. `state`: running (not ended), finishing (ended, not recorded yet), kept (`paths` an undo can
