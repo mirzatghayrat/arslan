@@ -5,12 +5,14 @@
    colours text with it), at least 4.5:1 on --background, --surface and --surface-raised. Where --primary already is,
    it is the same value; only text moves, never the buttons, borders or rings (web/src/__tests__/palette-text-contrast.test.ts). */
 
-/* CURRENT — light (default :root fallback also points here) */
+/* CURRENT — light (default :root fallback also points here). Its ground is neutral (v0.1.68, the user's decision of 2026-12-22):
+   white, grey and near-black with no hue, so the only colours on a page are the ones that mean something. The dark arm's
+   --danger and --info are lighter than before: its ground is, and they keep 4.5:1 on it (palette-text-contrast.test.ts). */
 :root,
 [data-palette="current"] {
-  --background: #FAFBFC; --surface: #FFFFFF; --surface-raised: #F5F7FA; --sidebar: #FAFBFC;
-  --foreground: #0F172A; --muted-foreground: #64748B; --subtle-foreground: #94A3B8;
-  --border: #E2E8F0; --border-strong: #CBD5E1; --ring: rgba(229,125,27,0.28);
+  --background: #FFFFFF; --surface: #FFFFFF; --surface-raised: #F7F7F7; --sidebar: #F7F7F7;
+  --foreground: #171717; --muted-foreground: #6B6B6B; --subtle-foreground: #8F8F8F;
+  --border: #E5E5E5; --border-strong: #CFCFCF; --ring: rgba(229,125,27,0.28);
   --primary: #D9741A; --primary-hover: #C2640C; --primary-foreground: #1F0F00; --primary-text: #AC5C15;
   --hub: #C2640C;
   --success: #059669; --danger: #DC2626; --warning: #B45309; --info: #2563EB; --unfinished: #A16207;
@@ -25,12 +27,12 @@
 /* CURRENT — dark */
 .dark,
 .dark[data-palette="current"] {
-  --background: #0A0C10; --surface: #121622; --surface-raised: #1A1C22; --sidebar: #0D0F15;
-  --foreground: #FFFFFF; --muted-foreground: #94A3B8; --subtle-foreground: #6B7280;
-  --border: #1E2330; --border-strong: #23293E; --ring: rgba(255,142,36,0.20);
+  --background: #161616; --surface: #1C1C1C; --surface-raised: #242424; --sidebar: #1C1C1C;
+  --foreground: #F5F5F5; --muted-foreground: #A3A3A3; --subtle-foreground: #7A7A7A;
+  --border: #2E2E2E; --border-strong: #4A4A4A; --ring: rgba(255,142,36,0.20);
   --primary: #D9741A; --primary-hover: #E8873A; --primary-foreground: #1F0F00; --primary-text: #D9741A;
   --hub: #FFC773;
-  --success: #10B981; --danger: #EF4444; --warning: #F59E0B; --info: #3B82F6; --unfinished: #EAB308;
+  --success: #10B981; --danger: #F25F5C; --warning: #F59E0B; --info: #6AA2F7; --unfinished: #EAB308;
   /* Second-brain hue palette — dark set (luminous, not neon, for contrast on charcoal). */
   --hue-1:#45E67A; --hue-2:#A8E84A; --hue-3:#E6E84A; --hue-4:#FBAE4E; --hue-5:#3FE8D2;
   --hue-6:#4FC2F5; --hue-7:#5B84FF; --hue-8:#9E6BFF; --hue-9:#D65BEF; --hue-10:#FF5FA6;
@@ -162,6 +164,6 @@
   --code-string: #0F7360; --code-inserted: #197847; --code-deleted: #C62828;
 }
 .dark {
-  --code-comment: #8E8E93; --code-keyword: #C792F2; --code-function: #82B1F6; --code-number: #EEA562;
+  --code-comment: #98989D; --code-keyword: #C792F2; --code-function: #82B1F6; --code-number: #EEA562;
   --code-string: #62C9AD; --code-inserted: #7AD9A1; --code-deleted: #FF8A80;
 }
