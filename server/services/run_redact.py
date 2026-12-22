@@ -22,13 +22,14 @@ erases them in the same commit (`erased_going`); the rest goes right after (`end
 (`tool_outputs.wait`) and finished by `resume`, also after a crash."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from sqlalchemy import String, and_, cast, func, literal, null, or_, select, true, update
+from sqlalchemy import String, and_, cast, func, literal, null, or_, select, update
 
 from server.db import session as db_session
 from server.db.models import (ApprovalEvent, ArslanMessage, CompanionTask, Judgment, Run, RunStep, ScheduledTaskRun,
@@ -38,6 +39,11 @@ from server.services import permission_store
 logger = logging.getLogger(__name__)
 
 _KEPT_FOR_LATER = {"tool_results": None, "native_turn": None, "native_receipt": None}
+
+_PROMPT = {"system_prompt": None, "injected_kb": None, "injected_kb_sources": null()}
+#: "Erase all" goes in transactions of so many runs, with a pause between them in which other writers get their turn (one
+#: that waits asks again every 0.1 s, for 5 s).
+_BATCH, _PAUSE_S = 200, 0.12
 
 _BULKY_STEP_KEYS = ("args_full", "result_raw")
 _REVIEW_KEEPS = ("kind", "path", "file_id", "url", "query")      # of tool_review.capture's texts, what the target says too
@@ -73,27 +79,32 @@ def _without_bulk(step: RunStep) -> None:
     step.detail = kept
 
 
+def _any(table, columns):
+    """The rows where one of these still holds something: one erased before isn't written again."""
+    return or_(*(cast(getattr(table, name), String).is_not(None) for name in columns))
+
+
 async def _erase(db, runs, messages, cards, *, clear=_without_bulk) -> set[int]:
     """Clear these runs, these messages' kept copies and these cards (one condition each), and return the runs' ids.
     Nothing is committed. A run that ends meanwhile has written its steps before the first UPDATE here gets the write lock,
     and they are read after it, or it gets that lock after our commit and finds itself in `_going`."""
-    await db.execute(update(Run).where(runs).values(system_prompt=None, injected_kb=None, injected_kb_sources=null()))
+    await db.execute(update(Run).where(runs, _any(Run, _PROMPT)).values(**_PROMPT))
     ids = set((await db.execute(select(Run.id).where(runs))).scalars())
     for step in (await db.execute(select(RunStep).join(Run, Run.id == RunStep.run_id).where(runs))).scalars():
         clear(step)
-    await db.execute(update(ArslanMessage).where(messages).values(**_KEPT_FOR_LATER))
+    await db.execute(update(ArslanMessage).where(messages, _any(ArslanMessage, _KEPT_FOR_LATER)).values(**_KEPT_FOR_LATER))
     await permission_store.erase_texts(db, cards)
     return ids
 
 
 async def erase(db, runs: set[int] | None) -> set[int]:
-    """The user's erase of these runs (None: every run, and what names none), in the caller's transaction: the sweep's, and
+    """The user's erase of these runs (None: of what names no run there is), in the caller's transaction: the sweep's, and
     every other text. Returns the runs there are."""
-    def of(column, ids=None):
-        return true() if runs is None else column.in_(runs if ids is None else ids)
+    def of(column, name=lambda run_id: run_id, there=select(Run.id)):
+        return or_(column.is_(None), column.not_in(there)) if runs is None else column.in_([name(one) for one in runs])
     messages = of(ArslanMessage.run_id)
-    ids = await _erase(db, of(Run.id), messages, of(ApprovalEvent.run_id, [f"run:{run_id}" for run_id in runs or ()]),
-                       clear=_without_texts)
+    cards = of(ApprovalEvent.run_id, "run:{}".format, select(literal("run:") + cast(Run.id, String)))
+    ids = await _erase(db, of(Run.id), messages, cards, clear=_without_texts)
     _going.update((await db.execute(select(Run.id).where(of(Run.id), Run.status == "recording"))).scalars())
     await db.execute(update(Run).where(of(Run.id)).values(error_text=None))
     # The run's own copy of its answer stays only where the chat shows the same text. One pass over the answers.
@@ -228,12 +239,25 @@ async def redact_run(run_id: int) -> dict:
     `outputs`: how the files stand (`_erase_files`); `started`: `started`'s numbers."""
     async with db_session.AsyncSessionLocal() as db:
         below, numbers = await started(db, run_id)
-    return {"outputs": (await _redact({run_id} | below))[1], "started": numbers}
+    return {"outputs": await _redact({run_id} | below), "started": numbers}
 
 
 async def redact_all() -> tuple[int, str]:
-    """The same for every run. Returns how many, and how their files stand."""
-    return await _redact(None)
+    """The same for every run, in batches, and for what names no run. Returns how many, and how their files stand."""
+    ids: set[int] = set()
+    while True:                                 # by id, so one that began meanwhile is reached too
+        async with db_session.AsyncSessionLocal() as db:
+            batch = set((await db.execute(select(Run.id).where(Run.id > max(ids, default=0)).order_by(Run.id).limit(_BATCH))).scalars())
+            if not batch:
+                break
+            await _commit_erase(db, batch)
+        ids |= batch
+        await asyncio.sleep(_PAUSE_S)
+    async with db_session.AsyncSessionLocal() as db:
+        await _commit_erase(db, None)
+        outputs = _erase_files(ids, everything=True)
+        await db_session.drop_old_pages(db)
+    return len(ids), outputs
 
 
 async def resume(runs: set[int] | None = None) -> None:
@@ -249,20 +273,25 @@ async def resume(runs: set[int] | None = None) -> None:
         logger.warning("a waiting erase wasn't finished: %s", type(exc).__name__)
 
 
-async def _redact(runs: set[int] | None) -> tuple[int, str]:
-    from server.services import desktop_status, lessons, look_diff
+async def _redact(runs: set[int]) -> str:
     async with db_session.AsyncSessionLocal() as db:
-        ids = await erase(db, runs)
-        conversations = (await db.execute(select(Run.conversation_id).where(
-            true() if runs is None else Run.id.in_(ids)).distinct())).scalars().all()
-        await db.commit()
-        for conversation in conversations:      # in memory: the last look at each window, what worked in the last turn
-            look_diff.forget(conversation)
-            lessons.forget_turn(conversation)
-            desktop_status.forget_jobs(conversation)
-        outputs = _erase_files(ids if runs is None else runs, everything=runs is None)
+        await _commit_erase(db, runs)
+        outputs = _erase_files(runs)
         await db_session.drop_old_pages(db)
-    return len(ids), outputs
+    return outputs
+
+
+async def _commit_erase(db, runs: set[int] | None) -> None:
+    """`erase`, and what memory holds of these runs' conversations: the last look at each window, what worked in the last
+    turn."""
+    from server.services import desktop_status, lessons, look_diff
+    ids = await erase(db, runs)
+    conversations = (await db.execute(select(Run.conversation_id).where(Run.id.in_(ids)).distinct())).scalars().all()
+    await db.commit()
+    for conversation in conversations:
+        look_diff.forget(conversation)
+        lessons.forget_turn(conversation)
+        desktop_status.forget_jobs(conversation)
 
 
 async def sweep(retention_days: int) -> int:

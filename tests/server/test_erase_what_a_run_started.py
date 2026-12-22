@@ -68,8 +68,9 @@ async def _until(said, seconds=20.0):
 
 
 async def _over(*briefs):
-    """Every job is over, or those told one of `briefs`."""
-    await _until(lambda: not [job for job in background_jobs.unreported() if not briefs or any(b in job.goal for b in briefs)])
+    """Every job is over, the turn that sums up included; or those told one of `briefs`."""
+    await _until(lambda: not [job for job in background_jobs.unreported() if not briefs or any(b in job.goal for b in briefs)]
+                 and (briefs or not sub_sessions._summaries))
 
 
 async def _turn(*calls, conversation="c"):
@@ -183,7 +184,8 @@ async def test_what_he_typed_in_a_sub_session_stays_with_its_turn(client, model)
     assert (his.user_message, his.system_prompt) == ("And shorter, please.", "his own turn's")
 
 
-async def test_all_is_as_it_was_and_reaches_every_goal_and_brief(client, model):
+async def test_all_is_as_it_was_and_reaches_every_goal_and_brief(client, model, monkeypatch):
+    monkeypatch.setattr(run_redact, "_BATCH", 1)
     goal, brief = f"Sort the files {TOLD}", f"Find a title {TOLD}"
     await _turn(("start_background_work", {"goal": goal, "criteria": []}),
                 ("start_sub_session", {"brief": brief}))
