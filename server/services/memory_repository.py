@@ -638,9 +638,10 @@ class MemoryRepository:
             result = {"id": entry.id, "status": "dismissed"}
             if entry.status == "proposed" and proposal.candidate is None and entry.version == proposal.target_version:
                 await self.set_status(entry.id, entry.version, "paused", actor)
-            if proposal.candidate:
+            if proposal.candidate and (proposal.provenance or {}).get("source_kind") == "extractor":
                 # The "No" holds for these words against this version of the note (turn_facts._live_contents). Kept as a
-                # digest, never the words, and erased with the note.
+                # digest, never the words, and erased with the note. Only for what was noticed in the user's words: a No to
+                # what a tool wrote says nothing about them.
                 refused = await self.digest(fact_dedup.norm(proposal.candidate["content"]))
                 proposal.provenance = {**(proposal.provenance or {}), "refused": refused}
         proposal.status = "accepted" if accept else "dismissed"

@@ -312,8 +312,9 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
 
     The source (conversation, message, run, task) is the bound context's, recorded by the repository on each
     entry's revision (`memory_sources`). Nothing is stored without a trusted context, or when it says no learning
-    or temporary. A text equal to one live, waiting or refused in the same scope is skipped (fact_dedup.norm); any other
-    is the judge's (memory_merge): the same meaning updates the older entry (MEM1), a contradiction waits against it.
+    or temporary. A text equal to one live, waiting or refused in the same scope is skipped (fact_dedup.norm), and
+    so is a near-equal one of a waiting or turned-off entry the judge may not be asked about. Any other is the judge's
+    (memory_merge): the same meaning updates the older entry (MEM1), a contradiction waits against it.
     No answer stores it as a new entry, near-equal or not: the user's newer words count from the next turn, with the
     chat line's Undo, and turning the judge off doesn't fill "To sort" with cards."""
     from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
@@ -333,6 +334,8 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
         if not content or fact_dedup.norm(content) in known:
             continue
         known.add(fact_dedup.norm(content))
+        if await _repeats_what_the_judge_may_not_see(content, ctx=ctx, scope=scope, sensitive=bool(fact.get("sensitive"))):
+            continue
         # A refresh is not a new memory, so it is not announced ("remembered … [Undo]" would undo the older entry);
         # a proposal it makes or joins is, as INB2's memory_proposed, in the write's own words (#559 review, L2).
         match = await memory_merge.same_meaning(content, ctx=ctx, kind="preference", scope=scope, core=None,
@@ -373,6 +376,33 @@ async def _any_entry(_entry_id) -> bool:
     return True
 
 
+def _live(scope) -> tuple:
+    from server.db.models import MemoryEntry
+    return (MemoryEntry.owner_id == "local", MemoryEntry.status.in_(("active", "proposed", "paused")),
+            MemoryEntry.superseded_by.is_(None), MemoryEntry.scope_kind == scope.kind,
+            (MemoryEntry.scope_id.is_(None) if scope.id is None else MemoryEntry.scope_id == scope.id))
+
+
+async def _repeats_what_the_judge_may_not_see(content: str, *, ctx, scope, sensitive: bool) -> bool:
+    """Near-equal words (fact_dedup.similar) to a note that waits or is turned off, where the judge may not be asked: a
+    sensitive fact with sensitive entries off, a local-only note in a cloud conversation. Every rewording would make
+    another card, or bring back as active what the user turned off. A judge that may be asked and gives no answer is
+    not this case. The cost: a changed number in such a note is skipped too."""
+    from sqlalchemy import and_, not_, select, true
+
+    from server.db.models import MemoryEntry, MemoryRevision
+    from server.services import fact_dedup, memory_merge
+    from server.services.memory_repository import repository
+    shown = await memory_merge.may_ask(content, ctx=ctx, sensitive=sensitive)
+    hidden = true() if shown is None else not_(and_(MemoryEntry.sensitivity.in_(shown[0]),
+                                                    MemoryEntry.use_policy.in_(shown[1])))
+    async with repository() as repo:
+        texts = await repo.db.scalars(select(MemoryRevision.content).join(
+            MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(
+            *_live(scope), MemoryEntry.status != "active", hidden))
+        return any(fact_dedup.similar(content, text or "") for text in texts)
+
+
 async def _live_contents(scope, noticed: list[str], limit: int = 500) -> list[str]:
     """Current text of live entries (active, proposed, paused) in the same scope, of what waits against one of them,
     and those of `noticed` the user said No to there (a digest: resolve_proposal). The extractor reads a turn's words
@@ -384,9 +414,7 @@ async def _live_contents(scope, noticed: list[str], limit: int = 500) -> list[st
     from server.services import fact_dedup
     from server.services.memory_repository import repository
 
-    live = (MemoryEntry.owner_id == "local", MemoryEntry.status.in_(("active", "proposed", "paused")),
-            MemoryEntry.superseded_by.is_(None), MemoryEntry.scope_kind == scope.kind,
-            (MemoryEntry.scope_id.is_(None) if scope.id is None else MemoryEntry.scope_id == scope.id))
+    live = _live(scope)
     async with repository() as repo:
         stored = await repo.db.scalars(select(MemoryRevision.content).join(
             MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(*live)

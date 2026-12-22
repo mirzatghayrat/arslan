@@ -138,8 +138,8 @@ def test_the_wire_frame_keeps_what_undo_needs():
 
 
 # -- a correction is not a repeat ----------------------------------------------------------------------
-# A noticed fact is skipped unasked only when its text is equal to one that is stored or already waits. Any other goes
-# to the judge. It used to be skipped at a text ratio of 0.85, or when one text contained the other.
+# A noticed fact is skipped unasked when its text is equal to one that is stored or already waits. Any other goes to
+# the judge, where it may be asked. It used to be skipped at a text ratio of 0.85, or when one text contained the other.
 
 NOTICED = pc.TaskMemoryContext(task_id="task-a", run_id="run-a", conversation_id="c-a", model_is_local=True,
                                auto_activate_noticed=True)
@@ -243,6 +243,119 @@ async def test_a_no_to_a_correction_holds_for_those_words_against_that_note(acti
             kind="global")), MemoryActor(origin="user"))
     [again] = await _notice(TUESDAY)                                                   # the note is another one now
     assert (again.status, again.version) == ("proposed", first.version + 1)
+
+
+async def test_two_corrections_refused_stay_refused_together(active_memory, judge):  # noqa: F811
+    """A refused text that ended in a full stop holds without it too."""
+    judge.answers.update({"memory.same": False, "memory.contradicts": True})
+    wednesday = "The weekly meeting is on Wednesday at 10"
+    await _notice(MONDAY)
+    for refused in (f"{TUESDAY}.", wednesday):
+        [said] = await _notice(refused)
+        await _say_no(said)
+    assert await _notice(TUESDAY, wednesday) == [] and await _cards(active_memory) == []
+
+
+async def test_a_no_to_what_a_tool_wrote_does_not_silence_the_users_words(active_memory, judge):  # noqa: F811
+    judge.answers.update({"memory.same": False, "memory.contradicts": True})
+    [first] = await _notice(MONDAY)
+    async with repository() as repo:
+        card = await repo.propose_over(first.entry_id, first.version, MemoryWrite(content=TUESDAY, scope=MemoryScope(
+            kind="global")), MemoryActor(origin="host"), reason="contradicts")
+        await repo.resolve_proposal(card["proposal_id"], accept=False, actor=MemoryActor(origin="user"))
+    [said] = await _notice(TUESDAY)
+    assert (said.reason, said.content) == ("contradicts", TUESDAY)
+
+
+async def _project(db):
+    async with db() as session:
+        session.add(Project(id="p-1", name="Game"))
+        await session.commit()
+    return dataclasses.replace(NOTICED, project_id="p-1")
+
+
+@pytest.mark.parametrize("answered", [False, True], ids=["waiting", "refused"])
+async def test_a_correction_in_one_scope_stops_nothing_in_another(active_memory, judge, answered):  # noqa: F811
+    judge.answers.update({"memory.same": False, "memory.contradicts": True})
+    project = await _project(active_memory)
+    await _notice(MONDAY)
+    [said] = await _notice(TUESDAY)
+    if answered:
+        await _say_no(said)
+    [there] = await _notice(TUESDAY, ctx=project)
+    assert (there.status, there.content) == ("active", TUESDAY)
+
+
+async def test_a_correction_of_a_note_that_is_no_longer_live_stops_nothing(active_memory, judge):  # noqa: F811
+    judge.answers.update({"memory.same": False, "memory.contradicts": True})
+    [first] = await _notice(MONDAY)
+    await _notice(TUESDAY)
+    async with active_memory() as db:                          # set aside with its version unchanged
+        (await db.get(MemoryEntry, first.entry_id)).status = "quarantined"
+        await db.commit()
+    [said] = await _notice(TUESDAY)
+    assert (said.status, said.content) == ("active", TUESDAY)
+
+
+@pytest.mark.parametrize("status", ["proposed", "paused"])
+async def test_an_equal_text_of_a_waiting_or_turned_off_note_is_skipped_unasked(active_memory, judge, status):  # noqa: F811
+    asked = []
+    judge.answers["memory.same"] = lambda state: asked.append(state)
+    [first] = await _notice(MONDAY)
+    async with repository() as repo:
+        await repo.set_status(first.entry_id, first.version, "paused", MemoryActor(origin="user"))
+    if status == "proposed":
+        async with active_memory() as db:
+            (await db.get(MemoryEntry, first.entry_id)).status = status
+            await db.commit()
+    assert await _notice(f"{MONDAY}.") == [] and asked == [] and await active_contents() == []
+
+
+# -- where the judge may not be asked ------------------------------------------------------------------
+PRESSURE, PRESSURE_AGAIN = "Blood pressure is 140/90 most mornings", "Blood pressure is 140/90 in most mornings"
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["waiting", "refused"])
+async def test_a_sensitive_fact_reworded_makes_one_card(active_memory, judge, refused):  # noqa: F811
+    """"Use sensitive entries" is off, so the judge may not be asked whether it is the same."""
+    sensitive = [{"content": PRESSURE, "sensitive": True}], [{"content": PRESSURE_AGAIN, "sensitive": True}]
+    with pc.bind(NOTICED):
+        [first] = await save_facts(sensitive[0])
+        assert first.status == "proposed"
+        if refused:
+            await _say_no(first)
+        assert await save_facts(sensitive[1]) == []
+        [other] = await save_facts([{"content": "Takes a tablet against hay fever in spring", "sensitive": True}])
+    assert other.status == "proposed" and await active_contents() == []
+
+
+CLOUD = dataclasses.replace(NOTICED, model_is_local=False, cloud_memory_allowed=True)
+
+
+async def _turned_off(text, **write) -> None:
+    async with repository() as repo:
+        note = await repo.create(MemoryWrite(content=text, scope=MemoryScope(kind="global"), **write),
+                                 MemoryActor(origin="user"))
+        await repo.set_status(note["id"], note["version"], "paused", MemoryActor(origin="user"))
+
+
+async def test_a_turned_off_local_only_note_stays_off_in_a_cloud_conversation(active_memory, judge):  # noqa: F811
+    await _turned_off("Prefers tabs over spaces in Python", use_policy="local_only")
+    assert await _notice("Prefers tabs over spaces in Python code", ctx=CLOUD) == []
+    assert await active_contents() == []
+
+
+async def test_a_near_equal_text_is_only_skipped_where_the_judge_may_not_be_asked(active_memory, judge):  # noqa: F811
+    """A turned-off note the judge may be shown goes to it, and one in use never stops a rewording."""
+    judge.answers["memory.same"] = None                        # asked, no answer
+    await _turned_off("Prefers tabs over spaces in Python", use_policy="cloud_allowed")
+    [said] = await _notice("Prefers tabs over spaces in Python code", ctx=CLOUD)
+    assert said.status == "active"
+    async with repository() as repo:
+        await repo.create(MemoryWrite(content=MONDAY, scope=MemoryScope(kind="global"), use_policy="local_only"),
+                          MemoryActor(origin="user"))
+    [said] = await _notice(TUESDAY, ctx=CLOUD)
+    assert (said.status, said.content) == ("active", TUESDAY)
 
 
 @pytest.mark.parametrize("erase", ["delete", "undo"])
