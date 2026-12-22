@@ -82,6 +82,23 @@ async def _with_pictures(text: str, conversation_id: str | None) -> str:
     return f"{text}\n{note}" if note else text
 
 
+async def _first_run(conversation_id: str | None) -> int | None:
+    """The run the title is made for (its `usage_ledger` row): the conversation's only one, so the one its first message
+    started. None with no run yet or with several: a title asked for later isn't known to be the first turn's."""
+    if not conversation_id:
+        return None
+    from sqlalchemy import select
+
+    from server.db import session as db_session
+    from server.db.models import Run
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            runs = (await db.execute(select(Run.id).where(Run.conversation_id == conversation_id).limit(2))).scalars().all()
+    except Exception:  # noqa: BLE001 — a title without its run in the ledger is still a title
+        return None
+    return runs[0] if len(runs) == 1 else None
+
+
 async def generate_title(first_message: str, conversation_id: str | None = None) -> str:
     """Generate a short conversation title from the user's first message only (D8): never the
     reply, which may carry local-only memory, and never the host's turn-context block.
@@ -106,7 +123,7 @@ async def generate_title(first_message: str, conversation_id: str | None = None)
         # no surrounding collecting region) — ledger it under scope="titler".
         from server.services import usage_ledger
 
-        async with usage_ledger.scope("titler", conversation_id):
+        async with usage_ledger.scope("titler", conversation_id, run_id=await _first_run(conversation_id)):
             adapter = await _adapter(conversation_id)
             response = await adapter.chat(_SYSTEM, await _with_pictures(first_message, conversation_id))
         content = response.content

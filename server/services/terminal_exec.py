@@ -111,6 +111,9 @@ GROUP_CHECK_S = 2.0          # L6 review: how often a background task's wait for
 #: L6 review: the call's time limit, for a command kept past its call (`background_tasks`): what a foreground command
 #: left holding its output is stopped when that limit would have stopped the command (as before #1252's fix).
 HELD_LIMIT_S: contextvars.ContextVar[int | None] = contextvars.ContextVar("terminal_held_limit", default=None)
+#: v0.1.67: the sandbox switch as the executor read it when it started the command; only for the step's record of where
+#: it ran (`run_trace.note_ran`).
+SANDBOX_SWITCHED_OFF: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_switched_off", default=False)
 #: L6 review: set by the tool loop for a goal's own check (`goal_checks`): it ends in its call, never moved.
 HOST_CHECK: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_host_check", default=False)
 #: L6 review: the groups whose leftovers hold a returned call's output, each stopped at its call's limit
@@ -578,6 +581,9 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     net_policy.bind(net_run, proc.pid)
     command_sandbox.release_pins(profile)
     run_temp.started(temp_key, proc.pid, command)  # §1a: the run's folder stays while this group has a process left
+    from server.orchestrator import run_trace
+    run_trace.note_ran("sandbox" if mode == "workspace" else
+                       "allowed" if OUTSIDE_SANDBOX.get() and not SANDBOX_SWITCHED_OFF.get() else "sandbox_off")
     if (spawned := ON_SPAWN.get()) is not None:     # L6: its group, for the task list and a stop
         spawned(proc.pid, mode)
     # 0.1.62 F1: output is read while the command runs (it used to be read in one go at the

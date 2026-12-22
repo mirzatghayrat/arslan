@@ -438,6 +438,8 @@ async def run_python(code: str, *, timeout_s: float = TIMEOUT_S,
         except root_pin.Swapped as exc:
             return {"ok": False, "sandboxed": sandboxed, "error": root_pin.note(exc), "env_note": env_note}
         proc = await _spawn(argv)
+        from server.orchestrator import run_trace
+        run_trace.note_ran("sandbox" if sandboxed else "sandbox_off")
         root_pin.release(pins)
         try:
             out_b, err_b = await within(_bounded_communicate(proc), timeout=timeout_s)

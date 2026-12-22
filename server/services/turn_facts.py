@@ -234,7 +234,7 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
     own = await _own_words(conversation_id, ctx["history"])
     from server.orchestrator import untrusted
     from server.orchestrator.arslan import typed_text
-    from server.services import pasted_images
+    from server.services import judgment, pasted_images
     # A framed row (a brief or a bring-back carrying outside content) stays whole, frame and all.
     notes = ["" if c.startswith(untrusted.USER_FRAMES) else pasted_images.for_side_call(c) for c in own[-8:]]
     recent = [f"{typed_text(c)}\n{note}" if note else c for c, note in zip(own[-8:], notes)]
@@ -248,7 +248,7 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
         + (f"\n\n(Attached to the latest message and not shown to you: {count} picture{'' if count == 1 else 's'}.)"
            if count else "")
     )
-    async with usage_ledger.scope("memory_facts", conversation_id):
+    async with usage_ledger.scope("memory_facts", conversation_id, run_id=judgment.run_in_hand()):
         response = await (await _get_adapter()).chat(system=build_cached_system(_SYSTEM, ""), user=prompt)
     _practices.set(parse_practices(response.content))
     return parse(response.content)
