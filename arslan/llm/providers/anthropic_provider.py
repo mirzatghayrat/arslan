@@ -242,7 +242,7 @@ class AnthropicProvider(BaseLLMProvider):
     def _thinking_off(self) -> dict[str, str] | None:
         """The `thinking` value that provably keeps reasoning off: {} when nothing
         has to be sent (Claude 4.x and earlier think only when asked), the model's
-        switch, or None when no switch exists (Opus 5.5, Fable) or the model
+        switch, or None when no switch exists (see _THINKING_OFF) or the model
         cannot be placed."""
         if not self._is_claude():
             return None

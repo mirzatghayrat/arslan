@@ -37,8 +37,8 @@ LOG = os.environ.get("BENCH_LOG", "usage.jsonl")
 # $/1M tokens as (cache read, uncached input, output). DeepSeek: PEAK (conservative);
 # off-peak is exactly half.
 # Claude: first-party list prices from the claude-api skill's model table (cached 2026-10-06; cache
-# reads as that table lists them: Fable 5.1 $0.25, Opus 5.5 and Sonnet 5.5 $0.20),
-# entered 2026-10-18 — check the live pricing page before a paid round. Claude Haiku 5.5 is
+# reads as that table lists them: Fable 5.1 $0.25, Opus 5.5 $0.20; Sonnet 5.5's
+# $0.10 is from the pricing page, read 2026-12-22), entered 2026-10-18 — check the live pricing page before a paid round. Claude Haiku 5.5 is
 # priced up to 100K-token prompts. Cache writes cost more than plain input: see WRITE_UPLIFT.
 PRICE = {
     "deepseek-v4-pro": (0.044, 1.32, 3.96),
@@ -49,7 +49,7 @@ PRICE = {
     "claude-opus-5-5": (0.20, 4.00, 20.00),
     "claude-opus-5": (0.50, 5.00, 25.00),
     "claude-sonnet-5-6": (0.10, 2.00, 10.00),
-    "claude-sonnet-5-5": (0.20, 2.00, 10.00),
+    "claude-sonnet-5-5": (0.10, 2.00, 10.00),
     "claude-sonnet-5": (0.20, 2.00, 10.00),
     "claude-haiku-5-5": (0.01, 0.10, 0.50),
 }
