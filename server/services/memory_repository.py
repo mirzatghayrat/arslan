@@ -371,11 +371,11 @@ class MemoryRepository:
 
     async def _again(self, entry, write: MemoryWrite, actor: MemoryActor, decision, wait: bool) -> dict:
         """The same words saved again: they count from now. The review date is the one this write would get, none for
-        the user's own words (`_saved_as_theirs` too), so a note that had left comes back. When the write would have to wait, a note that had
-        left does too, for the user's yes. One the user turned off is untouched, and so is a date the user set, unless
-        it has passed and the words are the user's again."""
+        the user's own words (`_saved_as_theirs` too), so a note that had left comes back. When the write would have to
+        wait, a note that had left does too, for the user's yes. One the user turned off is untouched, and so is a date
+        the user set, unless it has passed and the words are the user's again."""
         own, now, same = own_words(write, actor), datetime.utcnow(), {"deduplicated": True}
-        if entry.review_at is None or entry.status not in (("active", "proposed") if own else ("active",)):
+        if entry.review_at is None or entry.status not in ("active", "proposed"):
             return await self.present(entry, **same)
         left = entry.review_at <= now
         if not (own and left) and await self._users_date(entry):
@@ -690,8 +690,6 @@ class MemoryRepository:
                         "core": (revision.structured_value or {}).get("core"),
                         "valid_from": _iso(entry.valid_from), "review_at": _iso(entry.review_at),
                         "expires_at": _iso(entry.expires_at)}
-                if (proposal.provenance or {}).get("own_words"):       # `_again`: the user's words, whose date had passed
-                    data["review_at"] = None
             data.update(sensitive_acknowledged=sensitive_acknowledged, use_policy=use_policy)
             if data.get("style_reference"):
                 data["style_reference"] = {**data["style_reference"], "interpretation": "confirmed"}

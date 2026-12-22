@@ -116,6 +116,15 @@ async def test_nor_when_they_waited_for_his_yes(store, says, text):
     assert (await _stored(entry_id))["status"] == "active" and await _review(store, entry_id) is None
 
 
+@pytest.mark.parametrize(("says", "text"), SAYS)
+async def test_nor_when_arslan_puts_them_on_its_own_note(store, says, text):
+    entry_id = await _arslans(store, days=5)
+    await _tool(_asked(says.format(text)), "note", action="replace", set="notes", id=entry_id, text=text)
+    stored = await _stored(entry_id)
+    assert (stored["status"], stored["content"], stored["version"]) == ("active", text, 2)
+    assert await _review(store, entry_id) is None
+
+
 @pytest.mark.parametrize("way", ["replaces", "contradicts"])
 @pytest.mark.parametrize(("says", "text"), SAYS)
 async def test_nor_when_his_yes_puts_them_on_another_note(store, says, text, way):
