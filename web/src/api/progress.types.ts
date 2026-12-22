@@ -82,8 +82,9 @@ export interface ProgressList {
 /** `count` null: not known; next to `complete: false` it is "at least". `items` can be cut; `count` says how many there are. */
 export interface ProgressItems<T> { count: number | null; items: T[] }
 export type ProgressChange = RunChangesOut["paths"][number] & { run_id: number };
-/** Why a text isn't given: it looks like it holds a secret, or the run's details were erased. */
-export type ProgressHidden = "secret" | "erased" | null;
+/** Why a text isn't given: it looks like it holds a secret, the run's details were erased, or they weren't kept (it ended without a
+ *  step record, in a crash say). */
+export type ProgressHidden = "secret" | "erased" | "not_kept" | null;
 
 /** A command that ran outside the sandbox: allowed to, or because the sandbox was off. */
 export interface ProgressOutside {

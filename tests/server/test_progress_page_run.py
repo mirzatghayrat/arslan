@@ -106,6 +106,7 @@ async def test_the_bar_says_what_waited_and_what_failed(world):
     sub = await world.sub("sub-1", "c", 0, started_by=root)
     await _asked(world, root, 30, wait_ms=10_000)                          # 20 to 30
     await _asked(world, sub, 40, wait_ms=15_000, conversation="sub-1")     # 25 to 40: at once with the other
+    await _step(world, sub, 40)
     await _asked(world, root, 50, by="mode", wait_ms=None)                 # no card was shown
     await _step(world, root, 60, "web_extract", ok=False, result={"error": "the page did not answer"})
     found = await _get(world, root)
@@ -268,6 +269,33 @@ async def test_a_step_that_was_cut_is_shown_until_the_run_is_erased(world, monke
     assert [one["hidden"] for one in (*_of(found, "card"), *found["changed"]["outside"]["items"])] == ["erased"] * (2 if where else 1)
 
 
+@pytest.mark.parametrize("erase", ["one", "all", "sweep"])
+async def test_a_crashed_runs_card_never_gives_its_text_so_an_erase_leaves_none(world, client, erase):
+    """It has no step, and an erase leaves no trace on such a run: before one and after it, it reads the same."""
+    from server.services import run_reaper
+    root = await world.run(at=datetime.utcnow() - timedelta(days=40), status="recording")
+    await _asked(world, root, 1, detail="deploy --customer 'Invented name'")
+    going = _of(await _get(world, root), "card")[0]
+    assert (going["about"], going["hidden"]) == ("deploy --customer 'Invented name'", None)      # nothing is stored to erase yet
+    assert await run_reaper.mark_interrupted_runs() == 1
+    before = await _get(world, root)
+    assert _of(before, "card") == [{**going, "about": None, "hidden": "not_kept"}]
+    if erase == "sweep":
+        assert await run_redact.sweep(30) == 1
+    else:
+        assert (await client.post("/api/v1/runs/redact-all" if erase == "all" else f"/api/v1/runs/{root}/redact")).status_code == 200
+    after = await _get(world, root)
+    assert after == before and "Invented" not in json.dumps(after)
+
+
+@pytest.mark.parametrize("ended", ["interrupted", "cancelled"])
+async def test_the_card_of_a_sub_session_that_left_no_step_never_gives_its_text_in_its_task(world, ended):
+    root = await world.run(minutes=5)
+    sub = await world.sub("sub-1", "c", 1, started_by=root, status=ended)
+    await _asked(world, sub, 1, detail="deploy --customer 'Invented name'")
+    assert [(one["about"], one["hidden"]) for one in _of(await _get(world, root), "card")] == [(None, "not_kept")]
+
+
 async def test_a_secret_in_a_step_that_was_cut_is_never_given(world, monkeypatch):
     run_id = await _recorded(world, monkeypatch, ("run_command", {"command": SECRET}, "allowed"), cut=True)
     found = await _get(world, run_id)
@@ -311,6 +339,7 @@ async def test_a_card_about_a_rule_shows_no_rule_name(world):
     root = await world.run()
     await _asked(world, root, 1, kind="command", target="rules:git-push", detail="")
     await _asked(world, root, 2, kind="shortcut", target="Weekly report", detail="")
+    await _step(world, root, 3)
     assert [card["about"] for card in _of(await _get(world, root), "card")] == [None, "Weekly report"]
 
 
@@ -378,6 +407,7 @@ async def test_moments_are_in_the_order_of_their_times(world, monkeypatch):
     root = await world.run(minutes=1)
     await _asked(world, root, 5.5, wait_ms=0)
     await _asked(world, root, 5, wait_ms=0, detail="first")
+    await _step(world, root, 6)
     await _note(world, root, "late", "Likes tea", at=75)
     moments = (await _get(world, root))["moments"]
     assert [(m["kind"], m.get("about")) for m in moments] == [

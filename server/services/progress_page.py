@@ -10,7 +10,7 @@ is counted and costed once, so the totals equal the rows.
 - A run writes its steps when it ends, so a running and a crashed run have none. A crashed run's `ended_at` is the next
   start's time (run_reaper), not the crash's: its end reads None here.
 - Texts are data on one line. One that looks like it holds a secret is left out, and so is a card's or a command's once
-  the run's details were erased (`_shown`); a memory's only shows what the Memory page would.
+  the run's details were erased, or can have been (`_withheld`); a memory's only shows what the Memory page would.
 - The event loop only reads the rows; what is made of them is made in a thread, so an answer being streamed isn't held up.
 """
 from __future__ import annotations
@@ -60,11 +60,11 @@ def _line(text: str | None, limit: int) -> str:
     return one_line(clean_text(text), limit)
 
 
-def _shown(text: str | None, erased: bool = False, limit: int = LEDGER_CUT) -> tuple[str | None, str | None]:
-    """A text on one line, or None and why: `erased` with the run's details, or `secret`, for one that looks like it
+def _shown(text: str | None, withheld: str | None = None, limit: int = LEDGER_CUT) -> tuple[str | None, str | None]:
+    """A text on one line, or None and why: `withheld` with the run's details, or `secret`, for one that looks like it
     holds one (what the tool loop refuses to run or record)."""
-    if erased:
-        return None, "erased"
+    if withheld:
+        return None, withheld
     if not text:
         return None, None
     if contains_secret_data(text):
@@ -510,7 +510,7 @@ def _detail(task: Task, origin: str, blocked: dict[int, str | None], held: dict[
     made = artifact_store.artifacts_by_run(list(parts), per_run=None)
     undo, changed = _changed(task, {part.id: _files(part) for part in parts.values()}, steps)
 
-    moments = [_card(event, parts[part], erased=_erased(steps[part])) for part, rows in asked.items() for event in rows
+    moments = [_card(event, parts[part], withheld=_withheld(parts[part], steps[part])) for part, rows in asked.items() for event in rows
                if event.decided_by in ASKED]
     moments += [_failure(group) for group in fails]
     for sub in task.subs:
@@ -608,9 +608,13 @@ async def _steps(db, parts) -> dict[int, list[Step]]:
     return out
 
 
-def _erased(steps: list[Step]) -> bool:
-    """The run's details are gone (run_redact, by the user or after the retention time): no step has its arguments."""
-    return bool(steps) and not any(step.args_full for step in steps)
+def _withheld(run, steps: list[Step]) -> str | None:
+    """Why the texts of a run's commands and cards aren't given, or None: they are. `erased`: its details are gone
+    (run_redact, by the user or after the retention time), no step has its arguments. `not_kept`: it ended without a step,
+    in a crash say. An erase leaves no trace on such a run, so the ledger's text is never given."""
+    if not steps:
+        return None if run.status == "recording" else "not_kept"
+    return None if any(step.args_full for step in steps) else "erased"
 
 
 def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) -> dict:
@@ -620,7 +624,7 @@ def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) 
     items, unknown = [], False
     for part in parts.values():
         unknown = unknown or not _recorded(part)
-        erased, before = _erased(steps[part.id]), datetime.min
+        withheld, before = _withheld(part, steps[part.id]), datetime.min
         yes = [event for event in asked[part.id] if event.decision == "allow"
                and event.kind in ("outside", "command", "shortcut", "app_risky")]
         when = [event.created_at for event in yes]
@@ -638,7 +642,7 @@ def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) 
             grant = yes[last] if last >= 0 and when[last] > after else None
             if command is None and grant is not None:
                 command, cut = grant.detail, len(grant.detail) >= LEDGER_CUT
-            text, hidden = _shown(command, erased, limit)
+            text, hidden = _shown(command, withheld, limit)
             items.append({"run_id": part.id, "at": run_process.utc(step.started_at), "tool": step.tool, "how": where,
                           "command": text, "cut": cut and hidden is None, "hidden": hidden,
                           "permission": {"by": grant.decided_by, "scope": grant.scope,
@@ -691,11 +695,11 @@ def _failure(group: list[dict]) -> dict:
             "count": len(group), "text": last["text"] and _line(last["text"], TEXT_MAX), "next": last["next"]}
 
 
-def _card(event, part, *, erased: bool) -> dict:
+def _card(event, part, *, withheld: str | None) -> dict:
     """An answered card. Its sentence isn't kept: what it was about is the ledger's text, or its target where that names a
     thing and not a rule."""
     named = not event.target.startswith(("rules:", "text:", "unsandboxed:", "*"))
-    about, hidden = _shown(event.detail or (event.target if named else ""), erased)
+    about, hidden = _shown(event.detail or (event.target if named else ""), withheld)
     return {"kind": "card", "at": run_process.utc(event.created_at - timedelta(milliseconds=event.wait_ms or 0)),
             "answered_at": run_process.utc(event.created_at), "wait_ms": event.wait_ms, "card_kind": event.kind,
             "about": about, "hidden": hidden, "answer": event.decision, "scope": event.scope, "sub_session_id": _sub_of(part)}
