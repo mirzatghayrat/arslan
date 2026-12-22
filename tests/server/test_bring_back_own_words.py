@@ -328,13 +328,14 @@ async def _copy(store, entry_id, **values):
 
 async def test_of_two_that_left_the_newer_comes_back(store):
     old = await _his(store, 30)
-    new = await _dated(store, await _copy(store, old))
+    new = await _dated(store, await _copy(store, old, use_policy="never"))     # the row shows the old one: used more freely
     await _step(store)
     state = await _state(store)
     assert state[new]["brought_back"] and state[new]["review_at"] is None and state[old]["review_at"]
     async with repository() as repo:
         [row] = await repo.list_entries(brought_back=True)
-        assert row["copies"] == 2 and row["brought_back"]
+        assert row["id"] == old and row["copies"] == 2 and row["brought_back"]
+        assert (await repo.delete_entries([(old, row["version"], 1)], USER)) == {"deleted": [], "left": [old]}
         assert (await repo.delete_entries([(row["id"], row["version"], 2)], USER)) == {"deleted": [row["id"]], "left": []}
     assert {row["status"] for row in (await _state(store)).values()} == {"deleted"}
 
@@ -443,15 +444,20 @@ async def test_delete_all_takes_what_was_shown_and_names_what_changed(store, api
     assert cleared == [1]
 
 
-async def test_a_batch_clears_the_run_prompts_once(store, api):
+async def test_a_batch_clears_the_run_prompts_once_and_is_recorded_for_backups(store, api, monkeypatch):
     ids = [await _his(store, says=says.format(text), text=text) for says, text in SAYS]
-    statements = []
+    statements, synced = [], []
+
+    async def sync(db):
+        synced.append(await db.scalar(select(sa.func.count()).where(MemoryEntry.status == "deleted")))
+    monkeypatch.setattr("server.services.memory_deletion_ledger.sync", sync)
     engine = store.kw["bind"].sync_engine
     sa.event.listen(engine, "before_cursor_execute", lambda *a: statements.append(a[2]))
     answer = await api.post("/api/v1/memory/entries/delete",
                             json={"entries": [{"id": i, "expected_version": 1} for i in ids]})
     assert answer.json() == {"deleted": ids, "left": []}
     assert len([s for s in statements if s.startswith("UPDATE runs SET")]) == 1
+    assert synced == [len(ids)]
 
 
 async def test_only_the_user_deletes_a_batch(store):
