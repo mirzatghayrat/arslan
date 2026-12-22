@@ -475,14 +475,18 @@ async def _eligible_statement(db, ctx, now, *, past_review=False):
 
 async def _past_review(db, ctx, now, rows, browse, terms) -> int:
     """For the receipt only: how many entries this request would have had but for their review date. One whose words
-    went as another entry's isn't among them."""
-    live = {_words_key(entry) for entry, _ in rows}
-    statement = await _eligible_statement(db, ctx, now, past_review=True)
-    due = [pair for pair in _once_each((await db.execute(statement)).all()) if _words_key(pair[0]) not in live]
-    indexed = set() if browse else await _indexed_matches(db, due, terms)
-    return sum(1 for entry, revision in due if browse or entry.id in indexed
-               or (revision.structured_value or {}).get("core")
-               or memory_relevance.score(terms, revision.content, kind=entry.kind))
+    went as another entry's isn't among them. Never raises: a count is not a reason to fail a turn."""
+    try:
+        live = {_words_key(entry) for entry, _ in rows}
+        statement = await _eligible_statement(db, ctx, now, past_review=True)
+        due = [pair for pair in _once_each((await db.execute(statement)).all()) if _words_key(pair[0]) not in live]
+        indexed = set() if browse else await _indexed_matches(db, due, terms)
+        return sum(1 for entry, revision in due if browse or entry.id in indexed
+                   or (revision.structured_value or {}).get("core")
+                   or memory_relevance.score(terms, revision.content, kind=entry.kind))
+    except Exception:  # noqa: BLE001
+        logger.warning("notes past their review date not counted", exc_info=True)
+        return 0
 
 
 async def dependencies_current(dependencies):

@@ -111,7 +111,37 @@ async def test_a_recall_that_finds_nothing_stores_its_receipt(store, kind):
         [] if kind == "material" else [(["irrelevant", "no_shared_term"], [])])            # material: no memory was asked for
 
 
+async def _fails(*_a, **_kw):
+    raise RuntimeError("disk full")
+
+
+async def test_a_recall_that_finds_nothing_does_not_need_its_receipt(store, monkeypatch):
+    async def found(*_a, **_kw):
+        return [("manual.pdf", "Ferns like shade")]
+    monkeypatch.setattr("server.services.knowledge.retrieve_scoped", found)
+    monkeypatch.setattr(pc, "record", _fails)
+    with pc.bind(ctx()):
+        answer = await memory_tools_v2.recall({"query": "ferns"}, ToolCaller(actor="host", spawn_id=None, conversation_id=CID))
+    assert answer == {"ok": True, "hits": [{"kind": "material", "content": "Ferns like shade", "source": "manual.pdf"}]}
+
+
+async def test_a_note_never_goes_without_its_receipt(store, monkeypatch):
+    """The receipt is what lets a later delete find where the note went."""
+    await note("The zeppelin is moored")
+    monkeypatch.setattr(pc, "record", _fails)
+    with pc.bind(ctx()), pytest.raises(RuntimeError):
+        await memory_tools_v2.recall({"query": "zeppelin"}, ToolCaller(actor="host", spawn_id=None, conversation_id=CID))
+
+
 # ── notes whose review date has passed ─────────────────────────────────────────────────────────────────────────────
+
+async def test_the_count_of_notes_past_their_date_never_fails_a_turn(store, monkeypatch):
+    await note("The zeppelin is moored")
+    await note("The zeppelin is painted", review_at=PAST)
+    monkeypatch.setattr(pc, "_words_key", lambda entry: (_ for _ in ()).throw(RuntimeError()) if entry.review_at else entry.id)
+    result = await look("zeppelin")
+    assert "moored" in result.text and result.receipt.past_review == 0
+
 
 @pytest.mark.parametrize("request_text,left_out", [
     ("Where is the zeppelin", 2), ("Water the ferns", 1), ("What is 2 + 2?", 1), ("Show my preferences", 3)])
