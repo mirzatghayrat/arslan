@@ -46,7 +46,7 @@ def _rows(connection, sql: str, *args) -> list[dict]:
 
 def _time(value) -> datetime | None:
     """Raises for what can't be read, here and in `_json`: `upgrade_sync` then leaves the words as they are."""
-    return None if value is None else datetime.fromisoformat(value).replace(tzinfo=None)
+    return None if value is None else datetime.fromisoformat(value)
 
 
 def _json(value) -> dict:

@@ -19,6 +19,7 @@ from server.db.migrations import runner
 from server.db.migrations.versions._0112_bring_back_own_words import upgrade_sync
 from server.db.models import ArslanMessage, MemoryProposal, Project, Run
 from server.services.memory_repository import MemoryRepository, repository
+from server.services.pasted_images import PICTURE_LINE
 from tests.server.test_companion_api import api as _api
 from tests.server.test_own_note_edit import GLOBAL, USER, _accept, _ctx, _stored, store as _store
 from tests.server.test_own_words_no_expiry import _asked, ARSLANS, HIS_SALARY, OTHER, SAYS, _keep, _learn, _sent, _tool, _went_by
@@ -143,8 +144,9 @@ async def test_his_words_that_waited_for_his_yes_come_back(store, says, text):
     assert await _batch() == [entry_id]
 
 
+@pytest.mark.parametrize("by", ["Arslan", "the user", "no one named"])
 @pytest.mark.parametrize("dated_from", ["the proposal", "the yes"])
-async def test_arslans_date_on_an_edit_is_known_too(store, dated_from):
+async def test_arslans_date_on_an_edit_is_known_too(store, dated_from, by):
     """Arslan's edit waited five days for his yes; then he wrote his own words over it, and the date stayed."""
     entry_id = await _dated(store, await _keep(_ctx(), OTHER), 0)
     await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0], external=True)
@@ -161,9 +163,12 @@ async def test_arslans_date_on_an_edit_is_known_too(store, dated_from):
         entry = await db.get(MemoryEntry, entry_id)
         entry.review_at = (proposal.created_at if dated_from == "the proposal" else proposal.resolved_at) + timedelta(days=14)
         await db.commit()
+        if by != "Arslan":                               # not known to be Arslan's date then: it stays
+            proposal.provenance = {"source_kind": "user"} if by == "the user" else {}
+        await db.commit()
     await _went_by(store, entry_id, 15)
     await _step(store)
-    assert await _batch() == [entry_id]
+    assert await _batch() == ([entry_id] if by == "Arslan" else [])
 
 
 async def test_a_date_he_set_two_weeks_out_is_his(store):
@@ -184,6 +189,15 @@ async def test_a_message_with_a_picture_is_read_without_its_file_name(store):
     assert (await _stored(entry_id))["confirmation_kind"] == "arslan_note"
     await _step(store)
     assert await _batch() == [entry_id]
+
+
+async def test_a_pictures_file_name_is_not_what_he_said(store):
+    entry_id = await _his(store)
+    async with store() as db:
+        await db.execute(update(ArslanMessage).values(content=f"What is this?\n{PICTURE_LINE}a\n{SAID}\n.png]"))
+        await db.commit()
+    await _unchanged(store)
+    assert (await _stored(entry_id))["status"] == "active"
 
 
 async def _edited(entry_id, text, **fields):
@@ -265,6 +279,7 @@ _LONG = "[" * 100_000
 DAMAGE = [
     ("memory_entries SET review_at = ?", "soon"), ("memory_entries SET review_at = ?", b"\xff"),
     ("memory_entries SET review_at = ?", "0001-01-05T00:00:00"), ("memory_entries SET review_at = ?", 5),
+    ("memory_entries SET review_at = ?", "2026-01-05T00:00:00+02:00"),
     ("memory_entries SET expires_at = ?", "later"), ("memory_entries SET normalized_hash = ?", b"\xff\xfe"),
     ("memory_entries SET normalized_hash = CAST(? AS TEXT)", b"\xff\xfe"),
     ("memory_entries SET scope_id = CAST(? AS TEXT)", b"\xff\xfe"),
@@ -440,15 +455,20 @@ async def test_a_request_whose_note_was_replaced_brings_no_copy_back(store):
     await _unchanged(store)
 
 
-async def test_of_two_of_his_the_newer_comes_back(store):
-    old = await _his(store, 40)
-    new = await _dated(store, await _copy(store, old), 20)
+async def _his_too(store, old, new):
+    """The copy is from a request of his as well."""
     async with store() as db:
         for table in (MemoryRevision, MemorySource):
             [row] = await db.scalars(select(table).where(table.entry_id == old))
             values = {"content": row.content} if table is MemoryRevision else {"source_ref": row.source_ref}
             await db.execute(update(table).where(table.entry_id == new).values(**values))
         await db.commit()
+
+
+async def test_of_two_of_his_the_newer_comes_back(store):
+    old = await _his(store, 40)
+    new = await _dated(store, await _copy(store, old), 20)
+    await _his_too(store, old, new)
     await _step(store)
     assert (await _state(store))[new]["brought_back"] and not (await _state(store))[old]["brought_back"]
 
@@ -492,18 +512,34 @@ async def test_what_he_decided_elsewhere_does_not_count_here(store, where):
     assert [key for key, row in (await _state(store)).items() if row["brought_back"]] == [old]
 
 
-async def test_two_projects_are_judged_apart(store):
+@pytest.mark.parametrize("scope", [("project", "project-b"), ("domain", "project-a")])
+async def test_two_scopes_are_judged_apart(store, scope):
     """The words are in use in one; in the other his note had left."""
     async with repository() as repo:
         repo.db.add_all([Project(id="project-a", name="A"), Project(id="project-b", name="B")])
     old = await _his(store, 30)
-    other = await _copy(store, old, review_at=None, scope_kind="project", scope_id="project-b")
+    other = await _copy(store, old, review_at=None, scope_kind=scope[0], scope_id=scope[1])
     async with store() as db:
         await db.execute(update(MemoryEntry).where(MemoryEntry.id == old).values(scope_kind="project", scope_id="project-a"))
         await db.commit()
     await _step(store)
     state = await _state(store)
     assert state[old]["brought_back"] and state[other]["brought_back"] is None
+
+
+@pytest.mark.parametrize("other", [{"kind": "preference"}, {"scope_kind": "project", "scope_id": "project-b"},
+                                   {"scope_kind": "domain", "scope_id": "project-a"}, {"owner_id": "someone"}])
+async def test_his_words_come_back_in_each_place_he_asked_for_them(store, other):
+    async with repository() as repo:
+        repo.db.add_all([Project(id="project-a", name="A"), Project(id="project-b", name="B")])
+    old = await _his(store, 30)
+    async with store() as db:
+        await db.execute(update(MemoryEntry).values(scope_kind="project", scope_id="project-a"))
+        await db.commit()
+    new = await _dated(store, await _copy(store, old, **{"scope_kind": "project", "scope_id": "project-a", **other}), 20)
+    await _his_too(store, old, new)
+    await _step(store)
+    assert all(row["brought_back"] for row in (await _state(store)).values())
 
 
 async def test_a_note_of_another_kind_in_use_is_another_note(store):
@@ -529,7 +565,7 @@ async def test_words_he_deleted_in_a_project_come_back_elsewhere(store, scope):
     assert (await _state(store))[old]["brought_back"]
 
 
-@pytest.mark.parametrize("days", [1, 20, 60])
+@pytest.mark.parametrize("days", [1, 13.5, 20, 60])
 async def test_a_date_of_his_at_any_other_distance_is_his(store, days):
     entry_id = await _keep(await _asked(SAID), TEXT)
     async with store() as db:
