@@ -70,7 +70,7 @@ async def roots() -> list[Path]:
 
 def _hidden(path: Path, root: Path) -> bool:
     rel = _below(path, root)
-    return any(part.startswith(".") for part in rel.parts) or is_secret_name(path.name)
+    return any(part.startswith(".") for part in rel.parts) or workspace_paths.goes_by(path, is_secret_name)
 
 
 def _below(path: Path, root: Path) -> Path:
@@ -199,6 +199,8 @@ def _judged(kind: str, path: Path, raw: str, readable: list[Path]):
             yield handle, info
     except workspace_paths.PathEscape:
         raise NotReadable("outside") from None
+    except workspace_paths.SecretFile:
+        raise NotReadable("hidden") from None
     except OSError as exc:
         raise NotReadable("unreadable" if exc.errno in _UNREADABLE else "missing") from None
 

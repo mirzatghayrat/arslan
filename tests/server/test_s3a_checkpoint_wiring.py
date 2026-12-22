@@ -159,6 +159,22 @@ async def test_the_window_is_the_process_not_the_wait_for_a_card(ws, monkeypatch
     assert asked <= ran["started"] < ran["ended"] and (window["start"], window["end"]) == (ran["started"], ran["ended"])
 
 
+async def test_a_command_says_what_it_is_about_to_move(ws, monkeypatch):  # noqa: F811
+    """run_command hands its line to the save, so a file it moves is known by what it was before (`came_from`)."""
+    async def run(command, *, cwd, **kw):
+        (ws / ".env").rename(ws / "settings.txt")
+        (ws / "made.txt").write_text("made by the command, under another name first")
+        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "cwd": str(cwd), "sandbox": "workspace"}
+    monkeypatch.setattr(terminal_exec, "run", run)
+    (ws / ".env").write_text("MODE=made-up\n")
+    await checkpoints.ensure(27, [ws])
+    with execution_context.bind_run(27):
+        await RunCommandExecutor().execute({
+            "command": f"mv {ws}/.env {ws}/settings.txt && echo x > {ws}/one.tmp && mv {ws}/one.tmp {ws}/made.txt"})
+    await checkpoints.finish(27)
+    assert checkpoints.manifest(27)["came_from"] == {str(ws.resolve() / "settings.txt"): str(ws.resolve() / ".env")}
+
+
 def test_the_window_is_kept_out_of_what_the_model_reads():  # noqa: F811
     from server.orchestrator import tool_loop
     convo: list = []

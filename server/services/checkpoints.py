@@ -8,7 +8,7 @@ saves the working folder first, once; the earliest copy is the one an undo goes 
   folder is closed to sandboxed commands (`command_sandbox.arslan_protected`). A command the user let
   out of the sandbox can still write here, so `finish` records each copied file's sha256 and a restore
   checks it before writing back (Q3); a change made inside the same run before `finish` is not caught.
-- **How:** a walk that never follows links, cloning each regular file with `clonefile(2)` on APFS (almost
+- **How:** a walk that never follows links, cloning each regular file with `fclonefileat(2)` on APFS (almost
   no space: the copy shares blocks until the original changes), else copying it (≤ 50 MB). Folders that
   can be rebuilt are left out and listed: by name (EXCLUDED), and any folder holding a `pyvenv.cfg`, a
   Python environment whatever its name (M3 #8). One rule everywhere (count, copy, finish, per-file saves,
@@ -16,8 +16,9 @@ saves the working folder first, once; the earliest copy is the one an undo goes 
   that deletes the marker does not turn its files into "made by the run"), or holds it now and the copy does
   not hold it (an environment the run made; a folder that was saved stays undoable even if the run makes it
   an environment, ⓪Plan's review). One the run made is recorded too, at its first write_file or at `finish`.
-  The marker is never read through a link, `.git` is never left out, nor anything in it. So are Arslan's own paths, and secret-shaped files (`.env`, keys:
-  never copied into checkpoints, so never undone, ⓪Plan's review). FIFOs,
+  The marker is never read through a link, `.git` is never left out, nor anything in it. So are Arslan's own
+  paths, and files that may hold secrets by their name (`workspace_paths.NEVER_COPIED_FOR_UNDO`: never copied
+  into checkpoints, so never undone, ⓪Plan's review). FIFOs,
   sockets, devices and symlinks are never opened or copied, only listed (a FIFO froze the backend once).
   Every folder kept is recreated, empty ones too: a folder missing from the copy is one the run made.
 - **A file write_file or edit_file writes under a left-out folder** is cloned on its own just before
@@ -88,7 +89,7 @@ QUOTA_BYTES = 10 * 1024 ** 3
 KEEP_S = 7 * 24 * 3600                 # a checkpoint older than this goes ...
 TIDY_EVERY_S = 3600                    # ... checked at most this often (permission_store._prune's way)
 _last_tidy = {"at": 0.0}
-_CLONE_NOFOLLOW = 0x0001
+_AT_FDCWD = -2                         # macOS's: the clone's path is taken as given
 _CLONE_NAME = re.compile(r"copy-\d+")   # a folder copy's own name in the manifest; nothing else is read
 _TM_EXCLUDE = b"com.apple.metadata:com_apple_backup_excludeItem"
 
@@ -99,6 +100,8 @@ _touching: dict[str, set[int]] = {}
 #: Runs that saved in this process and have not finished. A copy on disk under the id of a run not in
 #: here is an earlier run's (a database made anew gives ids out again): never taken for this run's.
 _live: set[int] = set()
+#: What each live run's commands were about to move: command -> path -> its lstat just before (`_note_moves`).
+_moving: dict[int, dict[str, dict[str, os.stat_result]]] = {}
 
 #: v0.1.66-beta.4 (the user's decision D1 of 2026-12-12, reversing the 2026-12-02 rule that undid everything): "Undo
 #: this turn" puts back by default only what the turn certainly wrote, as Claude Code rewinds only its own file edits.
@@ -217,6 +220,7 @@ def _reset_for_tests() -> None:
     _locks.clear()
     _touching.clear()
     _live.clear()
+    _moving.clear()
     _last_tidy["at"] = 0.0
 
 
@@ -382,30 +386,58 @@ def _libc():
     return ctypes.CDLL(None, use_errno=True)
 
 
-def _clone_file(src: Path, dst: Path, size: int) -> str:
-    """'clonefile' or 'copy'; raises OSError when neither can be done (too big to copy)."""
-    if sys.platform == "darwin":
-        libc = _libc()
-        libc.clonefile.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
-        if libc.clonefile(os.fsencode(src), os.fsencode(dst), _CLONE_NOFOLLOW) == 0:
-            return "clonefile"
-        err = ctypes.get_errno()
-        if err not in (errno.ENOTSUP, errno.EXDEV, errno.EPERM):
-            raise OSError(err, os.strerror(err), str(src))
-    if size > COPY_MAX:
-        raise OSError(errno.EFBIG, "too large to copy", str(src))
-    # A copy goes in under a temporary name and takes its own only when whole: copy2 writes the target
-    # before it can fail (ENOSPC, EIO, copystat), and half a file in the copy would be put back over an
-    # untouched one (⓪Plan's re-check). A crash in between leaves no manifest entry, so nothing restores it.
-    part = dst.with_name(f".{dst.name[:200]}.{secrets.token_hex(4)}.part")
+class _MayHoldSecrets(Exception):
+    """The file opened to be copied is one a checkpoint never copies, by its name on the disk."""
+
+
+def _never_copied(rel: str, path: Path, fd: int | None = None) -> bool:
+    """`workspace_paths.NEVER_COPIED_FOR_UNDO`; for a branch's file inside `.git` only the names reading hides, or a
+    branch called `credentials` would keep the repository, which goes back whole, from being undone."""
+    from server.services.workspace_paths import goes_by, is_never_copied_name, is_secret_name
+    branch = any(f"/.git/{kind}/" in f"/{rel}" for kind in ("refs", "logs"))
+    return goes_by(path, is_secret_name if branch else is_never_copied_name, fd)
+
+
+def _clone_file(src: Path, dst: Path, rel: str) -> str:
+    """'clonefile' or 'copy'; raises OSError when neither can be done (too big to copy), _MayHoldSecrets for a file never
+    copied. What is judged is what is copied: `src` is opened with no link on the way, and that open file has to be a
+    regular one (`clonefile` by path copies a folder swapped in for it whole, whatever it holds)."""
+    fd = os.open(src, os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW)        # O_NONBLOCK: a pipe opens at once and is refused
     try:
-        shutil.copy2(src, part, follow_symlinks=False)
-        os.replace(part, dst)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(part)
-        raise
-    return "copy"
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, "not a regular file any more", str(src))
+        if _never_copied(rel, src, fd):
+            raise _MayHoldSecrets(rel)
+        if sys.platform == "darwin":
+            clone = _libc().fclonefileat
+            clone.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+            if clone(fd, _AT_FDCWD, os.fsencode(dst), 0) == 0:
+                return "clonefile"
+            err = ctypes.get_errno()
+            if err not in (errno.ENOTSUP, errno.EXDEV, errno.EPERM):
+                raise OSError(err, os.strerror(err), str(src))
+        if st.st_size > COPY_MAX:
+            raise OSError(errno.EFBIG, "too large to copy", str(src))
+        # A copy goes in under a temporary name and takes its own only when whole: it can fail halfway (ENOSPC, EIO),
+        # and half a file in the copy would be put back over an untouched one (⓪Plan's re-check). A crash in between
+        # leaves no manifest entry, so nothing restores it. Its mode and times are what an undo puts back.
+        part = dst.with_name(f".{dst.name[:200]}.{secrets.token_hex(4)}.part")
+        try:
+            os.set_blocking(fd, True)
+            with os.fdopen(fd, "rb", closefd=False) as source, open(part, "xb") as target:
+                shutil.copyfileobj(source, target)
+                target.flush()
+                os.fchmod(target.fileno(), stat.S_IMODE(st.st_mode))
+                os.utime(target.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
+            os.replace(part, dst)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(part)
+            raise
+        return "copy"
+    finally:
+        os.close(fd)
 
 
 def _count(root: Path, protected: list[Path]) -> str | None:
@@ -420,14 +452,13 @@ def _count(root: Path, protected: list[Path]) -> str | None:
 
 def _copy_tree(root: Path, dest: Path, protected: list[Path]) -> dict:
     excluded: set[str] = set()
-    from server.services.workspace_paths import is_secret_name
     not_regular: list[str] = []
     failed: list[str] = []
     secret: list[str] = []
     folders: list[str] = []
     unreadable: list[str] = []
     # What existed but is not in the copy, by size and mtime only (never its content): a file that could
-    # not be copied, or a secret-shaped one, which is never copied (⓪Plan's review). Undo never treats
+    # not be copied, or one that may hold secrets, which is never copied (⓪Plan's review). Undo never treats
     # either as made by the run (🔴2), and lists it as not saved when the run changed it.
     unsaved: dict[str, list[int]] = {}
     methods: set[str] = set()
@@ -435,14 +466,15 @@ def _copy_tree(root: Path, dest: Path, protected: list[Path]) -> dict:
     dest.mkdir(parents=True)
     marked: list[str] = []
     for rel, path, st in _walk(root, protected, excluded, not_regular, folders, unreadable=unreadable, found=marked):
-        if is_secret_name(path.name):
+        target = dest / rel
+        try:
+            if _never_copied(rel, path):
+                raise _MayHoldSecrets(rel)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            methods.add(_clone_file(path, target, rel))
+        except _MayHoldSecrets:
             secret.append(rel)
             unsaved[rel] = [st.st_size, st.st_mtime_ns]
-            continue
-        target = dest / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            methods.add(_clone_file(path, target, st.st_size))
         except OSError:
             failed.append(rel)
             unsaved[rel] = [st.st_size, st.st_mtime_ns]
@@ -475,8 +507,9 @@ def _save_root(run_id: int, root: Path, index: int) -> dict:
     return entry
 
 
-async def ensure(run_id: int | None, roots: list[Path], written: Path | None = None) -> None:
-    """Before a run's first change in `roots`: save each folder once. No run, no save.
+async def ensure(run_id: int | None, roots: list[Path], written: Path | None = None, command: str = "") -> None:
+    """Before a run's first change in `roots`: save each folder once. No run, no save. `command`: the one about to run in
+    `roots[0]`; what it moves is looked at first (`_note_moves`).
     `written` is the file write_file or edit_file is about to write: under a left-out folder
     (node_modules, …) it is saved on its own, before its first write in the run."""
     if run_id is None:
@@ -489,6 +522,12 @@ async def ensure(run_id: int | None, roots: list[Path], written: Path | None = N
             await asyncio.to_thread(_ensure_sync, int(run_id), [Path(r).resolve() for r in roots], written)
         except Exception:  # noqa: BLE001 — a save that fails never stops the change; the run has no undo
             logger.warning("checkpoints: saving for run %s failed", run_id, exc_info=True)
+        if "mv" in command and int(run_id) in _live:
+            try:
+                found = await asyncio.to_thread(_about_to_move, command, Path(roots[0]).resolve())
+                _moving.setdefault(int(run_id), {})[command] = found
+            except Exception:  # noqa: BLE001 — never stops the command
+                logger.warning("checkpoints: reading a move of run %s failed", run_id, exc_info=True)
 
 
 async def save_blocked(run_id: int | None, folder) -> bool:
@@ -551,6 +590,8 @@ def _claim(data: dict, path: Path) -> bool:
             if rel in claimed:
                 return False
             claimed.append(rel)
+            if not os.path.lexists(path):
+                entry.setdefault("new", []).append(rel)       # nothing was there: the tool makes it (`_came_unsaved`)
             return True
     return False
 
@@ -581,12 +622,13 @@ def _read_command(command: str) -> dict:
     """What a command line names as its outputs, from the policy's own reading (`terminal_policy.reading`), for the
     "certain" rule only. `outputs`: redirections, `-o`'s value, `sed -i`'s files, `tar -c`'s archive, a copy's or move's
     destination and, in it, each source's name (never the destination folder's other files), a move's sources, `rm`'s
-    targets, `tee`'s operands; `removes`: what it removes with everything under it. A line that only reads has no window
-    (`may_write` False). Anything the reading can't place may write, and names only its `-o` values."""
+    targets, `tee`'s operands; `removes`: what it removes with everything under it; `moves`: each `mv`'s (source,
+    destination). A line that only reads has no window (`may_write` False). Anything the reading
+    can't place may write, and names only its `-o` values."""
     import shlex
 
     from server.services import command_policy, terminal_policy
-    out = {"may_write": False, "outputs": [], "removes": []}
+    out = {"may_write": False, "outputs": [], "removes": [], "moves": []}
     try:
         reading = terminal_policy.reading(command)
     except Exception:  # noqa: BLE001 — an unreadable line may write
@@ -632,6 +674,7 @@ def _read_command(command: str) -> dict:
             if program == "mv":
                 outputs.extend(ops[:-1])
                 out["removes"].extend(ops[:-1])
+                out["moves"].extend((src, ops[-1]) for src in ops[:-1])
         elif program in ("rm", "unlink", "trash"):
             outputs.extend(ops)
             if any(a in ("-r", "-R", "--recursive") or (a.startswith("-") and not a.startswith("--")
@@ -654,7 +697,7 @@ def _read_command(command: str) -> dict:
             out["may_write"] = True
     if not out["may_write"]:
         out.update(outputs=[], removes=[])
-    for key in ("outputs", "removes"):
+    for key in ("outputs", "removes", "moves"):
         out[key] = out[key][:_NAMES_MAX]
     return out
 
@@ -667,6 +710,7 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
     if run_id is None or int(run_id) not in _live:
         return
     read = _read_command(command)
+    moves = read.pop("moves")
     lock = _locks.setdefault(int(run_id), asyncio.Lock())
     async with lock:
         data = manifest(int(run_id))
@@ -674,13 +718,106 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
             return
         data.setdefault("commands", []).append({"cwd": str(Path(cwd).resolve()), "start": float(started),
                                                 "end": float(ended), **read})
+        if moves:
+            before = _moving.get(int(run_id), {}).pop(command, None)
+            await asyncio.to_thread(_note_moves, data, before, Path(cwd).resolve(), moves)
         await asyncio.to_thread(_save, int(run_id), data)
 
 
+def _sources(word: str, cwd: Path) -> list[str]:
+    """The paths a moved word names before the command runs: itself, or what a glob matches there."""
+    import glob
+    from itertools import islice
+    path = _word_path(word, cwd)
+    if path is None:
+        return []
+    return [path, *(islice(glob.iglob(path), _NAMES_MAX) if any(ch in word for ch in "*?[") else ())]
+
+
+def _about_to_move(command: str, cwd: Path) -> dict[str, os.stat_result]:
+    found = {}
+    for word, _ in _read_command(command)["moves"]:
+        for path in _sources(word, cwd):
+            with contextlib.suppress(OSError, ValueError):
+                found[path] = os.lstat(path)
+    return found
+
+
+def _note_moves(data: dict, before: dict[str, os.stat_result] | None, cwd: Path, moves: list[tuple[str, str]]) -> None:
+    """`came_from` in the manifest: where each path a command's `mv` gave a name came from, its first name in the run when
+    it moved more than once. Noted as each command ends, so a later change of the file loses nothing. Known by the file's
+    identity; failing that (another disk, or `before` None: nobody looked), by its old name being gone and its new one
+    being there."""
+    def identity(path: str) -> tuple[int, int] | None:
+        try:
+            st = os.lstat(path)
+        except (OSError, ValueError):
+            return None
+        return st.st_dev, st.st_ino
+    came = data.setdefault("came_from", {})
+    places: dict[str, None] = {}                              # every name the moves can have given
+    pairs: list[tuple[str, list[str]]] = []
+    for word, into in moves:
+        to = _word_path(into, cwd)
+        if to is None:
+            continue
+        places.update(dict.fromkeys((os.path.join(to, os.path.basename(word.rstrip("/"))), to)))
+        for path in ([_word_path(word, cwd)] if before is None else [p for p in before if _is(word, cwd, Path(p))]):
+            if path is None:
+                continue
+            own = [os.path.join(to, os.path.basename(path)), to]
+            pairs.append((path, own))
+            places.update(dict.fromkeys(own))
+    for path, own in pairs:
+        old = (before or {}).get(path)
+        now = next((p for p in places if p != path and identity(p) == (old.st_dev, old.st_ino)), None) if old else None
+        if now is None and identity(path) is None:
+            folder = old is not None and stat.S_ISDIR(old.st_mode)
+            now = next((p for p in own if os.path.lexists(p) and (folder or not os.path.isdir(p))), None)
+        if now is None:
+            continue
+        # From a folder that wasn't saved, one made since the turn began (a download to a temp folder) is the turn's.
+        # macOS keeps when a file was made; where that can't be told it counts as one that was there.
+        born = getattr(old, "st_birthtime", None)
+        if born is not None and born >= data["created_at"] \
+                and not any(Path(path).is_relative_to(entry["path"]) for entry in data["roots"]):
+            continue
+        came[now] = _first_name(came, path) or path
+
+
+def _first_name(came: dict[str, str], path: str) -> str | None:
+    """Where `path`, or the folder it is in, came from by a move of the run (`came_from`), or None."""
+    for folder in (path, *(str(p) for p in Path(path).parents)):
+        if folder in came:
+            return came[folder] + path[len(folder):]
+    return None
+
+
+def _came_unsaved(run_id: int, data: dict, entry: dict, rel: str) -> str | None:
+    """Where a new file came from, when what it was before the move has no saved copy: it isn't one the run made, so an
+    undo never takes it away. None for any other new file."""
+    path = str(Path(entry["path"]) / rel)
+    came = data.get("came_from") or {}
+    first = _first_name(came, path)
+    if first is None or path not in came and rel in entry.get("new", ()):        # made in a folder that was moved
+        return None
+    known = False
+    for one in data["roots"]:
+        root = Path(one["path"])
+        if not Path(first).is_relative_to(root) or first == str(root):
+            continue
+        known, was = True, str(Path(first).relative_to(root))
+        if one["skipped"] is not None or was in one["unsaved"] or _under(was, one["unreadable"]):
+            return first
+        if was not in one["written"] and _left_out(Path(was).parts[:-1], root, frozenset(one.get("marked", [])),
+                                                   _run_dir(run_id) / one["clone"]):
+            return first                                      # nobody looked in there
+    return None if known else first
+
+
 def _save_written(run_id: int, data: dict, path: Path) -> bool:
-    """A file about to be written under a left-out folder: cloned on its own, once. A new one is only listed; one named
-    like a secret is never copied, only recorded as not saved, as in `_copy_tree`."""
-    from server.services.workspace_paths import is_secret_name
+    """A file about to be written under a left-out folder: cloned on its own, once. A new one is only listed; one that
+    may hold secrets is never copied, only recorded as not saved, as in `_copy_tree`."""
     for entry in data["roots"]:
         root = Path(entry["path"])
         if entry["skipped"] is not None or not path.is_relative_to(root):
@@ -701,14 +838,16 @@ def _save_written(run_id: int, data: dict, path: Path) -> bool:
             st = os.lstat(path)
         except FileNotFoundError:
             return True
-        if stat.S_ISREG(st.st_mode) and is_secret_name(path.name):
-            entry["secret"].append(str(rel))
-            entry["unsaved"][str(rel)] = [st.st_size, st.st_mtime_ns]
-        elif stat.S_ISREG(st.st_mode):
+        if stat.S_ISREG(st.st_mode):
             target = _run_dir(run_id) / entry["clone"] / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
             try:
-                _clone_file(path, target, st.st_size)
+                if _never_copied(str(rel), path):
+                    raise _MayHoldSecrets(rel)
+                target.parent.mkdir(parents=True, exist_ok=True)      # fails where the copy has a file (`build`)
+                _clone_file(path, target, str(rel))
+            except _MayHoldSecrets:
+                entry["secret"].append(str(rel))
+                entry["unsaved"][str(rel)] = [st.st_size, st.st_mtime_ns]
             except OSError:
                 entry["failed"].append(str(rel))
                 entry["unsaved"][str(rel)] = [st.st_size, st.st_mtime_ns]
@@ -726,7 +865,7 @@ def _note_overlap(run_id: int, other: int) -> None:
 def _fingerprint(path: Path) -> dict | None:
     try:
         st = os.lstat(path)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
     if not stat.S_ISREG(st.st_mode):
         return {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "sha256": None}
@@ -741,7 +880,7 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _finish_root(run_id: int, entry: dict) -> None:
+def _finish_root(run_id: int, data: dict, entry: dict) -> None:
     root = Path(entry["path"])
     clone = _run_dir(run_id) / entry["clone"]
     protected = _protected()
@@ -761,7 +900,7 @@ def _finish_root(run_id: int, entry: dict) -> None:
         for side, base in ((saved, clone), (now, root)):
             try:
                 side[rel] = os.lstat(base / rel)
-            except FileNotFoundError:
+            except (FileNotFoundError, NotADirectoryError):
                 pass
     finished, not_saved, unsure = {}, [], []
     # What the copy lacks and the walk didn't meet: deleted, or behind a link or a folder that can't be read now. Only
@@ -791,6 +930,9 @@ def _finish_root(run_id: int, entry: dict) -> None:
         if before is None and _under(rel, entry["unreadable"]):
             not_saved.append(rel)              # it could not be read at save: whether it existed is unknown
             continue
+        if before is None and _came_unsaved(run_id, data, entry, rel):
+            not_saved.append(rel)              # moved here from where nothing was saved: not one the run made
+            continue
         finished[rel] = {"now": _fingerprint(root / rel) if after is not None else None,
                          "saved": _sha256(clone / rel) if before is not None else None}
     entry["finished"], entry["not_saved"], entry["unsure"] = finished, not_saved, sorted(unsure)
@@ -810,6 +952,7 @@ async def finish(run_id: int | None) -> None:
         runs.discard(int(run_id))
     data = manifest(run_id) if int(run_id) in _live else None
     _live.discard(int(run_id))
+    _moving.pop(int(run_id), None)
     if data is None:
         _locks.pop(int(run_id), None)
         return
@@ -817,7 +960,7 @@ async def finish(run_id: int | None) -> None:
     def work() -> None:
         for entry in data["roots"]:
             if entry["skipped"] is None:
-                _finish_root(int(run_id), entry)
+                _finish_root(int(run_id), data, entry)
                 _label(data, entry)
         data["own_bytes"] = _own_bytes(int(run_id), data)
         _save(int(run_id), data)
@@ -1041,6 +1184,7 @@ def _read_side(base: Path, parts: tuple[str, ...]) -> bytes | None:
         return None
     except OSError:
         raise NoDiff("not_listed") from None
+    from server.services.workspace_paths import goes_by, is_secret_name
     try:
         try:
             handle = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
@@ -1052,6 +1196,8 @@ def _read_side(base: Path, parts: tuple[str, ...]) -> bytes | None:
             st = os.fstat(f.fileno())
             if not stat.S_ISREG(st.st_mode):
                 raise NoDiff("not_text")
+            if goes_by(Path(parts[-1]), is_secret_name, f.fileno()):
+                raise NoDiff("hidden")
             if st.st_size > DIFF_MAX_BYTES:
                 raise NoDiff("too_big")
             data = f.read(DIFF_MAX_BYTES + 1)

@@ -312,6 +312,10 @@ def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1) -> bytes:
         # the text edit_file writes back.
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PathEscape(f"not a file: {path.name}")
+        # A `.env` whose own name was asked for is read here and shown masked; one the asked name hid is refused.
+        if workspace_paths.goes_by(path, workspace_paths.is_secret_name, fd) \
+                and not workspace_paths.is_env_name(path.name):
+            raise SecretFile(f"refusing to touch a credential-shaped file: {path.name}")
         workspace_paths.blocking(fd)
         with os.fdopen(fd, "rb", closefd=False) as f:
             return f.read(limit)

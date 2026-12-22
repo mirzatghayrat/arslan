@@ -25,10 +25,12 @@ Rules, each one load-bearing:
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import lru_cache
 
 import fnmatch
 import os
 import stat
+import sys
 import threading
 import unicodedata
 from pathlib import Path
@@ -90,27 +92,71 @@ class RunLaterUnknown(PathEscape):
 
 
 # Names that carry credentials often enough that reading one by accident is
-# worse than the friction of refusing. Matched on the FILENAME, case-folded.
-_SECRET_GLOBS = (
+# worse than the friction of refusing. Matched on the FILENAME, folded (`_named`).
+#: What reading hides: refused by the file tools or shown masked, left out of listings and of the Changes view.
+HIDDEN_ON_READ = (
     ".env", ".env.*", "*.key", "*.pem", "*.p12", "*.pfx",
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
 )
+#: What undo's checkpoint never copies: all of that, and names that often hold a sign-in but read as any file does.
+NEVER_COPIED_FOR_UNDO = (*HIDDEN_ON_READ, ".envrc", ".netrc", ".npmrc", ".env~", ".env-*", "*.key.*", "*.p8",
+                         "credentials")
+
+
+def _named(name: str, globs: tuple[str, ...]) -> bool:
+    """Folded as a disk that ignores case may (casefold, not lower), and as its look-alikes read (NFKC); either counts."""
+    forms = {(name or "").casefold(), unicodedata.normalize("NFKC", name or "").casefold()}
+    return any(fnmatch.fnmatch(form, pat) for form in forms for pat in globs)
 
 
 def is_secret_name(name: str) -> bool:
-    n = (name or "").lower()
-    return any(fnmatch.fnmatch(n, pat) for pat in _SECRET_GLOBS)
+    return _named(name, HIDDEN_ON_READ)
+
+
+def is_never_copied_name(name: str) -> bool:
+    return _named(name, NEVER_COPIED_FOR_UNDO)
+
+
+def goes_by(path: Path, on_list, fd: int | None = None) -> bool:
+    """Whether `path` is on a list of names (`on_list`: `is_secret_name` and the others here) by the name asked for or by
+    the name the disk has for it: the open file's (`fd`), so what is judged is what is read or copied, else the path's.
+    The one check for a caller that was given a path. One that lists a folder has the disk's names already."""
+    if on_list(path.name):
+        return True
+    if fd is None:
+        return on_list(name_on_disk(path) or "")
+    real = fd_path(fd)
+    return real is not None and on_list(real.name)
+
+
+@lru_cache(maxsize=1)
+def _libc():
+    import ctypes
+    return ctypes.CDLL(None)
+
+
+def name_on_disk(path: Path) -> str | None:
+    """The entry's own name, however `path` spells it; a link's own, never followed. macOS's `getattrlist`: metadata
+    only, so nothing is opened. None when it isn't there or can't be told (Linux: a name opens only as it is spelt)."""
+    if sys.platform != "darwin":
+        return None
+    import ctypes
+    import struct
+    want, buf = struct.pack("HHIIIII", 5, 0, 1, 0, 0, 0, 0), ctypes.create_string_buffer(1100)      # ATTR_CMN_NAME
+    if _libc().getattrlist(os.fsencode(path), want, buf, ctypes.c_size_t(len(buf)), ctypes.c_uint(1)) != 0:
+        return None                                                                                 # 1: FSOPT_NOFOLLOW
+    at, length = struct.unpack_from("iI", buf, 4)
+    return os.fsdecode(buf.raw[4 + at:4 + at + length].rstrip(b"\0"))
 
 
 #: #1113 (the owner's decision of 2026-12-13): a project's `.env` and `.env.*` are shown as their masked view
 #: (`masked`), no longer refused. The other names above stay refused by the file tools; every other reader of
-#: `is_secret_name` (listings of Arslan's window, checkpoints, the Changes view, attach_file) keeps the whole list.
+#: `is_secret_name` (listings of Arslan's window, the Changes view, attach_file) keeps the whole list.
 _ENV_GLOBS = (".env", ".env.*")
 
 
 def is_env_name(name: str) -> bool:
-    n = (name or "").lower()
-    return any(fnmatch.fnmatch(n, pat) for pat in _ENV_GLOBS)
+    return _named(name, _ENV_GLOBS)
 
 
 def is_refused_name(name: str) -> bool:
@@ -130,7 +176,7 @@ def masked(path: Path, *, secrets=None, asked: Path | None = None) -> bool:
     out of ~/.kube is still in ~/.kube). A path whose identity can't be read counts as masked (closed); a listed secret
     whose own can't be read (a link to itself, a folder above it that can't be searched) is passed over, so ordinary
     files read as on main (`_judgeable`)."""
-    if is_env_name(path.name) or (asked is not None and is_env_name(asked.name)):
+    if goes_by(path, is_env_name) or (asked is not None and is_env_name(asked.name)):
         return True
     if secrets is None:
         from server.services import command_sandbox
@@ -311,7 +357,8 @@ def _resolve(user_path: str, root: Path, *, for_write: bool, make_parents: bool,
         if not _contained(resolved, root):
             raise PathEscape(f"path is outside the workspace: {user_path}")
 
-    if is_refused_name(resolved.name):        # #1113: a project's .env is masked, not refused (`masked`)
+    # #1113: a project's .env is masked, not refused (`masked`)
+    if is_refused_name(candidate.name) or goes_by(resolved, is_refused_name):
         raise SecretFile(f"refusing to touch a credential-shaped file: {resolved.name}")
     # SBX-5b (#877 review): the file tools' write path (write_file, edit_file) never honours a click: another app's
     # listed data is read-only once, as for commands (`open_once`), so `app_data_ok` is ignored here and a write or
@@ -806,9 +853,9 @@ def blocking(fd: int) -> None:
 def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
     """#1131 max review: open `path` (already through `resolve_for_read`) without a check-then-read race: opened with no
     link anywhere on it (O_NOFOLLOW_ANY where there is one), then judged again where the open file actually is (its
-    descriptor's path): inside a read root (by identity) and not Arslan's own data. Yields the open file (binary, at its
-    start) and its fstat; every read after the check goes through it (#1135: read_file's sniff, image and text).
-    PathEscape (ArslanData) or OSError otherwise."""
+    descriptor's path): inside a read root (by identity), not Arslan's own data and not a key by its name there. Yields
+    the open file (binary, at its start) and its fstat; every read after the check goes through it (#1135: read_file's
+    sniff, image and text). PathEscape (ArslanData), SecretFile or OSError otherwise."""
     # O_NONBLOCK: a FIFO swapped in after the caller's is_file opens at once (S_ISREG then refuses it) instead of
     # blocking the event loop until a writer comes (#1135 max review). A regular file's reads are unaffected.
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW_OPEN)
@@ -817,6 +864,8 @@ def open_checked(path: Path, user_path, roots, *, allowed: Path | None = None):
         if not stat.S_ISREG(info.st_mode):
             raise PathEscape(f"refusing to read {user_path}: can't tell what was opened")
         judge_fd(fd, user_path, roots, allowed=allowed)
+        if goes_by(path, is_refused_name, fd):
+            raise SecretFile(f"refusing to read a credential-shaped file: {path.name}")
         blocking(fd)
         with os.fdopen(fd, "rb", closefd=False) as f:
             yield f, info
@@ -1042,7 +1091,7 @@ def resolve_for_read(user_path: str, roots: list[Path], *, base: Path | None = N
             "ambiguous across your folders")
     if not any(_contained(resolved, r) for r in roots):
         raise PathEscape(f"path is outside the readable folders: {user_path}")
-    if is_refused_name(resolved.name):        # #1113: a project's .env is masked, not refused (`masked`)
+    if is_refused_name(p.name) or goes_by(resolved, is_refused_name):       # #1113: a project's .env is masked instead
         raise SecretFile(f"refusing to read a credential-shaped file: {resolved.name}")
     _refuse_arslan_data(resolved, user_path, roots, verb="read", allowed=allowed)
     _refuse_app_data(resolved, user_path, app_data_ok, app_data)
