@@ -9,9 +9,10 @@ import type { ActionKind, ArslanServerMessage, BackgroundEnd, ArslanThreadItem, 
 import type { MessageAttachment } from "../types";
 
 let _cardSeq = 0;
-/** Where a card arrived: the clock (its expiry counts from it) and its place in line, exact even for two cards that arrive in
- *  the same millisecond, whatever their kinds (`seq` rises with every card, a card sent again included). */
-const _arrived = () => ({ receivedAt: Date.now(), seq: ++_cardSeq });
+/** Where a card arrived: the clock (its expiry counts from it), when it was first shown anywhere (`firstAt`: its wait counts
+ *  from it, so "Waited N s" goes on over a reload or a reconnect), and its place in line, exact even for two cards that arrive
+ *  in the same millisecond, whatever their kinds (`seq` rises with every card, a card sent again included). */
+const _arrived = (firstAt: number) => ({ receivedAt: Date.now(), firstAt, seq: ++_cardSeq });
 
 /** A card waiting on the user in this window, by kind (0.1.61 §A4). Each kind is a list, oldest first, keyed by `callId`: a
  *  second card of a kind (a window's own run-command card and a job's) waits behind the first and never replaces it. */
@@ -227,22 +228,7 @@ const CARD_LISTS = ["pendingCommands", "pendingEnrollNodes", "pendingWorkspaceWr
 type CardLists = Pick<ArslanState, typeof CARD_LISTS[number]>;
 
 /** The list with `card` added at the end — the newest — replacing the card of the same call id if it is sent again. */
-/** v0.1.66 reply area: when each card id first arrived (`firstAt`). A card replayed to a socket that re-attaches keeps
- *  it, so "已等 N 秒" does not start again at 0; its countdown still restarts from `receivedAt`, as before. Bounded: the
- *  oldest ids are forgotten. */
-const _firstSeen = new Map<string, number>();
-const FIRST_SEEN_MAX = 500;
-
-function _added<T extends { callId: string; receivedAt?: number; firstAt?: number }>(list: T[], card: T): T[] {
-  if (typeof card.receivedAt === "number") {
-    let first = _firstSeen.get(card.callId);
-    if (first === undefined) {
-      first = card.receivedAt;
-      _firstSeen.set(card.callId, first);
-      if (_firstSeen.size > FIRST_SEEN_MAX) _firstSeen.delete(_firstSeen.keys().next().value!);
-    }
-    card = { ...card, firstAt: first };
-  }
+function _added<T extends { callId: string }>(list: T[], card: T): T[] {
   return [...list.filter((c) => c.callId !== card.callId), card];
 }
 
@@ -535,13 +521,18 @@ function makeActions(set: SetState, get: GetState) {
       // Every incoming frame proves the server is alive: refresh the watchdog
       // baseline and un-stall. stream_end/error additionally clear the activity
       // flags below, ending the turn entirely. 0.1.59: the server's "working" beat
-      // (every 15 s of a turn) is alive but not a step — it never resets lastStepAt.
+      // (every 15 s of a turn) is alive but not a step — it never resets lastStepAt. Nor does a background job's card or
+      // progress: it isn't this turn's.
       const now = Date.now();
+      // When it happened, on this window's clock. What a reload or a reconnect brings back (the running turn's frames, its
+      // cards) says how long ago that was; an age, not a time, so a clock that differs from the Mac's changes nothing.
+      const at = now - ((frame as { age_ms?: number }).age_ms ?? 0);
       // The replay lists a card by proposing it again: it is no longer at stake (see _beginReplay).
       if (_replay && REPLAYED.has(frame.type)) _replay.stale.delete((frame as { call_id?: string }).call_id ?? "");
-      set(frame.type === "working" || frame.type === "queued"
+      set(frame.type === "working" || frame.type === "queued" || frame.type === "job_update"
+        || (frame as { background?: boolean }).background
         ? { lastFrameAt: now, stalled: false }
-        : { lastFrameAt: now, lastStepAt: now, stalled: false });
+        : { lastFrameAt: now, lastStepAt: Math.max(state.lastStepAt ?? 0, at), stalled: false });   // an old card is no step back
       // Clear thinking on the first frame that signals Arslan is responding with
       // real content or a card. Otherwise thinking persists and clears in
       // stream_chunk (first real token) or on card frames below.
@@ -610,8 +601,8 @@ function makeActions(set: SetState, get: GetState) {
           if (state.streaming) _voiceStop();
           set({
             items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null,
-            streaming: false, streamingText: "", streamingDrafts: [], thinking: false, workStartedAt: null, queued: false,
-            inserted: false, streamSource: null,
+            streaming: false, streamingText: "", streamingDrafts: [], thinking: false, workStartedAt: null, lastStepAt: null,
+            queued: false, inserted: false, streamSource: null,
           });
           _beginReplay(get, set);
           break;
@@ -645,7 +636,7 @@ function makeActions(set: SetState, get: GetState) {
           break;
         case "goal_drafting":
           set({ goalDrafting: { runId: frame.run_id ?? null }, thinking: true,
-                workStartedAt: state.workStartedAt ?? Date.now(), activeRunId: frame.run_id ?? state.activeRunId });
+                workStartedAt: state.workStartedAt ?? at, activeRunId: frame.run_id ?? state.activeRunId });
           break;
         case "run_in_progress":
           // S3-M2 reattach: the server announces an in-flight run right after the
@@ -655,7 +646,7 @@ function makeActions(set: SetState, get: GetState) {
           // the existing cases below.
           set({
             thinking: true,
-            workStartedAt: state.workStartedAt ?? Date.now(),
+            workStartedAt: state.workStartedAt ?? at,
             activeRunId: frame.run_id,
           });
           break;
@@ -666,7 +657,7 @@ function makeActions(set: SetState, get: GetState) {
             streaming: true,
             streamingText: "", streamingDrafts: [],
             // 0.1.58 §1: a turn the window did not start (a fire, a reconnect) still gets its length.
-            workStartedAt: state.workStartedAt ?? Date.now(),
+            workStartedAt: state.workStartedAt ?? at,
             // C1c-2: every live stream is Arslan's own; no expert streams to the chat any more.
             streamSource: "arslan",
             // S3-M1: recorded runs carry their run id — the cancel target.
@@ -812,7 +803,7 @@ function makeActions(set: SetState, get: GetState) {
           set({
             activitySteps: [
               ...state.activitySteps,
-              { tool: frame.tool, argsSummary: frame.args_summary, status: "running", startedAt: Date.now(),
+              { tool: frame.tool, argsSummary: frame.args_summary, status: "running", startedAt: at,
                 ...(typeof frame.call === "number" ? { call: frame.call } : {}),
                 ...(typeof frame.why === "string" && frame.why ? { why: frame.why } : {}) },
             ],
@@ -836,7 +827,7 @@ function makeActions(set: SetState, get: GetState) {
                 ...(frame.sandbox_denied ? { sandboxDenied: true } : {}),
                 ...(frame.refused ? { refused: frame.refused } : {}),
                 ...(typeof frame.exit_code === "number" ? { exitCode: frame.exit_code } : {}),
-                ...(steps[i].startedAt ? { ms: Date.now() - steps[i].startedAt! } : {}),
+                ...(steps[i].startedAt ? { ms: at - steps[i].startedAt! } : {}),
                 status: frame.ok ? "ok" : "error",
                 resultSummary: frame.summary,
                 ...(Array.isArray(frame.plan) ? { plan: frame.plan } : {}),
@@ -974,7 +965,7 @@ function makeActions(set: SetState, get: GetState) {
                                   network: frame.network === true,
                                   unsandboxed: frame.unsandboxed === true,
                                   ..._cardV2(frame),
-                                  ..._arrived() }),
+                                  ..._arrived(at) }),
                ...(frame.background ? _approvalNotice(state) : {}) });
           _place(state, frame.call_id, frame);
           break;
@@ -985,20 +976,20 @@ function makeActions(set: SetState, get: GetState) {
           set({ pendingEnrollNodes: _added(state.pendingEnrollNodes, { callId: frame.call_id, name: frame.name,
                                      host: frame.host, user: frame.user,
                                      fingerprints: frame.fingerprints || [], background: frame.background === true,
-                                     ..._arrived() }) });
+                                     ..._arrived(at) }) });
           _place(state, frame.call_id, frame);
           break;
         case "propose_schedule":
           set({ pendingSchedules: _added(state.pendingSchedules, { callId: frame.call_id, name: frame.name,
                                    when: frame.when, prompt: frame.prompt, background: frame.background === true, ..._cardV2(frame),
-                                   ..._arrived() }),
+                                   ..._arrived(at) }),
                ...(frame.background ? _approvalNotice(state) : {}) });
           _place(state, frame.call_id, frame);
           break;
         case "propose_capability": {
           const { type: _t, call_id, ...card } = frame;
           void _t;
-          set({ pendingCapabilities: _added(state.pendingCapabilities, { callId: call_id, ...card, ..._arrived() }) });
+          set({ pendingCapabilities: _added(state.pendingCapabilities, { callId: call_id, ...card, ..._arrived(at) }) });
           _place(state, call_id, {});
           break;
         }
@@ -1011,7 +1002,7 @@ function makeActions(set: SetState, get: GetState) {
           break;
         case "propose_action":
           set({ pendingActions: _added(state.pendingActions, { callId: frame.call_id, kind: frame.kind, target: frame.target, detail: frame.detail,
-                                 background: frame.background === true, ..._cardV2(frame), ..._arrived() }),
+                                 background: frame.background === true, ..._cardV2(frame), ..._arrived(at) }),
                 ..._approvalNotice(state) });
           _place(state, frame.call_id, frame);
           break;
@@ -1032,7 +1023,7 @@ function makeActions(set: SetState, get: GetState) {
             callId: frame.call_id, workspace: frame.workspace,
             action: frame.action, path: frame.path, background: frame.background === true,
             ...(frame.no_undo === true ? { noUndo: true } : {}), ..._cardV2(frame),
-            ..._arrived() }),
+            ..._arrived(at) }),
                ...(frame.background ? _approvalNotice(state) : {}) });
           _place(state, frame.call_id, frame);
           break;

@@ -103,14 +103,14 @@ describe("the running block (New-4)", () => {
     expect(screen.getByTestId("live-window").querySelector(".ra-roll")).toBeNull();
   });
 
-  it("marks a failed line with a named red ✕ and a sandbox-stopped one in amber, never colour alone", () => {
+  it("marks a failed line with a named red ✕ and a sandbox-stopped one with a dark !, never colour alone", () => {
     render(<LiveActivity steps={[step("run_command", "error"), step("run_command", "error", { sandboxDenied: true }),
       step("read_file", "running")]} startedAt={Date.now()} />);
     const marks = screen.getAllByTestId("live-line").map((l) => l.querySelector("[data-mark]")!);
     expect(marks[0]).toHaveAttribute("aria-label", "process.stepFailed");
     expect(marks[0]).toHaveTextContent("✕");
     expect(marks[1]).toHaveAttribute("aria-label", "process.ra_tagSandbox");
-    expect(marks[1]).toHaveClass("text-warning");
+    expect(marks[1]).toHaveClass("text-foreground");
   });
 
   it.each([["no_answer", "ui.stepNotRun"], ["refused", "process.stepRefused"]])(
@@ -122,7 +122,11 @@ describe("the running block (New-4)", () => {
   it("a click opens the full list", () => {
     render(<LiveActivity steps={[...done(2), step("run_command", "running")]} startedAt={Date.now()} />);
     fireEvent.click(screen.getByTestId("live-window"));
-    expect(within(screen.getByTestId("live-full")).getAllByTestId("process-step")).toHaveLength(3);
+    const rows = within(screen.getByTestId("live-full")).getAllByTestId("process-step");
+    expect(rows).toHaveLength(3);
+    // the step that runs has an open ring, a finished one a filled dot: told apart by shape too
+    expect(rows[2].querySelector("[data-dot]")).toHaveClass("bg-background", "border-muted-foreground");
+    expect(rows[0].querySelector("[data-dot]")).toHaveClass("bg-subtle-foreground");
   });
 
   it("a confirmed step says so in place of its seconds", () => {
@@ -134,12 +138,12 @@ describe("the running block (New-4)", () => {
 describe("the running block while a card waits (合 1)", () => {
   const steps = [...done(4), step("run_command", "running", { call: 41 })];
 
-  it("the waiting row replaces the top row: amber clock, 等你确认, how long it has waited", () => {
+  it("the waiting row replaces the top row: the clock, 等你确认, how long it has waited", () => {
     render(<LiveActivity steps={steps} startedAt={Date.now() - 30_000} waitingSince={Date.now() - 12_000} />);
     expect(screen.getByTestId("live-activity")).toHaveAttribute("data-state", "waiting");
     expect(screen.getByTestId("live-title")).toHaveTextContent("process.ra_waiting");
     expect(screen.getByTestId("live-time")).toHaveTextContent('process.ra_waited:{"time":"process.ra_sec:{\\"s\\":12}"}');
-    expect(screen.getByTestId("live-time")).toHaveClass("text-warning");
+    expect(screen.getByTestId("live-time")).toHaveClass("text-ask");
     expect(screen.queryByTestId("live-dots")).toBeNull();
   });
 
@@ -151,7 +155,7 @@ describe("the running block while a card waits (合 1)", () => {
     expect(screen.getAllByTestId("process-step")).toHaveLength(5);
   });
 
-  it("draws the card U2 gives at its own step, by the step's key, with an amber ring as its dot", () => {
+  it("draws the card U2 gives at its own step, by the step's key, with a ring as its dot", () => {
     const seen: StepSlotInfo[] = [];
     const slot = (info: StepSlotInfo) => { seen.push(info); return info.stepKey === "live/call:41" ? <div data-testid="the-card" /> : null; };
     render(<StepSlotContext.Provider value={slot}>
@@ -202,12 +206,12 @@ describe("which cards the running turn waits on (review of #1338)", () => {
     expect(turnWaitingSince(store())).toBe(2_000_000);               // the capability card, the older of the two
   });
 
-  it("a card replayed after a reconnect keeps its first arrival, so the wait does not restart at 0", () => {
+  it("a card replayed after a reconnect says how long it has waited, so the wait does not restart at 0", () => {
     let now = 1_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     act(() => store().handleFrame(command("replayed-1") as never));
     now += 40_000;
-    act(() => store().handleFrame(command("replayed-1") as never));
+    act(() => store().handleFrame({ ...command("replayed-1"), age_ms: 40_000 } as never));
     expect(store().pendingCommands).toHaveLength(1);
     expect(turnWaitingSince(store())).toBe(1_000_000);
     expect(store().pendingCommands[0].receivedAt).toBe(1_040_000);          // its countdown restarts, as before

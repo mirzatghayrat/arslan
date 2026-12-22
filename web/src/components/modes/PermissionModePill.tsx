@@ -86,7 +86,7 @@ export default function PermissionModePill({ pm, bare }: { pm: PermissionModeCon
   const [wasForNow, setWasForNow] = useState(forNow);
   if (wasForNow !== forNow) { setWasForNow(forNow); setOpen(false); }
   const label = forNow ? t("modes.askForNow") : t(modeInfo(chosen).name);
-  const dot = modeInfo(forNow ? "ask" : chosen).dot;
+  const { icon: ModeIcon, tone } = modeInfo(forNow ? "ask" : chosen);
   // A sub-session never runs wider than the one that started it (Q4).
   const narrowed = state?.own != null && state.own !== state.chosen && !unread;
   // Its line sits under the rows and moves them too (the menu hangs from its bottom).
@@ -101,7 +101,7 @@ export default function PermissionModePill({ pm, bare }: { pm: PermissionModeCon
       <span className="relative flex min-w-0 max-w-full items-center gap-1.5">
         <span role="img" aria-label={t("modes.pillAria", { label })} title={t("modes.inherited")}
           data-testid="permission-mode-pill" className={pillClass}>
-          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
+          <ModeIcon className={`h-3.5 w-3.5 shrink-0 ${tone}`} aria-hidden />
           <span className="truncate" aria-hidden>{label}</span>
         </span>
         <span data-testid="permission-mode-inherited" className="sr-only">{t("modes.inherited")}</span>
@@ -114,7 +114,7 @@ export default function PermissionModePill({ pm, bare }: { pm: PermissionModeCon
       <button ref={anchorRef} type="button" onClick={() => { setRows(listedModes(chosen, unread)); setOpen((v) => !v); }} aria-haspopup="menu" aria-expanded={open}
         aria-label={t("modes.pillAria", { label })} title={label} data-testid="permission-mode-pill"
         className={`${pillClass} ${bare ? "hover:text-foreground" : "hover:border-primary/40"}`}>
-        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
+        <ModeIcon className={`h-3.5 w-3.5 shrink-0 ${tone}`} aria-hidden />
         <span className="truncate">{label}</span><ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-60" />
       </button>
       {saveFailed && <span role="alert" className="text-[10px] text-danger">{t("modes.saveFailed")}</span>}
@@ -135,7 +135,7 @@ export default function PermissionModePill({ pm, bare }: { pm: PermissionModeCon
                 aria-describedby={`${ids}-line`}
                 onClick={() => { setOpen(false); if (m.mode !== chosen && m.mode !== "ask") void pm.pick(m.mode); }}
                 className="absolute inset-0 min-h-[44px] w-full rounded-lg hover:bg-fill focus:bg-fill focus:outline-none" />
-              <span className={`pointer-events-none relative mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${m.dot}`} aria-hidden />
+              <m.icon className={`pointer-events-none relative mt-0.5 h-3.5 w-3.5 shrink-0 ${m.tone || "text-muted-foreground"}`} aria-hidden />
               <span className="pointer-events-none relative flex min-w-0 flex-1 items-start gap-1">
                 <span id={`${ids}-name`} className="text-[12.5px] font-medium text-foreground">{t(m.name)}</span>
                 {/* #1361: a press a few px beside the 20px info button lands on this margin round it, not on the select

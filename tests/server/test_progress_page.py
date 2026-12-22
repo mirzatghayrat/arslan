@@ -13,6 +13,7 @@ from arslan.companion.contracts import CheckResult
 from arslan.execution_budget import Budget, Limits
 from arslan.execution_budget import current as current_budget
 from arslan.llm import prices
+from server import config
 from server.db.companion_models import ConversationContext
 from server.db.models import ArslanMessage, Run, RunStep, ScheduledTask, ScheduledTaskRun, UsageLedger
 from server.db.task_models import CompanionTask, TaskAttempt, TaskEvent, TaskRevision
@@ -98,7 +99,10 @@ class World:
 
 
 @pytest.fixture
-def world(client):
+def world(client, tmp_path, monkeypatch):
+    # Its own data folder: the runs here have small ids and a fixed start, so a folder copy that another test left under
+    # the same id in the session's shared one would read as this run's.
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path / "data")
     return World(client.db_maker)
 
 

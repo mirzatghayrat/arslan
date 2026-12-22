@@ -20,7 +20,7 @@ vi.mock("../api/files", async (importOriginal) => {
   return { ...real, filesApi: { ...real.filesApi, changeDiff } };
 });
 
-import ActivityView from "../components/ActivityView";
+import PreviousProgress from "../components/PreviousProgress";
 import { useActivityStore } from "../stores/activityStore";
 
 const T0 = 1_790_000_000;
@@ -71,7 +71,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers(); });
 
 describe("the 「改动」 tab", () => {
   it("lists the picked run's own paths, from its own checkpoint", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(tab(/Changes/)).toHaveTextContent("3"));
     expect(tab(/Replay/).getAttribute("aria-selected")).toBe("true");          // the replay is the first tab, as on board F
@@ -85,7 +85,7 @@ describe("the 「改动」 tab", () => {
   });
 
   it("opens a text path in the DIFF1 reader with the run's conversation, and back to the list", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openChanges();
     fireEvent.click(within(within(inspector()).getAllByTestId("inspector-change")[0]).getByRole("button"));
     await waitFor(() => expect(changeDiff).toHaveBeenCalledWith("chat-a", 11, "/Users/a/Notes", "notes.md"));
@@ -97,7 +97,7 @@ describe("the 「改动」 tab", () => {
 
   it("lists an undone turn's paths without opening them", async () => {
     runChanges.mockResolvedValue({ ...KEPT, undone: true });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openChanges();
     expect(within(inspector()).getByText("Undone")).toBeTruthy();
     expect(within(inspector()).getAllByTestId("inspector-change").every((row) => within(row).queryByRole("button") === null)).toBe(true);
@@ -110,7 +110,7 @@ describe("the 「改动」 tab", () => {
       ["interrupted", "Interrupted: how it left the files wasn't recorded"]] as const;
     for (const [state, words] of cases) {
       runChanges.mockResolvedValue({ state, undone: false, paths: [], conversation_id: "chat-a" });
-      render(<ActivityView waiting={waiting()} />);
+      render(<PreviousProgress waiting={waiting()} />);
       await openChanges();
       await waitFor(() => expect(within(inspector()).getByRole("tabpanel")).toHaveTextContent(words));
       cleanup();
@@ -119,12 +119,12 @@ describe("the 「改动」 tab", () => {
 
   it("says when it is still reading, and when the read failed", async () => {
     runChanges.mockReturnValue(new Promise(() => {}));
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openChanges();
     expect(within(inspector()).getByRole("tabpanel")).toHaveTextContent("Loading its changes");
     cleanup();
     runChanges.mockRejectedValue(new Error("offline"));
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openChanges();
     await waitFor(() => expect(within(inspector()).getByRole("tabpanel")).toHaveTextContent("Couldn't load its changes"));
   });
@@ -132,7 +132,7 @@ describe("the 「改动」 tab", () => {
   it("while finishing, reads again on the beat until the state changes, and gives up after a few beats", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     runChanges.mockResolvedValue({ state: "finishing", undone: false, paths: [], conversation_id: "chat-a" });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openChanges();
     await waitFor(() => expect(within(inspector()).getByRole("tabpanel")).toHaveTextContent("Saving"));
     runChanges.mockResolvedValue(KEPT);
@@ -141,7 +141,7 @@ describe("the 「改动」 tab", () => {
     cleanup();
     runChanges.mockClear();
     runChanges.mockResolvedValue({ state: "finishing", undone: false, paths: [], conversation_id: "chat-a" });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openChanges();
     for (let beat = 0; beat < 6; beat += 1) await act(async () => { vi.advanceTimersByTime(30_000); });
     const reads = runChanges.mock.calls.length;
@@ -156,7 +156,7 @@ describe("the 「改动」 tab", () => {
     runProcess.mockImplementation((id: number) => Promise.resolve({ ...process(id), status: "recording", entries: [] }));
     runChanges.mockResolvedValue({ state: "running", undone: false, paths: [], conversation_id: "chat-a" });
     useActivityStore.setState({ range: "7d" });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openChanges();
     await waitFor(() => expect(within(inspector()).getByRole("tabpanel")).toHaveTextContent("Its changes show when it ends"));
     runProcess.mockImplementation((id: number) => Promise.resolve({ ...process(id), status: "recorded" }));
@@ -167,7 +167,7 @@ describe("the 「改动」 tab", () => {
   });
 
   it("a newly picked run opens on the replay again", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openChanges();
     fireEvent.click(screen.getByTestId("activity-run-12"));
     await waitFor(() => expect(tab(/Replay/).getAttribute("aria-selected")).toBe("true"));
@@ -176,7 +176,7 @@ describe("the 「改动」 tab", () => {
 
 describe("the tabs follow the WAI-ARIA tabs pattern (⓪Plan's review of PR 629, 3)", () => {
   it("ties each tab to its panel, keeps one tab in the tab order, and moves with the arrows, Home and End", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     const [replay, changes, diag] = within(inspector()).getAllByRole("tab");      // 「回放」, 「改动」, 「诊断」 (INB7-c4a)
     const panel = within(inspector()).getByRole("tabpanel");
