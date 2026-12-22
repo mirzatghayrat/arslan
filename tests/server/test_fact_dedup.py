@@ -23,6 +23,8 @@ def test_norm_collapses_whitespace_and_ascii_case():
     from server.services.fact_dedup import norm
     assert norm("  Hello   World ") == norm("hello world")
     assert norm("用户 想建 分身") == "用户 想建 分身"
+    assert norm("喜欢用深色主题。") == norm("喜欢用深色主题！") == "喜欢用深色主题"
+    assert norm("Uses C++ 3.1") == "uses c++ 3.1"
 
 
 

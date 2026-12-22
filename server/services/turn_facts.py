@@ -312,8 +312,10 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
 
     The source (conversation, message, run, task) is the bound context's, recorded by the repository on each
     entry's revision (`memory_sources`). Nothing is stored without a trusted context, or when it says no learning
-    or temporary. A near-duplicate of something live in the same scope is skipped (fact_dedup); the same meaning
-    in other words updates the older entry (MEM1, memory_merge)."""
+    or temporary. A text equal to one live or waiting in the same scope is skipped (fact_dedup.norm); any other
+    is the judge's (memory_merge): the same meaning updates the older entry (MEM1), a contradiction waits against it.
+    No answer stores it as a new entry, near-equal or not: the user's newer words count from the next turn, with the
+    chat line's Undo, and turning the judge off doesn't fill "To sort" with cards."""
     from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
     from server.services import fact_dedup, memory_merge, personal_context
     from server.services.memory_repository import repository
@@ -324,13 +326,13 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
         return []
     actor = ctx.actor("extractor")
     scope = MemoryScope(kind="project", id=ctx.project_id) if ctx.project_id else MemoryScope(kind="global")
-    known = await _live_contents(scope)
+    known = {fact_dedup.norm(text) for text in await _live_contents(scope)}
     result = []
     for fact in facts:
         content = (fact.get("content") or "").strip()
-        if not content or any(fact_dedup.similar(content, other) for other in known):
+        if not content or fact_dedup.norm(content) in known:
             continue
-        known.append(content)
+        known.add(fact_dedup.norm(content))
         # A refresh is not a new memory, so it is not announced ("remembered … [Undo]" would undo the older entry);
         # a proposal it makes or joins is, as INB2's memory_proposed, in the write's own words (#559 review, L2).
         match = await memory_merge.same_meaning(content, ctx=ctx, kind="preference", scope=scope, core=None,
@@ -372,20 +374,25 @@ async def _any_entry(_entry_id) -> bool:
 
 
 async def _live_contents(scope, limit: int = 500) -> list[str]:
-    """Current text of live entries (active, proposed, paused) in the same scope."""
+    """Current text of live entries (active, proposed, paused) in the same scope, and of what waits against one of
+    them: the extractor reads a turn's words again on the turns after it, and a correction must not make a card each
+    time. A proposal whose entry has moved on can't be accepted any more, so it stops nothing."""
     from sqlalchemy import select
 
-    from server.db.models import MemoryEntry, MemoryRevision
+    from server.db.models import MemoryEntry, MemoryProposal, MemoryRevision
     from server.services.memory_repository import repository
 
-    async with repository() as repo:
-        statement = select(MemoryRevision.content).join(
-            MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(
-            MemoryEntry.owner_id == "local", MemoryEntry.status.in_(("active", "proposed", "paused")),
+    live = (MemoryEntry.owner_id == "local", MemoryEntry.status.in_(("active", "proposed", "paused")),
             MemoryEntry.superseded_by.is_(None), MemoryEntry.scope_kind == scope.kind,
-            (MemoryEntry.scope_id.is_(None) if scope.id is None else MemoryEntry.scope_id == scope.id),
-        ).order_by(MemoryEntry.updated_at.desc()).limit(limit)
-        return [c for (c,) in (await repo.db.execute(statement)).all() if c]
+            (MemoryEntry.scope_id.is_(None) if scope.id is None else MemoryEntry.scope_id == scope.id))
+    async with repository() as repo:
+        stored = await repo.db.scalars(select(MemoryRevision.content).join(
+            MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(*live)
+            .order_by(MemoryEntry.updated_at.desc()).limit(limit))
+        waiting = await repo.db.scalars(select(MemoryProposal.candidate).join(
+            MemoryEntry, MemoryEntry.id == MemoryProposal.target_entry_id).where(
+            *live, MemoryProposal.status == "pending", MemoryProposal.target_version == MemoryEntry.version))
+        return [c for c in stored if c] + [candidate["content"] for candidate in waiting if candidate]
 
 
 def _learn_practices(conversation_id: str, emit, user_message: str = "") -> None:

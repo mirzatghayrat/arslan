@@ -5,8 +5,9 @@ test_memory_compat.py and keep its gates."""
 import pytest
 from sqlalchemy import select
 
+from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
 from server.db.companion_models import MemoryEntry, Project
-from server.db.models import MemorySource
+from server.db.models import MemoryProposal, MemorySource, UsageLedger
 from server.orchestrator import memory
 from server.services import personal_context as pc
 from server.services.memory_activation import activate_sync
@@ -15,6 +16,7 @@ from server.services.memory_repository import repository
 from server.services.turn_facts import save_facts
 from tests.server.memory_seed import active_contents, add_manual_fact
 from tests.server.test_s64_0_outside_content_gaps import judge  # noqa: F401  (the fixture)
+from tests.server.test_usage_ledger import _ReportingAdapter
 
 
 @pytest.fixture
@@ -131,3 +133,108 @@ def test_the_wire_frame_keeps_what_undo_needs():
     waiting = {"type": "memory_proposed", "content": "血压", "sensitive": True, "entry_id": "e-2", "version": 1,
                "proposal_id": 7, "reason": "sensitive"}
     assert _to_frame(waiting) == waiting
+
+
+# -- a correction is not a repeat ----------------------------------------------------------------------
+# A noticed fact is skipped unasked only when its text is equal to one that is stored or already waits. Any other goes
+# to the judge. It used to be skipped at a text ratio of 0.85, or when one text contained the other.
+
+NOTICED = pc.TaskMemoryContext(task_id="task-a", run_id="run-a", conversation_id="c-a", model_is_local=True,
+                               auto_activate_noticed=True)
+MONDAY, TUESDAY = "The weekly meeting is on Monday at 10", "The weekly meeting is on Tuesday at 10"
+CHANGED = [
+    (MONDAY, TUESDAY),
+    ("每周一上午开例会", "每周五上午开例会"),
+    ("Projects are built with Python 3.12", "Projects are built with Python 3.14"),
+    ("The team budget is 2000 euros a month", "The team budget is 3000 euros a month"),
+    ("喜欢用深色主题", "不喜欢用深色主题"),
+    ("Prefers tabs over spaces", "No longer prefers tabs over spaces"),
+]
+BOTH_WAYS = CHANGED + [(new, old) for old, new in CHANGED]
+
+
+async def _notice(*contents):
+    with pc.bind(NOTICED):
+        return await save_facts([{"content": content} for content in contents])
+
+
+async def _cards(db):
+    async with db() as session:
+        return [(p.target_entry_id, p.reason, p.candidate["content"]) for p in await session.scalars(
+            select(MemoryProposal).where(MemoryProposal.status == "pending"))]
+
+
+@pytest.mark.parametrize(("old", "new"), BOTH_WAYS)
+async def test_a_noticed_correction_waits_against_the_older_note(active_memory, judge, old, new):  # noqa: F811
+    judge.answers.update({"memory.same": False, "memory.contradicts": True})
+    [first] = await _notice(old)
+    [said] = await _notice(new)
+    assert (said.status, said.reason, said.content, said.entry_id) == ("proposed", "contradicts", new, first.entry_id)
+    assert await _cards(active_memory) == [(first.entry_id, "contradicts", new)]
+    assert await active_contents() == [old]                    # the older note is used until the user answers
+
+
+@pytest.mark.parametrize("unanswered", ["memory.same", "memory.contradicts"])
+@pytest.mark.parametrize(("old", "new"), BOTH_WAYS)
+async def test_a_correction_nobody_judged_is_stored_as_any_new_fact(active_memory, judge, old, new, unanswered):  # noqa: F811
+    judge.answers.update({"memory.same": False, unanswered: None})      # off, no model, a timeout, the daily cap
+    await _notice(old)
+    [said] = await _notice(new)
+    assert (said.status, said.content) == ("active", new)
+    assert await _notice(new) == await _notice(new) == []               # noticed again, turn after turn
+    assert sorted(await active_contents()) == sorted([old, new]) and await _cards(active_memory) == []
+
+
+@pytest.mark.parametrize("again", [MONDAY, f"  {MONDAY.upper()} ", f"{MONDAY}.", f"{MONDAY}。", f"{MONDAY} !"])
+async def test_an_equal_text_is_skipped_unasked(active_memory, judge, again):  # noqa: F811
+    asked = []
+    judge.answers["memory.same"] = lambda state: asked.append(state)
+    [first] = await _notice(MONDAY, again)                               # twice in one reply
+    assert first.content == MONDAY and await _notice(again) == []        # and on a later turn
+    assert await active_contents() == [MONDAY] and asked == []
+
+
+async def test_a_longer_version_adds_to_a_note_and_a_shorter_one_does_not(active_memory, judge):  # noqa: F811
+    short, long = "The user lives in Berlin", "The user lives in Berlin near the old airport"
+    judge.answers["memory.same"] = lambda state: state["candidate"] == short     # it adds nothing to the longer one
+    await _notice(long)
+    assert await _notice(short) == [] and await active_contents() == [long]
+    judge.answers["memory.same"] = False
+    [said] = await _notice(f"{long}, with two cats")
+    assert said.status == "active" and len(await active_contents()) == 2
+
+
+async def test_a_waiting_correction_noticed_again_makes_no_second_card(active_memory, judge):  # noqa: F811
+    asked = []
+    judge.answers.update({"memory.same": False, "memory.contradicts": lambda state: asked.append(state) or True})
+    [first] = await _notice(MONDAY)
+    assert [len(await _notice(TUESDAY)) for _ in range(3)] == [1, 0, 0]
+    assert await _notice(f"{TUESDAY}.") == []
+    assert len(await _cards(active_memory)) == 1 and len(asked) == 1             # nor a judge call for each turn
+    # The note was edited since: that card can no longer be accepted, so the correction waits against the new version.
+    async with repository() as repo:
+        await repo.revise(first.entry_id, first.version, MemoryWrite(content=f"{MONDAY} sharp", scope=MemoryScope(
+            kind="global")), MemoryActor(origin="user"))
+    [said] = await _notice(TUESDAY)
+    assert (said.status, said.version) == ("proposed", first.version + 1)
+
+
+async def test_the_judges_calls_for_a_noticed_fact_are_in_the_usage(active_memory, monkeypatch):
+    """Under their own name, beside the noticing step's, and counted against their daily cap."""
+    from server.api.usage import usage_summary
+    from server.services import judgment, llm_factory
+
+    async def model():
+        return _ReportingAdapter(content='{"answer": false, "p": 0.99}')         # 100 in, 40 out
+
+    async def local(_db):
+        return True
+    monkeypatch.setattr(judgment, "_adapter", model)
+    monkeypatch.setattr(llm_factory, "memory_models_are_local", local)
+    await _notice(MONDAY)
+    await _notice(TUESDAY)
+    async with active_memory() as db:
+        rows = (await db.scalars(select(UsageLedger))).all()
+        assert await judgment._tokens_today(db, "judgment.memory_same") == 280
+    assert [(r.scope, r.conversation_id, r.tokens_total) for r in rows] == [("judgment.memory_same", "c-a", 140)] * 2
+    assert [(r.scope, r.tokens_total) for r in (await usage_summary("7d")).rows] == [("judgment.memory_same", 280)]
