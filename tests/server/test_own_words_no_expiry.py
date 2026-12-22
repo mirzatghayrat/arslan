@@ -193,6 +193,17 @@ async def test_a_date_he_chose_is_his_while_it_lies_ahead(store, days):
     assert await _review(store, entry_id) == ((chosen - timedelta(days=days)).replace(tzinfo=None) if days < 14 else None)
 
 
+async def test_a_date_he_chose_that_passed_before_his_yes_to_his_words_is_not_theirs(store):
+    says, text = SAYS[0]
+    async with repository() as repo:
+        entry_id = (await repo.create(MemoryWrite(content=OTHER, kind="experience", scope=GLOBAL, core="notes",
+                                                  review_at=datetime.now(UTC) + timedelta(days=3)), USER))["id"]
+    await _tool(_asked(says.format(text)), "note", action="replace", set="notes", id=entry_id, text=text, external=True)
+    await _went_by(store, entry_id, 4)
+    await _accept(store, entry_id)
+    assert await _review(store, entry_id) is None and await _sent(text)
+
+
 @pytest.mark.parametrize("text", ARSLANS)
 async def test_arslans_words_keep_their_date_in_a_turn_where_he_asked_for_others(store, text):
     ctx = _asked(SAYS[0][0].format(SAYS[0][1]))
@@ -282,6 +293,15 @@ async def test_words_again_that_must_wait_come_back_with_his_yes(store, where):
     await _accept(store, landed)
     assert _fresh(await _review(store, landed)) and await _sent(ARSLANS[0])
     assert (await _stored(landed))["core"] == "notes"
+
+
+async def test_words_again_that_must_wait_ask_nothing_while_the_note_is_in_use(store):
+    entry_id = await _arslans(store, days=5)
+    date = await _review(store, entry_id)
+    assert await _keep(_ctx(), ARSLANS[0], external=True) == entry_id
+    async with store() as db:
+        assert (await db.scalars(select(MemoryProposal))).all() == []
+    assert await _review(store, entry_id) == date and await _sent(ARSLANS[0])
 
 
 @pytest.mark.parametrize("where", ["the same chat", "another chat"])
