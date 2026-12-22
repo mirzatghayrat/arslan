@@ -867,7 +867,8 @@ class MemoryRepository:
     async def keep_brought_back(self, *, owner_id="local") -> dict:
         """The user's "Keep all" on what came back: the marks go, the notes stay as they are."""
         result = await self.db.execute(update(MemoryEntry).where(
-            MemoryEntry.owner_id == owner_id, MemoryEntry.brought_back.is_not(None)).values(brought_back=None))
+            MemoryEntry.owner_id == owner_id, MemoryEntry.status == "active",
+            MemoryEntry.brought_back == MemoryEntry.version).values(brought_back=None))
         return {"kept": result.rowcount}
 
     async def list_entries(self, *, owner_id="local", scope: MemoryScope | None = None,
@@ -928,7 +929,9 @@ class MemoryRepository:
         presented (its own values, id and version), which "Take out of view" sends back one by one; `active_copies`:
         each active copy, which Pause pauses one by one (the audit on round 3: pausing the lead alone left the statement
         in effect). Both empty for a single entry, whose row is itself."""
-        effective = [row for row in copies if row.status == "active"] or [lead]
+        # A note 0112 put back in use stands for itself: Arslan's copy that left is not in effect.
+        effective = [row for row in copies if row.status == "active" and not (
+            self._brought_back(lead) and _left(row))] or [lead]
         sensitivity, use = lead.sensitivity, None
         for row in copies:
             sensitivity = _stricter(_SENSITIVITY, sensitivity, row.sensitivity)
@@ -995,6 +998,8 @@ class MemoryRepository:
         since, which makes no new version, so a delete still on its way never takes it. One already gone counts as
         deleted. What the runs stored is cleared once for all of them."""
         going, left = [], []
+        # Takes the store's write lock before the marks are read, so a "Keep all" at the same moment comes before or after.
+        await self.db.execute(update(MemoryEntry).where(false()).values(brought_back=None))
         for entry_id, expected_version, expected_copies in rows:
             try:
                 entry, copies = await self._to_delete(entry_id, expected_version, actor, expected_copies)

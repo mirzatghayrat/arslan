@@ -459,7 +459,7 @@ async def test_an_edit_of_that_row_changes_the_one_in_use(store, freer):
     await _step(store)
     async with repository() as repo:
         [row] = await repo.list_entries(brought_back=True)
-        assert row["id"] == old
+        assert row["id"] == old and row["loosest_use"] == row["use_policy"]       # "Local only" by the note in use alone
         await repo.revise(row["id"], row["version"], MemoryWrite(content=OTHER, kind="experience", scope=GLOBAL,
                                                                  use_policy="cloud_allowed"), USER)
     assert await _sent(OTHER) and not await _sent(TEXT) and await _batch() == []
@@ -605,6 +605,16 @@ async def test_a_date_of_his_that_is_ahead_stays_and_holds_nothing_back(store):
     assert ahead in await _state(store)
 
 
+@pytest.mark.parametrize("newer", ["his own date", "Arslan's date"])
+async def test_a_passed_date_of_his_on_any_copy_keeps_the_words_out(store, newer):
+    old = await _his(store, 30)
+    copy = await _dated(store, await _copy(store, old), 20)
+    async with store() as db:
+        (await db.get(MemoryEntry, copy if newer == "his own date" else old)).review_at -= timedelta(days=1)
+        await db.commit()
+    await _unchanged(store)
+
+
 async def test_an_expiry_ahead_holds_nothing_back(store):
     entry_id = await _his(store)
     async with store() as db:
@@ -699,6 +709,26 @@ async def test_delete_all_takes_what_was_shown_and_names_what_changed(store, api
     async with repository() as repo:                                     # and a deleted one, asked for as it is now
         now = [(ids[1], state[ids[1]]["version"], 1)]
         assert await repo.delete_entries(now, USER) == {"deleted": [ids[1]], "left": []}
+
+
+async def test_keep_all_in_another_window_waits_while_a_delete_runs(store, tmp_path, monkeypatch):
+    """Whichever comes first holds: nothing is kept between the delete's look at the mark and its write."""
+    entry_id = await _his(store)
+    await _step(store)
+    look, tried = MemoryRepository._to_delete, []
+
+    async def looks(self, *args):
+        found = await look(self, *args)
+        with closing(sqlite3.connect(tmp_path / "execution.db", timeout=0)) as other:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("UPDATE memory_entries SET brought_back = NULL")
+            tried.append(True)
+        return found
+    monkeypatch.setattr(MemoryRepository, "_to_delete", looks)
+    async with repository() as repo:
+        assert await repo.delete_entries([(entry_id, 1, 1)], USER) == {"deleted": [entry_id], "left": []}
+    async with repository() as repo:
+        assert await repo.keep_brought_back() == {"kept": 0} and tried
 
 
 @pytest.mark.parametrize("copy", [False, True])
