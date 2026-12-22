@@ -1,5 +1,11 @@
 # U10 重跑结果和新基线（A 方案），2026-10-20
 
+> **Correction (2026-12-22):** in this round the bench started Claude Code with `--bare` (known from the runner's code; the
+> logs are gone): 3 tools and a 415-character prompt, where the ordinary one offers 20 tools and about 6,200
+> characters. Every Claude Code figure below is for
+> that cut-down entrant and is not a reference for the ordinary one. See section 7 of
+> [`docs/specs/2026-12-22-0167-results-0168-decisions.md`](../../specs/2026-12-22-0167-results-0168-decisions.md).
+
 U10 定的四件事里 ①②的数字，以及之后 K 线对比要用的新基线。决定和原因见总计划的 U10 和 E25。
 
 ## 设置（A 方案）

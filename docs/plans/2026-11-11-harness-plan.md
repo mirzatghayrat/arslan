@@ -63,7 +63,7 @@ A same-model, same-question comparison from 2026-11-12 (a tracking-link redirect
 | G1 | Regression set (today's 9 tasks, 5 runs each) on DeepSeek | 22/27 (3 runs each) | ≥ 43/45; 0 waits; "done without evidence" ≤ 1 |
 | G2 | Same task, same model, against Hermes (tasks passed 3 of 3) | 1 task behind | At least 1 ahead |
 | G3 | Same task, same model, against OpenClaw (task success) | Not measured | Not below it; SMART-5's four measures still not behind |
-| G4 | Same Claude model against Claude Code | 17/24 vs 17/24 | Not below it |
+| G4 | Same Claude model against Claude Code | 17/24 vs 17/24 (corrected 2026-12-22: against a cut-down Claude Code, not a reference; see `docs/plans/0162/R63-gate-report.md`) | Not below it |
 | G5 | Capability set (30 new, harder tasks) | None | Baseline first; then 20 points above baseline |
 | G6 | Efficiency: median tool steps per task; Claude cache hits | Not recorded; 81% (Claude Code 97%) | Steps down 20% at no higher cost; hits ≥ 90% |
 | G7 | A public leaderboard (Terminal-Bench, run privately) | None | Get one number; no target set in advance |
