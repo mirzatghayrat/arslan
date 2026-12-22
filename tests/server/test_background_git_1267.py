@@ -56,7 +56,8 @@ async def test_the_users_git_changes_while_a_background_command_runs_stay_when_i
         monkeypatch.setattr(background_tasks, "UNATTENDED_LIFE_S", 4)
         monkeypatch.setattr(background_jobs, "inside_job", lambda: True)
     if ending == "moved_then_exits":
-        out = await _run({"command": SLOW.format(s=8), "timeout_s": 5})
+        # 10 seconds between the move and the end: with 3, a busy CI machine let the command end before the look below
+        out = await _run({"command": SLOW.format(s=15), "timeout_s": 5})
         assert out["moved"] is True
     else:
         seconds = 3 if ending == "exits" else 60
