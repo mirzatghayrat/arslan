@@ -262,6 +262,62 @@ def test_prose_and_code_that_only_name_a_secret_pass_the_tool_screen(text):
     assert not content_policy.contains_secret_data({"path": "notes.md", "content": text})
 
 
+#: Made up, and joined at run time as above.
+_RUN, _HEX = "A1b2C3d4E5f6G7h8J9k0L1m2N3p4Q5r6", "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+
+
+def _pem(body, kind="PRIVATE"):
+    return f"-----BEGIN {kind} KEY" + f"-----\n{body}\n" + f"-----END {kind} KEY" + "-----"
+
+
+def _after(prefix, *rests):
+    return ["".join((prefix, rest)) for rest in rests]
+
+
+#: What a plan, a skill or a search quotes that isn't a secret.
+_PLACEHOLDERS = [
+    *_after("OPENAI_API_KEY=sk-", "your-api-key-here", "proj-your-openai-api-key"), "Set sk-your-secret-key-here.",
+    *_after("Authorization: Bearer ", "YOUR_ACCESS_TOKEN", "your-api-key-here"), "password: your-password-here",
+    _pem("..."), _pem("…", "OPENSSH PRIVATE")]
+#: Each has the shape of a real one, or hides one behind a placeholder.
+_REAL_LOOKING = [
+    *_after("sk-", _RUN, f"proj-{_RUN}", _HEX, f"ant-api03-{_RUN}", f"or-v1-{_HEX}", "abcdefghijklmnopqrst",
+            "my-company-master-key", f"your-{_RUN}", f"your-api-key-{_RUN}", "your-api-key-hunter22", "your-api-key-here-9f8e",
+            "your-mothers-maiden-name", "your-api-key-here:hunter22", "your-api-key-here/hunter22",
+            "your-api-key-here.hunter22", "yours-api-key-abcdef", f"proj-your-{_RUN}"),
+    *_after("Bearer ", _RUN, _HEX, "correct-horse-battery-staple", f"YOUR_ACCESS_TOKEN_{_RUN}", "YOUR_ACCESS_TOKEN.hunter22",
+            "YOUR_ACCESS_TOKEN=hunter22", "YOUR_ACCESS_TOKEN/abc", "your-dog-ate-the-token",
+            "eyJhbGciOiJub25lIn0.eyJhIjoxfQ.c2ln", f"your-token-here\nBearer {_RUN}"),
+    *("".join((prefix, _RUN)) for prefix in ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "AIza")),
+    _pem(_RUN), _pem(_RUN, "RSA PRIVATE"), _pem(_RUN, "OPENSSH PRIVATE"), _pem(f"...\n{_RUN}", "EC PRIVATE"),
+    _pem(f"... {_RUN}"), _pem(""), _pem("...").partition("-----END")[0], _pem("...") + "\n" + _pem(_RUN),
+    *_after("password: ", "your-password-here1", "your-Passw0rd", "your-password!", "my-password-here-please", "1990-05-12"),
+    *_after("API key: ", f"https://hooks.example/services/{_RUN}", "https://console.example/keys", "2026-12-30"),
+    "密码：我家3个月亮8", "验证码：482913", "验证码是6位数字"]
+
+
+@pytest.mark.parametrize("text", _PLACEHOLDERS, ids=range(len(_PLACEHOLDERS)))
+def test_a_placeholder_is_no_secret(text):
+    assert content_policy.secret_kind({"content": f"Write this:\n{text}\nand save."}) is None
+    assert content_policy.secret_kind({"content": text}) is None and content_policy.secret_kind([text]) is None
+
+
+@pytest.mark.parametrize("text", _REAL_LOOKING, ids=range(len(_REAL_LOOKING)))
+def test_what_looks_real_is_refused_and_only_its_kind_is_said(text):
+    kinds = {*content_policy._SHAPE_KINDS, content_policy._LABELLED_KIND}
+    for args in ({"content": text}, {"content": f"Write this:\n{text}\nand save."}, {"items": [{"text": text}]}):
+        assert content_policy.contains_secret_data(args) and content_policy.secret_kind(args) in kinds
+    assert content_policy.contains_credential(text)
+
+
+@pytest.mark.parametrize("args, kind", [
+    ({"content": _pem(_RUN)}, "a private key"), ({"x": [_KEY]}, "a provider's key or token"),
+    ({"h": f"Bearer {_RUN}"}, "a bearer token"), ({"note": "密码：hunter22"}, content_policy._LABELLED_KIND),
+    ({"password": "sunshine"}, "a value in a field named like a password, key or token"), ({"note": "a ferry"}, None)])
+def test_the_kind_is_the_one_found(args, kind):
+    assert content_policy.secret_kind(args) == kind and content_policy.contains_secret_data(args) == (kind is not None)
+
+
 def test_the_task_journal_takes_the_prose_the_tool_screen_lets_through():
     from server.services.task_repository import TaskError, encoded_action
     assert "钥匙串" in encoded_action("write_file", {"path": "notes.md", "content": _PROSE})

@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, replace
 
+from arslan.companion.content_policy import contains_secret
 from arslan.llm import trajectory
 
 from server.orchestrator import on_demand, parallel_reads, run_trace
@@ -96,6 +97,8 @@ def _read_steers(steers: list, convo: list[dict], pending: list) -> None:
         pending.append(steer)
 
 
+#: Stands for a tool's name that looks like a secret itself. No tool has it, so the call is refused.
+NAME_LEFT_OUT = "name_left_out"
 #: v0.1.66 step list (user, 2026-12-02): what Arslan says before a step is shown whole, never cut mid-sentence at 400.
 #: This bounds a runaway note only (a progress update, a step's text that never went out). #1128: a tool step's text
 #: that went out and was folded is not cut: it was reply text, and the steps are where it stays.
@@ -165,6 +168,8 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
         marks.append((len(convo), neutral_call["id"]))
         fn = call.get("function") or {}
         name = str(fn.get("name") or "")
+        if name not in state.wired_keys and contains_secret(name):
+            name = NAME_LEFT_OUT                # shown, stored and quoted in its refusal, like any call's name
         # K9b: the boundary after the previous call (or group of reads): a message sent meanwhile is
         # read before anything else runs. A call not started is not run, and still gets a result. The
         # message is taken after the batch, right as it is read (nothing can fall between the two).
@@ -258,12 +263,12 @@ async def _check_arguments(request: TurnRequest, state: TurnState, batch: StepBa
     schema_problem = (_schema_problem(args, state.params_by_key.get(name)) if name in state.params_by_key
                       else None)
     if schema_problem:
-        args = await _unrun_args(name, args)
-        result = _record_tool_result(name, args, {"ok": False, "external": False,
+        kept = await _unrun_args(name, args)
+        result = _record_tool_result(name, kept, {"ok": False, "external": False,
             "code": "invalid_arguments",
             "error": f"Invalid arguments for {name}: {schema_problem}. Nothing was executed; "
                      "send the call again with corrected arguments."},
-            emit, tool_trace, json.dumps({"tool": name, "args": args}, ensure_ascii=False), convo)
+            emit, tool_trace, json.dumps({"tool": name, "args": kept}, ensure_ascii=False), convo)
         policy.observe(name, args, result)
         return HANDLED
     return Call(name, args)
@@ -276,7 +281,7 @@ async def _refused_at_start(request: TurnRequest, state: TurnState, call: Call) 
     state.host_steps += 1
     refused = await _start_call(call.name, call.args, request.emit, state.tool_trace, state.convo)
     if refused is not None:
-        state.policy.observe(call.name, {}, refused)
+        state.policy.observe(call.name, call.args, refused)         # the policy keeps only a hash of them
     return refused is not None
 
 
@@ -331,9 +336,9 @@ async def _unwrap(request: TurnRequest, state: TurnState, call: Call) -> Call | 
             real, inner, refusal = on_demand.unwrap(wanted, reachable, state.wired_keys, _tool_params,
                                                     _schema_problem)
             if refusal is not None:
-                args = await _unrun_args(name, args)
-                result = _record_tool_result(name, args, refusal, emit, tool_trace,
-                                             json.dumps({"tool": name, "args": args}, ensure_ascii=False), convo)
+                kept = await _unrun_args(name, args)
+                result = _record_tool_result(name, kept, refusal, emit, tool_trace,
+                                             json.dumps({"tool": name, "args": kept}, ensure_ascii=False), convo)
                 policy.observe(name, args, result)
                 return HANDLED
             name, args, on_demand_call = real, inner, True
@@ -458,10 +463,9 @@ async def _choice_card(request: TurnRequest, state: TurnState, call: Call,
     if name == "ask_user_choice" and "ask_user_choice" in state.wired_keys:
         clarify, err = _parse_clarify_args(args)
         if err is not None:
-            args = await _unrun_args(name, args)
             result = _record_tool_result(
-                name, args, {"ok": False, "external": False, "error": err},
-                emit, tool_trace, json.dumps({"tool": name, "args": args}, ensure_ascii=False), convo)
+                name, await _unrun_args(name, args), {"ok": False, "external": False, "error": err},
+                emit, tool_trace, assistant_content, convo)
             policy.observe(name, args, result)
             return HANDLED
         if runtime:

@@ -217,7 +217,7 @@ def _ssh_unreachable(env):
 
 BUDGET = Gate("budget", _spent, BudgetExceeded, before_frame=True)
 CREDENTIALS = Gate("credentials", _secret,
-                   "Credentials cannot be passed as ordinary tool arguments. Use an approved connection.",
+                   "This step did not run: its arguments hold what looks like a value in a field named like a password",
                    before_frame=True)
 UNAVAILABLE = Gate("unavailable", _not_live, "is not available to you; you may escalate a need instead")
 COMMON = [BUDGET, CREDENTIALS, UNAVAILABLE]

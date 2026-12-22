@@ -1659,7 +1659,7 @@ def _never_kept(path: Path | None, asked, root: Path | None) -> dict:
     (`path`; None when it was refused) or as the disk has it. One that can't be told counts too."""
     on_list, at = workspace_paths.is_never_copied_name, workspace_paths.as_asked(asked, root)
     if at is None:
-        return {}
+        return {"no_copy": True}
     try:
         path = path or Path(os.path.realpath(at))
         # The file's name at each link on the way, the one asked for first when that is a link; never a folder's.
@@ -1672,12 +1672,12 @@ def _never_kept(path: Path | None, asked, root: Path | None) -> dict:
 
 async def never_kept(tool: str, args) -> bool:
     """`_never_kept` before the call, for the lines that show and store its arguments (`tool_review.shown_args`)."""
-    if tool == "use_tool" and isinstance(args, dict):
-        tool, args = str(args.get("name") or "").strip(), args.get("arguments")
-    if tool not in ("write_file", "edit_file") or not isinstance(args, dict):
-        return False
+    from server.services import tool_review
+    name, call = tool_review.write_call(tool, args)
+    if call is None:
+        return bool(name)
     await asyncio.to_thread(workspace_paths.warm_secret_identities)
-    return bool(_never_kept(None, args.get("path"), await _workspace_root()))
+    return bool(await asyncio.to_thread(_never_kept, None, call["path"], await _workspace_root()))
 
 
 def _snapshot_write(root: Path, path: Path, content: str | bytes):

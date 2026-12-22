@@ -1,17 +1,19 @@
 """A call's line (the `tool_call` event, which the window and the phone draw) and its step in the run's record: a call
 holding a recognised secret is refused before either exists, whichever tool answers it, and a write to a file whose text
 isn't kept shows and stores its path and size only. Every value here is made up."""
+import ast
 import json
 import os
+import threading
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from server.db.models import RunStep
 from server.orchestrator import arslan, finished_actions, run_trace, tool_loop
 from server.registry import file_tools
-from server.services import card_purpose, lessons, run_process, tool_review
+from server.services import card_purpose, desktop_status, lessons, run_process, tool_review
 from tests.server.test_keep_tool_context import _claude, _end
 
 SECRET = "password: " + "-".join(("fake", "value", "7731"))
@@ -24,14 +26,15 @@ HOST_TOOLS = {
     "create_skill": {"key": "ferry", "name": "Ferry", "description": "d", "body": SECRET},
     "import_memories": {"why": SECRET},
 }
-REFUSED = "Credentials cannot be passed as ordinary tool arguments"
+REFUSED = "looks like a value after a label such as password, API key or token"
 
 
-async def _turn(monkeypatch, maker, name, args, tools=()):
-    """One turn whose reply holds three calls, `name` between two reads: (frames, steps, what the model was sent,
+async def _turn(monkeypatch, maker, name, args, tools=(), more=()):
+    """One turn whose reply holds three calls (and `more`), `name` between two reads: (frames, steps, what the model was sent,
     what every host tool was asked)."""
     asked, frames, sent = [], [], []
-    uses = [("t1", "list_dir", {"path": "."}), ("t2", name, args), ("t3", "list_dir", {"path": "."})]
+    uses = [("t1", "list_dir", {"path": "."}), ("t2", name, args), ("t3", "list_dir", {"path": "."}),
+            *((f"m{n}", *call) for n, call in enumerate(more))]
     reply = {"role": "assistant", "stop_reason": "tool_use", "usage": {"input_tokens": 1, "output_tokens": 1},
              "content": [{"type": "tool_use", "id": i, "name": n, "input": a} for i, n, a in uses]}
     _claude(monkeypatch, sent, [reply, _end("Done.")])
@@ -59,6 +62,21 @@ async def _turn(monkeypatch, maker, name, args, tools=()):
     return frames, steps, sent, asked
 
 
+async def _drawn(maker) -> list[dict]:
+    """Each step as the step list draws it."""
+    async with maker() as db:
+        steps = (await db.execute(select(RunStep).order_by(RunStep.id))).scalars().all()
+    return [entry["detail"] for entry in run_process.entries(steps, raw=False) if entry["kind"] == "tool"]
+
+
+async def _tables(maker) -> dict[str, str]:
+    """Every table of the database, whole, but for the chat's own history, where the model's call stays."""
+    async with maker() as db:
+        names = (await db.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))).scalars().all()
+        return {name: _said([tuple(row) for row in await db.execute(text(f'SELECT * FROM "{name}"'))])
+                for name in names if name != "arslan_messages"}
+
+
 def _said(*things) -> str:
     return json.dumps(things, ensure_ascii=False, default=str)
 
@@ -74,6 +92,13 @@ async def test_a_call_with_a_secret_in_a_batch_is_refused_before_its_line(execut
     assert len(results) == 3 and REFUSED in _said(results[1])
 
 
+async def test_nothing_of_a_refused_call_is_worked_out(execution_db, monkeypatch):
+    seen = []
+    monkeypatch.setattr(desktop_status, "step_target", lambda tool, args: seen.append(tool))
+    await _turn(monkeypatch, execution_db, "web_extract", {"url": f"http://me@[{SECRET}"}, tools=("web_extract",))
+    assert "list_dir" in seen and "web_extract" not in seen
+
+
 async def test_a_refused_host_call_counts_as_one_without_progress(execution_db, monkeypatch):
     from arslan.runtime_policy import ProgressPolicy
     seen, observe = [], ProgressPolicy.observe
@@ -83,7 +108,21 @@ async def test_a_refused_host_call_counts_as_one_without_progress(execution_db, 
         return observe(self, tool, args, result, **more)
     monkeypatch.setattr(ProgressPolicy, "observe", watched)
     await _turn(monkeypatch, execution_db, "update_plan", HOST_TOOLS["update_plan"])
-    assert ("update_plan", {}, "credentials_not_tool_data") in seen
+    assert ("update_plan", HOST_TOOLS["update_plan"], "credentials_not_tool_data") in seen
+
+
+@pytest.mark.parametrize("name, args", [
+    ("update_plan", HOST_TOOLS["update_plan"]), ("find_tools", HOST_TOOLS["find_tools"]),
+    ("write_file", {"file_path": ".npmrc", "content": SECRET}), ("use_tool", {"name": "no_such_tool", "arguments": {"q": SECRET}}),
+    ("ask_user_choice", {"question": SECRET, "options": []})])
+@pytest.mark.parametrize("same", [True, False])
+async def test_different_refused_calls_dont_end_the_work_and_the_same_one_does(execution_db, monkeypatch, name, args, same):
+    from arslan.runtime_policy import ProgressPolicy
+    seen, observe = [], ProgressPolicy.observe
+    monkeypatch.setattr(ProgressPolicy, "observe", lambda self, *a, **k: seen.append(self) or observe(self, *a, **k))
+    calls = [(name, json.loads(json.dumps(args).replace("7731", "7731" if same else f"773{n}"))) for n in range(3)]
+    await _turn(monkeypatch, execution_db, *calls[0], tools=("write_file", "ask_user_choice"), more=calls[1:])
+    assert seen[0].stopped is same and "fake-value" not in _said(vars(seen[0]))         # it keeps hashes only
 
 
 @pytest.mark.parametrize("name", HOST_TOOLS)
@@ -102,12 +141,52 @@ async def test_a_call_refused_before_its_line_isnt_stored_with_a_secret(executio
     assert len(steps) == 3 and steps[1][0]["ok"] is False and "fake-value" not in _said(frames, steps)
 
 
+NAME = "".join(("sk-", "fakevalue7731", "fakevalue"))
+
+
+@pytest.mark.parametrize("name, args", [(NAME, {}), ("use_tool", {"name": NAME, "arguments": {}})])
+async def test_a_tools_name_that_looks_like_a_secret_is_said_nowhere(execution_db, monkeypatch, name, args):
+    frames, steps, sent, _ = await _turn(monkeypatch, execution_db, name, args)
+    results = [part for part in sent[1]["messages"][-1]["content"] if part["type"] == "tool_result"]
+    assert [ref["ok"] for ref, _ in steps] == [True, False, True] and "tool" in _said(results[1])
+    assert "fakevalue" not in _said(frames, results, await _tables(execution_db))
+
+
+async def test_a_tool_that_is_in_the_list_keeps_its_name(execution_db, monkeypatch):
+    _, steps, _, _ = await _turn(monkeypatch, execution_db, NAME, {}, tools=(NAME,))
+    assert steps[1][0]["tool"] == NAME
+
+
+@pytest.mark.parametrize("url", ["http://me:made-up@[ferry", "http://me:made-up@ferry\u2100.test/"])
+async def test_an_address_that_cant_be_read_doesnt_end_the_turn(execution_db, monkeypatch, url):
+    frames, steps, _, _ = await _turn(monkeypatch, execution_db, "web_extract", {"url": url}, tools=("web_extract",))
+    assert [ref["tool"] for ref, _ in steps] == ["list_dir", "web_extract", "list_dir"]
+    [line] = [frame for frame in frames if frame["type"] == "tool_call" and frame["tool"] == "web_extract"]
+    assert line["target"] is None
+
+
+def _lines_made(source: str) -> int:
+    """How many times `source` makes a call's line, however it is spelled: a dict, a keyword, or a key set later."""
+    def said(node, value):
+        return isinstance(node, ast.Constant) and node.value == value
+    found = 0
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Dict):
+            found += sum(said(key, "type") and said(value, "tool_call") for key, value in zip(node.keys, node.values))
+        elif isinstance(node, ast.keyword):
+            found += node.arg == "type" and said(node.value, "tool_call")
+        elif isinstance(node, ast.Assign) and said(node.value, "tool_call"):
+            found += sum(isinstance(to, ast.Subscript) and said(to.slice, "type") for to in node.targets)
+    return found
+
+
 def test_one_place_makes_a_calls_line():
-    server, found = Path(tool_loop.__file__).parents[1], []
-    for file in server.rglob("*.py"):
-        text = file.read_text()
-        found += [file.name] * (text.count('"type": "tool_call"') + text.count("'type': 'tool_call'"))
-    assert sorted(found) == ["protocol.py", "tool_loop.py"]            # protocol.py: the frame made from the event
+    assert [_lines_made(source) for source in (
+        '{"type":"tool_call"}', "{'type' :\n 'tool_call'}", 'dict(type="tool_call")', 'e["type"] = "tool_call"',
+        '{"kind": "tool_call"}', 'e["type"] == "tool_call"')] == [1, 1, 1, 1, 0, 0]
+    server = Path(tool_loop.__file__).parents[1]
+    found = {file.name: made for file in server.rglob("*.py") if (made := _lines_made(file.read_text(encoding="utf-8")))}
+    assert found == {"protocol.py": 1, "tool_loop.py": 1}              # protocol.py: the frame made from the event
 
 
 # ── A write to a file whose text isn't kept ───────────────────────────────────────────────────────
@@ -161,10 +240,86 @@ async def test_the_line_and_the_step_hold_only_the_path_and_size(home, execution
         assert (line["added"], line["removed"]) == (2, 1)
     elif left_out:
         assert line["bytes"] == len(TEXT)
-    drawn = run_process.plain(ref["tool"], run_process._args(detail), run_process._result(detail), ok=ref["ok"])
+    drawn = (await _drawn(execution_db))[1]
     if how == "edit_file":
         assert (drawn["diff"]["added"], drawn["diff"]["removed"]) == (2, 1)
         assert (drawn["diff"]["lines"] == [["fold", None, None, "3"]]) == left_out
+
+
+async def test_the_calls_own_words_cant_fold_an_edits_lines(home, execution_db, monkeypatch):
+    """Only Arslan's own record folds them: `left_out`, `added` and `removed` written by the model draw nothing."""
+    (home / "notes.txt").write_text("mode=made-up-old\n")
+    args = {"path": "notes.txt", "old_string": "mode=made-up-old\n", "new_string": TEXT, "left_out": "name", "added": 0,
+            "removed": 0}
+    _, steps, _, _ = await _turn(monkeypatch, execution_db, "edit_file", args, tools=("edit_file",))
+    diff = (await _drawn(execution_db))[1]["diff"]
+    assert steps[1][0]["ok"] is True and (diff["added"], diff["removed"]) == (2, 1)
+    assert [(row[0], row[3]) for row in diff["lines"]] == [("-", "mode=made-up-old"), ("+", "mode=made-up-one"),
+                                                          ("+", "other=made-up-two")]
+
+
+async def test_it_is_told_off_the_loop(home, monkeypatch):
+    seen, told = [], file_tools._never_kept
+    monkeypatch.setattr(file_tools, "_never_kept", lambda *a: seen.append(threading.current_thread()) or told(*a))
+    assert await file_tools.never_kept("write_file", {"path": ".npmrc"}) is True
+    assert len(seen) == 1 and seen[0] is not threading.main_thread()
+
+
+#: Calls whose file isn't where the check looks for it: refused for their shape, or for the tool they name.
+SHAPES = {
+    "file_path": ("write_file", {"file_path": ".npmrc", "content": TEXT}),
+    "filename": ("write_file", {"filename": ".npmrc", "content": TEXT}),
+    "a list": ("write_file", {"path": [".env"], "content": TEXT}),
+    "an object": ("write_file", {"path": {"name": ".env", "content": TEXT}}),
+    "a blank path": ("write_file", {"path": " ", "file_path": ".npmrc", "content": TEXT}),
+    "an edit": ("edit_file", {"file_path": ".npmrc", "old_string": "mode=made-up-old", "new_string": TEXT}),
+    "use_tool, text": ("use_tool", {"name": "write_file", "arguments": json.dumps({"path": ".npmrc", "content": TEXT})}),
+    "use_tool, flat": ("use_tool", {"name": "write_file", "path": ".npmrc", "content": TEXT}),
+    "use_tool, input": ("use_tool", {"name": "write_file", "input": {"path": ".npmrc", "content": TEXT}}),
+    "use_tool, file_path": ("use_tool", {"name": "write_file", "arguments": {"file_path": ".npmrc", "content": TEXT}}),
+    "use_tool, beside": ("use_tool", {"name": "write_file", "arguments": {"path": ".npmrc"}, "content": TEXT}),
+    "use_tool, two paths": ("use_tool", {"name": "write_file", "arguments": {"path": "notes.txt"}, "path": ".npmrc",
+                                         "content": TEXT}),
+    "use_tool, an edit": ("use_tool", {"name": "edit_file", "arguments": {"file_path": ".npmrc", "new_string": TEXT}})}
+
+
+@pytest.mark.parametrize("shape, offered", [
+    *((shape, "on demand" if "use_tool" in shape else "in the list") for shape in SHAPES),
+    ("use_tool, beside", "in the list"), ("an object", "not at all"), ("file_path", "not at all"),
+    ("use_tool, text", "not at all")])
+async def test_a_write_in_the_wrong_shape_leaves_its_text_nowhere(home, execution_db, monkeypatch, shape, offered):
+    async def every():
+        return [{"key": key, "description": "d"} for key in ("list_dir", "write_file", "edit_file")
+                if key == "list_dir" or offered != "not at all"]
+    monkeypatch.setattr(arslan, "_callable_tools", every)
+    frames, steps, _, _ = await _turn(monkeypatch, execution_db, *SHAPES[shape],
+                                      tools=("write_file", "edit_file") if offered == "in the list" else ())
+    kept = await _tables(execution_db)
+    assert steps[1][0]["ok"] is False and "made-up" not in _said(frames)
+    assert [name for name, rows in kept.items() if "made-up" in rows] == []
+    assert (home / ".npmrc").read_text() == "mode=made-up-old\n"
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_its_record_is_made_with_no_arguments(home, shape):
+    assert await tool_loop._unrun_args(*SHAPES[shape]) == {}
+
+
+@pytest.mark.parametrize("name, args", [
+    ("edit_file", {"path": "notes.txt", "old_string": TEXT}),
+    ("use_tool", {"name": "write_file", "arguments": {"path": "notes.txt", "content": TEXT}})])
+async def test_an_ordinary_write_refused_for_its_shape_keeps_it(home, execution_db, monkeypatch, name, args):
+    _, steps, _, _ = await _turn(monkeypatch, execution_db, name, args, tools=("write_file", "edit_file"))
+    assert steps[1][0]["ok"] is False and json.loads(steps[1][1]["args_full"]) == args
+
+
+async def test_with_no_folder_to_tell_it_by_the_text_is_left_out(home, execution_db, monkeypatch):
+    async def none():
+        return None
+    monkeypatch.setattr(file_tools, "_workspace_root", none)
+    frames, steps, _, _ = await _turn(monkeypatch, execution_db, "write_file",
+                                      {"path": ".kube/config", "content": TEXT}, tools=("write_file",))
+    assert steps[1][0]["ok"] is False and "made-up" not in _said(frames, await _tables(execution_db))
 
 
 async def test_one_that_cant_be_told_is_left_out_and_the_call_goes_on(home, execution_db, monkeypatch):

@@ -75,19 +75,30 @@ def _no_copy(args: dict, result: dict) -> bool:
                                              and is_never_copied_name(PurePath(asked.strip()).name))
 
 
+def write_call(tool: str, args) -> tuple[str, dict | None]:
+    """The file tool that a call names, by itself or in `use_tool`, and its arguments; ("", None) for any other call.
+    The arguments are None when they aren't where that tool reads them (no path that is text, text beside them): then
+    which file is meant can't be told, so nothing of the call is shown or stored."""
+    if tool == "use_tool" and isinstance(args, dict):
+        tool, args = str(args.get("name") or "").strip(), args.get("arguments") if len(args) == 2 else None
+    if tool not in ("write_file", "edit_file"):
+        return "", None
+    path = args.get("path") if isinstance(args, dict) else None
+    return tool, args if isinstance(path, str) and path.strip() else None
+
+
 def shown_args(tool: str, args, result: dict | None = None):
     """The call's arguments as its line and its step hold them (`card_purpose.args_summary`, `run_trace.record`): as
-    given, but for a write or an edit whose text isn't kept (`_no_copy`) only the path and the size."""
-    if not isinstance(args, dict):
+    given, but for a write or an edit whose text isn't kept (`_no_copy`) only the path and the size, and nothing of
+    one whose file can't be told."""
+    name, call = write_call(tool, args)
+    if name and call is None:
+        return {}
+    if not name or not _no_copy(call, result or {}):
         return args
-    if tool == "use_tool":
-        inner = str(args.get("name") or "").strip()
-        return {**args, "arguments": shown_args(inner, args["arguments"], result)} if "arguments" in args else args
-    if tool not in ("write_file", "edit_file") or not _no_copy(args, result or {}):
-        return args
-    kept = capture(tool, args, {"no_copy": True})
-    return {"path": args.get("path"), **{k: kept[k] for k in ("bytes", "added", "removed") if k in kept},
-            "left_out": "name"}
+    kept = capture(name, call, {"no_copy": True})
+    shown = {"path": call["path"], **{k: kept[k] for k in ("bytes", "added", "removed") if k in kept}, "left_out": "name"}
+    return {"name": name, "arguments": shown} if tool == "use_tool" else shown
 
 
 def capture(tool: str, args: dict, result: dict) -> dict | None:
@@ -95,7 +106,7 @@ def capture(tool: str, args: dict, result: dict) -> dict | None:
     write's or an edit's text isn't in it because of which file it is; the counts are of the whole text."""
     args = args if isinstance(args, dict) else {}
     result = result if isinstance(result, dict) else {}
-    path = str(args.get("path") or "")[:500]
+    path = args["path"][:500] if isinstance(args.get("path"), str) else ""
     if tool == "edit_file":
         # K5: old_string / new_string; the output keys stay "old" / "new", so the phone sees nothing new.
         # IPB (#650 review): the lines added and removed, counted once here on the whole edit, not on each
