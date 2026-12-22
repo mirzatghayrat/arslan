@@ -103,6 +103,31 @@ describe("useProgressList", () => {
     expect(result.current.list?.rows_total).toBe(3);
   });
 
+  it("waits for a slow answer instead of asking again", async () => {
+    let late!: (reply: Reply) => void;
+    replies["/progress/runs?days=7"] = new Promise((done) => { late = done; });
+    const { result } = renderHook(() => useProgressList(7));
+    await tick(95_000);
+    expect(asked).toHaveLength(1);
+    late({ body: list() });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    await tick(30_100);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("asks for nothing while the window is hidden, whatever changes, and once when it shows", async () => {
+    show("hidden");
+    replies["/progress/runs?days=7"] = { body: list() };
+    const { result } = renderHook(() => useProgressList(7));
+    act(() => { window.dispatchEvent(new Event(PROACTIVE_CHANGED)); });
+    await tick(65_000);
+    expect(asked).toEqual([]);
+    expect(result.current.status).toBe("loading");
+    show("visible");
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(asked).toHaveLength(1);
+  });
+
   it("keeps what it shows when a refresh fails, says so, and recovers", async () => {
     replies["/progress/runs?days=7"] = { body: list() };
     const { result } = renderHook(() => useProgressList(7));
@@ -140,15 +165,19 @@ describe("useProgressRun", () => {
     expect(result.current).toMatchObject({ status: "idle", run: null });
   });
 
-  it("asks again while it runs, and stops when it has ended", async () => {
+  it("asks again while it runs, and less often once it has ended: its summary can come later", async () => {
     replies["/progress/runs/1"] = { body: run({ state: "running" }) };
     const { result } = renderHook(() => useProgressRun(1));
     await waitFor(() => expect(result.current.status).toBe("ready"));
     replies["/progress/runs/1"] = { body: run({ state: "stopped", crashed: true }) };
     await tick(10_100);
     await waitFor(() => expect(result.current).toMatchObject({ crashed: true, run: { state: "stopped" } }));
-    await tick(120_000);
+    await tick(29_000);
     expect(asked).toHaveLength(2);
+    replies["/progress/runs/1"] = { body: run({ state: "running" }) };
+    await tick(1_200);
+    expect(asked).toHaveLength(3);
+    await waitFor(() => expect(result.current).toMatchObject({ crashed: false, run: { state: "running" } }));
   });
 
   it("says a run that isn't there is missing, also when it was shown before", async () => {

@@ -6,7 +6,8 @@ import type { RunChangesOut, StoredArtifact } from "./client.types";
 export type ProgressDays = 7 | 30;
 export type ProgressState = "waiting" | "running" | "done" | "stopped" | "failed";
 
-/** Why a run stopped or failed: a code to translate, its detail (a limit's name, a provider problem), and the stored error text. */
+/** Why a run stopped or failed: a code to translate, its detail (a limit's name, a provider problem), and the stored error text.
+ *  "blocked" with no detail: an earlier attempt of a job that went on later, whose reason isn't known any more. */
 export interface ProgressReason {
   code: "user" | "interrupted" | "limit" | "blocked" | "provider" | "broke_off" | "error";
   detail: string | null;
@@ -16,7 +17,8 @@ export interface ProgressReason {
 export interface ProgressRow {
   run_id: number;
   conversation_id: string;
-  title: string;
+  /** null: what was asked is empty, or looks like it holds a secret. */
+  title: string | null;
   state: ProgressState;
   /** Arslan ended while it ran: when is not known, so there is no end and no duration. */
   crashed: boolean;
@@ -77,7 +79,7 @@ export interface ProgressList {
   left_out: { side_chats: ProgressMoney & { runs: number } };
 }
 
-/** `count` null: not known. `items` can be cut; `count` says how many there are. */
+/** `count` null: not known; next to `complete: false` it is "at least". `items` can be cut; `count` says how many there are. */
 export interface ProgressItems<T> { count: number | null; items: T[] }
 export type ProgressChange = RunChangesOut["paths"][number] & { run_id: number };
 /** Why a text isn't given: it looks like it holds a secret, or the run's details were erased. */
@@ -126,11 +128,12 @@ export type ProgressMoment =
       kind: "failure"; at: string; tool: string; why: "error" | "sandbox" | "time_limit" | "refused"; count: number;
       text: string | null; next: { tool: string; ok: boolean } | null;
     }
-  | (ProgressPart & { kind: "sub_session"; sub_session_id: string; title: string; steps: number | null; failed_steps: number | null })
+  | (ProgressPart & { kind: "sub_session"; sub_session_id: string; title: string | null; steps: number | null; failed_steps: number | null })
   | (ProgressPart & { kind: "summary" })
   | {
-      kind: "memory"; at: string; entry_id: string; note: string | null; hidden: "deleted" | "secret" | null; sensitive: boolean;
-      local_only: boolean;
+      /** `at`: the run's last write to it. "changed": its words are no longer this run's. */
+      kind: "memory"; at: string; entry_id: string; note: string | null; hidden: "deleted" | "secret" | "changed" | null;
+      sensitive: boolean; local_only: boolean;
     }
   | { kind: "end"; at: string; state: ProgressState };
 
@@ -146,10 +149,13 @@ export interface ProgressRunDetail extends ProgressRow {
   made: { total: number; items: StoredArtifact[] };
   changed: {
     complete: boolean;
-    created: ProgressItems<ProgressChange>;
+    /** `from`: it is a file no copy was kept of, under another name (`renamed`), or perhaps its only copy; a path ending in "/" is a
+     *  whole folder. These carry no `by` or `group`. */
+    created: ProgressItems<ProgressChange & { from?: string; renamed?: boolean }>;
     edited: ProgressItems<ProgressChange>;
-    /** `copy`: undo holds a copy of it; null: not known. */
+    /** `copy`: undo holds a copy of it; null: not known. One never copied, a key file say, has false and no `by` or `group`. */
     deleted: ProgressItems<ProgressChange & { copy: boolean | null }>;
+    /** Changed, and no copy was kept of what it was. */
     no_copy: ProgressItems<{ run_id: number; folder: string; path: string }>;
     /** None until the delete tool exists. */
     trashed: ProgressItems<never>;
