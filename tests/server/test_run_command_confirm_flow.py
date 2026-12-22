@@ -149,13 +149,16 @@ def _remembered(card: dict) -> dict:
 
 
 def _collect_until(ws, want_type: str, max_frames: int = 40) -> list[dict]:
-    """Drain frames until one of `want_type` is seen (inclusive)."""
+    """Drain frames until one of `want_type` is seen (inclusive). An error frame that ends a turn fails here at once,
+    with its code: no `stream_end` follows it, and waiting on hung the test until its 120 s timeout."""
     frames: list[dict] = []
     for _ in range(max_frames):
         f = ws.receive_json()
         frames.append(f)
         if f.get("type") == want_type:
             break
+        if f.get("type") == "error" and f.get("code") in ("TASK_REVIEW_REQUIRED", "INTERNAL_ERROR"):
+            pytest.fail(f"the turn ended with {f['code']} ({f.get('message')}) before any {want_type!r} frame")
     return frames
 
 

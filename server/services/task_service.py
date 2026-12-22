@@ -42,6 +42,8 @@ _cancel_records: dict[str, asyncio.Task] = {}
 # How long a start waits for that record: SQLite's busy_timeout (server/db/session.py) plus a margin. A start waits
 # once, before its first attempt; its one retry does not wait again, so a start waits at most this long in all.
 CANCEL_RECORD_WAIT_S = 5 + 2
+# How often a cancel record that lost to another write of its task is tried, and the pause between tries.
+CANCEL_RECORD_TRIES, CANCEL_RECORD_PAUSE_S = 5, 0.05
 
 # Unknown tools, including all MCP tools, are conservatively external writes.
 # This is an effect classification, NOT a permission grant.
@@ -1401,8 +1403,23 @@ async def _after(first: asyncio.Task | None, then):
 
 
 async def _record_cancel(task_id: str) -> dict:
-    async with repository() as repo:
-        return await repo.cancel(task_id)
+    """The task of a turn that was cut short, recorded as cancelled.
+
+    Its last write may still be committing: a cancel ends the turn's await, not the COMMIT on SQLite's thread. This
+    write then loses to it (`task_version_conflict`) and is tried again on the row as it is now. Given up on, the task
+    stayed "running" and every later turn of its conversation was refused. A task that ended first keeps its end; so
+    does one that write paused (`waiting_user`)."""
+    for attempt in range(1, CANCEL_RECORD_TRIES + 1):
+        try:
+            async with repository() as repo:
+                row = await repo.get(task_id)
+                if row.phase in {"succeeded", "failed", "cancelled"} or (attempt > 1 and row.phase == "waiting_user"):
+                    return await repo.present(row)
+                return await repo.cancel(task_id)
+        except TaskError as exc:
+            if exc.code != "task_version_conflict" or attempt == CANCEL_RECORD_TRIES:
+                raise
+        await asyncio.sleep(CANCEL_RECORD_PAUSE_S)
 
 
 def _pending_cancel(conversation_id: str, record: asyncio.Task) -> None:
