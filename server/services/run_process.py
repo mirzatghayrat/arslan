@@ -80,13 +80,14 @@ def _result(step_detail: dict) -> dict:
 
 
 def outcome(step_detail: dict) -> dict:
-    """What a call's result says of how it went, without a text: its exit code, the time limit, and what stopped it before it
-    ran (`_blocked_kind`). An erase keeps this in place of the result (run_redact), and `entries` reads it back."""
+    """What a call's result says of how it went, without a text: its exit code, the time limit, the sandbox, and what stopped
+    it before it ran (`_blocked_kind`). An erase keeps this in place of the result (run_redact), and `entries` reads it back."""
     from server.orchestrator.answer_salvage import _blocked_kind
     result = _result(step_detail)
     blocked = _blocked_kind({"error": step_detail.get("error") or result.get("error")})
     return {**({"exit_code": result["exit_code"]} if isinstance(result.get("exit_code"), int) else {}),
             **({"time_limit": True} if result.get("code") == "time_limit" else {}),
+            **({"sandbox_denied": True} if result.get("sandbox_denied") else {}),
             **({"blocked": blocked} if blocked else {})}
 
 

@@ -164,6 +164,7 @@ async def test_a_failed_step_keeps_the_kind_of_its_failure_as_a_code(client):
     run_id = await _seed(client)
     said = [({"code": "time_limit", "exit_code": 124, "error": WORDS}, {"exit_code": 124, "time_limit": True}),
             ({"exit_code": 0, "error": WORDS}, {"exit_code": 0}), ({"exit_code": WORDS, "error": WORDS}, {}),
+            ({"exit_code": 1, "sandbox_denied": True, "error": WORDS}, {"exit_code": 1, "sandbox_denied": True}),
             ({"error": f"The user said no to {WORDS}"}, {"blocked": "declined"}),
             ({"error": f"Nobody answered the card {WORDS}"}, {"blocked": "unanswered"}),
             ({"error": f"Arslan never runs this {WORDS}"}, {"blocked": "refused"})]
@@ -175,9 +176,9 @@ async def test_a_failed_step_keeps_the_kind_of_its_failure_as_a_code(client):
             steps = (await db.execute(select(RunStep).where(RunStep.seq >= 20).order_by(RunStep.seq))).scalars().all()
         always = {"card_wait_ms", "call", "ran"}
         assert [{k: v for k, v in step.detail.items() if k not in always} for step in steps] == [kept for _, kept in said]
-    rows = [row for row in (await client.get(f"/api/v1/runs/{run_id}/process")).json()["entries"] if row["kind"] == "tool"][-6:]
+    rows = [row for row in (await client.get(f"/api/v1/runs/{run_id}/process")).json()["entries"] if row["kind"] == "tool"][-7:]
     assert [(row["detail"]["exit_code"], row["detail"].get("time_limit"), row.get("blocked")) for row in rows] == [
-        (124, True, None), (0, None, None), (None, None, None), (None, None, "declined"), (None, None, "unanswered"),
+        (124, True, None), (0, None, None), (None, None, None), (1, None, None), (None, None, "declined"), (None, None, "unanswered"),
         (None, None, "refused")]
 
 
@@ -422,15 +423,28 @@ async def test_a_run_says_whether_the_history_of_other_machines_holds_some_of_it
 # -- with the branches that read a run in their own way ------------------------------------------------------------------
 
 async def test_the_progress_page_shows_an_erased_run_by_its_head_and_counts(client):
-    page = pytest.importorskip("server.services.progress_page", reason="comes with feat/progress-read-path")
-    assert page
+    pytest.importorskip("server.services.progress_page", reason="comes with feat/progress-read-path")
     run_id = await _seed(client)
+    said = [f"The user said no to {WORDS}", f"Nobody answered the card {WORDS}"]           # their card's moment, never a failure
+    await _add(client, *[_step(run_id, 20 + at, "write_file", ok=False, error=error, result_raw=json.dumps(
+        {"ok": False, "error": error})) for at, error in enumerate(said)])
+    await _add(client, ApprovalEvent(created_at=datetime.utcnow(), conversation_id="c", run_id=f"run:{run_id}", kind="write",
+                                     target=WORDS, detail=WORDS, mode="ask", decided_by="user", decision="deny", scope="once"))
     paths = ["/api/v1/progress/runs", f"/api/v1/progress/runs/{run_id}"]
     before = [await client.get(path) for path in paths]
     await run_redact.redact_run(run_id)
     after = [await client.get(path) for path in paths]
     assert [got.status_code for got in before + after] == [200] * 4
     assert WORDS in before[1].text and all(WORDS not in got.text for got in after)
+    (rows, told), (rows_before, was) = ([got.json() for got in gots] for gots in (after, before))
+    for one in (*rows_before["rows"], was):
+        assert one["reason"]["text"] == WORDS
+        one["reason"]["text"] = None                                     # the state and its code stay
+    assert rows == rows_before
+    assert {key: told[key] for key in told if key not in ("moments", "changed")} == {
+        key: was[key] for key in was if key not in ("moments", "changed")}
+    assert [(one["kind"], one["at"]) for one in told["moments"]] == [(one["kind"], one["at"]) for one in was["moments"]]
+    assert {one["hidden"] for one in told["moments"] if one["kind"] == "card"} == {"erased"}
 
 
 async def test_an_erased_failed_turn_still_says_that_it_failed(client):
