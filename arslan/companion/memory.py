@@ -1,6 +1,6 @@
 """Memory input contracts and trusted caller policy; model text is never authority."""
-import hashlib
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Literal
@@ -88,6 +88,8 @@ class MemoryActor:
     no_learning: bool = False
     temporary: bool = False
     source_message_id: int | None = None
+    # The stored message the turn answers, for `own_words` alone: a resumed turn has one though it has no source message.
+    asked_message_id: int | None = None
     source_run_id: int | None = None
     conversation_id: str | None = None
     # B1 provenance (v0.1.66): the tool that wrote it ("remember", "memory_note"), recorded on the source. Set only by
@@ -126,12 +128,58 @@ def sensitive_words(text: str) -> bool:
     return any(_SENSITIVE.search(form) for read in (text, visible_only(text)) for form in (read, normalized_memory(read)))
 
 
-def own_words(write: MemoryWrite, actor: MemoryActor) -> bool:
-    """Whether these are the user's words: written in the app, or, word for word, what the user's message asked to
-    remember. Whose words they are, not whether they take effect: that is `decide_write`'s."""
-    return actor.origin == "user" or (
-        actor.origin == "host" and actor.explicit_save_digest is not None
-        and actor.explicit_save_digest == hashlib.sha256(normalized_memory(write.content).encode()).hexdigest())
+# What may stand before a request to remember, the request, and the word that leads into what it is about ("that", "this"),
+# in the app's six languages, as `_folded` writes them. Nothing beyond these is guessed.
+_BEFORE = ("please", "also", "and", "(?:can|could|will|would) you",
+           "por favor", "tambi[eé]n", "adem[aá]s", "y", "(?:me )?(?:puedes|podr[ií]as)",
+           "s'il te pla[iî]t", "aussi", "et", "(?:peux|pourrais)-tu", "tu peux",
+           "bitte", "auch", "ausserdem", "und", "(?:kannst|könntest) du",
+           "请", "麻烦", "也", "还有", "另外", "顺便", "你?(?:能不能|可以|能)", "帮我",  # lang-check: allow (input to match)
+           "また", "あと", "それと")
+_ASKS = ("remember", "keep in mind", "(?:don't|do not) forget", "save (?:this )?to memory",
+         "recuerda", "recordar", "ten en cuenta", "no olvides", "guarda (?:esto )?en (?:la )?memoria",
+         "souviens-toi", "te souvenir", "garde en t[eê]te", "n'oublie pas", "enregistre (?:ceci |[cç]a )?en m[eé]moire",
+         "merke? dir", "dir merken", "behalte? im kopf", "vergiss nicht", "speichere? (?:das )?im ged[aä]chtnis",
+         "(?:记住|记下|记得)(?:一下)?", "记一下", "(?:别|不要)忘(?:了|记)", "(?:把这个?)?(?:存|保存|记)到记忆里?",  # lang-check: allow (input to match)
+         "(?:覚えて|記憶して)(?:おいて)?(?:ください|くれる)?", "忘れないで", "(?:これを)?メモリに保存して")
+_LINKS = ("that", "this", "que", "esto", "de ceci", "ceci", "dass", "das", "这个", "这一?点", "これを")  # lang-check: allow (input to match)
+_ASKED = re.compile(rf"(?:^|(?<=[.!?]\s)|(?<=[。!?]))(?:[^\S\n]|[¿¡])*(?:(?:{'|'.join(_BEFORE)})[^\S\n]*(?:[,、][^\S\n]*)?){{0,4}}"
+                    rf"(?P<asks>{'|'.join(_ASKS)})[\s:,、。]*(?P<link>(?:{'|'.join(_LINKS)})[\s:,、。]*)?", re.MULTILINE)
+_QUOTED = re.compile(r"[^\S\n]*>")
+_SENTENCE_ENDS = re.compile(r"(?:吗|か)?\s*(?:[!?。;]|\.(?!\w)|$)|[^\S\n]*\n")  # lang-check: allow (input to match)
+
+
+def _folded(text: str) -> str:
+    return unicodedata.normalize("NFKC", visible_only(text)).casefold().replace("\u2019", "'")
+
+
+def own_words(content: str, message: str) -> bool:
+    """Whether these are the user's words: in the message they typed, outside quoted lines, a sentence begins with a
+    request to remember, and this stands right after it word for word, up to the end of a sentence. Case, white space and
+    closing punctuation don't count. It decides a note's review date and nothing else: what a request lets take effect
+    is `decide_write`'s."""
+    said, words = _folded(message), "".join(_folded(content).split()).rstrip(".!?。;")
+
+    def follows(at: int) -> bool:
+        for letter in words:
+            while said[at:at + 1].isspace():
+                at += 1
+            if said[at:at + 1] != letter:
+                return False
+            at += 1
+        return _SENTENCE_ENDS.match(said, at) is not None
+    return bool(words) and any(
+        follows(asked.end()) or (asked["link"] is not None and follows(asked.start("link"))) for asked in _ASKED.finditer(said)
+        if not _QUOTED.match(said, said.rfind("\n", 0, asked.start("asks")) + 1))
+
+
+def same_but_punctuation(one: str, other: str) -> bool:
+    """Whether two texts differ in punctuation, case or white space at most."""
+    return _bare(one) == _bare(other)
+
+
+def _bare(text: str) -> str:
+    return "".join(letter for letter in _folded(text) if not letter.isspace() and unicodedata.category(letter)[0] != "P")
 
 
 def decide_write(write: MemoryWrite, actor: MemoryActor) -> WriteDecision:
@@ -155,8 +203,13 @@ def decide_write(write: MemoryWrite, actor: MemoryActor) -> WriteDecision:
         sensitive = "sensitive"
     if sensitive_words(write.content + (write.style_reference.model_dump_json() if write.style_reference else "")):
         sensitive = "sensitive"
-    user_confirmation = own_words(write, actor) and (actor.origin == "user" or (
-        actor.explicit_save_ref is not None and (write.scope.kind != "global" or actor.allow_global_save)))
+    import hashlib
+    content_digest = hashlib.sha256(normalized_memory(write.content).encode()).hexdigest()
+    user_confirmation = actor.origin == "user" or (
+        actor.origin == "host" and actor.explicit_save_ref is not None
+        and actor.explicit_save_digest == content_digest
+        and (write.scope.kind != "global" or actor.allow_global_save)
+    )
     if sensitive != "normal" and not (actor.origin == "user" and write.sensitive_acknowledged):
         user_confirmation = False
     # Existing host explicit-save digests bind text only, not this new evidence.
