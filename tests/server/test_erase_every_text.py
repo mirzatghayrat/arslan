@@ -10,12 +10,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from server.db.models import ApprovalEvent, ArslanMessage, Judgment, Run, RunStep, SshAudit
 from server.orchestrator import turn_tools
 from server.services import (background_tasks, desktop_status, execution_context, hands_service, lessons, look_diff, run_redact,
-                             run_recorder, settings_service, tool_outputs)
+                             run_recorder, settings_service, tool_outputs, turn_undo)
 
 WORDS = "ZzInventedzZ"                          # in every text of the run's tools and cards, and in nothing that stays
 AT = datetime(2026, 1, 5, 12)
@@ -169,6 +169,75 @@ async def test_no_piece_of_a_text_stays_in_the_search_index(client, monkeypatch,
         found = (await db.execute(text("SELECT count(*) FROM arslan_messages_fts WHERE arslan_messages_fts MATCH 'garden'"))).scalar()
         await db.execute(text("INSERT INTO arslan_messages_fts(arslan_messages_fts, rank) VALUES ('integrity-check', 1)"))
     assert found == 40
+
+
+async def _deletes(client, conversation):
+    assert (await client.delete(f"/api/v1/conversations/{conversation}")).status_code == 200
+
+
+async def _takes_back(client, conversation):
+    """An undo that takes the turn's messages out of the chat too, from the first one on."""
+    async with client.db_maker() as db:
+        first, last = (await db.execute(select(func.min(ArslanMessage.id), func.max(ArslanMessage.id)).where(
+            ArslanMessage.conversation_id == conversation))).one()
+        run = Run(conversation_id=conversation, kind="turn", status="ok", user_message="x")
+        db.add(run)
+        await db.flush()
+        (await db.get(ArslanMessage, last)).run_id = run.id
+        await db.commit()
+        run_id = run.id
+    await turn_undo._commit_take_back(run_id, last)
+    async with client.db_maker() as db:
+        assert await db.get(ArslanMessage, first) is None
+
+
+@pytest.mark.parametrize("how", ["", "a quit right after it", "while an erase merges"])
+@pytest.mark.parametrize("gone", [_deletes, _takes_back])
+async def test_nor_of_a_message_that_was_deleted(client, monkeypatch, tmp_path, gone, how):
+    """The next minute merges the index: the delete itself waits for nothing."""
+    from server.db.migrations.versions._0059_messages_fts import upgrade_sync
+    async with client.db_maker.kw["bind"].begin() as conn:
+        await conn.run_sync(upgrade_sync)
+    chat = f"chat of {tmp_path.name}"            # a deleted one's id is refused from then on
+    merge, wait = run_redact.db_session.drop_index_pieces, tool_outputs.wait
+
+    def held():
+        return any("ψξж".encode() in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
+    for number in range(40):
+        await _add(client, ArslanMessage(conversation_id="d", role="user", content=f"the garden, part {number}"))
+    await _add(client, ArslanMessage(conversation_id=chat, role="user", content="said ΩψξЖЩ"))
+    await _add(client, ArslanMessage(conversation_id=chat, role="arslan", content="heard ΩψξЖЩ"))
+    if how.startswith("a quit"):
+        marked = []
+
+        def quits(runs):
+            if marked:
+                raise RuntimeError("quit")
+            marked.append(wait(runs))
+        with monkeypatch.context() as cut, pytest.raises(RuntimeError, match="quit"):
+            cut.setattr(tool_outputs, "wait", quits)
+            await gone(client, chat)
+    elif how:
+        async def merges(db):
+            done = await merge(db)
+            await gone(client, chat)
+            return done
+        wait({run_redact._INDEX})
+        with monkeypatch.context() as now:
+            now.setattr(run_redact.db_session, "drop_index_pieces", merges)
+            await run_redact.tidy()
+    else:
+        await gone(client, chat)
+    assert held()
+    await run_redact.tidy()
+    assert not held() and tool_outputs.waiting() == set()
+
+
+async def test_a_merge_that_ends_while_messages_go_leaves_the_mark(client):
+    with run_redact.messages_go():
+        await run_redact.tidy()                 # it began before the delete was committed
+        assert tool_outputs.waiting() == set()
+    assert tool_outputs.waiting() == {run_redact._INDEX}
 
 
 async def test_other_writers_get_their_turn_between_the_steps_of_the_merge(tmp_path):

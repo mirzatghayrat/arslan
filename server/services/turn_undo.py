@@ -211,12 +211,14 @@ async def undo(run_id: int, *, last: int | None = None, first=None) -> dict:
 
 
 async def _commit_take_back(run_id: int, bound: int) -> dict:
+    from server.services import run_redact
     async with db_session.AsyncSessionLocal() as db:
         turn = await _find(db, run_id)
         if turn.last != bound:
             raise Refused("changed")
         out = await _take_back(db, turn)
-        await db.commit()
+        with run_redact.messages_go():
+            await db.commit()
     return out
 
 

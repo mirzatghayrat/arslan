@@ -292,7 +292,9 @@ async def delete_conversation(
         deleted[model.__tablename__] = res.rowcount or 0
     # Not removed: left a tombstone, which refuses the id from then on, also after a restart (`subs.tombstone`).
     deleted[ConversationContext.__tablename__] = await subs.tombstone(db, ids)
-    await db.commit()
+    from server.services import run_redact
+    with run_redact.messages_go():
+        await db.commit()
     # D4: the pictures pasted into it, saved with it (server/services/pasted_images.py), go with its messages.
     from server.services import pasted_images
     for gone in ids:
