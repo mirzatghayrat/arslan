@@ -280,6 +280,21 @@ async def _images_to_text(convo: list[dict], why: str = _CANNOT) -> int:
     return read
 
 
+async def pictures_as_sent(a, messages: list[dict], state) -> list[dict]:
+    """The messages with their pictures as the turn's last request carried them, for a request made from the messages
+    the turn opened with (a salvage): the text read off them for a model that doesn't take pictures (`_prepare`,
+    `_recover`), else the pictures. `state` is the turn's recovery. The messages passed in are left as they are."""
+    out = [dict(m) for m in messages]
+    if not trajectory.image_count(out):
+        return out
+    if _takes_no_pictures(a) or _model_key(a) in _REFUSES_IMAGES:
+        await _images_to_text(out)
+    elif state.images_read_locally:
+        _drop_resent(out)
+        await _images_to_text(out, why="the request with it was refused")
+    return out
+
+
 async def _model_call(a, system: str, convo: list[dict], current_request: dict, *,
                       tools, schemas, forced: bool, state, status: str = "",
                       drops: _SchemaDrops | None = None, conversation_id: str | None = None,
