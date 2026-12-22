@@ -488,7 +488,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
       </div>
     </div>
 
-    <a class="badge rv" href="https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67"><span class="dot" style="color:var(--done)"></span>New in 0.1.67 · a quieter conversation, three modes, no dollar limit →</a>
+    <a class="badge rv" href="https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67"><span class="dot" style="color:var(--done)"></span>New in 0.1.67 · a quieter conversation →</a>
     <h1 class="rv d1">Does the work.<br><span class="g">Asks before it acts.</span></h1>
     <p class="lede rv d2"><b>Arslan</b> is an AI agent that lives on your Mac. It runs your terminal, drives your apps and keeps working in the background while you talk — and keeps you posted from the notch, or from your iPhone. Anything that acts in your name <b>waits for your click</b>.</p>
     <div class="cta rv d3">
@@ -617,9 +617,9 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   <p class="lede rv d2">Arslan for iPhone talks to the Arslan on your Mac — from anywhere, through your own private iCloud, encrypted end to end.</p>
   <div class="bento">
     <div class="card b-phone rv">
-      <a class="badge new" href="https://apps.apple.com/us/app/arslan-ai-agent-for-your-mac/id6819063473">on the App Store</a>
+      <a class="badge new" href="https://apps.apple.com/us/app/arslan-ai-agent-for-your-mac/id6819063473" target="_blank" rel="noopener">Now on the App Store →</a>
       <h3 style="margin-top:16px">Arslan for iPhone</h3>
-      <p>Ask from anywhere, follow every job, say no to any card, and approve a command the phone can show whole. Pair it in Settings › iPhone.</p>
+      <p>Ask from anywhere, follow every job, and approve or deny in one tap. Free on the App Store for iPhone (iOS 17 or later). On your Mac, pair it in Settings › iPhone.</p>
       <div class="ph2"><div class="frame"><div class="scr"><video autoplay muted loop playsinline poster="assets/v2/iphone.jpg" src="assets/v2/iphone.mp4"></video></div></div></div>
       <p style="font-size:12px;color:var(--mu);margin:12px 0 18px">Recorded before 0.1.66. A card like the one in it, moving files to the Trash, is now approved on the Mac.</p>
     </div>
@@ -712,7 +712,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   <h2 class="rv d1">The latest releases. <span class="g">Every one signed and notarized.</span></h2>
   <div class="ship">
     <div class="card log rv d1"><ul>
-      <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.67 ↗</span><span class="d">Dec 22 · latest</span><span class="w"><b>A quieter conversation.</b> A finished turn is one line, there are three permission modes and no dollar limit, sensitive memory has one switch, and your pasted pictures show in your message.</span></li>
+      <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.67 ↗</span><span class="d">Dec 22 · latest</span><span class="w"><b>A quieter conversation.</b> A finished turn is one line, there are three permission modes and no dollar limit, a command may run for up to an hour, sensitive memory has one switch, and your pasted pictures show in your message.</span></li>
       <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.66 ↗</span><span class="d">Dec 14</span><span class="w"><b>The sandbox is the boundary.</b> Inside it Arslan asks less and leaving it is asked command by command; tool results and pictures are kept across turns, and a long command moves to the background instead of being stopped.</span></li>
       <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.65','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.65 ↗</span><span class="d">Nov 30</span><span class="w"><b>A hotfix: commands read more closely.</b> One more command hidden in an option is read as a command, a never-list command behind more launcher forms is refused, install requests are steered toward the install card, and a scheduled task waits for a busy conversation.</span></li>
       <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.64','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.64 ↗</span><span class="d">Nov 18</span><span class="w"><b>Asks only when it matters.</b> “Ask only when risky” is the default again, each conversation has its own mode, and commands run in a default-deny sandbox whose only network is Arslan's proxy. Side chats, sub-sessions and a Scheduled page arrive; the Inbox is gone.</span></li>
@@ -730,7 +730,8 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
         <li>A scheduled task's own run runs, inside the sandbox, only the commands that mode would run with no card. The rest are refused and listed under the task on the Scheduled page.</li>
         <li>A command started through a package runner, or through a program Arslan doesn't list, is still read as that program's own. The fix once planned for this won't come: inside the sandbox macOS holds what such a command can do, except what it sends, outside it your click on its card is the boundary, and under Full access it can go ahead with no card.</li>
         <li>deepseek-v4-pro accepts a picture but doesn't see it: this Mac reads the text off it and sends that.</li>
-        <li>A database 0.1.67 has opened can't be opened by 0.1.66 or earlier.</li>
+        <li>There is no dollar limit since 0.1.67, so set a monthly limit at your model provider. Each run still stops on tokens, requests, tool calls and time.</li>
+        <li>A database 0.1.67 has opened can't be opened by 0.1.66 or earlier. Make a backup first if you may want to go back; going back was not tried.</li>
         <li>Hands can't click at a screen position or drag yet, and a key typed in the instant an app jumps forward (about 50 ms) goes to that app.</li>
       </ul>
     </div>
