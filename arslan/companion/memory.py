@@ -1,4 +1,5 @@
 """Memory input contracts and trusted caller policy; model text is never authority."""
+import hashlib
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -125,6 +126,14 @@ def sensitive_words(text: str) -> bool:
     return any(_SENSITIVE.search(form) for read in (text, visible_only(text)) for form in (read, normalized_memory(read)))
 
 
+def own_words(write: MemoryWrite, actor: MemoryActor) -> bool:
+    """Whether these are the user's words: written in the app, or, word for word, what the user's message asked to
+    remember. Whose words they are, not whether they take effect: that is `decide_write`'s."""
+    return actor.origin == "user" or (
+        actor.origin == "host" and actor.explicit_save_digest is not None
+        and actor.explicit_save_digest == hashlib.sha256(normalized_memory(write.content).encode()).hexdigest())
+
+
 def decide_write(write: MemoryWrite, actor: MemoryActor) -> WriteDecision:
     if actor.origin not in {"user", "host", "worker", "extractor"}:
         raise MemoryError("invalid_memory_actor")
@@ -146,13 +155,8 @@ def decide_write(write: MemoryWrite, actor: MemoryActor) -> WriteDecision:
         sensitive = "sensitive"
     if sensitive_words(write.content + (write.style_reference.model_dump_json() if write.style_reference else "")):
         sensitive = "sensitive"
-    import hashlib
-    content_digest = hashlib.sha256(normalized_memory(write.content).encode()).hexdigest()
-    user_confirmation = actor.origin == "user" or (
-        actor.origin == "host" and actor.explicit_save_ref is not None
-        and actor.explicit_save_digest == content_digest
-        and (write.scope.kind != "global" or actor.allow_global_save)
-    )
+    user_confirmation = own_words(write, actor) and (actor.origin == "user" or (
+        actor.explicit_save_ref is not None and (write.scope.kind != "global" or actor.allow_global_save)))
     if sensitive != "normal" and not (actor.origin == "user" and write.sensitive_acknowledged):
         user_confirmation = False
     # Existing host explicit-save digests bind text only, not this new evidence.
