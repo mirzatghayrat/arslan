@@ -100,8 +100,9 @@ _touching: dict[str, set[int]] = {}
 #: Runs that saved in this process and have not finished. A copy on disk under the id of a run not in
 #: here is an earlier run's (a database made anew gives ids out again): never taken for this run's.
 _live: set[int] = set()
-#: What each live run's commands were about to move: command -> path -> its lstat just before (`_note_moves`).
-_moving: dict[int, dict[str, dict[str, os.stat_result]]] = {}
+#: What each live run's commands were about to read, copy or move: command -> path -> its lstat just before
+#: (`_note_sources`).
+_looked: dict[int, dict[str, dict[str, os.stat_result]]] = {}
 
 #: v0.1.66-beta.4 (the user's decision D1 of 2026-12-12, reversing the 2026-12-02 rule that undid everything): "Undo
 #: this turn" puts back by default only what the turn certainly wrote, as Claude Code rewinds only its own file edits.
@@ -111,6 +112,9 @@ _moving: dict[int, dict[str, dict[str, os.stat_result]]] = {}
 #:   command's own run: a deletion by its nearest folder's last change);
 #: - `changed`, "changed while this turn ran (not undone)": everything else (a launchd job's files, a clone, the user's
 #:   own edits). Listed, unticked, left as it is unless the user ticks it. Worded as when it changed, never as who.
+#:   A `changed` file with no saved copy, a new one, is in a group of its own, "new" (spec 8.8 rule 4, the owner's
+#:   decision of 2026-12-22): listed, and nobody can tick it, since only a guess would say the turn made it.
+#: A new file that is or may be the only copy of one that wasn't saved is in none of these: it is `held` (`_origin`).
 #: The user can untick a certain path or tick a changed one (`restore_files`' keep/add). A change of several paths
 #: (`units`: a move, `.git`) is one tick, so a tick never splits it; a unit with any certain member is certain whole
 #: (`_groups`). A large folder made during the turn is one row (`_trees`). Later runs undone first follow the same
@@ -131,23 +135,51 @@ SHOWN = 200
 TREE_MIN = 50
 
 
-def _groups(entry: dict) -> dict[str, str]:
-    """Each finished path's group (CERTAIN's comment).
+def _groups(data: dict, entry: dict) -> dict[str, str]:
+    """Each finished path's group (CERTAIN's comment): "certain", "changed" or "new".
     - A move is certain whole when any half is: one tick never splits it, and the default undo of a certain write must
       not leave half a change. Safe because a move is paired by content (`_moves`: the target's bytes now are the gone
       path's saved bytes, never empty): undoing the whole move loses only a name or a place, never content, and the
       version it replaces still goes to the Trash.
     - `.git` is never certain, not even when a file tool wrote inside it: the repository goes back whole, so it is
-      always the user's explicit tick (Claude Code never rewinds a repository either)."""
-    by = entry.get("by") or {}
-    out = {rel: "changed" if _in_git(rel) else group(by.get(rel)) for rel in entry.get("finished") or {}}
+      always the user's explicit tick (Claude Code never rewinds a repository either). One made while the turn ran
+      has no saved copy, so it is "new".
+    - A move whose old half was saved is never "new": its content is in the copy."""
+    by, finished = entry.get("by") or {}, entry.get("finished") or {}
+    out = {rel: "changed" if _in_git(rel) else group(by.get(rel)) for rel in finished}
+    moves: set[str] = set()
     for unit in entry.get("units") or ():
         if _unit_kind(unit) == "repository":
             continue
         members = [rel for rel in _unit_paths(unit) if rel in out and not _in_git(rel)]
+        if _unit_kind(unit) == "move":
+            moves.update(members)
         if any(out[rel] == "certain" for rel in members):
             out.update(dict.fromkeys(members, "certain"))
+    for rel, state in finished.items():
+        if _in_git(rel):
+            new = entry.get("git_saved") == {}
+        else:
+            new = state.get("saved") is None and rel not in moves and (
+                out[rel] == "changed"
+                or by.get(rel) == "named" and "held" not in entry and _may_be_moved(data, entry, rel))
+        if new:
+            out[rel] = "new"
     return out
+
+
+def _may_be_moved(data: dict, entry: dict, rel: str) -> bool:
+    """For a record from before `held`: whether a command that names the new file also removed something with no saved
+    copy, so that it may be that under another name."""
+    root = Path(entry["path"])
+    copies = [root / one for one, state in entry["finished"].items() if state.get("saved") is not None]
+    for command in data.get("commands", []):
+        cwd = Path(command["cwd"])
+        if any(_is(word, cwd, root / rel) for word in command.get("outputs") or ()):
+            gone = [path for word in command.get("removes") or () if (path := _word_path(word, cwd)) is not None]
+            if any(not any(copy.is_relative_to(path) for copy in copies) for path in gone):
+                return True
+    return False
 
 
 def _trees(entry: dict, groups: dict[str, str], done: set[str]) -> dict[str, tuple[str, str, int]]:
@@ -220,7 +252,7 @@ def _reset_for_tests() -> None:
     _locks.clear()
     _touching.clear()
     _live.clear()
-    _moving.clear()
+    _looked.clear()
     _last_tidy["at"] = 0.0
 
 
@@ -461,6 +493,7 @@ def _copy_tree(root: Path, dest: Path, protected: list[Path]) -> dict:
     # not be copied, or one that may hold secrets, which is never copied (⓪Plan's review). Undo never treats
     # either as made by the run (🔴2), and lists it as not saved when the run changed it.
     unsaved: dict[str, list[int]] = {}
+    ids: dict[str, list[int]] = {}            # ... and which file each was, so its new name is known (`_origin`)
     methods: set[str] = set()
     started = time.monotonic()
     dest.mkdir(parents=True)
@@ -474,15 +507,15 @@ def _copy_tree(root: Path, dest: Path, protected: list[Path]) -> dict:
             methods.add(_clone_file(path, target, rel))
         except _MayHoldSecrets:
             secret.append(rel)
-            unsaved[rel] = [st.st_size, st.st_mtime_ns]
+            unsaved[rel], ids[rel] = [st.st_size, st.st_mtime_ns], [st.st_dev, st.st_ino]
         except OSError:
             failed.append(rel)
-            unsaved[rel] = [st.st_size, st.st_mtime_ns]
+            unsaved[rel], ids[rel] = [st.st_size, st.st_mtime_ns], [st.st_dev, st.st_ino]
     for rel in folders:  # empty ones too: a folder missing from the copy is one the run made
         (dest / rel).mkdir(parents=True, exist_ok=True)
     return {"excluded": sorted(excluded), "marked": sorted(marked), "not_regular": sorted(not_regular),
             "failed": sorted(failed),
-            "secret": sorted(secret), "unreadable": sorted(unreadable), "unsaved": unsaved,
+            "secret": sorted(secret), "unreadable": sorted(unreadable), "unsaved": unsaved, "ids": ids,
             "method": "clonefile" if "clonefile" in methods else ("copy" if methods else None),
             "seconds": round(time.monotonic() - started, 3)}
 
@@ -509,7 +542,7 @@ def _save_root(run_id: int, root: Path, index: int) -> dict:
 
 async def ensure(run_id: int | None, roots: list[Path], written: Path | None = None, command: str = "") -> None:
     """Before a run's first change in `roots`: save each folder once. No run, no save. `command`: the one about to run in
-    `roots[0]`; what it moves is looked at first (`_note_moves`).
+    `roots[0]`; what it reads, copies or moves into a file is looked at first (`_note_sources`).
     `written` is the file write_file or edit_file is about to write: under a left-out folder
     (node_modules, …) it is saved on its own, before its first write in the run."""
     if run_id is None:
@@ -522,12 +555,12 @@ async def ensure(run_id: int | None, roots: list[Path], written: Path | None = N
             await asyncio.to_thread(_ensure_sync, int(run_id), [Path(r).resolve() for r in roots], written)
         except Exception:  # noqa: BLE001 — a save that fails never stops the change; the run has no undo
             logger.warning("checkpoints: saving for run %s failed", run_id, exc_info=True)
-        if "mv" in command and int(run_id) in _live:
+        if command and int(run_id) in _live:
             try:
-                found = await asyncio.to_thread(_about_to_move, command, Path(roots[0]).resolve())
-                _moving.setdefault(int(run_id), {})[command] = found
+                found = await asyncio.to_thread(_look, command, Path(roots[0]).resolve())
+                _looked.setdefault(int(run_id), {})[command] = found
             except Exception:  # noqa: BLE001 — never stops the command
-                logger.warning("checkpoints: reading a move of run %s failed", run_id, exc_info=True)
+                logger.warning("checkpoints: looking at a command's files for run %s failed", run_id, exc_info=True)
 
 
 async def save_blocked(run_id: int | None, folder) -> bool:
@@ -591,7 +624,7 @@ def _claim(data: dict, path: Path) -> bool:
                 return False
             claimed.append(rel)
             if not os.path.lexists(path):
-                entry.setdefault("new", []).append(rel)       # nothing was there: the tool makes it (`_came_unsaved`)
+                entry.setdefault("new", []).append(rel)       # nothing was there: the tool makes it (`_origin`)
             return True
     return False
 
@@ -622,13 +655,15 @@ def _read_command(command: str) -> dict:
     """What a command line names as its outputs, from the policy's own reading (`terminal_policy.reading`), for the
     "certain" rule only. `outputs`: redirections, `-o`'s value, `sed -i`'s files, `tar -c`'s archive, a copy's or move's
     destination and, in it, each source's name (never the destination folder's other files), a move's sources, `rm`'s
-    targets, `tee`'s operands; `removes`: what it removes with everything under it; `moves`: each `mv`'s (source,
-    destination). A line that only reads has no window (`may_write` False). Anything the reading
-    can't place may write, and names only its `-o` values."""
+    targets, `tee`'s operands; `removes`: what it removes with everything under it. A line that only reads has no window
+    (`may_write` False). Anything the reading can't place may write, and names only its `-o` values.
+    `flows`, for `_note_sources`: (kind, words, outputs), whose content may be in those outputs. A `mv` or `copy` has its
+    sources and its destination; for every other output, `from` with the words of the whole line but of what only
+    deletes: the reading doesn't tie a redirection to its command, and too many words only holds a file."""
     import shlex
 
     from server.services import command_policy, terminal_policy
-    out = {"may_write": False, "outputs": [], "removes": [], "moves": []}
+    out = {"may_write": False, "outputs": [], "removes": [], "flows": []}
     try:
         reading = terminal_policy.reading(command)
     except Exception:  # noqa: BLE001 — an unreadable line may write
@@ -639,7 +674,9 @@ def _read_command(command: str) -> dict:
         except ValueError:
             words = command.split()
         out.update(may_write=True, outputs=_after(words, _OUT_OPTS)[:_NAMES_MAX])
+        out["flows"] = [("from", words[:_NAMES_MAX], out["outputs"])]
         return out
+    words, sinks = _read_from(command), [file for file, _ in reading.writes]
     if reading.writes:
         out["may_write"] = True
         out["outputs"].extend(file for file, _ in reading.writes)
@@ -648,6 +685,7 @@ def _read_command(command: str) -> dict:
             continue
         program, args = os.path.basename(argv[0]), list(argv[1:])
         ops, outputs, writes = _operands(args), out["outputs"], True
+        had = len(outputs)
         if program in ("sed", "gsed"):
             if writes := any(a == "-i" or a.startswith("-i") or a.startswith("--in-place") for a in args):
                 outputs.extend(ops[1:] if not _after(args, {"-e", "--expression", "-f", "--file"}) else ops)
@@ -674,7 +712,7 @@ def _read_command(command: str) -> dict:
             if program == "mv":
                 outputs.extend(ops[:-1])
                 out["removes"].extend(ops[:-1])
-                out["moves"].extend((src, ops[-1]) for src in ops[:-1])
+            out["flows"].append(("mv" if program == "mv" else "copy", ops[:-1][:_NAMES_MAX], ops[-1:]))
         elif program in ("rm", "unlink", "trash"):
             outputs.extend(ops)
             if any(a in ("-r", "-R", "--recursive") or (a.startswith("-") and not a.startswith("--")
@@ -693,13 +731,28 @@ def _read_command(command: str) -> dict:
             writes = False
         else:
             outputs.extend(_after(args, _OUT_OPTS))
+        if program not in ("cp", "rsync", "mv", "rm", "unlink", "trash", "rmdir"):
+            words.extend(args)
+            sinks.extend(outputs[had:])
         if writes:
             out["may_write"] = True
+    if sinks:
+        out["flows"].append(("from", words[:_NAMES_MAX], sinks[:_NAMES_MAX]))
     if not out["may_write"]:
         out.update(outputs=[], removes=[])
-    for key in ("outputs", "removes", "moves"):
+    for key in ("outputs", "removes"):
         out[key] = out[key][:_NAMES_MAX]
     return out
+
+
+def _read_from(command: str) -> list[str]:
+    """The files a line reads with `<`, which the policy's reading leaves out."""
+    import shlex
+    try:
+        words = list(shlex.shlex(command, posix=True, punctuation_chars=True))
+    except ValueError:
+        return []
+    return [name for mark, name in zip(words, words[1:]) if mark == "<"]
 
 
 async def note_command(run_id: int | None, cwd, started: float, ended: float, command: str) -> None:
@@ -710,7 +763,7 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
     if run_id is None or int(run_id) not in _live:
         return
     read = _read_command(command)
-    moves = read.pop("moves")
+    flows = read.pop("flows")
     lock = _locks.setdefault(int(run_id), asyncio.Lock())
     async with lock:
         data = manifest(int(run_id))
@@ -718,14 +771,18 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
             return
         data.setdefault("commands", []).append({"cwd": str(Path(cwd).resolve()), "start": float(started),
                                                 "end": float(ended), **read})
-        if moves:
-            before = _moving.get(int(run_id), {}).pop(command, None)
-            await asyncio.to_thread(_note_moves, data, before, Path(cwd).resolve(), moves)
+        if flows:
+            before = _looked.get(int(run_id), {}).pop(command, None)
+            await asyncio.to_thread(_note_sources, int(run_id), data, before, Path(cwd).resolve(), flows)
         await asyncio.to_thread(_save, int(run_id), data)
 
 
+#: In a word, what only the shell can fill in: the file it names isn't known.
+_FILLED_IN = frozenset("$`{")
+
+
 def _sources(word: str, cwd: Path) -> list[str]:
-    """The paths a moved word names before the command runs: itself, or what a glob matches there."""
+    """The paths a word names before the command runs: itself, or what a glob matches there."""
     import glob
     from itertools import islice
     path = _word_path(word, cwd)
@@ -734,85 +791,188 @@ def _sources(word: str, cwd: Path) -> list[str]:
     return [path, *(islice(glob.iglob(path), _NAMES_MAX) if any(ch in word for ch in "*?[") else ())]
 
 
-def _about_to_move(command: str, cwd: Path) -> dict[str, os.stat_result]:
+def _look(command: str, cwd: Path) -> dict[str, os.stat_result]:
+    """The files whose content a command may put in another one, as they are just before it runs."""
     found = {}
-    for word, _ in _read_command(command)["moves"]:
-        for path in _sources(word, cwd):
+    for _, words, _ in _read_command(command)["flows"]:
+        for path in (path for word in words for path in _sources(word, cwd)):
             with contextlib.suppress(OSError, ValueError):
                 found[path] = os.lstat(path)
     return found
 
 
-def _note_moves(data: dict, before: dict[str, os.stat_result] | None, cwd: Path, moves: list[tuple[str, str]]) -> None:
-    """`came_from` in the manifest: where each path a command's `mv` gave a name came from, its first name in the run when
-    it moved more than once. Noted as each command ends, so a later change of the file loses nothing. Known by the file's
-    identity; failing that (another disk, or `before` None: nobody looked), by its old name being gone and its new one
-    being there."""
-    def identity(path: str) -> tuple[int, int] | None:
-        try:
-            st = os.lstat(path)
-        except (OSError, ValueError):
-            return None
-        return st.st_dev, st.st_ino
-    came = data.setdefault("came_from", {})
-    places: dict[str, None] = {}                              # every name the moves can have given
-    pairs: list[tuple[str, list[str]]] = []
-    for word, into in moves:
-        to = _word_path(into, cwd)
-        if to is None:
-            continue
-        places.update(dict.fromkeys((os.path.join(to, os.path.basename(word.rstrip("/"))), to)))
-        for path in ([_word_path(word, cwd)] if before is None else [p for p in before if _is(word, cwd, Path(p))]):
-            if path is None:
-                continue
-            own = [os.path.join(to, os.path.basename(path)), to]
-            pairs.append((path, own))
-            places.update(dict.fromkeys(own))
-    for path, own in pairs:
-        old = (before or {}).get(path)
-        now = next((p for p in places if p != path and identity(p) == (old.st_dev, old.st_ino)), None) if old else None
-        if now is None and identity(path) is None:
-            folder = old is not None and stat.S_ISDIR(old.st_mode)
-            now = next((p for p in own if os.path.lexists(p) and (folder or not os.path.isdir(p))), None)
-        if now is None:
-            continue
-        # From a folder that wasn't saved, one made since the turn began (a download to a temp folder) is the turn's.
-        # macOS keeps when a file was made; where that can't be told it counts as one that was there.
-        born = getattr(old, "st_birthtime", None)
-        if born is not None and born >= data["created_at"] \
-                and not any(Path(path).is_relative_to(entry["path"]) for entry in data["roots"]):
-            continue
-        came[now] = _first_name(came, path) or path
-
-
-def _first_name(came: dict[str, str], path: str) -> str | None:
-    """Where `path`, or the folder it is in, came from by a move of the run (`came_from`), or None."""
-    for folder in (path, *(str(p) for p in Path(path).parents)):
-        if folder in came:
-            return came[folder] + path[len(folder):]
-    return None
-
-
-def _came_unsaved(run_id: int, data: dict, entry: dict, rel: str) -> str | None:
-    """Where a new file came from, when what it was before the move has no saved copy: it isn't one the run made, so an
-    undo never takes it away. None for any other new file."""
-    path = str(Path(entry["path"]) / rel)
-    came = data.get("came_from") or {}
-    first = _first_name(came, path)
-    if first is None or path not in came and rel in entry.get("new", ()):        # made in a folder that was moved
+def _stat(path: str) -> os.stat_result | None:
+    try:
+        return os.lstat(path)
+    except (OSError, ValueError):
         return None
+
+
+def _identity(st: os.stat_result) -> list[int]:
+    return [st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino]
+
+
+def _note_sources(run_id: int, data: dict, before: dict[str, os.stat_result] | None, cwd: Path,
+                  flows: list[tuple[str, list[str], list[str]]]) -> None:
+    """`came_from` in the manifest: for each file a command gave a name or content, the files with no saved copy that it
+    may come from ({path, dir, was}; path None: the line doesn't tell, `moved` when it is a `mv`'s). Noted as each command
+    ends, so a later change loses nothing, and followed from command to command. `was`: which file that was just before,
+    so `_origin` can tell the same one from what only may hold it (a copy, a `cat`, a move between disks); None: nobody
+    looked."""
+    came = data.setdefault("came_from", {})
+    passing: dict[str, list[dict]] = {}                       # names given on the way too, gone again by now
+
+    def origins(path: str, sure: bool) -> list[dict]:
+        if found := passing.get(path) or came.get(path) or _inherited(came, path):
+            return found
+        old = (before or {}).get(path)
+        if old is None and (before is not None or not sure and _stat(path) is None):
+            return []                                         # the command made it itself, or it's no file
+        folder = old is not None and stat.S_ISDIR(old.st_mode)
+        if _has_copy(run_id, data, path, folder, old):
+            return []
+        return [{"path": path, "dir": folder, "was": _identity(old) if old is not None else None}]
+
+    def add(into: dict, path: str, found: list[dict]) -> None:
+        have = {one["path"]: one for one in into.get(path, ())}
+        for one in found[:_SOURCES_MAX]:
+            if one["path"] != path and (one["path"] not in have or one.get("moved")):
+                have[one["path"]] = one
+        if have:
+            into[path] = list(have.values())[:_SOURCES_MAX]
+    def named_by(word: str) -> list[str]:
+        path = _word_path(word, cwd)
+        if path is None:
+            return []
+        return [path] if before is None else [p for p in before if _is(word, cwd, Path(p))] or [path]
+    places = [name for kind, words, outs in flows if kind == "mv" for out in outs if (to := _word_path(out, cwd))
+              for word in words for path in named_by(word)
+              for name in (os.path.join(to, os.path.basename(path)), to)]       # every name a move can have given
+    for kind, words, outs in [*flows, *flows]:                # twice: a later flow can feed an earlier one
+        targets = [to for out in outs if (to := _word_path(out, cwd)) is not None]
+        for word in words:
+            if _FILLED_IN & set(word):
+                for to in targets:
+                    if os.path.isfile(to):
+                        add(came, to, [{"path": None, "moved": kind == "mv", "dir": False, "was": None}])
+                continue
+            for path in named_by(word):
+                found = origins(path, kind != "from")
+                if not found:
+                    continue
+                old = (before or {}).get(path)
+                if kind == "mv" and old is not None:
+                    now = next((p for p in places if p != path and (st := _stat(p)) is not None
+                                and (st.st_dev, st.st_ino) == (old.st_dev, old.st_ino)), None)
+                    if now is not None:
+                        add(came, now, found)
+                        continue
+                own = targets if kind == "from" else [
+                    name for to in targets for name in (os.path.join(to, os.path.basename(path)), to)]
+                for name in own:
+                    add(passing, name, found)
+                folder = kind != "from" and found[0]["dir"]
+                there = [p for p in own if os.path.lexists(p) and (folder or not os.path.isdir(p))]
+                for name in there if kind == "from" else there[:1]:
+                    add(came, name, found)
+
+
+#: The most sources kept for one file.
+_SOURCES_MAX = 20
+
+
+def _inherited(came: dict[str, list[dict]], path: str) -> list[dict]:
+    """What `path` came from by its folder having been moved or copied, `within` that folder's own origin."""
+    for folder in (str(p) for p in Path(path).parents):
+        if folder in came:
+            return [{"path": one["path"] + path[len(folder):], "dir": False, "was": None, "folder": folder,
+                     "within": one} for one in came[folder] if one["path"] is not None]
+    return []
+
+
+def _has_copy(run_id: int, data: dict, path: str, folder: bool = False, st: os.stat_result | None = None) -> bool:
+    """Whether what was at `path` is saved, or is the run's own. A folder's answer is for all it holds."""
     known = False
     for one in data["roots"]:
         root = Path(one["path"])
-        if not Path(first).is_relative_to(root) or first == str(root):
+        if not Path(path).is_relative_to(root):
             continue
-        known, was = True, str(Path(first).relative_to(root))
+        known, was = True, str(Path(path).relative_to(root))
         if one["skipped"] is not None or was in one["unsaved"] or _under(was, one["unreadable"]):
-            return first
-        if was not in one["written"] and _left_out(Path(was).parts[:-1], root, frozenset(one.get("marked", [])),
-                                                   _run_dir(run_id) / one["clone"]):
-            return first                                      # nobody looked in there
-    return None if known else first
+            return False
+        if folder and any(was == "." or rel.startswith(was + "/") for rel in one["unsaved"]):
+            return False
+        parts = Path(was).parts
+        if was not in one["written"] and _left_out(parts if folder else parts[:-1], root,
+                                                   frozenset(one.get("marked", [])), _run_dir(run_id) / one["clone"]):
+            return False                                      # nobody looked in there
+    # From a folder that wasn't saved, one made since the turn began (a download to a temp folder) is the turn's.
+    # macOS keeps when a file was made; where that can't be told it counts as one that was there.
+    born = getattr(st, "st_birthtime", None)
+    return known or born is not None and born >= data["created_at"]
+
+
+def _lost(data: dict, one: dict) -> str | None:
+    """The file with no saved copy that `one` (an origin) was, when it is gone or isn't as it was then; else None."""
+    if one["dir"]:
+        for entry in data["roots"]:
+            for rel, (size, mtime) in entry["unsaved"].items():
+                path = str(Path(entry["path"]) / rel)
+                if Path(path).is_relative_to(one["path"]):
+                    st = _stat(path)
+                    if st is None or [st.st_size, st.st_mtime_ns] != [size, mtime]:
+                        return path
+        return one["path"] if _stat(one["path"]) is None else None
+    st = _stat(one["path"])
+    return one["path"] if st is None or one["was"] is not None and _identity(st)[:2] != one["was"][:2] else None
+
+
+def _origin(run_id: int, data: dict, entry: dict, rel: str, st: os.stat_result, ids: dict) -> dict | None:
+    """What the file at `rel` is, or may be, the only copy of: {path, from, renamed}, `renamed` when it certainly is that
+    file, unchanged, and its old name is free. `path` is `dir/` for a whole folder. {"unknown": True} when the line that
+    made it doesn't tell. None for any other file. `ids`: the files that weren't saved, by identity (`_ids`), so that a
+    move is known whoever made it."""
+    root = Path(entry["path"])
+    path = str(root / rel)
+
+    def said(name: str, source: str, renamed: bool) -> dict:
+        inside = Path(source).is_relative_to(root) and source != str(root)
+        return {"path": name, "from": str(Path(source).relative_to(root)) if inside else source, "renamed": renamed}
+
+    def free(source: str, now: os.stat_result) -> bool:
+        there = _stat(source)                                 # on a disk that ignores case, `.env` finds `.ENV`
+        return there is None or (there.st_dev, there.st_ino) == (now.st_dev, now.st_ino)
+    source = ids.get(tuple(_identity(st)))
+    if source is not None and source != path and free(source, st):
+        return said(rel, source, True)
+    came = data.get("came_from") or {}
+    exact = came.get(path)
+    if exact is None and rel in entry.get("new", ()):         # made in a folder that was moved
+        return None
+    for one in exact if exact is not None else _inherited(came, path):
+        if one["path"] is None:
+            if one["moved"] or any(_lost(data, {"path": e["path"], "dir": True}) for e in data["roots"]):
+                return {"unknown": True}
+            continue
+        if (top := one.get("within")) is None:
+            if (lost := _lost(data, one)) is not None:
+                same = _identity(st) == one["was"] and free(lost, st) and lost not in ids.values()
+                return said(rel, lost, same)
+            continue
+        if _has_copy(run_id, data, one["path"]) or _lost(data, one) is None:
+            continue
+        folder, now = Path(one["folder"]), _stat(one["folder"])
+        if one["path"] in ids.values() or now is None or not folder.is_relative_to(root) or folder == root:
+            return said(rel, one["path"], False)
+        return said(f"{folder.relative_to(root)}/", top["path"],
+                    _identity(now)[2:] == (top["was"] or [])[2:] and free(top["path"], now))
+    return None
+
+
+def _ids(data: dict) -> dict[tuple, str]:
+    """The files a save met and couldn't copy: (size, mtime, device, inode) -> path."""
+    return {(*entry["unsaved"][rel], *one): str(Path(entry["path"]) / rel) for entry in data["roots"]
+            for rel, one in entry.get("ids", {}).items() if rel in entry["unsaved"]}
 
 
 def _save_written(run_id: int, data: dict, path: Path) -> bool:
@@ -845,12 +1005,10 @@ def _save_written(run_id: int, data: dict, path: Path) -> bool:
                     raise _MayHoldSecrets(rel)
                 target.parent.mkdir(parents=True, exist_ok=True)      # fails where the copy has a file (`build`)
                 _clone_file(path, target, str(rel))
-            except _MayHoldSecrets:
-                entry["secret"].append(str(rel))
+            except (_MayHoldSecrets, OSError) as exc:
+                entry["secret" if isinstance(exc, _MayHoldSecrets) else "failed"].append(str(rel))
                 entry["unsaved"][str(rel)] = [st.st_size, st.st_mtime_ns]
-            except OSError:
-                entry["failed"].append(str(rel))
-                entry["unsaved"][str(rel)] = [st.st_size, st.st_mtime_ns]
+                entry.setdefault("ids", {})[str(rel)] = [st.st_dev, st.st_ino]
         return True
     return False
 
@@ -880,7 +1038,7 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _finish_root(run_id: int, data: dict, entry: dict) -> None:
+def _finish_root(run_id: int, data: dict, entry: dict, ids: dict) -> None:
     root = Path(entry["path"])
     clone = _run_dir(run_id) / entry["clone"]
     protected = _protected()
@@ -903,6 +1061,8 @@ def _finish_root(run_id: int, data: dict, entry: dict) -> None:
             except (FileNotFoundError, NotADirectoryError):
                 pass
     finished, not_saved, unsure = {}, [], []
+    held: dict[str, dict] = {}                 # new names of files that weren't saved: never the run's to take away
+    replaces, unknown = [], []
     # What the copy lacks and the walk didn't meet: deleted, or behind a link or a folder that can't be read now. Only
     # "not there" is a deletion; one that can't be looked at is `unsure`. A record without `unsure` never looked for
     # deletions (neither walk meets them), so it can't tell.
@@ -930,12 +1090,19 @@ def _finish_root(run_id: int, data: dict, entry: dict) -> None:
         if before is None and _under(rel, entry["unreadable"]):
             not_saved.append(rel)              # it could not be read at save: whether it existed is unknown
             continue
-        if before is None and _came_unsaved(run_id, data, entry, rel):
-            not_saved.append(rel)              # moved here from where nothing was saved: not one the run made
+        origin = _origin(run_id, data, entry, rel, after, ids) if after is not None and not _in_git(rel) else None
+        if origin is not None and "unknown" in origin:
+            if before is None:                 # a saved one goes back all the same
+                unknown.append(rel)
+        elif origin is not None and before is None:
+            held[origin["path"]] = origin
             continue
+        elif origin is not None and origin["path"] == rel:
+            replaces.append({"path": rel, "from": origin["from"]})       # it goes back; what is there now may be all
         finished[rel] = {"now": _fingerprint(root / rel) if after is not None else None,
                          "saved": _sha256(clone / rel) if before is not None else None}
     entry["finished"], entry["not_saved"], entry["unsure"] = finished, not_saved, sorted(unsure)
+    entry["held"], entry["replaces"], entry["unknown"] = list(held.values()), replaces, unknown
     saved_folders = [rel for rel in saved_folders if not _in_git(rel)]
     now_folders = [rel for rel in now_folders if not _in_git(rel)]
     entry["folders_made"] = sorted(set(now_folders) - set(saved_folders))
@@ -952,16 +1119,20 @@ async def finish(run_id: int | None) -> None:
         runs.discard(int(run_id))
     data = manifest(run_id) if int(run_id) in _live else None
     _live.discard(int(run_id))
-    _moving.pop(int(run_id), None)
+    _looked.pop(int(run_id), None)
     if data is None:
         _locks.pop(int(run_id), None)
         return
 
     def work() -> None:
-        for entry in data["roots"]:
-            if entry["skipped"] is None:
-                _finish_root(int(run_id), data, entry)
-                _label(data, entry)
+        roots, ids = [entry for entry in data["roots"] if entry["skipped"] is None], _ids(data)
+        for entry in roots:
+            _finish_root(int(run_id), data, entry, ids)
+            _label(data, entry)
+        # A file that only has another name now isn't also one that can't be brought back.
+        renamed = {str(Path(entry["path"]) / one["from"]) for entry in roots for one in entry["held"] if one["renamed"]}
+        for entry in roots:
+            entry["not_saved"] = [rel for rel in entry["not_saved"] if str(Path(entry["path"]) / rel) not in renamed]
         data["own_bytes"] = _own_bytes(int(run_id), data)
         _save(int(run_id), data)
         _tidy(int(run_id))
@@ -1049,18 +1220,21 @@ def _label(data: dict, entry: dict) -> None:
     except Exception:  # noqa: BLE001 — never a half-labelled folder
         logger.warning("checkpoints: labelling a folder of run %s failed", data.get("run_id"), exc_info=True)
         entry["by"] = {rel: "changed" for rel in finished}
-        entry["units"] = [{"kind": "unsorted", "paths": sorted(finished)}] if finished else []
+        old = sorted(rel for rel, state in finished.items() if state["saved"] is not None or _in_git(rel))
+        entry["units"] = [{"kind": "unsorted", "paths": old}] if old else []
 
 
 def _labels(data: dict, entry: dict, finished: dict) -> tuple[dict, list]:
     root = Path(entry["path"])
-    claimed = set(entry.get("claimed", []))
+    claimed, unknown = set(entry.get("claimed", [])), set(entry.get("unknown", []))
     commands = [c for c in data.get("commands", []) if c.get("may_write")]
     by: dict[str, str] = {}
     for rel, state in finished.items():
         target, deleted = root / rel, state.get("now") is None
         when = None if _in_git(rel) else _changed_at(root, rel, state)
-        if rel in claimed:
+        if rel in unknown:
+            by[rel] = "changed"       # a command names it, but not what it came from
+        elif rel in claimed:
             by[rel] = "wrote"
         elif when is not None and any(_in_window(when, c) and (
                 any(_is(w, Path(c["cwd"]), target) for w in c.get("outputs") or ())
@@ -1140,13 +1314,14 @@ def changes(run_id: int, not_before: float) -> dict | None:
         return None
     out, legacy, done = [], _legacy(data), set(data.get("restored_paths", []))
     for entry in data["roots"]:
-        by, groups = entry.get("by") or {}, _groups(entry)
+        by, groups = entry.get("by") or {}, _groups(data, entry)
         for rel, state in sorted((entry.get("finished") or {}).items()):
             if _in_git(rel):
                 continue
             kind = "made" if state.get("saved") is None else "deleted" if state.get("now") is None else "edited"
             out.append({"folder": entry["path"], "path": rel, "kind": kind,
-                        **({"by": by.get(rel, "changed"), "group": groups[rel]} if not legacy else {}),
+                        **({"by": by.get(rel, "changed"), "group": "certain" if groups[rel] == "certain" else "changed"}
+                           if not legacy else {}),
                         **({"undone": True} if rel in done else {}),         # by an undo that left others
                         **({"ci": True} if run_later.is_ci_file(rel) else {})})
     out.sort(key=lambda one: one.get("group", "certain") != "certain")      # stable: the certain ones first
@@ -1308,6 +1483,24 @@ def _unsaved(records: list[dict]) -> dict[str, list[dict]]:
     return {name: [{"folder": folder, "path": rel} for folder, rel in pairs] for name, pairs in found.items()}
 
 
+def _kept(records: list[dict]) -> dict[str, list[dict]]:
+    """The files that weren't saved and have another name or place now, as {folder, path, from}. `renamed`: certainly that
+    file, and `maybe`: perhaps its only copy; an undo leaves both. `replaces`: perhaps its only copy too, but where a
+    saved file was; that one goes back, so this goes to the Trash."""
+    found: dict[str, dict[tuple, dict]] = {"renamed": {}, "maybe": {}, "replaces": {}}
+    for data in records:
+        for entry in data["roots"]:
+            for name, rows in (("renamed", [one for one in entry.get("held", ()) if one["renamed"]]),
+                               ("maybe", [one for one in entry.get("held", ()) if not one["renamed"]]),
+                               ("replaces", entry.get("replaces", ()))):
+                for one in rows:
+                    if not os.path.lexists(Path(entry["path"]) / one["path"]):
+                        continue                              # the user gave it its old name back, or deleted it
+                    found[name][entry["path"], one["path"]] = {"folder": entry["path"], "path": one["path"],
+                                                               "from": one["from"]}
+    return {name: list(rows.values()) for name, rows in found.items()}
+
+
 def _wrote_in(data: dict, entry: dict) -> bool:
     """Whether the run wrote into a folder that wasn't saved, as far as its record tells: a file tool's write there, or
     a command run in it that may write (`_read_command`)."""
@@ -1324,16 +1517,18 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
     (the box's "and N more" asks for all), with `counts` (rows); a change of several paths is one row with its `unit`,
     `.git` one row per folder, a large new folder one row (`dir/`, `count`: `_trees`).
     Paths an earlier undo of this run put back are none of these (`partly`). A legacy run lists none.
+    `listed["new"]` are the new files of unknown origin, which can't be ticked (`_groups`).
     `unsaved` names what the undo can't bring back (`_unsaved`), the later runs' that go back with it too; cut and
-    counted (`unsaved_counts`) as `listed` is."""
+    counted (`unsaved_counts`) as `listed` is; `kept` what it leaves because it is or may be an only copy (`_kept`).
+    `saved`: whether any folder was; without one there are no files to undo."""
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
         return {"exists": False}
     roots, legacy = data["roots"], _legacy(data)
     left, done = [], set(data.get("restored_paths", []))
-    listed: dict[str, list] = {"certain": [], "changed": []}
+    listed: dict[str, list] = {"certain": [], "changed": [], "new": []}
     for index, entry in enumerate(roots):
-        by, groups = entry.get("by") or {}, _groups(entry)
+        by, groups = entry.get("by") or {}, _groups(data, entry)
         unit_of = {rel: (f"{index}:{n}", _unit_kind(unit))
                    for n, unit in enumerate(entry.get("units") or ()) for rel in _unit_paths(unit)}
         trees, trees_shown = _trees(entry, groups, done) if not legacy else {}, set()
@@ -1359,9 +1554,11 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
                 **({"unit": unit_of[rel][0], "unit_kind": unit_of[rel][1]} if rel in unit_of else {})})
     saved = {entry["path"] for entry in roots if entry["skipped"] is None}
     later = [] if data.get("restored_at") else _later(run_id, saved)
-    unsaved = _unsaved([data, *(other for _, other in later)])
+    records = [data, *(other for _, other in later)]
+    unsaved, kept = _unsaved(records), _kept(records)
     return {
         "exists": True,
+        "saved": bool(saved),
         "legacy": legacy,
         "partly": bool(data.get("partly_restored_at")) and not data.get("restored_at"),
         "listed": {name: rows if full else rows[:SHOWN] for name, rows in listed.items()},
@@ -1373,6 +1570,8 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
         "excluded": sorted({name for entry in roots for name in entry["excluded"]}),
         "unsaved": {name: rows if full else rows[:SHOWN] for name, rows in unsaved.items()},
         "unsaved_counts": {name: len(rows) for name, rows in unsaved.items()},
+        "kept": {name: rows if full else rows[:SHOWN] for name, rows in kept.items()},
+        "kept_counts": {name: len(rows) for name, rows in kept.items()},
         "overlap": data["overlap"],
         "later": [rid for rid, _ in later],
         # #1258: how many of them ran in another conversation (a scheduled task's included), which the sheet names. A run
@@ -1390,7 +1589,7 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
 class Refused(Exception):
     """`code`: none (nothing saved), already (put back before), running (`runs` are changing the
     folder now), not_finished (`runs` ended without `finish`: how they left the folder is unknown), not_listed (a `dir/`
-    that is not one of this run's folder rows, `_rows_to_paths`)."""
+    that is not one of this run's folder rows, `_rows_to_paths`; a path an undo never takes away, `_closed`)."""
 
     def __init__(self, code: str, runs: list[int] | None = None) -> None:
         super().__init__(code)
@@ -1410,10 +1609,10 @@ async def restore_files(run_id: int, keep: list[tuple[str, str]] | None = None,
     D1 (2026-12-12): by default only what the run certainly wrote (CERTAIN's comment); `keep` are the (folder, path)
     pairs of those the user unticked, `add` the other paths the user ticked (`.git` for the repository, `dir/` for a
     large new folder's row: only this run's, in that group, else Refused("not_listed")), each taking its whole unit;
-    `every` takes everything that changed. A caller with no
-    selection (an older client, the iPhone, a script) gets the default. Later runs go back by the same default, plus
-    the paths in `add`. A run recorded before v0.1.66 (`_legacy`, no labels) always goes back whole. The version a
-    put-back replaces goes to the Trash first."""
+    `every` takes everything that can be ticked. A path an undo never takes away (`_closed`) is refused in `add`, whoever
+    asks: Refused("not_listed"), before anything changes. A caller with no selection (an older client, the iPhone, a
+    script) gets the default. Later runs go back by the same default, plus the paths in `add`. A run recorded before
+    v0.1.66 (`_legacy`, no labels) always goes back whole. The version a put-back replaces goes to the Trash first."""
     return await asyncio.to_thread(_restore_sync, int(run_id), list(keep or ()), list(add or ()), every)
 
 
@@ -1452,11 +1651,33 @@ def _restore_sync(run_id: int, keep: list[tuple[str, str]] | None = None, add: l
         chain = _chain(run_id)
         data = chain[-1][1]
         keep, add = _rows_to_paths(data, keep or [], "certain"), _rows_to_paths(data, add or [], "changed")
+        # One that this run's list offers may be asked for, though a later run has it as a new file: it is left there.
+        offered = {(e["path"], ".git" if _in_git(rel) else rel) for e in data["roots"] if e["skipped"] is None
+                   for rel, name in _groups(data, e).items() if name != "new"}
+        asked = [pair for pair in add if pair not in offered]
+        if asked and any(_closed(one, asked) for _, one in chain):
+            raise Refused("not_listed")
         # Later runs: their own default (D1), plus the exact paths the user ticked here; what the user unticked here is
         # this run's only: a later run's own write to it is undone first, so the path ends as this turn left it (the
         # box says so: `undoLaterRuns`).
         return {"run_id": run_id, "later": [rid for rid, _ in chain[:-1]],
                 "runs": [_restore_run(rid, d, keep if rid == run_id else [], add, every) for rid, d in chain]}
+
+
+def _closed(data: dict, asked: list[tuple[str, str]]) -> bool:
+    """Whether `asked` names a path this run's undo never takes away, whoever asks: a new file of unknown origin, or what
+    is or may be the only copy of a file that wasn't saved (`held`). Not for a legacy run, which has no groups and goes
+    back whole."""
+    if _legacy(data):
+        return False
+    for entry in (e for e in data["roots"] if e["skipped"] is None):
+        rels = {rel for folder, rel in asked if Path(folder) == Path(entry["path"])}
+        if rels and (any(name == "new" and (".git" if _in_git(path) else path) in rels
+                         for path, name in _groups(data, entry).items())
+                     or any(rel == one["path"] or one["path"].endswith("/") and rel.startswith(one["path"])
+                            for one in entry.get("held", ()) for rel in rels)):
+            return True
+    return False
 
 
 def _rows_to_paths(data: dict, pairs: list[tuple[str, str]], name: str) -> list[tuple[str, str]]:
@@ -1473,7 +1694,7 @@ def _rows_to_paths(data: dict, pairs: list[tuple[str, str]], name: str) -> list[
         entry = _entry(data, Path(folder)) if not _legacy(data) and isinstance(folder, str) else None
         found = []
         if entry is not None and entry.get("skipped") is None:
-            trees = _trees(entry, _groups(entry), done)
+            trees = _trees(entry, _groups(data, entry), done)
             found = sorted(path for path, (top, group_name, _) in trees.items() if top == rel and group_name == name)
         if not found:
             raise Refused("not_listed")
@@ -1484,14 +1705,15 @@ def _rows_to_paths(data: dict, pairs: list[tuple[str, str]], name: str) -> list[
 def _selected(data: dict, entry: dict, keep: list[tuple[str, str]], add: list[tuple[str, str]] | None = None,
               every: bool = False) -> set[str] | None:
     """The paths of this folder to put back; None for all of them (everything selected, or a run from before v0.1.66).
-    D1: the certain ones (`_groups`), or all with `every`; minus the `keep` pairs among them, plus the `add` pairs among
-    the rest. A pair names an exact path or `.git` (the repository; `dir/` rows are exact paths by now,
-    `_rows_to_paths`); a unit (a move, `.git`) goes whole either way."""
+    D1: the certain ones (`_groups`), or with `every` all that can be ticked, never a "new" one; minus the `keep` pairs
+    among them, plus the `add` pairs among the rest. A pair names an exact path or `.git` (the repository; `dir/` rows
+    are exact paths by now, `_rows_to_paths`); a unit (a move, `.git`) goes whole either way."""
     finished = entry.get("finished") or {}
     if _legacy(data):
         return None
-    groups = _groups(entry)
-    default = set(finished) if every else {rel for rel, name in groups.items() if name == "certain"}
+    groups = _groups(data, entry)
+    open_to_ticks = {rel for rel, name in groups.items() if name != "new"}
+    default = open_to_ticks if every else {rel for rel, name in groups.items() if name == "certain"}
 
     def named(pairs, among: set[str]) -> set[str]:
         names = {rel for folder, rel in pairs or () if folder == entry["path"] and isinstance(rel, str) and rel}
@@ -1500,7 +1722,7 @@ def _selected(data: dict, entry: dict, keep: list[tuple[str, str]], add: list[tu
             if hit & set(_unit_paths(unit)):
                 hit |= set(_unit_paths(unit)) & among
         return hit
-    chosen = (default | named(add, set(finished) - default)) - named(keep, default)
+    chosen = (default | named(add, open_to_ticks - default)) - named(keep, default)
     return None if chosen == set(finished) else chosen
 
 
@@ -1529,12 +1751,14 @@ def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = N
                  add: list[tuple[str, str]] | None = None, every: bool = False) -> dict:
     # `left`: what this undo did not select (D1: not certain and not ticked, or unticked), left as it is. `replaced`: the paths whose version a put-back replaced;
     # `trash`: every version this undo moved to the Trash (a replaced one, a made file, `.git`), by its name there.
+    # `held`: what it left because it is, or may be, the only copy of a file that wasn't saved (`_origin`); `only_copy`:
+    # what it moved to the Trash that may be one, by its name there, since a saved file goes back in its place.
     # `unconfirmed` (#1161): a failed path that did move to the Trash, where what is under that name now isn't the item
     # checked before the move; nothing was moved back, and that path's undo went no further. `no_trash` (#1161, the
     # user's "A"): failed paths on a disk with no Trash Arslan can use (a network share, exFAT, FAT); never copied.
     out = {"run_id": run_id, "restored": [], "trashed": [], "user_changed": [], "failed": [], "not_saved": [],
            "left": [], "replaced": [], "in_trash": {}, "unconfirmed": {}, "no_trash": [], "trash": {}, "kept_whole": [],
-           "git": None}
+           "held": [], "only_copy": {}, "git": None}
     done = set(data.get("restored_paths", []))       # put back by an earlier try that had failures
     for entry in data["roots"]:
         if entry["skipped"] is None:
@@ -1568,6 +1792,8 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
             out["left"].append(".git")
         finished = {rel: left for rel, left in finished.items() if rel in selected}
     out["not_saved"].extend(entry.get("not_saved", []))
+    out["held"].extend(one for one in entry.get("held", []) if os.path.lexists(root / one["path"]))
+    replaces = {one["path"]: one["from"] for one in entry.get("replaces", ())}
     if not _CLONE_NAME.fullmatch(str(entry.get("clone"))) or not _root_ok(root):
         out["failed"].extend(rel for rel in finished if rel not in done)     # a manifest not as saved
         return
@@ -1617,6 +1843,8 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
                 if (moved := _put_back(root, rel, clone / rel, left["saved"])) is not None:
                     out["replaced"].append(rel)
                     out["trash"][rel] = moved.name
+                    if rel in replaces:
+                        out["only_copy"][moved.name] = replaces[rel]
                 out["restored"].append(rel)
         except (OSError, ValueError) as exc:
             out["failed"].append(rel)

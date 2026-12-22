@@ -172,7 +172,9 @@ async def test_a_command_says_what_it_is_about_to_move(ws, monkeypatch):  # noqa
         await RunCommandExecutor().execute({
             "command": f"mv {ws}/.env {ws}/settings.txt && echo x > {ws}/one.tmp && mv {ws}/one.tmp {ws}/made.txt"})
     await checkpoints.finish(27)
-    assert checkpoints.manifest(27)["came_from"] == {str(ws.resolve() / "settings.txt"): str(ws.resolve() / ".env")}
+    [(target, [one])] = checkpoints.manifest(27)["came_from"].items()
+    assert target == str(ws.resolve() / "settings.txt")
+    assert one["path"] == str(ws.resolve() / ".env") and one["was"][3] == (ws / "settings.txt").stat().st_ino
 
 
 def test_the_window_is_kept_out_of_what_the_model_reads():  # noqa: F811

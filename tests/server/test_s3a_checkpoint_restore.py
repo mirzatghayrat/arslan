@@ -11,8 +11,8 @@ Path by path, from what `finish` recorded:
 - **no link is followed** in any folder of the path; a link swapped in fails that file only;
 - **later runs on the same folder are undone first**, newest first;
 - refused while a run is changing the folder, for a run that has not finished, and a second time.
-These tests change files directly (no file tool), so they ask for everything (`every=True`, every row ticked): what
-the default undo selects (D1, the turn's own writes) is tested in test_undo_own_writes_d1.py.
+These tests change files directly (no file tool), so they ask for everything (`every=True`, every row ticked), and say
+which new files the turn made (`made`: any other new file can't be ticked): what the default undo selects (D1, the turn's own writes) is tested in test_undo_own_writes_d1.py.
 """
 import asyncio
 import os
@@ -62,8 +62,10 @@ def _trash(tmp_path) -> list[str]:
     return sorted(p.name for p in trash.iterdir()) if trash.exists() else []
 
 
-async def _run(run_id, ws, change):
+async def _run(run_id, ws, change, made=()):
     await checkpoints.ensure(run_id, [ws])
+    for name in made:                                            # as write_file does before it makes a file
+        await checkpoints.ensure(run_id, [ws], written=ws / name)
     change()
     await checkpoints.finish(run_id)
 
@@ -73,7 +75,7 @@ async def test_files_go_back_with_their_bytes_mode_and_mtime_and_new_ones_go_to_
         (ws / "notes.md").write_text("after")
         os.chmod(ws / "notes.md", 0o600)
         (ws / "new.txt").write_text("new")
-    await _run(1, ws, change)
+    await _run(1, ws, change, made=["new.txt"])
     out = await checkpoints.restore_files(1, every=True)
     st = os.stat(ws / "notes.md")
     assert (ws / "notes.md").read_text() == "before" and st.st_mtime_ns == OLD_NS and st.st_mode & 0o777 == 0o640
@@ -101,7 +103,7 @@ async def test_a_folder_the_run_made_goes_when_empty_and_stays_when_someone_fill
         (ws / "made" / "deep").mkdir(parents=True)
         (ws / "made" / "deep" / "f.txt").write_text("x")
         (ws / "kept").mkdir()
-    await _run(4, ws, change)
+    await _run(4, ws, change, made=["made/deep/f.txt"])
     (ws / "kept" / "users.txt").write_text("the user's")
     await checkpoints.restore_files(4, every=True)
     assert not (ws / "made").exists() and (ws / "kept" / "users.txt").exists()
@@ -179,7 +181,7 @@ async def test_a_made_file_whose_folder_became_a_link_is_not_moved(ws, tmp_path)
     def change():
         (ws / "made").mkdir()
         (ws / "made" / "x.txt").write_text("x")
-    await _run(15, ws, change)
+    await _run(15, ws, change, made=["made/x.txt"])
     outside = tmp_path / "outside"
     shutil.move(ws / "made", outside)                            # the same file, now outside, and a link to it
     os.symlink(outside, ws / "made")

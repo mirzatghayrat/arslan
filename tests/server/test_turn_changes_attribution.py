@@ -104,7 +104,8 @@ async def test_the_users_layout_only_the_report_goes_back_unless_the_programs_fi
 async def test_the_reported_turn_the_subfolder_files_are_named_and_stay_unless_ticked(ws, tmp_path):
     """The reported turn: a download named through a variable (`-o "$OUT"`) while another program rewrote three
     existing files in `sub/`. Outcome: all four are "changed while this turn ran" (the variable names no file the
-    reads table can see), named in the box and unticked: "Undo this turn" leaves all four (D1). Ticked, the three go
+    reads table can see), named in the box and unticked, the new one with no box to tick: "Undo this turn" leaves all
+    four (D1). Ticked, the three go
     back as they were before the turn, with the program's versions in the Trash, and the video stays."""
     names = ("history.db", "snapshot.json", "sync.log")
 
@@ -120,7 +121,7 @@ async def test_the_reported_turn_the_subfolder_files_are_named_and_stay_unless_t
         await _command(run_id, ws, 'OUT=video.mp4; curl -L -o "$OUT" https://example.invalid/v',
                        during=download_while_something_else_writes)
         await _finish(run_id)
-        assert set(_listed(run_id, "changed")) == {"video.mp4", *(f"sub/{n}" for n in names)}
+        assert _listed(run_id, "changed") == [f"sub/{n}" for n in names] and _listed(run_id, "new") == ["video.mp4"]
         if run_id == 2:
             out = (await checkpoints.restore_files(2))["runs"][0]
             assert out["trashed"] == [] and sorted(out["left"]) == sorted(["video.mp4", *(f"sub/{n}" for n in names)])
@@ -145,7 +146,7 @@ async def test_a_caller_with_no_selection_gets_the_turns_own_writes_as_its_box_c
     out = (await checkpoints.restore_files(4))["runs"][0]
     assert box["changed"] == len(out["restored"]) == 1 and box["created"] == len(out["trashed"]) == 0
     assert out["restored"] == ["notes.md"] and sorted(out["left"]) == ["history.log", "new.txt"]
-    assert box["counts"] == {"certain": 1, "changed": 2}
+    assert box["counts"] == {"certain": 1, "changed": 1, "new": 1}
 
 
 # ── ticks ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -161,7 +162,7 @@ async def test_an_unticked_path_stays_and_a_later_undo_can_still_take_it(ws):
     assert first["left"] == ["notes.md"] and (ws / "notes.md").read_text() == "mine"
     assert (ws / "history.log").read_text() == "v1"
     box = checkpoints.summary(5, 0)
-    assert box["partly"] is True and box["counts"] == {"certain": 1, "changed": 0}
+    assert box["partly"] is True and box["counts"] == {"certain": 1, "changed": 0, "new": 0}
     await checkpoints.restore_files(5)
     assert (ws / "notes.md").read_text() == "before" and checkpoints.manifest(5)["restored_at"]
 
@@ -253,20 +254,22 @@ async def test_a_saved_copy_not_as_hashed_keeps_the_move_whole(ws):
 
 async def test_a_folder_that_cant_be_labelled_is_one_tick(ws, monkeypatch):
     """Fail closed: if labelling raises, the folder's changes are one "changed" tick: the default undo leaves it all;
-    ticking any of it takes all of it."""
+    ticking any of it takes all of it, but for a new file, which nobody can tick."""
+    (ws / "log.txt").write_text("before")
     await checkpoints.ensure(10, [ws], written=ws / "notes.md")
     (ws / "notes.md").write_text("mine")
+    (ws / "log.txt").write_text("after")
     (ws / "new.txt").write_text("new")
 
     def boom(*args):
         raise OSError("a stat failed")
     monkeypatch.setattr(checkpoints, "_labels", boom)
     await _finish(10)
-    assert _units(10) == [{"kind": "unsorted", "paths": ["new.txt", "notes.md"]}]
+    assert _units(10) == [{"kind": "unsorted", "paths": ["log.txt", "notes.md"]}]
     kept = (await checkpoints.restore_files(10))["runs"][0]
-    assert sorted(kept["left"]) == ["new.txt", "notes.md"] and (ws / "notes.md").read_text() == "mine"
-    await checkpoints.restore_files(10, add=[(str(ws), "new.txt")])
-    assert (ws / "notes.md").read_text() == "before" and not (ws / "new.txt").exists()
+    assert sorted(kept["left"]) == ["log.txt", "new.txt", "notes.md"] and (ws / "notes.md").read_text() == "mine"
+    await checkpoints.restore_files(10, add=[(str(ws), "log.txt")])
+    assert (ws / "notes.md").read_text() == (ws / "log.txt").read_text() == "before" and (ws / "new.txt").exists()
 
 
 async def test_labelling_runs_no_git_process(ws, monkeypatch):
@@ -297,8 +300,8 @@ async def test_the_box_can_name_every_file(ws, monkeypatch):
         (ws / f"f{i}.txt").write_text("someone's")
     await _finish(14)
     box = checkpoints.summary(14, 0)
-    assert len(box["listed"]["changed"]) == 2 and box["counts"]["changed"] == 5
-    assert [row["path"] for row in checkpoints.summary(14, 0, full=True)["listed"]["changed"]] == [
+    assert len(box["listed"]["new"]) == 2 and box["counts"]["new"] == 5
+    assert [row["path"] for row in checkpoints.summary(14, 0, full=True)["listed"]["new"]] == [
         f"f{i}.txt" for i in range(5)]
 
 
@@ -337,20 +340,20 @@ async def test_an_editors_git_status_during_the_turn_is_named_and_one_tick(ws):
 
 async def test_a_rotated_log_is_named_and_goes_back_when_ticked(ws, tmp_path):
     """A program rotates `sub/app.log` to `app.log.1` and starts a new one during the turn: both are "changed while
-    this turn ran", unticked, left by the default undo. Ticked, undo puts the old log back and moves the rotated one
-    and the new one's version to the Trash."""
+    this turn ran", unticked, left by the default undo. Ticked, undo puts the old log back and moves the new one's
+    version to the Trash; the rotated one is a new file, so it stays."""
     (ws / "sub" / "app.log").write_text("the log so far, before the turn\n")
     await checkpoints.ensure(16, [ws], written=ws / "plan.md")
     (ws / "plan.md").write_text("the turn's")
     (ws / "sub" / "app.log").rename(ws / "sub" / "app.log.1")
     (ws / "sub" / "app.log").write_text("a new log\n")
     await _finish(16)
-    assert set(_listed(16, "changed")) == {"sub/app.log", "sub/app.log.1"}
+    assert _listed(16, "changed") == ["sub/app.log"] and _listed(16, "new") == ["sub/app.log.1"]
     left = (await checkpoints.restore_files(16))["runs"][0]
     assert sorted(left["left"]) == ["sub/app.log", "sub/app.log.1"] and (ws / "sub" / "app.log.1").exists()
-    out = (await checkpoints.restore_files(16, add=[(str(ws), "sub/app.log"), (str(ws), "sub/app.log.1")]))["runs"][0]
+    out = (await checkpoints.restore_files(16, add=[(str(ws), "sub/app.log")]))["runs"][0]
     assert (ws / "sub" / "app.log").read_text() == "the log so far, before the turn\n"
-    assert not (ws / "sub" / "app.log.1").exists() and set(out["trash"]) >= {"sub/app.log", "sub/app.log.1"}
+    assert (ws / "sub" / "app.log.1").exists() and "sub/app.log" in out["trash"]
 
 
 # ── certain ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -456,7 +459,7 @@ async def test_a_run_recorded_before_v0166_keeps_its_list_and_its_undo(ws):
     found = checkpoints.changes(30, 0)
     assert found["legacy"] is True and found["paths"][0] == {"folder": str(ws), "path": "new.txt", "kind": "made"}
     box = checkpoints.summary(30, 0)
-    assert box["changed"] == 1 and box["created"] == 1 and box["listed"] == {"certain": [], "changed": []}
+    assert box["changed"] == 1 and box["created"] == 1 and not any(box["listed"].values())
     await checkpoints.restore_files(30, [(str(ws), "notes.md")])   # a keep never applies to an old run: all of it
     assert (ws / "notes.md").read_text() == "before" and not (ws / "new.txt").exists()
 

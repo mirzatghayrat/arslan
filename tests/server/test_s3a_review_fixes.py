@@ -102,6 +102,7 @@ async def test_restore_trusts_no_path_from_the_manifest(ws, tmp_path, rel):
     data = json.loads(path.read_text())
     data["roots"][0]["finished"] = {rel: {"now": checkpoints._fingerprint(ws / rel) if not rel.startswith("/")
                                           else None, "saved": None}}
+    data["roots"][0]["by"] = {rel: "wrote"}
     data["roots"][0]["folders_made"] = [rel]
     path.write_text(json.dumps(data))                            # a manifest a command outside the sandbox wrote
     out = await checkpoints.restore_files(33, every=True)

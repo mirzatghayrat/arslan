@@ -329,7 +329,7 @@ async def test_a_move_nobody_looked_at_first_is_held(ws):  # noqa: F811
     await _write(19, top / "report.md")
     await checkpoints.finish(19)
     [out] = (await checkpoints.restore_files(19))["runs"]
-    assert out["trashed"] == ["report.md"] and "settings.txt" in out["not_saved"]
+    assert out["trashed"] == ["report.md"] and "settings.txt" in _held(out)
 
 
 async def test_a_move_from_another_disk_is_known_by_its_names(ws):  # noqa: F811
@@ -351,9 +351,9 @@ async def test_a_move_from_another_disk_is_known_by_its_names(ws):  # noqa: F811
     await _write(20, top / "sub/made.txt")
     await checkpoints.finish(20)
     came = checkpoints.manifest(20)["came_from"]
-    assert came[str(top / "conf")] == str(top / "dist/pkg") and str(top / "sub") not in came
+    assert [one["path"] for one in came[str(top / "conf")]] == [str(top / "dist/pkg")] and str(top / "sub") not in came
     [out] = (await checkpoints.restore_files(20))["runs"]
-    assert "conf/.env" in out["not_saved"] and "sub/made.txt" in out["trashed"], out
+    assert "conf/" in _held(out) and "sub/made.txt" in out["trashed"], out
 
 
 async def test_a_folder_that_became_a_file_since_the_turn_is_kept(ws):  # noqa: F811
@@ -376,6 +376,10 @@ async def _run(run_id: int, folder: Path, command: str) -> None:
     started = time.time()
     subprocess.run(["/bin/sh", "-c", command], cwd=folder, check=True)
     await checkpoints.note_command(run_id, folder, started, time.time(), command)
+
+
+def _held(out: dict) -> list[str]:
+    return [one["path"] for one in out["held"]]
 
 
 async def test_an_edited_secret_then_deleted_is_not_copied(ws, tmp_path):  # noqa: F811
@@ -415,7 +419,9 @@ async def test_a_moved_file_with_no_saved_copy_is_left_and_named(ws, tmp_path, s
     await checkpoints.finish(13)
     [out] = (await checkpoints.restore_files(13, every=True))["runs"]
     assert (top / target).read_text() == (NEW if edited else OLD)
-    assert target in out["not_saved"] and target not in out["trashed"] and _stored(13) == []
+    # `.env` was there before (the fixture's), so what is there now is a changed file that wasn't saved, not a new one.
+    assert target in (out["not_saved"] if target == ".env" else _held(out))
+    assert target not in out["trashed"] and _stored(13) == []
 
 
 async def test_a_moved_file_changed_afterwards_is_still_left(ws, tmp_path):  # noqa: F811
@@ -427,7 +433,7 @@ async def test_a_moved_file_changed_afterwards_is_still_left(ws, tmp_path):  # n
     await _run(14, top, "mv settings.txt final.txt")
     await checkpoints.finish(14)
     [out] = (await checkpoints.restore_files(14, every=True))["runs"]
-    assert (top / "final.txt").read_text() == NEW and _trash(tmp_path) == [] and "final.txt" in out["not_saved"]
+    assert (top / "final.txt").read_text() == NEW and _trash(tmp_path) == [] and "final.txt" in _held(out)
 
 
 async def test_a_moved_folder_with_no_saved_copy_is_left_but_not_what_the_turn_adds(ws, tmp_path):  # noqa: F811
@@ -469,4 +475,4 @@ async def test_a_file_moved_in_from_another_folder(ws, tmp_path):  # noqa: F811
         await _run(17, top, command)
     await checkpoints.finish(17)
     [out] = (await checkpoints.restore_files(17))["runs"]
-    assert (top / "old.pdf").exists() and out["not_saved"] == ["old.pdf"] and out["trashed"] == ["new.pdf"]
+    assert (top / "old.pdf").exists() and _held(out) == ["old.pdf"] and out["trashed"] == ["new.pdf"]

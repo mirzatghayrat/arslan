@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, api } from "../../api/client";
-import type { ArslanServerMessage, RunCheckpoint, TurnUndone } from "../../api/client.types";
+import type { ArslanServerMessage, ListedChange as Listed, RunCheckpoint, TurnUndone } from "../../api/client.types";
 import { useArslanStore } from "../../stores/arslanStore";
 import { Button, Dialog, toast } from "../kit";
 import { isolate } from "../CapabilitySwitches";
@@ -40,7 +40,6 @@ function failedPaths(files: { runs?: Failed[] } | undefined, inTrash: (name: str
     ...(r.git === "failed" ? [said(r, ".git")] : [])]);
 }
 
-type Listed = NonNullable<RunCheckpoint["listed"]>["changed"][number];
 type Row = { key: string; unit: "repository" | "move" | "unsorted" | "tree" | null; paths: Listed[]; text: string };
 
 /** The box's ticks: one per path, one per change of several paths (`unit`): "a → b" for a move, `.git` for the
@@ -76,18 +75,19 @@ export function groupRows(listed: Listed[], group = ""): Row[] {
 }
 
 /** One group of the box. D1 (2026-12-12, like Claude Code): what the turn certainly wrote is ticked, what else changed
- *  while it ran is unticked (not undone); `flipped` are the rows the user changed from that default. */
+ *  while it ran is unticked (not undone); `flipped` are the rows the user changed from that default. New files of unknown
+ *  origin ("new") have no box: nothing shows the turn made them, and the server refuses them too (spec 8.8). */
 function TickList({ group, rows, count, shown, flipped, flip, more }: {
-  group: "certain" | "changed"; rows: Row[]; count: number; shown: number; flipped: ReadonlySet<string>;
-  flip: (key: string) => void; more: () => void;
+  group: "certain" | "changed" | "new"; rows: Row[]; count: number; shown: number; flipped?: ReadonlySet<string>;
+  flip?: (key: string) => void; more: () => void;
 }) {
   const { t } = useTranslation();
   if (count === 0) return null;
   const list = <ul className="max-h-40 overflow-y-auto rounded-md border border-border px-2 py-1" data-testid={`undo-list-${group}`}>
     {rows.map((row) => <li key={row.key}>
       <label className="flex min-w-0 items-center gap-2 py-0.5 text-[12.5px]">
-        <input type="checkbox" checked={(group === "certain") !== flipped.has(row.key)} onChange={() => flip(row.key)}
-          data-testid="undo-tick" data-unit={row.unit ?? undefined} />
+        {flipped && flip && <input type="checkbox" checked={(group === "certain") !== flipped.has(row.key)}
+          onChange={() => flip(row.key)} data-testid="undo-tick" data-unit={row.unit ?? undefined} />}
         <span className="shrink-0 text-[11px] text-muted-foreground">
           {row.unit === "tree" ? t("process.undoTree", { count: row.paths[0].count })
             : t(row.unit === "repository" ? "process.undoRepository" : row.unit === "move" ? "process.undoMove"
@@ -103,6 +103,8 @@ function TickList({ group, rows, count, shown, flipped, flip, more }: {
     <p className="text-[13.5px] font-medium text-foreground">{t(`process.undoGroup_${group}`, { count })}</p>
     {group === "changed" && <p className="text-[12.5px] leading-normal text-warning" data-testid="undo-changed-note">
       {t("process.undoChangedNote")}</p>}
+    {group === "new" && <p className="text-[12.5px] leading-normal text-muted-foreground" data-testid="undo-new-note">
+      {t("process.undoNewNote")}</p>}
     {rows.length <= OPEN_ROWS ? list : <details data-testid={`undo-fold-${group}`}>
       <summary className="cursor-pointer text-[12.5px] text-primary-text">{t("process.undoShowAll", { count })}</summary>
       {list}
@@ -127,7 +129,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   // The buttons don't scroll with the text, so what a try couldn't put back is brought into view.
   const failure = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (notBack) failure.current?.scrollIntoView?.({ block: "nearest" }); }, [notBack]);
-  const files = info.exists && !info.restored_at && !info.running;
+  const files = info.exists && info.saved !== false && !info.restored_at && !info.running;
   // D1 (2026-12-12): what the turn certainly wrote goes back, ticked; what else changed while it ran is listed unticked
   // and stays unless ticked. A change of several paths (a move, `.git`, a large new folder) is one tick, so a tick never
   // splits it (server: units). The server takes the default plus these flips (`keep`, `add`), so a row past the 200
@@ -137,7 +139,9 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const more = () => { void api.runCheckpoint(runId, true).then(setFull).catch(() => {}); };
   // What this undo can't bring back. A folder's own path is said when the turn's folders are more than one.
   const unsaved = full?.unsaved ?? info.unsaved;
-  const folders = new Set(Object.values(unsaved ?? {}).flat().map((one) => one.folder));
+  // Files that weren't saved and have another name now: named with the old one, never a tick.
+  const kept = full?.kept ?? info.kept;
+  const folders = new Set([...Object.values(unsaved ?? {}), ...Object.values(kept ?? {})].flat().map((one) => one.folder));
   const where = (one: { folder: string; path: string }, whole = folders.size > 1) =>
     isolate(one.path === "." ? one.folder : whole ? `${one.folder}/${one.path}` : one.path);
   const reason = (code: string) => (SKIPS.has(code) ? ` (${t(`process.undoSkip_${code}`)})` : "");
@@ -145,6 +149,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
     ...(unsaved?.unreadable ?? []).map((one) => where(one, true) + reason("unreadable"))];
   const certainRows = groupRows(shown?.certain ?? [], "certain");
   const changedRows = groupRows(shown?.changed ?? [], "changed");
+  const newRows = groupRows(shown?.new ?? [], "new");
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set());
   const flip = (k: string) => setFlipped((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
   const pairs = (rows: Row[]) => rows.filter((row) => flipped.has(row.key))
@@ -256,6 +261,11 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
           {(["secret", "maybe", "other"] as const).map((kind) => <Names key={kind} text={`process.undoUnsaved_${kind}`}
             names={(unsaved?.[kind] ?? []).map((one) => where(one))} count={info.unsaved_counts?.[kind] ?? 0} more={more}
             id={`undo-unsaved-${kind}`} className={kind === "secret" ? "text-[13.5px] leading-normal text-warning" : line} />)}
+          {(["replaces", "renamed", "maybe"] as const).map((kind) => <Names key={kind} text={`process.undoHeld_${kind}`}
+            names={(kept?.[kind] ?? []).map((one) => t(kind === "renamed" ? "process.undoWas" : "process.undoFrom",
+              { name: where(one), from: isolate(one.from) }))}
+            count={info.kept_counts?.[kind] ?? 0} more={more} id={`undo-held-${kind}`}
+            className={kind === "replaces" ? "text-[13.5px] leading-normal text-warning" : line} />)}
           <Names text="process.undoSkipped" names={notSaved} more={more} id="undo-skipped" className={line}
             count={(info.skipped?.length ?? 0) + (info.unsaved_counts?.unreadable ?? 0)} />
           {(info.later?.length ?? 0) > 0 && <p className={line}>{t("process.undoLaterRuns", { count: info.later!.length })}</p>}
@@ -269,9 +279,12 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
               flipped={flipped} flip={flip} more={more} />
             <TickList group="changed" rows={changedRows} count={info.counts?.changed ?? 0} shown={shown.changed.length}
               flipped={flipped} flip={flip} more={more} />
+            <TickList group="new" rows={newRows} count={info.counts?.new ?? 0} shown={shown.new?.length ?? 0} more={more} />
           </>}
           {(info.excluded?.length ?? 0) > 0 && <p className={line}>{t("process.undoExcluded", { names: info.excluded!.join(", ") })}</p>}
-        </> : <p className={line}>{info.running ? why("running") : info.restored_at ? why("already") : t("process.undoNoFiles")}</p>}
+        </> : info.exists && info.saved === false && notSaved.length > 0
+          ? <Names text="process.undoNothingSaved" names={notSaved} id="undo-nothing-saved" className={line} />
+          : <p className={line}>{info.running ? why("running") : info.restored_at ? why("already") : t("process.undoNoFiles")}</p>}
         {/* #1258: a file written outside the folders saved for the turn (a command let out of the sandbox) is never
             saved, so say so rather than leave a 0/0 to explain itself. */}
         <p className={line} data-testid="undo-work-folder-only">{t("process.undoWorkFolderOnly")}</p>

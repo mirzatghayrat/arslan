@@ -8,16 +8,22 @@ import { Button, Dialog } from "../kit";
 export type Failed = Omit<UndoneRun, "run_id">;
 
 const KEPT = ["changed", "with", "copy", "missing"] as const;
-export type Stayed = Record<(typeof KEPT)[number], string[]> & { git: boolean };
+type Moved = { path: string; from: string };
+export type Stayed = Record<(typeof KEPT)[number], string[]> & { git: boolean; renamed: Moved[]; only: Moved[]; trashed: Moved[] };
 
 /** What an undo left as it was although it was asked for (what couldn't be put back is `failedPaths`), or null when it
  *  all came back. `changed`: changed since the run; `copy`: its saved copy isn't as saved; `with`: the rest of a change
- *  that goes back whole or not at all; `missing`: not in the saved copy; `git`: the repository, kept. The runs come newest
+ *  that goes back whole or not at all; `missing`: not in the saved copy; `git`: the repository, kept; `renamed`, `only`:
+ *  is, or may be, the only copy of a file that wasn't saved; `trashed`: may be one too, in the Trash. The runs come newest
  *  first, so a path a later run kept and an earlier one then put back came back. */
 export function whatStayed(runs: Failed[]): Stayed | null {
   const why = new Map<string, (typeof KEPT)[number]>();
+  const held = new Map<string, NonNullable<Failed["held"]>[number]>();
+  const trashed: Moved[] = [];
   let git = false;
   for (const r of runs) {
+    for (const one of r.held ?? []) held.set(one.path, one);
+    trashed.push(...Object.entries(r.only_copy ?? {}).map(([path, from]) => ({ path, from })));
     for (const rel of [...(r.restored ?? []), ...(r.trashed ?? [])]) why.delete(rel);
     for (const unit of r.kept_whole ?? []) {
       git ||= unit.paths.some((rel) => rel === ".git" || rel.startsWith(".git/"));
@@ -29,9 +35,10 @@ export function whatStayed(runs: Failed[]): Stayed | null {
     for (const rel of r.not_saved ?? []) why.set(rel, "missing");
     git = r.git === "kept" || (git && r.git !== "restored" && r.git !== "trashed");
   }
-  if (!why.size && !git) return null;
+  if (!why.size && !git && !held.size && !trashed.length) return null;
   const of = (kind: string) => [...why].filter(([, one]) => one === kind).map(([rel]) => rel);
-  return { changed: of("changed"), with: of("with"), copy: of("copy"), missing: of("missing"), git };
+  return { changed: of("changed"), with: of("with"), copy: of("copy"), missing: of("missing"), git, trashed,
+    renamed: [...held.values()].filter((one) => one.renamed), only: [...held.values()].filter((one) => !one.renamed) };
 }
 
 /** Up to this many rows of a group are listed open; more are folded, always openable. The server names at most 200
@@ -55,10 +62,15 @@ export function Names({ text, names, count = names.length, id, className, more }
   </p>;
 }
 
-/** What stayed, a line for each reason. */
+/** What stayed, a line for each reason, and what went to the Trash though it may be an only copy. */
 export function StayedLines({ stayed, className }: { stayed: Stayed; className: string }) {
   const { t } = useTranslation();
+  const named = (key: string) => (one: Moved) => t(key, { name: isolate(one.path), from: isolate(one.from) });
   return <>
+    <Names text="process.undoOnlyCopy" names={stayed.trashed.map(named("process.undoFrom"))} id="undo-only-copy"
+      className="text-[13.5px] leading-normal text-warning" />
+    <Names text="process.undoHeld_renamed" names={stayed.renamed.map(named("process.undoWas"))} id="undo-kept-renamed" className={className} />
+    <Names text="process.undoHeld_maybe" names={stayed.only.map(named("process.undoFrom"))} id="undo-kept-maybe-only" className={className} />
     {KEPT.map((kind) => <Names key={kind} text={`process.undoKept_${kind}`} names={stayed[kind].map(isolate)}
       id={`undo-kept-${kind}`} className={className} />)}
     {stayed.git && <p className={className} data-testid="undo-kept-git">{t("process.undoKeptGit")}</p>}
