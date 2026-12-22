@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from typing import Any
 
+from arslan.llm import trajectory
 from arslan.models import LLMResponse
 
 
@@ -87,7 +88,7 @@ class BaseLLMProvider(ABC):
         its image on the streaming path only."""
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
         if history:
-            messages.extend(history)
+            messages.extend(trajectory.public(m) for m in history)
         messages.append({"role": "user", "content": user})
         return messages
 

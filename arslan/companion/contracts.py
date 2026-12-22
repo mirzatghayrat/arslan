@@ -226,7 +226,8 @@ class ContextReceipt(Contract):
     request_attempts: NonnegativeInt = 0
     provider_responses: NonnegativeInt = 0
     # One entry per model request of the turn: {"history": messages before the turn's own request, "finish": the
-    # provider's finish reason, "kind": "normal" | "carried_on" | "salvage", "output_limit": max_tokens as SENT}.
+    # provider's finish reason, "kind": "normal" | "carried_on" | "salvage", "output_limit": max_tokens as SENT,
+    # "effort": as sent, "images": pictures in the request as SENT, "pictures_read": those that went as text read here}.
     # Numbers and labels, never message text.
     requests: tuple[dict[str, str | int | None], ...] = ()
     # The repeat that ended the turn's research (ProgressPolicy.stopped_by). None: none did.

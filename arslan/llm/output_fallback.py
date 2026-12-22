@@ -95,8 +95,9 @@ _sent: ContextVar[dict | None] = ContextVar("output_limit_sent", default=None)
 
 def track() -> dict:
     """A holder the requests made from here on write their cap in (a child task shares it, as it would not a plain
-    ContextVar): `holder["limit"]` is the cap of the latest request, as it went out."""
-    holder: dict = {"limit": None, "effort": None}
+    ContextVar): `holder["limit"]` is the cap of the latest request, as it went out, `holder["images"]` how many
+    pictures it carried."""
+    holder: dict = {"limit": None, "effort": None, "images": None}
     _sent.set(holder)
     return holder
 
@@ -108,6 +109,17 @@ def _note_sent(payload: dict[str, Any]) -> None:
         holder["limit"] = value if isinstance(value, int) else None
         config = payload.get("output_config")
         holder["effort"] = config.get("effort") if isinstance(config, dict) else None
+        holder["images"] = _images_in(payload)
+
+
+def _images_in(payload: dict[str, Any]) -> int:
+    """The image parts in the messages of a request body, in any provider's shape (Claude's may sit in a tool result).
+    Only where a message holds its parts: a tool call's arguments are never read."""
+    def count(parts) -> int:
+        return sum((part.get("type") in ("image", "image_url") or "inline_data" in part)
+                   + (count(part.get("content")) if part.get("type") == "tool_result" else 0)
+                   for part in parts if isinstance(part, dict)) if isinstance(parts, list) else 0
+    return sum(count(m.get("content", m.get("parts"))) for m in payload.get("messages") or payload.get("contents") or ())
 
 
 async def send(fingerprint: str, payload: dict[str, Any],

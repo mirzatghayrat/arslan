@@ -8,7 +8,7 @@ from contextvars import ContextVar
 
 from arslan.aio import within
 from arslan.execution_budget import BudgetExceeded
-from arslan.llm import output_fallback
+from arslan.llm import output_fallback, trajectory
 from arslan.runtime_policy import FailureKind, exception_kind
 
 from server.orchestrator.answer_contract import GROUNDED_ANSWER_RULES
@@ -285,7 +285,8 @@ async def _note_salvage(resp, history: list[dict], sent: dict, kind: str) -> Non
     """The turn's receipt learns of this request: it carried `len(history)` earlier messages, and which salvage it is."""
     from server.services import personal_context
     await personal_context.note_request(history=len(history), finish=getattr(resp, "finish_reason", None),
-                                        kind=kind, output_limit=sent.get("limit"))
+                                        kind=kind, output_limit=sent.get("limit"), images=sent.get("images"),
+                                        pictures_read=trajectory.pictures_read(history))
 
 
 #: Set by `_marked` when the salvage that just ran was itself cut ("cut" or "window"); the caller reads it.
