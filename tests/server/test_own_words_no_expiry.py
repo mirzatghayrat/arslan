@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from arslan.companion.memory import MemoryActor, MemoryWrite, own_words
+from arslan.companion.memory import MemoryActor, MemoryWrite, decide_write, own_words
 from server.db.companion_models import MemoryEntry, MemoryRevision, MemorySource
 from server.db.models import MemoryProposal
 from server.orchestrator import untrusted
@@ -237,6 +237,15 @@ def test_whose_words_they_are():
         assert not own_words(write, actor)
 
 
+def test_whose_words_they_are_does_not_say_whether_they_take_effect():
+    says, text = SAYS[0]
+    actor, write = _asked(says.format(text)).actor("host"), MemoryWrite(content=text, kind="experience", scope=GLOBAL)
+    assert decide_write(write, actor).confirmation_kind == "explicit_user_request"
+    for less in ({"explicit_save_ref": None}, {"allow_global_save": False}):         # an edit; a chat in a project
+        held = replace(actor, **less)
+        assert own_words(write, held) and decide_write(write, held).status == "proposed"
+
+
 # ── 2. the same words again ────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("where", ["the same chat", "another chat", "no chat"])
@@ -275,17 +284,19 @@ async def test_words_again_that_must_wait_come_back_with_his_yes(store, where):
     assert (await _stored(landed))["core"] == "notes"
 
 
-async def test_a_set_that_is_full_holds_them_back(store, monkeypatch):
+@pytest.mark.parametrize("where", ["the same chat", "another chat"])
+async def test_a_set_that_is_full_holds_them_back(store, monkeypatch, where):
     entry_id = await _arslans(store)
     monkeypatch.setitem(memory_tools_v2.NOTE_SETS, "notes", ("experience", 60))
     async with repository() as repo:
         await repo.create(MemoryWrite(content="x" * 50, kind="experience", scope=GLOBAL, core="notes",
                                       sensitivity="sensitive", sensitive_acknowledged=True), USER)
-    await _keep(_ctx(), ARSLANS[0])
+    landed = await _keep(_ctx() if where == "the same chat" else _ctx("task-b"), ARSLANS[0])
     assert not await _sent(ARSLANS[0])
     async with store() as db:
         [proposal] = await db.scalars(select(MemoryProposal))
-    assert proposal.status == "pending" and proposal.target_entry_id == entry_id
+    assert proposal.status == "pending" and proposal.target_entry_id == landed
+    assert (landed == entry_id) == (where == "the same chat")          # another chat isn't told of a note it can't see
 
 
 @pytest.mark.parametrize("where", ["the same chat", "another chat", "no chat"])
@@ -312,6 +323,8 @@ async def test_arslans_words_again_leave_a_date_he_chose(store, days):
     await _went_by(store, entry_id, days)
     async with repository() as repo:
         await repo.create(MemoryWrite(content=ARSLANS[0], kind="experience", scope=GLOBAL), HOST)
+    landed = await _learn(_ctx("task-b"), ARSLANS[0])           # not in view in a chat: a note of its own, which waits
+    assert (landed == entry_id) == (days == 0)
     assert await _review(store, entry_id) == (chosen - timedelta(days=days)).replace(tzinfo=None)
 
 

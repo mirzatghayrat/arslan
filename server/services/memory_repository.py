@@ -355,10 +355,10 @@ class MemoryRepository:
         return await self.present(entry, **({"proposal_id": proposal_id, "reason": reason} if proposal_id else {}))
 
     async def _only_due(self, rows, write: MemoryWrite, actor: MemoryActor, shows):
-        """The entry in `rows` that `shows` would show but for a review date `_again` may change, or None."""
+        """The entry in `rows`, none of which `shows` shows, that it would show but for a review date `_again` may
+        change, or None."""
         for row in rows:
-            if (row.status != "active" or row.review_at is None or row.review_at > datetime.utcnow()
-                    or not own_words(write, actor) and await self._users_date(row)):
+            if row.review_at is None or not own_words(write, actor) and await self._users_date(row):
                 continue
             date, row.review_at = row.review_at, None
             await self.db.flush()
