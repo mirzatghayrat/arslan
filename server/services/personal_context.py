@@ -203,13 +203,14 @@ _turn_receipt: ContextVar[tuple[str, str] | None] = ContextVar("turn_receipt", d
 
 
 async def note_request(*, history: int, finish: str | None, kind: str, output_limit: int | None = None,
-                       effort: str | None = None) -> None:
+                       effort: str | None = None, images: int | None = None, pictures_read: int = 0) -> None:
     """One model request of this turn, on the turn's receipt: how many messages of the conversation it carried before
-    the turn's own request, how the provider ended it, which kind it was (normal, carried_on, salvage) and the output
-    limit really sent. Counts and labels only. Never raises: a receipt that can't be written is not a reason to
+    the turn's own request, how the provider ended it, which kind it was (normal, carried_on, salvage), the output
+    limit really sent, how many pictures the request carried (None: not known) and how many went as the text this Mac
+    read off them instead. Counts and labels only. Never raises: a receipt that can't be written is not a reason to
     fail a turn."""
     entry = json.dumps({"history": int(history), "finish": finish, "kind": kind, "output_limit": output_limit,
-                        "effort": effort})
+                        "effort": effort, "images": images, "pictures_read": pictures_read})
     await _on_receipt(func.json_insert, "$.requests[#]", func.json(entry))
 
 
