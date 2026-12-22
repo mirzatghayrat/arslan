@@ -7,7 +7,7 @@
  * The box is styled inline because an exported reply (`buildStandaloneHtml`) carries its markup without the stylesheet.
  * That file has no script either, so it hides the copy button (`data-copy-code`).
  */
-import { useCallback, useState } from 'react';
+import { createContext, useCallback, useContext, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy } from 'lucide-react';
 import HighlightedCode from './HighlightedCode';
@@ -16,6 +16,11 @@ import HighlightedCode from './HighlightedCode';
 // sideways; a fence of code keeps its horizontal scroll, as Claude and ChatGPT do. No language at all counts as prose.
 const PROSE_FENCES = new Set(['', 'text', 'txt', 'plaintext', 'markdown', 'md']);
 const SHELL_FENCES = new Set(['sh', 'bash', 'zsh', 'fish', 'shell', 'console']);
+/** Whether the block is in the part of a reply still being written (MessageBody). Its shape must not change under the reader: the
+ *  place for the numbers is kept from the first line, and nothing is named until there is code, since the language's name may be
+ *  half written until then. */
+export const GrowingBlock = createContext(false);
+
 /** The fewest lines that get numbers. A diff has its own marks at the start of each line. */
 const NUMBERED_FROM = 5;
 
@@ -50,7 +55,11 @@ export default function CodeBlock({ code, lang, className }: { code: string; lan
   const prose = PROSE_FENCES.has(name);
   const shell = SHELL_FENCES.has(name);
   const lines = code.replace(/\n$/, '').split('\n').length;
-  const numbered = !prose && !shell && name !== 'diff' && lines >= NUMBERED_FROM;
+  const growing = useContext(GrowingBlock);
+  const nameless = growing && !code;
+  const numbers = !prose && !shell && name !== 'diff';
+  const numbered = numbers && lines >= NUMBERED_FROM;
+  const column = numbered || (numbers && growing);
 
   const body = (
     <pre className="md-code" style={{
@@ -58,7 +67,7 @@ export default function CodeBlock({ code, lang, className }: { code: string; lan
       margin: 0,
       flex: 1,
       minWidth: 0,
-      padding: shell ? '11px 0 11px 14px' : `0 14px 13px ${numbered ? 0 : 14}px`,
+      padding: shell || nameless ? '11px 0 11px 14px' : `0 14px 13px ${column ? 0 : 14}px`,
       background: 'none',
       overflowX: 'auto',
       color: 'var(--color-foreground)',
@@ -77,7 +86,7 @@ export default function CodeBlock({ code, lang, className }: { code: string; lan
       overflow: 'hidden',
       ...(shell ? { display: 'flex', alignItems: 'flex-start' } : {}),
     }}>
-      {shell ? <>{body}<div style={{ padding: '6px 6px 0 4px' }}><CopyCode code={code} /></div></> : (
+      {nameless ? body : shell ? <>{body}<div style={{ padding: '6px 6px 0 4px' }}><CopyCode code={code} /></div></> : (
         <>
           <div data-testid="code-header" style={{
             display: 'flex',
@@ -99,10 +108,12 @@ export default function CodeBlock({ code, lang, className }: { code: string; lan
             <CopyCode code={code} />
           </div>
           <div style={{ display: 'flex' }}>
-            {numbered ? (
+            {column ? (
               <div data-testid="code-numbers" aria-hidden="true" style={{
                 ...TEXT,
                 flexShrink: 0,
+                boxSizing: 'border-box',
+                minWidth: 'calc(2ch + 28px)',
                 padding: '0 14px 13px',
                 textAlign: 'right',
                 whiteSpace: 'pre',
@@ -110,7 +121,7 @@ export default function CodeBlock({ code, lang, className }: { code: string; lan
                 userSelect: 'none',
                 WebkitUserSelect: 'none',
               }}>
-                {Array.from({ length: lines }, (_, i) => i + 1).join('\n')}
+                {numbered ? Array.from({ length: lines }, (_, i) => i + 1).join('\n') : null}
               </div>
             ) : null}
             {body}
