@@ -134,6 +134,14 @@ async def test_a_note_past_its_review_date_that_has_nothing_to_do_with_the_reque
     assert receipt.past_review == 0 and receipt.filter_reasons == ("no_shared_term",)
 
 
+async def test_a_note_past_its_review_date_matches_as_a_live_one_does(store):
+    """By meaning too: the index alone doesn't find "layout" for a design."""
+    await note("Every layout is orange")
+    await note("Every layout is wide", review_at=PAST)
+    receipt = (await look("Please design a poster")).receipt
+    assert (receipt.matched, receipt.past_review) == (1, 1)
+
+
 async def test_a_copy_of_a_note_that_went_is_not_counted(store):
     """The same words, once past their date and once live, are one statement, and it went."""
     await note("The zeppelin is moored", review_at=PAST)
