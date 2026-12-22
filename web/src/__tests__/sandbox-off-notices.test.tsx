@@ -133,7 +133,9 @@ describe("Settings: the note under the sandbox switch", () => {
     const { rerender } = render(<AdvancedSection {...base} terminalSandboxEnabled={true} />);
     expect(screen.queryByTestId("settings-terminal-sandbox-off-note")).toBeNull();
     rerender(<AdvancedSection {...base} terminalSandboxEnabled={false} />);
-    expect(screen.getByTestId("settings-terminal-sandbox-off-note").textContent).toBe("settings.terminalSandboxOffNote");
+    const note = screen.getByTestId("settings-terminal-sandbox-off-note");
+    expect(note.textContent).toBe("settings.terminalSandboxOffNote");
+    expect(note.classList.contains("text-danger")).toBe(true);   // the same state as the strip's notice, the same colour
   });
 });
 
