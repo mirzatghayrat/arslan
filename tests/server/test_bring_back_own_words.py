@@ -199,6 +199,17 @@ async def test_words_he_wrote_over_arslans_come_back_also_after_a_pause(store):
     assert await _batch() == [entry_id]
 
 
+async def test_a_proposal_he_turned_down_is_not_his_version(store):
+    entry_id = await _dated(store, await _keep(_ctx(), ARSLANS[0]), 0)
+    await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0] + " or two", external=True)
+    async with repository() as repo:
+        await repo.resolve_proposal((await repo.db.scalars(select(MemoryProposal))).one().id, accept=False, actor=USER)
+    await _edited(entry_id, TEXT)
+    await _carried(store, entry_id)
+    await _step(store)
+    assert await _batch() == [entry_id]
+
+
 @pytest.mark.parametrize("how", ["only its use", "his yes to Arslan's edit", "Arslan's own edit"])
 async def test_a_version_of_his_with_arslans_words_does_not_count(store, how):
     entry_id = await _dated(store, await _keep(_ctx(), ARSLANS[0]), 0)
@@ -233,7 +244,8 @@ async def test_a_note_whose_message_is_gone_stays_out(store, gone):
 
 
 @pytest.mark.parametrize("damage", ["memory_sources SET source_ref = '{'", "memory_sources SET source_ref = '[1]'",
-                                    "memory_revisions SET created_at = 'then'", "memory_entries SET review_at = 'soon'"])
+                                    "memory_revisions SET created_at = 'then'", "memory_entries SET review_at = 'soon'",
+                                    "memory_entries SET review_at = '2026-01-01T00:00:00+00:00'"])
 async def test_what_cannot_be_read_stays_out_and_stops_nothing(store, damage):
     await _his(store)
     async with store.kw["bind"].begin() as conn:

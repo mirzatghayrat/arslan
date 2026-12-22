@@ -38,7 +38,7 @@ def _rows(connection, sql: str, *args) -> list[dict]:
 def _time(value) -> datetime | None:
     """None for what can't be read, here and in `_json`: it shows nothing, and it must not stop the app from starting."""
     try:
-        return datetime.fromisoformat(value)
+        return datetime.fromisoformat(value).replace(tzinfo=None)
     except (TypeError, ValueError):
         return None
 
