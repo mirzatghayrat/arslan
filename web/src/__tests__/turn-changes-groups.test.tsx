@@ -260,7 +260,7 @@ describe("the changes lists' pieces", () => {
     const w = (workbenchMessages as Record<string, Record<string, string>>)[lang];
     for (const key of ["undoLegacy", "undoReplacedTrash", "undoPartly", "undoInTrash", "undoUnconfirmed", "undoNoTrash",
       "undoRepository", "undoMove",
-      "undoUnsorted", "undoGroup_certain", "undoGroup_changed", "undoChangedNote", "undoShowAll", "undoMore", "undoDoneTrash",
+      "undoUnsorted", "undoGroup_certain", "undoGroup_changed", "undoChangedNote", "undoShowAll", "undoMore", "undoDoneTrash_one", "undoDoneTrash_other",
       "undoTree_other"]) {
       expect(p[key]).toBeTruthy();
     }

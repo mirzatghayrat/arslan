@@ -108,7 +108,7 @@ async def test_a_folder_that_could_not_be_read_is_named(ws):
         (ws / "closed").chmod(0o755)
 
 
-async def test_a_folder_that_was_skipped_keeps_its_reason_and_the_old_shape(ws, tmp_path, monkeypatch):
+async def test_a_folder_that_was_skipped_keeps_its_reason_and_says_whether_the_turn_wrote_into_it(ws, tmp_path, monkeypatch):
     other = (tmp_path / "other")
     other.mkdir()
     monkeypatch.setattr(checkpoints, "_same_volume", lambda root, _: root != other.resolve())
@@ -116,7 +116,21 @@ async def test_a_folder_that_was_skipped_keeps_its_reason_and_the_old_shape(ws, 
     (ws / "notes.md").write_text("after")
     await checkpoints.finish(8)
     out = checkpoints.summary(8, 0)
-    assert out["skipped"] == [{"path": str(other.resolve()), "reason": "other_volume"}] and out["unsaved"] == NONE
+    skipped = {"path": str(other.resolve()), "reason": "other_volume"}
+    assert out["skipped"] == [{**skipped, "wrote": False}] and out["unsaved"] == NONE
+
+    async def wrote(run_id: int, written=None, command=None, cwd=other) -> bool:
+        await checkpoints.ensure(run_id, [ws, other.resolve()], written=written)
+        if command:
+            await checkpoints.note_command(run_id, cwd, 1.0, 2.0, command)
+        await checkpoints.finish(run_id)
+        [one] = checkpoints.summary(run_id, 0)["skipped"]
+        return one["wrote"]
+    assert await wrote(20, written=other / "made.txt") is True                # a file tool
+    assert await wrote(21, written=ws / "notes.md") is False
+    assert await wrote(22, command="cp a b") is True                           # a command run there that may write
+    assert await wrote(23, command="ls -la") is False                          # one that only reads
+    assert await wrote(24, command="cp a b", cwd=ws) is False                  # elsewhere
 
 
 async def test_a_record_that_cant_tell_says_only_that_they_were_never_copied(ws):

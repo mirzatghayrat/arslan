@@ -98,7 +98,8 @@ export interface RunCheckpoint {
   exists: boolean;
   changed?: number;
   created?: number;
-  skipped?: { path: string; reason: string }[];
+  /** `wrote`: the turn wrote into it, as far as its record tells. */
+  skipped?: { path: string; reason: string; wrote?: boolean }[];
   excluded?: string[];
   later?: number[];
   /** #1258: how many of `later` ran in another conversation (a scheduled task's included). */

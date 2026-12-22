@@ -4,6 +4,7 @@
  * back, the message is the short one it always was.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-i18next", () => ({
@@ -16,11 +17,12 @@ vi.mock("../components/kit", async (orig) => ({ ...(await orig<object>()), toast
 
 import { ApiError } from "../api/client";
 import type { RunCheckpoint } from "../api/client.types";
+import { UndoResultHost, afterUndoResult, useUndoResult } from "../components/reply/UndoResult";
 import UndoTurnSheet, { TURN_UNDONE_EVENT } from "../components/reply/UndoTurnSheet";
 import { formatUiDateTime } from "../lib/localeFormatting";
 import { processMessages } from "../locales/process";
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); useUndoResult.setState({ shown: null, tries: {} }); });
 
 const NONE = { secret: [], maybe: [], other: [], unreadable: [] };
 const ZERO = { secret: 0, maybe: 0, other: 0, unreadable: 0 };
@@ -32,7 +34,18 @@ const BOX: RunCheckpoint = {
 const row = (path: string, folder = "/w") => ({ folder, path });
 /** A line's text without the marks that keep a file name's own direction (isolate). */
 const text = (id: string) => screen.getByTestId(id).textContent!.replace(/[\u2066-\u2069]/g, "");
-const open = (info: RunCheckpoint, onClose = vi.fn()) => { render(<UndoTurnSheet runId={7} info={info} onClose={onClose} />); return onClose; };
+/** The sheet as its owners hold it (gone once closed), and the result's place outside it (App). */
+function Owner({ info, onClose }: { info: RunCheckpoint; onClose: () => void }) {
+  const [on, setOn] = useState(true);
+  return <>{on && <UndoTurnSheet runId={7} info={info} onClose={() => { setOn(false); onClose(); }} />}<UndoResultHost /></>;
+}
+const open = (info: RunCheckpoint, onClose = vi.fn()) => { render(<Owner info={info} onClose={onClose} />); return onClose; };
+const undoRuns = async (runs: object[], info = BOX) => {
+  undoTurn.mockResolvedValue({ run_id: 7, later: [], runs });
+  open(info);
+  fireEvent.click(screen.getByTestId("undo-files"));
+  await waitFor(() => expect(undoTurn).toHaveBeenCalled());
+};
 const undoFiles = async (run: object, info = BOX) => {
   undoTurn.mockResolvedValue({ run_id: 7, later: [], runs: [{ run_id: 7, restored: [], trashed: [], failed: [], not_saved: [],
     user_changed: [], kept_whole: [], trash: {}, git: null, ...run }] });
@@ -96,6 +109,12 @@ describe("before the click", () => {
   });
 });
 
+it("the buttons, with until when it works, stay in view: they are outside the text that scrolls", () => {
+  open({ ...BOX, conversation: true, reason: null, last_message_id: 3, expires_at: "2026-12-29T03:04:05" });
+  const scrolls = screen.getByTestId("undo-files-line").closest(".overflow-auto")!;
+  for (const id of ["undo-cancel", "undo-files", "undo-both", "undo-until"]) expect(scrolls.contains(screen.getByTestId(id))).toBe(false);
+});
+
 describe("after the click", () => {
   it("everything came back: the short message, and the sheet closes", async () => {
     const closed = await undoFiles({ restored: ["a.md"], git: "restored" });
@@ -104,23 +123,27 @@ describe("after the click", () => {
     expect(screen.queryByTestId("undo-stayed")).toBeNull();
   });
 
-  it("a file changed since is named, and the sheet stays until it is read", async () => {
+  it("a file changed since is named, and the list stays until it is read", async () => {
     const closed = await undoFiles({ restored: ["a.md"], trash: { "a.md": "a 2.md" }, user_changed: ["b.md"] });
     await screen.findByTestId("undo-stayed");
     expect(text("undo-kept-changed")).toBe('process.undoKept_changed:{"names":"b.md"}');
-    expect(text("undo-result")).toBe('process.undoDoneTrash:{"count":1}');
+    expect(text("undo-result-line")).toBe('process.undoDoneTrash:{"count":1}');
     expect(screen.getByText("process.undoStayedTitle")).toBeTruthy();
     expect(toast).not.toHaveBeenCalled();
-    expect(closed).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("undo-files")).toBeNull();        // it is undone: nothing to press again
+    expect(closed).toHaveBeenCalled();                            // it is undone: nothing to press again
+    expect(screen.queryByTestId("undo-files")).toBeNull();
+    const after = vi.fn();                                        // Overview takes the focus back only then
+    afterUndoResult(after);
+    expect(after).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("undo-close"));
-    expect(closed).toHaveBeenCalled();
+    expect(screen.queryByTestId("undo-stayed")).toBeNull();
+    expect(after).toHaveBeenCalledTimes(1);
   });
 
   it("nothing came back: it doesn't say undone", async () => {
     await undoFiles({ user_changed: ["a.md"] });
     await screen.findByTestId("undo-stayed");
-    expect(screen.queryByTestId("undo-result")).toBeNull();
+    expect(screen.queryByTestId("undo-result-line")).toBeNull();
   });
 
   it("a kept .git is named, from its own answer or as part of one change", async () => {
@@ -168,7 +191,7 @@ describe("after the click", () => {
     expect(screen.getByTestId("undo-files")).toBeTruthy();
   });
 
-  it("both: the conversation is replaced when the list is closed, for the reply that holds the sheet goes with it", async () => {
+  it("both: the conversation is replaced at once, before the list is read", async () => {
     const seen = vi.fn();
     window.addEventListener(TURN_UNDONE_EVENT, seen);
     const conversation = { conversation_id: "c1", messages: 2, later_turns: 0, facts: 0, history: [] };
@@ -176,11 +199,44 @@ describe("after the click", () => {
     const closed = open({ ...BOX, conversation: true, reason: null, last_message_id: 3 });
     fireEvent.click(screen.getByTestId("undo-both"));
     await screen.findByTestId("undo-stayed");
-    expect(seen).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("undo-close"));
-    window.removeEventListener(TURN_UNDONE_EVENT, seen);
     expect((seen.mock.calls[0][0] as CustomEvent).detail).toEqual(conversation);
     expect(closed).toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("undo-close"));
+    window.removeEventListener(TURN_UNDONE_EVENT, seen);
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it("a retry also says what the first try kept and put in the Trash, also when the sheet was closed between", async () => {
+    // The later run went back whole on the first try, so the server's second answer no longer has it.
+    await undoRuns([{ run_id: 9, user_changed: ["b.md"], not_saved: [".env"], trash: { "c.md": "c.md" }, restored: ["c.md"] },
+      { run_id: 7, failed: ["a.md"], user_changed: ["d.md"] }]);
+    await screen.findByTestId("undo-not-back");
+    cleanup();
+    undoTurn.mockReset();
+    await undoRuns([{ run_id: 7, restored: ["a.md", "d.md"], trash: { "a.md": "a.md" } }]);
+    await screen.findByTestId("undo-stayed");
+    expect(text("undo-kept-changed")).toBe('process.undoKept_changed:{"names":"b.md"}');
+    expect(text("undo-kept-missing")).toContain(".env");
+    expect(text("undo-result-line")).toBe('process.undoDoneTrash:{"count":2}');
+    cleanup();
+    useUndoResult.setState({ shown: null });
+    await undoRuns([{ run_id: 7, restored: ["a.md"] }]);                  // the tries went with the undo they ended in
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("process.undoDone"));
+  });
+
+  it("a folder that wasn't saved is repeated when the turn wrote into it, with the files that may have changed", async () => {
+    const maybe = { unsaved: { ...NONE, maybe: [row(".env")] }, unsaved_counts: { ...ZERO, maybe: 1 } };
+    const skipped = { path: "/w2", reason: "too_large" };
+    await undoRuns([{ run_id: 7, restored: ["a.md"] }], { ...BOX, ...maybe, skipped: [{ ...skipped, wrote: true }, { ...skipped, path: "/w3", wrote: false }] });
+    await screen.findByTestId("undo-stayed");
+    expect(text("undo-kept-skipped")).toBe('process.undoSkipped:{"names":"/w2 (process.undoSkip_too_large)"}');
+    expect(text("undo-kept-maybe")).toBe('process.undoUnsaved_maybe:{"names":".env"}');
+    expect(toast).not.toHaveBeenCalled();
+    cleanup();
+    useUndoResult.setState({ shown: null });
+    await undoRuns([{ run_id: 7, restored: ["a.md"] }], { ...BOX, ...maybe, skipped: [{ ...skipped, wrote: false }] });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("process.undoDone"));
+    expect(screen.queryByTestId("undo-stayed")).toBeNull();
   });
 
   it("the conversation failed after the files: what was kept is still named", async () => {
@@ -189,7 +245,7 @@ describe("after the click", () => {
     open({ ...BOX, conversation: true, reason: null, last_message_id: 3 });
     fireEvent.click(screen.getByTestId("undo-both"));
     await screen.findByTestId("undo-stayed");
-    expect(text("undo-result")).toBe("process.undoConversationFailed");
+    expect(text("undo-result-line")).toBe("process.undoConversationFailed");
     expect(text("undo-kept-missing")).toContain(".env");
   });
 });
@@ -201,6 +257,8 @@ it("all six languages have every new line, with its names", () => {
     const words = all as Record<string, string>;
     for (const key of keys) expect(words[key], `${lang} ${key}`).toContain("{{names}}");
     expect(words.undoUntil, lang).toContain("{{date}}");
+    for (const n of ["one", "other"]) expect(words[`undoDoneTrash_${n}`], `${lang} ${n}`).toBeTruthy();
+    expect(words.undoDoneTrash_other, lang).toContain("{{count}}");
     for (const key of ["undoStayedTitle", "undoKeptGit", "undoSkip_too_large", "undoSkip_low_disk", "undoSkip_other_volume",
       "undoSkip_unreadable"]) expect(words[key], `${lang} ${key}`).toBeTruthy();
   }

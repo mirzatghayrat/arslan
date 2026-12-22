@@ -30,6 +30,7 @@ import { useSettingsStore } from "../stores/settingsStore";
 import { useWorkbench } from "../stores/workbenchStore";
 import { _resetChipCatalogs, ringRows } from "../components/models/ConversationModelChip";
 import Workbench from "../components/workbench/Workbench";
+import { UndoResultHost } from "../components/reply/UndoResult";
 import { CHANGES_MS, connectorSummary, newestFirst, PATHS_SHOWN } from "../components/workbench/OverviewTab";
 import { ApiError } from "../api/client";
 
@@ -294,6 +295,23 @@ describe("Changes after review (④参谋, PR 545)", () => {
     fireEvent.click(await screen.findByTestId("undo-files"));
     await waitFor(() => expect(client.api.undoTurn).toHaveBeenCalledWith(12, "files", undefined, [], []));
     await waitFor(() => expect(files.changes.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("workbench.chH"));
+  });
+
+  it("the focus stays in the list of what stayed until it is closed, then comes back to the section", async () => {
+    files.changes.mockImplementation(async () => ({ turns: [turn(12, ["a.txt"], client.api.undoTurn.mock.calls.length > 0)] }));
+    client.api.runCheckpoint.mockResolvedValue(info);
+    client.api.undoTurn.mockResolvedValue({ runs: [{ run_id: 12, user_changed: ["a.txt"] }] });
+    useWorkbench.getState().show("overview");
+    render(<UndoResultHost />);
+    mount();
+    fireEvent.click(await screen.findByTestId("overview-undo-12"));
+    fireEvent.click(await screen.findByTestId("undo-files"));
+    const list = await screen.findByTestId("undo-result");
+    await waitFor(() => expect(files.changes.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(list.contains(document.activeElement)).toBe(true);
+    fireEvent.click(screen.getByTestId("undo-close"));
     await waitFor(() => expect(document.activeElement?.textContent).toBe("workbench.chH"));
   });
 

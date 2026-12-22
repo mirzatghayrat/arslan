@@ -1157,6 +1157,14 @@ def _unsaved(records: list[dict]) -> dict[str, list[dict]]:
     return {name: [{"folder": folder, "path": rel} for folder, rel in pairs] for name, pairs in found.items()}
 
 
+def _wrote_in(data: dict, entry: dict) -> bool:
+    """Whether the run wrote into a folder that wasn't saved, as far as its record tells: a file tool's write there, or
+    a command run in it that may write (`_read_command`)."""
+    root = Path(entry["path"])
+    return bool(entry.get("claimed")) or any(
+        one.get("may_write") and Path(one["cwd"]).is_relative_to(root) for one in data.get("commands", []))
+
+
 def summary(run_id: int, not_before: float, full: bool = False) -> dict:
     """What GET /runs/{id}/checkpoint answers. A copy made before `not_before` (the run's start) is an
     earlier run's under the same id, so it is not this run's.
@@ -1209,7 +1217,8 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
         "counts": {name: len(rows) for name, rows in listed.items()},
         "changed": sum(1 for one in left if one["saved"] is not None),
         "created": sum(1 for one in left if one["saved"] is None),
-        "skipped": [{"path": entry["path"], "reason": entry["skipped"]} for entry in roots if entry["skipped"]],
+        "skipped": [{"path": entry["path"], "reason": entry["skipped"], "wrote": _wrote_in(data, entry)}
+                    for entry in roots if entry["skipped"]],
         "excluded": sorted({name for entry in roots for name in entry["excluded"]}),
         "unsaved": {name: rows if full else rows[:SHOWN] for name, rows in unsaved.items()},
         "unsaved_counts": {name: len(rows) for name, rows in unsaved.items()},
