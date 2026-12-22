@@ -173,11 +173,17 @@ describe("the line under a finished reply", () => {
     expect(screen.queryByTestId("pill-failed")).toBeNull();
   });
 
-  it("the line's description names every kind used, and which failed or was stopped", () => {
+  it("the button's name says every kind used, and which failed or was stopped; so does its hover text", () => {
     render(<StepPill summary={{ ...summary, failed: 2, sandboxed: 1 }} open={false} onToggle={vi.fn()}
       tools={tools(["list_dir"], ["run_command", true], ["web_search", false, true])} />);
-    expect(screen.getByTestId("reply-steps")).toHaveAttribute("title", 'process.ra_used:{"list":"process.ra_kind_folder'
-      + 'process.group_joinprocess.ra_kind_command · process.ra_tagFailedprocess.group_joinprocess.ra_kind_web · process.ra_tagSandbox"}');
+    const used = 'process.ra_used:{"list":"process.ra_kind_folder'
+      + 'process.group_joinprocess.ra_kind_command · process.ra_tagFailedprocess.group_joinprocess.ra_kind_web · process.ra_tagSandbox"}';
+    const line = screen.getByTestId("reply-steps");
+    expect(line).toHaveAttribute("title", used);
+    expect(line).toHaveAccessibleName(expect.stringContaining(used));
+    expect(line).toHaveAccessibleName(expect.stringContaining('process.failed:{"count":1}'));
+    // the counts themselves are on screen, not only in the name
+    expect(screen.getByTestId("pill-text")).toHaveTextContent('process.failed:{"count":1} · process.ra_sandboxed:{"count":1}');
   });
 
   it("the model name stays at the row's right, after the pill", () => {

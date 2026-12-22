@@ -6,27 +6,59 @@ const ROWS_PX = 212;
 const OPEN_PX = 380;
 const FADE = 26;
 
+/** The nearest box around `el` that scrolls (the conversation). */
+function scrollerOf(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) return p;
+  return null;
+}
+
 /**
  * The framed box a list of steps is read in: about six rows, the rest by scrolling inside it, so opening a long turn
  * doesn't push the conversation away. An edge fades while there is more past it (a mask, so it sits on any ground).
  * `whole`: no height limit and no fade. A card that waits for the user is drawn at its step, and the user must be able to
- * see it whole without scrolling a small box.
+ * see it whole without scrolling a small box. Once lifted, the limit stays off until the list is closed: the answer to the
+ * card must not make the list shrink under the reader.
+ * On opening, a failed or stopped step further down is brought into sight when none is among the rows shown first.
  * `follow`: a running turn's list stays at its newest step, unless the reader has scrolled up.
  */
-export default function StepBox({ children, whole = false, follow = false, openRow = null, count }: {
+export default function StepBox({ children, whole: cardWaits = false, follow = false, openRow = null, count }: {
   children: ReactNode; whole?: boolean; follow?: boolean; openRow?: number | null; count: number;
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  const lastTop = useRef(0);
+  const placed = useRef(false);
+  const [lifted, setLifted] = useState(cardWaits);
+  if (cardWaits && !lifted) setLifted(true);
+  const whole = cardWaits || lifted;
   const [edge, setEdge] = useState({ up: false, down: false });
   const measure = useCallback(() => {
     const el = ref.current;
     if (!el) return;
     const up = el.scrollTop > 3, down = el.scrollTop + el.clientHeight < el.scrollHeight - 3;
     atEnd.current = !down;
+    lastTop.current = el.scrollTop;
     setEdge((e) => (e.up === up && e.down === down ? e : { up, down }));
   }, []);
+  // The limit comes off: the rows that were scrolled out above come back, so the conversation moves by as much and the
+  // reader's row stays where it was.
+  useLayoutEffect(() => {
+    const el = ref.current, by = lastTop.current;
+    if (!whole || !el || !by) return;
+    const outer = scrollerOf(el);
+    if (outer) outer.scrollTop += by;
+    lastTop.current = 0;
+  }, [whole]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !count || placed.current) return;
+    placed.current = true;
+    if (follow || whole) return;
+    const at = (row: HTMLElement) => row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+    const bad = [...el.querySelectorAll<HTMLElement>('[data-state="error"], [data-state="sandbox"]')];
+    if (bad.length && at(bad[0]) + bad[0].offsetHeight > el.clientHeight - FADE) el.scrollTop = at(bad[0]) - FADE;
+  }, [count, follow, whole]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && follow && atEnd.current) el.scrollTop = el.scrollHeight;

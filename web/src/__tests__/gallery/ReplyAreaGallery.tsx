@@ -36,6 +36,7 @@ const LIST: ProcessEntry[] = [
 ];
 
 const LONG_REPLY = "季度报告已经导出成 PDF，也复制到了共享文件夹。两边的文件大小一样。";
+const LONG_OK = Array.from({ length: 12 }, (_, i) => cmd(`wc -l 第${i + 1}章.md`, "ok"));
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return <section className="flex flex-col gap-2" data-shot={title}>
@@ -71,6 +72,13 @@ export default function ReplyAreaGallery() {
             summary: { steps: 13, failed: 3, sandboxed: 1, ms: 48000, tools: failedTools, usage: { tokens_in: 1200, tokens_out: 300, tokens_total: 1500,
               estimated: false, usd: 0.01, models: [{ model: "sample-model", provider: "sample" }] } } }} />
         </div></Card>
+        <Card title="E a long list that failed at its last step, in a conversation that scrolls">
+          <div className="h-[420px] overflow-y-auto" data-testid="gallery-scroll">
+            {[0, 1, 2].map((i) => <p key={i} className="mb-4 text-[14px]">{LONG_REPLY}</p>)}
+            <ReplyFooter latest text={LONG_REPLY} process={{ runId: null, entries: [...LONG_OK, LIST[2]],
+              summary: { steps: 13, failed: 1, ms: 48000, tools: failedTools, usage: null } }} />
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <p key={i} className="mt-4 text-[14px]">{LONG_REPLY}</p>)}
+          </div></Card>
       </div>
     </div>
   );

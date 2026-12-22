@@ -7,7 +7,7 @@ import type { PlanProgress } from "../../lib/plan";
 /**
  * The one line under a finished reply that says what the turn did: "5 steps · 41 s", quiet text and a chevron, no fill
  * and no icons (the owner's window mock, 2026-12-22, in place of board New-5's row of icons). Which kinds of things the
- * turn used, and which of them failed or was stopped, is the line's description, on hover and for a screen reader.
+ * turn used, and which of them failed or was stopped, is in the button's name for a screen reader, and shown on hover.
  * A failed step is counted in neutral grey (#1361: a step that did not work is routine, not an alarm); the opened list
  * marks that step red. One the sandbox stopped is counted in words of its own.
  * Every word comes from the program's record (the run's steps), never from the model's text.
@@ -32,6 +32,7 @@ export default function StepPill({ summary, tools, open, onToggle, plan }: {
         {plan && <> · <span className={plan.done < plan.total ? "font-medium text-foreground/80" : undefined} data-testid="pill-plan"
           data-complete={plan.done >= plan.total ? "" : undefined}>{t("process.planOf", { done: plan.done, total: plan.total })}</span></>}
       </span>
+      {used && <span className="sr-only" data-testid="pill-used"> · {used}</span>}
       <ChevronDown className={`h-3 w-3 shrink-0 text-subtle-foreground transition-transform duration-150 motion-reduce:transition-none ${open ? "rotate-180" : ""}`} aria-hidden />
     </button>
   );

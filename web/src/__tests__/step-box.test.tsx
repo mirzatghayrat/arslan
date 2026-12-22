@@ -65,8 +65,39 @@ describe("the box of a long list", () => {
   });
 });
 
+describe("a failed step in a long list", () => {
+  /** Row i sits at i * 32 in the list, moved by the box's scroll. */
+  const layout = () => vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const i = screen.queryAllByTestId("process-step").indexOf(this);
+    const top = i < 0 ? 0 : i * 32 - box().scrollTop;
+    return { top, bottom: top + 32, left: 0, right: 0, width: 0, height: 32, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+  });
+  const failedAt = (...at: number[]) => many(14).map((e, i) => (at.includes(i) ? { ...e, status: "error" as const,
+    detail: { view: "command", command: "x", exit_code: 1 } } : e));
+
+  it("at the end: opening the list brings it into sight, and it is marked", () => {
+    rows = 14;
+    layout();
+    render(<Timeline boxed runKey="7" entries={failedAt(13)} />);
+    const top = 13 * 32 - box().scrollTop;
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top + 32).toBeLessThanOrEqual(box().clientHeight);
+    expect(screen.getAllByTestId("process-step")[13]).toHaveAttribute("data-state", "error");
+  });
+
+  it("among the first rows, or none at all: the list opens at its start", () => {
+    rows = 14;
+    layout();
+    render(<Timeline boxed runKey="7" entries={failedAt(2, 13)} />);
+    expect(box().scrollTop).toBe(0);
+    cleanup();
+    render(<Timeline boxed runKey="7" entries={many(14)} />);
+    expect(box().scrollTop).toBe(0);
+  });
+});
+
 describe("a card that waits at a step", () => {
-  it("takes the limit off the list, also when it comes while the list is open; its answer brings the box back", () => {
+  it("takes the limit off the list, also when it comes while the list is open; the answer does not bring it back", () => {
     rows = 14;
     render(<Timeline boxed runKey="7" entries={many(14)} />);
     expect(box()).not.toHaveAttribute("data-whole");
@@ -75,7 +106,24 @@ describe("a card that waits at a step", () => {
     expect(box().style.maxHeight).toBe("");
     expect(box().className).not.toMatch(/overflow/);
     act(() => waiting("7/call:9", { outcome: "approved" }));
+    expect(box()).toHaveAttribute("data-whole");                 // the same height: nothing moves under the reader
+    expect(box().style.maxHeight).toBe("");
+    cleanup();
+    render(<Timeline boxed runKey="7" entries={many(14)} />);     // opened again, with no card waiting: the box
     expect(box()).not.toHaveAttribute("data-whole");
+  });
+
+  it("keeps the reader's place in the conversation when the limit comes off", () => {
+    rows = 14;
+    render(<div data-testid="conversation" style={{ overflowY: "auto" }}><Timeline boxed runKey="7" entries={many(14)} /></div>);
+    const conversation = screen.getByTestId("conversation");
+    conversation.scrollTop = 500;
+    box().scrollTop = 90;
+    fireEvent.scroll(box());
+    act(() => waiting("7/call:9"));
+    expect(conversation.scrollTop).toBe(590);                    // the 90 px that came back above
+    act(() => waiting("7/call:9", { outcome: "approved" }));
+    expect(conversation.scrollTop).toBe(590);
   });
 
   it("another turn's card changes nothing here", () => {
