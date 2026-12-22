@@ -55,6 +55,8 @@ class TaskMemoryContext:
     auto_activate_noticed: bool = False
     source_message_id: int | None = None
     source_run_id: int | None = None
+    # A resumed turn's: the stored message its task began with, which it has no `source_message_id` for (`resume_turn`).
+    asked_message_id: int | None = None
     # Transient current-task text, never stored in a ContextReceipt.
     query: str = ""
     explicit_save_ref: str | None = None
@@ -86,6 +88,7 @@ class TaskMemoryContext:
             auto_activate_noticed=self.auto_activate_noticed if origin == "extractor" else False,
             no_learning=self.no_learning, temporary=self.temporary,
             source_message_id=self.source_message_id,
+            asked_message_id=self.source_message_id or self.asked_message_id,
             source_run_id=self.source_run_id,
             conversation_id=self.conversation_id,
         )

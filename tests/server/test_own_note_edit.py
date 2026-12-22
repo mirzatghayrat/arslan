@@ -475,20 +475,19 @@ async def test_words_that_wait_against_an_older_note_carry_their_date(store, rel
     assert date == CHOSEN.replace(tzinfo=None) if users_date else _fresh(date)
 
 
-async def test_the_users_own_edit_and_yes_keep_the_date_they_carry_and_arslans_next_edit_reads_it_as_the_rules(store):
+async def test_the_users_edit_keeps_arslans_date_only_on_arslans_words_and_arslans_next_edit_reads_it_as_the_rules(store):
     """The Memory page sends an entry's date back unchanged, whatever the new words say; a yes keeps a new note's. That
     makes neither one a date the user set."""
     entry_id = await _arslans_note(store)
     rule = await _review(store, entry_id)
-    async with repository() as repo:
-        await repo.revise(entry_id, 1, MemoryWrite(content=DATED + ", mostly", kind="experience", scope=GLOBAL,
-                                                   core="notes", review_at=rule.replace(tzinfo=UTC)), USER)
-        assert (await repo.get(entry_id)).review_at == rule
-        await repo.revise(entry_id, 2, MemoryWrite(content=DATED + ", always", kind="experience", scope=GLOBAL,
-                                                   core="notes"), USER)
-        assert (await repo.get(entry_id)).review_at is None                 # a write of theirs with no date has none
-        await repo.revise(entry_id, 3, MemoryWrite(content=DATED + ", mostly", kind="experience", scope=GLOBAL,
-                                                   core="notes", review_at=rule.replace(tzinfo=UTC)), USER)
+
+    async def edit(version, text, **date):
+        async with repository() as repo:
+            await repo.revise(entry_id, version, MemoryWrite(content=text, kind="experience", scope=GLOBAL,
+                                                             core="notes", **date), USER)
+        return await _review(store, entry_id)
+    assert await edit(1, DATED, review_at=rule.replace(tzinfo=UTC)) == rule
+    assert await edit(2, DATED + ", mostly", review_at=rule.replace(tzinfo=UTC)) is None       # their words now
     await _tool(action="replace", set="notes", id=entry_id, text=UNDATED)
     assert await _review(store, entry_id) is None
     # a proposal's date, once the user said yes to it: the rule's too
