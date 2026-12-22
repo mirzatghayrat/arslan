@@ -306,12 +306,14 @@ async def test_a_saved_file_a_command_wrote_over_is_named_before_the_click(top, 
 
 
 @pytest.mark.usefixtures("disk")
-@pytest.mark.parametrize("when", ["before the edit", "after it", "between two", "never"])
+@pytest.mark.parametrize("when", ["before the edit", "before it, the same length", "after it", "between two", "never"])
 async def test_a_saved_file_the_user_saved_again_is_named_once_the_model_edits_it(top, when):  # noqa: F811
     (top / "notes.md").write_text("teh older words")
     await _write(16, "first.txt", "the model's")
     if when == "before the edit":
         _user(top / "notes.md", "teh user's newer words")
+    if when == "before it, the same length":
+        _user(top / "notes.md", "teh newer words")
     await _edit(16, "notes.md", "teh", "the")
     if when in ("after it", "between two"):
         _user(top / "notes.md", "the user's newer words")
@@ -322,6 +324,32 @@ async def test_a_saved_file_the_user_saved_again_is_named_once_the_model_edits_i
     assert _paths(info["kept"]["over"]) == ([] if when == "never" else ["notes.md"])
     await checkpoints.restore_files(16)
     assert (top / "notes.md").read_text() == "teh older words"
+
+
+@pytest.mark.parametrize("text", ["teh newer words", "teh older words"])
+async def test_a_saved_file_on_a_disk_that_keeps_whole_seconds(top, monkeypatch, text):  # noqa: F811
+    """The user's save looks the same as the saved file there, by size and time: the content decides."""
+    monkeypatch.setattr(checkpoints, "_identity", lambda st: (st.st_size, st.st_mtime_ns // 10 ** 12, 0, 0))
+    (top / "notes.md").write_text("teh older words")
+    await _write(17, "first.txt", "the model's")
+    (top / "notes.md").write_text(text)
+    await _edit(17, "notes.md", "teh", "the")
+    info = await _end(17)
+    assert _paths(info["kept"]["over"]) == ([] if text == "teh older words" else ["notes.md"])
+    await checkpoints.restore_files(17)
+    assert (top / "notes.md").read_text() == "teh older words"
+
+
+@pytest.mark.usefixtures("disk")
+async def test_a_command_moves_the_tools_file_onto_a_saved_one(top, tmp_path):  # noqa: F811
+    """The saved one goes back. Every word of the other is the tool's, and it goes to the Trash."""
+    await _write(18, "draft.md", "the model's draft")
+    await _run(18, top, "mv draft.md notes.md")
+    info = await _end(18)
+    assert _paths(info["listed"]["certain"]) == ["notes.md"]
+    [out] = (await checkpoints.restore_files(18))["runs"]
+    assert (top / "notes.md").read_text() == "the user's notes" and not (top / "draft.md").exists()
+    assert (tmp_path / "home" / ".Trash" / out["trash"]["notes.md"]).read_text() == "the model's draft"
 
 
 async def test_one_that_waits_for_a_tick_is_told_apart_and_a_later_turns_too(top):  # noqa: F811

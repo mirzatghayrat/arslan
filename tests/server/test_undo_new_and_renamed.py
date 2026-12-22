@@ -1,4 +1,4 @@
-"""What an undo may touch (spec 8.8, the owner's four rules of 2026-12-22): a path with a saved copy goes back; a new file
+"""What an undo may touch (spec 8.8): a path with a saved copy goes back; a new file
 goes to the Trash only when it is still as write_file or edit_file left it (test_undo_tool_versions.py); a file that
 wasn't saved and has another name now stays and is named; every other new file is listed and stays, whoever asks."""
 import json
@@ -209,13 +209,168 @@ async def test_undoing_later_turns_too_never_reaches_one(top):
     assert out["later"] == [18] and (top / "later.txt").exists() and (top / "a.txt").read_text() == "one"
 
 
-async def test_a_path_that_is_new_only_in_a_later_run_is_left_there(top):
-    """Ticked for this run, where it has a saved copy: allowed, and the later run's file of unknown origin stays."""
-    (top / "a.txt").write_text("one")
-    await _turn(19, top, _script(top, "rm a.txt"))
-    await _turn(20, top, _script(top, "echo someone > a.txt"))
-    later, this = (await checkpoints.restore_files(19, add=[(str(top), "a.txt")]))["runs"]
-    assert later["trashed"] == [] and this["user_changed"] == ["a.txt"] and (top / "a.txt").read_text() == "someone\n"
+def _texts(top: Path, tmp_path: Path, out: dict) -> tuple[dict[str, str], list[str]]:
+    """Every file of the folder with its text, and the texts this undo put in the Trash."""
+    trash = tmp_path / "home" / ".Trash"
+    return {str(p.relative_to(top)): p.read_text() for p in top.rglob("*") if p.is_file() and p.name != "do.sh"}, sorted(
+        (trash / name).read_text() for run in out["runs"] for name in run["trash"].values())
+
+
+LATER_LEFT = {
+    # what turn 1 did, what a later turn's commands left at the same paths, what goes back, what goes to the Trash
+    "a draft moved to the name": ("rm notes.md", "mv draft.md notes.md", {"notes.md": "notes"}, ["draft"]),
+    "a build after the folder went": ("rm -r public", "mkdir public && echo new > public/a.txt",
+                                      {"public/a.txt": "page"}, ["new\n"]),
+    "both halves of a move": ("mv a.md b.md", "echo new > a.md", {"a.md": "A", "b.md": "B"}, ["A", "new\n"]),
+    "a script's change, ticked": ("sh do.sh", "echo someone > notes.md", {"notes.md": "notes"}, ["someone\n"]),
+    "the tool's file, then a command": ("rm notes.md", None, {"notes.md": "notes"}, ["model, changed\n"]),
+}
+
+
+@pytest.mark.parametrize("name", LATER_LEFT)
+async def test_a_saved_file_goes_back_over_what_a_later_turns_command_left(top, tmp_path, name):
+    """Rule 1. Where each text is afterwards: the user's in its place, the later one in the Trash, named before."""
+    first, second, back, trashed = LATER_LEFT[name]
+    (top / "public").mkdir()
+    for path, text in {"notes.md": "notes", "draft.md": "draft", "a.md": "A", "b.md": "B", "public/a.txt": "page",
+                       "do.sh": "rm notes.md"}.items():
+        (top / path).write_text(text)
+    await _turn(19, top, first)
+    if second is None:
+        await tool_write(20, top, top / "notes.md", "model\n")
+    await _turn(20, top, second or "sed 's/$/, changed/' notes.md > part && cat part > notes.md && rm part")
+    info = checkpoints.summary(19, 0.0)
+    by_hand = [(str(top), path) for path in _paths(info["listed"]["changed"])]
+    assert {row["path"]: row.get("waits", False) for row in info["kept"]["over"]} \
+        == {path: bool(by_hand) for path in back}
+    out = await checkpoints.restore_files(19, add=by_hand)
+    there, in_trash = _texts(top, tmp_path, out)
+    assert {path: there[path] for path in back} == back and in_trash == trashed
+    assert out["runs"][1]["again"] == [] and checkpoints.summary(19, 0.0)["restored_at"]
+
+
+async def _saves_between(top: Path, tmp_path: Path) -> None:
+    await checkpoints.ensure(20, [top])
+    (top / "notes.md").write_text("the user's new notes")
+    time.sleep(0.02)
+    await _turn(20, top, "echo x > other.txt")
+
+
+async def _saves_after(top: Path, tmp_path: Path) -> None:
+    await _turn(20, top, "echo x > notes.md")
+    (top / "notes.md").write_text("the user's new notes")
+
+
+async def _turn_undone_before(top: Path, tmp_path: Path) -> None:
+    (top / "draft.md").write_text("the user's new notes")
+    await _turn(20, top, "mv draft.md notes.md")
+    await checkpoints.restore_files(20)
+
+
+async def _turn_in_a_folder_above(top: Path, tmp_path: Path) -> None:
+    """It isn't undone with this one: undo goes by the folder a turn saved."""
+    await checkpoints.ensure(20, [top.parent])
+    t0 = time.time()
+    subprocess.run(["sh", "-c", "printf \"the user's new notes\" > notes.md"], cwd=top, check=True)
+    await checkpoints.note_command(20, top, t0, time.time(), "printf x > notes.md")
+    await checkpoints.finish(20)
+
+
+async def _an_only_copy(top: Path, tmp_path: Path) -> None:
+    """A file that was never saved, under another name: rule 3."""
+    (top / ".env").write_text("the user's new notes")
+    await _turn(20, top, "mv .env notes.md")
+
+
+@pytest.mark.parametrize("then", [_saves_between, _saves_after, _turn_undone_before, _turn_in_a_folder_above, _an_only_copy])
+async def test_nothing_else_is_ever_replaced_and_the_turn_stays_open(top, tmp_path, then):
+    """What the user saved after the turn, also while a later one ran, and what a turn left that isn't undone in the
+    same click: it stays, byte for byte. The saved text isn't lost either: with that file moved away it goes back."""
+    (top / "notes.md").write_text("the old notes")
+    await _turn(19, top, "rm notes.md")
+    await then(top, tmp_path)
+    assert checkpoints.summary(19, 0.0)["kept"]["over"] == []
+    out = await checkpoints.restore_files(19)
+    assert (top / "notes.md").read_text() == "the user's new notes"
+    assert out["runs"][-1]["again"] == ["notes.md"] and _texts(top, tmp_path, out)[1] == []
+    info = checkpoints.summary(19, 0.0)
+    assert info["restored_at"] is None and info["partly"] and _paths(info["listed"]["certain"]) == ["notes.md"]
+    (top / "notes.md").rename(top / "mine.md")
+    await checkpoints.restore_files(19)
+    assert (top / "notes.md").read_text() == "the old notes" and (top / "mine.md").exists()
+    assert checkpoints.summary(19, 0.0)["restored_at"]
+
+
+@pytest.mark.parametrize("command", ["echo model > notes.md", "mv draft.md notes.md"])
+async def test_a_file_the_user_changed_after_the_turn_gives_way_only_once_it_is_moved(top, command):
+    """An edited one, on its own and as half of a move. Deleting it isn't undone by the first try either."""
+    (top / "notes.md").write_text("the old notes")
+    (top / "draft.md").write_text("a draft")
+    await _turn(19, top, command)
+    (top / "notes.md").write_text("the user's new notes")
+    await checkpoints.restore_files(19)
+    assert (top / "notes.md").read_text() == "the user's new notes"
+    (top / "notes.md").unlink()
+    await checkpoints.restore_files(19)
+    assert (top / "notes.md").read_text() == "the old notes" and (top / "draft.md").read_text() == "a draft"
+    (top / "notes.md").write_text("the old notes")
+    await _turn(20, top, "echo model > notes.md")
+    (top / "notes.md").unlink()                                              # the user, before any undo
+    [out] = (await checkpoints.restore_files(20))["runs"]
+    assert not (top / "notes.md").exists() and out["again"] == ["notes.md"]
+
+
+async def test_the_sheet_follows_the_later_turns_one_by_one(top, tmp_path):
+    """Three turns after it: a file tool's edit on what a command left, then a deletion. The path isn't there now, and
+    the command's text goes to the Trash. In the middle one's own sheet it is this turn's; in the first's, a later one's."""
+    (top / "keep.txt").write_text("k")
+    (top / "notes.md").write_text("notes")
+    (top / "draft.md").write_text("draft")
+    await _turn(18, top, "echo x >> keep.txt")
+    await _turn(19, top, "rm notes.md")
+    await _turn(20, top, "mv draft.md notes.md")
+    await tool_write(21, top, top / "notes.md", "model")
+    await checkpoints.finish(21)
+    row = {"folder": str(top), "path": "notes.md", "from": None}
+    assert checkpoints.summary(19, 0.0)["kept"]["over"] == [row]
+    await _turn(22, top, "rm notes.md")
+    assert checkpoints.summary(19, 0.0)["kept"]["over"] == [row]
+    assert row | {"later": True} in checkpoints.summary(18, 0.0)["kept"]["over"]
+    out = await checkpoints.restore_files(18)
+    there, in_trash = _texts(top, tmp_path, out)
+    assert there["notes.md"] == "notes" and in_trash == ["draft", "k" + "x\n", "model"]
+
+
+async def test_a_box_that_also_undoes_a_later_turns_move_names_what_that_replaces(top, tmp_path):
+    """One box, two turns: ticking `a.txt` here undoes the whole move a script of the later turn made with it."""
+    for name in ("a.txt", "b.txt"):
+        (top / name).write_text(f"the user's {name}")
+    await _turn(19, top, _script(top, "echo one > a.txt"))
+    await _turn(20, top, _script(top, "mv a.txt b.txt"))
+    info = checkpoints.summary(19, 0.0)
+    assert [(one["path"], one.get("tick"), one["waits"]) for one in info["kept"]["over"]] \
+        == [("a.txt", None, True), ("b.txt", "a.txt", True)]
+    await checkpoints.restore_files(19, add=[(str(top), "a.txt")])
+    assert [(top / name).read_text() for name in ("a.txt", "b.txt")] == ["the user's a.txt", "the user's b.txt"]
+
+
+async def test_every_listed_box_has_its_name_with_hundreds_written_over(top, monkeypatch):
+    """The count is whole from the start, and the ones that wait for a tick are cut as their boxes are."""
+    monkeypatch.setattr(checkpoints, "SHOWN", 3)
+    names = [f"{group}{n}.txt" for group in "ab" for n in range(8)]
+    for name in names:
+        (top / name).write_text("the user's")
+    await _run(19, top, " && ".join(f"echo x > a{n}.txt" for n in range(8)))
+    await _turn(19, top, _script(top, "for n in 0 1 2 3 4 5 6 7; do echo y > b$n.txt; done"))
+    info = checkpoints.summary(19, 0.0)
+    waits = [row["path"] for row in info["kept"]["over"] if row.get("waits")]
+    assert info["kept_counts"]["over"] == 8 and len(info["kept"]["over"]) == 6
+    assert waits == _paths(info["listed"]["changed"]) == ["b0.txt", "b1.txt", "b2.txt"]
+
+
+async def test_a_folder_undo_leaves_out_is_named_when_the_turn_made_it(top):
+    info = await _turn(19, top, "mkdir -p web/node_modules/m && echo x > web/node_modules/m/i.js")
+    assert "node_modules" in info["excluded"] and not any("node_modules" in path for path in _paths(info["listed"]["new"]))
 
 
 async def test_a_repository_made_while_the_turn_ran_cant_be_ticked(top):
