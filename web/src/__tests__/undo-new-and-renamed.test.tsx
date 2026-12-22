@@ -52,6 +52,17 @@ describe("before the click", () => {
     expect((screen.getByTestId("undo-files") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("names one that isn't ticked at first only once it is, and counts only what it names", () => {
+    const over = [{ folder: "/w", path: "a.md", from: null },
+      { folder: "/w", path: "log.txt", from: null, waits: true }];
+    open({ ...BOX, kept: { ...NOTHING, over }, kept_counts: { renamed: 0, maybe: 0, over: 1 },
+      counts: { certain: 1, changed: 1, new: 0 },
+      listed: { ...BOX.listed!, changed: [{ folder: "/w", path: "log.txt", kind: "edited", by: "changed" }] } });
+    expect(text("undo-held-over")).toBe('process.undoHeld_over:{"names":"a.md"}');
+    fireEvent.click(screen.getAllByTestId("undo-tick")[1]);
+    expect(text("undo-held-over")).toBe('process.undoHeld_over:{"names":"a.md, log.txt"}');
+  });
+
   it("goes on naming it when undoing a later turn does it, which no tick here stops", () => {
     open({ ...BOX, ...kept("over", "a.md", null, { later: true }) });
     fireEvent.click(screen.getByTestId("undo-tick"));

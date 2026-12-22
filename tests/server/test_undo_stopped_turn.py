@@ -111,7 +111,7 @@ async def test_a_saved_file_under_a_copied_or_moved_folder_waits_for_a_tick(top,
     for name in ("app.js", "new.js"):
         (top / "dist" / name).write_text("the user's app")
     info = await _turn(1, top, line)
-    assert _paths(info["listed"]["changed"]) == ["public/app.js"] and info["kept"]["over"] == []
+    assert _paths(info["listed"]["changed"]) == ["public/app.js"] and info["kept"]["over"][0]["waits"] is True
     assert "public/new.js" in _paths(info["listed"]["new"])
     [out] = await _undo(1, add=[(str(top), "public/app.js")])
     assert (top / "public" / "app.js").read_text() == "the older one" and out["trashed"] == []

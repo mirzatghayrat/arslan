@@ -153,11 +153,11 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const flip = (k: string) => setFlipped((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
   const pairs = (rows: Row[]) => rows.filter((row) => flipped.has(row.key))
     .flatMap((row) => row.paths.map(({ folder, path }) => ({ folder, path })));
-  // Said by name: saved files whose version now isn't only Arslan's own (but one the user unticked: it stays), and
-  // files that weren't saved and have another name now.
-  const unticked = new Set(pairs(certainRows).map((p) => `${p.folder}\u0000${p.path}`));
+  // Said by name: files that weren't saved and have another name now, and saved files whose version now isn't only
+  // Arslan's own, while they are ticked (one that isn't stays; one that `waits` isn't at first).
+  const turned = new Set(pairs([...certainRows, ...changedRows]).map((p) => `${p.folder}\u0000${p.path}`));
   const named = { ...kept,
-    over: kept?.over?.filter((one) => one.later || !unticked.has(`${one.folder}\u0000${one.path}`)) };
+    over: kept?.over?.filter((one) => one.later || turned.has(`${one.folder}\u0000${one.path}`) === !!one.waits) };
   // Nothing would go back: every certain row unticked (and none past the listed ones), no other row ticked.
   const nothingTicked = !!shown && pairs(changedRows).length === 0
     && (info.counts?.certain ?? 0) <= shown.certain.length && certainRows.every((row) => flipped.has(row.key));
@@ -274,7 +274,8 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
             names={(named[kind] ?? []).map((one) => (one.from == null ? where(one)
               : t(kind === "renamed" ? "process.undoWas" : "process.undoFrom",
                 { name: where(one), from: isolate(one.from) })))}
-            count={(info.kept_counts?.[kind] ?? 0) - (kept?.[kind]?.length ?? 0) + (named[kind]?.length ?? 0)}
+            count={(info.kept_counts?.[kind] ?? 0) + (named[kind]?.length ?? 0)
+              - (kept?.[kind]?.filter((one) => !one.waits).length ?? 0)}
             more={more} id={`undo-held-${kind}`} className={line} />)}
           <Names text="process.undoSkipped" names={notSaved} more={more} id="undo-skipped" className={line}
             count={(info.skipped?.length ?? 0) + (info.unsaved_counts?.unreadable ?? 0)} />

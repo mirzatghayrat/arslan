@@ -55,7 +55,8 @@ async def test_the_same_onto_a_saved_file_is_named_before_the_click(top, tmp_pat
     (top / "new.txt").write_text("the older one")
     info = await _turn(2, top, _line(name, top, away))
     [group] = [name for name, rows in info["listed"].items() if "new.txt" in _paths(rows)]
-    assert _paths(info["kept"]["over"]) == (["new.txt"] if group == "certain" else [])    # else it stays, unticked
+    [row] = info["kept"]["over"]
+    assert row["path"] == "new.txt" and row.get("waits", False) == (group == "changed")
     await checkpoints.restore_files(2, add=[(str(top), "new.txt")])
     assert (top / "new.txt").read_text() == "the older one"
 

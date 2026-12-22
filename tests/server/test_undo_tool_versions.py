@@ -324,18 +324,26 @@ async def test_a_saved_file_the_user_saved_again_is_named_once_the_model_edits_i
     assert (top / "notes.md").read_text() == "teh older words"
 
 
-async def test_only_what_goes_back_by_itself_is_named_a_later_turns_too(top):  # noqa: F811
-    """What another program changed waits for a tick, and is under its own heading. A later turn is undone first."""
-    (top / "log.txt").write_text("before")
+async def test_one_that_waits_for_a_tick_is_told_apart_and_a_later_turns_too(top):  # noqa: F811
+    """What another program changed isn't ticked at first: it is named once it is. A later turn is undone first, by its
+    own default, so what waits there isn't named."""
+    for name in ("a-log.txt", "z-log.txt"):
+        (top / name).write_text("before")
     await _write(17, "first.txt", "the model's")
-    _user(top / "log.txt", "another program's")
-    await _end(17)
-    assert checkpoints.summary(17, 0.0)["kept"]["over"] == []
+    _user(top / "a-log.txt", "another program's")
+    info = await _end(17)
+    assert info["kept"]["over"] == [{"folder": str(top), "path": "a-log.txt", "from": None, "waits": True}]
+    assert info["kept_counts"]["over"] == 0 and _paths(info["listed"]["changed"]) == ["a-log.txt"]
+    await checkpoints.ensure(18, [top])
+    _user(top / "z-log.txt", "another program's")
     await _run(18, top, "echo more >> notes.md")
     await _end(18)
-    [row] = checkpoints.summary(17, 0.0)["kept"]["over"]
-    assert row == {"folder": str(top), "path": "notes.md", "from": None, "later": True}
-    assert "later" not in checkpoints.summary(18, 0.0)["kept"]["over"][0]
+    info = checkpoints.summary(17, 0.0)
+    assert info["kept"]["over"] == [{"folder": str(top), "path": "notes.md", "from": None, "later": True},
+                                    {"folder": str(top), "path": "a-log.txt", "from": None, "waits": True}]
+    assert info["kept_counts"]["over"] == 1
+    assert [sorted(row) for row in checkpoints.summary(18, 0.0)["kept"]["over"]] == [
+        ["folder", "from", "path"], ["folder", "from", "path", "waits"]]
 
 
 # ── A file that wasn't saved, followed by its number ──────────────────────────────────────────────

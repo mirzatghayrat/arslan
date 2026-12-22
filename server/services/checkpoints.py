@@ -1419,9 +1419,10 @@ def _first_undone(data: dict, later: list[tuple[int, dict]]) -> tuple[set[tuple[
 
 def _kept(records: list[dict], back: set[tuple[str, str]]) -> dict[str, list[dict]]:
     """What the sheet says by name, as {folder, path, from}. The files that weren't saved and have another name now,
-    which an undo leaves: `renamed`, unchanged, and `maybe`, changed as well. `over`: the saved files it puts back by
-    default whose version now isn't only the file tools' (`_finish_root`), so somebody else's words go to the Trash;
-    `later` when a later run's undo does it. `back`: those that aren't there now and will be (`_first_undone`)."""
+    which an undo leaves: `renamed`, unchanged, and `maybe`, changed as well. `over`: the saved files it puts back whose
+    version now isn't only the file tools' (`_finish_root`), so somebody else's words go to the Trash: `later` when a
+    later run's undo does it, `waits` (these come last) when it does so only once the user ticks it. `back`: those that
+    aren't there now and will be (`_first_undone`)."""
     found: dict[str, dict[tuple, dict]] = {"renamed": {}, "maybe": {}, "over": {}}
     for data in records:
         done = set(data.get("restored_paths", []))
@@ -1430,15 +1431,17 @@ def _kept(records: list[dict], back: set[tuple[str, str]]) -> dict[str, list[dic
             for name, rows in (("renamed", [one for one in entry.get("held", ()) if one["renamed"]]),
                                ("maybe", [one for one in entry.get("held", ()) if not one["renamed"]]),
                                ("over", [one for one in entry.get("over", ())
-                                         if one["path"] not in done and groups[one["path"]] == "certain"])):
+                                         if one["path"] not in done
+                                         and (data is records[0] or groups[one["path"]] == "certain")])):
                 for one in rows:
                     there = os.path.lexists(Path(entry["path"]) / one["path"])
                     if not there and (entry["path"], one["path"]) not in back:
                         continue                              # the user gave it its old name back, or deleted it
                     found[name][entry["path"], one["path"]] = {
                         "folder": entry["path"], "path": one["path"], "from": one["from"],
-                        **({"later": True} if name == "over" and data is not records[0] else {})}
-    return {name: list(rows.values()) for name, rows in found.items()}
+                        **({} if name != "over" else {"later": True} if data is not records[0]
+                           else {"waits": True} if groups[one["path"]] != "certain" else {})}
+    return {name: sorted(rows.values(), key=lambda one: one.get("waits", False)) for name, rows in found.items()}
 
 
 def _wrote_in(data: dict, entry: dict) -> bool:
@@ -1459,7 +1462,8 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
     Paths an earlier undo of this run put back are none of these (`partly`). A legacy run lists none.
     `listed["new"]` are the new files that stay, which can't be ticked (`_groups`).
     `unsaved` names what the undo can't bring back (`_unsaved`), the later runs' that go back with it too; cut and
-    counted (`unsaved_counts`) as `listed` is; `kept` what else it says by name (`_kept`).
+    counted (`unsaved_counts`) as `listed` is; `kept` what else it says by name (`_kept`), without those that wait in
+    its counts.
     `saved`: whether any folder was; without one there are no files to undo."""
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
@@ -1515,7 +1519,7 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
         "unsaved": {name: rows if full else rows[:SHOWN] for name, rows in unsaved.items()},
         "unsaved_counts": {name: len(rows) for name, rows in unsaved.items()},
         "kept": {name: rows if full else rows[:SHOWN] for name, rows in kept.items()},
-        "kept_counts": {name: len(rows) for name, rows in kept.items()},
+        "kept_counts": {name: sum(not one.get("waits") for one in rows) for name, rows in kept.items()},
         "overlap": data["overlap"],
         "later": [rid for rid, _ in later],
         # #1258: how many of them ran in another conversation (a scheduled task's included), which the sheet names. A run
