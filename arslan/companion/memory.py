@@ -185,8 +185,8 @@ def own_words(content: str, message: str) -> bool:
             said, said.rfind("\n", 0, begins) + 1)
 
     def asked_last(request, at: int | None) -> bool:
-        opened = None if at is None else _OPENED.search(said, max(0, at - 80), at + 1)
-        return opened is not None and asked(at + 1, request.end(), request["can"] or opened["can"])
+        return at is not None and _OPENED.search(said, max(0, at - 80), at + 1) is not None and asked(
+            at + 1, request.end(), request["can"])
     typed = _FENCED.sub(lambda block: "\0" * len(block[0]), said)                     # no request begins in a block
     return bool(words) and (any(
         asked(request.start("asks"), past(at, 1), request["can"]) for request in _ASKED.finditer(typed)

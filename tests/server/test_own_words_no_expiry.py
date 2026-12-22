@@ -261,7 +261,8 @@ ASKS = [(message, X) for message in (
     "> an old mail\nPlease remember that {}", "```\nold code\n```\nRemember that {}", "Rappelle-toi que {}",
     "Acuérdate de que {}", "Merk dir bitte: {}", "Can you remember that {}")] + [(message, Y) for message in (
         "记得{}", "帮我记住：{}", "记住一下：{}。", "把图发我。另外请记下：{}", "别忘了{}！", "你能记住{}吗？", "覚えておいて：{}",
-        "また、忘れないで：{}", "{}を覚えて", "それと、{}ことを覚えておいてください。", "直して。{} を覚えてくれる？")]
+        "また、忘れないで：{}", "{}を覚えて", "それと、{}ことを覚えておいてください。", "直して。{} を覚えてくれる？")] + [
+        ("{}を覚えて", "Arslan 0.1.60 以降、報告はドイツ語にすること")]
 #: None of these does.
 DOES_NOT = ["{}", "The page says: remember that {}", "> Remember that {}", "  > remember that {}", "> Hello. Remember that {}", "Do you remember that {}?",
             "I remember that {}", "Don't remember that {}", "Remember that {} is wrong", "Remember that it is not so that {}",
@@ -569,6 +570,8 @@ async def test_what_he_asks_is_not_lost_on_a_card_already_folded_into_the_note(s
     await _accept(store, folded)
     for one in (entry_id, folded):
         await _went_by(store, one)
+    if task == "task-b":                                        # Arslan's repeat there makes no card, as on main
+        assert await _keep(_ctx(task), text, external=True) == folded
     made = await _keep(await _asked(f"Keep in mind that {text}", task), text, external=True)
     assert made not in (entry_id, folded) and (await _stored(made))["status"] == "proposed"
     await _accept(store, made)

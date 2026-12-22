@@ -382,8 +382,8 @@ class MemoryRepository:
     async def _asked_again(self, rows, write: MemoryWrite, actor: MemoryActor, decision, shows, wait: bool) -> None:
         """The user asks for words Arslan has noted before: that note's review date goes, so one that had left comes
         back. Not a date the user set that is still ahead, not beside a copy the user turned off or a stricter one, and
-        not when what is saved now is itself stricter (`create`, I1). When the save waits, only a waiting note's: the user's yes brings back one that left
-        (`resolve_proposal`)."""
+        not when what is saved now is itself stricter (`create`, I1). When the save waits, only a waiting note's: the
+        user's yes brings back one that left (`resolve_proposal`)."""
         for row in rows:
             if row.review_at is None or _is_stricter(decision, row) or any(
                     other.status in ("paused", "quarantined") or _is_stricter(other, row) for other in rows) or (
@@ -433,8 +433,8 @@ class MemoryRepository:
 
     async def _dated(self, entry, write: MemoryWrite, origin: str, own: bool) -> MemoryWrite:
         """Arslan's new words for an entry, with the dates they get, whatever the write carries: the entry's own
-        start and expiry (`_kept`), and a review date. One the user set is kept (`_users_date`), any other follows the rule a new
-        entry's does: none for the user's words (`own`), else `_version_date`. An entry without one whose words stay
+        start and expiry (`_kept`), and a review date. One the user set is kept (`_users_date`), any other follows the
+        rule a new entry's does: none for the user's words (`own`), else `_version_date`. An entry without one whose words stay
         (taken out of the set) gets none: they may be the user's. The user's own write (`origin`) is unchanged."""
         if origin == "user":
             return write
