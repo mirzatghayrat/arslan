@@ -11,7 +11,10 @@ review.
 
 Section 1 was checked against the code by the builder of the correction fix, statement by statement, with probes on
 a scratch store where reading was not enough (reported). The first version of this document was wrong or incomplete
-in nine places there; they are corrected below.
+in nine places there. A second reading of sections 3 and 5, again with probes, found three faults of design: a
+source rule that would lose facts for good, a "says it again" that a delete forbids today, and a promise about the
+protected store that cannot be kept. All are corrected below, and the last one is told to the owner, who had
+accepted the store on the earlier description.
 
 ## 1. What the code does today
 
@@ -60,14 +63,18 @@ could pick about five right notes. The cause is here, in what gets saved.
 
 The rule is kept by what each saving step is shown, not by a mark:
 
-- **Step A, the owner's words.** Shown: his latest message as the source, his earlier messages as context only, and
-  the notes of the first kind nearest to it, with ids. Never shown: replies, actions, results, experience notes.
+- **Step A, the owner's words.** Shown: every message of his that has not yet been read successfully, as the
+  source; messages already read, as context; and the notes of the first kind nearest to them, with ids. Never
+  shown: replies, actions, results, experience notes, and any message whose text he has refused (section 3), which
+  is left out in code and not by a sentence in the prompt.
 - **Step B, experience** (a later cut). Shown: the turn's list of actions with their outcome as a class, never an
   output or an error's text; the nearest experience notes; the owner's practices, to give way to them. What it
   writes can only be an experience note.
 
 So a note that came from Arslan's own actions is left out of step A's block by itself, and the block is no longer
-dropped whole. Memory writes no longer depend on either record of outside content; those stay with W7 for the
+dropped whole. The data cannot tell today whether a note's text was typed by the owner or written by Arslan and
+accepted by him: an origin is recorded from now on, and an old note counts as his only where its confirmation says
+so. Memory writes no longer depend on either record of outside content; those stay with W7 for the
 network rules. Known and accepted, as 8.3 says: an action's arguments can hold outside text. The worst case equals
 reading a bad page in the moment; the added risk is that it stays. Against that, an experience note is shown to the
 model as a record and not as an instruction, everything saved is on one page and removable, and undoing a turn
@@ -78,15 +85,24 @@ removes what it taught.
 - **The call after the turn is the only automatic writer.** For each thing worth keeping it answers "new" or
   "replaces id". Its bar is one question: would this change what Arslan does in a later conversation, in more than
   this task? At most two facts and one practice a turn.
-- **A replacement is a new revision of the same note.** The earlier text stays as a revision. Undoing the turn puts
-  back the revision that was current before, whatever other sources the note has; that has to be built.
+- **What it reads.** A mark per conversation says up to where the owner's messages have been read successfully.
+  The source is everything after it: so a call that failed or was cut, a message that only steered the reply, and
+  what he sent while a turn was running are read by the next call, as the re-reading of eight messages does today.
+  Reading only the latest message would lose those for good.
+- **A replacement is a new revision of the same note.** Undoing the turn puts the earlier revision back only when
+  the current one came from the undone turn; if he or another conversation changed the note since, the text stays
+  and only the undone revision is dropped. A revision holds text and structure today, while sensitivity, use, dates
+  and confirmation sit on the note and are overwritten, so this is work of its own. The chat line's Undo, which
+  deletes the note today, restores instead when the note was replaced. The Memory page shows a note's history
+  read-only today; putting an earlier text back from there has to be built.
 - **In code, before the call's answer is applied:** a text equal to an existing note is skipped, as the correction
   fix does. An id the call names that was not in its block is treated as "new". When the call fails or does not
-  answer, nothing is saved and the receipt counts it.
-- **The owner's No is kept.** Putting an earlier text back, or deleting a note, refuses that text: it is not saved
-  again from that message. Because only the latest message is a source, a later turn does not read the refused
-  message again; if he says it again, he means it. "Discard all" on old proposals goes through the same path, so
-  that each refusal is kept.
+  answer, nothing is saved, the mark does not move, and the receipt counts it.
+- **The owner's No is kept.** Putting an earlier text back, or deleting a note, refuses that text, and the message
+  it came from is left out of what the call is shown. "Discard all" on old proposals goes through the same path.
+  Today a deleted text is refused for everyone, his own typing included. Whether his typing it again lifts the
+  refusal is a privacy decision and his (section 8); the design session and the coordinating session recommend
+  yes: what he types again himself, he wants.
 - **Inside a turn the model's tools save one thing: what the owner asked to have remembered or changed**, as today
   by the match with his words. On the model's own initiative they save nothing and create no proposal. The answer
   says whether the write took effect only for reasons that do not depend on notes the model may not see: saved;
@@ -106,28 +122,39 @@ removes what it taught.
 
 ## 5. The protected store
 
-For what is sensitive about the owner: health, money, family, identity documents, exact address. Not for
-passwords, keys or tokens, which stay refused by memory as today and belong in a password manager.
+For what is sensitive about the owner: health, money, identity documents, exact address, private matters of his
+family. Not for passwords, keys or tokens, which stay refused by memory as today and get a design of their own.
+
+**What it protects, said exactly.** The note. The message in which he said the thing is a message like any other:
+it is in that conversation's history, on the phone if the conversation is, in the requests of later turns of that
+conversation and possibly in its summary. An earlier version of this document said "on this Mac only, not sent to
+the phone"; that cannot be kept and is withdrawn. What the store changes is what Arslan carries into other
+conversations.
 
 - **What goes in.** What he says of this kind, whether he asked to have it remembered or Arslan noticed it. The
-  reply says in one clause that it went into the protected store.
-- **Where it is.** On this Mac only. Not synced, not sent to the phone, not in a line that is shown or logged.
+  reply says in one clause that it went into the protected store. What counts is judged by the saving call against
+  a short written definition; the word list of today no longer decides alone, since it holds ordinary family words
+  and lacks ordinary sensitive things, and a wrong yes would take everyday notes out of view.
 - **Not in the prompt.** A protected note is never in the always-in-view sets and never chosen by relevance. The
-  prompt carries only that the store exists and which kinds it holds, without contents.
-- **Read on need.** The working model reads one item with a tool when the task needs it. A read asks no card. What
-  it read is not written into another note, not passed to a sub-session and not repeated in the reply unless he
-  asks for it.
-- **A card when it would leave.** When a value read from the store stands in the arguments of a call that sends
-  something off this Mac (a network command, a page, a message, a hand-added server), a card names the item and
-  where it would go. This is the one moment worth interrupting him, and it is the guard against a page that asks
-  for his secrets. It matches the value as written; a value changed on the way is not caught, and the rules for
-  the network stay as they are.
-- **Said plainly, and accepted by the owner:** with a cloud model, a read sends that item to the model's provider
-  for that turn, as if he had typed it. The store limits this to the turns that need it. A store whose contents
-  never reach a cloud model would be unknown to Arslan under such a model.
+  prompt carries only that the store exists and which kinds it holds, without contents. The note is not synced.
+- **Read on need.** The working model reads one item with a tool when the task needs it. A read asks no card.
+- **Where a read value would otherwise stay.** In the run's steps, in the short line of a later call that goes to
+  the window and the phone, in the file kept for a long result, in the backup, in the reply and through it in the
+  summary. The result of the read tool is kept out of the first four. Two cannot be closed by structure and are
+  said so: the value inside another tool's arguments, and the reply, which is a rule in the prompt (not repeated
+  unless he asks, not written into another note, not passed to a sub-session).
+- **A card when it appears in a call.** "Would leave the Mac" cannot be recognised in general. What can be: a
+  value read from the store that stands in the arguments of any tool outside a short list of local ones, compared
+  after spaces, case, URL encoding and dashes are made alike, and a short value only together with its label. Then
+  a card names the item and the call. Not seen, and said in `SECURITY.md` and in the dialog: a script that sends
+  it, a file sent later, typing into another app, a value changed in another way. Some calls are emitted today
+  before any check; that is closed first.
+- **Accepted by the owner:** with a cloud model, a read sends that item to the model's provider for that turn, as
+  if he had typed it.
 
-Removing the question on a sensitive note and adding this store is a security trade-off: built at Opus level, one
-review at the highest effort, the design session as second reader.
+The matcher for a known value in a call's arguments is built once, before this store and before the design for
+passwords and keys, which needs the same one. Removing the question on a sensitive note and adding this store is a
+security trade-off: built at Opus level, one review at the highest effort, the design session as second reader.
 
 ## 6. Keeping the store small
 
@@ -158,31 +185,33 @@ review at the highest effort, the design session as second reader.
 Proposals that exist at the upgrade are not deleted: they stay under one folded heading on the Memory page with
 "use" and "discard all". The receipt counts what was not saved, by reason.
 
-## 8. The owner's answers (2026-12-22)
+## 8. The owner's answers (2026-12-22), and two points still his
 
-1. With a cloud model, an item read from the protected store goes to the model's provider for that turn (section
-   5): accepted.
+1. With a cloud model, an item read from the protected store goes to the model's provider for that turn: accepted.
 2. The protected store itself, and a conflict said in the reply with no card, are his own wishes. That what Arslan
    notices of the sensitive kind goes into the store without a question, with a clause in the reply, is the design
    session's reading of them; he has seen it and not objected.
 3. Waiting proposals and the notes saved under the old bar are not deleted at the upgrade, and the store is tidied
    only when he asks: put to him, not objected to.
-
-Raised by him the same day and not in this document: passwords and keys that Arslan can use without the model
-seeing them, kept in the Mac's own password store. A design of its own.
+4. Open: he accepted the store when it was described as keeping the value on this Mac and off the phone. That
+   description was wrong (section 5). He is told, and his yes is asked again on the true one.
+5. Open: whether his typing a deleted text again lifts the refusal (section 3).
 
 ## 9. Cuts
 
-1. The call after the turn answers "new" or "replaces" from a block of owner-origin notes; the latest message is
-   the only source; a replacement is a revision and undo restores it; the No is kept. Server.
-2. The conflict said in the reply and the line under it. Server and both prompts; the line's look with the
+1. The mark of what was read, the source rule, the origin of a note. Server, one migration.
+2. "New" or "replaces" from a block of owner-origin notes; a replacement as a revision; undo and the chat line's
+   Undo restore; putting an earlier text back on the Memory page.
+3. The kept No, and what the call is shown after a refusal.
+4. The conflict said in the reply and the line under it. Server and both prompts; the line's look with the
    interface session.
-3. No new proposals except for sensitive notes, which wait as today until cut 4; the tools' answer; reasons in the
+5. No new proposals except for sensitive notes, which wait as today until cut 6; the tools' answer; reasons in the
    receipt; the Memory page with old proposals folded.
-4. The protected store, the read tool, the card when a value would leave. One review at the highest effort.
-5. Step B, experience notes; the detour call of lessons brought under the rule of section 2.
-6. The "unrelated" label in the receipt; then the order of 8.10 again, on that label.
-7. Tidying on request.
+6. The matcher for a known value in a call's arguments, then the protected store, the read tool and the card. The
+   largest cut, half of it the card. One review at the highest effort.
+7. Step B, experience notes; the detour call of lessons brought under the rule of section 2.
+8. The "unrelated" label in the receipt; then the order of 8.10 again, on that label.
+9. Tidying on request.
 
 One store for lessons and experience notes instead of two goes on the W6 list.
 
@@ -199,6 +228,7 @@ set: the turn's own model against the cheap one, and the cheaper wins unless it 
 ## 11. Evidence
 
 Section 1 was checked against the code with probes by another session; the design session read `decide_write` and
-the extractor's prompt itself. Sections 2 to 7 are design and nothing in them has run. Not known: how often the
+the extractor's prompt itself. Sections 3 and 5 were read a second time against the code with probes, and the sizes of the cuts come
+from that reading. Sections 2 to 7 are design and nothing in them has run. Not known: how often the
 call after the turn saves today, how many saved notes are ever sent, what the extra input of cut 6 costs, and
 whether lessons get worse without the error's text.
