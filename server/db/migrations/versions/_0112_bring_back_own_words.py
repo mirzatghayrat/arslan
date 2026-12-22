@@ -8,8 +8,7 @@ itself. One whose date is still ahead never left: no mark.
 
 Whose words they are is what `memory.own_words` asks, asked of the record. Either
 - a message of the user, still stored, asked to remember them word for word: a source of the note names the message as
-  a request to remember (`explicit_save_ref`), and it was saved as one (source kind "user_message") or the message's
-  text says so read again; or
+  a request to remember (`explicit_save_ref`), and its text, read again, asks for these words; or
 - the user wrote them over the note on the Memory page: their version is the user's and no accepted proposal made it.
 What the record can't show stays as it is: the message is gone (its conversation deleted, its turn undone), Arslan put
 it in other words, the note was Arslan's when the user asked for the same words, an edit of Arslan's the user accepted.
@@ -63,7 +62,7 @@ class _Record:
         self.proposals = _rows(connection, "SELECT * FROM memory_proposals WHERE target_entry_id = ?", entry["id"])
 
     def arslans_date(self) -> bool:
-        """memory_repository._users_date, the other way round: 14 days after something Arslan wrote, or the user's yes."""
+        """memory_repository._users_date, the other way round: 14 days after Arslan wrote or proposed it, or the yes."""
         if self.date is None:
             return False
 
@@ -71,21 +70,17 @@ class _Record:
             at = _time(value)
             return at is not None and self.date - _DAYS <= at <= self.date - _DAYS + _SAME_WRITE
         made = {row["id"]: row["created_at"] for row in self.versions}
-        for source in self.sources:
-            merged = _json(source["source_ref"]).get("merged")
-            if source["source_kind"] != "manual" and (fits(made.get(source["revision_id"])) or (
-                    isinstance(merged, dict) and merged.get("review_at") and fits(source["observed_at"]))):
-                return True
-        return any(_json(row["provenance"]).get("source_kind", "user") != "user" and (
+        return any(source["source_kind"] != "manual" and fits(made.get(source["revision_id"])) for source in self.sources
+                   ) or any(_json(row["provenance"]).get("source_kind", "user") != "user" and (
             fits(row["created_at"]) or row["status"] == "accepted" and fits(row["resolved_at"])) for row in self.proposals)
 
     def users_words(self) -> bool:
         from arslan.companion.content_policy import normalized_memory
         said = {row["id"]: normalized_memory(row["content"] or "") for row in self.versions}
         words = said.get(self.entry["current_revision_id"])
-        return bool(words) and (self._asked(words, said) or self._written(words, said))
+        return bool(words) and (self._asked(words) or self._written(words, said))
 
-    def _asked(self, words: str, said: dict) -> bool:
+    def _asked(self, words: str) -> bool:
         from server.orchestrator.arslan import typed_text
         from server.services.task_context import explicit_save_digest
         for source in self.sources:
@@ -95,9 +90,8 @@ class _Record:
                 continue
             message = _rows(self.connection, "SELECT content FROM arslan_messages WHERE id = ? AND role = 'user' "
                             "AND conversation_id = ?", message_id, ref.get("conversation_id"))
-            if message and (
-                    source["source_kind"] == "user_message" and said.get(source["revision_id"]) == words
-                    or explicit_save_digest(typed_text(message[0]["content"])) == hashlib.sha256(words.encode()).hexdigest()):
+            if message and explicit_save_digest(typed_text(message[0]["content"])) == hashlib.sha256(
+                    words.encode()).hexdigest():
                 return True
         return False
 
@@ -107,7 +101,7 @@ class _Record:
         while at and said[self.versions[at - 1]["id"]] == words:
             at -= 1
         version = self.versions[at]
-        return at > 0 and version["change_reason"] == "user_confirmed" and any(
+        return version["change_reason"] == "user_confirmed" and any(
             row["revision_id"] == version["id"] and row["source_kind"] == "manual" for row in self.sources) and not any(
             row["status"] == "accepted" and row["target_version"] == version["previous_version"] for row in self.proposals)
 

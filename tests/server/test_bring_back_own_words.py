@@ -6,7 +6,7 @@ mark (`brought_back`) ends with any change of the note, or with "Keep all"; "Del
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -21,7 +21,7 @@ from server.services import task_context
 from server.services.memory_repository import MemoryRepository, repository
 from tests.server.test_companion_api import api as _api
 from tests.server.test_own_note_edit import GLOBAL, USER, _accept, _ctx, _stored, store as _store
-from tests.server.test_own_words_no_expiry import ARSLANS, HIS_SALARY, SAYS, _keep, _learn, _sent, _tool, _went_by
+from tests.server.test_own_words_no_expiry import ARSLANS, HIS_SALARY, OTHER, SAYS, _keep, _learn, _sent, _tool, _went_by
 
 store, api = _store, _api          # the fixtures
 SAID, TEXT = SAYS[0][0].format(SAYS[0][1]), SAYS[0][1]
@@ -128,6 +128,38 @@ async def test_his_words_that_waited_for_his_yes_come_back(store, says, text):
     assert await _batch() == [entry_id]
 
 
+@pytest.mark.parametrize("dated_from", ["the proposal", "the yes"])
+async def test_arslans_date_on_an_edit_is_known_too(store, dated_from):
+    """Arslan's edit waited five days for his yes; then he wrote his own words over it, and the date stayed."""
+    entry_id = await _dated(store, await _keep(_ctx(), OTHER), 0)
+    await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0], external=True)
+    await _went_by(store, entry_id, 5)
+    await _accept(store, entry_id)
+    async with store() as db:
+        [proposal] = await db.scalars(select(MemoryProposal))
+        entry = await db.get(MemoryEntry, entry_id)
+        entry.review_at = (proposal.created_at if dated_from == "the proposal" else proposal.resolved_at) + timedelta(days=14)
+        await db.commit()
+    await _edited(entry_id, TEXT)
+    async with store() as db:
+        [proposal] = await db.scalars(select(MemoryProposal))
+        entry = await db.get(MemoryEntry, entry_id)
+        entry.review_at = (proposal.created_at if dated_from == "the proposal" else proposal.resolved_at) + timedelta(days=14)
+        await db.commit()
+    await _went_by(store, entry_id, 15)
+    await _step(store)
+    assert await _batch() == [entry_id]
+
+
+async def test_a_date_he_set_two_weeks_out_is_his(store):
+    async with repository() as repo:
+        entry_id = (await repo.create(MemoryWrite(content=OTHER, kind="experience", scope=GLOBAL), USER))["id"]
+        await repo.revise(entry_id, 1, MemoryWrite(content=TEXT, kind="experience", scope=GLOBAL,
+                                                   review_at=datetime.now(UTC) + timedelta(days=14)), USER)
+    await _went_by(store, entry_id, 15)
+    await _unchanged(store)
+
+
 async def test_a_message_with_a_picture_is_read_without_its_file_name(store):
     ctx = await _asked(store, SAID)
     entry_id = await _dated(store, await _keep(replace(ctx, allow_global_save=False), TEXT))        # Arslan's note then
@@ -167,14 +199,17 @@ async def test_words_he_wrote_over_arslans_come_back_also_after_a_pause(store):
     assert await _batch() == [entry_id]
 
 
-@pytest.mark.parametrize("how", ["only its use", "his yes to Arslan's edit"])
+@pytest.mark.parametrize("how", ["only its use", "his yes to Arslan's edit", "Arslan's own edit"])
 async def test_a_version_of_his_with_arslans_words_does_not_count(store, how):
     entry_id = await _dated(store, await _keep(_ctx(), ARSLANS[0]), 0)
     if how == "only its use":
         await _edited(entry_id, ARSLANS[0], use_policy="cloud_allowed")
     else:
-        await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0] + " or two", external=True)
-        await _accept(store, entry_id)
+        waits = how.startswith("his yes")
+        await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0] + " or two", external=waits)
+        if waits:
+            await _accept(store, entry_id)
+    assert (await _stored(entry_id))["version"] == 2
     await _carried(store, entry_id)
     await _unchanged(store)
 
