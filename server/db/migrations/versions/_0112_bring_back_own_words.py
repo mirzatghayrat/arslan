@@ -37,11 +37,18 @@ def _rows(connection, sql: str, *args) -> list[dict]:
 
 
 def _time(value) -> datetime | None:
-    return datetime.fromisoformat(value) if isinstance(value, str) else value
+    """None for what can't be read, here and in `_json`: it shows nothing, and it must not stop the app from starting."""
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _json(value) -> dict:
-    value = json.loads(value) if isinstance(value, str) else value
+    try:
+        value = json.loads(value)
+    except (TypeError, ValueError):
+        return {}
     return value if isinstance(value, dict) else {}
 
 

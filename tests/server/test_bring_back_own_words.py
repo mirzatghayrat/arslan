@@ -197,6 +197,18 @@ async def test_a_note_whose_message_is_gone_stays_out(store, gone):
     await _unchanged(store)
 
 
+@pytest.mark.parametrize("damage", ["memory_sources SET source_ref = '{'", "memory_sources SET source_ref = '[1]'",
+                                    "memory_revisions SET created_at = 'then'", "memory_entries SET review_at = 'soon'"])
+async def test_what_cannot_be_read_stays_out_and_stops_nothing(store, damage):
+    await _his(store)
+    async with store.kw["bind"].begin() as conn:
+        await conn.exec_driver_sql(f"UPDATE {damage}")
+        raw = "SELECT id, review_at, version FROM memory_entries"
+        before = (await conn.exec_driver_sql(raw)).all()
+        await conn.run_sync(upgrade_sync)
+        assert (await conn.exec_driver_sql(raw)).all() == before
+
+
 async def test_arslans_wording_of_what_he_asked_stays_out(store):
     ctx = await _asked(store, SAID)
     await _dated(store, await _keep(ctx, "The user wants every report in German since Arslan 0.1.60"))
