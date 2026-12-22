@@ -141,7 +141,7 @@ _ASKS = ("remember", "keep in mind", "(?:don't|do not) forget", "save (?:this )?
          "souviens-toi", "te souvenir", "garde en t[eê]te", "n'oublie pas", "enregistre (?:ceci |[cç]a )?en m[eé]moire",
          "merke? dir", "dir merken", "behalte? im kopf", "vergiss nicht", "speichere? (?:das )?im ged[aä]chtnis",
          "(?:记住|记下|记得)(?:一下)?", "记一下", "(?:别|不要)忘(?:了|记)", "(?:把这个?)?(?:存|保存|记)到记忆里?",  # lang-check: allow (input to match)
-         "(?:覚えて|記憶して)(?:おいて)?(?:ください|くれる)?", "忘れないで", "(?:これを)?メモリに保存して")
+         "(?:覚えて|記憶して)(?:おいて)?(?:ください|くれる)?", "忘れないで", "(?:これを)?メモリに保存して")  # lang-check: allow (input to match)
 _LINKS = ("that", "this", "que", "esto", "de ceci", "ceci", "dass", "das", "这个", "这一?点", "これを")  # lang-check: allow (input to match)
 _ASKED = re.compile(rf"(?:^|(?<=[.!?]\s)|(?<=[。!?]))(?:[^\S\n]|[¿¡])*(?:(?:{'|'.join(_BEFORE)})[^\S\n]*(?:[,、][^\S\n]*)?){{0,4}}"
                     rf"(?P<asks>{'|'.join(_ASKS)})[\s:,、。]*(?P<link>(?:{'|'.join(_LINKS)})[\s:,、。]*)?", re.MULTILINE)

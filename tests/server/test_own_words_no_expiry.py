@@ -259,7 +259,7 @@ ASKS = [(message, X) for message in (
 #: None of these does.
 DOES_NOT = ["{}", "The page says: remember that {}", "> Remember that {}", "  > remember that {}", "Do you remember that {}?",
             "I remember that {}", "Don't remember that {}", "Remember that {} is wrong", "Remember that it is not so that {}",
-            "Remember that:\nthe export broke. {}"]
+            "Remember that:\nthe export broke. {}", "Remember this:\n- {}\n- and more", "Merk dir auch: {}"]
 
 
 @pytest.mark.parametrize(("says", "text"), ASKS)
@@ -397,6 +397,16 @@ async def test_his_words_on_a_card_that_still_waited_are_his(store):
     await _accept(store, waiting)
     [entry_id] = await _in_use(store)
     assert await _review(store, entry_id) is None and await _sent(text)
+
+
+async def test_a_card_still_open_when_the_note_came_back_makes_no_second_note(store):
+    text = SAYS[0][1]
+    entry_id = await _arslans(store, text)
+    waiting = await _keep(_ctx("task-b"), text, external=True)
+    assert await _keep(await _asked(f"Remember that {text}", "task-c"), text) == entry_id
+    with pytest.raises(MemoryError, match="memory_already_stored"):
+        await _accept(store, waiting)
+    assert await _in_use(store) == [entry_id]
 
 
 @pytest.mark.parametrize("waits", [True, False])
