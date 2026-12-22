@@ -165,7 +165,7 @@ def reconcile_staged_sync(connection, payload: bytes) -> dict:
         connection.execute(delete(MemorySource).where(MemorySource.entry_id == key))
         connection.execute(delete(MemoryRevision).where(MemoryRevision.entry_id == key, MemoryRevision.id != revision))
         connection.execute(update(MemoryProposal).where(MemoryProposal.target_entry_id == key).values(
-            candidate=None, status="dismissed", reason="target_deleted"))
+            candidate=None, provenance=None, status="dismissed", reason="target_deleted"))
     for row in value["deletions"]:
         connection.execute(sqlite_insert(MemoryDeletion).values(
             id=str(uuid4()), instance_id=state["instance_id"], **row).on_conflict_do_nothing())

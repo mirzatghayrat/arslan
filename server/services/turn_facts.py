@@ -312,7 +312,7 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
 
     The source (conversation, message, run, task) is the bound context's, recorded by the repository on each
     entry's revision (`memory_sources`). Nothing is stored without a trusted context, or when it says no learning
-    or temporary. A text equal to one live or waiting in the same scope is skipped (fact_dedup.norm); any other
+    or temporary. A text equal to one live, waiting or refused in the same scope is skipped (fact_dedup.norm); any other
     is the judge's (memory_merge): the same meaning updates the older entry (MEM1), a contradiction waits against it.
     No answer stores it as a new entry, near-equal or not: the user's newer words count from the next turn, with the
     chat line's Undo, and turning the judge off doesn't fill "To sort" with cards."""
@@ -326,7 +326,7 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
         return []
     actor = ctx.actor("extractor")
     scope = MemoryScope(kind="project", id=ctx.project_id) if ctx.project_id else MemoryScope(kind="global")
-    known = {fact_dedup.norm(text) for text in await _live_contents(scope)}
+    known = {fact_dedup.norm(text) for text in await _live_contents(scope, [f.get("content") or "" for f in facts])}
     result = []
     for fact in facts:
         content = (fact.get("content") or "").strip()
@@ -373,13 +373,15 @@ async def _any_entry(_entry_id) -> bool:
     return True
 
 
-async def _live_contents(scope, limit: int = 500) -> list[str]:
-    """Current text of live entries (active, proposed, paused) in the same scope, and of what waits against one of
-    them: the extractor reads a turn's words again on the turns after it, and a correction must not make a card each
-    time. A proposal whose entry has moved on can't be accepted any more, so it stops nothing."""
+async def _live_contents(scope, noticed: list[str], limit: int = 500) -> list[str]:
+    """Current text of live entries (active, proposed, paused) in the same scope, of what waits against one of them,
+    and those of `noticed` the user said No to there (a digest: resolve_proposal). The extractor reads a turn's words
+    again on the turns after it, and a correction must not make a card each time. A proposal whose entry has moved on
+    stops nothing: it can't be accepted any more, and the No was to a correction of other words."""
     from sqlalchemy import select
 
     from server.db.models import MemoryEntry, MemoryProposal, MemoryRevision
+    from server.services import fact_dedup
     from server.services.memory_repository import repository
 
     live = (MemoryEntry.owner_id == "local", MemoryEntry.status.in_(("active", "proposed", "paused")),
@@ -389,10 +391,12 @@ async def _live_contents(scope, limit: int = 500) -> list[str]:
         stored = await repo.db.scalars(select(MemoryRevision.content).join(
             MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(*live)
             .order_by(MemoryEntry.updated_at.desc()).limit(limit))
-        waiting = await repo.db.scalars(select(MemoryProposal.candidate).join(
+        proposals = (await repo.db.execute(select(MemoryProposal.candidate, MemoryProposal.provenance).join(
             MemoryEntry, MemoryEntry.id == MemoryProposal.target_entry_id).where(
-            *live, MemoryProposal.status == "pending", MemoryProposal.target_version == MemoryEntry.version))
-        return [c for c in stored if c] + [candidate["content"] for candidate in waiting if candidate]
+            *live, MemoryProposal.target_version == MemoryEntry.version))).all()      # a resolved one has no candidate
+        refused = {(provenance or {}).get("refused") for _, provenance in proposals}
+        return ([c for c in stored if c] + [candidate["content"] for candidate, _ in proposals if candidate]
+                + [text for text in noticed if await repo.digest(fact_dedup.norm(text)) in refused])
 
 
 def _learn_practices(conversation_id: str, emit, user_message: str = "") -> None:

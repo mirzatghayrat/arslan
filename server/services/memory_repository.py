@@ -28,6 +28,7 @@ from server.db.models import (
     ArslanSummary, Judgment, MemoryDeletion, MemoryEntry, MemoryProposal,
     MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project, Run,
 )
+from server.services import fact_dedup
 
 
 # B7: tools whose answer is other conversations' words (a search snippet, another conversation's brief): no
@@ -637,6 +638,11 @@ class MemoryRepository:
             result = {"id": entry.id, "status": "dismissed"}
             if entry.status == "proposed" and proposal.candidate is None and entry.version == proposal.target_version:
                 await self.set_status(entry.id, entry.version, "paused", actor)
+            if proposal.candidate:
+                # The "No" holds for these words against this version of the note (turn_facts._live_contents). Kept as a
+                # digest, never the words, and erased with the note.
+                refused = await self.digest(fact_dedup.norm(proposal.candidate["content"]))
+                proposal.provenance = {**(proposal.provenance or {}), "refused": refused}
         proposal.status = "accepted" if accept else "dismissed"
         proposal.resolved_at = datetime.utcnow()
         # Resolved proposals need no second copy of the proposed content.
@@ -900,7 +906,7 @@ class MemoryRepository:
         await self.db.execute(delete(MemoryRevision).where(
             MemoryRevision.entry_id == entry_id, MemoryRevision.id != revision_id))
         await self.db.execute(update(MemoryProposal).where(MemoryProposal.target_entry_id == entry_id)
-                              .values(candidate=None, status="dismissed", reason="target_deleted"))
+                              .values(candidate=None, provenance=None, status="dismissed", reason="target_deleted"))
         # MEM1 (JUDGE1's rule): the judge's rows about this entry go too (they keep digests, never its text).
         await self.db.execute(delete(Judgment).where(Judgment.ref == f"memory:{entry_id}"))
         # B7 (v0.1.66): only the summaries that may hold this memory are cleared (`_summaries_that_may_hold`), so an
@@ -1002,7 +1008,7 @@ class MemoryRepository:
             await self.db.execute(delete(MemoryRevision).where(
                 MemoryRevision.entry_id == entry.id, MemoryRevision.id != revision_id))
             await self.db.execute(update(MemoryProposal).where(MemoryProposal.target_entry_id == entry.id)
-                                  .values(candidate=None, status="dismissed", reason="turn_undone"))
+                                  .values(candidate=None, provenance=None, status="dismissed", reason="turn_undone"))
             await self.db.execute(delete(Judgment).where(Judgment.ref == f"memory:{entry.id}"))
             await self._sync_index(entry.id)
         if taught:

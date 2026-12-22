@@ -2,6 +2,8 @@
 
 v0.1.66 (memory merge): the v1 facts layer (memory_compat, the /facts routes) is gone; these tests moved here from
 test_memory_compat.py and keep its gates."""
+import dataclasses
+
 import pytest
 from sqlalchemy import select
 
@@ -153,8 +155,8 @@ CHANGED = [
 BOTH_WAYS = CHANGED + [(new, old) for old, new in CHANGED]
 
 
-async def _notice(*contents):
-    with pc.bind(NOTICED):
+async def _notice(*contents, ctx=NOTICED):
+    with pc.bind(ctx):
         return await save_facts([{"content": content} for content in contents])
 
 
@@ -217,6 +219,52 @@ async def test_a_waiting_correction_noticed_again_makes_no_second_card(active_me
             kind="global")), MemoryActor(origin="user"))
     [said] = await _notice(TUESDAY)
     assert (said.status, said.version) == ("proposed", first.version + 1)
+
+
+async def _say_no(fact):
+    async with repository() as repo:
+        await repo.resolve_proposal(fact.proposal_id, accept=False, actor=MemoryActor(origin="user"))
+
+
+async def test_a_no_to_a_correction_holds_for_those_words_against_that_note(active_memory, judge):  # noqa: F811
+    asked = []
+    judge.answers.update({"memory.same": False,
+                          "memory.contradicts": lambda state: asked.append(state["candidate"]) or True})
+    wednesday = "The weekly meeting is on Wednesday at 10"
+    [first] = await _notice(MONDAY)
+    [said] = await _notice(TUESDAY)
+    await _say_no(said)
+    assert await _notice(TUESDAY) == await _notice(f" {TUESDAY.lower()}.") == []       # noticed on the next two turns
+    assert await _cards(active_memory) == [] and asked == [TUESDAY]
+    [other] = await _notice(TUESDAY, wednesday)                                        # another correction is asked about
+    assert (other.reason, other.content) == ("contradicts", wednesday) and asked == [TUESDAY, wednesday]
+    async with repository() as repo:
+        await repo.revise(first.entry_id, first.version, MemoryWrite(content=f"{MONDAY} sharp", scope=MemoryScope(
+            kind="global")), MemoryActor(origin="user"))
+    [again] = await _notice(TUESDAY)                                                   # the note is another one now
+    assert (again.status, again.version) == ("proposed", first.version + 1)
+
+
+@pytest.mark.parametrize("erase", ["delete", "undo"])
+async def test_what_a_no_keeps_is_a_digest_and_goes_with_the_note(active_memory, judge, erase):  # noqa: F811
+    judge.answers.update({"memory.same": False, "memory.contradicts": True})
+    ctx = dataclasses.replace(NOTICED, source_message_id=77)
+    [first] = await _notice(MONDAY, ctx=ctx)
+    [said] = await _notice(TUESDAY)
+    await _say_no(said)
+
+    async def row():
+        async with active_memory() as db:
+            return await db.get(MemoryProposal, said.proposal_id)
+    kept = await row()
+    assert kept.provenance["source_kind"] == "extractor"               # who proposed it stays
+    assert kept.candidate is None and len(kept.provenance["refused"]) == 64 and "tuesday" not in str(vars(kept)).lower()
+    async with repository() as repo:
+        if erase == "delete":
+            await repo.delete_entry(first.entry_id, first.version, MemoryActor(origin="user"))
+        else:
+            assert await repo.forget_turns("c-a", {77}, set()) == 1
+    assert (await row()).provenance is None
 
 
 async def test_the_judges_calls_for_a_noticed_fact_are_in_the_usage(active_memory, monkeypatch):
