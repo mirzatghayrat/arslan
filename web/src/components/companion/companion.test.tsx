@@ -58,6 +58,7 @@ describe("memory controls", () => {
   it("lists facts noticed earlier once; nothing changes until Use all (0.1.52)", async () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([]);
     vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
+    vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
     vi.spyOn(companionApi, "noticedEarlier").mockResolvedValueOnce({ count: 2 }).mockResolvedValue({ count: 0 });
     const accept = vi.spyOn(companionApi, "acceptNoticedEarlier").mockResolvedValue({ accepted: 2 });
     render(<MemoryList />);
@@ -81,6 +82,7 @@ describe("memory controls", () => {
     ] as unknown as MemoryEntry[]);
     vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
     vi.spyOn(companionApi, "projects").mockResolvedValue([]);
+    vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
     vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
     const edit = vi.spyOn(companionApi, "editMemory").mockResolvedValue({} as MemoryEntry);
     render(<MemoryList />);
@@ -115,6 +117,7 @@ describe("memory controls", () => {
     const entry = { id: "e1", content: "Prefers tables", kind: "preference", status: "proposed", version: 1,
       scope: { kind: "global", id: null }, sensitivity: "normal", use_policy: "local_only", sources: [], updated_at: "2026-09-14T00:00:00Z" };
     vi.spyOn(companionApi, "memories").mockResolvedValue([]);
+    vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
     vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
     vi.spyOn(companionApi, "proposals").mockResolvedValue([
       { id: 1, target_id: "e1", target_version: 1, candidate: null, entry, reason: "" },
