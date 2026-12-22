@@ -23,6 +23,17 @@
 - **默认规则：** 谁的任务卡，谁改卡上「改哪些文件」列的文件。卡上「不许碰」的文件不改。
 - **Hands 的文件归 ③Hands。** 其他道的卡要动它们，必须由 ③Hands 审。
 - **Bridge 契约文件不改帧格式。** 这些文件是：`desktop/bridge/**`、`server/ws/bridge.py`、`spec/mobile-bridge/**`、`server/api/phone.py`、`server/services/phone_*.py`。确实要改，先问 ①iOS 和 ②Main。
+- **The front end has its own lane (user, 2026-12-22).** For v0.1.68 the work is split over three sessions:
+
+  | Session | Owns |
+  |---|---|
+  | Design | `docs/specs/**`; reads every PR against the design |
+  | Interface | `web/src/**` and the web locales |
+  | Coordinating | everything else, with the reviews, the gates, the merge list and the releases |
+
+  - A web file that an open branch of the coordinating session touches stays with it until that branch merges. The current list goes to the interface session by message.
+  - Approval cards are a security surface. The interface session may restyle them. What a card shows, when its button becomes available (`useShownWhole`), which kinds can be answered where, what a yes covers, and the words that say so change only through the coordinating session, with the review of §5.
+  - A new npm dependency or a server field goes through the coordinating session.
 - **发现要动别人的文件时：**
   1. 停下，不要改；
   2. 在 PR 描述或给对方的消息里，写清楚要改什么、为什么；
