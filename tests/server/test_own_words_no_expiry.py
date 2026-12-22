@@ -318,13 +318,13 @@ async def test_a_note_he_turned_off_stays_off(store, where):
 async def test_arslans_words_again_leave_a_date_he_chose(store, days):
     chosen = datetime.now(UTC) + timedelta(days=3)
     async with repository() as repo:
-        entry_id = (await repo.create(MemoryWrite(content=ARSLANS[0], kind="experience", scope=GLOBAL,
+        entry_id = (await repo.create(MemoryWrite(content=ARSLANS[0], kind="experience", scope=GLOBAL, core="notes",
                                                   review_at=chosen), USER))["id"]
     await _went_by(store, entry_id, days)
     async with repository() as repo:
         await repo.create(MemoryWrite(content=ARSLANS[0], kind="experience", scope=GLOBAL), HOST)
-    landed = await _learn(_ctx("task-b"), ARSLANS[0])           # not in view in a chat: a note of its own, which waits
-    assert (landed == entry_id) == (days == 0)
+    landed = await _keep(_ctx("task-b"), ARSLANS[0])            # once his date has passed: a note of its own, in use
+    assert (landed == entry_id) == (days == 0) and await _sent(ARSLANS[0])
     assert await _review(store, entry_id) == (chosen - timedelta(days=days)).replace(tzinfo=None)
 
 
