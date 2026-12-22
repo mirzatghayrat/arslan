@@ -571,6 +571,7 @@ function makeActions(set: SetState, get: GetState) {
         files?: StoredArtifact[];
         pictures?: StoredArtifact[];
         pasted?: PastedPicture[];
+        turn_failed?: ArslanThreadItem["turnFailed"];
       }): ArslanThreadItem => {
         // C7c-5c: migration 0103 turned the old experts' `spawn_summary` rows into plain `arslan` replies.
         const reply = row.role === "arslan";
@@ -587,6 +588,7 @@ function makeActions(set: SetState, get: GetState) {
           ...(row.job_outcome ? { jobId: `message-${row.message_id}`, jobOutcome: row.job_outcome } : {}),
           ...(row.role === "user" && row.source === "phone" ? { fromPhone: true } : {}),
           ...(row.role === "user" && row.pasted?.length ? { pasted: row.pasted } : {}),
+          ...(row.turn_failed ? { turnFailed: row.turn_failed } : {}),
           // 0110: a background command's end is one quiet line, also after a reload.
           ...(row.background_end && reply ? { backgroundEnd: row.background_end } : {}),
         };
@@ -832,6 +834,7 @@ function makeActions(set: SetState, get: GetState) {
               steps[i] = {
                 ...steps[i],
                 ...(frame.sandbox_denied ? { sandboxDenied: true } : {}),
+                ...(frame.refused ? { refused: frame.refused } : {}),
                 ...(typeof frame.exit_code === "number" ? { exitCode: frame.exit_code } : {}),
                 ...(steps[i].startedAt ? { ms: Date.now() - steps[i].startedAt! } : {}),
                 status: frame.ok ? "ok" : "error",

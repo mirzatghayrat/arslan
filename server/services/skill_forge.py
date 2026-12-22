@@ -197,7 +197,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
                                           expired=approvals.LAST_OUTCOME.get() == "expired")
     if not decision.get("approved"):
         outcome = approvals.LAST_OUTCOME.get() or "declined"
-        return {"ok": False, "declined": True,
+        return {"ok": False, "declined": True, "executed": False, **approvals.unanswered(),
                 "note": f"The user did not save it ({outcome}). Do not propose it again now."}
     if not await register(key=key, name=name, description=description, body=body, outside=card["outside"]):
         return {"ok": False, "error": f"not saved: a skill with the key '{key}' was added meanwhile"}

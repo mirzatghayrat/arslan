@@ -565,7 +565,8 @@ class ConversationListItem(BaseModel):
     #: no sub-sessions, and build theirs field by field).
     parent_id: str | None = None
     #: SUB5d: how its latest job ended (done, stopped, interrupted, partial, blocked, out_of_budget) when nothing runs or waits
-    #: there; None otherwise. The window's list only (phones build theirs field by field).
+    #: there; or, for a chat, that its last turn failed (failed, with state failed) or a restart cut it short (interrupted,
+    #: with state unfinished); None otherwise. The window's list only (phones build theirs field by field).
     outcome: str | None = None
     #: SUB5d: a sub-session whose job has finished but whose report isn't delivered yet (read as working). The window's list only.
     reporting: bool = False

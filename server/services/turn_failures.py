@@ -1,0 +1,98 @@
+"""How a chat turn that ended without its answer ended, read off its run.
+
+Such a turn stores no message of its own: its user message is the last row it left. What happened is on the run
+(`Run.status`, `Run.error_text`), so a reopened conversation (ws/arslan `_history`, `of`) and the conversation list
+(`phone_reads.describe`, `last`) read it from there, by the one judgement of `_ended`, and nothing is stored twice. The
+model's own history is not built from this: it learns of a failed turn as it did (`turn_context_facts.failed_turn`)."""
+from __future__ import annotations
+
+from bisect import bisect_left
+from collections import defaultdict
+from operator import attrgetter
+
+from sqlalchemy import Row, bindparam, func, select, text
+
+from arslan.companion.content_policy import masked
+from server.db.models import ArslanMessage, Run
+from server.orchestrator.turn_context_facts import NOT_A_CHAT_TURN
+
+#: The run's status, as the conversation list's `outcome` names it. A turn the user stopped is not one of these.
+ENDED = ("failed", "interrupted")
+#: The task each run was an attempt of. Resuming a turn's task runs its words again, with no new message.
+_TASK_OF = text("SELECT j.value, a.task_id FROM companion_tasks AS t JOIN task_attempts AS a ON a.task_id = t.id, "
+                "json_each(a.run_ids) AS j WHERE t.conversation_id IN :cids").bindparams(bindparam("cids", expanding=True))
+
+
+async def _ended(db, messages: list[ArslanMessage]) -> dict[int, Row]:
+    """By the id of the user message that started it, the run each turn among `messages` (in id order) ended in, where
+    that run failed or a restart cut it short."""
+    from server.orchestrator.arslan import typed_text
+    asked = [m for m in messages if m.role == "user" and m.run_id is None]   # with a run: read by that turn as it ran
+    if not asked:
+        return {}
+    # The list asks for every conversation at each of its polls: only those with such a run are looked into.
+    ran = (Run.kind == "host", Run.started_at >= min(m.timestamp for m in asked))
+    cids = (await db.execute(select(Run.conversation_id).distinct().where(
+        Run.conversation_id.in_({m.conversation_id for m in asked}), Run.status.in_(ENDED), *ran))).scalars().all()
+    if not cids:
+        return {}
+    runs, task_of, last_of = defaultdict(list), {}, {}
+    for run_id, task_id in await db.execute(_TASK_OF, {"cids": cids}):
+        task_of[run_id] = task_id
+    for run in await db.execute(
+            select(Run.id, Run.conversation_id, Run.started_at, Run.status, Run.error_kind, Run.error_text, Run.user_message)
+            .where(Run.conversation_id.in_(cids), *ran).order_by(Run.started_at, Run.id)):
+        runs[run.conversation_id].append(run)
+        last_of[task_of.get(run.id, run.id)] = run
+    ended, later = {}, {}
+    for message in reversed(asked):
+        cid = message.conversation_id
+        words = typed_text(message.display_content or message.content)
+        # Nothing stored names a message's run (only a saved-files record and an answer's receipt name the message), but
+        # a message is stored as its turn begins, under the conversation's turn lock: its run is the one that started
+        # after it, before the next message, with its words. The words too: undoing a turn deletes its messages and keeps
+        # its run. Several such runs are one turn when they are one task's, resumed, and its last run is how it ended;
+        # otherwise which is its own isn't known, and nothing is said.
+        since, until = (bisect_left(runs[cid], at, key=attrgetter("started_at")) if at else None
+                        for at in (message.timestamp, later.get(cid)))
+        own = {task_of.get(run.id, run.id) for run in runs[cid][since:until] if typed_text(run.user_message) == words}
+        later[cid] = message.timestamp
+        if len(own) == 1 and (run := last_of[own.pop()]).status in ENDED:
+            ended[message.id] = run
+    if ended:
+        others = set((await db.execute(NOT_A_CHAT_TURN, {"run_ids": [run.id for run in ended.values()], "cids": cids})).scalars())
+        ended = {message_id: run for message_id, run in ended.items() if run.id not in others}
+    return ended
+
+
+async def of(db, messages: list[ArslanMessage]) -> dict[int, dict]:
+    """By the id of the user message that started it, each turn among `messages` (in id order) that failed or that a
+    restart cut short, and has no reply: `{"run_id", "outcome", "reason"}`. `reason` is what the live view showed:
+    the error's sentence, or a task code the window has words for.
+
+    A service's own words can quote the key it refused, and this copy is read long after: a key in it is masked, here
+    and not as the run is stored, since the runs of earlier versions are read too."""
+    ended = await _ended(db, messages)
+    answered = {m.run_id for m in messages if m.role != "user"}
+    return {message_id: {"run_id": run.id, "outcome": run.status,
+                         "reason": "process_interrupted" if run.status == "interrupted" else masked(run.error_text or "")}
+            for message_id, run in ended.items() if run.id not in answered}
+
+
+async def last(db, ids: list[str]) -> dict[str, tuple[int, str]]:
+    """How the last turn of each conversation in `ids` ended, where it failed or a restart cut it short, without its
+    reply or with one that broke off partway (K8a): its user message's id and the outcome."""
+    asked = (await db.execute(select(ArslanMessage).where(ArslanMessage.id.in_(
+        select(func.max(ArslanMessage.id)).where(ArslanMessage.conversation_id.in_(ids), ArslanMessage.role == "user",
+                                                 ArslanMessage.run_id.is_(None))
+        .group_by(ArslanMessage.conversation_id))).order_by(ArslanMessage.id))).scalars().all()
+    ended = await _ended(db, asked)
+    if not ended:
+        return {}
+    replied = dict((await db.execute(select(ArslanMessage.conversation_id, func.max(ArslanMessage.run_id)).where(
+        ArslanMessage.conversation_id.in_({run.conversation_id for run in ended.values()}), ArslanMessage.role != "user",
+        ArslanMessage.run_id.is_not(None)).group_by(ArslanMessage.conversation_id))).all())
+    # A later run's reply (a schedule's) is the conversation's last word; an earlier attempt's isn't.
+    return {run.conversation_id: (message_id, run.status) for message_id, run in ended.items()
+            if (reply := replied.get(run.conversation_id, 0)) < run.id
+            or reply == run.id and run.error_kind == "model_error_after_text"}

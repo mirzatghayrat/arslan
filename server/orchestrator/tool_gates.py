@@ -31,6 +31,13 @@ def _declined(refused: str, subject: str) -> str:
     return refused
 
 
+def _not_run(refused: str, subject: str) -> dict:
+    """The result of a call its card kept from running: `_declined`'s words, and that it never ran (its step's row says
+    so), with the code for a card nobody answered."""
+    from server.services import approvals
+    return {"ok": False, "executed": False, "error": _declined(refused, subject), **approvals.unanswered()}
+
+
 async def _unattended(error: str, req, conversation_id: str | None) -> str:
     """S1 (U14 c): a step refused for want of a card callback. With nobody to ask (a scheduled run) the
     refusal is listed in the Inbox and the model is told what decide() tells it; a turn with someone to
@@ -305,7 +312,7 @@ async def _run_later_card(path: Path, conversation_id: str | None, tool_key: str
         title=title or f"Write {path.name}? Another program runs it or loads it as settings later."),
         permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()))
     if not decision.allowed:
-        return {"ok": False, "error": _declined(f"the user declined writing {path.name}", f"writing {path.name}")}
+        return _not_run(f"the user declined writing {path.name}", f"writing {path.name}")
     file_tools.approve_run_later(path)
     return None
 
@@ -345,9 +352,8 @@ async def app_data(tool_key, args, turn: ToolTurn) -> dict | None:
         frame=protocol.propose_action(uuid.uuid4().hex, "app_data_file", held.app, shown)),
         permissions.Context(turn.conversation_id, job_id=background_jobs._inside_job.get()))
     if not (decision.allowed and decision.by == "user"):
-        return {"ok": False, "code": "app_data",
-                "error": _declined(f"the user did not let Arslan {verb} {held.app}'s private data",
-                                   f"{verb}ing {held.app}'s private data")}
+        return {"code": "app_data", **_not_run(f"the user did not let Arslan {verb} {held.app}'s private data",
+                                               f"{verb}ing {held.app}'s private data")}
     file_tools.approve_app_data(held.path)
     return None
 
@@ -428,8 +434,7 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
         finally:
             permissions.NO_UNDO_WRITE.reset(no_undo)
         if not granted:
-            result = {"ok": False, "error": _declined("user declined workspace write access", "writing to the workspace")}
-            return result
+            return _not_run("user declined workspace write access", "writing to the workspace")
     return None
 
 
@@ -465,8 +470,7 @@ async def schedule(tool_key, args, turn: ToolTurn) -> dict | None:
     granted = await confirm_schedule(str(args.get("name") or ""),
                                      str(args.get("when") or ""), prompt=prompt)
     if not granted:
-        result = {"ok": False, "error": _declined("user declined to schedule this task", "scheduling this task")}
-        return result
+        return _not_run("user declined to schedule this task", "scheduling this task")
     return None
 
 
@@ -511,8 +515,7 @@ async def remote_command(tool_key, args, turn: ToolTurn) -> dict | None:
         # Un-stage: a declined command must not leave an approved host key
         # sitting where the next call would silently consume it.
         ssh_exec.take(prep["host"])
-        result = {"ok": False, "error": _declined("user declined this remote command", "this remote command")}
-        return result
+        return _not_run("user declined this remote command", "this remote command")
     return None
 
 

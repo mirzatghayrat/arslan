@@ -385,6 +385,7 @@ export interface ToolStep {
   why?: string;
   /** v0.1.66 reply area: the sandbox stopped this command (its tool_result frame's `sandbox_denied`). */
   sandboxDenied?: boolean;
+  refused?: string;   // it never ran (its tool_result frame's `refused`): the refusal's code
   /** v0.1.66 reply area: a command's exit code (its tool_result frame's `exit_code`): it ran. */
   exitCode?: number;
   /** v0.1.66 reply area: a card for this step was answered yes (set by the card's code): "你确认过" on its row. */
@@ -835,6 +836,7 @@ export interface ArslanThreadItem {
   replyMessageId?: number | null;
   /** A user message forwarded from a paired iPhone (history row source "phone"). */
   fromPhone?: boolean;
+  turnFailed?: import("../types").TurnFailure;
   /** kind === "lesson" (0.1.52 S5): the practice just learned. */
   lesson?: { id: number; status: string; notInEffect?: string | null };
   runId?: number | null; // trace+eval replay id (stream_end / history row)
@@ -903,6 +905,7 @@ export interface ArslanHistoryRow {
   /** 0.1.58 §2: the files the reply produced — its file cards after a reload. */
   files?: StoredArtifact[];
   pictures?: StoredArtifact[];
+  turn_failed?: import("../types").TurnFailure;
   /** A user message: its picture lines in order, each with the saved picture's id (null: not saved or gone). */
   pasted?: PastedPicture[];
 }
@@ -992,6 +995,7 @@ export type ArslanServerMessage =
       /** v0.1.66 reply area: Arslan's serial for this call, and the sandbox stopped it. Older backends omit both. */
       call?: number;
       sandbox_denied?: boolean;
+      refused?: string;
       /** v0.1.66 reply area: a command that ran has its exit code; one a card's No or no answer kept from running has none. */
       exit_code?: number;
       artifacts?: StoredArtifact[];

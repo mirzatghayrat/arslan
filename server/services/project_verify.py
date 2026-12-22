@@ -911,7 +911,7 @@ async def run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: 
 
 async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed: list[Path], readable: list[Path],
                conversation_id: str | None, job_id: str | None, workspace: Path | None, cleanup: list[str]) -> dict:
-    from server.services import command_sandbox, terminal_exec
+    from server.services import approvals, command_sandbox, terminal_exec
     from server.services.sandbox_profile import real
     if not command_sandbox.available():
         return _refused("sandbox_unavailable", "the sandbox can't start on this system, and verify runs a project's "
@@ -942,7 +942,7 @@ async def _run(folder: Path, *, network: bool, why: str, timeout_s: int, closed:
             return _refused("wrap_up", "this run is wrapping up and has no network now: nothing was run")
         allowed, refusal = await _network_allowed(plan, folder, why, conversation_id, job_id)
         if not allowed:
-            return _refused("network_refused", refusal, command=plan.command)
+            return {**_refused("network_refused", refusal, command=plan.command), **approvals.unanswered()}
         from server.services import sandbox_proxy
         if await sandbox_proxy.port() is None:      # terminal_exec would run it offline: say so, don't run it
             return _refused("no_proxy", "the network was allowed, but Arslan's sandbox proxy can't start, so the run "

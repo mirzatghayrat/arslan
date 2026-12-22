@@ -39,6 +39,14 @@ export interface MessageAttachment {
   extractionStatus?: 'truncated' | 'empty' | 'image_unavailable';
 }
 
+/** A turn that ended without its answer (server `turn_failures.of`): its run, whether it failed or a restart cut it short, and
+ *  the reason the live view showed, a sentence or a task code; "" when it could not be shown. */
+export interface TurnFailure {
+  run_id?: number;
+  outcome: 'failed' | 'interrupted';
+  reason: string;
+}
+
 export interface Message {
   /** Session-only translations on a product-owned runtime error, never model prose. */
   errorTranslations?: Record<string, string>;
@@ -54,6 +62,8 @@ export interface Message {
   pasted?: import('./api/client.types').PastedPicture[];
   /** Sent from a paired iPhone through the Arslan Bridge (shown "from iPhone"). */
   fromPhone?: boolean;
+  /** The turn this message started ended without its answer. */
+  turnFailed?: TurnFailure;
   spawnId?: string;
   /** 0.1.42: this entry is the live card of a background job (render the card, not a bubble). */
   jobId?: string;
@@ -71,7 +81,7 @@ export interface Message {
   /** 0.1.42: this Arslan message is the result of that background job. */
   resultOfJob?: string;
   jobOutcome?: 'done' | 'partial' | 'blocked' | 'stopped' | 'interrupted' | 'out_of_budget' | null;
-  /** Run id for the trace+eval replay of this spawn deliverable. */
+  /** Run id for the trace+eval replay of this spawn deliverable; on a user message, the turn that read it as it ran. */
   runId?: number | null;
   /** The spawn's display name for this deliverable — used to seed the refine side chat. */
   spawnName?: string;
@@ -131,7 +141,8 @@ export interface UiRunStep {
   ok?: boolean;
   durationMs: number | null;
   isSlowest: boolean;
-  /** Full (untruncated-at-summary-level) tool args JSON — from detail.args_full. Absent once redacted. */
+  /** The tool's args as JSON — from detail.args_full, cut server-side at 2,000 characters. A step that was cut before its result has only
+   *  its 200-character summary here. Absent once redacted. */
   argsFull?: string;
   /** Raw tool result text (may be truncated server-side) — from detail.result_raw. Absent once redacted. */
   resultRaw?: string;

@@ -682,6 +682,7 @@ async def test_a_no_on_the_card_leaves_nothing_behind(memory, post_turn, monkeyp
     seen = []
     out = await _turn(monkeypatch, PASTE, ask=_ask(approved=False, seen=seen))
     assert out["declined"] is True and "nothing was stored" in out["note"]
+    assert out["executed"] is False                 # its step reads as never run, not as failed
     assert len(seen[0]["entries"]) == 3
     assert await _stored(memory) == {} and await _lessons(memory) == []
     assert post_turn.prompts == []

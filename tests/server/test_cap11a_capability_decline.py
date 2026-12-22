@@ -43,6 +43,7 @@ async def test_a_declined_capability_tells_the_model_the_users_reason(execution_
     out = await capability_flow.propose({"candidate_id": CAND["id"], "why": "x"}, conversation_id="c-why",
                                         ask=_declines(f"  {REASON}\n"), emit=lambda e: None)
     assert out["ok"] is False and out["declined"] is True
+    assert out["executed"] is False                 # its step reads as never run, not as failed
     assert f"They said: {REASON}" in out["note"]
     assert "do not propose it again now" in out["note"]
 

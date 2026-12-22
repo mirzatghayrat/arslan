@@ -21,17 +21,17 @@ function chatWithError(error: string) {
 }
 
 describe("chat error card", () => {
-  it("titles a task-status code as something to check, in words, never 'Model error'", () => {
+  it("titles a task-status code as something to check, in words, never 'This turn failed'", () => {
     const card = chatWithError("task_reconciliation_required");
     expect(card).toHaveAttribute("data-kind", "task");
     expect(card).toHaveTextContent("ui.needsYourCheck");
     expect(card).toHaveTextContent("tasks.uncertain");
-    expect(card).not.toHaveTextContent("ui.modelError");
+    expect(card).not.toHaveTextContent("ui.turnFailed");
   });
 
-  it("keeps 'Model error' for a real model failure", () => {
+  it("says 'This turn failed' for a real model failure", () => {
     const card = chatWithError("The provider returned 401");
     expect(card).toHaveAttribute("data-kind", "model");
-    expect(card).toHaveTextContent("ui.modelError");
+    expect(card).toHaveTextContent("ui.turnFailed");
   });
 });

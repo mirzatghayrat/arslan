@@ -328,7 +328,7 @@ async def detour_candidates(found: list[dict], user_request: str, conversation_i
     for detour in found:
         facts = {"user_request": (user_request or "")[:300], "failed": detour["failed"], "worked": detour["worked"]}
         try:
-            async with usage_ledger.scope("lessons", conversation_id, run_id=judgment.run_in_hand()):
+            async with usage_ledger.scope("lessons", conversation_id, run_id=judgment.run_for()):
                 response = await within((await _detour_adapter()).chat(
                     system=build_cached_system(_DETOUR_SYSTEM, ""),
                     user="Facts (JSON):\n" + json.dumps(facts, ensure_ascii=False)), timeout=15)

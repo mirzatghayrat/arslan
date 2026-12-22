@@ -547,7 +547,7 @@ async def test_a_click_whose_executor_never_ran_approves_nothing_later(db):
     file_tools.approve_run_later(ws / ".envrc")                     # a click whose executor never ran
     with permissions.asking_with(_Asker(False)):
         declined = await _dispatch("write_file", {"path": ".envrc", "content": "declined"})
-    assert declined["ok"] is False
+    assert declined["ok"] is False and declined["executed"] is False      # its step reads as never run
     gateless = await file_tools.WriteFileExecutor().execute({"path": ".envrc", "content": "gate-less"})
     assert gateless["ok"] is False and not (ws / ".envrc").exists()
 
