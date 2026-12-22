@@ -8,13 +8,15 @@ const ACTIVE_MS = 10_000;
 const IDLE_MS = 30_000;
 /** As useWaiting: a change is announced as it is sent, and the server may not have applied it yet. */
 const AGAIN_MS = 1_500;
+/** A request that never answers would hold the polls back for good. */
+const ANSWER_MS = 60_000;
 
 interface Answer<T> { key: string | null; data: T | null; error: Error | null }
 
 /** What `read` answers for `key` (null: nothing is asked for): now, every `pollMs(data)`, when the window shows again and when a card
- *  or a reminder changes; never while it is hidden. Another key drops the old answer at once; a late answer of an older request is
- *  dropped, and a poll waits for the one under way, so that a slow answer still arrives; a failed refresh keeps what is shown, with its
- *  error. */
+ *  or a reminder changes; never while it is hidden. Another key drops the old answer at once. An answer is taken when it was asked for
+ *  after the one shown, though a newer request is under way: changes can come faster than answers. A poll waits for the request under
+ *  way, for ANSWER_MS at most, then it counts as failed; a failed refresh keeps what is shown, with its error. */
 function useAnswer<T>(key: string | null, read: () => Promise<T>, pollMs: (data: T) => number) {
   const [answer, setAnswer] = useState<Answer<T>>({ key: null, data: null, error: null });
   const ask = useRef({ load: () => {}, poll: () => {} });
@@ -22,29 +24,32 @@ function useAnswer<T>(key: string | null, read: () => Promise<T>, pollMs: (data:
   const every = mine.data === null ? IDLE_MS : pollMs(mine.data);
   useEffect(() => {
     if (key === null) return;
-    let left = false;
-    let latest = 0;
-    let underWay = false;
+    let asked = 0;
+    let shown = 0;
+    const underWay = new Map<number, ReturnType<typeof setTimeout>>();
     const load = () => {
       if (document.visibilityState === "hidden") return;
-      const now = ++latest;
-      underWay = true;
+      const now = ++asked;
       const land = (next: (old: Answer<T>) => Answer<T>) => {
-        if (left || now !== latest) return;
-        underWay = false;
+        if (!underWay.has(now)) return;
+        clearTimeout(underWay.get(now));
+        underWay.delete(now);
+        if (now < shown) return;
+        shown = now;
         setAnswer(next);
       };
-      read().then((data) => land(() => ({ key, data, error: null })))
-        .catch((error: Error) => land((old) => ({ key, data: old.key === key ? old.data : null, error })));
+      const fail = (error: Error) => land((old) => ({ key, data: old.key === key ? old.data : null, error }));
+      underWay.set(now, setTimeout(() => fail(new Error("no answer")), ANSWER_MS));
+      read().then((data) => land(() => ({ key, data, error: null })), fail);
     };
-    ask.current = { load, poll: () => { if (!underWay) load(); } };
+    ask.current = { load, poll: () => { if (underWay.size === 0) load(); } };
     load();
     let again: ReturnType<typeof setTimeout> | undefined;
     const onChange = () => { load(); clearTimeout(again); again = setTimeout(load, AGAIN_MS); };
     window.addEventListener(PROACTIVE_CHANGED, onChange);
     document.addEventListener("visibilitychange", load);
     return () => {
-      left = true; clearTimeout(again); ask.current = { load: () => {}, poll: () => {} };
+      clearTimeout(again); underWay.forEach(clearTimeout); underWay.clear(); ask.current = { load: () => {}, poll: () => {} };
       window.removeEventListener(PROACTIVE_CHANGED, onChange); document.removeEventListener("visibilitychange", load);
     };
   }, [key, read]);

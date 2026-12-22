@@ -4,10 +4,11 @@ import type { RunChangesOut, StoredArtifact } from "./client.types";
  *  whole milliseconds, money US dollars. null is always "not known" or "none", never zero. */
 
 export type ProgressDays = 7 | 30;
-export type ProgressState = "waiting" | "running" | "done" | "stopped" | "failed";
+/** "ended": it isn't going any more, and how it ended isn't known: a job's attempt from before v0.1.68 that the user resumed, changed or
+ *  cancelled afterwards. Never shown as done or as stopped. */
+export type ProgressState = "waiting" | "running" | "done" | "stopped" | "failed" | "ended";
 
-/** Why a run stopped or failed: a code to translate, its detail (a limit's name, a provider problem), and the stored error text.
- *  "blocked" with no detail: an earlier attempt of a job that went on later, whose reason isn't known any more. */
+/** Why a run stopped or failed: a code to translate, its detail (a limit's name, a provider problem), and the stored error text. */
 export interface ProgressReason {
   code: "user" | "interrupted" | "limit" | "blocked" | "provider" | "broke_off" | "error";
   detail: string | null;
@@ -60,6 +61,7 @@ export interface ProgressCounts {
   done: number;
   stopped: number;
   failed: number;
+  ended: number;
   running: number;
   waiting: number;
   usd: number;
@@ -83,8 +85,8 @@ export interface ProgressList {
 export interface ProgressItems<T> { count: number | null; items: T[] }
 export type ProgressChange = RunChangesOut["paths"][number] & { run_id: number };
 /** Why a text isn't given: it looks like it holds a secret, the run's details were erased, or they weren't kept (it ended without a
- *  step record, in a crash say). */
-export type ProgressHidden = "secret" | "erased" | "not_kept" | null;
+ *  step record, in a crash say), or it isn't available (an older step that was cut short, whose details may never have been stored). */
+export type ProgressHidden = "secret" | "erased" | "not_kept" | "not_available" | null;
 
 /** A command that ran outside the sandbox: allowed to, or because the sandbox was off. */
 export interface ProgressOutside {

@@ -14,7 +14,7 @@ from sqlalchemy import event, select
 from server import config
 from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision, MemorySource
 from server.db.models import ApprovalEvent, Run, RunStep
-from server.services import artifact_store, checkpoints, progress_page, run_redact
+from server.services import artifact_store, checkpoints, progress_page, run_process, run_redact
 from server.services.run_process import utc
 from tests.server.test_progress_page import World, _card, local_time, world  # noqa: F401  (fixtures)
 
@@ -38,7 +38,8 @@ async def _step(world, run_id, at, tool="run_command", *, ok=True, args=None, to
     await world.add(RunStep(
         run_id=run_id, seq=int(at * 10), kind="tool_call", started_at=_at(at), ended_at=_at(at + took),
         ref={"tool": tool, "ok": ok, **({"ran_in": ran_in} if ran_in else {}), **(ref or {})},
-        detail={"args_full": json.dumps(args or {}), "result_raw": json.dumps(result or {"ok": ok}), "call": call, **detail}))
+        detail={"args_full": json.dumps(args or {}), "result_raw": json.dumps(result or {"ok": ok}), "error": None,
+                "call": call, **detail}))
 
 
 async def _asked(world, run_id, at, *, kind="outside", detail="brew install jq", by="user", decision="allow", wait_ms=5000,
@@ -266,7 +267,72 @@ async def test_a_step_that_was_cut_is_shown_until_the_run_is_erased(world, monke
     await run_redact.redact_run(run_id)
     found = await _get(world, run_id)
     assert "Invented" not in json.dumps(found)
-    assert [one["hidden"] for one in (*_of(found, "card"), *found["changed"]["outside"]["items"])] == ["erased"] * (2 if where else 1)
+    # Its details have no result in either case, so an erase that leaves the step's summary there can't be told from none.
+    assert {one["hidden"] for one in (*_of(found, "card"), *found["changed"]["outside"]["items"])} <= {"erased", "not_available"}
+
+
+async def test_an_old_cut_step_does_not_say_that_something_was_erased(world):
+    """Before v0.1.68 a step cut before its result kept its summary alone, as a run whose details went by the retention."""
+    cut, erased = await world.run(), await world.run("d")
+    await _step(world, cut, 1, ran_in="allowed", args_summary='{"command": "brew install jq"}')
+    await _step(world, erased, 1, ran_in="allowed", args_summary='{"command": "brew install jq"}')
+    await _asked(world, cut, 0.5)
+    await _asked(world, erased, 0.5, conversation="d")
+    async with world.maker() as db:
+        for step in (await db.execute(select(RunStep))).scalars():
+            gone = ("args_full", "result_raw", *(["error"] if step.run_id == cut else []))
+            step.detail = {key: value for key, value in step.detail.items() if key not in gone}
+        await db.commit()
+    for run_id, hidden in ((cut, "not_available"), (erased, "erased")):
+        found = await _get(world, run_id)
+        assert [(one.get("about") or one.get("command"), one["hidden"]) for one in (
+            *_of(found, "card"), *found["changed"]["outside"]["items"])] == [(None, hidden)] * 2
+        assert found["changed"]["outside"]["count"] == 1
+
+
+@pytest.mark.parametrize("detail,about,hidden", [
+    ("x" * 487 + " --key sk-ant", "x" * 487 + " --key", None), ("y" * 499, "y" * 499, None), ("z" * 500, None, "not_available")],
+    ids=["words", "whole", "one word"])
+async def test_the_last_word_of_a_text_the_ledger_cut_is_not_given(world, detail, about, hidden):
+    """It can be the first part of a key, which no longer looks like one."""
+    root = await world.run()
+    await _asked(world, root, 0.5, detail=detail)
+    await _step(world, root, 1)
+    [card] = _of(await _get(world, root), "card")
+    assert (card["about"], card["hidden"]) == (about, hidden)
+
+
+async def test_a_card_of_the_same_number_in_another_conversation_is_not_this_runs(world):
+    root = await world.run()
+    await _asked(world, root, 0.5, conversation="other", detail="theirs")
+    await _asked(world, root, 0.6, detail="mine")
+    await _step(world, root, 1)
+    assert [one["about"] for one in _of(await _get(world, root), "card")] == ["mine"]
+
+
+async def test_no_card_names_its_run_and_not_its_conversation(client):
+    """Why the page may ask by both: a card's row takes the two from one context. A server's tool called outside any task
+    (mcp/executor.py) has neither, and its row is no run's."""
+    from server.services import permissions, personal_context
+    from server.services.personal_context import TaskMemoryContext
+    bare = permissions._filled(permissions.Context(None))
+    assert (bare.conversation_id, bare.run_id) == (None, None)
+    with personal_context.bind(TaskMemoryContext(task_id="t", run_id="run:7", conversation_id="c")) as current:
+        full = permissions._filled(permissions.Context(current.conversation_id))
+    assert (full.conversation_id, full.run_id) == ("c", "run:7")
+
+
+@pytest.mark.skipif(not hasattr(run_process, "outcome"), reason="`blocked` comes with fix/erase-means-erased")
+async def test_a_step_an_erase_left_with_its_kind_alone_is_read_as_that_kind(world):
+    """The user's no and a card nobody answered stay their card's moments when the error text is gone (`blocked`)."""
+    root = await world.run()
+    for at, kept in enumerate(({"blocked": "declined"}, {"blocked": "unanswered"}, {"blocked": "refused"}, {})):
+        await _step(world, root, at + 1, "write_file", ok=False)
+        async with world.maker() as db:
+            step = (await db.execute(select(RunStep).order_by(RunStep.id.desc()))).scalars().first()
+            step.detail = kept
+            await db.commit()
+    assert [one["why"] for one in _of(await _get(world, root), "failure")] == ["refused", "error"]
 
 
 @pytest.mark.parametrize("erase", ["one", "all", "sweep"])
@@ -321,11 +387,12 @@ async def test_a_long_command_says_it_was_cut_and_cut_arguments_are_not_read(wor
     root = await world.run()
     await _step(world, root, 1, args={"command": "echo " + "x" * 900}, ran_in="sandbox_off")
     await _step(world, root, 3, ran_in="sandbox_off", args_full='{"command": "echo ' + "y" * 1980)     # cut mid value
-    await _asked(world, root, 5, detail="echo " + "z" * 495)
-    await _step(world, root, 5.5, ran_in="allowed", args_full='{"command": "echo ' + "z" * 1980)
+    for at, detail in ((5, "echo " + "z" * 495), (7, "z" * 500)):          # the ledger's text, without the word it cut
+        await _asked(world, root, at, detail=detail)
+        await _step(world, root, at + 0.5, ran_in="allowed", args_full='{"command": "echo ' + "z" * 1980)
     items = (await _get(world, root))["changed"]["outside"]["items"]
     assert [(item["command"] and (item["command"][:6], len(item["command"])), item["cut"], item["hidden"]) for item in items] == [
-        (("echo x", 500), True, None), (None, True, None), (("echo z", 500), True, None)]
+        (("echo x", 500), True, None), (None, True, None), (("echo", 4), True, None), (None, True, None)]
 
 
 async def test_a_scripts_code_is_cut_where_the_replay_cuts_it(world):
@@ -460,6 +527,24 @@ async def test_the_files_by_kind_and_whether_undo_holds_a_deleted_one(world, wor
                               "skipped": []}]
     kept = datetime.fromisoformat(found["undo"][0]["kept_until"].removesuffix("Z")) - now
     assert abs(kept.total_seconds() - checkpoints.KEEP_S) < 60
+
+
+async def test_a_folder_undo_left_out_is_named_and_adds_no_files(world, work, tmp_path, monkeypatch):
+    root = await world.run(at=datetime.utcnow() - timedelta(minutes=1))
+    large = (tmp_path / "large").resolve()
+    large.mkdir()
+    (large / "kept.md").write_text("before")
+    count = checkpoints._count
+    monkeypatch.setattr(checkpoints, "_count", lambda folder, protected: "too_many" if folder == large else count(folder, protected))
+    await checkpoints.ensure(root, [large])
+    (large / "kept.md").write_text("after")
+    await _worked(root, work)
+    found = await _get(world, root)
+    assert [one["path"] for one in found["undo"][0]["skipped"]] == [str(large)]
+    changed = found["changed"]
+    assert changed["complete"] is False                                      # what changed in there isn't known
+    assert str(large) not in {item["folder"] for kind in ("created", "edited", "deleted", "no_copy") for item in changed[kind]["items"]}
+    assert (changed["edited"]["count"], changed["no_copy"]["count"]) == (1, None)
 
 
 async def test_a_file_that_could_not_be_copied_is_its_own_list(world, work):

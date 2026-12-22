@@ -6,13 +6,15 @@ import time
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, select
 
 from arslan.llm import prices
 from server.db.companion_models import ConversationContext
 from server.db.models import ArslanMessage, Run, RunStep, ScheduledTask, ScheduledTaskRun, UsageLedger
-from server.db.task_models import CompanionTask, TaskAttempt
+from server.db.task_models import CompanionTask, TaskAttempt, TaskEvent
 from server.services import approvals, background_jobs, progress_page, sub_sessions
+from server.services.task_repository import repository
+from tests.server.test_task_repository import spec
 
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 
@@ -99,7 +101,7 @@ async def _adds_up(world, found: dict) -> None:
     totals = found["totals"]
     assert (totals["usd"] + totals["usd_partial"] + totals["not_in_tasks"]["usd"] + found["left_out"]["side_chats"]["usd"]
             == pytest.approx(sum(price or 0.0 for price in prices), abs=1e-6))
-    states = ("done", "stopped", "failed", "running", "waiting")
+    states = ("done", "stopped", "failed", "ended", "running", "waiting")
     assert totals["tasks"] == sum(totals[state] for state in states) == found["rows_total"] + totals["waiting"]
     for key in ("tasks", "cost_unknown", *states):
         assert totals[key] == sum(day[key] for day in found["by_day"]), key
@@ -239,6 +241,16 @@ async def test_a_summary_covers_what_ended_in_the_week_before_it_and_a_restart_c
     await world.summary("c", 5)
     rows = {row["run_id"]: row["usd"] for row in (await world.list(30))["rows"]}
     assert rows == {lost: 0.11, root: 0.13, other: 0.11}
+
+
+async def test_a_sub_session_that_ended_two_days_before_the_first_day_still_counts_for_a_summary(world):
+    """Not found, it would leave the summary with one task's work alone, and tie it there."""
+    before = datetime(2026, 12, 14, 9)
+    one, two = await world.run(at=before), await world.run(at=before + timedelta(days=2))
+    await world.sub("sub-1", "c", 0, started_by=one, at=before)
+    await world.sub("sub-2", "c", 0, started_by=two, at=before + timedelta(days=2))
+    summary = await world.summary("c", 0, at=before + timedelta(days=3))
+    assert [row["run_id"] for row in (await world.list(7))["rows"]] == [summary, two]
 
 
 async def test_a_summary_is_tied_the_same_whichever_days_are_asked_for(world):
@@ -388,19 +400,83 @@ async def test_a_crash_has_no_end_and_no_known_cost(world):
     assert [row[key] for key in ("ended_at", "duration_ms", "usd", "cost")] == [None, None, None, "unknown"]
 
 
-async def test_a_task_whose_sub_session_was_cut_by_a_restart_is_cut_unless_a_summary_followed(world):
+async def test_a_task_whose_sub_session_was_cut_by_a_restart_is_cut_though_a_summary_followed(world):
+    """The restart lost that sub-session's report: the summary is of the others, and its "done" is not the task's."""
     root = await world.run()
     await world.sub("sub-1", "c", 0, started_by=root, status="interrupted")
     assert (await world.list())["rows"][0]["crashed"] is True
+    await world.sub("sub-2", "c", 2, started_by=root)
     await world.summary("c", 9)
-    row = (await world.list())["rows"][0]
-    assert (row["state"], row["crashed"], row["ended_at"]) == ("done", False, "2026-12-22T08:10:00Z")
+    [row] = (await world.list())["rows"]
+    assert (row["state"], row["crashed"], row["reason"]["code"], row["ended_at"]) == ("stopped", True, "interrupted", None)
 
 
 def _task(name, phase, reason, *attempts) -> list:
     return [CompanionTask(id=name, conversation_id="c", attempt_id=f"{name}-{len(attempts)}", budget={}, phase=phase, pause_reason=reason),
             *(TaskAttempt(id=f"{name}-{n}", task_id=name, number=n, spec_revision=1, status=status, run_ids=runs)
               for n, (status, runs) in enumerate(attempts, 1))]
+
+
+async def _attempt(world, name, reason) -> tuple[int, dict]:
+    """A job's first attempt, with its run, ended waiting for the user because of `reason`."""
+    async with repository() as repo:
+        made = await repo.create(spec(name), name)
+        made = await repo.start(name, made["version"])
+    run_id = await world.run(name)
+    async with repository() as repo:
+        attempt = (await repo.get(name)).attempt_id
+        await repo.link_run(name, attempt, run_id)
+        return run_id, await repo.finish(name, attempt, phase="waiting_user", reason=reason)
+
+
+async def _then(name, what) -> None:
+    async with repository() as repo:
+        version = (await repo.get(name)).version
+        if what == "resume":
+            await repo.start(name, version, explicit_resume=True)
+        elif what == "revise":
+            await repo.revise(name, version, spec(name, revision=2, instruction="Create and verify another document"))
+        elif what == "cancel":
+            await repo.cancel(name)
+
+
+@pytest.mark.parametrize("later", ["resume", "revise", "cancel"])
+@pytest.mark.parametrize("reason,state,why", [
+    ("acceptance_review_required", "done", None), ("task_input_required", "done", None),
+    ("task_budget_exhausted", "stopped", ("limit", None)), ("task_no_progress", "stopped", ("blocked", "task_no_progress"))])
+async def test_how_an_attempt_ended_is_never_changed_by_what_the_user_did_later(world, reason, state, why, later):
+    run_id, _ = await _attempt(world, "job", reason)
+
+    async def told():
+        [row] = (await world.list())["rows"]
+        assert row["run_id"] == run_id
+        return row["state"], row["reason"] and (row["reason"]["code"], row["reason"]["detail"])
+    assert await told() == (state, why)
+    await _then("job", later)
+    assert await told() == (state, why)
+
+
+@pytest.mark.parametrize("reason,before", [("acceptance_review_required", "done"), ("task_no_progress", "stopped")])
+@pytest.mark.parametrize("later", ["resume", "revise", "cancel"])
+async def test_an_attempt_recorded_without_its_reason_is_ended_once_something_was_done_since(world, reason, before, later):
+    """From before v0.1.68: the task's row had the reason, and the next step wrote over it. Neither done nor stopped is known."""
+    await _attempt(world, "job", reason)
+    async with world.maker() as db:
+        for one in (await db.execute(select(TaskEvent).where(TaskEvent.kind == "state_changed"))).scalars():
+            one.payload = {key: value for key, value in one.payload.items() if key != "reason"}
+        await db.commit()
+    assert [row["state"] for row in (await world.list())["rows"]] == [before]
+    await _then("job", later)
+    found = await world.list()
+    assert [(row["state"], row["reason"]) for row in found["rows"]] == [("ended", None)] and found["totals"]["ended"] == 1
+    await _adds_up(world, found)
+
+
+async def test_an_attempt_the_user_accepted_has_done_its_part_however_it_was_recorded(world):
+    run_id = await world.run()
+    await world.add(*_task("job", "succeeded", None, ("succeeded", [run_id])),
+                    TaskEvent(task_id="job", sequence=1, attempt_id="job-1", kind="state_changed", payload={"phase": "waiting_user"}))
+    assert [row["state"] for row in (await world.list())["rows"]] == ["done"]
 
 
 async def test_a_job_that_stopped_short_says_its_own_reason_and_an_earlier_attempt_none(world):
@@ -414,8 +490,8 @@ async def test_a_job_that_stopped_short_says_its_own_reason_and_an_earlier_attem
     rows = {row["run_id"]: (row["state"], row["reason"] and (row["reason"]["code"], row["reason"]["detail"]))
             for row in (await world.list())["rows"]}
     assert [rows[run] for run in runs] == [
-        ("stopped", ("blocked", None)), ("done", None), ("stopped", ("blocked", "tool_result_uncertain")),
-        ("stopped", ("limit", None)), ("done", None), ("stopped", ("blocked", None)), ("done", None), ("done", None),
+        ("ended", None), ("done", None), ("stopped", ("blocked", "tool_result_uncertain")),
+        ("stopped", ("limit", None)), ("done", None), ("ended", None), ("done", None), ("done", None),
         ("done", None)]
 
 
@@ -480,6 +556,16 @@ async def test_a_card_goes_to_the_turn_or_to_the_job_that_asks_and_to_neither_wh
     found = await world.list()
     assert [(one["run_id"], one["title"], one["day"]) for one in found["waiting"]] == [(None, "Plan my week", None)]
     assert found["totals"]["waiting"] == 0 and found["totals"]["running"] == 3
+
+
+async def test_a_sub_sessions_card_that_does_not_say_whose_it_is_is_named_for_no_run(world, monkeypatch):
+    """`SubSessionAsker` passes an ask without a key on as it came."""
+    root = await world.run(status="recording")
+    _card(monkeypatch, *({"conversation_id": "c", "frame": {"title": "Run a command?", "sub_session": True, **key}}
+                         for key in ({}, {"dedupe": None}, {"dedupe": ""})))
+    found = await world.list()
+    assert [(card["run_id"], card["sub_session_id"]) for card in found["waiting"]] == [(None, None)] * 3
+    assert [(row["run_id"], row["state"]) for row in found["rows"]] == [(root, "running")]
 
 
 async def test_where_a_run_came_from(world):

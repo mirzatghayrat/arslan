@@ -103,11 +103,52 @@ describe("useProgressList", () => {
     expect(result.current.list?.rows_total).toBe(3);
   });
 
+  it("takes the answers there are when changes come faster than they do", async () => {
+    replies["/progress/runs?days=7"] = { body: list() };
+    const { result } = renderHook(() => useProgressList(7));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    const answers: ((reply: Reply) => void)[] = [];
+    for (let change = 0; change < 3; change += 1) {
+      replies["/progress/runs?days=7"] = new Promise((done) => { answers.push(done); });
+      act(() => { window.dispatchEvent(new Event(PROACTIVE_CHANGED)); });
+    }
+    expect(asked).toHaveLength(4);
+    answers[1]({ body: list({ rows_total: 12 }) });
+    await tick(50);
+    expect(result.current.list?.rows_total).toBe(12);                         // though a newer one is under way
+    answers[0]({ body: list({ rows_total: 11 }) });
+    await tick(50);
+    expect(result.current.list?.rows_total).toBe(12);
+    answers[2]({ body: list({ rows_total: 13 }) });
+    await tick(50);
+    expect(result.current.list?.rows_total).toBe(13);
+  });
+
+  it("gives up on a request that never answers after a minute, and asks again", async () => {
+    replies["/progress/runs?days=7"] = { body: list() };
+    const { result } = renderHook(() => useProgressList(7));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    let late!: (reply: Reply) => void;
+    replies["/progress/runs?days=7"] = new Promise((done) => { late = done; });
+    act(() => result.current.reload());
+    await tick(59_000);
+    expect(asked).toHaveLength(2);
+    expect(result.current.stale).toBe(false);
+    await tick(1_100);
+    expect(result.current).toMatchObject({ status: "ready", stale: true, list: { rows_total: 1 } });
+    replies["/progress/runs?days=7"] = { body: list({ rows_total: 2 }) };
+    await tick(30_100);
+    expect(result.current).toMatchObject({ stale: false, list: { rows_total: 2 } });
+    late({ body: list({ rows_total: 9 }) });
+    await tick(50);
+    expect(result.current.list?.rows_total).toBe(2);
+  });
+
   it("waits for a slow answer instead of asking again", async () => {
     let late!: (reply: Reply) => void;
     replies["/progress/runs?days=7"] = new Promise((done) => { late = done; });
     const { result } = renderHook(() => useProgressList(7));
-    await tick(95_000);
+    await tick(55_000);
     expect(asked).toHaveLength(1);
     late({ body: list() });
     await waitFor(() => expect(result.current.status).toBe("ready"));

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -30,7 +31,7 @@ from server.api.runs import run_origins
 from server.api.usage import item_usd
 from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision, MemorySource
 from server.db.models import ApprovalEvent, ArslanMessage, Run, RunStep, UsageLedger
-from server.db.task_models import CompanionTask, TaskAttempt
+from server.db.task_models import CompanionTask, TaskAttempt, TaskEvent
 from server.orchestrator.answer_salvage import _blocked_kind
 from server.orchestrator.run_trace import COMMAND_TOOLS
 from server.run_kinds import USER_RUN_KINDS
@@ -70,6 +71,12 @@ def _shown(text: str | None, withheld: str | None = None, limit: int = LEDGER_CU
     if contains_secret_data(text):
         return None, "secret"
     return _line(shown_words(text), limit), None
+
+
+def _ledger(text: str) -> str:
+    """A text of the approval ledger. One it cut (LEDGER_CUT) can end in the first part of a key, which no longer looks like
+    one: its last unbroken word isn't given."""
+    return text if len(text) < LEDGER_CUT else re.sub(r"\S+\Z", "", text)
 
 
 def _title(text: str | None) -> str | None:
@@ -242,8 +249,10 @@ def _cards(runs) -> tuple[dict[int, list[dict]], list[dict]]:
     held, loose = defaultdict(list), []
     for card in approvals.all_pending():
         frame = card.get("frame") or {}
-        sub = str(frame.get("dedupe")).split(":")[1] if frame.get("sub_session") else None
-        going = recording[sub or card.get("conversation_id")]
+        key = str(frame.get("dedupe") or "")
+        sub = key.split(":")[1] if frame.get("sub_session") and key.startswith("sub:") else None
+        # A sub-session's card with no such key doesn't say whose it is.
+        going = [] if frame.get("sub_session") and sub is None else recording[sub or card.get("conversation_id")]
         if len(going) > 1:
             going = [run_id for run_id in going if (run_id in jobs) == bool(frame.get("background"))]
         (held[going[0]] if len(going) == 1 else loose).append({**card, "sub_session_id": sub})
@@ -272,6 +281,8 @@ def _ended(run, blocked: dict[int, str | None]) -> tuple[str, dict | None]:
         return "stopped", _reason("limit", run.stop_reason)
     if run.id in blocked:
         why = blocked[run.id]
+        if why is None:
+            return "ended", None
         return "stopped", _reason("limit") if why == "task_budget_exhausted" else _reason("blocked", why)
     return "done", None
 
@@ -290,18 +301,26 @@ def _provider_problem(text: str | None) -> str | None:
 
 
 async def _blocked(db, since: datetime) -> dict[int, str | None]:
-    """The last run of each attempt of a job or goal that stopped short of its end -> its stored reason. One that waits
-    for the user's answer or look has done its part. The reason stored is the last attempt's: an earlier one, which the
-    user resumed, stopped short too, and why is not known any more."""
+    """The last run of each attempt of a job or goal that stopped short of its end -> why. One that waits for the user's
+    answer or look has done its part. Why is on the attempt's own last event (task_repository.finish): what the user did
+    later (resumed, revised or cancelled it) changes the task's row, never how this attempt ended. Before v0.1.68 the
+    event had no reason: the row still has the last attempt's while nothing was done since, and any other's is None,
+    ended without a word of how."""
+    ends = {attempt: payload for attempt, payload in (await db.execute(
+        select(TaskEvent.attempt_id, TaskEvent.payload).join(CompanionTask, CompanionTask.id == TaskEvent.task_id)
+        .where(CompanionTask.updated_at >= since, TaskEvent.kind == "state_changed").order_by(TaskEvent.sequence))).all()}
     out = {}
-    for last, phase, reason, status, run_ids in (await db.execute(
-            select(CompanionTask.attempt_id == TaskAttempt.id, CompanionTask.phase, CompanionTask.pause_reason, TaskAttempt.status,
-                   TaskAttempt.run_ids).join(TaskAttempt, TaskAttempt.task_id == CompanionTask.id)
+    for attempt, last, phase, reason, status, run_ids in (await db.execute(
+            select(TaskAttempt.id, CompanionTask.attempt_id == TaskAttempt.id, CompanionTask.phase, CompanionTask.pause_reason,
+                   TaskAttempt.status, TaskAttempt.run_ids).join(TaskAttempt, TaskAttempt.task_id == CompanionTask.id)
             .where(CompanionTask.updated_at >= since))).all():
-        if run_ids and not last and status == "waiting_user":
-            out[max(run_ids)] = None
-        elif run_ids and last and phase == "waiting_user" and reason and reason not in ANSWER_REASONS:
-            out[max(run_ids)] = reason
+        end = ends.get(attempt, {})
+        if not run_ids or end.get("phase", status) != "waiting_user" or status == "succeeded":      # accepted by the user
+            continue
+        untouched = last and phase == status == "waiting_user" and reason not in ("goal_changed", "goal_not_started")
+        why = end["reason"] if "reason" in end else reason if untouched else None
+        if why not in ANSWER_REASONS:
+            out[max(run_ids)] = why
     return out
 
 
@@ -311,10 +330,10 @@ def _state(task: Task, blocked: dict[int, str | None]) -> tuple[str, dict | None
     if any(part.status == "recording" for part in task.parts):
         return "running", None
     state, reason = _ended(task.run, blocked)
+    if state == "done" and any(sub.status == "interrupted" for sub in task.subs):
+        return "stopped", _reason("interrupted")          # Arslan ended while a sub-session worked on it: no summary has it
     if state == "done" and task.closing is not None:
         return _ended(task.closing, blocked)
-    if state == "done" and any(sub.status == "interrupted" for sub in task.subs):
-        return "stopped", _reason("interrupted")          # Arslan ended while a sub-session worked on it
     return state, reason
 
 
@@ -356,7 +375,7 @@ def _ms(start: datetime, moment: datetime) -> int:
 
 # -- the list -----------------------------------------------------------------------------------------------------
 
-_STATES = ("done", "stopped", "failed", "running", "waiting")
+_STATES = ("done", "stopped", "failed", "ended", "running", "waiting")
 
 
 async def _first_words(db, conversations: set[str]) -> dict[str, str]:
@@ -485,6 +504,8 @@ async def detail(db, run_id: int) -> dict | None:
     events = (await db.execute(select(
         ApprovalEvent.run_id, ApprovalEvent.created_at, ApprovalEvent.kind, ApprovalEvent.target, ApprovalEvent.detail,
         ApprovalEvent.decided_by, ApprovalEvent.decision, ApprovalEvent.scope, ApprovalEvent.wait_ms).where(
+        # The conversation too, for its index. No card of a run lacks it: a card's row takes the run and the conversation from
+        # one context (permissions._filled), so one with neither (a call to a server outside any task) is no run's.
         ApprovalEvent.conversation_id.in_({part.conversation_id for part in parts.values()}),
         ApprovalEvent.run_id.in_([f"run:{part}" for part in parts])).order_by(ApprovalEvent.id))).all()
     # Of the steps' stored texts only the failed ones' are read: a long run holds thousands of results.
@@ -594,6 +615,7 @@ class Step:
     args_full: str | None
     args_summary: str | None
     not_started: bool | None
+    error_type: str | None                                 # None: it has no `error` field, so no result was recorded for it
 
 
 async def _steps(db, parts) -> dict[int, list[Step]]:
@@ -601,7 +623,7 @@ async def _steps(db, parts) -> dict[int, list[Step]]:
     for run_id, step_id, ref, *rest in (await db.execute(select(
             RunStep.run_id, RunStep.id, RunStep.ref, RunStep.started_at, RunStep.ended_at,
             RunStep.detail["args_full"].as_string(), RunStep.detail["args_summary"].as_string(),
-            RunStep.detail["not_started"].as_boolean()).where(RunStep.run_id.in_(parts), RunStep.kind == "tool_call")
+            RunStep.detail["not_started"].as_boolean(), func.json_type(RunStep.detail, "$.error")).where(RunStep.run_id.in_(parts), RunStep.kind == "tool_call")
             .order_by(RunStep.run_id, RunStep.seq))).all():
         ref = ref or {}
         out[run_id].append(Step(step_id, ref.get("tool") or "", bool(ref.get("ok")), ref, *rest))
@@ -611,10 +633,13 @@ async def _steps(db, parts) -> dict[int, list[Step]]:
 def _withheld(run, steps: list[Step]) -> str | None:
     """Why the texts of a run's commands and cards aren't given, or None: they are. `erased`: its details are gone
     (run_redact, by the user or after the retention time), no step has its arguments. `not_kept`: it ended without a step,
-    in a crash say. An erase leaves no trace on such a run, so the ledger's text is never given."""
+    in a crash say. An erase leaves no trace on such a run, so the ledger's text is never given. `not_available`: its only
+    steps were cut before their result, which kept a summary alone before v0.1.68: whether it was erased can't be told."""
     if not steps:
         return None if run.status == "recording" else "not_kept"
-    return None if any(step.args_full for step in steps) else "erased"
+    if any(step.args_full for step in steps):
+        return None
+    return "not_available" if all(step.args_summary and step.error_type is None for step in steps) else "erased"
 
 
 def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) -> dict:
@@ -641,7 +666,7 @@ def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) 
             last = bisect_right(when, step.ended_at) - 1 if where == "allowed" and step.ended_at is not None else -1
             grant = yes[last] if last >= 0 and when[last] > after else None
             if command is None and grant is not None:
-                command, cut = grant.detail, len(grant.detail) >= LEDGER_CUT
+                command, cut = _ledger(grant.detail), len(grant.detail) >= LEDGER_CUT
             text, hidden = _shown(command, withheld, limit)
             items.append({"run_id": part.id, "at": run_process.utc(step.started_at), "tool": step.tool, "how": where,
                           "command": text, "cut": cut and hidden is None, "hidden": hidden,
@@ -673,7 +698,8 @@ def _failures(steps: list[Step], stored: dict[int, RunStep]) -> list[list[dict]]
     for step, after in zip(counted, [*counted[1:], None]):
         entry = None if step.ok else run_process.entries([stored[step.id]], raw=False)[-1]
         error = entry["detail"].get("error") or "" if entry else ""
-        kind = _blocked_kind({"ok": step.ok, "error": error})
+        # An erased step has no error text; what it was is a code of its own then (run_process.outcome, with that change in).
+        kind = entry.get("blocked") or _blocked_kind({"ok": step.ok, "error": error}) if entry else None
         if entry is None or kind in ("declined", "unanswered") or step.started_at is None:
             last = None
             continue
@@ -699,7 +725,10 @@ def _card(event, part, *, withheld: str | None) -> dict:
     """An answered card. Its sentence isn't kept: what it was about is the ledger's text, or its target where that names a
     thing and not a rule."""
     named = not event.target.startswith(("rules:", "text:", "unsandboxed:", "*"))
-    about, hidden = _shown(event.detail or (event.target if named else ""), withheld)
+    text = event.detail or (event.target if named else "")
+    about, hidden = _shown(_ledger(text), withheld)
+    if text and not about and hidden is None:
+        hidden = "not_available"
     return {"kind": "card", "at": run_process.utc(event.created_at - timedelta(milliseconds=event.wait_ms or 0)),
             "answered_at": run_process.utc(event.created_at), "wait_ms": event.wait_ms, "card_kind": event.kind,
             "about": about, "hidden": hidden, "answer": event.decision, "scope": event.scope, "sub_session_id": _sub_of(part)}
@@ -742,8 +771,6 @@ def _files(part) -> dict:
     if state not in ("kept", "none"):
         return out
     for entry in (checkpoints.manifest(part.id) or {}).get("roots") or ():
-        if entry.get("skipped"):
-            continue
         here, gone = {"run_id": part.id, "folder": entry["path"]}, entry.get("gone") or []
         out["no_copy"] += [{**here, "path": rel} for rel in entry.get("not_saved") or () if rel not in gone]
         out["paths"] += [{**here, "path": rel, "kind": "deleted", "copy": False} for rel in gone]
