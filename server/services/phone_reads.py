@@ -200,6 +200,8 @@ def phone_step(tool: str, ok: bool, ms: int | None, detail: dict) -> dict:
                   "target": one_line(detail.get("target") or review.get("path") or review.get("url")
                                      or review.get("query") or review.get("command") or "", 120),
                   "summary": one_line(detail.get("summary"), 160)}
+    if review.get("left_out") == "erased":       # run_redact's sweep: a box would say nothing was printed or changed
+        return step | ({"file_id": review["file_id"]} if review.get("file_id") else {})
     if kind == "command" and review:
         step["terminal"] = {"command": review.get("command") or "", "exit": review.get("exit"),
                             "lines": list(review.get("lines") or [])}

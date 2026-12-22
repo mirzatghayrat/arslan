@@ -212,11 +212,35 @@ async def test_the_sweep_clears_no_more_of_an_old_run_than_before_but_its_cards_
                  for run in (old, new)}
         run = await db.get(Run, old)
         cards = {row.run_id: row.detail for row in (await db.execute(select(ApprovalEvent))).scalars()}
-    assert steps[old].detail == {k: v for k, v in steps[new].detail.items() if k not in ("args_full", "result_raw")}
+    assert steps[old].detail == {k: v for k, v in steps[new].detail.items() if k not in ("args_full", "result_raw")} | {
+        "review": {"kind": "command", "path": WORDS, "exit": 1, "added": 1, "removed": 0, "left_out": "erased"}}
     assert WORDS in steps[old].detail["args_summary"] and run.error_text == WORDS and run.system_prompt is None
     assert cards == {f"run:{old}": "", f"run:{new}": WORDS}
     assert {run for _, run in tool_outputs.copies()} == {new}
     assert WORDS in (await _read(client, old))["/background-tasks?conversation_id=c"]
+
+
+async def test_after_the_sweep_the_phone_shows_a_step_without_a_box_and_the_counts_stay(client):
+    """What it kept of an old step's own texts goes as the window's does; "0 lines changed" would be false."""
+    from server.services import phone_details, phone_reads, tool_review
+    at = datetime.utcnow() - timedelta(days=40)
+    run_id = await _add(client, Run(conversation_id="c", kind="host", user_message="q", started_at=at, created_at=at,
+                                    ended_at=at, status="scored"))
+    calls = (("edit_file", {"path": "/w/a.py", "old_string": f"{WORDS}\nb", "new_string": WORDS}, {"path": "/w/a.py"}),
+             ("write_file", {"path": "/w/b.md", "content": f"{WORDS}\n{WORDS}"}, {"path": "/w/b.md", "artifact": {"filename": "f1"}}),
+             ("run_command", {"command": f"echo {WORDS}"}, {"stdout": WORDS, "exit_code": 0}))
+    await _add(client, *[RunStep(run_id=run_id, seq=seq, kind="tool_call", ref={"tool": tool, "ok": True}, detail={
+        "review": tool_review.capture(tool, args, result)}) for seq, (tool, args, result) in enumerate(calls)])
+    async with client.db_maker() as db:
+        counted = await phone_details._changes(db, "c")
+        assert ["diff" in step or "terminal" in step for step in (await phone_reads.run_detail(db, run_id))["steps"]] == [True] * 3
+    await run_redact.sweep(30)
+    async with client.db_maker() as db:
+        assert await phone_details._changes(db, "c") == counted and counted["files"] == 2
+        steps = (await phone_reads.run_detail(db, run_id))["steps"]
+    assert WORDS not in str(steps) and not any("diff" in step or "terminal" in step for step in steps)
+    assert [(step["kind"], step["target"], step.get("file_id")) for step in steps] == [
+        ("edit", "/w/a.py", None), ("write", "/w/b.md", "f1"), ("command", "", None)]
 
 
 # -- the saved long outputs ---------------------------------------------------------------------------------------------

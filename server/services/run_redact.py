@@ -1,7 +1,7 @@
 """Clearing what a run's details say, at two strengths. Neither deletes a run, and both can be repeated.
 
-- The retention sweep (`sweep`): the prompt and the knowledge put into it, each step's full input and output, the answer's
-  copies kept for later turns, the texts of the cards the run asked, and its long outputs' saved copies. The run stays
+- The retention sweep (`sweep`): the prompt and the knowledge put into it, each step's full input and output (the
+  phone's excerpt of them too), the answer's copies kept for later turns, the texts of the cards the run asked, and its long outputs' saved copies. The run stays
   readable: its steps keep their short summaries.
 - The user's "erase details" (`redact_run`, `redact_all`): that, and every other text of the run's tools and cards.
   `_every_text` is the whole difference. What is left says which tool ran, when, how long and whether it worked, a code for
@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 _KEPT_FOR_LATER = {"tool_results": None, "native_turn": None, "native_receipt": None}
 
 _BULKY_STEP_KEYS = ("args_full", "result_raw")
+_REVIEW_KEEPS = ("kind", "path", "file_id", "url", "query")      # of tool_review.capture's texts, what the target says too
 
 #: What a step still says once every text is erased, besides its numbers and marks: names and codes the program writes.
 _STEP_CODES = ("tool", "spawn_name", "kind", "denial", "offline", "refused", "ran_in", "blocked")
@@ -63,9 +64,11 @@ async def ended(run_id: int) -> None:
 
 
 def _without_bulk(step: RunStep) -> None:
-    if step.detail and any(k in step.detail for k in _BULKY_STEP_KEYS):
-        # reassign a new dict so SQLAlchemy detects the JSON change
-        step.detail = {k: v for k, v in step.detail.items() if k not in _BULKY_STEP_KEYS}
+    # reassign a new dict so SQLAlchemy detects the JSON change
+    kept = {k: v for k, v in (step.detail or {}).items() if k not in _BULKY_STEP_KEYS}
+    if isinstance(review := kept.get("review"), dict):      # the phone's: its file, counts and exit code stay
+        kept["review"] = {k: v for k, v in review.items() if k in _REVIEW_KEEPS or isinstance(v, int)} | {"left_out": "erased"}
+    step.detail = kept
 
 
 async def _erase(db, runs, messages, cards, *, clear=_without_bulk) -> set[int]:
