@@ -110,7 +110,7 @@ def undo(tmp_path, monkeypatch):
 
 @pytest.mark.macos
 @macos
-async def test_a_save_puts_only_its_file_in_the_turns_changes_and_its_undo(folder, items, undo):
+async def test_a_save_puts_only_its_file_in_the_turns_changes(folder, items, undo):
     await checkpoints.ensure(7, [folder])
     result = await terminal_exec.run(SAVE, cwd=folder, sandbox=True)
     assert result["ok"], result
@@ -120,24 +120,24 @@ async def test_a_save_puts_only_its_file_in_the_turns_changes_and_its_undo(folde
     assert root["folders_made"] == [] and list(root["finished"]) == ["t.rtf"]
     assert task_validation._changed_files(folder, None) == 2                      # t.txt and t.rtf
     await checkpoints.restore_files(7, every=True)
-    assert os.listdir(folder) == ["t.txt"]
+    assert sorted(os.listdir(folder)) == ["t.rtf", "t.txt"]                       # a command's new file stays
 
 
-async def test_what_a_killed_save_left_is_listed_as_changed_and_not_undone_unasked(folder, undo):
+async def test_what_a_killed_save_left_is_listed_and_stays(folder, undo):
     """A save killed halfway leaves Foundation's folder beside the file, with what was written of the new version
-    (measured on macOS 27.2.1; its random name can't be the command's). Arslan shows it, since it is there, and undoes
-    it only when the user ticks it."""
+    (measured on macOS 27.2.1; its random name can't be the command's). Arslan shows it, since it is there, and an
+    undo leaves it, as every new file its own tools didn't make."""
     await checkpoints.ensure(8, [folder])
     left = folder / "t.rtf.sb-c302f5a0-hAzouc"
     left.mkdir(mode=0o700)
     (left / "t.rtf").write_text("half")
     await checkpoints.finish(8)
     [row] = checkpoints.changes(8, 0)["paths"]
-    assert (row["path"], row["kind"], row["group"]) == (f"{left.name}/t.rtf", "made", "changed")
+    assert (row["path"], row["kind"], row["group"]) == (f"{left.name}/t.rtf", "made", "new")
+    with pytest.raises(checkpoints.Refused):
+        await checkpoints.restore_files(8, add=[(str(folder), row["path"])])
     await checkpoints.restore_files(8)
-    assert left.is_dir()
-    await checkpoints.restore_files(8, add=[(str(folder), row["path"])])
-    assert not left.exists() and os.listdir(folder) == ["t.txt"]
+    assert (left / "t.rtf").read_text() == "half"
 
 
 # ── the rule itself (no seatbelt needed: every CI job) ──────────────────────────────────────────────────────────

@@ -1133,7 +1133,7 @@ def _labels(data: dict, entry: dict, finished: dict) -> tuple[dict, list, list]:
         if state["saved"] is None:
             by[rel] = "wrote" if rel in made else "changed"       # a new file (CERTAIN's comment)
             # By time alone, and exactly: one saved between the commands is the user's, whatever a command names.
-            if rel not in made and when is not None and any(c["start"] <= when <= c["end"] for c in commands):
+            if when is not None and any(c["start"] <= when <= c["end"] for c in commands):
                 in_command.append(rel)
         elif rel in claimed:
             by[rel] = "wrote"
@@ -1208,7 +1208,8 @@ def changes(run_id: int, not_before: float) -> dict | None:
     the folder alongside. HR-2b: a CI file (`run_later.is_ci_file`, run by the CI service after a push) is marked
     `ci: true`. v0.1.66: each path says how sure it is that the run wrote it (`by`, and its `group`: CERTAIN's
     comment), the certain ones first and the new files an undo leaves ("new") last; a run recorded before has none and
-    is `legacy` (its list is everything that changed in the folder while it ran). One manifest read; a caller runs it off the event loop."""
+    is `legacy` (its list is everything that changed in the folder while it ran). One manifest read; a caller
+    runs it off the event loop."""
     from server.services import run_later
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
