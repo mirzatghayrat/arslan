@@ -1,11 +1,13 @@
 import { useEffect, type ReactNode } from "react";
 import i18n from "../../i18n";
 import LiveActivity from "../../components/LiveActivity";
+import FileCard from "../../components/reply/FileCard";
+import FileIcon from "../../components/workbench/FileIcon";
 import ProcessList from "../../components/reply/ProcessList";
 import ReplyFooter from "../../components/reply/ReplyFooter";
 import StepPill from "../../components/reply/StepPill";
 import { StepSlotContext } from "../../components/reply/stepSlot";
-import type { ToolStep } from "../../api/client.types";
+import type { StoredArtifact, ToolStep } from "../../api/client.types";
 import type { ProcessEntry } from "../../lib/process";
 
 /**
@@ -79,6 +81,14 @@ export default function ReplyAreaGallery() {
               summary: { steps: 13, failed: 1, ms: 48000, tools: failedTools, usage: null } }} />
             {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <p key={i} className="mt-4 text-[14px]">{LONG_REPLY}</p>)}
           </div></Card>
+        <Card title="files made in a reply"><div className="flex flex-wrap gap-2">
+          {["reports/March sales.html", "reports/Prices.xlsx", "Notes.md"].map((title, i) =>
+            <FileCard key={title} file={{ run_id: 1, filename: `${i}`, title, bytes: 18000 * (i + 1) } as StoredArtifact} />)}</div></Card>
+        <Card title="file icons">{[44, 26, 15, 13].map((size) => <div key={size} className="flex flex-wrap items-center gap-3">
+          {["a.html", "a.csv", "a.docx", "a.pdf", "a.md", "a.txt", "a.png", "a.pptx", "a.py", "a.mp3", "a.mp4", "a.zip", "a.psd", "Makefile"].map((name) =>
+            <FileIcon key={name} name={name} size={size} />)}<FileIcon name="Reports" folder size={size} /></div>)}</Card>
+        {location.hash.includes("&many") && <Card title="three hundred files">{Array.from({ length: 300 }, (_, i) =>
+          <div key={i} className="flex items-center gap-2 py-1 text-[13px]"><FileIcon name={["a.html", "a.csv", "a.pdf", "a.md", "a.png", "a.py"][i % 6]!} size={13} />{i}</div>)}</Card>}
       </div>
     </div>
   );

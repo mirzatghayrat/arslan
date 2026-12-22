@@ -2584,6 +2584,10 @@ button:disabled {
 .md-math-display { display: block; margin: 0.85em 0; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; overflow-y: hidden; }
 .md-math-display .katex-display { margin: 0; }
 
+/* File icons (kit/fileIconArt): one picture for each ground. */
+.file-icon__dark, .dark .file-icon__light { display: none; }
+.dark .file-icon__dark { display: block; }
+
 /* v0.1.66 reply area, the running block (board New-4): a 3x3 dot matrix that pulses, the current step's sentence with
    a light sweep, finished lines rolling up under a top fade. Reduced motion: nothing moves, the title is plain text
    (LiveActivity also drops these classes when the user asks for reduced motion). */
