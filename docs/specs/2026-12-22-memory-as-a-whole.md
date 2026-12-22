@@ -183,7 +183,10 @@ Decided with the interface session on the owner's words; he agreed to the two gr
   from his words and the address, the date, and the page's title for display only: shown as the page's own
   words, short, and sent to a model only as outside content. What he says he likes across several addresses
   feeds the page about his taste; the pages themselves never do.
-- An entry is made in a conversation, where his words about it are. The Memory page adds none by hand.
+- A file's entry is made in a conversation, where his words about it are; the Memory page adds none by hand.
+  An address can also come through the Memory page's one box for adding to memory, which takes what he types
+  there: an address pasted with his words becomes an address entry, and a bare address one with his words empty,
+  as one sent in chat would be.
 
 ## 10. The Memory page
 
