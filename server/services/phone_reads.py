@@ -11,11 +11,11 @@ import time
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.db.models import ArslanMessage, Run, RunStep, ScheduledTask
-from server.services import artifact_store, background_jobs, conversation_seen, desktop_status, run_registry, turn_journal
+from server.services import artifact_store, background_jobs, conversation_seen, desktop_status, run_registry, turn_failures, turn_journal
 
 #: A file travels to the phone inside one CloudKit record (protocol §4.6).
 PHONE_FILE_MAX = 20 * 1024 * 1024
@@ -307,6 +307,13 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
     asking = await progress.waiting_reasons(db)                # INB5: the same rule as the badge's count, with its reason
     reply_runs = [m.run_id for m in messages.values() if m.role == "arslan" and m.run_id is not None]
     failed = set((await db.execute(select(Run.id).where(Run.id.in_(reply_runs), Run.error_kind.is_not(None)))).scalars())
+    # The last turn failed: its message is the last one, or its reply broke off partway (K8a), or it had read one more
+    # message by then (K9b), which carries its run.
+    lasts = [messages[i] for i in last_ids.values()]
+    ends = await turn_failures.of(db, lasts)
+    broke_off = set((await db.execute(select(Run.id).where(
+        Run.id.in_([m.run_id for m in lasts if m.run_id is not None]), Run.status == "failed",
+        or_(Run.error_kind == "model_error_after_text", Run.id.in_([m.run_id for m in lasts if m.role == "user"]))))).scalars())
     out = {}
     for cid in ids:
         jobs = background_jobs.jobs_for(cid)
@@ -340,6 +347,10 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
         # INB7: a restart cut the job short (`outcome` is set only when nothing runs or waits there). Phones keep idle (phone_state).
         if outcome == "interrupted":
             state = "unfinished"
+        # A chat's last turn that failed, or that a restart cut short. Phones keep idle (phone_state), as for INB7.
+        if state == "idle" and last is not None and outcome is None:
+            outcome = "failed" if last.run_id in broke_off else ends.get(last.id, {}).get("outcome")
+            state = {"failed": "failed", "interrupted": "unfinished"}.get(outcome, state)
         if cid in asking:                    # INB5: the badge counts it, so its row says so (#590 review F3a)
             state = "waiting"
         # INB5b-3: what a waiting row waits on, a card, an away entry or a stopped job's reminder (which hides the job's own outcome),

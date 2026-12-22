@@ -325,6 +325,7 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
         attachments: item.attachments,
         ...(item.pasted?.length ? { pasted: item.pasted } : {}),
         ...(item.fromPhone ? { fromPhone: true } : {}),
+        ...(item.turnFailed ? { turnFailed: item.turnFailed } : {}),
       };
     }
 

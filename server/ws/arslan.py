@@ -17,7 +17,7 @@ from server.auth import is_ws_token_valid
 from server.db import session as db_session
 from server.db.models import ArslanMessage
 from server.orchestrator import arslan
-from server.services import approvals, background_jobs, desktop_status, host_run, permissions, steering
+from server.services import approvals, background_jobs, desktop_status, host_run, permissions, steering, turn_failures
 from server.services import (
     presence,
     run_registry,
@@ -115,6 +115,7 @@ async def _history(conversation_id: str) -> list[dict]:
         )
         msgs = rows.scalars().all()
         made = await reply_extras(db, [m.run_id for m in msgs if m.run_id and m.role != "user"])
+        failures = await turn_failures.of(db, msgs)
     pasted = await _pasted(conversation_id, msgs)
     return [
         {
@@ -134,6 +135,8 @@ async def _history(conversation_id: str) -> list[dict]:
             **(made.get(m.run_id, {}) if m.role != "user" else {}),
             # The pictures the user pasted into it that are still saved: their ids, for the window to show them.
             **({"pasted": pasted[m.id]} if m.id in pasted else {}),
+            # The turn this message started failed, or a restart cut it short: which, and why, from its run.
+            **({"turn_failed": failures[m.id]} if m.id in failures else {}),
         }
         for m in msgs
     ]

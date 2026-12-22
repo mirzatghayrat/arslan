@@ -39,6 +39,14 @@ export interface MessageAttachment {
   extractionStatus?: 'truncated' | 'empty' | 'image_unavailable';
 }
 
+/** A turn that ended without its answer (server `turn_failures.of`): its run, whether it failed or a restart cut it short, and
+ *  the reason the live view showed, a sentence or a task code; "" when it could not be shown. */
+export interface TurnFailure {
+  run_id?: number;
+  outcome: 'failed' | 'interrupted';
+  reason: string;
+}
+
 export interface Message {
   /** Session-only translations on a product-owned runtime error, never model prose. */
   errorTranslations?: Record<string, string>;
@@ -54,6 +62,8 @@ export interface Message {
   pasted?: import('./api/client.types').PastedPicture[];
   /** Sent from a paired iPhone through the Arslan Bridge (shown "from iPhone"). */
   fromPhone?: boolean;
+  /** The turn this message started ended without its answer. */
+  turnFailed?: TurnFailure;
   spawnId?: string;
   /** 0.1.42: this entry is the live card of a background job (render the card, not a bubble). */
   jobId?: string;

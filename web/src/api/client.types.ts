@@ -802,6 +802,7 @@ export interface ArslanThreadItem {
   replyMessageId?: number | null;
   /** A user message forwarded from a paired iPhone (history row source "phone"). */
   fromPhone?: boolean;
+  turnFailed?: import("../types").TurnFailure;
   /** kind === "lesson" (0.1.52 S5): the practice just learned. */
   lesson?: { id: number; status: string; notInEffect?: string | null };
   runId?: number | null; // trace+eval replay id (stream_end / history row)
@@ -870,6 +871,7 @@ export interface ArslanHistoryRow {
   /** 0.1.58 §2: the files the reply produced — its file cards after a reload. */
   files?: StoredArtifact[];
   pictures?: StoredArtifact[];
+  turn_failed?: import("../types").TurnFailure;
   /** A user message: its picture lines in order, each with the saved picture's id (null: not saved or gone). */
   pasted?: PastedPicture[];
 }
