@@ -212,20 +212,28 @@ async def test_a_message_read_mid_turn_keeps_the_conversation_failed(client):
 # Made-up keys, joined so no scanner reads one here.
 _KEY = "AbCdEfGhIjKlMnOp" + "QrStUvWxYz0123456789"
 _HEX = "0a1b2c3d4e5f6071" + "8293a4b5c6d7e8f9"
+_UUID = "3f2b8c1e-55aa-4d0e" + "-9c1f-0a1b2c3d4e5f"
 
 
 @pytest.mark.parametrize("said, kept", [
-    ("HTTP 400: api_key=sk-proj-" + _KEY + " is not allowed", "HTTP 400: api_key=[secret removed] is not allowed"),
-    ("HTTP 401: Incorrect API key provided: gsk_" + _KEY + ".", "HTTP 401: Incorrect API key provided: [secret removed]."),
-    ("HTTP 401: invalid key xai-" + _KEY, "HTTP 401: invalid key [secret removed]"),
-    ("no access for hf_" + _KEY + ", ask for it", "no access for [secret removed], ask for it"),
+    ("HTTP 400: api_key=sk-proj-" + _KEY + " is not allowed", "HTTP 400: api_key=[removed] is not allowed"),
+    ("HTTP 401: Incorrect API key provided: gsk_" + _KEY + ".", "HTTP 401: Incorrect API key provided: [removed]."),
+    ("HTTP 401: invalid key xai-" + _KEY, "HTTP 401: invalid key [removed]"),
+    ("no access for hf_" + _KEY + ", ask for it", "no access for [removed], ask for it"),
     ("HTTP 401 for url https://api.example.test/v1?key=" + _HEX + "&alt=json",
-     "HTTP 401 for url https://api.example.test/v1?key=[secret removed]&alt=json"),
-    ("HTTP 401 for url https://bob:hunter22pass@api.example.test/v1", "HTTP 401 for url https://api.example.test/v1"),
-    ("x-api-key " + _HEX + " not allowed", "x-api-key [secret removed] not allowed"),
-    ("header 'Bearer " + _HEX + "' refused", "header '[secret removed]' refused"),
-    ("密钥" + _HEX + "无效", "密钥[secret removed]无效"),
-    ("wrong password: hunter22", "wrong password: [secret removed]"),
+     "HTTP 401 for url https://api.example.test/v1?key=[removed]&alt=json"),
+    ("HTTP 401 for url https://bob:hunter22pass@api.example.test/v1", "HTTP 401 for url https://[removed]@api.example.test/v1"),
+    ("HTTP 401 for url https://bob:hun,ter22@api.example.test/v1", "HTTP 401 for url https://[removed]@api.example.test/v1"),
+    ("see https://a.example.test,contact:support@b.example.test", "see https://a.example.test,[removed]@b.example.test"),
+    ("x-api-key " + _HEX + " not allowed", "x-api-key [removed] not allowed"),
+    ("header 'Bearer " + _HEX + "' refused", "header '[removed]' refused"),
+    ("密钥" + _HEX + "无效", "密钥[removed]无效"),
+    ("wrong password: hunter22", "wrong password: [removed]"),
+    ("HTTP 401: Incorrect API key provided: " + _UUID + ".", "HTTP 401: Incorrect API key provided: [removed]."),
+    ("HTTP 400 for url https://api.example.test/v1?key=" + "abcxyz" + "&alt=json",
+     "HTTP 400 for url https://api.example.test/v1?key=[removed]&alt=json"),
+    ("refused: {'Authorization': 'Basic " + "Ym9iOmJv" + "Yg=='}", "refused: {'Authorization': 'Basic [removed]'}"),
+    ("model gpt-5 refused key " + _HEX, "model gpt-5 refused key [removed]"),
 ])
 async def test_a_key_in_the_reason_is_masked_and_the_sentence_stays(client, said, kept):
     await _seed(client, _asked(), _run("failed", error_kind="HostError", error_text=said))
@@ -241,6 +249,9 @@ async def test_a_key_in_the_reason_is_masked_and_the_sentence_stays(client, said
     "The model claude-opus-5-6-20260901 is not available. See https://docs.example.test/errors/model_not_found",
     "ServiceQuotaExceededException: too many tokens for DeepSeek-V3.2 (request 3f2b8c1e-55aa-4d0e-9c1f-0a1b2c3d4e5f)",
     "Write to help@example.test, not https://example.test",
+    "Model qwen3a1b2c3d4e5f6 not found",
+    "The model `acme/tuned0a1b2c3d4e5f6a7b` does not exist",
+    "Basic authentication is required, no Authorization: header was sent",
     "task_budget_exhausted",
 ])
 async def test_a_reason_with_no_key_in_it_reads_as_it_was(client, said):
@@ -277,6 +288,10 @@ LAST_TURNS = {
                                    lambda runs: _task(*runs)], None),
     "failed, resumed, answered": ([lambda _: [_asked(), _run("failed", error_kind="HostError", error_text="no"), _run("completed", at=5)],
                                    lambda runs: [*_task(*runs), _said("Here it is.", at=6, run_id=runs[1].id)]], None),
+    "broke off partway, resumed, failed": (
+        [lambda _: [_asked(), _run("failed", error_kind="model_error_after_text")],
+         lambda runs: [_said("Half… (interrupted)", at=2, run_id=runs[0].id), _run("failed", at=5, error_kind="HostError", error_text="no")],
+         lambda runs: _task(*runs)], ("failed", "no")),
     "answered, then its run ended on an error": (
         [lambda _: [_asked(), _run("failed", error_kind="HostError", error_text="no")],
          lambda runs: [_said("Here it is.", at=2, run_id=runs[0].id)]], None),
@@ -325,6 +340,21 @@ async def test_a_job_that_ends_after_the_failed_turn_keeps_its_own_outcome_in_th
                 _said("The job is done.", at=3, job_outcome="done"))
     assert [bool(failed) for _text, failed in await _thread(client)] == [True, False]
     assert await _list(client) == ("done_unseen", "done")
+
+
+async def test_a_scheduled_reply_after_the_failed_turn_is_the_lists_last_word(client):
+    """It has a run of its own and no `job_outcome`; the notice stays at the turn that failed."""
+    await _play(client, [lambda _: [_asked(), _run("failed", error_kind="HostError", error_text="no"),
+                                    _run("completed", text="Every morning: the news", at=5)],
+                         lambda runs: [_said("The news.", at=6, run_id=runs[1].id)]])
+    assert [bool(failed) for _text, failed in await _thread(client)] == [True, False]
+    assert await _list(client) == ("done_unseen", None)
+
+
+async def test_a_reply_saved_before_the_time_limit_is_a_new_reply_in_the_list(client):
+    await _play(client, [lambda _: [_asked(), _run("failed", error_kind="HostError", error_text="task_budget_exhausted")],
+                         lambda runs: [_said("Here it is.", at=2, run_id=runs[0].id)]])
+    assert await _list(client) == ("done_unseen", None)
 
 
 async def test_a_task_resumed_after_a_later_message_no_longer_reads_as_failed_once_it_answered(client):

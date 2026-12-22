@@ -89,8 +89,10 @@ async def last(db, ids: list[str]) -> dict[str, tuple[int, str]]:
     ended = await _ended(db, asked)
     if not ended:
         return {}
-    answered = set((await db.execute(select(ArslanMessage.run_id).where(
+    replied = dict((await db.execute(select(ArslanMessage.conversation_id, func.max(ArslanMessage.run_id)).where(
         ArslanMessage.conversation_id.in_({run.conversation_id for run in ended.values()}), ArslanMessage.role != "user",
-        ArslanMessage.run_id.in_([run.id for run in ended.values()])))).scalars())
+        ArslanMessage.run_id.is_not(None)).group_by(ArslanMessage.conversation_id))).all())
+    # A later run's reply (a schedule's) is the conversation's last word; an earlier attempt's isn't.
     return {run.conversation_id: (message_id, run.status) for message_id, run in ended.items()
-            if run.id not in answered or run.error_kind == "model_error_after_text"}
+            if (reply := replied.get(run.conversation_id, 0)) < run.id
+            or reply == run.id and run.error_kind == "model_error_after_text"}

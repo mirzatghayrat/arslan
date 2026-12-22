@@ -117,27 +117,40 @@ def without_credentials(content: str) -> str:
     return text
 
 
+#: What `masked` puts in a value's place. It names nothing: the rules below go by shape and can be wrong about one.
+_GONE = "[removed]"
+#: A label and its value as a service says them, with a word between them or not ("Incorrect API key provided: …").
+_SAID_VALUE = (re.compile(_LABELS[0] + r"[\"']?(?:\s+\w+)?\s*(?:is|=|:)\s*[\"'`]?([^\s\"'`]{4,})", re.IGNORECASE),
+               _LABELLED_VALUE[1])
+#: What is a secret by its place, whatever it looks like: `?key=…` in an address, the credentials of a header.
+_BY_PLACE = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    r"[?&][\w.-]*(?:key|token|secret|password|sig|signature)=([^&#\s\"'`<>]+)",
+    r"\bAuthorization[\"']?\s*[:=]\s*[\"']?(?:Basic|Bearer|Token)\s+([^\s\"'`,]+)",
+))
+#: `user:pass@` in an address. A host name and a comma before it are the end of another address, and stay.
+_USERINFO = re.compile(r"(://(?:[\w-]+(?:\.[\w-]+)+(?::\d+)?[,;)])?)[^/?#\s]*@")
 #: A piece of text that holds one long run of letters and digits, both: how an issued key or token reads, whoever issued
-#: it (`gsk_…`, `xai-…`, `hf_…`, a hex key). A class name has no digit, a model's name and a UUID have short runs.
-_WORD = re.compile(r"[A-Za-z0-9_~+-]{16,}")
+#: it (`gsk_…`, `xai-…`, `hf_…`, a hex key). A class name has no digit, a model's name and a UUID have short runs; one
+#: right after "model" is a name whatever its runs.
+_WORD = re.compile(r"(\bmodels?[\s\"'`:=/]+(?:[\w.~-]+/)*)?([A-Za-z0-9_~+-]{16,})", re.IGNORECASE)
 _KEY_RUN = re.compile(r"(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{16,}")
-_USERINFO = re.compile(r"(?<=://)[^/?#\s]*@")
 
 
 def masked(sentence: str) -> str:
-    """A sentence with the secrets in it replaced and the rest kept: what `contains_secret` finds, a `user:pass@` in an
-    address, and anything shaped like an issued key. For a service's own error text, which can quote the key it
+    """A sentence with the secrets in it replaced and the rest kept: what `contains_secret` finds, what is one by its
+    place, and anything shaped like an issued key. For a service's own error text, which can quote the key it
     refused."""
     def value_gone(found: re.Match) -> str:
         value = found.group(1)                                  # the match's end, with what closes the sentence
-        return (found.group(0).removesuffix(value) + REMOVED + value[len(_trimmed(value)):] if _secret_value(value)
-                else found.group(0))
-    for pattern in _LABELLED_VALUE:
+        return found.group(0).removesuffix(value) + _GONE + value[len(_trimmed(value)):]
+    for pattern in _BY_PLACE:
         sentence = pattern.sub(value_gone, sentence)
+    for pattern in _SAID_VALUE:
+        sentence = pattern.sub(lambda found: value_gone(found) if _secret_value(found.group(1)) else found.group(0), sentence)
     for pattern in _SECRET_SHAPES:
-        sentence = pattern.sub(REMOVED, sentence)
-    sentence = _USERINFO.sub("", sentence)
-    return _WORD.sub(lambda found: REMOVED if _KEY_RUN.search(found.group(0)) else found.group(0), sentence)
+        sentence = pattern.sub(_GONE, sentence)
+    sentence = _USERINFO.sub(rf"\1{_GONE}@", sentence)
+    return _WORD.sub(lambda found: found.group(0) if found.group(1) or not _KEY_RUN.search(found.group(2)) else _GONE, sentence)
 
 
 def contains_credential_data(value: object, *, screen=contains_credential) -> bool:

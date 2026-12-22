@@ -306,7 +306,8 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
     from server.services import progress
     asking = await progress.waiting_reasons(db)                # INB5: the same rule as the badge's count, with its reason
     reply_runs = [m.run_id for m in messages.values() if m.role == "arslan" and m.run_id is not None]
-    failed = set((await db.execute(select(Run.id).where(Run.id.in_(reply_runs), Run.error_kind.is_not(None)))).scalars())
+    failed = set((await db.execute(select(Run.id).where(              # its time limit after its reply doesn't spoil that one
+        Run.id.in_(reply_runs), Run.error_kind.is_not(None), Run.error_text.is_distinct_from("task_budget_exhausted")))).scalars())
     ends = await turn_failures.last(db, ids)
     out = {}
     for cid in ids:
