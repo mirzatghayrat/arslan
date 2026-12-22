@@ -2,6 +2,8 @@
 type Six = [en: string, zh: string, ja: string, es: string, de: string, fr: string];
 
 const TEXTS: Record<string, Six> = {
+  /** Ends a sentence; the space before the next one is part of it. */
+  stop: [". ", "。", "。", ". ", ". ", ". "],
   openConversation: ["Open the conversation", "打开这段对话", "会話を開く", "Abrir la conversación", "Unterhaltung öffnen", "Ouvrir la conversation"],
   missingTitle: ["This task is not here any more", "这个任务已经不在了", "このタスクはもうありません", "Esta tarea ya no está", "Diese Aufgabe gibt es nicht mehr", "Cette tâche n’existe plus"],
   missingBody: ["It was deleted, or it belongs to another list.", "它被删除了，或者不属于这个列表。", "削除されたか、この一覧のものではありません。", "Se eliminó o no pertenece a esta lista.", "Sie wurde gelöscht oder gehört nicht in diese Liste.", "Elle a été supprimée ou n’appartient pas à cette liste."],

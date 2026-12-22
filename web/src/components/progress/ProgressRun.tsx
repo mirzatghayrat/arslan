@@ -90,7 +90,7 @@ function Task({ run, w, reload, onOpenConversation, onOpenFile }:
 function Said({ run, w }: { run: ProgressRunDetail; w: Words }) {
   const { i18n } = useTranslation();
   const locale = uiLocale(i18n.language);
-  const stop = locale === "zh" || locale === "ja" ? "。" : ". ";
+  const stop = w("stop");
   const why = run.state === "stopped" || run.state === "failed" || run.state === "ended" ? reasonWords(run, w) : null;
   const lead = run.state === "running" || run.state === "ended" ? w(`lead_${run.state}`) : w(`state_${run.state}`);
   const cost = run.cost === "running" ? w("costLater") : run.usd !== null ? w("costIs", { usd: fmtUsd(run.usd) })

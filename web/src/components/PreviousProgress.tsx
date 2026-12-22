@@ -13,7 +13,7 @@ import RunInspector from "./activity/RunInspector";
 import type { NeedsProps } from "./activity/NeedsPanel";
 import { COLOUR, outcomeOf, useFreshRead } from "./activity/RunsLane";
 
-/** One page of 最近的工作; the next loads when the box reaches its end. */
+/** One page of the recent-work list; the next loads when the box reaches its end. */
 export const RUNS_PAGE = 20;
 
 /** How far back each range reaches (the axis and the tiles use the same spans). */
@@ -40,11 +40,11 @@ export const ORIGIN_ICON = {
  * Activity (0.1.48), called Progress since v0.1.64 (INB7-a): what Arslan did, what it cost, and what waits on you.
  *
  * Order (0.1.50, user ruling): usage, scheduled tasks, Hands, recent work, judgments. Since INB7-c1 (board F): usage and the
- * axis, then 「最近的工作」 with the inspector beside it (one pick: a row or a bar). Since INB7-c4c a run's Hands calls and judgments
+ * axis, then the recent-work list with the inspector beside it (one pick: a row or a bar). Since INB7-c4c a run's Hands calls and judgments
  * are in its 「诊断」, the 「应用」 chip lists the runs that used Mac apps, and the full lists are folded at the foot.
  * 0.1.58 §7: each list sits in its own box that scrolls inside and loads 20 at a time;
  * a run opens in a drawer over the page, so the list keeps its place and the opened row
- * stays highlighted; clicking a chart slice or a model narrows 最近的工作; and all of it
+ * stays highlighted; clicking a chart slice or a model narrows the recent-work list; and all of it
  * (range, filter, open run, scroll) survives leaving the page and coming back.
  */
 export default function PreviousProgress({ waiting, ...where }: { waiting: WaitingView } & Omit<NeedsProps, "waiting">) {
