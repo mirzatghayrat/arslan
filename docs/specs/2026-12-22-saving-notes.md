@@ -2,7 +2,8 @@
 
 Status: the design session's proposal, 2026-12-22, second version. The owner has answered the points of section
 8; a second check of sections 3 and 5 against the code is still to come, and the cuts are built in the order of
-section 9 after the work already in flight. The direction is the owner's: the user is not asked whether to save, nothing is
+section 9 after the work already in flight. The direction is the owner's: the user is not asked whether to save,
+nothing is
 queued for sorting, the model decides (2026-12-20); sensitive things are kept in a protected store that Arslan knows
 of and uses when a task needs it, and a conflict with an existing note is said in one sentence of the reply, with no
 card (2026-12-22). This document fills in section 8.3 of `docs/specs/2026-12-22-0167-results-0168-decisions.md` for
@@ -228,7 +229,8 @@ set: the turn's own model against the cheap one, and the cheaper wins unless it 
 ## 11. Evidence
 
 Section 1 was checked against the code with probes by another session; the design session read `decide_write` and
-the extractor's prompt itself. Sections 3 and 5 were read a second time against the code with probes, and the sizes of the cuts come
+the extractor's prompt itself. Sections 3 and 5 were read a second time against the code with probes, and the sizes
+of the cuts come
 from that reading. Sections 2 to 7 are design and nothing in them has run. Not known: how often the
 call after the turn saves today, how many saved notes are ever sent, what the extra input of cut 6 costs, and
 whether lessons get worse without the error's text.
