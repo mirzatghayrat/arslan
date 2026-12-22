@@ -899,7 +899,8 @@ class MemoryRepository:
         out = []
         for copies in page:
             core = await self._cores(copies)
-            lead = min(copies, key=self._exposure(core))
+            # One that came back leads: an edit of the row is an edit of the note in use, not of a copy that left.
+            lead = next(filter(self._brought_back, copies), None) or min(copies, key=self._exposure(core))
             out.append({**await self.present(lead, **self._usage(used.get(lead.id))),
                         **await self._aggregate(copies, lead, core)})
         return out
@@ -936,7 +937,6 @@ class MemoryRepository:
         in_view = [row for row in effective if core[row.id]]
         return {"copies": len(copies), "strictest_sensitivity": sensitivity, "loosest_use": use,
                 "in_view": core[in_view[0].id] if in_view else None,
-                "brought_back": any(map(self._brought_back, copies)),
                 "in_view_copies": [await self.present(row) for row in in_view] if len(copies) > 1 else [],
                 "active_copies": [await self.present(row) for row in copies if row.status == "active"]
                 if len(copies) > 1 else [],

@@ -411,12 +411,20 @@ async def test_of_two_that_left_his_own_comes_back(store):
     assert {row["status"] for row in (await _state(store)).values()} == {"deleted"}
 
 
-async def test_an_edit_of_that_row_changes_the_one_in_use(store):
+@pytest.mark.parametrize("freer", ["his", "Arslan's"])
+async def test_an_edit_of_that_row_changes_the_one_in_use(store, freer):
+    """The row is the note that came back, also when Arslan's copy, still out, may be used more freely."""
     old = await _his(store, 30)
-    await _dated(store, await _copy(store, old, use_policy="never"))
+    copy = await _dated(store, await _copy(store, old))
+    async with store() as db:
+        await db.execute(update(MemoryEntry).where(MemoryEntry.id == (copy if freer == "his" else old)).values(use_policy="never"))
+        await db.execute(update(MemoryEntry).where(MemoryEntry.id == (old if freer == "his" else copy)).values(
+            use_policy="cloud_allowed"))
+        await db.commit()
     await _step(store)
     async with repository() as repo:
         [row] = await repo.list_entries(brought_back=True)
+        assert row["id"] == old
         await repo.revise(row["id"], row["version"], MemoryWrite(content=OTHER, kind="experience", scope=GLOBAL,
                                                                  use_policy="cloud_allowed"), USER)
     assert await _sent(OTHER) and not await _sent(TEXT) and await _batch() == []
