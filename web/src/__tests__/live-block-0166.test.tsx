@@ -53,7 +53,7 @@ describe("the running block (New-4)", () => {
   it("titles the top row with the running step, and says which step and how long", () => {
     render(<LiveActivity steps={[...done(2), step("run_command", "running", { argsSummary: '{"command":"pandoc a.md"}' })]}
       startedAt={Date.now() - 14_000} />);
-    expect(screen.getByTestId("live-title")).toHaveTextContent("process.t_run_command_x");
+    expect(screen.getByTestId("live-title")).toHaveTextContent("ui.stepRunning");
     expect(screen.getByTestId("live-title").querySelector(".ra-sweep")).not.toBeNull();     // the light sweep
     expect(screen.getByTestId("live-time")).toHaveTextContent('process.ra_stepOf:{"n":3,"time":"process.ra_sec:{\\"s\\":14}"}');
   });
@@ -63,7 +63,7 @@ describe("the running block (New-4)", () => {
       why: "把报告转成 PDF" })]} startedAt={Date.now()} />);
     expect(screen.getByTestId("live-title")).toHaveTextContent("把报告转成 PDF");
     rerender(<LiveActivity steps={[step("run_command", "running", { argsSummary: '{"command":"pandoc a.md"}' })]} startedAt={Date.now()} />);
-    expect(screen.getByTestId("live-title")).toHaveTextContent("process.t_run_command_x");
+    expect(screen.getByTestId("live-title")).toHaveTextContent("ui.stepRunning");
   });
 
   it("the store keeps a command's reason from its frame", () => {

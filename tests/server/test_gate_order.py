@@ -458,6 +458,72 @@ async def test_a_card_that_says_no_tells_the_model_what_it_said(chain, expired, 
     assert env.cards == [card] and env.ran == []
 
 
+@pytest.mark.parametrize("expired", [False, True], ids=["with the user's note", "nobody answered"])
+@pytest.mark.parametrize("chain", list(DECLINING))
+async def test_a_step_its_card_kept_from_running_is_recorded_as_never_run(chain, expired, monkeypatch):
+    """The step's row must not say it ran, nor that it ran and failed: the frame the window gets and the run's recorded
+    step both carry `refused`. Only a command did; a write, a schedule and a remote command read as ones that failed."""
+    from datetime import datetime
+
+    from server.orchestrator import run_trace
+    from server.services.run_recorder import RunRecorder
+    from server.ws.arslan import _to_frame
+    args, callback, card, _subject = DECLINING[chain]
+    env = _Env(chain.split("#")[0], args, monkeypatch)
+    if card == "write":
+        _ask_every_step(env)
+    setattr(env, callback, _declining(env, card, expired=expired))
+    recorder = RunRecorder(run_id=1, started_at=datetime(2026, 12, 2))
+    seen = env.frames
+    env.frames = types.SimpleNamespace(append=recorder.tee(seen.append))
+    with run_trace.collecting():
+        await env.run()
+        (step,) = [s for s in recorder._derive_steps("") if s["kind"] == "tool_call"]
+        recorder._merge_tool_trace([step])
+    why = "no_answer" if expired else "refused"        # nobody said no: its row says it didn't run, not "refused"
+    assert step["ref"]["refused"] == why
+    assert _to_frame(seen[-1])["refused"] == why
+
+
+NETWORK_AFTER_OUTSIDE = command_gate._network_after_outside_content
+#: The cards a gate asks itself, not through the turn's callbacks.
+OWN_CARDS = {
+    "git_config": lambda path: command_gate._git_config({"git_config": True, "why": "new repository"}, "c1"),
+    "git_refused": lambda path: command_gate._git_refused_card("git add .", "c1"),
+    "network": lambda path: NETWORK_AFTER_OUTSIDE("curl example.org", {}, sandbox_on=True, run_outside=True,
+                                                  unwrapped=False, conversation_id="c1"),
+    "network of a Shortcut": lambda path: NETWORK_AFTER_OUTSIDE('shortcuts run "Send"', {}, sandbox_on=True,
+                                                                run_outside=True, unwrapped=True, conversation_id="c1"),
+    "run_later": lambda path: tool_gates._run_later_card(path / "x.command", "c1"),
+}
+
+
+@pytest.mark.parametrize("by,code", [("user", None), ("expired", "no_answer")])
+@pytest.mark.parametrize("card", list(OWN_CARDS))
+async def test_a_card_nobody_answered_is_told_apart_from_a_no(card, by, code, monkeypatch, tmp_path):
+    async def decide(_request, _context):
+        return permissions._done(permissions.Decision(False, by, model_text="not now"))
+
+    async def asker(_frame):
+        raise AssertionError("decide is stubbed")
+    monkeypatch.setattr(permissions, "decide", decide)
+    monkeypatch.setattr(task_service, "bare_shortcut", lambda _command: True)
+    monkeypatch.setattr(command_sandbox, "GIT_REFUSED_IN", {"c1"})
+    with permissions.asking_with(asker):
+        result = await OWN_CARDS[card](tmp_path)
+    assert (result.get("error") or result.get("refused")) == "not now" and result.get("code") == code
+
+
+async def test_a_command_its_network_card_kept_from_running_passes_the_cards_answer_on(monkeypatch):
+    env = _env("run_command", monkeypatch)
+
+    async def unanswered(*_args, **_own):
+        return {"refused": "nobody answered", "code": "no_answer"}
+    monkeypatch.setattr(command_gate, "_network_after_outside_content", unanswered)
+    result = await env.run()
+    assert (result["error"], result["code"], result["executed"]) == ("nobody answered", "no_answer", False)
+
+
 async def _stored_grant():
     """The outside card's "In this conversation", as it is stored."""
     async with db_session.AsyncSessionLocal() as db:

@@ -352,6 +352,7 @@ export interface ToolStep {
   why?: string;
   /** v0.1.66 reply area: the sandbox stopped this command (its tool_result frame's `sandbox_denied`). */
   sandboxDenied?: boolean;
+  refused?: string;   // it never ran (its tool_result frame's `refused`): the refusal's code
   /** v0.1.66 reply area: a command's exit code (its tool_result frame's `exit_code`): it ran. */
   exitCode?: number;
   /** v0.1.66 reply area: a card for this step was answered yes (set by the card's code): "你确认过" on its row. */
@@ -961,6 +962,7 @@ export type ArslanServerMessage =
       /** v0.1.66 reply area: Arslan's serial for this call, and the sandbox stopped it. Older backends omit both. */
       call?: number;
       sandbox_denied?: boolean;
+      refused?: string;
       /** v0.1.66 reply area: a command that ran has its exit code; one a card's No or no answer kept from running has none. */
       exit_code?: number;
       artifacts?: StoredArtifact[];

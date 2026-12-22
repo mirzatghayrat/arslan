@@ -195,7 +195,7 @@ async def test_one_click_is_one_call(db, home):
     file_tools.approve_app_data(home / "Library/Messages/chat.txt")              # a click whose executor never ran
     with permissions.asking_with(_Asker(False)):
         declined = await _dispatch("read_file", {"path": "~/Library/Messages/chat.txt"})
-    assert declined["ok"] is False
+    assert declined["ok"] is False and declined["executed"] is False       # its step reads as never run
     assert (await file_tools.ReadFileExecutor().execute({"path": "~/Library/Messages/chat.txt"}))["ok"] is False
 
 
