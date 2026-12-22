@@ -11,7 +11,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
 from arslan.llm import usage_sink
-from arslan.execution_budget import BudgetExceeded, governed
+from arslan.execution_budget import BudgetExceeded, governed, wall_clock_expired
 from server.orchestrator import run_trace
 from contextvars import ContextVar
 
@@ -128,7 +128,11 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                 await finalize(output or "".join(chunks))
                 return output
             except asyncio.CancelledError:
-                await finalize("".join(chunks), cancelled=True)
+                # The turn's own time limit cancels it as the user's stop does: a limit is a failure, as a budget stop
+                # in the loop is, with the code the window is sent for it.
+                if limit := wall_clock_expired():
+                    error = "task_budget_exhausted"
+                await finalize("".join(chunks), cancelled=not limit)
                 tee({"type": "run_cancelled", "run_id": recorder.run_id})
                 raise
             except Exception as exc:

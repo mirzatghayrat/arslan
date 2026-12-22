@@ -81,7 +81,7 @@ export interface Message {
   /** 0.1.42: this Arslan message is the result of that background job. */
   resultOfJob?: string;
   jobOutcome?: 'done' | 'partial' | 'blocked' | 'stopped' | 'interrupted' | 'out_of_budget' | null;
-  /** Run id for the trace+eval replay of this spawn deliverable. */
+  /** Run id for the trace+eval replay of this spawn deliverable; on a user message, the turn that read it as it ran. */
   runId?: number | null;
   /** The spawn's display name for this deliverable — used to seed the refine side chat. */
   spawnName?: string;

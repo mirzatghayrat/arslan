@@ -113,6 +113,12 @@ describe("the running block (New-4)", () => {
     expect(marks[1]).toHaveClass("text-warning");
   });
 
+  it.each([["no_answer", "ui.stepNotRun"], ["refused", "process.stepRefused"]])(
+    "names the ✕ of a line that never ran by why, not as one that failed (%s)", (refused, name) => {
+      render(<LiveActivity steps={[step("write_file", "error", { refused }), step("read_file", "running")]} startedAt={Date.now()} />);
+      expect(screen.getByTestId("live-line").querySelector("[data-mark]")).toHaveAttribute("aria-label", name);
+    });
+
   it("a click opens the full list", () => {
     render(<LiveActivity steps={[...done(2), step("run_command", "running")]} startedAt={Date.now()} />);
     fireEvent.click(screen.getByTestId("live-window"));

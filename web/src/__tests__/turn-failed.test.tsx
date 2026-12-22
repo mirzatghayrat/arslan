@@ -55,6 +55,17 @@ describe("a reopened conversation with a failed turn", () => {
     expect(screen.queryByTestId("turn-failed")).toBeNull();
   });
 
+  it("does not say it twice when that turn had read one more message by then (it carries the turn's run)", () => {
+    useArslanStore.setState({ error: SAID });
+    const rows = [row(1, "user", "sum up", { turn_failed: failed }), row(2, "user", "and this too", { run_id: 4 })];
+    reopen(rows);
+    expect(screen.getByTestId("chat-error")).toHaveTextContent(SAID);
+    expect(screen.queryByTestId("turn-failed")).toBeNull();
+    cleanup();
+    reopen([...rows, row(3, "user", "again")]);            // the error is the last turn's: the first keeps its own notice
+    expect(screen.getByTestId("turn-failed")).toHaveTextContent(SAID);
+  });
+
   it.each([[SAID, "ui.turnFailed"], ["task_budget_exhausted", "ui.needsYourCheck"]])("has the title it had live (%s)", (reason, title) => {
     useArslanStore.setState({ error: reason });
     reopen([row(1, "user", "sum up")]);

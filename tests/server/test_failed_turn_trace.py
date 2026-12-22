@@ -209,11 +209,145 @@ async def test_a_message_read_mid_turn_keeps_the_conversation_failed(client):
     assert await _list(client) == ("failed", "failed")
 
 
-async def test_a_reason_holding_a_key_is_left_out(client):
-    await _seed(client, _asked(), _run("failed", error_kind="HostError",
-                                       error_text="HTTP 400: api_key=sk-proj-abcdefghijklmnopqrstuvwxyz123456 is not allowed"))
+# Made-up keys, joined so no scanner reads one here.
+_KEY = "AbCdEfGhIjKlMnOp" + "QrStUvWxYz0123456789"
+_HEX = "0a1b2c3d4e5f6071" + "8293a4b5c6d7e8f9"
+
+
+@pytest.mark.parametrize("said, kept", [
+    ("HTTP 400: api_key=sk-proj-" + _KEY + " is not allowed", "HTTP 400: api_key=[secret removed] is not allowed"),
+    ("HTTP 401: Incorrect API key provided: gsk_" + _KEY + ".", "HTTP 401: Incorrect API key provided: [secret removed]."),
+    ("HTTP 401: invalid key xai-" + _KEY, "HTTP 401: invalid key [secret removed]"),
+    ("no access for hf_" + _KEY + ", ask for it", "no access for [secret removed], ask for it"),
+    ("HTTP 401 for url https://api.example.test/v1?key=" + _HEX + "&alt=json",
+     "HTTP 401 for url https://api.example.test/v1?key=[secret removed]&alt=json"),
+    ("HTTP 401 for url https://bob:hunter22pass@api.example.test/v1", "HTTP 401 for url https://api.example.test/v1"),
+    ("x-api-key " + _HEX + " not allowed", "x-api-key [secret removed] not allowed"),
+    ("header 'Bearer " + _HEX + "' refused", "header '[secret removed]' refused"),
+    ("密钥" + _HEX + "无效", "密钥[secret removed]无效"),
+    ("wrong password: hunter22", "wrong password: [secret removed]"),
+])
+async def test_a_key_in_the_reason_is_masked_and_the_sentence_stays(client, said, kept):
+    await _seed(client, _asked(), _run("failed", error_kind="HostError", error_text=said))
     [(_text, failed)] = await _thread(client)
-    assert failed["outcome"] == "failed" and failed["reason"] == ""
+    assert failed["reason"] == kept
+
+
+@pytest.mark.parametrize("said", [
+    "Error: api_key is required",
+    "HTTP 401: Your API key is invalid or has been revoked",
+    "Missing API key: set it in Settings",
+    "HTTP 403: access token is expired",
+    "The model claude-opus-5-6-20260901 is not available. See https://docs.example.test/errors/model_not_found",
+    "ServiceQuotaExceededException: too many tokens for DeepSeek-V3.2 (request 3f2b8c1e-55aa-4d0e-9c1f-0a1b2c3d4e5f)",
+    "Write to help@example.test, not https://example.test",
+    "task_budget_exhausted",
+])
+async def test_a_reason_with_no_key_in_it_reads_as_it_was(client, said):
+    await _seed(client, _asked(), _run("failed", error_kind="HostError", error_text=said))
+    [(_text, failed)] = await _thread(client)
+    assert failed["reason"] == said
+
+
+# --- one judgement for the notice and the list -------------------------------------------------------------------------
+
+def _task(*runs, task="t") -> list:
+    """A chat turn's task: each resume is an attempt with a run of its own, with the same words and no new message."""
+    return [CompanionTask(id=task, conversation_id="c-1", attempt_id=f"{task}-{len(runs)}", budget={}, privacy={}),
+            *(TaskAttempt(id=f"{task}-{n}", task_id=task, number=n, spec_revision=1, run_ids=[run.id])
+              for n, run in enumerate(runs, 1))]
+
+
+def _said(content, *, at, **kw) -> ArslanMessage:
+    return ArslanMessage(conversation_id="c-1", role="arslan", content=content, timestamp=NOW + timedelta(minutes=at), **kw)
+
+
+#: What happened, in order, each step's runs flushed before the next (they need ids), and how the last turn ended.
+LAST_TURNS = {
+    "paused, resumed, failed": ([lambda _: [_asked(), _run("failed", error_kind="HostError", error_text="task_no_progress"),
+                                            _run("failed", at=5, error_kind="HostError", error_text="HTTP 500")],
+                                 lambda runs: _task(*runs)], ("failed", "HTTP 500")),
+    "cut, resumed, failed": ([lambda _: [_asked(), _run("interrupted"), _run("failed", at=5, error_kind="HostError", error_text="HTTP 500")],
+                              lambda runs: _task(*runs)], ("failed", "HTTP 500")),
+    "cut twice": ([lambda _: [_asked(), _run("interrupted"), _run("interrupted", at=5)],
+                   lambda runs: _task(*runs)], ("interrupted", "process_interrupted")),
+    "cut, resumed, stopped by the user": ([lambda _: [_asked(), _run("interrupted"), _run("cancelled", at=5)],
+                                           lambda runs: _task(*runs)], None),
+    "cut, resumed, still going": ([lambda _: [_asked(), _run("interrupted"), _run("recording", at=5)],
+                                   lambda runs: _task(*runs)], None),
+    "failed, resumed, answered": ([lambda _: [_asked(), _run("failed", error_kind="HostError", error_text="no"), _run("completed", at=5)],
+                                   lambda runs: [*_task(*runs), _said("Here it is.", at=6, run_id=runs[1].id)]], None),
+    "answered, then its run ended on an error": (
+        [lambda _: [_asked(), _run("failed", error_kind="HostError", error_text="no")],
+         lambda runs: [_said("Here it is.", at=2, run_id=runs[0].id)]], None),
+    "two runs of two tasks": ([lambda _: [_asked(), _run("interrupted"), _run("failed", at=5, error_kind="HostError", error_text="no")],
+                               lambda runs: [*_task(runs[0]), *_task(runs[1], task="u")]], None),
+    "a job done, then a failed turn": ([lambda _: [_said("The job is done.", at=-5, job_outcome="done"), _asked(),
+                                                   _run("failed", error_kind="HostError", error_text="no")]], ("failed", "no")),
+    "a job done, then a turn cut short": ([lambda _: [_said("The job is done.", at=-5, job_outcome="done"), _asked(),
+                                                      _run("interrupted")]], ("interrupted", "process_interrupted")),
+    "a failed turn, then a background command's end": (
+        [lambda _: [_asked(), _run("failed", error_kind="HostError", error_text="no"),
+                    _said("sleep ended", at=3, background_end='{"task": "x"}')]], ("failed", "no")),
+    "a message read mid-turn, then a restart": (
+        [lambda _: [_asked(), _run("interrupted")], lambda runs: [_asked("and this too", at=2, run_id=runs[0].id)]],
+        ("interrupted", "process_interrupted")),
+    "the same words again read mid-turn, cut, resumed, failed": (
+        [lambda _: [_asked(), _run("interrupted")],
+         lambda runs: [_asked("go", at=2, run_id=runs[0].id), _run("failed", at=5, error_kind="HostError", error_text="no")],
+         lambda runs: _task(*runs)], ("failed", "no")),
+}
+
+
+async def _play(client, steps) -> None:
+    runs: list[Run] = []
+    for step in steps:
+        rows = step(runs)
+        await _seed(client, *rows)
+        runs += [row for row in rows if isinstance(row, Run)]
+
+
+@pytest.mark.parametrize("case", list(LAST_TURNS))
+async def test_the_list_and_the_notice_say_the_same_of_the_last_turn(client, case):
+    steps, ended = LAST_TURNS[case]
+    await _play(client, steps)
+    said = [(text, failed["outcome"], failed["reason"]) for text, failed in await _thread(client) if failed]
+    assert said == ([("go", *ended)] if ended else [])
+    state, outcome = await _list(client)
+    if ended:
+        assert (state, outcome) == ({"failed": "failed", "interrupted": "unfinished"}[ended[0]], ended[0])
+    else:
+        assert state not in ("failed", "unfinished") and outcome is None
+
+
+async def test_a_job_that_ends_after_the_failed_turn_keeps_its_own_outcome_in_the_list(client):
+    await _seed(client, _asked(), _run("failed", error_kind="HostError", error_text="no"),
+                _said("The job is done.", at=3, job_outcome="done"))
+    assert [bool(failed) for _text, failed in await _thread(client)] == [True, False]
+    assert await _list(client) == ("done_unseen", "done")
+
+
+async def test_a_task_resumed_after_a_later_message_no_longer_reads_as_failed_once_it_answered(client):
+    """The first message's task was resumed after the second message: its last run is still that turn's end."""
+    await _play(client, [lambda _: [_asked(), _run("failed", error_kind="HostError", error_text="no"), _asked("thanks", at=2),
+                                    _run("completed", text="thanks", at=3), _run("completed", at=5)],
+                         lambda runs: _task(runs[0], runs[2])])
+    assert await _thread(client) == [("go", None), ("thanks", None)]
+
+
+@pytest.mark.parametrize("turns", [3, 60])
+async def test_reading_the_failures_asks_the_database_as_often_for_a_long_conversation_as_for_a_short_one(client, turns):
+    from sqlalchemy import event, select
+
+    from server.services import turn_failures
+    await _seed(client, *(row for n in range(turns) for row in (
+        _asked(f"m{n}", at=2 * n), _run("failed", text=f"m{n}", at=2 * n + 1, error_kind="HostError", error_text="no"))))
+    async with client.db_maker() as db:
+        messages = (await db.execute(select(ArslanMessage).order_by(ArslanMessage.id))).scalars().all()
+        asked = []
+        event.listen(db.get_bind(), "before_cursor_execute", lambda *a: asked.append(a[2]))
+        assert len(await turn_failures.of(db, messages)) == turns
+    assert len(asked) <= 4
 
 
 async def test_the_phone_is_sent_what_it_was(client):
@@ -258,3 +392,44 @@ async def test_a_turn_still_ending_in_the_old_process_after_a_restart_stays_inte
         pass
     async with execution_db() as db:
         assert (await db.get(Run, 1)).status == status
+
+
+def test_a_turn_its_own_time_limit_ended_says_what_the_live_view_said(app_client, monkeypatch):  # noqa: F811
+    """The limit reaches the run as a cancellation, as the user's stop does; only the stop leaves no notice."""
+    from arslan import execution_budget
+
+    async def three_seconds():
+        return execution_budget.Budget(execution_budget.Limits(wall_seconds=3))
+
+    async def run_native(**_kwargs):
+        await asyncio.sleep(60)
+    monkeypatch.setattr(execution_budget, "_budget_factory", three_seconds)
+    monkeypatch.setattr(tool_loop, "run_native", run_native)
+    with app_client.websocket_connect("/ws/arslan/main") as ws:
+        ws.receive_json()
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "sum up"})
+        live = _collect_until(ws, "error")[-1]           # the turn's last frame here: its run is recorded by then
+    [asked] = _reopened(app_client)
+    assert live["message"] == "task_budget_exhausted"
+    assert (asked["turn_failed"]["outcome"], asked["turn_failed"]["reason"]) == ("failed", live["message"])
+    assert _row(app_client)["state"] == "failed"
+
+
+def test_a_turn_the_user_stopped_leaves_no_notice(app_client, monkeypatch):  # noqa: F811
+    from server.services import run_registry
+
+    async def run_native(**_kwargs):
+        await asyncio.sleep(60)
+    monkeypatch.setattr(tool_loop, "run_native", run_native)
+    with app_client.websocket_connect("/ws/arslan/main") as ws:
+        ws.receive_json()
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "sum up"})
+        _collect_until(ws, "stream_start")
+        app_client.portal.call(run_registry.cancel, run_registry.active_for("main")[0])
+        _collect_until(ws, "run_cancelled")
+        _collect_until(ws, "task_state")
+    [asked] = _reopened(app_client)
+    assert "turn_failed" not in asked
+    assert _row(app_client)["outcome"] is None

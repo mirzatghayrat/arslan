@@ -967,9 +967,10 @@ export default function OrchestratorChat({
             return null;
           }).map((node, index) => {
             // Under the message whose turn failed (or a restart cut short). The error of the turn that just ended is in the
-            // notice at the end, with the way out: never both.
+            // notice at the end, with the way out: never both. That turn's message is the last one, or only messages it read
+            // as it ran follow it.
             const { id, turnFailed } = chatHistory[index];
-            return turnFailed && !(llmError && index === chatHistory.length - 1)
+            return turnFailed && !(llmError && chatHistory.slice(index + 1).every((m) => m.sender === 'user' && m.runId != null))
               ? <React.Fragment key={id}>{node}<TurnFailed failure={turnFailed} /></React.Fragment> : node;
           }))
         )}

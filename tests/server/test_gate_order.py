@@ -485,6 +485,16 @@ async def test_a_step_its_card_kept_from_running_is_recorded_as_never_run(chain,
     assert _to_frame(seen[-1])["refused"] == why
 
 
+async def test_a_remote_command_whose_computer_could_not_be_asked_reads_as_failed_not_as_refused(monkeypatch):
+    """The computer was tried before its card: nobody said no, so the row says it didn't work and the result says why."""
+    from server.ws.arslan import _to_frame
+    env = _Env("ssh_run", {"host": "10.0.0.2", "user": "me", "command": "uptime"}, monkeypatch)
+    _ssh_unreachable(env)
+    result = await env.run()
+    assert env.cards == [] and env.ran == []
+    assert result == {"ok": False, "error": "could not prepare it"} and "refused" not in _to_frame(env.frames[-1])
+
+
 NETWORK_AFTER_OUTSIDE = command_gate._network_after_outside_content
 #: The cards a gate asks itself, not through the turn's callbacks.
 OWN_CARDS = {

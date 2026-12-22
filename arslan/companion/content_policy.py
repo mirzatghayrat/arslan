@@ -117,6 +117,29 @@ def without_credentials(content: str) -> str:
     return text
 
 
+#: A piece of text that holds one long run of letters and digits, both: how an issued key or token reads, whoever issued
+#: it (`gsk_…`, `xai-…`, `hf_…`, a hex key). A class name has no digit, a model's name and a UUID have short runs.
+_WORD = re.compile(r"[A-Za-z0-9_~+-]{16,}")
+_KEY_RUN = re.compile(r"(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{16,}")
+_USERINFO = re.compile(r"(?<=://)[^/?#\s]*@")
+
+
+def masked(sentence: str) -> str:
+    """A sentence with the secrets in it replaced and the rest kept: what `contains_secret` finds, a `user:pass@` in an
+    address, and anything shaped like an issued key. For a service's own error text, which can quote the key it
+    refused."""
+    def value_gone(found: re.Match) -> str:
+        value = found.group(1)                                  # the match's end, with what closes the sentence
+        return (found.group(0).removesuffix(value) + REMOVED + value[len(_trimmed(value)):] if _secret_value(value)
+                else found.group(0))
+    for pattern in _LABELLED_VALUE:
+        sentence = pattern.sub(value_gone, sentence)
+    for pattern in _SECRET_SHAPES:
+        sentence = pattern.sub(REMOVED, sentence)
+    sentence = _USERINFO.sub("", sentence)
+    return _WORD.sub(lambda found: REMOVED if _KEY_RUN.search(found.group(0)) else found.group(0), sentence)
+
+
 def contains_credential_data(value: object, *, screen=contains_credential) -> bool:
     """Screen structured arguments before execution; never log detected values. Screens raw values,
     never JSON-encoded text (D6: an encoded newline is a literal `\\n`, not whitespace, so a rule's value
