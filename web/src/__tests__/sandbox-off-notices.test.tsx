@@ -49,6 +49,8 @@ describe("the strip: Full access with the sandbox off", () => {
     render(<Harness id="c1" />);
     await waitFor(() => expect(strip()).toBeTruthy());
     expect(strip()!.textContent).toBe("modes.sandboxOffBanner");
+    // The same colour as Full access has on the button, so the more serious state never looks the weaker.
+    expect(strip()!.className).toContain("border-danger/40");
   });
 
   it("says nothing with the sandbox on, or while the setting is not known", async () => {

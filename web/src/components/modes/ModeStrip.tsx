@@ -46,7 +46,7 @@ export default function ModeStrip({ pm }: { pm: PermissionModeControl }) {
         )}
         {noSandbox && (
           <div role="status" data-testid="mode-sandbox-off"
-            className="max-w-4xl mx-auto mb-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[13px] text-foreground">
+            className="max-w-4xl mx-auto mb-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-[13px] text-foreground">
             {t("modes.sandboxOffBanner")}
           </div>
         )}
