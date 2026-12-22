@@ -76,8 +76,12 @@ A click on a square or a row opens that task's detail.
   One button opens the existing undo sheet for this turn; the page adds no undo logic of its own. One line says until
   when the copies are kept at the latest and what does not come back. Where the copies are gone the button is absent
   and the line says so, with the date when it is known.
-  The count of commands outside the sandbox is the count of such commands that were asked for and allowed. For a run
-  made with the sandbox off it must not read as zero; how that case is shown is open (section 3).
+  The count of commands outside the sandbox is the number that really ran outside it, for whatever reason: by
+  permission, or because the sandbox was off. When it was off for the task, the block says so beside the count. A
+  task from before this was recorded that ran any command, and a crashed one, show "not known", never zero and never
+  a second number with another meaning. A task with no command step shows zero, which is true. Where the count is
+  explained it also says what it leaves out: what a hand-added MCP server or screen control did, since those do not
+  run in the command sandbox at all.
 - **Moments worth knowing.** A short vertical timeline, in order, of only these: the start; each card it showed,
   as its kind in the owner's words and the command or target it was about, with the answer chosen and how far the
   answer reaches (an answered card's own sentence is not kept); each failed step, consecutive failures of one kind
@@ -117,9 +121,9 @@ side chats sum to what the usage page shows. The page promises nothing about the
 known price stays unknown, and a crash can lose a run's figure. The usage page counts its "7 days" as the last 168
 hours and this page as seven local days, so the two can differ by part of the first day; that is left as it is.
 
-Open: whether the sandbox setting at the time of a run can be known. If it can, a run made with the sandbox off
-shows no count of outside commands and says that they were not recorded one by one. If it cannot, the count is
-labelled "asked and allowed".
+Where a command really ran (in the sandbox, outside it by permission, or with the sandbox off) was known only at
+the moment it ran and kept in text that is cut and later erased; a card's ledger row says "allowed", not "ran". A
+marker on each command step records it from now on, in the same small change as the helper calls, with no migration.
 
 ## 4. Look
 
@@ -135,7 +139,8 @@ coordinating session keeps the server, the reviews and the releases.
 
 1. Server: one read path that returns the list for a range and one run's detail from the records of section 3,
    and the web hooks and types that carry it. No new stored data. Coordinating session.
-2. Server: helper calls record their run. Its own small change. Coordinating session.
+2. Server: helper calls record their run, and each command step records where it ran. Its own small change.
+   Coordinating session.
 3. Web: the list, as presentation on those hooks. Interface session.
 4. Web: one task, the same. Interface session.
 
@@ -151,7 +156,7 @@ owner and are not deleted here.
 - Verified: the owner saw the final mock, in both ranges and both colour schemes, and agreed to it.
 - Covered: structure, content, the rule for each part, the look.
 - Not covered: the design session did not read the code behind section 3; it read the coordinating session's
-  description of what the read path returns. One point is open (the sandbox setting of a run). The running state,
+  description of what the read path returns. The running state,
   the crashed state and the empty state were described, not drawn.
 - Remaining risk: "what it made" may list more files than the owner thinks of as the result; if so the rule becomes
   "the artifacts the final answer names".
