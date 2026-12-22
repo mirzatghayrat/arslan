@@ -48,9 +48,10 @@ From top to bottom:
   it, once, so that the totals equal what the list shows. The same holds for the automatic summary after
   sub-sessions end, where it is certain which task it belongs to; otherwise it is a row of its own with a tag, and no
   parent is guessed. What the owner later types into a sub-session is a task of its own.
-- **What counts as what.** Stopped: ended by the owner, by a limit, by a provider error that was not the task's
-  fault to fix, or because Arslan quit or crashed while it ran. A crash and a quit cannot be told apart, and the
-  reason line says so; such a run has no end time and no duration. Failed: it ended in an error.
+- **What counts as what.** Stopped: ended by the owner or by a limit, or Arslan quit or crashed while it ran. A
+  crash and a quit cannot be told apart, and the reason line says so; such a run has no end time and no duration.
+  Failed: it did not finish and nobody chose that. That includes an error of the model's provider (rate limit,
+  payment, key, region); the reason line then says it was the provider.
 - **Cost of a task** is every call the record ties to it: its run, its sub-sessions, its summary, and its helper
   calls (title, memory, judgements). Unknown is shown as unknown, never as zero. A figure may rise for a moment after
   a task is done, since some helper calls run after the end.
@@ -77,7 +78,7 @@ A click on a square or a row opens that task's detail.
   when the copies are kept at the latest and what does not come back. Where the copies are gone the button is absent
   and the line says so, with the date when it is known.
   The count of commands outside the sandbox is the number that really ran outside it, for whatever reason: by
-  permission, or because the sandbox was off. When it was off for the task, the block says so beside the count. A
+  permission, or because the sandbox was off. When it was off for any of them, the block says so beside the count. A
   task from before this was recorded that ran any command, and a crashed one, show "not known", never zero and never
   a second number with another meaning. A task with no command step shows zero, which is true. Where the count is
   explained it also says what it leaves out: what a hand-added MCP server or screen control did, since those do not
