@@ -385,6 +385,10 @@ class RunRecorder:
                         # on kind=='live', so clobbering it back to 'live' here would leak those runs
                         # into the evolution corpus. The `or "live"` keeps the unset-column re-affirmation.
                         terminal = ("failed" if error_kind else "completed") if self.kind in {"host", "recipe", "recipe_step", "worker"} else "recorded"
+                        # A restart marked it while the old process was still ending it (`mark_interrupted_runs`): an
+                        # error there is the restart's doing, so it stays interrupted, as the turns that never ended.
+                        if error_kind and run.status == "interrupted":
+                            terminal = "interrupted"
                         run.status = status_override or ("replayed" if replay else terminal)
                         run.kind = "replay" if replay else (run.kind or "live")
                         run.epoch = 1

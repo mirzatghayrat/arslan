@@ -1,10 +1,11 @@
 import { useCallback, useRef, useState } from "react";
+import type { TurnFailure } from "../types";
 import { useWebSocket } from "./useWebSocket";
 
-export interface SideLine { id: number; role: "user" | "arslan"; text: string; cancelled?: boolean }
+export interface SideLine { id: number; role: "user" | "arslan"; text: string; cancelled?: boolean; failed?: TurnFailure }
 
-type Frame = { type?: string; messages?: { message_id: number; role: string; content: string }[];
-  message_id?: number | null; role?: string; content?: string };
+type Frame = { type?: string; messages?: { message_id: number; role: string; content: string; turn_failed?: TurnFailure }[];
+  message_id?: number | null; role?: string; content?: string; message?: string };
 
 let clientSeq = -1;
 
@@ -34,7 +35,8 @@ export function useSideChat(id: string) {
         setStreaming(null);
         setBusy(false);
         setLines((f.messages ?? []).filter((m) => m.role === "user" || m.role === "arslan")
-          .map((m) => ({ id: m.message_id, role: m.role as SideLine["role"], text: m.content })));
+          .map((m) => ({ id: m.message_id, role: m.role as SideLine["role"], text: m.content,
+            ...(m.turn_failed ? { failed: m.turn_failed } : {}) })));
         break;
       case "message":
         if ((f.role === "user" || f.role === "arslan") && f.content && f.message_id != null)
@@ -61,6 +63,10 @@ export function useSideChat(id: string) {
         break;
       case "error":
         end(live.current, null);
+        setLines((prev) => {
+          const asked = prev.map((l) => l.role).lastIndexOf("user");
+          return prev.map((l, i) => (i === asked ? { ...l, failed: { outcome: "failed", reason: f.message ?? "" } } : l));
+        });
         break;
     }
   }, []);
