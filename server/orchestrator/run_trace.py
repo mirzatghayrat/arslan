@@ -69,7 +69,7 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
         entry["offline"] = offline                   # S2a-3 step 3: SBX-8's count of unread commands run offline
     ran_in = held.pop("ran_in", None) if held is not None else None
     if tool in COMMAND_TOOLS:
-        # v0.1.67 (`note_ran`). A call that started nothing says so too: with neither, a step is from before the mark.
+        # v0.1.68 (`note_ran`). A call that started nothing says so too: with neither, a step is from before the mark.
         entry |= {"ran_in": ran_in} if ran_in else {"not_started": True}
     if isinstance(result, dict) and isinstance(result.get("exit_code"), int):
         entry["exit_code"] = result["exit_code"]
@@ -129,7 +129,7 @@ def note_offline(reason: str) -> None:
 
 
 def note_ran(where: str) -> None:
-    """v0.1.67: a program for the call being handled has started, and where: `sandbox`, `allowed` (outside it, with a
+    """v0.1.68: a program for the call being handled has started, and where: `sandbox`, `allowed` (outside it, with a
     permission) or `sandbox_off` (outside it, because the sandbox is switched off or can't start). Made by the runner
     once the program runs, never from what the call asked for. Like the offline mark it goes on that call's entry and
     the run step's `ref`, never into what the model reads. A record for the progress page only: no decision reads it.

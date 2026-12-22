@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import type { RunProcessOut } from "../../api/client.types";
 import MarkdownLink from "../MarkdownLink";
 import MatrixSpinner from "../MatrixSpinner";
-import { familyOf, fmtDuration, group, leftRunning, setMcpLabels, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
+import { familyOf, fmtDuration, group, leftRunning, neverRanWords, setMcpLabels, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
 import { planView } from "../../lib/plan";
 import PlanCard from "./PlanCard";
 import { failReason, rowKeys, runKeyOf, sandboxStopped } from "../../lib/stepKinds";
@@ -209,12 +209,12 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
 
 /** Claude Code's mark: a green dot when the step worked; a red ✕ when it didn't (never colour alone, #1093 review),
  * named for a screen reader; the spinner while it runs. */
-export function Mark({ status, refused }: { status: ProcessEntry["status"] | "say"; refused?: boolean }) {
+export function Mark({ status, refused }: { status: ProcessEntry["status"] | "say"; refused?: string }) {
   const { t } = useTranslation();
   if (status === "running") return <MatrixSpinner size={12} className="shrink-0 text-primary-text" />;
   if (status === "error") {
     return <span className="w-2.5 shrink-0 text-center text-[11px] font-semibold leading-none text-danger" data-mark="error"
-      role="img" aria-label={t(refused ? "process.stepRefused" : "process.stepFailed")}>✕</span>;
+      role="img" aria-label={t(refused ? neverRanWords(refused).tag : "process.stepFailed")}>✕</span>;
   }
   const tone = status === "say" ? "text-foreground" : "text-success";
   return <span className={`w-2.5 shrink-0 text-center text-[9px] leading-none ${tone}`} data-mark={status} aria-hidden>⏺</span>;
@@ -340,8 +340,8 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
         className="flex w-full min-w-0 items-center gap-2 text-left text-[13px] disabled:cursor-default">
         {card ? <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-background ring-2 ring-warning" data-mark="card" role="img"
           aria-label={t("process.ra_waiting")} />
-          : <Mark status={entry.status} refused={!!entry.refused} />}
-        <span className="min-w-0 flex-1 truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
+          : <Mark status={entry.status} refused={entry.refused} />}
+        <span className="min-w-0 flex-1 truncate text-foreground" data-testid="step-title">{stepWords(entry, t, !!card)}</span>
         {entry.status !== "running" && <WaitedTime entry={entry} />}
         {answered.map((r) => <CardMark key={r.callId} record={r} />)}
       </button>
@@ -453,14 +453,14 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
         className="relative grid min-h-10 w-full grid-cols-[1fr_auto_12px] items-center gap-x-2.5 rounded-lg text-left text-[13.5px] hover:bg-foreground/[0.03] disabled:cursor-default disabled:hover:bg-transparent">
         <RailDot tone={tone} />
         <span className={`flex min-w-0 flex-col ${reason ? "py-1.5" : ""}`}>
-          <span className="truncate text-foreground" data-testid="step-title">{stepWords(entry, t)}</span>
+          <span className="truncate text-foreground" data-testid="step-title">{stepWords(entry, t, !!card)}</span>
           {reason && <span className="truncate text-[12.5px] text-muted-foreground" data-testid="step-reason">{reason}</span>}
         </span>
         <span className="flex items-center gap-1.5 whitespace-nowrap text-[12.5px]" data-testid="step-tag">
           {entry.status !== "running" && <WaitedTime entry={entry} />}
           {answered.map((r) => <CardMark key={r.callId} record={r} />)}
           {walled ? <span className="text-warning">{t("process.ra_tagSandbox")}</span>
-            : failed ? <span className="text-danger">{entry.refused ? t("process.stepRefused") : t("process.ra_tagFailed")}</span>
+            : failed ? <span className="text-danger">{t(entry.refused ? neverRanWords(entry.refused).tag : "process.ra_tagFailed")}</span>
             : confirmed ? <span className="text-subtle-foreground">{t("process.ra_tagConfirmed")}</span> : null}
         </span>
         {canOpen ? <Chevron className="h-3 w-3 text-subtle-foreground" aria-hidden /> : <span />}

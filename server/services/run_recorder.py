@@ -284,7 +284,8 @@ class RunRecorder:
             last_ts = self._events[-1][0] if self._events else call_ts
             add("tool_call",
                 {"tool": call_ev.get("tool"), "ok": False},
-                {"args_summary": call_ev.get("args_summary", ""), "summary": "",
+                # Its arguments never reached the trace: the summary is all there is, so it is what an erase takes away.
+                {"args_summary": call_ev.get("args_summary", ""), "args_full": call_ev.get("args_summary", ""), "summary": "",
                  **({"narration": call_ev["narration"]} if call_ev.get("narration") else {})},
                 call_ts, last_ts, call_idx, call=self._event_calls.get(call_idx))
             self._cut_step = id(steps[-1])
@@ -385,6 +386,10 @@ class RunRecorder:
                         # on kind=='live', so clobbering it back to 'live' here would leak those runs
                         # into the evolution corpus. The `or "live"` keeps the unset-column re-affirmation.
                         terminal = ("failed" if error_kind else "completed") if self.kind in {"host", "recipe", "recipe_step", "worker"} else "recorded"
+                        # A restart marked it while the old process was still ending it (`mark_interrupted_runs`): an
+                        # error there is the restart's doing, so it stays interrupted, as the turns that never ended.
+                        if error_kind and run.status == "interrupted":
+                            terminal = "interrupted"
                         run.status = status_override or ("replayed" if replay else terminal)
                         run.kind = "replay" if replay else (run.kind or "live")
                         run.epoch = 1
@@ -507,7 +512,7 @@ class RunRecorder:
                 at = next((i for i in unpaired if i not in taken), None)
             if at is None or at in taken:
                 if id(s) == getattr(self, "_cut_step", None) and s["ref"].get("tool") in run_trace.COMMAND_TOOLS:
-                    # v0.1.67: stopped while its program ran, or before it started one (run_trace.note_ran)
+                    # v0.1.68: stopped while its program ran, or before it started one (run_trace.note_ran)
                     ran_in = run_trace.ran_unrecorded()
                     s["ref"] = {**s["ref"], **({"ran_in": ran_in} if ran_in else {})}
                     s["detail"] = {**s["detail"], **({} if ran_in else {"not_started": True})}
@@ -539,7 +544,7 @@ class RunRecorder:
             if entry.get("exit_code") is not None and same:
                 s["detail"]["exit_code"] = entry["exit_code"]
             if entry.get("not_started") and same:
-                s["detail"]["not_started"] = True           # v0.1.67: run_trace.record
+                s["detail"]["not_started"] = True           # v0.1.68: run_trace.record
             ran_in = entry.get("ran_in") if same else None
             s["ref"] = {**s["ref"], "ok": entry["ok"], **({"ran_in": ran_in} if ran_in else {}), **({"denial": denial} if denial else {}),
                         **({"sandbox_denied": True} if sandboxed else {}),

@@ -53,7 +53,7 @@ describe("the running block (New-4)", () => {
   it("titles the top row with the running step, and says which step and how long", () => {
     render(<LiveActivity steps={[...done(2), step("run_command", "running", { argsSummary: '{"command":"pandoc a.md"}' })]}
       startedAt={Date.now() - 14_000} />);
-    expect(screen.getByTestId("live-title")).toHaveTextContent("process.t_run_command_x");
+    expect(screen.getByTestId("live-title")).toHaveTextContent("ui.stepRunning");
     expect(screen.getByTestId("live-title").querySelector(".ra-sweep")).not.toBeNull();     // the light sweep
     expect(screen.getByTestId("live-time")).toHaveTextContent('process.ra_stepOf:{"n":3,"time":"process.ra_sec:{\\"s\\":14}"}');
   });
@@ -63,7 +63,7 @@ describe("the running block (New-4)", () => {
       why: "把报告转成 PDF" })]} startedAt={Date.now()} />);
     expect(screen.getByTestId("live-title")).toHaveTextContent("把报告转成 PDF");
     rerender(<LiveActivity steps={[step("run_command", "running", { argsSummary: '{"command":"pandoc a.md"}' })]} startedAt={Date.now()} />);
-    expect(screen.getByTestId("live-title")).toHaveTextContent("process.t_run_command_x");
+    expect(screen.getByTestId("live-title")).toHaveTextContent("ui.stepRunning");
   });
 
   it("the store keeps a command's reason from its frame", () => {
@@ -112,6 +112,12 @@ describe("the running block (New-4)", () => {
     expect(marks[1]).toHaveAttribute("aria-label", "process.ra_tagSandbox");
     expect(marks[1]).toHaveClass("text-warning");
   });
+
+  it.each([["no_answer", "ui.stepNotRun"], ["refused", "process.stepRefused"]])(
+    "names the ✕ of a line that never ran by why, not as one that failed (%s)", (refused, name) => {
+      render(<LiveActivity steps={[step("write_file", "error", { refused }), step("read_file", "running")]} startedAt={Date.now()} />);
+      expect(screen.getByTestId("live-line").querySelector("[data-mark]")).toHaveAttribute("aria-label", name);
+    });
 
   it("a click opens the full list", () => {
     render(<LiveActivity steps={[...done(2), step("run_command", "running")]} startedAt={Date.now()} />);

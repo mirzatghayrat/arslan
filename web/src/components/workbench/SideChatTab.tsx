@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, CornerUpLeft, Info, Lock, X } from "lucide-react";
 import type { SideChat } from "../../api/sideChats";
@@ -8,6 +8,7 @@ import { useWorkbench, type SideTab } from "../../stores/workbenchStore";
 import { ComposerInput } from "../ComposerInput";
 import CopyButton from "../CopyButton";
 import MessageBody from "../MessageBody";
+import TurnFailed from "../reply/TurnFailed";
 import { toast } from "../kit";
 
 const act = "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
@@ -64,8 +65,9 @@ export default function SideChatTab({ chat }: { chat: SideChat }) {
         {lines.length === 0 && streaming == null
           && <p className="m-auto max-w-[260px] text-center text-[12px] leading-relaxed text-subtle-foreground">{t("sideChat.empty")}</p>}
         {lines.map((line) => line.role === "user"
-          ? <div key={line.id} className="ml-auto max-w-[88%] whitespace-pre-line rounded-[12px_12px_4px_12px] border border-border bg-fill px-3 py-2 text-[12.5px]"
+          ? <Fragment key={line.id}><div className="ml-auto max-w-[88%] whitespace-pre-line rounded-[12px_12px_4px_12px] border border-border bg-fill px-3 py-2 text-[12.5px]"
             data-testid="side-user-line">{line.text}</div>
+            {line.failed && <TurnFailed failure={line.failed} />}</Fragment>
           : <div key={line.id} className="group/side min-w-0" data-testid="side-reply">
             <MessageBody text={line.text} className="text-[12.5px] leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
             <div className="mt-1 flex items-center gap-1">

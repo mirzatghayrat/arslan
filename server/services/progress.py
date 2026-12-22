@@ -300,9 +300,12 @@ def _job_stuck(row: CompanionTask) -> str | None:
 
 
 def _turn_stuck(run: Run) -> str | None:
-    """A conversation's latest turn: cut by a restart (the boot sweep's `interrupted`), failed, or stopped."""
+    """A conversation's latest turn: cut by a restart (the boot sweep's `interrupted`), failed, or stopped. One a limit ended is
+    blocked, as its job is: the clock ends it by a cancel, a count by an error."""
     if run.status == "interrupted":
         return "interrupted"
+    if run.status in ("failed", "cancelled") and (run.execution_budget or {}).get("stop_reason"):
+        return "blocked"
     if run.status == "failed" or run.error_kind:
         return "failed"
     return "stopped" if run.status == "cancelled" else None

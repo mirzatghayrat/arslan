@@ -49,6 +49,14 @@ LAST_OUTCOME: ContextVar[str | None] = ContextVar("approvals_last_outcome", defa
 #: S2a-1: who answered the last card this task waited on ("mac" for the asking window, or a
 #: SOURCES entry), None when nobody did. Only the asking window's own click unlocks a bare run (U11).
 LAST_ANSWERED_BY: ContextVar[str | None] = ContextVar("approvals_last_answered_by", default=None)
+
+
+def unanswered() -> dict:
+    """What a declined step's result adds when nobody answered its card: the code MCP and Arslan Hands use for it. The
+    step's row then says it didn't run, not that it was refused."""
+    return {"code": "no_answer"} if LAST_OUTCOME.get() == "expired" else {}
+
+
 ANSWERS = {
     "confirm_workspace_write": True, "cancel_workspace_write": False,
     "confirm_schedule": True, "cancel_schedule": False,

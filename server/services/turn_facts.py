@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import dataclasses
 import logging
 import re
 from types import SimpleNamespace
@@ -248,7 +249,7 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
         + (f"\n\n(Attached to the latest message and not shown to you: {count} picture{'' if count == 1 else 's'}.)"
            if count else "")
     )
-    async with usage_ledger.scope("memory_facts", conversation_id, run_id=judgment.run_in_hand()):
+    async with usage_ledger.scope("memory_facts", conversation_id, run_id=judgment.run_for()):
         response = await (await _get_adapter()).chat(system=build_cached_system(_SYSTEM, ""), user=prompt)
     _practices.set(parse_practices(response.content))
     return parse(response.content)
@@ -312,8 +313,11 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
 
     The source (conversation, message, run, task) is the bound context's, recorded by the repository on each
     entry's revision (`memory_sources`). Nothing is stored without a trusted context, or when it says no learning
-    or temporary. A near-duplicate of something live in the same scope is skipped (fact_dedup); the same meaning
-    in other words updates the older entry (MEM1, memory_merge)."""
+    or temporary. A text equal to one live, waiting or refused in the same scope is skipped (fact_dedup.norm), and
+    so is a near-equal one of a waiting or turned-off entry the judge may not be asked about. Any other is the judge's
+    (memory_merge): the same meaning updates the older entry (MEM1), a contradiction waits against it.
+    No answer stores it as a new entry, near-equal or not: the user's newer words count from the next turn, with the
+    chat line's Undo, and turning the judge off doesn't fill "To sort" with cards."""
     from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
     from server.services import fact_dedup, memory_merge, personal_context
     from server.services.memory_repository import repository
@@ -323,17 +327,21 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
     if ctx is None or ctx.no_learning or ctx.temporary:
         return []
     actor = ctx.actor("extractor")
+    # "Remember ..." covers the words the user asked to keep, which are stored as they are, not what else was noticed.
+    noticed = dataclasses.replace(ctx, explicit_save_ref=None)
     scope = MemoryScope(kind="project", id=ctx.project_id) if ctx.project_id else MemoryScope(kind="global")
-    known = await _live_contents(scope)
+    known = {fact_dedup.norm(text) for text in await _live_contents(scope, [f.get("content") or "" for f in facts])}
     result = []
     for fact in facts:
         content = (fact.get("content") or "").strip()
-        if not content or any(fact_dedup.similar(content, other) for other in known):
+        if not content or fact_dedup.norm(content) in known:
             continue
-        known.append(content)
+        known.add(fact_dedup.norm(content))
+        if await _repeats_what_the_judge_may_not_see(content, ctx=noticed, scope=scope, sensitive=bool(fact.get("sensitive"))):
+            continue
         # A refresh is not a new memory, so it is not announced ("remembered … [Undo]" would undo the older entry);
         # a proposal it makes or joins is, as INB2's memory_proposed, in the write's own words (#559 review, L2).
-        match = await memory_merge.same_meaning(content, ctx=ctx, kind="preference", scope=scope, core=None,
+        match = await memory_merge.same_meaning(content, ctx=noticed, kind="preference", scope=scope, core=None,
                                                 sensitive=bool(fact.get("sensitive")))
         try:
             async with repository() as repo:
@@ -371,21 +379,57 @@ async def _any_entry(_entry_id) -> bool:
     return True
 
 
-async def _live_contents(scope, limit: int = 500) -> list[str]:
-    """Current text of live entries (active, proposed, paused) in the same scope."""
-    from sqlalchemy import select
+def _live(scope) -> tuple:
+    from server.db.models import MemoryEntry
+    return (MemoryEntry.owner_id == "local", MemoryEntry.status.in_(("active", "proposed", "paused")),
+            MemoryEntry.superseded_by.is_(None), MemoryEntry.scope_kind == scope.kind,
+            (MemoryEntry.scope_id.is_(None) if scope.id is None else MemoryEntry.scope_id == scope.id))
+
+
+async def _repeats_what_the_judge_may_not_see(content: str, *, ctx, scope, sensitive: bool) -> bool:
+    """Near-equal words (fact_dedup.similar) to a note that waits or is turned off, where the judge may not be asked: a
+    sensitive fact with sensitive entries off, a local-only note in a cloud conversation, an always-in-view note
+    (`same_meaning` leaves those out). Every rewording would make another card, or bring back as active what the user
+    turned off. A judge that may be asked and gives no answer is not this case. The cost: a changed number in such a
+    note is skipped too."""
+    from sqlalchemy import and_, not_, or_, select, true
 
     from server.db.models import MemoryEntry, MemoryRevision
+    from server.services import fact_dedup, memory_merge
+    from server.services.memory_repository import repository
+    shown = await memory_merge.may_ask(content, ctx=ctx, sensitive=sensitive)
+    hidden = true() if shown is None else not_(and_(MemoryEntry.sensitivity.in_(shown[0]),
+                                                    MemoryEntry.use_policy.in_(shown[1])))
+    async with repository() as repo:
+        texts = await repo.db.scalars(select(MemoryRevision.content).join(
+            MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(
+            *_live(scope), MemoryEntry.status != "active",
+            or_(hidden, MemoryRevision.structured_value["core"].as_string().is_not(None))))
+        return any(fact_dedup.similar(content, text or "") for text in texts)
+
+
+async def _live_contents(scope, noticed: list[str], limit: int = 500) -> list[str]:
+    """Current text of live entries (active, proposed, paused) in the same scope, of what waits against one of them,
+    and those of `noticed` the user said No to there (a digest: resolve_proposal). The extractor reads a turn's words
+    again on the turns after it, and a correction must not make a card each time. A proposal whose entry has moved on
+    stops nothing: it can't be accepted any more, and the No was to a correction of other words."""
+    from sqlalchemy import select
+
+    from server.db.models import MemoryEntry, MemoryProposal, MemoryRevision
+    from server.services import fact_dedup
     from server.services.memory_repository import repository
 
+    live = _live(scope)
     async with repository() as repo:
-        statement = select(MemoryRevision.content).join(
-            MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(
-            MemoryEntry.owner_id == "local", MemoryEntry.status.in_(("active", "proposed", "paused")),
-            MemoryEntry.superseded_by.is_(None), MemoryEntry.scope_kind == scope.kind,
-            (MemoryEntry.scope_id.is_(None) if scope.id is None else MemoryEntry.scope_id == scope.id),
-        ).order_by(MemoryEntry.updated_at.desc()).limit(limit)
-        return [c for (c,) in (await repo.db.execute(statement)).all() if c]
+        stored = await repo.db.scalars(select(MemoryRevision.content).join(
+            MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(*live)
+            .order_by(MemoryEntry.updated_at.desc()).limit(limit))
+        proposals = (await repo.db.execute(select(MemoryProposal.candidate, MemoryProposal.provenance).join(
+            MemoryEntry, MemoryEntry.id == MemoryProposal.target_entry_id).where(
+            *live, MemoryProposal.target_version == MemoryEntry.version))).all()      # a resolved one has no candidate
+        refused = {(provenance or {}).get("refused") for _, provenance in proposals}
+        return ([c for c in stored if c] + [candidate["content"] for candidate, _ in proposals if candidate]
+                + [text for text in noticed if await repo.digest(fact_dedup.norm(text)) in refused])
 
 
 def _learn_practices(conversation_id: str, emit, user_message: str = "") -> None:
