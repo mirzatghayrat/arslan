@@ -1378,7 +1378,7 @@ class WriteFileExecutor:
             data = _as_written(content, found, _rel(path, root))
         except NotWritable as exc:
             return {"ok": False, "error": str(exc)}
-        artifact = None if hide else _snapshot_write(root, path, data)    # #1113: never a credential file's copy
+        artifact = None if hide or _never_kept(path, asked) else _snapshot_write(root, path, data)    # #1113
         try:
             _write_inside(pin, path, data, approved, walk, other_app)
         except (PathEscape, SecretFile) as exc:
@@ -1516,7 +1516,7 @@ class EditFileExecutor:
             return {"ok": False, "error": f"cannot check {_rel(path, root)}: {exc}"}
         # 0.1.63 S3: saved once the edit is accepted; a refused one changed nothing.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
-        artifact = None if hide else _snapshot_write(root, path, data)    # #1113: never a credential file's copy
+        artifact = None if hide or _never_kept(path, asked) else _snapshot_write(root, path, data)    # #1113
         try:
             _write_inside(pin, path, data, approved, walk, other_app)
         except (PathEscape, SecretFile) as exc:
@@ -1645,6 +1645,13 @@ class AttachFileExecutor:
         artifact = artifact_store.store_bytes(run_id, title, data, logical_key=_file_key(path))
         return {"ok": True, "path": _home_rel(path), "attached": artifact["title"], "bytes": len(data),
                 "media_type": artifact["media_type"], "artifact": artifact}
+
+
+def _never_kept(path: Path, asked) -> bool:
+    """#1113: whether what is written to `path` is never kept as the run's file: a name undo's store doesn't copy
+    either, as asked for (a link named `.npmrc`), as resolved or as the disk has it. The store has no end date."""
+    on_list = workspace_paths.is_never_copied_name
+    return workspace_paths.goes_by(path, on_list) or (isinstance(asked, str) and on_list(Path(asked).name))
 
 
 def _snapshot_write(root: Path, path: Path, content: str | bytes):
