@@ -678,7 +678,9 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
 
 
 def _save_written(run_id: int, data: dict, path: Path) -> bool:
-    """A file about to be written under a left-out folder: cloned on its own, once. A new one is only listed."""
+    """A file about to be written under a left-out folder: cloned on its own, once. A new one is only listed; one named
+    like a secret is never copied, only recorded as not saved, as in `_copy_tree`."""
+    from server.services.workspace_paths import is_secret_name
     for entry in data["roots"]:
         root = Path(entry["path"])
         if entry["skipped"] is not None or not path.is_relative_to(root):
@@ -699,7 +701,10 @@ def _save_written(run_id: int, data: dict, path: Path) -> bool:
             st = os.lstat(path)
         except FileNotFoundError:
             return True
-        if stat.S_ISREG(st.st_mode):
+        if stat.S_ISREG(st.st_mode) and is_secret_name(path.name):
+            entry["secret"].append(str(rel))
+            entry["unsaved"][str(rel)] = [st.st_size, st.st_mtime_ns]
+        elif stat.S_ISREG(st.st_mode):
             target = _run_dir(run_id) / entry["clone"] / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             try:
