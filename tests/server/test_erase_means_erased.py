@@ -192,20 +192,16 @@ async def test_an_erase_holds_for_the_runs_it_was_asked_for_only(client):
 
 @pytest.mark.parametrize("answered", [True, False])
 async def test_an_erase_at_the_moment_the_run_ends_misses_nothing(client, monkeypatch, answered):
-    """The run has looked for an erase and is about to commit its steps: the erase waits for them."""
+    """The run has written its steps and is about to commit them: the erase waits for them."""
     recorder, erasing = await _start(), []
-    look, commit = run_redact.erased_going, client.db_maker.class_.commit
-
-    def looked(run_id):
-        found = look(run_id)
-        erasing.append(asyncio.create_task(run_redact.redact_run(run_id)))
-        return found
+    commit = client.db_maker.class_.commit
 
     async def slowly(db):
-        if len(erasing) == 1 and not erasing[0].done():
+        if not erasing and recorder._finalizing:
+            await db.flush()
+            erasing.append(asyncio.create_task(run_redact.redact_run(recorder.run_id)))
             await asyncio.sleep(0.3)
         await commit(db)
-    monkeypatch.setattr(run_redact, "erased_going", looked)
     monkeypatch.setattr(client.db_maker.class_, "commit", slowly)
     await _end(client, recorder, answered=answered)
     await asyncio.gather(*erasing)

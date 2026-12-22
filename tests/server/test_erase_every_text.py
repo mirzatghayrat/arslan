@@ -514,6 +514,12 @@ async def test_a_crash_before_it_ended_does_not_lose_the_erase(client, monkeypat
         assert (run.status, run.final_output) == ("interrupted", None)
 
 
+def test_a_start_finishes_what_waited_after_the_cut_runs_are_marked_and_before_the_sweep():
+    text = (Path(run_redact.__file__).parents[1] / "main.py").read_text()
+    steps = ["await run_reaper.mark_interrupted_runs()", "await run_redact.tidy()", "await run_redact.sweep("]
+    assert sorted(steps, key=text.index) == steps
+
+
 async def _command(client, run_id):
     """A background command of that run, still writing its log."""
     task = background_tasks.Task(id="b77", conversation_id="c", command=WORDS, cwd="/", run_id=run_id, unattended=False)

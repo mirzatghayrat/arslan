@@ -17,9 +17,8 @@ outcome lines (arslan_messages.content), as before T1.
 The runs it started (`started`: background jobs, sub-sessions, the turn a command's end woke) are erased with it once they
 have ended; one still going is left.
 
-An erase also holds for a run that is still going: its steps are written when it ends, and `RunRecorder.finalize` then
-erases them in the same commit (`erased_going`); the rest goes right after (`ended`). What has to wait is marked on disk
-(`tool_outputs.wait`) and finished by `resume`, also after a crash."""
+An erase also holds for a run that is still going: its steps are written when it ends, and are erased right after
+(`ended`). What has to wait is marked on disk (`tool_outputs.wait`) and finished by `resume`, also after a crash."""
 from __future__ import annotations
 
 import asyncio
@@ -87,7 +86,7 @@ def _any(table, columns):
 async def _erase(db, runs, messages, cards, *, clear=_without_bulk) -> set[int]:
     """Clear these runs, these messages' kept copies and these cards (one condition each), and return the runs' ids.
     Nothing is committed. A run that ends meanwhile has written its steps before the first UPDATE here gets the write lock,
-    and they are read after it, or it gets that lock after our commit and finds itself in `_going`."""
+    and they are read after it, or it gets that lock after our commit and finds itself in `_going` (`ended`)."""
     await db.execute(update(Run).where(runs, _any(Run, _PROMPT)).values(**_PROMPT))
     ids = set((await db.execute(select(Run.id).where(runs))).scalars())
     for step in (await db.execute(select(RunStep).join(Run, Run.id == RunStep.run_id).where(runs))).scalars():
