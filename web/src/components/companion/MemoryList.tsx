@@ -501,12 +501,13 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           <div className="flex flex-col gap-3 sm:flex-row">{CORE_SETS.map(coreCard)}</div>
         </section>
 
-        <Block testId="memory-about" title={t("memoryPage.aboutYou")}
+        {/* Nothing but the batch above: no empty block that says nothing is remembered. */}
+        {(live.length > 0 || !back.length) && <Block testId="memory-about" title={t("memoryPage.aboutYou")}
           aside={visible.length > FIRST_ROWS && !needle && <button className="hover:text-foreground" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>
             {showAll ? t("memoryPage.showFewer") : `${t("memoryPage.showAll", { count: visible.length })} ›`}</button>}>
           {shown.map(entryRow)}
           {!loading && !error && !visible.length && <p className="px-4 py-8 text-center text-[13px] text-subtle-foreground">{t(live.length ? "memoryPage.noMatches" : "memoryPage.empty")}</p>}
-        </Block>
+        </Block>}
         {moreEntries && (showAll || needle) && <div className="flex flex-col items-start gap-2 px-1"><p className="text-xs text-muted-foreground">{t("companion.loadedSearch")}</p>
           <Button size="sm" disabled={loading || busy} onClick={() => void loadMore()}>{t("companion.loadMore")}</Button></div>}
         {other.length > 0 && <div className="flex flex-col gap-1.5">

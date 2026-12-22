@@ -192,7 +192,7 @@ class MemoryEntry(Base):
     expires_at = Column(DateTime, nullable=True)
     superseded_by = Column(String(36), ForeignKey("memory_entries.id"), nullable=True)
     # 0112: the version this note had when that upgrade step put it back in use. The mark holds while `version` is still
-    # that one, so whatever changes the note ends it. Written by that step; cleared by the user's "Keep all" only.
+    # that one, so an edit, a replacement or a pause ends it. Written by that step; cleared by the user's "Keep all" only.
     brought_back = Column(Integer, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)

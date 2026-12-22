@@ -12,6 +12,7 @@ import { UNDO_MS } from "../components/companion/BroughtBack";
 import { api, ApiError } from "../api/client";
 import { companionApi, type MemoryEntry } from "../api/companion";
 import { lessonsApi } from "../api/lessons";
+import { memoryPageMessages } from "../locales/memoryPage";
 
 const entry = (over: Partial<MemoryEntry>): MemoryEntry => ({
   id: "x", content: "x", kind: "experience", status: "active", version: 1, revision_id: "r",
@@ -80,6 +81,22 @@ describe("the batch", () => {
     // A single Remove has no 10 seconds to undo, which is what the batch promises.
     expect(shown.queryByText("companion.remove")).toBeNull();
     expect(about.getByText("companion.remove")).toBeInTheDocument();
+  });
+
+  it("doesn't say that nothing is remembered while it is there, or while it can still be undone", async () => {
+    stored = back();
+    await open();
+    expect(screen.queryByText("memoryPage.empty")).toBeNull();
+    deleteAll();
+    expect(screen.queryByText("memoryPage.empty")).toBeNull();
+    await pass(UNDO_MS);
+    expect(screen.getByText("memoryPage.empty")).toBeInTheDocument();
+  });
+
+  it("says in each language that the 10 seconds are this page's", () => {
+    const here = { en: /10 seconds .* while this page is open/, zh: /在这个页面里有 10 秒/, ja: /このページを開いている間、.*10 秒/, // lang-check: allow (the app's own texts)
+      es: /10 segundos .* mientras esta página esté abierta/, de: /Solange diese Seite offen ist, .* 10 Sekunden/, fr: /10 secondes .* tant que cette page est ouverte/ };
+    for (const [language, says] of Object.entries(here)) expect(memoryPageMessages[language as keyof typeof here].broughtBackUndo).toMatch(says);
   });
 
   it("shows nothing when nothing came back, or when the server can't say", async () => {

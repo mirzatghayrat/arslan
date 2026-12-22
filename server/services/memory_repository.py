@@ -991,17 +991,23 @@ class MemoryRepository:
 
     async def delete_entries(self, rows, actor: MemoryActor) -> dict:
         """Several of the user's deletes at once: `rows` of (entry id, expected version, expected copies), each as
-        `delete_entry` takes it. One that changed since the page showed it is left, and named; one already gone counts
-        as deleted. What the runs stored is cleared once for all of them."""
+        `delete_entry` takes it. One that changed since the page showed it is left, and named: also one the user has kept
+        since, which makes no new version, so a delete still on its way never takes it. One already gone counts as
+        deleted. What the runs stored is cleared once for all of them."""
         going, left = [], []
         for entry_id, expected_version, expected_copies in rows:
             try:
                 entry, copies = await self._to_delete(entry_id, expected_version, actor, expected_copies)
-                going.append((entry_id, [] if entry.status == "deleted" else [entry, *copies]))
+                found = [] if entry.status == "deleted" else [entry, *copies]
+                if found and not any(map(self._brought_back, found)):
+                    left.append(entry_id)
+                    continue
+                going.append((entry_id, found))
             except MemoryError as exc:
-                if exc.code != "memory_version_conflict":
+                if exc.code not in ("memory_version_conflict", "memory_not_found"):
                     raise
-                gone = (await self.get(entry_id, owner_id=actor.owner_id)).status == "deleted"
+                row = await self.db.get(MemoryEntry, entry_id)
+                gone = row is not None and row.owner_id == actor.owner_id and row.status == "deleted"
                 going.append((entry_id, [])) if gone else left.append(entry_id)
         if entries := {row.id: row for _, found in going for row in found}:
             await self._erase_all(entries.values())

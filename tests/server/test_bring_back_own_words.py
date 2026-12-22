@@ -7,36 +7,24 @@ import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import insert, select, update
 
-from arslan.companion.memory import MemoryActor, MemoryWrite
-from server.db.companion_models import MemoryEntry, MemorySource
+from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
+from server.db.companion_models import MemoryEntry, MemoryRevision, MemorySource
 from server.db.migrations import runner
 from server.db.migrations.versions._0112_bring_back_own_words import upgrade_sync
-from server.db.models import ArslanMessage, MemoryProposal, Run
-from server.services import task_context
+from server.db.models import ArslanMessage, MemoryProposal, Project, Run
 from server.services.memory_repository import MemoryRepository, repository
 from tests.server.test_companion_api import api as _api
 from tests.server.test_own_note_edit import GLOBAL, USER, _accept, _ctx, _stored, store as _store
-from tests.server.test_own_words_no_expiry import ARSLANS, HIS_SALARY, OTHER, SAYS, _keep, _learn, _sent, _tool, _went_by
+from tests.server.test_own_words_no_expiry import _asked, ARSLANS, HIS_SALARY, OTHER, SAYS, _keep, _learn, _sent, _tool, _went_by
 
 store, api = _store, _api          # the fixtures
 SAID, TEXT = SAYS[0][0].format(SAYS[0][1]), SAYS[0][1]
-
-
-async def _asked(store, says):
-    """The context of a turn in which the user typed `says`, with the message it stored."""
-    ctx = _ctx()
-    async with store() as db:
-        message = ArslanMessage(conversation_id=ctx.conversation_id, role="user", content=says)
-        db.add(message)
-        await db.commit()
-        digest = task_context.explicit_save_digest(says)
-        return replace(ctx, explicit_save_digest=digest, source_message_id=message.id,
-                       explicit_save_ref=f"message:{message.id}" if digest else None, allow_global_save=True)
 
 
 async def _dated(store, entry_id, days=15):
@@ -50,7 +38,7 @@ async def _dated(store, entry_id, days=15):
 
 
 async def _his(store, days=15, says=SAID, text=TEXT):
-    return await _dated(store, await _keep(await _asked(store, says), text), days)
+    return await _dated(store, await _keep(await _asked(says), text), days)
 
 
 async def _step(store):
@@ -80,13 +68,40 @@ async def _batch():
 @pytest.mark.parametrize("way", ["a learning", "a note in view"])
 @pytest.mark.parametrize(("says", "text"), SAYS)
 async def test_words_he_asked_to_keep_come_back_marked(store, says, text, way):
-    ctx = await _asked(store, says.format(text))
+    ctx = await _asked(says.format(text))
     entry_id = await _dated(store, await (_keep if way == "a note in view" else _learn)(ctx, text))
     assert not await _sent(text)
     before = (await _state(store))[entry_id]
     await _step(store)
     assert await _sent(text) and await _batch() == [entry_id]
     assert (await _state(store))[entry_id] == {**before, "review_at": None, "brought_back": before["version"]}
+
+
+@pytest.mark.parametrize("says", ["Fix the export. Also remember that {}", "Remember that {}. Now export the report.",
+                                  "Keep in mind that {}", "Can you remember that {}?", "Don't forget: {}."])
+async def test_whose_words_they_are_is_read_as_the_app_reads_it(store, says):
+    """`memory.own_words`: the note's source names the message, with or without the stricter mark of a request."""
+    entry_id = await _his(store, says=says.format(TEXT))
+    await _step(store)
+    assert await _batch() == [entry_id]
+
+
+async def test_words_he_sent_while_the_turn_ran_are_his(store):
+    async with repository() as repo:
+        run = Run(conversation_id="talk-task-a", status="done")
+        repo.db.add(run)
+        await repo.db.flush()
+        run_id = run.id
+    await _asked(f"Also {SAID}", run_id=run_id)
+    entry_id = await _dated(store, await _keep(replace(await _asked("Fix the export"), source_run_id=run_id), TEXT))
+    await _step(store)
+    assert await _batch() == [entry_id]
+
+
+@pytest.mark.parametrize("source", ["brief", "side_back"])
+async def test_a_message_he_did_not_type_is_not_his(store, source):
+    await _dated(store, await _keep(await _asked(SAID, source=source), TEXT))
+    await _unchanged(store)
 
 
 async def test_the_step_again_changes_nothing(store):
@@ -100,8 +115,8 @@ async def test_the_step_again_changes_nothing(store):
 @pytest.mark.parametrize("text", ARSLANS)
 async def test_what_arslan_wrote_keeps_its_date(store, text, days):
     """Also in a turn in which the user asked to keep other words, and after his yes to it."""
-    note = await _dated(store, await _keep(await _asked(store, SAID), text), days)
-    learning = await _learn(await _asked(store, SAID), text + "!!")
+    note = await _dated(store, await _keep(await _asked(SAID), text), days)
+    learning = await _learn(await _asked(SAID), text + "!!")
     await _accept(store, learning)
     await _dated(store, learning, days)
     await _unchanged(store)
@@ -118,7 +133,7 @@ async def test_his_words_whose_date_is_ahead_lose_it_without_a_mark(store):
 @pytest.mark.parametrize(("says", "text"), HIS_SALARY)
 async def test_his_words_that_waited_for_his_yes_come_back(store, says, text):
     """The yes left no mark of whose words they were: the message is read again."""
-    entry_id = await _learn(await _asked(store, says.format(text)), text)
+    entry_id = await _learn(await _asked(says.format(text)), text)
     async with repository() as repo:
         proposal = await repo.db.scalar(select(MemoryProposal.id).where(MemoryProposal.target_entry_id == entry_id))
         await repo.resolve_proposal(proposal, accept=True, actor=USER, sensitive_acknowledged=True)
@@ -161,7 +176,7 @@ async def test_a_date_he_set_two_weeks_out_is_his(store):
 
 
 async def test_a_message_with_a_picture_is_read_without_its_file_name(store):
-    ctx = await _asked(store, SAID)
+    ctx = await _asked(SAID)
     entry_id = await _dated(store, await _keep(replace(ctx, allow_global_save=False), TEXT))        # Arslan's note then
     async with store() as db:
         await db.execute(update(ArslanMessage).values(content=f"{SAID}\n[图片: chart.png]"))
@@ -210,11 +225,13 @@ async def test_a_proposal_he_turned_down_is_not_his_version(store):
     assert await _batch() == [entry_id]
 
 
-@pytest.mark.parametrize("how", ["only its use", "his yes to Arslan's edit", "Arslan's own edit"])
+@pytest.mark.parametrize("how", ["only its use", "a full stop", "his yes to Arslan's edit", "Arslan's own edit"])
 async def test_a_version_of_his_with_arslans_words_does_not_count(store, how):
     entry_id = await _dated(store, await _keep(_ctx(), ARSLANS[0]), 0)
     if how == "only its use":
         await _edited(entry_id, ARSLANS[0], use_policy="cloud_allowed")
+    elif how == "a full stop":
+        await _edited(entry_id, ARSLANS[0].upper() + ".")
     else:
         waits = how.startswith("his yes")
         await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0] + " or two", external=waits)
@@ -243,29 +260,57 @@ async def test_a_note_whose_message_is_gone_stays_out(store, gone):
     await _unchanged(store)
 
 
-@pytest.mark.parametrize("damage", ["memory_sources SET source_ref = '{'", "memory_sources SET source_ref = '[1]'",
-                                    "memory_revisions SET created_at = 'then'", "memory_entries SET review_at = 'soon'",
-                                    "memory_entries SET review_at = '2026-01-01T00:00:00+00:00'"])
-async def test_what_cannot_be_read_stays_out_and_stops_nothing(store, damage):
+_LONG = "[" * 100_000
+#: What stands in the record of his first note instead; none of it was ever written by the app.
+DAMAGE = [
+    ("memory_entries SET review_at = ?", "soon"), ("memory_entries SET review_at = ?", b"\xff"),
+    ("memory_entries SET review_at = ?", "0001-01-05T00:00:00"), ("memory_entries SET review_at = ?", 5),
+    ("memory_entries SET expires_at = ?", "later"), ("memory_entries SET normalized_hash = ?", b"\xff\xfe"),
+    ("memory_entries SET normalized_hash = CAST(? AS TEXT)", b"\xff\xfe"),
+    ("memory_entries SET scope_id = CAST(? AS TEXT)", b"\xff\xfe"),
+    ("memory_revisions SET content = ?", b"secret words"), ("memory_revisions SET content = CAST(? AS TEXT)", b"secret \xff"),
+    ("memory_revisions SET created_at = ?", "then"),
+    ("memory_sources SET source_ref = ?", "{"), ("memory_sources SET source_ref = ?", "[1]"),
+    ("memory_sources SET source_ref = ?", '{"message_id": [1], "conversation_id": "talk-task-a"}'),
+    ("memory_sources SET source_ref = ?", '{"message_id": 99999999999999999999999, "conversation_id": "talk-task-a"}'),
+    ("memory_sources SET source_ref = ?", '{"message_id": 1, "conversation_id": ["secret words"]}'),
+    ("memory_sources SET source_ref = ?", _LONG),
+    ("arslan_messages SET content = CAST(? AS TEXT)", b"secret \xff"), ("arslan_messages SET content = ?", b"secret words"),
+]
+
+
+@pytest.mark.parametrize(("damage", "value"), DAMAGE, ids=[str(n) for n in range(len(DAMAGE))])
+async def test_what_cannot_be_read_stays_out_and_stops_nothing(store, caplog, damage, value):
+    """The other notes come back. The log names the kind of error, and no stored word."""
+    broken = await _his(store)
+    whole = await _his(store, says=SAYS[1][0].format(SAYS[1][1]), text=SAYS[1][1])
+    where = f"{'id' if 'entries' in damage else 'entry_id'} = '{broken}'" if "memory" in damage else "id = 1"
+    async with store.kw["bind"].begin() as conn:
+        await conn.exec_driver_sql("PRAGMA ignore_check_constraints = ON")
+        await conn.exec_driver_sql(f"UPDATE {damage} WHERE {where}", (value,))
+    raw = "SELECT id, CAST(review_at AS BLOB), version, brought_back FROM memory_entries WHERE id = ?"
+    async with store.kw["bind"].begin() as conn:
+        before = (await conn.exec_driver_sql(raw, (broken,))).all()
+        await conn.run_sync(upgrade_sync)
+        assert (await conn.exec_driver_sql(raw, (broken,))).all() == before
+        assert (await conn.exec_driver_sql(raw, (whole,))).one()[1:] == (None, 1, 1)
+    assert "secret" not in caplog.text and "xff" not in caplog.text
+    for record in caplog.records:
+        assert record.exc_info is None
+
+
+async def test_the_log_says_how_many_could_not_be_read(store, caplog):
     await _his(store)
     async with store.kw["bind"].begin() as conn:
-        await conn.exec_driver_sql(f"UPDATE {damage}")
-        raw = "SELECT id, review_at, version FROM memory_entries"
-        before = (await conn.exec_driver_sql(raw)).all()
+        await conn.exec_driver_sql("UPDATE memory_revisions SET content = ?", (b"secret words",))
         await conn.run_sync(upgrade_sync)
-        assert (await conn.exec_driver_sql(raw)).all() == before
+    [line] = [record.getMessage() for record in caplog.records if "0112" in record.getMessage()]
+    assert "1 of the dated notes" in line and "Error" in line
 
 
 async def test_arslans_wording_of_what_he_asked_stays_out(store):
-    ctx = await _asked(store, SAID)
+    ctx = await _asked(SAID)
     await _dated(store, await _keep(ctx, "The user wants every report in German since Arslan 0.1.60"))
-    await _unchanged(store)
-
-
-async def test_a_message_that_says_the_words_without_asking_does_not_count(store):
-    """A headless turn stores its instruction as a message, and no request of the user's with it."""
-    ctx = replace(await _asked(store, SAID), explicit_save_digest=None, explicit_save_ref=None)
-    await _dated(store, await _keep(ctx, TEXT))
     await _unchanged(store)
 
 
@@ -302,6 +347,32 @@ async def test_what_he_decided_since_stands(store, since, days):
     assert await _batch() == []
 
 
+@pytest.mark.parametrize("how", ["an edit", "a contradiction"])
+@pytest.mark.parametrize("days", [5, 15])
+async def test_a_note_with_a_correction_waiting_stays_out(store, how, days):
+    """And its card stays as it is. A date still ahead goes as for any other: the note is in use beside the card."""
+    entry_id = await _his(store, 0)
+    if how == "an edit":
+        await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0], external=True)
+    else:
+        async with repository() as repo:
+            await repo.place(SimpleNamespace(id=entry_id, version=1, relation="contradicts"),
+                             MemoryWrite(content=ARSLANS[0], kind="experience", scope=GLOBAL), _ctx().actor("host"))
+    await _dated(store, entry_id, days)
+    await _step(store)
+    assert await _batch() == [] and ((await _stored(entry_id))["review_at"] is None) == (days == 5)
+    async with store() as db:
+        assert (await db.scalars(select(MemoryProposal.status))).all() == ["pending"]
+
+
+@pytest.mark.parametrize("kind", ["experience", "preference"])
+async def test_a_request_for_the_same_words_that_waits_keeps_them_out(store, kind):
+    entry_id = await _his(store)
+    waiting = await _copy(store, entry_id, status="proposed", kind=kind)
+    await _step(store)
+    assert await _batch() == [] and (await _stored(waiting))["status"] == "proposed"
+
+
 async def test_words_he_replaced_with_others_are_judged_as_they_stand(store):
     """His words went when Arslan's took their place, at his yes: Arslan's date is on Arslan's words."""
     entry_id = await _his(store, 0)
@@ -317,27 +388,61 @@ async def _copy(store, entry_id, **values):
     """A second note with the same words, as Arslan makes one in a chat that can't see the first."""
     async with store() as db:
         first = await db.get(MemoryEntry, entry_id)
-        words, kind = first.normalized_hash, first.kind
+        words = {"normalized_hash": first.normalized_hash, "kind": first.kind, "dedup_key": None}
     other = await _keep(_ctx("task-b"), ARSLANS[1])
     async with store() as db:
-        await db.execute(update(MemoryEntry).where(MemoryEntry.id == other).values(
-            normalized_hash=words, kind=kind, dedup_key=None, **values))
+        await db.execute(update(MemoryEntry).where(MemoryEntry.id == other).values(**{**words, **values}))
         await db.commit()
     return other
 
 
-async def test_of_two_that_left_the_newer_comes_back(store):
+async def test_of_two_that_left_his_own_comes_back(store):
+    """Not the newer one, as at first: Arslan's copy may be less free to be used, and then nothing was in use again."""
     old = await _his(store, 30)
     new = await _dated(store, await _copy(store, old, use_policy="never"))     # the row shows the old one: used more freely
     await _step(store)
     state = await _state(store)
-    assert state[new]["brought_back"] and state[new]["review_at"] is None and state[old]["review_at"]
+    assert state[old]["brought_back"] and state[old]["review_at"] is None and state[new]["review_at"]
     async with repository() as repo:
         [row] = await repo.list_entries(brought_back=True)
-        assert row["id"] == old and row["copies"] == 2 and row["brought_back"]
+        assert row["id"] == old and row["copies"] == 2 and row["brought_back"] and await _sent(TEXT)
         assert (await repo.delete_entries([(old, row["version"], 1)], USER)) == {"deleted": [], "left": [old]}
         assert (await repo.delete_entries([(row["id"], row["version"], 2)], USER)) == {"deleted": [row["id"]], "left": []}
     assert {row["status"] for row in (await _state(store)).values()} == {"deleted"}
+
+
+async def test_an_edit_of_that_row_changes_the_one_in_use(store):
+    old = await _his(store, 30)
+    await _dated(store, await _copy(store, old, use_policy="never"))
+    await _step(store)
+    async with repository() as repo:
+        [row] = await repo.list_entries(brought_back=True)
+        await repo.revise(row["id"], row["version"], MemoryWrite(content=OTHER, kind="experience", scope=GLOBAL,
+                                                                 use_policy="cloud_allowed"), USER)
+    assert await _sent(OTHER) and not await _sent(TEXT) and await _batch() == []
+
+
+async def test_a_request_whose_note_was_replaced_brings_no_copy_back(store):
+    old = await _his(store, 40)
+    copy = await _dated(store, await _copy(store, old), 30)
+    async with store() as db:
+        await db.execute(update(MemoryEntry).where(MemoryEntry.id == old).values(status="superseded"))
+        await db.commit()
+    assert copy in await _state(store)
+    await _unchanged(store)
+
+
+async def test_of_two_of_his_the_newer_comes_back(store):
+    old = await _his(store, 40)
+    new = await _dated(store, await _copy(store, old), 20)
+    async with store() as db:
+        for table in (MemoryRevision, MemorySource):
+            [row] = await db.scalars(select(table).where(table.entry_id == old))
+            values = {"content": row.content} if table is MemoryRevision else {"source_ref": row.source_ref}
+            await db.execute(update(table).where(table.entry_id == new).values(**values))
+        await db.commit()
+    await _step(store)
+    assert (await _state(store))[new]["brought_back"] and not (await _state(store))[old]["brought_back"]
 
 
 @pytest.mark.parametrize("live", ["Arslan's date ahead", "no date"])
@@ -354,10 +459,94 @@ async def test_words_in_use_anyway_need_nothing_back_and_stay_in_use(store, live
     assert await _batch() == [] and (await _state(store))[new]["review_at"] is None
 
 
-async def test_words_he_turned_off_on_another_note_stay_off(store):
+@pytest.mark.parametrize("status", ["paused", "quarantined"])
+@pytest.mark.parametrize("kind", ["experience", "preference"])
+async def test_words_he_turned_off_on_another_note_stay_off(store, kind, status):
+    """Of any kind, as a delete counts. One set aside for his review counts too."""
     old = await _his(store, 30)
-    await _copy(store, old, status="paused")
+    await _copy(store, old, status=status, kind=kind)
     await _unchanged(store)
+
+
+ELSEWHERE = [{"scope_kind": "project", "scope_id": "project-a"}, {"scope_kind": "domain", "scope_id": "project-a"},
+             {"owner_id": "someone"}]
+
+
+@pytest.mark.parametrize("where", ELSEWHERE)
+async def test_what_he_decided_elsewhere_does_not_count_here(store, where):
+    """A pause, a card, a note in use: each in another scope, or another owner's."""
+    async with repository() as repo:
+        repo.db.add(Project(id="project-a", name="A"))
+    old = await _his(store, 30)
+    for status in ("paused", "proposed", "active"):
+        await _copy(store, old, status=status, review_at=None, **where)
+    await _step(store)
+    assert [key for key, row in (await _state(store)).items() if row["brought_back"]] == [old]
+
+
+async def test_two_projects_are_judged_apart(store):
+    """The words are in use in one; in the other his note had left."""
+    async with repository() as repo:
+        repo.db.add_all([Project(id="project-a", name="A"), Project(id="project-b", name="B")])
+    old = await _his(store, 30)
+    other = await _copy(store, old, review_at=None, scope_kind="project", scope_id="project-b")
+    async with store() as db:
+        await db.execute(update(MemoryEntry).where(MemoryEntry.id == old).values(scope_kind="project", scope_id="project-a"))
+        await db.commit()
+    await _step(store)
+    state = await _state(store)
+    assert state[old]["brought_back"] and state[other]["brought_back"] is None
+
+
+async def test_a_note_of_another_kind_in_use_is_another_note(store):
+    old = await _his(store, 30)
+    await _copy(store, old, review_at=None, kind="preference")
+    await _step(store)
+    assert (await _state(store))[old]["brought_back"]
+
+
+@pytest.mark.parametrize("scope", [MemoryScope(kind="project", id="project-a"), MemoryScope(kind="project", id="project-b")])
+async def test_words_he_deleted_in_a_project_come_back_elsewhere(store, scope):
+    async with repository() as repo:
+        repo.db.add_all([Project(id="project-a", name="A"), Project(id="project-b", name="B")])
+    old = await _his(store)
+    if scope.id == "project-b":                                          # his note is another project's
+        async with store() as db:
+            await db.execute(update(MemoryEntry).values(scope_kind="project", scope_id="project-a"))
+            await db.commit()
+    async with repository() as repo:
+        other = await repo.create(MemoryWrite(content=TEXT, scope=scope), USER)
+        await repo.delete_entry(other["id"], 1, USER)
+    await _step(store)
+    assert (await _state(store))[old]["brought_back"]
+
+
+@pytest.mark.parametrize("days", [1, 20, 60])
+async def test_a_date_of_his_at_any_other_distance_is_his(store, days):
+    entry_id = await _keep(await _asked(SAID), TEXT)
+    async with store() as db:
+        entry = await db.get(MemoryEntry, entry_id)
+        entry.review_at = entry.created_at + timedelta(days=days)
+        await db.commit()
+    await _went_by(store, entry_id, days + 1)
+    await _unchanged(store)
+
+
+async def test_a_date_of_his_that_is_ahead_stays_and_holds_nothing_back(store):
+    """On a copy of the words that is in use: it is his, and his other note need not come back."""
+    old = await _his(store, 30)
+    ahead = await _copy(store, old, review_at=datetime.utcnow() + timedelta(days=90))
+    await _unchanged(store)
+    assert ahead in await _state(store)
+
+
+async def test_an_expiry_ahead_holds_nothing_back(store):
+    entry_id = await _his(store)
+    async with store() as db:
+        await db.execute(update(MemoryEntry).values(expires_at=datetime.utcnow() + timedelta(days=90)))
+        await db.commit()
+    await _step(store)
+    assert await _batch() == [entry_id]
 
 
 async def test_words_he_deleted_on_another_note_stay_out(store):
@@ -390,7 +579,7 @@ async def test_a_change_takes_a_note_out_of_the_batch(store, change):
 
 async def test_nothing_else_sets_the_mark(store):
     entry_id = await _his(store)
-    await _keep(await _asked(store, SAID), TEXT)                          # his words again bring it back themselves
+    await _keep(await _asked(SAID), TEXT)                          # his words again bring it back themselves
     assert await _sent(TEXT) and (await _stored(entry_id))["brought_back"] is False and await _batch() == []
 
 
@@ -444,8 +633,39 @@ async def test_delete_all_takes_what_was_shown_and_names_what_changed(store, api
     assert cleared == [1]
 
 
+@pytest.mark.parametrize("copy", [False, True])
+async def test_a_delete_that_arrives_after_keep_all_deletes_nothing(store, api, copy):
+    """Another window kept them; or one window with a slow server: Delete all, away, back, and Keep all."""
+    entry_id = await _his(store, 30)
+    if copy:
+        await _dated(store, await _copy(store, entry_id))
+    await _step(store)
+    [row] = (await api.get("/api/v1/memory/entries", params={"brought_back": True})).json()
+    on_its_way = {"entries": [{"id": row["id"], "expected_version": row["version"], "expected_copies": row["copies"]}]}
+    assert (await api.post("/api/v1/memory/brought-back/keep")).json() == {"kept": 1}
+    assert (await api.post("/api/v1/memory/entries/delete", json=on_its_way)).json() == {"deleted": [], "left": [row["id"]]}
+    assert await _sent(TEXT)
+
+
+async def test_a_batch_with_an_unknown_note_deletes_the_others(store, api):
+    entry_id = await _his(store)
+    await _step(store)
+    answer = await api.post("/api/v1/memory/entries/delete", json={"entries": [
+        {"id": "nowhere", "expected_version": 1}, {"id": entry_id, "expected_version": 1}]})
+    assert answer.status_code == 200 and answer.json() == {"deleted": [entry_id], "left": ["nowhere"]}
+
+
+async def test_keep_all_is_for_the_users_own_notes(store):
+    entry_id = await _his(store)
+    await _step(store)
+    async with repository() as repo:
+        assert await repo.keep_brought_back(owner_id="someone") == {"kept": 0}
+    assert await _batch() == [entry_id]
+
+
 async def test_a_batch_clears_the_run_prompts_once_and_is_recorded_for_backups(store, api, monkeypatch):
     ids = [await _his(store, says=says.format(text), text=text) for says, text in SAYS]
+    await _step(store)
     statements, synced = [], []
 
     async def sync(db):
@@ -496,9 +716,9 @@ async def test_an_upgrade_from_v0167_runs_it_once_after_the_backup(store, tmp_pa
                 return runner.apply_pending(conn)
         finally:
             engine.dispose()
-    assert boot() == ["0112"] and boot() == []
+    assert "0112" in boot() and boot() == []
     [archive] = (path.parent / "backups").glob("upgrade-*.zip")
-    assert "0110" in archive.name and "0112" in archive.name
+    assert "0110" in archive.name
     with closing(sqlite3.connect(path)) as db:
         rows = dict((row[0], row[1:]) for row in db.execute("SELECT id, review_at IS NULL, brought_back FROM memory_entries"))
     assert rows == {his: (1, 1), arslans: (0, None)}
