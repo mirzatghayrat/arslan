@@ -1,6 +1,7 @@
 /**
  * FMT1 PR 1 (0.1.64): the Mac's code block catches up with the iPhone mock.
- * - the header names the language as written (lower case) and has one copy button;
+ * - the header names the language as written (lower case) and has one copy button (v0.1.68: an icon; a shell fence has no header);
+ * - v0.1.68: the block has no fill, only a hairline, and longer code has line numbers that are never copied;
  * - code is highlighted into token spans, built as React text nodes (never as HTML);
  * - Prism runs in a worker that is terminated when it takes too long, so no fence can freeze the window;
  * - copy puts the raw code on the clipboard, never the highlighted markup;
@@ -61,6 +62,7 @@ function answerHeld() {
 }
 afterEach(() => { hold = false; while (workers.length && current().held) answerHeld(); });
 
+const PY = 'def f(x):\n    return x + 1\n';
 const BASH = 'shasum -a 256 ~/Downloads/* | sort\n# same hash = same file\n';
 
 function fence(lang: string, code: string) {
@@ -72,9 +74,9 @@ const tokens = (root: ParentNode, kind?: string) =>
 
 describe('header', () => {
   it('shows the language as the model wrote it, not upper-cased', () => {
-    const c = fence('bash', BASH);
+    const c = fence('python', PY);
     const label = c.querySelector('[data-testid=code-lang]') as HTMLElement;
-    expect(label.textContent).toBe('bash');
+    expect(label.textContent).toBe('python');
     expect(label.style.textTransform).not.toBe('uppercase');
   });
 
@@ -83,21 +85,66 @@ describe('header', () => {
     expect((c.querySelector('[data-testid=code-lang]') as HTMLElement).textContent).toBe('ui.code');
   });
 
-  it('tints the whole block, header and code alike, over an opaque base', () => {
-    const c = fence('bash', BASH);
+  it('has no fill of its own: the page shows through', () => {
+    const c = fence('python', PY);
     const pre = c.querySelector('pre') as HTMLElement;
-    expect(pre.style.background).toBe('var(--color-fill)');
-    expect((c.querySelector('[data-testid=code-header]') as HTMLElement).style.background).toBe('var(--color-fill)');
-    expect((pre.parentElement as HTMLElement).style.background).toBe('var(--color-background)');
+    const box = c.querySelector('[data-testid=code-block]') as HTMLElement;
+    expect(pre.style.background).toBe('none');
+    for (const el of [box, c.querySelector('[data-testid=code-header]') as HTMLElement]) {
+      expect(el.style.background).toBe('');
+    }
   });
 
   it('has exactly one copy button, inside the header, not floating over the code', () => {
-    const c = fence('bash', BASH);
+    const c = fence('python', PY);
     const buttons = c.querySelectorAll('button');
     expect(buttons).toHaveLength(1);
     expect(buttons[0].style.position).not.toBe('absolute');
     expect(c.querySelector('[data-testid=code-header]')!.contains(buttons[0])).toBe(true);
   });
+
+  it.each(['sh', 'bash', 'zsh', 'fish', 'shell', 'console', 'BASH'])(
+    'a "%s" fence has no header, and one copy button beside the code, outside the <pre>', (lang) => {
+      const c = fence(lang, BASH);
+      expect(c.querySelector('[data-testid=code-header]')).toBeNull();
+      const buttons = c.querySelectorAll('button');
+      expect(buttons).toHaveLength(1);
+      expect(c.querySelector('pre')!.contains(buttons[0])).toBe(false);
+    });
+});
+
+describe('line numbers', () => {
+  const numbers = (c: HTMLElement) => c.querySelector('[data-testid=code-numbers]') as HTMLElement | null;
+
+  it('code of five lines or more has them, one for each line', () => {
+    expect(numbers(fence('python', 'a = 1\n'.repeat(5)))!.textContent).toBe('1\n2\n3\n4\n5');
+  });
+
+  it('they are a column of their own: not in the code, not selectable, not read out', () => {
+    const c = fence('python', 'a = 1\n'.repeat(5));
+    const column = numbers(c)!;
+    expect(c.querySelector('pre')!.textContent).toBe('a = 1\n'.repeat(5));
+    expect(c.querySelector('pre')!.contains(column)).toBe(false);
+    expect(column.style.userSelect).toBe('none');
+    expect(column.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('they share the code\'s line height and size, so the two columns stay level', () => {
+    const c = fence('python', 'a = 1\n'.repeat(5));
+    const pre = c.querySelector('pre') as HTMLElement;
+    for (const key of ['fontSize', 'lineHeight', 'fontFamily'] as const) expect(numbers(c)!.style[key]).toBe(pre.style[key]);
+  });
+
+  it('copy leaves them out', async () => {
+    fence('python', 'a = 1\n'.repeat(5));
+    fireEvent.click(screen.getByRole('button'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('a = 1\n'.repeat(5)));
+  });
+
+  it.each([['python', 4], ['text', 9], ['', 9], ['bash', 9], ['diff', 9]])(
+    'none for a "%s" fence of %i lines', (lang, count) => {
+      expect(numbers(fence(lang as string, 'x\n'.repeat(count as number)))).toBeNull();
+    });
 });
 
 describe('highlighting', () => {
@@ -209,11 +256,11 @@ describe('copy', () => {
     expect(writeText).toHaveBeenCalledWith(BASH);
   });
 
-  it('the label turns to "ui.copied" after the click', async () => {
+  it('the icon button is named, and its name turns to "ui.copied" after the click', async () => {
     fence('bash', BASH);
-    expect(screen.getByRole('button').textContent).toBe('ui.copy');
+    expect(screen.getByRole('button', { name: 'ui.copyCode' }).textContent).toBe('');
     fireEvent.click(screen.getByRole('button'));
-    await waitFor(() => expect(screen.getByRole('button').textContent).toBe('ui.copied'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'ui.copied' })).toBeTruthy());
   });
 });
 
@@ -261,6 +308,12 @@ describe('review fixes', () => {
     expect(buildStandaloneHtml('<p>x</p>', 't')).toContain('--color-fill:');
   });
 
+  it('the exported HTML hides the copy button, which has no script there', () => {
+    expect(fence('python', PY).querySelector('button')!.hasAttribute('data-copy-code')).toBe(true);
+    const exported = new DOMParser().parseFromString(buildStandaloneHtml('<p>x</p>', 't'), 'text/html');
+    expect(exported.querySelector('style')!.textContent).toMatch(/\[data-copy-code\]\s*\{\s*display:\s*none/);
+  });
+
   it('highlights without innerHTML', () => {
     const src = readFileSync(resolve(here, '../components/HighlightedCode.tsx'), 'utf8');
     expect(src).not.toMatch(/dangerouslySetInnerHTML|innerHTML/);
@@ -268,7 +321,7 @@ describe('review fixes', () => {
 
   it('the stylesheet colours tokens only under .md-code, and resets Tailwind\'s .table', () => {
     const sheet = readFileSync(resolve(here, '../index.css'), 'utf8');
-    for (const kind of ['comment', 'keyword', 'number', 'string', 'inserted', 'deleted']) {
+    for (const kind of ['comment', 'keyword', 'function', 'number', 'string', 'inserted', 'deleted']) {
       const rule = sheet.match(new RegExp(`([^{}]+)\\{\\s*color: var\\(--code-${kind}\\);\\s*\\}`));
       expect(rule, kind).not.toBeNull();
       for (const selector of rule![1].split(',').map((x) => x.trim())) expect(selector).toMatch(/^\.md-code \.token\.[a-z-]+$/);
@@ -285,7 +338,7 @@ describe('review fixes', () => {
 
 describe('Prism runs in a worker, and a slow one is terminated', () => {
   it('the window does not load Prism: only its types', () => {
-    for (const file of ['../components/HighlightedCode.tsx', '../lib/highlightClient.ts', '../components/Markdown.tsx']) {
+    for (const file of ['../components/HighlightedCode.tsx', '../lib/highlightClient.ts', '../components/Markdown.tsx', '../components/CodeBlock.tsx']) {
       const src = readFileSync(resolve(here, file), 'utf8');
       expect(src, file).not.toMatch(/^import (?!type )[^\n]*(prismjs|highlightTokens)/m);
       expect(src, file).not.toMatch(/^import '[^']*(prismjs|prismManual)/m);
@@ -495,7 +548,7 @@ describe('Prism runs in a worker, and a slow one is terminated', () => {
 
 describe('colour tokens', () => {
   const css = readFileSync(resolve(here, '../theme/tokens.css'), 'utf8');
-  const kinds = ['comment', 'keyword', 'number', 'string', 'inserted', 'deleted'];
+  const kinds = ['comment', 'keyword', 'function', 'number', 'string', 'inserted', 'deleted'];
   /** Everything declared under a bare `selector {` rule, joined (the file has several `:root` and `.dark` rules). */
   const declared = (selector: string) =>
     Array.from(css.matchAll(new RegExp(`^${selector.replace('.', '\\.')} \\{([^}]*)\\}`, 'gm')), (m) => m[1]).join('\n');
@@ -511,7 +564,7 @@ describe('colour tokens', () => {
     expect(Array.from(used).sort()).toEqual([...kinds].sort());
   });
 
-  it('every token colour holds 4.5:1 on the tinted block, in every palette', () => {
+  it('every token colour holds 4.5:1 on the page and on the page tinted with --fill, in every palette', () => {
     const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
     const luminance = (c: number[]) => {
       const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
@@ -531,19 +584,23 @@ describe('colour tokens', () => {
         const tinted = bg.map((v, i) => Math.round(v * (1 - alpha) + Number(fill[i + 1]) * alpha));
         for (const kind of kinds) {
           const hex = rules.match(new RegExp(`--code-${kind}: (#[0-9a-fA-F]{6})`))![1];
-          expect(contrast(rgb(hex), tinted), `${selector} ${kind} on ${tinted}`).toBeGreaterThanOrEqual(4.5);
+          for (const ground of [bg, tinted]) {
+            expect(contrast(rgb(hex), ground), `${selector} ${kind} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+          }
         }
       }
     }
   });
 
-  it('operators and punctuation use a token that holds that, not the per-palette muted colour', () => {
+  it('operators, punctuation and flags take the text colour, not a second grey', () => {
     const sheet = readFileSync(resolve(here, '../index.css'), 'utf8');
-    expect(sheet).toMatch(/\.md-code \.token\.operator,\s*\.md-code \.token\.punctuation,\s*\.md-code \.token\.parameter \{ color: var\(--code-comment\); \}/);
+    expect(sheet).toMatch(/\.md-code \.token\.operator,\s*\.md-code \.token\.punctuation,\s*\.md-code \.token\.parameter \{ color: var\(--foreground\); \}/);
   });
 
   it('the component carries no colour literal for tokens', () => {
-    const src = readFileSync(resolve(here, '../components/HighlightedCode.tsx'), 'utf8');
-    expect(src).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+    for (const file of ['HighlightedCode', 'CodeBlock']) {
+      const src = readFileSync(resolve(here, `../components/${file}.tsx`), 'utf8');
+      expect(src, file).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+    }
   });
 });
