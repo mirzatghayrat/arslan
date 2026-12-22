@@ -256,6 +256,17 @@ async def _saves_between(top: Path, tmp_path: Path) -> None:
     await _turn(20, top, "echo x > other.txt")
 
 
+def _a_command_then(does: str, name: str = "notes.md"):
+    """The user saves between two commands, and the next one only touches or moves that file."""
+    async def then(top: Path, tmp_path: Path) -> None:
+        await _run(20, top, "echo x > other.txt")
+        time.sleep(0.02)
+        (top / name).write_text("the user's new notes")
+        time.sleep(0.02)
+        await _turn(20, top, does)
+    return then
+
+
 async def _saves_after(top: Path, tmp_path: Path) -> None:
     await _turn(20, top, "echo x > notes.md")
     (top / "notes.md").write_text("the user's new notes")
@@ -283,7 +294,9 @@ async def _an_only_copy(top: Path, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("then", [
-    _saves_between, _saves_after, _turn_undone_before, _turn_in_a_folder_above, _an_only_copy])
+    _saves_between, _saves_after, _turn_undone_before, _turn_in_a_folder_above, _an_only_copy,
+    _a_command_then("chmod +x notes.md"), _a_command_then("ln notes.md link.md"),
+    _a_command_then("mv notes.md away.md && mv away.md notes.md"), _a_command_then("mv draft.md notes.md", "draft.md")])
 async def test_nothing_else_is_ever_replaced_and_the_turn_stays_open(top, tmp_path, then):
     """What the user saved after the turn, also while a later one ran, and what a turn left that isn't undone in the
     same click: it stays, byte for byte. The saved text isn't lost either: with that file moved away it goes back."""

@@ -922,7 +922,7 @@ def _finish_root(run_id: int, data: dict, entry: dict, known: _Known) -> None:
     - `over`: [{"path", "from"}], saved files whose version now isn't only the file tools': a command wrote over it, or
       the user saved it again meanwhile. `from` as in `held`, when it's known to be a file that wasn't saved.
     - `unsure`: [path], what wasn't saved and couldn't be looked at, so whether it changed isn't known.
-    - `in_command` (`_labels`): [path], the new files that last changed while a command of the run was running.
+    - `in_command` (`_labels`): [path], the new files that a command of the run left, by their times.
     - `gone`: [path], those of `not_saved` (not in the copy, and not as they were) that were no longer there when the
       run ended; the others of `not_saved` were changed. A file that only has another name is in neither (`finish`)."""
     root = Path(entry["path"])
@@ -1132,8 +1132,12 @@ def _labels(data: dict, entry: dict, finished: dict) -> tuple[dict, list, list]:
         when = None if _in_git(rel) else _changed_at(root, rel, state)
         if state["saved"] is None:
             by[rel] = "wrote" if rel in made else "changed"       # a new file (CERTAIN's comment)
-            # By time alone, and exactly: one saved between the commands is the user's, whatever a command names.
-            if when is not None and any(c["start"] <= when <= c["end"] for c in commands):
+            # By time alone, and exactly: one the user saved between the commands is theirs, whatever a command names, and
+            # stays theirs when a command then only touches or moves it (chmod, ln, mv): its content isn't from a command's
+            # time. Content from before the turn is an older file that a command put there.
+            wrote = state["now"]["mtime_ns"] / 1e9 if state["now"] else None
+            times = [when] if wrote is None or wrote < data["created_at"] else [when, wrote]
+            if when is not None and all(any(c["start"] <= at <= c["end"] for c in commands) for at in times):
                 in_command.append(rel)
         elif rel in claimed:
             by[rel] = "wrote"
