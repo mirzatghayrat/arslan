@@ -325,6 +325,8 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
         attachments: item.attachments,
         ...(item.pasted?.length ? { pasted: item.pasted } : {}),
         ...(item.fromPhone ? { fromPhone: true } : {}),
+        ...(item.turnFailed ? { turnFailed: item.turnFailed } : {}),
+        ...(item.runId != null ? { runId: item.runId } : {}),       // K9b: read by that turn as it ran
       };
     }
 

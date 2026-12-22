@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.db.models import ArslanMessage, Run, RunStep, ScheduledTask
-from server.services import artifact_store, background_jobs, conversation_seen, desktop_status, run_registry, turn_journal
+from server.services import artifact_store, background_jobs, conversation_seen, desktop_status, run_registry, turn_failures, turn_journal
 
 #: A file travels to the phone inside one CloudKit record (protocol §4.6).
 PHONE_FILE_MAX = 20 * 1024 * 1024
@@ -290,9 +290,9 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
                                         .group_by(ArslanMessage.conversation_id))).all())
     wanted = set(last_ids.values()) | set(first_user.values())
     messages = {m.id: m for m in (await db.execute(select(ArslanMessage).where(ArslanMessage.id.in_(wanted)))).scalars()}
-    outcomes = dict((await db.execute(select(ArslanMessage.conversation_id, ArslanMessage.job_outcome)
-                                      .where(ArslanMessage.conversation_id.in_(ids), ArslanMessage.job_outcome.is_not(None))
-                                      .order_by(ArslanMessage.id))).all())
+    results = {cid: (at, outcome) for cid, at, outcome in (await db.execute(
+        select(ArslanMessage.conversation_id, ArslanMessage.id, ArslanMessage.job_outcome)
+        .where(ArslanMessage.conversation_id.in_(ids), ArslanMessage.job_outcome.is_not(None)).order_by(ArslanMessage.id))).all()}
     runs: dict[str, list[int]] = {}
     for cid, run_id in (await db.execute(select(ArslanMessage.conversation_id, ArslanMessage.run_id)
                                          .where(ArslanMessage.conversation_id.in_(ids), ArslanMessage.run_id.is_not(None)))).all():
@@ -306,13 +306,15 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
     from server.services import progress
     asking = await progress.waiting_reasons(db)                # INB5: the same rule as the badge's count, with its reason
     reply_runs = [m.run_id for m in messages.values() if m.role == "arslan" and m.run_id is not None]
-    failed = set((await db.execute(select(Run.id).where(Run.id.in_(reply_runs), Run.error_kind.is_not(None)))).scalars())
+    failed = set((await db.execute(select(Run.id).where(              # its time limit after its reply doesn't spoil that one
+        Run.id.in_(reply_runs), Run.error_kind.is_not(None), Run.error_text.is_distinct_from("task_budget_exhausted")))).scalars())
+    ends = await turn_failures.last(db, ids)
     out = {}
     for cid in ids:
         jobs = background_jobs.jobs_for(cid)
         running_job = next((j for j in jobs if j.phase != "finished"), None)
         latest_job = max(jobs, key=lambda j: j.started_at) if jobs else None
-        if jobs or cid in outcomes or cid.startswith("task-"):
+        if jobs or cid in results or cid.startswith("task-"):
             kind = "task"
         elif cid.startswith("scheduled-") or (cid in scheduled and cid not in first_user):
             kind = "scheduled"
@@ -324,7 +326,7 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
         elif running_job or run_registry.active_for(cid) or turn_journal.active(cid):
             state = "working"
         else:
-            outcome = (latest_job.outcome if latest_job and latest_job.phase == "finished" else None) or outcomes.get(cid)
+            outcome = (latest_job.outcome if latest_job and latest_job.phase == "finished" else None) or results.get(cid, (0, None))[1]
             # Done only when it got done; not getting there (partly, stuck, out of budget, or saying
             # so itself) reads "unfinished" (the phone's yellow 没做成), a stop reads "failed".
             state = {"done": "done", "partial": "unfinished", "blocked": "unfinished", "out_of_budget": "unfinished",
@@ -340,6 +342,11 @@ async def describe(db: AsyncSession, ids: list[str]) -> dict[str, dict]:
         # INB7: a restart cut the job short (`outcome` is set only when nothing runs or waits there). Phones keep idle (phone_state).
         if outcome == "interrupted":
             state = "unfinished"
+        # The last turn failed, or a restart cut it short: that wins over a job's result from before it, not over a later
+        # one. Phones keep what they had (phone_state), as for INB7.
+        if state not in ("waiting", "working") and cid in ends and ends[cid][0] > results.get(cid, (0, None))[0]:
+            outcome = ends[cid][1]
+            state = {"failed": "failed", "interrupted": "unfinished"}[outcome]
         if cid in asking:                    # INB5: the badge counts it, so its row says so (#590 review F3a)
             state = "waiting"
         # INB5b-3: what a waiting row waits on, a card, an away entry or a stopped job's reminder (which hides the job's own outcome),

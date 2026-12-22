@@ -4,7 +4,7 @@
  * No rehype-raw — arbitrary HTML from LLM output is NOT rendered.
  * Streaming-safe: partial/incomplete markdown degrades gracefully.
  */
-import React, { useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown, { defaultUrlTransform, type UrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -13,10 +13,10 @@ import MarkdownLink from './MarkdownLink';
 import { openExternal, shellAvailable } from '../lib/shell';
 import PathChip, { isLocalPath } from './PathChip';
 import Formula from './Formula';
-import HighlightedCode from './HighlightedCode';
+import CodeBlock from './CodeBlock';
 import { remarkTexDelimiters } from '../lib/texDelimiters';
 import { tooCostlyToParse } from '../lib/markdownCost';
-import { Copy, Check, Info, Lightbulb, AlertTriangle, AlertCircle, Flame, Image as ImageIcon } from 'lucide-react';
+import { Info, Lightbulb, AlertTriangle, AlertCircle, Flame, Image as ImageIcon } from 'lucide-react';
 
 // ─── GFM Alert parsing ────────────────────────────────────────────────────────
 // remark-gfm 4.x does NOT parse GitHub-style alerts ([!NOTE] etc.) natively.
@@ -103,48 +103,8 @@ function stripAlertPrefix(children: React.ReactNode): React.ReactNode {
   return children;
 }
 
-// SMART (the user, 2026-11-02): a fence of prose wraps, so a "message to send" block reads without scrolling
-// sideways; a fence of code keeps its horizontal scroll, as Claude and ChatGPT do. No language at all counts as prose.
-const PROSE_FENCES = new Set(['', 'text', 'txt', 'plaintext', 'markdown', 'md']);
 /** Issue 1361: the narrowest a table cell gets; past that the table scrolls sideways in its box. */
 const CELL_MIN = '7em';
-
-// ─── Copy button for code blocks ──────────────────────────────────────────────
-
-function CopyButton({ code }: { code: string }) {
-  const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(code).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  }, [code]);
-
-  return (
-    <button
-      onClick={handleCopy}
-      title={t('ui.copyCode')}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '4px',
-        flexShrink: 0,
-        padding: '4px',
-        fontSize: '12px',
-        background: 'none',
-        border: 0,
-        color: copied ? 'var(--color-primary)' : 'var(--color-muted-foreground)',
-        cursor: 'pointer',
-        lineHeight: 1,
-      }}
-    >
-      {copied ? <Check size={13} /> : <Copy size={13} />}
-      {t(copied ? 'ui.copied' : 'ui.copy')}
-    </button>
-  );
-}
 
 // ─── Markdown component overrides ─────────────────────────────────────────────
 
@@ -260,7 +220,7 @@ const components: import('react-markdown').Components = {
   ),
 
   // Inline code
-  // (Block code never reaches this override: `pre` below renders it through HighlightedCode.)
+  // (Block code never reaches this override: `pre` below renders it through CodeBlock.)
   code: ({ children, className }) => {
     if (className?.includes('math-inline')) return <Formula tex={extractText(children)} />;
     // 0.1.58 §2: a local path in backticks opens in the reader (or reveals in Finder).
@@ -294,57 +254,7 @@ const components: import('react-markdown').Components = {
     }
     if (codeClass?.split(' ').includes('math-display')) return <Formula tex={rawCode} display />;
 
-    return (
-      <div style={{
-        margin: '1em 0',
-        borderRadius: '12px',
-        border: '1px solid color-mix(in srgb, var(--color-border-strong) 95%, transparent)',
-        background: 'var(--color-background)',
-        overflow: 'hidden',
-      }}>
-        {/* Header bar: the language as written, then copy (FMT1; the iPhone mock) */}
-        <div data-testid="code-header" style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '8px',
-          padding: '4px 10px 4px 12px',
-          background: 'var(--color-fill)',
-          borderBottom: '1px solid color-mix(in srgb, var(--color-border-strong) 80%, transparent)',
-          minHeight: '32px',
-        }}>
-          <span data-testid="code-lang" title={lang || undefined} style={{
-            fontFamily: '"JetBrains Mono", "Fira Mono", monospace',
-            fontSize: '12px',
-            color: 'var(--color-muted-foreground)',
-            minWidth: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}>
-            {lang || <UiText id="ui.code" />}
-          </span>
-          <CopyButton code={rawCode} />
-        </div>
-        {/* Code body */}
-        <pre className="md-code" style={{
-          margin: 0,
-          padding: '10px 12px',
-          background: 'var(--color-fill)',
-          overflowX: 'auto',
-          fontFamily: '"JetBrains Mono", "Fira Mono", monospace',
-          fontSize: '13px',
-          lineHeight: 1.55,
-          color: 'var(--color-foreground)',
-          ...(PROSE_FENCES.has(lang.toLowerCase())
-            ? { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
-            : { whiteSpace: 'pre' }),
-          WebkitOverflowScrolling: 'touch',
-        }}>
-          <HighlightedCode code={rawCode} lang={lang} className={codeClass} />
-        </pre>
-      </div>
-    );
+    return <CodeBlock code={rawCode} lang={lang} className={codeClass} />;
   },
 
   // Links

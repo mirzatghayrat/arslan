@@ -79,8 +79,10 @@ def tool_call(tool: str, args_summary: str, call: int | None = None, why: str | 
 def tool_result(tool: str, ok: bool, summary: str, artifact: dict | None = None,
                 artifacts: list[dict] | None = None, *, call: int | None = None,
                 sandbox_denied: bool = False, exit_code: int | None = None,
-                pictures: list[dict] | None = None) -> dict[str, Any]:
+                pictures: list[dict] | None = None, refused: str | None = None) -> dict[str, Any]:
     frame: dict[str, Any] = {"type": "tool_result", "tool": tool, "ok": ok, "summary": summary}
+    if refused:
+        frame["refused"] = refused        # it never ran (a card's no or no answer, a gate): the refusal's code
     if isinstance(exit_code, int) and not isinstance(exit_code, bool):
         frame["exit_code"] = exit_code    # v0.1.66 reply area: the command ran (a card's No leaves none)
     if isinstance(call, int):

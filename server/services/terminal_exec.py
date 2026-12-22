@@ -111,7 +111,7 @@ GROUP_CHECK_S = 2.0          # L6 review: how often a background task's wait for
 #: L6 review: the call's time limit, for a command kept past its call (`background_tasks`): what a foreground command
 #: left holding its output is stopped when that limit would have stopped the command (as before #1252's fix).
 HELD_LIMIT_S: contextvars.ContextVar[int | None] = contextvars.ContextVar("terminal_held_limit", default=None)
-#: v0.1.67: the sandbox switch as the executor read it when it started the command; only for the step's record of where
+#: v0.1.68: the sandbox switch as the executor read it when it started the command; only for the step's record of where
 #: it ran (`run_trace.note_ran`).
 SANDBOX_SWITCHED_OFF: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_switched_off", default=False)
 #: L6 review: set by the tool loop for a goal's own check (`goal_checks`): it ends in its call, never moved.

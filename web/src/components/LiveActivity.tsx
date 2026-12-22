@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { LiveSteps, PlanStepSlots, RailStep, Timeline } from './reply/ProcessList';
 import PlanCard from './reply/PlanCard';
 import { planView } from '../lib/plan';
-import { fromSteps, stepWords, type ProcessEntry } from '../lib/process';
+import { fromSteps, neverRanWords, stepWords, type ProcessEntry } from '../lib/process';
 import { fmtSpan, rowKeys, runKeyOf, sandboxStopped } from '../lib/stepKinds';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import type { ToolStep } from '../api/client.types';
@@ -56,7 +56,7 @@ function LineMark({ entry }: { entry: ProcessEntry }) {
       className="w-3 shrink-0 text-center text-[11px] font-semibold leading-none text-warning">!</span>;
   }
   if (entry.status === 'error') {
-    return <span role="img" aria-label={t(entry.refused ? 'process.stepRefused' : 'process.stepFailed')} data-mark="error"
+    return <span role="img" aria-label={t(entry.refused ? neverRanWords(entry.refused).tag : 'process.stepFailed')} data-mark="error"
       className="w-3 shrink-0 text-center text-[11px] font-semibold leading-none text-danger">✕</span>;
   }
   return <svg role="img" aria-label={t('process.ra_stepDone')} data-mark="ok" width={12} height={12} viewBox="0 0 14 14" fill="none"

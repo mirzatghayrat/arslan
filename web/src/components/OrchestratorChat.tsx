@@ -39,6 +39,7 @@ import CopyButton from './CopyButton';
 import LiveActivity, { turnWaitingSince } from './LiveActivity';
 import ReplyArtifacts from './reply/ReplyArtifacts';
 import ReplyFooter from './reply/ReplyFooter';
+import TurnFailed from './reply/TurnFailed';
 import { COMPOSER_INSERT_EVENT } from './workbench/Reader';
 import SelectionBar from './SelectionBar';
 import { MAIN_QUOTE_EVENT, addQuote, noteBroughtBack, takeBroughtBack, type MainQuote, type SendOpts } from '../lib/quote';
@@ -964,20 +965,27 @@ export default function OrchestratorChat({
             }
 
             return null;
+          }).map((node, index) => {
+            // Under the message whose turn failed (or a restart cut short). The error of the turn that just ended is in the
+            // notice at the end, with the way out: never both. That turn's message is the last one, or only messages it read
+            // as it ran follow it.
+            const { id, turnFailed } = chatHistory[index];
+            return turnFailed && !(llmError && chatHistory.slice(index + 1).every((m) => m.sender === 'user' && m.runId != null))
+              ? <React.Fragment key={id}>{node}<TurnFailed failure={turnFailed} /></React.Fragment> : node;
           }))
         )}
         {footer}
         {/* LLM error banner: shown when the backend emits an error frame (e.g. LLM timeout, auth failure) */}
         {llmError && (() => {
           // 0.1.44: a task-status code (a check to make, a budget used up…) is not a
-          // model failure; it gets its own neutral title instead of "Model error".
+          // failure; it gets its own neutral title instead of "This turn failed" (TurnFailed, after a reopen, reads the same).
           const taskKey = chatTaskErrorKey(llmError);
           // 0.1.55: the kit's Notice — warn for a task status, error for a model failure.
           return (
           <div className="flex gap-3 items-start py-2 select-none" data-testid="chat-error" data-kind={taskKey ? 'task' : 'model'}>
             <BrandMark alt="Arslan" className="w-7 h-7 object-contain select-none shrink-0 mt-0.5" draggable={false} />
             <Notice className="max-w-2xl flex-1" tone={taskKey ? 'warn' : 'error'} testId="chat-error-notice"
-              title={t(taskKey ? 'ui.needsYourCheck' : 'ui.modelError')}
+              title={t(taskKey ? 'ui.needsYourCheck' : 'ui.turnFailed')}
               action={<button onClick={clearLlmError} aria-label={t('errors.dismiss')}
                 className="shrink-0 self-start rounded p-0.5 text-muted-foreground hover:text-foreground"><X className="h-3 w-3" /></button>}>
               <span className={`break-words ${taskKey ? '' : 'font-mono text-[12px]'}`}>

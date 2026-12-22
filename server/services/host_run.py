@@ -11,7 +11,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
 from arslan.llm import usage_sink
-from arslan.execution_budget import governed
+from arslan.execution_budget import BudgetExceeded, governed, wall_clock_expired
 from server.orchestrator import run_trace
 from contextvars import ContextVar
 
@@ -20,6 +20,16 @@ from server.services import checkpoints, execution_context, run_recorder, run_re
 # K8a: a failure the run's answer did not end with an `error` frame for (a holder per run: a child task
 # writes into the same dict).
 _failure: ContextVar[dict | None] = ContextVar("host_run_failure", default=None)
+
+
+def _said(exc: Exception) -> str:
+    """What the window's error frame says for an exception that ends a turn (ws/arslan `run_with_confirm_frames`). Never
+    empty: a run with no error text is recorded as completed."""
+    if isinstance(exc, BudgetExceeded):
+        return "task_budget_exhausted"
+    if isinstance(exc, TimeoutError):
+        return "task_execution_failed"
+    return str(exc) or type(exc).__name__
 
 
 def note_failure(kind: str, text: str = "") -> None:
@@ -118,11 +128,15 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                 await finalize(output or "".join(chunks))
                 return output
             except asyncio.CancelledError:
-                await finalize("".join(chunks), cancelled=True)
+                # The turn's own time limit cancels it as the user's stop does: a limit is a failure, as a budget stop
+                # in the loop is, with the code the window is sent for it.
+                if limit := wall_clock_expired():
+                    error = "task_budget_exhausted"
+                await finalize("".join(chunks), cancelled=not limit)
                 tee({"type": "run_cancelled", "run_id": recorder.run_id})
                 raise
             except Exception as exc:
-                error = str(exc)
+                error = _said(exc)
                 await finalize("".join(chunks))
                 raise
             finally:

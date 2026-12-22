@@ -57,6 +57,31 @@ class Match:
     relation: str = "same"        # "same" | "contradicts"
 
 
+async def may_ask(content: str, *, ctx, sensitive: bool) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """The (sensitivities, use policies) of the entries the judge may be shown beside `content`; None when it may not be
+    asked about it at all (`same_meaning` says when)."""
+    from arslan.companion.content_policy import contains_credential
+    from arslan.companion.memory import sensitive_words
+    from server.db import session as db_session
+    from server.services import personal_context as pc
+    from server.services.llm_factory import memory_models_are_local
+    if not pc.may_show_memory(ctx) or ctx.explicit_save_ref is not None or contains_credential(content):
+        return None
+    sensitivities, uses = pc.shown_to_model(ctx)
+    if (sensitive or sensitive_words(content)) and "sensitive" not in sensitivities:
+        return None
+    async with db_session.AsyncSessionLocal() as db:
+        judge_local = await memory_models_are_local(db)
+    # #1071 design note, I4: an entry's words never go to a model that entry couldn't be shown to, the judge
+    # included. The write's own words come from this conversation: a local one's never go to a judge that may be
+    # cloud. Each candidate must be one the conversation's model and the judge's could both be shown.
+    if ctx.model_is_local and not judge_local:
+        return None
+    judge_sensitivities, judge_uses = pc.shown_to_model(dataclasses.replace(ctx, model_is_local=judge_local))
+    return (tuple(value for value in sensitivities if value in judge_sensitivities),
+            tuple(value for value in uses if value in judge_uses))
+
+
 async def same_meaning(content: str, *, ctx, kind: str, scope, core: str | None, sensitive: bool,
                        contradictions: bool = True, unattended: bool = True) -> Match | None:
     """The live entry (active and confirmed, waiting, or paused; within its valid, expiry and review dates; of a
@@ -71,31 +96,17 @@ async def same_meaning(content: str, *, ctx, kind: str, scope, core: str | None,
     from datetime import datetime
 
     from arslan.companion import memory_relevance
-    from arslan.companion.content_policy import contains_credential
-    from arslan.companion.memory import sensitive_words
     from server.db import session as db_session
     from server.db.models import MemoryEntry, MemoryRevision
     from server.services import judgment
-    from server.services import personal_context as pc
-    from server.services.llm_factory import memory_models_are_local
-    if not pc.may_show_memory(ctx) or ctx.explicit_save_ref is not None or contains_credential(content):
-        return None
-    sensitivities, uses = pc.shown_to_model(ctx)
-    if (sensitive or sensitive_words(content)) and "sensitive" not in sensitivities:
-        return None
     wanted = memory_relevance.terms(content) - _ABOUT_EVERYONE
     if not wanted:
         return None
+    shown = await may_ask(content, ctx=ctx, sensitive=sensitive)
+    if shown is None:
+        return None
+    sensitivities, uses = shown
     async with db_session.AsyncSessionLocal() as db:
-        # #1071 design note, I4: an entry's words never go to a model that entry couldn't be shown to, the judge
-        # included. The write's own words come from this conversation: a local one's never go to a judge that may be
-        # cloud. Each candidate must be one the conversation's model and the judge's could both be shown.
-        judge_local = await memory_models_are_local(db)
-        if ctx.model_is_local and not judge_local:
-            return None
-        judge_sensitivities, judge_uses = pc.shown_to_model(dataclasses.replace(ctx, model_is_local=judge_local))
-        sensitivities = tuple(value for value in sensitivities if value in judge_sensitivities)
-        uses = tuple(value for value in uses if value in judge_uses)
         now = datetime.utcnow()
         rows = (await db.execute(select(MemoryEntry.id, MemoryEntry.version, MemoryRevision.content,
                                         MemoryRevision.structured_value).join(

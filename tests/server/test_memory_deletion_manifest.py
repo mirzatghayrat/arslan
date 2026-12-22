@@ -96,6 +96,10 @@ async def test_old_backup_reconciles_later_deletion_before_install(execution_db,
     else:
         async with repository() as repo:
             entry = await repo.create(MemoryWrite(content=content, scope=MemoryScope(kind="global")), MemoryActor(origin="user"))
+            card = await repo.propose_over(entry["id"], entry["version"], MemoryWrite(
+                content="Synthetic correction", scope=MemoryScope(kind="global")), MemoryActor(origin="extractor"),
+                reason="contradicts")
+            await repo.resolve_proposal(card["proposal_id"], accept=False, actor=MemoryActor(origin="user"))
     archive = tmp_path / "old.zip"
     backup.create(tmp_path, archive, db_path=tmp_path / "execution.db")
     original = archive.read_bytes()
@@ -122,6 +126,7 @@ async def test_old_backup_reconciles_later_deletion_before_install(execution_db,
             assert db.execute("SELECT status FROM memory_entries WHERE id=?", (entry["id"],)).fetchone() == ("deleted",)
             assert db.execute("SELECT content FROM memory_revisions WHERE entry_id=?", (entry["id"],)).fetchall() == [(None,)]
             assert db.execute("SELECT count(*) FROM memory_sources WHERE entry_id=?", (entry["id"],)).fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM memory_proposals WHERE provenance LIKE '%refused%'").fetchone() == (0,)
             assert db.execute("SELECT deletion_epoch FROM memory_store_state").fetchone() == (1,)
             assert db.execute("SELECT count(*) FROM memory_deletions").fetchone() == (1,)
             if mode == "legacy":

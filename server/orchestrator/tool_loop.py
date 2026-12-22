@@ -209,6 +209,10 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
           # has none. The window's step row reads it so a step that ran and failed never reads as "didn't run".
           **({"exit_code": result["exit_code"]} if tool_key in ("run_command", "ssh_run")
              and isinstance(result.get("exit_code"), int) and not isinstance(result.get("exit_code"), bool) else {}),
+          # A call that never ran (a card's no or no answer, a gate) says so live, as its recorded step does
+          # (run_recorder's `ref.refused`): the window's row must not say it ran.
+          **({"refused": str(result.get("code") or "refused")} if not result.get("ok")
+             and result.get("executed") is False else {}),
           # v0.1.66 plan card: an accepted plan, whole, for the window's live list (args_summary is cut at 200).
           # The Bridge reads only `tool` and `args_summary` from these frames, so the phone is unchanged.
           **({"plan": turn_plan.items_of(args)} if tool_key == "update_plan" and result.get("ok") else {})})

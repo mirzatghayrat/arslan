@@ -112,6 +112,11 @@ function programOf(command: string): string {
   return word.slice(word.lastIndexOf("/") + 1);
 }
 
+/** The words for a step that never ran, by the refusal's code: its title and its tag. Nobody answering its card (`no_answer`)
+ * is not a refusal. */
+export const neverRanWords = (code: string) => code === "no_answer" ? { title: "ui.stepNotRunX", tag: "ui.stepNotRun" }
+  : { title: "process.refused_x", tag: "process.stepRefused" };
+
 /**
  * v0.1.66 (user, 2026-12-02): a command step reads as what it did, the exact command one click away. A finished step
  * may be titled by Arslan's own `why` (the model's words, the command open under it); a failed or refused one is
@@ -153,7 +158,7 @@ function commandTitle(entry: Pick<ProcessEntry, "argsSummary" | "status" | "refu
     const line = command.split("\n")[0];
     return line ? t("process.t_run_command_x", { x: line.length > 60 ? `${line.slice(0, 57)}…` : line }) : t("process.t_run_command");
   }
-  if (entry.refused) return t("process.refused_x", { x: reading || "run_command" });
+  if (entry.refused) return t(neverRanWords(entry.refused).title, { x: reading || "run_command" });
   // A failed command with no exit code never ran to the end (cancelled, stopped, timed out): say so, never plain.
   const fromSummary = /\bexit (?:code )?(-?\d+)\b/i.exec(entry.summary ?? "");
   const code = typeof d.exit_code === "number" ? d.exit_code : fromSummary ? Number(fromSummary[1]) : null;
@@ -184,27 +189,41 @@ export function mcpWords(tool: string): string {
 
 type T = (k: string, o?: Record<string, unknown>) => string;
 
-/** One step in words: "读了 notes.md", "搜了「tide tables」", "用了外部能力 read_data". */
+const nameOf = (tool: string) => (tool.startsWith("mcp_") ? mcpName(tool) : tool.replace(/_/g, " "));
+
+/** The one argument a step's words name (lib/toolWords.json), in one short line; "" for none. */
+function argOf(entry: Pick<ProcessEntry, "tool" | "argsSummary">): string {
+  const word = WORDS[entry.tool ?? ""];
+  let x = entry.tool === "run_command" ? liveCommand(entry.argsSummary) : word?.arg ? argValue(entry.argsSummary, word.arg) : "";
+  if (x && word?.host) x = hostOf(x);
+  x = x.split("\n")[0];
+  return x.length > 60 ? `${x.slice(0, 57)}…` : x;
+}
+
+/** One step in words: "读了 notes.md", "搜了「tide tables」", "用了外部能力 read_data". The past tense is for a step that
+ * has run: one whose card is open (`waiting`) waits, a running one is in progress. */
 export function stepWords(entry: Pick<ProcessEntry, "tool" | "argsSummary" | "status" | "summary" | "refused">
-                            & Partial<Pick<ProcessEntry, "detail">>, t: T): string {
+                            & Partial<Pick<ProcessEntry, "detail">>, t: T, waiting = false): string {
   const tool = entry.tool ?? "";
+  if (waiting || entry.status === "running") {
+    return t(waiting ? "ui.stepWaiting" : "ui.stepRunning", { x: tool.startsWith("mcp_") ? mcpWords(tool) : argOf(entry) || nameOf(tool) });
+  }
   if (tool === "run_command") return commandWords(entry, t);
-  if (entry.refused) return t("process.refused_x", { x: tool.startsWith("mcp_") ? mcpName(tool) : tool.replace(/_/g, " ") });
+  if (entry.refused) return t(neverRanWords(entry.refused).title, { x: argOf(entry) || nameOf(tool) });
   // A failed search or page read keeps its calm, specific line (rate-limited, quota, a page
   // that would not open) rather than a past tense that did not happen.
   if (entry.status === "error" && (tool === "web_search" || tool === "web_extract")) {
     return humanizeStep({ tool, argsSummary: entry.argsSummary ?? "", resultSummary: entry.summary, status: "error" }, t);
   }
   const word = WORDS[tool];
-  let x = word?.arg ? argValue(entry.argsSummary, word.arg) : "";
-  if (x && word?.host) x = hostOf(x);
-  if (x.length > 60) x = `${x.slice(0, 57)}…`;
+  const x = argOf(entry);
   // v0.1.66 (#1093 review): a failed step never reads as done ("Read notes.md"): it says it didn't work, and what on.
   if (entry.status === "error") {
-    return t("process.failed_x", { x: x || (tool.startsWith("mcp_") ? mcpName(tool) : tool.replace(/_/g, " ")) });
+    return t("process.failed_x", { x: x || nameOf(tool) });
   }
   if (tool.startsWith("mcp_")) return t("process.mcp", { x: mcpWords(tool) });
-  if (!word) return tool.replace(/_/g, " ");
+  if (tool === "enroll_node") return t("ui.stepAskedToRegister");   // it only shows the card: the user's answer registers
+  if (!word) return nameOf(tool);
   return x ? t(`process.t_${tool}_x`, { x }) : t(`process.t_${tool}`);
 }
 
@@ -215,7 +234,7 @@ export function fromSteps(steps: ToolStep[] | undefined): ProcessEntry[] {
     : { kind: "tool", tool: s.tool, status: s.status, ms: s.ms ?? null, argsSummary: s.argsSummary, summary: s.resultSummary,
         ...(s.plan ? { plan: s.plan } : {}), ...(typeof s.call === "number" ? { call: s.call } : {}),
         ...(s.sandboxDenied ? { sandboxDenied: true } : {}), ...(s.confirmed ? { confirmed: true } : {}),
-        ...(typeof s.exitCode === "number" ? { exitCode: s.exitCode } : {}) });
+        ...(typeof s.exitCode === "number" ? { exitCode: s.exitCode } : {}), ...(s.refused ? { refused: s.refused } : {}) });
 }
 
 /** The footer row from entries (live) — the same count the server gives a reloaded reply. */
