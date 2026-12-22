@@ -8,6 +8,7 @@ import MatrixSpinner from "../MatrixSpinner";
 import { familyOf, fmtDuration, group, leftRunning, neverRanWords, setMcpLabels, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
 import { planView } from "../../lib/plan";
 import PlanCard from "./PlanCard";
+import StepBox from "./StepBox";
 import { failReason, rowKeys, runKeyOf, sandboxStopped } from "../../lib/stepKinds";
 export { rowKeys };
 import { useStepSlot } from "./stepSlot";
@@ -207,7 +208,7 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
   );
 }
 
-/** Claude Code's mark: a green dot when the step worked; a red ✕ when it didn't (never colour alone, #1093 review),
+/** Claude Code's mark: a quiet dot when the step worked; a red ✕ when it didn't (never colour alone, #1093 review),
  * named for a screen reader; the spinner while it runs. */
 export function Mark({ status, refused }: { status: ProcessEntry["status"] | "say"; refused?: string }) {
   const { t } = useTranslation();
@@ -216,7 +217,7 @@ export function Mark({ status, refused }: { status: ProcessEntry["status"] | "sa
     return <span className="w-2.5 shrink-0 text-center text-[11px] font-semibold leading-none text-danger" data-mark="error"
       role="img" aria-label={t(refused ? neverRanWords(refused).tag : "process.stepFailed")}>✕</span>;
   }
-  const tone = status === "say" ? "text-foreground" : "text-success";
+  const tone = status === "say" ? "text-foreground" : "text-subtle-foreground";
   return <span className={`w-2.5 shrink-0 text-center text-[9px] leading-none ${tone}`} data-mark={status} aria-hidden>⏺</span>;
 }
 
@@ -328,7 +329,7 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
   const canOpen = !!entry.detail && !!onToggle;
   const plan = useContext(PlanStepKeys);
   const stepKey = plan?.keys.get(entry);
-  // In a plan turn (audit of #1346): the card waiting at this step, drawn under it with the rail's amber ring as its mark,
+  // In a plan turn (audit of #1346): the card waiting at this step, drawn under it with the rail's ring as its mark,
   // and once it ended, U2's folded row for it (its words from the record), as the end block would have drawn it.
   const slot = useStepSlot({ stepKey: stepKey ?? "", tool: entry.tool, status: entry.status, where: plan?.where ?? "list" });
   const card = plan && stepKey ? slot : null;
@@ -338,7 +339,7 @@ export function StepLine({ entry, open, onToggle }: { entry: ProcessEntry; open?
     <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey} data-state={card ? "card" : undefined}>
       <button type="button" disabled={!canOpen} onClick={onToggle} aria-expanded={canOpen ? !!open : undefined}
         className="flex w-full min-w-0 items-center gap-2 text-left text-[13px] disabled:cursor-default">
-        {card ? <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-background ring-2 ring-warning" data-mark="card" role="img"
+        {card ? <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-background ring-2 ring-ask" data-mark="card" role="img"
           aria-label={t("process.ra_waiting")} />
           : <Mark status={entry.status} refused={entry.refused} />}
         <span className="min-w-0 flex-1 truncate text-foreground" data-testid="step-title">{stepWords(entry, t, !!card)}</span>
@@ -384,12 +385,12 @@ export function StepItems({ entries, openStep: shared, setOpenStep: setShared }:
 }
 
 
-/** The rail's dot for a step: green done, red failed, amber stopped by the sandbox, an amber ring where a card is
- * drawn at it (lane U2), grey while running. Words always ride beside it (the row's tag), so colour is never alone. */
+/** The rail's dot for a step: grey done and running, red failed, dark stopped by the sandbox, a ring in the ask
+ * colour where a card is drawn at it (lane U2). Words always ride beside it (the row's tag), so colour is never alone. */
 export function RailDot({ tone, small }: { tone: "ok" | "error" | "sandbox" | "card" | "running" | "say"; small?: boolean }) {
-  const fill = { ok: "bg-success", error: "bg-danger", sandbox: "bg-warning", card: "bg-background ring-2 ring-warning",
+  const fill = { ok: "bg-subtle-foreground", error: "bg-danger", sandbox: "bg-foreground", card: "bg-background ring-2 ring-ask",
     running: "bg-subtle-foreground", say: "bg-subtle-foreground" }[tone];
-  const size = small ? "h-[5px] w-[5px] -left-[22px] -mt-[2.5px]" : "h-[9px] w-[9px] -left-6 -mt-[4.5px]";
+  const size = small ? "h-[5px] w-[5px] -left-[22px] -mt-[2.5px]" : "h-[7px] w-[7px] -left-[23px] -mt-[3.5px]";
   return <span aria-hidden data-dot={tone}
     className={`absolute top-1/2 rounded-full shadow-[0_0_0_3px_var(--background)] ${size} ${fill}`} />;
 }
@@ -404,7 +405,7 @@ function RailNote({ text }: { text: string }) {
   );
 }
 
-const box = `${mono} mb-2 mt-0.5 flex flex-col gap-0.5 rounded-[10px] bg-foreground/[0.04] px-3.5 py-2.5 text-[12px] leading-relaxed`;
+const box = `${mono} mb-3 flex flex-col gap-0.5 text-[12px] leading-relaxed`;
 
 /** A command step, opened: the command as it ran and its exit code (with the program's own words), then its output. */
 function CommandBox({ detail }: { detail: StepDetail }) {
@@ -448,9 +449,9 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
   const tone = card ? "card" : walled ? "sandbox" : failed || refusedByCard ? "error" : entry.status === "running" ? "running" : "ok";
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey} data-state={tone}>
+    <div data-testid="process-step" data-tool={entry.tool} data-step-key={stepKey} data-state={tone} data-row-open={open ? "" : undefined}>
       <button type="button" disabled={!canOpen} onClick={onToggle} aria-expanded={canOpen ? open : undefined}
-        className="relative grid min-h-10 w-full grid-cols-[1fr_auto_12px] items-center gap-x-2.5 rounded-lg text-left text-[13.5px] hover:bg-foreground/[0.03] disabled:cursor-default disabled:hover:bg-transparent">
+        className="relative grid min-h-8 w-full grid-cols-[1fr_auto_12px] items-center gap-x-2.5 rounded-lg text-left text-[13px] hover:bg-foreground/[0.03] disabled:cursor-default disabled:hover:bg-transparent">
         <RailDot tone={tone} />
         <span className={`flex min-w-0 flex-col ${reason ? "py-1.5" : ""}`}>
           <span className="truncate text-foreground" data-testid="step-title">{stepWords(entry, t, !!card)}</span>
@@ -459,7 +460,7 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
         <span className="flex items-center gap-1.5 whitespace-nowrap text-[12.5px]" data-testid="step-tag">
           {entry.status !== "running" && <WaitedTime entry={entry} />}
           {answered.map((r) => <CardMark key={r.callId} record={r} />)}
-          {walled ? <span className="text-warning">{t("process.ra_tagSandbox")}</span>
+          {walled ? <span className="text-foreground">{t("process.ra_tagSandbox")}</span>
             : failed ? <span className="text-danger">{t(entry.refused ? neverRanWords(entry.refused).tag : "process.ra_tagFailed")}</span>
             : confirmed ? <span className="text-subtle-foreground">{t("process.ra_tagConfirmed")}</span> : null}
         </span>
@@ -473,17 +474,21 @@ export function RailStep({ entry, stepKey, open, onToggle, where = "list" }: {
 }
 
 /** The opened list as one line of steps (board New-7): every step in order on a vertical rail, Arslan's notes between
- * them, no per-step time (the times live in the full trace), one step open at a time. */
-export function Timeline({ entries, runKey }: { entries: ProcessEntry[]; runKey: string }) {
+ * them, no per-step time (the times live in the full trace), one step open at a time. `boxed`: read in a box of about six
+ * rows (StepBox), in a conversation; a page that shows one run gives the list its full height. */
+export function Timeline({ entries, runKey, boxed = false, follow }: { entries: ProcessEntry[]; runKey: string; boxed?: boolean; follow?: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
   const keys = rowKeys(entries, runKey);
-  return (
+  // A card still waiting at one of these steps is drawn under it: then the list has its full height, never a small box.
+  const cardWaits = useCardRecords((s) => boxed && Object.values(s.records).some((r) => !r.outcome && !r.gone && !!r.stepKey && keys.includes(r.stepKey)));
+  const list = (
     <div className="relative flex flex-col pl-7" data-testid="step-timeline">
-      <span aria-hidden className="absolute bottom-5 left-2 top-5 w-px bg-border" />
+      <span aria-hidden className="absolute bottom-4 left-2 top-4 w-px bg-border" />
       {entries.map((e, i) => e.kind === "note" ? <RailNote key={i} text={e.text ?? ""} />
         : <RailStep key={keys[i] ?? i} entry={e} stepKey={keys[i]!} open={open === i} onToggle={() => setOpen(open === i ? null : i)} />)}
     </div>
   );
+  return boxed ? <StepBox whole={cardWaits} follow={follow} openRow={open} count={entries.length}>{list}</StepBox> : list;
 }
 
 /**
@@ -491,8 +496,8 @@ export function Timeline({ entries, runKey }: { entries: ProcessEntry[]; runKey:
  * searches folded together, each step opening to plain details. A recorded reply always
  * reads its run (the same list after a reload); the in-memory steps show meanwhile.
  */
-export default function ProcessList({ runId, live, onReplay }: {
-  runId?: number | null; live: ProcessEntry[]; onReplay?: (runId: number) => void;
+export default function ProcessList({ runId, live, onReplay, boxed = false }: {
+  runId?: number | null; live: ProcessEntry[]; onReplay?: (runId: number) => void; boxed?: boolean;
 }) {
   const { t } = useTranslation();
   const [entries, setEntries] = useState<ProcessEntry[] | null>(runId ? null : live);
@@ -511,15 +516,15 @@ export default function ProcessList({ runId, live, onReplay }: {
   const own = useId();
   const runKey = runId != null ? runKeyOf(runId) : `reply${own}`;
   return (
-    <div className="ml-5 mt-1.5 flex max-w-2xl flex-col gap-2 py-1" data-testid="process-list">
+    <div className={`mt-1.5 flex flex-col gap-2 py-1 ${boxed ? "" : "ml-5 max-w-2xl"}`} data-testid="process-list">
       {entries == null && !live.length && <span className="text-[11.5px] text-subtle-foreground">{t("process.loading")}</span>}
       {plan ? <PlanStepSlots entries={shown} runKey={runKey} where="list">
         <StepItems entries={plan.before} />
         <PlanCard view={plan} ended={ended} />
         <StepItems entries={plan.loose} />
-      </PlanStepSlots> : <Timeline entries={shown} runKey={runKey} />}
+      </PlanStepSlots> : <Timeline entries={shown} runKey={runKey} boxed={boxed} />}
       {runId && onReplay && <button type="button" onClick={() => onReplay(runId)} data-testid="process-replay"
-        className="ml-7 inline-flex min-h-[30px] items-center self-start text-[12.5px] text-muted-foreground hover:text-foreground">{t("process.viewProcess")} ›</button>}
+        className={`${boxed ? "" : "ml-7"} inline-flex min-h-[30px] items-center self-start text-[12.5px] text-muted-foreground hover:text-foreground`}>{t("process.viewProcess")} ›</button>}
     </div>
   );
 }
