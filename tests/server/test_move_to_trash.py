@@ -190,11 +190,13 @@ async def test_one_that_fails_doesnt_stop_the_others(top, monkeypatch):
     monkeypatch.setattr(delete_to_trash, "into_trash", busy)
     out = await _call(await _run(), "notes.md", "sub")
     assert [(i["result"], i.get("why")) for i in out["items"]] == [("not moved", "Resource busy"), ("moved", None)]
-    assert len(await _rows()) == 1
+    assert [Path(row.path).name for row in await _rows()] == ["sub"]             # the other one's is taken away again
 
 
 async def test_a_move_that_cant_be_confirmed_says_so_and_so_does_its_row(top, home, monkeypatch):
     def swapped(folder, name, *args, **kw):
+        (top / "notes.md").rename(top / "mine.md")
+        (home / ".Trash" / name).write_text("another file")
         raise delete_to_trash.Unconfirmed(name, home / ".Trash" / name)
     monkeypatch.setattr(delete_to_trash, "into_trash", swapped)
     run_id = await _run()
@@ -238,19 +240,94 @@ async def test_a_call_stopped_in_the_middle_still_writes_down_what_moved(top, ho
     with pytest.raises(asyncio.CancelledError):
         await call
     for _ in range(100):
-        if await _rows(run_id):
+        if any(row.confirmed for row in await _rows(run_id)):
             break
         await asyncio.sleep(0.02)
-    assert [Path(row.path).name for row in await _rows(run_id)] == ["notes.md"] and (top / "sub").exists()
+    assert [(Path(row.path).name, row.confirmed) for row in await _rows(run_id)] == [("notes.md", True)] and (top / "sub").exists()
 
 
-async def test_a_row_that_cant_be_written_stops_the_rest_and_is_said(top, home, monkeypatch):
+class _Crash(BaseException):
+    """Arslan ends here: nothing after it runs."""
+
+
+async def test_a_crash_right_after_the_move_leaves_a_row_that_says_where_it_is(top, home, monkeypatch):
+    """The row is there before the item goes, with the very place it takes, so none lies in the Trash unknown."""
+    (home / ".Trash" / "notes.md").write_text("an older one")
+    real = delete_to_trash.into_trash
+
+    def crash(*args, **kw):
+        real(*args, **kw)
+        raise _Crash
+    monkeypatch.setattr(delete_to_trash, "into_trash", crash)
+    run_id = await _run()
+    with pytest.raises(_Crash):
+        await _call(run_id, "notes.md")
+    assert not (top / "notes.md").exists()
+    (row,) = await _rows(run_id)
+    assert (row.confirmed, row.trash_path) == (False, str(home / ".Trash" / "notes 2.md"))
+    (shown,) = (await _changes(run_id))["to_trash"]
+    assert (shown["trash"], shown["in_trash"]) == (row.trash_path, "there")
+
+
+async def test_a_crash_right_before_the_move_shows_nothing_as_moved(top, home, monkeypatch):
+    def crash(*_args, **_kw):
+        raise _Crash
+    monkeypatch.setattr(delete_to_trash, "into_trash", crash)
+    run_id = await _run()
+    with pytest.raises(_Crash):
+        await _call(run_id, "notes.md")
+    assert (top / "notes.md").exists() and len(await _rows(run_id)) == 1
+    assert (await _changes(run_id))["to_trash"] == []
+
+
+async def test_a_place_taken_just_before_the_move_is_planned_again(top, home, monkeypatch):
+    real, taken = delete_to_trash.into_trash, []
+
+    def late(folder, name, *args, **kw):
+        if not taken:
+            taken.append((home / ".Trash" / name).write_text("someone else's"))
+        return real(folder, name, *args, **kw)
+    monkeypatch.setattr(delete_to_trash, "into_trash", late)
+    run_id = await _run()
+    out = await _call(run_id, "notes.md")
+    assert out["items"][0]["trash"] == "~/.Trash/notes 2.md"
+    assert [(row.trash_path, row.confirmed) for row in await _rows(run_id)] == [(str(home / ".Trash" / "notes 2.md"), True)]
+    assert (home / ".Trash" / "notes.md").read_text() == "someone else's"
+
+
+async def test_what_cant_be_written_down_isnt_moved(top, home, monkeypatch):
     async def full(*_args):
         raise sqlite3.OperationalError("disk is full")
-    monkeypatch.setattr(move_to_trash, "_record", full)
-    out = await _call(await _run(), "notes.md", "sub")
-    assert out["items"][0]["result"] == "moved" and out["items"][0]["trash"] and "no" in out["items"][0]["recorded"]
-    assert out["items"][1]["result"] == "not tried" and (top / "sub").exists()
+    monkeypatch.setattr(move_to_trash, "_planned", full)
+    out = await _call(await _run(), "notes.md")
+    assert out["items"][0]["result"] == "not moved" and "write down" in out["items"][0]["why"]
+    assert (top / "notes.md").exists() and not list((home / ".Trash").iterdir())
+
+
+async def test_what_moved_is_answered_even_when_nothing_after_it_can_be_written(top, home, monkeypatch):
+    async def full(*_args):
+        raise sqlite3.OperationalError("disk is full")
+    monkeypatch.setattr(checkpoints, "note_trashed", full)
+    run_id = await _run()
+    assert (await _call(run_id, "notes.md"))["items"][0]["trash"] == "~/.Trash/notes.md"
+    assert (await _changes(run_id))["to_trash"][0]["in_trash"] == "there"
+
+
+async def test_a_move_erased_while_it_runs_writes_no_row_again(top, home, monkeypatch):
+    """The user erases the run's details between the row and its confirmation."""
+    real, loop = move_to_trash._move, asyncio.get_running_loop()
+    run_id = await _run()
+
+    async def erase():
+        async with db_session.AsyncSessionLocal() as db:
+            await move_to_trash.forget(db, [run_id])
+            await db.commit()
+
+    def erased(item, place):
+        asyncio.run_coroutine_threadsafe(erase(), loop).result(10)
+        return real(item, place)
+    monkeypatch.setattr(move_to_trash, "_move", erased)
+    assert (await _call(run_id, "notes.md"))["ok"] and await _rows() == []
 
 
 # ── the record, undo and the progress page ───────────────────────────────────────────────────────────────────────────
@@ -266,8 +343,8 @@ async def test_the_row_and_whether_it_is_still_in_the_trash(top, home):
     assert abs(datetime.utcnow() - first.moved_at) < timedelta(minutes=1)
     assert [r["in_trash"] for r in (await _changes(run_id))["to_trash"]] == ["there", "there"]      # while it runs too
     await _ended(run_id)
-    moved.unlink()
-    moved.write_text("another item under its name")
+    (home / "another").write_text("another item under its name")                 # made first: an inode is used again
+    os.replace(home / "another", moved)
     os.rename(home / ".Trash" / "sub", home / "sub")                             # dragged back out
     assert [r["in_trash"] for r in (await _changes(run_id))["to_trash"]] == ["gone", "gone"]
 
@@ -439,10 +516,11 @@ async def test_deleting_a_conversation_takes_its_runs_rows_and_leaves_the_runs(t
         assert await db.get(Run, mine) is not None
 
 
-async def test_an_item_moved_as_its_conversation_is_deleted_leaves_no_row(top, monkeypatch):
+async def test_once_its_conversation_is_deleted_a_run_moves_nothing_more(top, monkeypatch):
+    """No row may be written for it any more, and nothing goes to the Trash without one."""
     monkeypatch.setattr(sub_sessions, "_deleted", {"c1"})
-    run_id = await _run()
-    assert (await _call(run_id, "notes.md"))["ok"] and await _rows() == []
+    out = await _call(await _run(), "notes.md")
+    assert out["items"][0]["result"] == "not moved" and (top / "notes.md").exists() and await _rows() == []
 
 
 # ── who is offered it, and where it works ────────────────────────────────────────────────────────────────────────────

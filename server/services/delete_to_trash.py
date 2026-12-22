@@ -173,7 +173,7 @@ def _identity(path: Path) -> os.stat_result | None:
         return None
 
 
-def _numbered(name: str):
+def numbered(name: str):
     """`name`, then `stem 2.ext`, `stem 3.ext`, ...: the names a Trash item may take, each cut to the 255 bytes a name
     can have (the stem gives way; the extension too, when it is most of the name)."""
     yield name
@@ -212,7 +212,7 @@ def into_trash(folder: int, name: str, names=None, *, expect: tuple[int, int] | 
     # swapped for a link since is refused, not followed
     into = _open_trash(trash)
     try:
-        return trash / move_held(folder, name, into, names if names is not None else _numbered(name), expect=expect)
+        return trash / move_held(folder, name, into, names if names is not None else numbered(name), expect=expect)
     except Unconfirmed as exc:              # the path a person can find it at
         raise Unconfirmed(name, trash / exc.where) from None
     except OSError as exc:

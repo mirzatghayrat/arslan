@@ -7,14 +7,16 @@ takes literal paths, no patterns and no shell, and has one outcome for each: the
 - `run` moves the inside ones, one at a time, by the mover undo uses (`delete_to_trash.into_trash`): from the folder held
   open, only the very item that was judged, never over an item in the Trash, never to another disk. Finder's "Put Back"
   doesn't know these items, so each result names both places.
-- `trashed_items` keeps one row per item (`TrashedItem`), written as soon as it has moved. The rows are details of their
-  run: erasing the run's details (`run_redact`) or deleting its conversation takes them.
+- `trashed_items` keeps one row per item (`TrashedItem`), written before it moves. The rows are details of their run:
+  erasing the run's details (`run_redact`) or deleting its conversation takes them.
 
 The card isn't built yet: until it is, an item that needs it isn't moved. Arslan takes nothing out of the Trash."""
 from __future__ import annotations
 
 import asyncio
 import dataclasses
+import errno
+import logging
 import os
 import stat
 import time
@@ -22,11 +24,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from server.db import session as db_session
 from server.db.models import Run, TrashedItem
 from server.services import checkpoints, delete_to_trash, execution_context, sub_sessions, workspace_paths
+
+logger = logging.getLogger(__name__)
 
 MAX_ITEMS = 200
 #: No new item is started after this long; the tool call itself ends at TIMEOUT_S.
@@ -225,17 +229,12 @@ async def run(paths: list[str], work: Path) -> dict:
     if moving:
         await checkpoints.ensure(run_id, [work])
     done: dict[Path, dict] = {}
-    stopped = ""
     for item in moving:
-        if not stopped and time.monotonic() - started > STOP_AFTER_S:
-            stopped = "the call ran out of time"
-        if stopped:
-            done[item.path] = {"result": "not tried", "why": stopped}
+        if time.monotonic() - started > STOP_AFTER_S:
+            done[item.path] = {"result": "not tried", "why": "the call ran out of time"}
             continue
-        # shielded: a call that is stopped here still writes down the item it was moving
+        # shielded: a call that is stopped here still settles the row of the item it was moving
         done[item.path] = await asyncio.shield(asyncio.ensure_future(_take(run_id, work, item)))
-        if "recorded" in done[item.path]:
-            stopped = "the item before it couldn't be written down"
     items = []
     for item in judged:
         if item.within is not None and item.within in done:
@@ -262,48 +261,83 @@ def _shown(path: Path) -> str:
 
 
 async def _take(run_id: int | None, work: Path, item: Judged) -> dict:
-    """One item to the Trash, then its row and what undo needs to know."""
+    """One item to the Trash. Its row is written first, with the place it is about to take, and confirmed by the move: a
+    crash at any moment leaves none in the Trash that nobody knows of. A move that didn't happen takes its row away."""
     copy = await checkpoints.copy_of(run_id, work, item.rel, item.is_folder)
+    row, confirmed = None, True
     try:
-        trash, confirmed = await asyncio.to_thread(_move, item), True
-    except delete_to_trash.Unconfirmed as exc:
-        trash, confirmed = Path(exc.where), False
+        folder = await asyncio.to_thread(delete_to_trash.trash_folder, item.path)
+        for name in delete_to_trash.numbered(item.path.name):
+            try:
+                row = await _planned(row, run_id, item, folder / name, copy)
+            except Exception:  # noqa: BLE001 — whatever the reason: nothing goes to the Trash without its row
+                logger.warning("move_to_trash: a row couldn't be written", exc_info=True)
+                return {"result": "not moved", "why": "Arslan couldn't write down where it would go, so it was left"}
+            try:
+                trash = await asyncio.to_thread(_move, item, name)
+            except FileExistsError:           # taken: the next one
+                continue
+            except delete_to_trash.Unconfirmed as exc:
+                trash, confirmed = Path(exc.where), False
+            break
+        else:
+            raise OSError(errno.ENOSPC, "no free name for it in the Trash")
     except OSError as exc:
+        if row is not None:
+            await _settled(delete(TrashedItem).where(TrashedItem.id == row))
         return {"result": "not moved", "why": _said(exc)}
+    if confirmed:
+        await _settled(update(TrashedItem).where(TrashedItem.id == row).values(confirmed=True, trash_path=str(trash)))
+    try:
+        await checkpoints.note_trashed(run_id, work, item.rel)
+    except Exception:  # noqa: BLE001 — it has moved: the answer says where; undo then offers it without a tick
+        logger.warning("move_to_trash: the undo record couldn't be brought up to date", exc_info=True)
     out = {"result": "moved" if confirmed else "unconfirmed", "trash": _shown(trash)}
     if not confirmed:
         out["why"] = "something was moved, but what is there now isn't the item that was checked"
     if copy != "whole":
         out["undo"] = ("brings back only part of it; the rest is in the Trash" if copy == "part"
                        else "can't bring it back; it is in the Trash")
-    try:
-        await checkpoints.note_trashed(run_id, work, item.rel)
-        await _record(run_id, item, trash, confirmed, copy)
-    except Exception:  # noqa: BLE001 — it has moved: the answer says where, and nothing more is moved unrecorded
-        out["recorded"] = "no: Arslan's own list of what went to the Trash doesn't show it"
     return out
 
 
-def _move(item: Judged) -> Path:
+def _move(item: Judged, name: str) -> Path:
     held = delete_to_trash._open_held(item.path.parent)
     try:
-        return delete_to_trash.into_trash(held, item.path.name, expect=item.ident)
+        return delete_to_trash.into_trash(held, item.path.name, [name], expect=item.ident)
     finally:
         os.close(held)
 
 
 # ── the record ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-async def _record(run_id: int | None, item: Judged, trash: Path, confirmed: bool, copy: str) -> None:
-    if run_id is None:
-        return
+async def _planned(row: int | None, run_id: int | None, item: Judged, place: Path, copy: str) -> int:
+    """The row of an item about to move to `place`: a new one, or `row` with its new place. Raises when it can't be
+    written, also for a run whose conversation was deleted while it ran: nothing of it is written any more."""
     async with db_session.AsyncSessionLocal() as db:
-        run = await db.get(Run, run_id)
+        if row is not None:
+            await db.execute(update(TrashedItem).where(TrashedItem.id == row).values(trash_path=str(place)))
+            await db.commit()
+            return row
+        run = await db.get(Run, run_id) if run_id is not None else None
         if run is None or sub_sessions.is_deleted(run.conversation_id, None):
-            return                      # its conversation was deleted while it ran: nothing of it is written any more
-        db.add(TrashedItem(run_id=run_id, path=str(item.path), trash_path=str(trash),
-                           inode=str(item.ident[1]), is_folder=item.is_folder, confirmed=confirmed, copy=copy))
+            raise LookupError("its run, or the run's conversation, isn't there any more")
+        new = TrashedItem(run_id=run_id, path=str(item.path), trash_path=str(place), inode=str(item.ident[1]),
+                          is_folder=item.is_folder, confirmed=False, copy=copy)
+        db.add(new)
         await db.commit()
+        return new.id
+
+
+async def _settled(statement) -> None:
+    """What the move came to, in its row. Where it can't be written, the row still says the place, and the look-up by
+    identity (`_in_trash`) the rest."""
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            await db.execute(statement)
+            await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("move_to_trash: a row couldn't be brought up to date", exc_info=True)
 
 
 async def rows(db, run_id: int, *, copy_kept: bool) -> list[dict]:
@@ -316,22 +350,32 @@ async def rows(db, run_id: int, *, copy_kept: bool) -> list[dict]:
 
     def read() -> list[dict]:
         return [{"path": row.path, "trash": row.trash_path, "is_folder": row.is_folder,
-                 "at": utc(row.moved_at), "in_trash": _in_trash(row),
-                 "undo": row.copy if copy_kept else "none"} for row in found]
+                 "at": utc(row.moved_at), "in_trash": state,
+                 "undo": row.copy if copy_kept else "none"} for row in found if (state := _in_trash(row))]
     return await asyncio.to_thread(read)
 
 
-def _in_trash(row: TrashedItem) -> str:
+def _in_trash(row: TrashedItem) -> str | None:
+    """None: it never moved (Arslan ended between its row and its move, and it is where it was)."""
+    if _is(row.trash_path, row.inode):
+        return "there"
     if not row.confirmed:
-        return "unknown"
+        return None if _is(row.path, row.inode) else "unknown"
     try:
-        info = os.lstat(row.trash_path)
+        os.lstat(row.trash_path)
     except (FileNotFoundError, NotADirectoryError):
         # a disk that isn't connected takes its Trash with it
         return "gone" if os.path.isdir(os.path.dirname(row.trash_path)) else "unknown"
     except OSError:
         return "unknown"
-    return "there" if str(info.st_ino) == row.inode else "gone"       # not the device: its number changes at a mount
+    return "gone"
+
+
+def _is(path: str, inode: str) -> bool:
+    try:
+        return str(os.lstat(path).st_ino) == inode       # not the device: its number changes at a mount
+    except OSError:
+        return False
 
 
 async def forget(db, run_ids) -> None:
