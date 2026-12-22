@@ -28,11 +28,12 @@
   | Session | Owns |
   |---|---|
   | Design | `docs/specs/**`; reads every PR against the design |
-  | Interface | `web/src/**` and the web locales |
-  | Coordinating | everything else, with the reviews, the gates, the merge list and the releases |
+  | Interface | appearance: `web/src/components/**` (markup, styles, motion), `web/src/index.css`, `web/src/theme/**`, icons, and the locale texts for what it builds |
+  | Coordinating | everything else, also the web code that fetches, stores or changes data (`api`, `hooks`, `stores`, `lib` under `web/src`), with the reviews, the gates, the merge list and the releases |
 
   - A web file that an open branch of the coordinating session touches stays with it until that branch merges. The current list goes to the interface session by message.
   - Approval cards are a security surface. The interface session may restyle them. What a card shows, when its button becomes available (`useShownWhole`), which kinds can be answered where, what a yes covers, and the words that say so change only through the coordinating session, with the review of §5.
+  - Many components fetch or save data inside themselves. The interface session changes their markup and styles and leaves calls, effects and state logic as they are; where a design needs those changed, the coordinating session builds the piece.
   - A new npm dependency or a server field goes through the coordinating session.
 - **发现要动别人的文件时：**
   1. 停下，不要改；
