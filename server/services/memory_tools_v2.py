@@ -170,6 +170,15 @@ def _target(raw: str) -> tuple[str, int | None]:
     return (shown[1], int(shown[2])) if shown else (raw, None)
 
 
+def _own_edits(ctx, edits) -> None:
+    """Once they are committed: the running task's own edits, told to that task alone (as `pc.record` registers).
+    memory_note's only: what `remember` writes over an entry a turn was shown always waits for the user."""
+    from server.services import task_service
+    runtime = task_service.current()
+    if runtime is not None and runtime.task_id == ctx.task_id:
+        runtime.memory_edited(edits)
+
+
 async def remember(args, caller):
     from server.orchestrator import untrusted
     ctx = await _context(caller)
@@ -434,6 +443,7 @@ async def note(args, caller):
             # B7, as for `remember`: a landing on an existing entry this context may show is receipted by id
             # (review of #1058; only `remember` did).
             cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])
+        _own_edits(ctx, repo.edits)
         if cite:            # after the write commits: the receipt's own session must not wait on this one's lock
             await pc.record_returned(ctx, [result])
         return out

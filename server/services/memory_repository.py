@@ -44,6 +44,9 @@ RECEIPTED_TOOLS = ("recall", "remember", "memory_note")
 # releases. Only "Arslan" followed by a version: another product's "version 0.9.3" is not dated.
 _NAMES_A_VERSION = re.compile(r"(?i)\barslan\W{0,3}(?:v(?:ersion)?\s*)?\d+\.\d+\.\d+\b")
 VERSION_NOTE_REVIEW_DAYS = 14
+# How far apart the rule's date and the row written with it may be, when `_dated` asks whether a date is the rule's: they
+# are computed in one transaction, which may wait for the database's lock.
+_SAME_WRITE = timedelta(minutes=1)
 _WAITS_BECAUSE = frozenset({"external_seen", "not_present", "sensitive"})
 
 
@@ -53,6 +56,13 @@ def _id() -> str:
 
 def _iso(value):
     return value.isoformat() + "Z" if value else None
+
+
+def _version_date(write: MemoryWrite) -> datetime | None:
+    """The review date the rule above gives Arslan's text: none unless it is a note that names an Arslan version."""
+    if write.kind != "experience" or not _NAMES_A_VERSION.search(write.content):
+        return None
+    return datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)
 
 
 def _structured(write: MemoryWrite) -> dict:
@@ -107,6 +117,9 @@ class MemoryRepository:
     def __init__(self, db):
         self.db = db
         self.deletions_changed = False
+        #: Each edit that took effect here: (entry id, the version it replaced, the version it made). A task moves its own
+        #: registered versions by it once committed (memory_tools_v2._own_edits); a proposal adds nothing.
+        self.edits: list[tuple[str, int, int]] = []
 
     async def state(self) -> MemoryStoreState:
         state = await self.db.get(MemoryStoreState, 1)
@@ -223,9 +236,8 @@ class MemoryRepository:
         hidden); else it is a fresh entry, with no `dedup_key` beside a same-words one. A hidden entry's id never
         reaches the writer. `wait` (an entry that would take effect waits for the user, "To sort") and I1's binds set
         only a fresh entry's state."""
-        if (write.kind == "experience" and actor.origin != "user" and write.review_at is None
-                and _NAMES_A_VERSION.search(write.content)):
-            write = write.model_copy(update={"review_at": datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)})
+        if actor.origin != "user" and write.review_at is None:
+            write = write.model_copy(update={"review_at": _version_date(write)})
         decision = decide_write(write, actor)
         await self._scope_exists(write.scope, actor)
         digest = await self._not_suppressed(write, actor)
@@ -342,6 +354,28 @@ class MemoryRepository:
         await self.db.flush()
         return proposal.id
 
+    async def _dated(self, entry, write: MemoryWrite, actor: MemoryActor) -> MemoryWrite:
+        """Arslan's new words for an entry, with their review date: a date the user set is kept, any other follows the
+        rule a new entry's does (`_version_date`), whatever date the write carries. The user's own write is unchanged.
+        A date is the rule's when it is VERSION_NOTE_REVIEW_DAYS after Arslan wrote a version of the entry or a proposal
+        for it. The store keeps no mark of who set it, and the author of the current version doesn't tell: the user's
+        yes, and an edit on the Memory page, carry the rule's date over."""
+        if actor.origin == "user":
+            return write
+        if entry.review_at is not None:
+            ruled = entry.review_at - timedelta(days=VERSION_NOTE_REVIEW_DAYS)
+            window = (ruled, ruled + _SAME_WRITE)
+            by_rule = await self.db.scalar(select(MemoryRevision.id).join(
+                MemorySource, MemorySource.revision_id == MemoryRevision.id).where(
+                MemoryRevision.entry_id == entry.id, MemorySource.source_kind != "manual",
+                MemoryRevision.created_at.between(*window)).limit(1)) or await self.db.scalar(
+                select(MemoryProposal.id).where(
+                    MemoryProposal.target_entry_id == entry.id, MemoryProposal.created_at.between(*window),
+                    func.json_extract(MemoryProposal.provenance, "$.source_kind") != "user").limit(1))
+            if by_rule is None:
+                return write.model_copy(update={"review_at": entry.review_at.replace(tzinfo=UTC)})
+        return write.model_copy(update={"review_at": _version_date(write)})
+
     async def place(self, match, write: MemoryWrite, actor: MemoryActor) -> dict | None:
         """Where a write memory_merge matched goes (None: store it as a new entry). Arslan's write that says the same
         merges (MEM1, `merge_into`); one that contradicts, and the user's own that says the same or contradicts,
@@ -371,6 +405,7 @@ class MemoryRepository:
         # INB2's own reason, when the write would have waited anyway (it read outside content, nobody was there, it
         # is sensitive), stays beside `reason`: "To sort" and the chat line say both (#1058 review).
         waits_because = decision.reason if decision.status == "proposed" and decision.reason in _WAITS_BECAUSE else None
+        write = await self._dated(entry, write, actor)
         proposal_id = await self._proposal(entry, actor, write.model_dump(mode="json"), reason=reason,
                                            waits_because=waits_because)
         return {"proposal_id": proposal_id, "status": "proposed", "target_id": entry.id, "id": entry.id,
@@ -412,7 +447,8 @@ class MemoryRepository:
             pending = await self.db.scalar(select(MemoryProposal).where(
                 MemoryProposal.target_entry_id == entry.id, MemoryProposal.status == "pending").limit(1))
             proposal_id = pending.id if pending is not None else await self._proposal(
-                entry, actor, write.model_dump(mode="json"), reason=decision.reason or "confirmation_required")
+                entry, actor, (await self._dated(entry, write, actor)).model_dump(mode="json"),
+                reason=decision.reason or "confirmation_required")
             # The chat line names this proposal (INB2's memory_proposed, ②Main's L2), in the write's own words.
             return {"proposal_id": proposal_id, "status": "proposed", "target_id": entry.id, "id": entry.id,
                     "version": entry.version, "target_version": entry.version, "merged": True,
@@ -466,6 +502,7 @@ class MemoryRepository:
             # the narrower use when an automatic path takes the entry into effect.
             write = MemoryWrite.model_validate({**write.model_dump(), "sensitivity": _stricter(
                 _SENSITIVITY, {"secret": "unknown"}.get(entry.sensitivity, entry.sensitivity), write.sensitivity)})
+            write = await self._dated(entry, write, actor)
         decision = decide_write(write, actor)
         if wait and decision.status == "active":
             decision = dataclasses.replace(decision, status="proposed", confirmation_kind=None,
@@ -536,6 +573,7 @@ class MemoryRepository:
             id=revision_id, entry_id=entry_id, version=version, content=write.content.strip(),
             structured_value=_structured(write), previous_version=expected_version, change_reason="user_confirmed",
         ))
+        self.edits.append((entry_id, expected_version, version))
         await self.db.flush()
         await self._source(entry, revision_id, actor, decision)
         await self.db.refresh(entry)
