@@ -59,13 +59,15 @@ From top to bottom:
   in use was made. It is not going any more, and nothing says how it ended. It is never shown as done, as stopped or
   as failed, and it is not an error.
 - **The reason line.** The read path gives a code and, where there is one, a detail; the words are the page's. The
-  English source, for the interface session to set and translate:
+  English source, for the interface session to set and translate. The words for `limit`, for `ended` and for the
+  hidden texts below are the ones agreed with the interface session on 2026-12-22; where the page and this table
+  come to differ, the page's words are brought here, not the other way round:
 
   | code | words |
   |---|---|
   | `user` | Stopped by you. |
   | `interrupted` | Arslan quit or crashed while it ran. |
-  | `limit` | Stopped at its limit (with the limit's name). |
+  | `limit` | Stopped: it reached its limit (with the limit's name). |
   | `blocked` | Stopped: it could not go on (with the reason's own words where there are any). |
   | `provider` | Failed: the model's provider (with the kind: rate limit, payment, key, region). |
   | `broke_off` | Failed: the answer broke off partway. |
@@ -116,10 +118,11 @@ A click on a square or a row opens that task's detail.
   each sub-session it started, with its step count and outcome; each memory write, with the note's first line; each
   move to the Trash; the end. Everything else is not a moment. A text that is not given is shown as hidden with the
   reason, never as blank, on cards, on failed steps and on commands alike. The four reasons and their English
-  source: it looks like it holds a secret ("Hidden: it looks like it holds a secret."); the task's details were
-  erased ("Erased."); the task ended without a record of its steps, in a crash say ("Not kept: the task ended
-  without a record of its steps."); an older step that was cut before its result, where an erase cannot be told
-  from none ("Not kept for this older task."). The last is not an error and is not drawn in colour.
+  source: it may hold a secret ("Not shown: it may contain a key or password."); the task's details were erased
+  ("Erased."); the task ended without a record of its steps, in a crash say ("No details of this task were
+  saved."); an older step that was cut before its result, where an erase cannot be told from none ("Not kept for
+  this older task." on a command, a card or a change; "No error text was recorded." on a failed step). The last
+  is not an error and is not drawn in colour.
 - **All steps and usage**, folded: the step list as today, the model, the input and output tokens, and the helper
   calls' part of the cost. Input tokens are shown whole; for older runs that have no whole figure they are absent,
   not zero.
