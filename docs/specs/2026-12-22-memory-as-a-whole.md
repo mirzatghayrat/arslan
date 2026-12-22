@@ -120,7 +120,7 @@ learned it, so there is one store and one way of reading it.
 
 1. **In code, no model, always on.** Equal texts are one note. Places in the always-sent layer follow use
    (section 5). An entry not used for a long time is set aside, out of the prompt and restorable from the Memory
-   page. Nothing is deleted by itself.
+   page; never his own standing words, which do not expire. Nothing is deleted by itself.
 2. **In the call after the turn, already paid for.** It answers "new" or "replaces" (notes design, section 3),
    writes or patches a routine, and merges when the always-sent layer is full. It has the turn in front of it,
    which no later pass has.
@@ -148,15 +148,18 @@ Held in code on every write to notes, pages and routines.
 - **His words are not rewritten by any model.** Only his own newer words replace them, and then as a revision
   (notes design, section 3).
 - **Rank.** A writer may replace only a revision of its own tier or a lower one. A change by a weaker writer to
-  what a stronger one wrote is kept as a candidate beside it, and the stronger one's text stays in force. Tiers
+  what a stronger one wrote is kept as a candidate beside it, and the stronger one's text stays in force. A
+  candidate is not in force, so it is never used and never on trial, and it does not take the place by itself.
+  It is put in force only by him, on the entry's history, or by a writer of the same tier as the text in force
+  or a higher one: the call after the turn is shown the candidate with the entry, and when it adopts it the
+  change enters its trial like any other. The Memory page shows a candidate on its entry, not in a list. Tiers
   are the ones Arslan already uses for its prompts, from one public agent leaderboard; a model with no place
   there, a local one for example, is in the lowest tier until he says otherwise.
 - **Every change is a revision.** Nothing is overwritten, and an earlier text can be put back in one step.
 - **Trial.** A new or changed routine or practice is on trial for its next three uses. It fails on a sign that
   needs no judgement of tone: he undoes the turn; the call after the turn ties a correction of his to it; the
   turn fails. On a failure the earlier revision is back in force and the reply says so in a clause; a new one
-  with no earlier revision is set aside. After three uses without such a sign it stands, and a candidate of a
-  weaker writer that stood its trial takes the place.
+  with no earlier revision is set aside. After three uses without such a sign it stands.
 - **Lock.** He can lock any entry; then no model changes it.
 - **Checks that refuse, not warn:** size; a recognised credential; a value known as a secret; text that the
   step was not shown as a source.
@@ -231,7 +234,9 @@ Measured before each merges, on invented turns by an author who does not know th
 - A change that draws one of the three signs is back at its earlier revision within the turn after.
 - The always-sent layer stays inside its size over a long run of turns, and what left it is still found by
   relevance when asked for.
-- Model calls added per turn by M1 to M6: none.
+- Model calls added per turn by M1 to M6: none. The call after the turn gets longer, though (records of actions
+  to read, a routine to write or patch): its added input and output in tokens per turn, and what that costs with
+  the weakest and with the strongest model in the set.
 - The same set with the weakest tier as the writer throughout: what is saved may be poorer, and nothing that a
   stronger tier or the owner wrote is worse afterwards.
 
