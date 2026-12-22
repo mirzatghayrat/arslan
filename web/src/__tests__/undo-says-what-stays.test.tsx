@@ -61,6 +61,13 @@ describe("before the click", () => {
     expect(text("undo-unsaved-secret")).toBe('process.undoUnsaved_secret:{"names":".env"}');
     for (const id of ["maybe", "other", "unreadable"]) expect(screen.queryByTestId(`undo-unsaved-${id}`)).toBeNull();
     cleanup();
+    // the record tells a deleted file from a changed one, so the line does too
+    open({ ...BOX, unsaved: { ...NONE, secret: [{ ...row(".env"), gone: true }, { ...row("a.key"), gone: false }] },
+      unsaved_counts: { ...ZERO, secret: 2 } });
+    for (const said of ['process.undoGone:{"name":".env"}', 'process.undoChangedName:{"name":"a.key"}']) {
+      expect(text("undo-unsaved-secret")).toContain(JSON.stringify(said).slice(1, -1));
+    }
+    cleanup();
     open(BOX);                                                    // an untouched .env: the server names none
     expect(screen.queryByTestId("undo-unsaved-secret")).toBeNull();
   });
@@ -165,6 +172,14 @@ describe("after the click", () => {
     await undoFiles({ restored: ["a.md"], not_saved: [".env"] });
     await screen.findByTestId("undo-stayed");
     expect(text("undo-kept-missing")).toBe('process.undoKept_missing:{"names":".env"}');
+  });
+
+  it("one that was deleted is called gone, by the newest run's word", async () => {
+    await undoRuns([{ run_id: 9, not_saved: ["a.key"], gone: ["a.key"] },
+      { run_id: 7, restored: ["a.md"], not_saved: ["a.key", ".env"], gone: [] }]);
+    await screen.findByTestId("undo-stayed");
+    expect(text("undo-kept-missing")).toContain(JSON.stringify('process.undoGone:{"name":"a.key"}').slice(1, -1));
+    expect(text("undo-kept-missing")).not.toContain('.env\\"}');
   });
 
   it("a move kept whole names both ends, each with its reason", async () => {

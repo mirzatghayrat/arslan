@@ -1039,6 +1039,13 @@ def _sha256(path: Path) -> str:
 
 
 def _finish_root(run_id: int, data: dict, entry: dict, ids: dict) -> None:
+    """How the run left one folder, into its manifest entry. The progress page reads three of these too, so their shapes
+    stay as they are (paths are relative to the folder):
+    - `held`: [{"path", "from", "renamed"}], new files left alone because they are (`renamed` True) or may be the only
+      copy of `from`, which wasn't saved. `path` is `dir/` for a whole folder; `from` is absolute when it's outside.
+    - `unsure`: [path], what wasn't saved and couldn't be looked at, so whether it changed isn't known.
+    - `gone`: [path], those of `not_saved` (not in the copy, and not as they were) that were no longer there when the
+      run ended; the others of `not_saved` were changed. A file that only has another name now is in neither (`finish`)."""
     root = Path(entry["path"])
     clone = _run_dir(run_id) / entry["clone"]
     protected = _protected()
@@ -1060,7 +1067,7 @@ def _finish_root(run_id: int, data: dict, entry: dict, ids: dict) -> None:
                 side[rel] = os.lstat(base / rel)
             except (FileNotFoundError, NotADirectoryError):
                 pass
-    finished, not_saved, unsure = {}, [], []
+    finished, not_saved, unsure, gone = {}, [], [], []
     held: dict[str, dict] = {}                 # new names of files that weren't saved: never the run's to take away
     replaces, unknown = [], []
     # What the copy lacks and the walk didn't meet: deleted, or behind a link or a folder that can't be read now. Only
@@ -1086,6 +1093,8 @@ def _finish_root(run_id: int, data: dict, entry: dict, ids: dict) -> None:
         if before is None and rel in entry["unsaved"]:
             if after is None or [after.st_size, after.st_mtime_ns] != entry["unsaved"][rel]:
                 not_saved.append(rel)
+                if after is None:
+                    gone.append(rel)
             continue
         if before is None and _under(rel, entry["unreadable"]):
             not_saved.append(rel)              # it could not be read at save: whether it existed is unknown
@@ -1101,7 +1110,7 @@ def _finish_root(run_id: int, data: dict, entry: dict, ids: dict) -> None:
             replaces.append({"path": rel, "from": origin["from"]})       # it goes back; what is there now may be all
         finished[rel] = {"now": _fingerprint(root / rel) if after is not None else None,
                          "saved": _sha256(clone / rel) if before is not None else None}
-    entry["finished"], entry["not_saved"], entry["unsure"] = finished, not_saved, sorted(unsure)
+    entry["finished"], entry["not_saved"], entry["unsure"], entry["gone"] = finished, not_saved, sorted(unsure), gone
     entry["held"], entry["replaces"], entry["unknown"] = list(held.values()), replaces, unknown
     saved_folders = [rel for rel in saved_folders if not _in_git(rel)]
     now_folders = [rel for rel in now_folders if not _in_git(rel)]
@@ -1132,7 +1141,8 @@ async def finish(run_id: int | None) -> None:
         # A file that only has another name now isn't also one that can't be brought back.
         renamed = {str(Path(entry["path"]) / one["from"]) for entry in roots for one in entry["held"] if one["renamed"]}
         for entry in roots:
-            entry["not_saved"] = [rel for rel in entry["not_saved"] if str(Path(entry["path"]) / rel) not in renamed]
+            for key in ("not_saved", "gone"):
+                entry[key] = [rel for rel in entry[key] if str(Path(entry["path"]) / rel) not in renamed]
         data["own_bytes"] = _own_bytes(int(run_id), data)
         _save(int(run_id), data)
         _tidy(int(run_id))
@@ -1466,7 +1476,8 @@ def _unsaved(records: list[dict]) -> dict[str, list[dict]]:
     """What an undo of these runs can't bring back, by why, as (folder, path) rows; names only. `secret`: secret-shaped
     files that changed or were deleted while a run went (never copied). `maybe`: secret-shaped files of a record that
     can't tell whether they did (no `unsure`: an older one, or a run that ended before `finish`). `other`: what couldn't
-    be read or copied, and changed or may have. `unreadable`: what couldn't be read when the folder was saved."""
+    be read or copied, and changed or may have. `unreadable`: what couldn't be read when the folder was saved. `gone`
+    in a row: deleted (True) or changed, as the newest of the runs left it; absent when its record doesn't tell."""
     found: dict[str, dict[tuple[str, str], None]] = {"secret": {}, "maybe": {}, "other": {}, "unreadable": {}}
     for data in records:
         for entry in data["roots"]:
@@ -1480,7 +1491,13 @@ def _unsaved(records: list[dict]) -> dict[str, list[dict]]:
                 found[name].update(dict.fromkeys((entry["path"], rel) for rel in rels))
     for pair in found["secret"]:
         found["maybe"].pop(pair, None)
-    return {name: [{"folder": folder, "path": rel} for folder, rel in pairs] for name, pairs in found.items()}
+    gone: dict[tuple[str, str], bool] = {}
+    for data in [*records[1:], *records[:1]]:                 # newest first: the turn itself is the first of `records`
+        for entry in data["roots"]:
+            for rel in entry.get("not_saved", ()) if "gone" in entry else ():
+                gone.setdefault((entry["path"], rel), rel in entry["gone"])
+    return {name: [{"folder": pair[0], "path": pair[1], **({"gone": gone[pair]} if pair in gone else {})}
+                   for pair in pairs] for name, pairs in found.items()}
 
 
 def _kept(records: list[dict]) -> dict[str, list[dict]]:
@@ -1751,6 +1768,7 @@ def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = N
                  add: list[tuple[str, str]] | None = None, every: bool = False) -> dict:
     # `left`: what this undo did not select (D1: not certain and not ticked, or unticked), left as it is. `replaced`: the paths whose version a put-back replaced;
     # `trash`: every version this undo moved to the Trash (a replaced one, a made file, `.git`), by its name there.
+    # `gone`: those of `not_saved` that the run deleted.
     # `held`: what it left because it is, or may be, the only copy of a file that wasn't saved (`_origin`); `only_copy`:
     # what it moved to the Trash that may be one, by its name there, since a saved file goes back in its place.
     # `unconfirmed` (#1161): a failed path that did move to the Trash, where what is under that name now isn't the item
@@ -1758,7 +1776,7 @@ def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = N
     # user's "A"): failed paths on a disk with no Trash Arslan can use (a network share, exFAT, FAT); never copied.
     out = {"run_id": run_id, "restored": [], "trashed": [], "user_changed": [], "failed": [], "not_saved": [],
            "left": [], "replaced": [], "in_trash": {}, "unconfirmed": {}, "no_trash": [], "trash": {}, "kept_whole": [],
-           "held": [], "only_copy": {}, "git": None}
+           "gone": [], "held": [], "only_copy": {}, "git": None}
     done = set(data.get("restored_paths", []))       # put back by an earlier try that had failures
     for entry in data["roots"]:
         if entry["skipped"] is None:
@@ -1792,6 +1810,7 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
             out["left"].append(".git")
         finished = {rel: left for rel, left in finished.items() if rel in selected}
     out["not_saved"].extend(entry.get("not_saved", []))
+    out["gone"].extend(entry.get("gone", []))
     out["held"].extend(one for one in entry.get("held", []) if os.path.lexists(root / one["path"]))
     replaces = {one["path"]: one["from"] for one in entry.get("replaces", ())}
     if not _CLONE_NAME.fullmatch(str(entry.get("clone"))) or not _root_ok(root):

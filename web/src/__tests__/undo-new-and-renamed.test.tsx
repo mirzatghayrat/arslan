@@ -91,6 +91,7 @@ it("every language has the words, with the places for the names", () => {
     for (const key of ["undoHeld_renamed", "undoHeld_maybe", "undoHeld_replaces", "undoOnlyCopy", "undoNothingSaved"]) {
       expect(words[key], `${lang} ${key}`).toContain("{{names}}");
     }
+    for (const key of ["undoGone", "undoChangedName"]) expect(words[key], `${lang} ${key}`).toContain("{{name}}");
     for (const key of ["undoWas", "undoFrom"]) expect(words[key], `${lang} ${key}`).toMatch(/{{name}}.*{{from}}/);
     expect(words.undoGroup_new, lang).toContain("{{count}}");
     expect(words.undoNewNote, lang).toBeTruthy();

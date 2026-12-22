@@ -45,8 +45,8 @@ async def _run(run_id, ws, change):
     await checkpoints.finish(run_id)
 
 
-def _rows(ws, *paths):
-    return [{"folder": str(ws), "path": path} for path in paths]
+def _rows(ws, *paths, **more):
+    return [{"folder": str(ws), "path": path, **more} for path in paths]
 
 
 def _edit_record(run_id, change):
@@ -59,7 +59,7 @@ def _edit_record(run_id, change):
 async def test_a_deleted_env_is_named_and_an_untouched_key_is_not(ws):
     await _run(1, ws, lambda: (ws / ".env").unlink())
     out = checkpoints.summary(1, 0)
-    assert out["unsaved"] == {**NONE, "secret": _rows(ws, ".env")}
+    assert out["unsaved"] == {**NONE, "secret": _rows(ws, ".env", gone=True)}
     assert out["unsaved_counts"] == {"secret": 1, "maybe": 0, "other": 0, "unreadable": 0}
 
 
@@ -71,7 +71,7 @@ async def test_an_untouched_env_raises_no_alarm(ws):
 async def test_a_changed_env_is_named_never_its_content_and_no_copy_of_it_is_made(ws):
     await _run(3, ws, lambda: (ws / ".env").write_text(SECRET_TEXT + "-changed"))
     out = checkpoints.summary(3, 0)
-    assert out["unsaved"]["secret"] == _rows(ws, ".env")
+    assert out["unsaved"]["secret"] == _rows(ws, ".env", gone=False)
     assert "synthetic" not in json.dumps(out)
     kept = [p for p in checkpoints.root_dir().rglob("*") if p.is_file()]
     assert kept and not any(b"synthetic" in p.read_bytes() for p in kept)
@@ -80,8 +80,9 @@ async def test_a_changed_env_is_named_never_its_content_and_no_copy_of_it_is_mad
 async def test_a_later_run_that_goes_back_first_names_its_own_too(ws):
     await _run(4, ws, lambda: (ws / ".env").unlink())
     await _run(5, ws, lambda: (ws / "conf" / "id_rsa").unlink())
-    assert checkpoints.summary(4, 0)["unsaved"]["secret"] == _rows(ws, ".env", "conf/id_rsa")
-    assert checkpoints.summary(5, 0)["unsaved"]["secret"] == _rows(ws, "conf/id_rsa")
+    assert checkpoints.summary(4, 0)["unsaved"]["secret"] == \
+        _rows(ws, ".env", "conf/id_rsa", gone=True)
+    assert checkpoints.summary(5, 0)["unsaved"]["secret"] == _rows(ws, "conf/id_rsa", gone=True)
 
 
 async def test_a_file_whose_copy_failed_is_not_called_a_secret(ws, monkeypatch):
@@ -94,7 +95,7 @@ async def test_a_file_whose_copy_failed_is_not_called_a_secret(ws, monkeypatch):
     monkeypatch.setattr(checkpoints, "_clone_file", clone)
     (ws / "big.bin").write_text("big")
     await _run(6, ws, lambda: (ws / "big.bin").unlink())
-    assert checkpoints.summary(6, 0)["unsaved"] == {**NONE, "other": _rows(ws, "big.bin")}
+    assert checkpoints.summary(6, 0)["unsaved"] == {**NONE, "other": _rows(ws, "big.bin", gone=True)}
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
@@ -178,8 +179,8 @@ async def test_a_long_list_is_cut_with_its_count_and_whole_on_asking(ws, monkeyp
     monkeypatch.setattr(checkpoints, "SHOWN", 1)
     await _run(12, ws, lambda: ((ws / ".env").unlink(), (ws / "conf" / "id_rsa").unlink()))
     short, full = checkpoints.summary(12, 0), checkpoints.summary(12, 0, full=True)
-    assert short["unsaved"]["secret"] == _rows(ws, ".env") and short["unsaved_counts"]["secret"] == 2
-    assert full["unsaved"]["secret"] == _rows(ws, ".env", "conf/id_rsa")
+    assert short["unsaved"]["secret"] == _rows(ws, ".env", gone=True) and short["unsaved_counts"]["secret"] == 2
+    assert full["unsaved"]["secret"] == _rows(ws, ".env", "conf/id_rsa", gone=True)
 
 
 async def test_what_an_undo_does_and_answers_is_unchanged(ws):
@@ -190,3 +191,58 @@ async def test_what_an_undo_does_and_answers_is_unchanged(ws):
     [run] = (await checkpoints.restore_files(13, every=True))["runs"]
     assert run["not_saved"] == [".env", "conf/id_rsa"] and run["restored"] == ["notes.md"]
     assert (ws / ".env").read_text() == "changed" and not (ws / "conf" / "id_rsa").exists()
+
+
+# ── Deleted, or only changed: `gone` ──────────────────────────────────────────────────────────────
+
+def _gone(run_id):
+    [entry] = checkpoints.manifest(run_id)["roots"]
+    return entry["not_saved"], entry["gone"]
+
+
+def _fill(ws):
+    (ws / "server.key").write_text(SECRET_TEXT)
+    (ws / "pkg").mkdir()
+    for name in (".env", ".npmrc", "index.js"):
+        (ws / "pkg" / name).write_text(SECRET_TEXT)
+
+
+@pytest.mark.parametrize("change, not_saved, gone", [
+    (lambda ws: [(ws / name).unlink() for name in (".env", "server.key")],
+     [".env", "server.key"], [".env", "server.key"]),
+    (lambda ws: shutil.rmtree(ws / "pkg"), ["pkg/.env", "pkg/.npmrc"], ["pkg/.env", "pkg/.npmrc"]),
+    (lambda ws: (ws / ".env").write_text("CHANGED=1"), [".env"], []),
+    (lambda ws: [(ws / ".env").unlink(), (ws / ".env").write_text("AGAIN=1")], [".env"], []),
+    (lambda ws: (ws / ".env").rename(ws / "old.txt"), [], []),
+], ids=["deleted", "deleted with their folder", "changed", "deleted and made again", "only renamed"])
+async def test_the_record_tells_a_deleted_file_from_a_changed_one(ws, change, not_saved, gone):
+    _fill(ws)
+    await _run(20, ws, lambda: change(ws))
+    assert _gone(20) == (not_saved, gone)
+    rows = checkpoints.summary(20, 0)["unsaved"]["secret"]
+    assert [row["path"] for row in rows if row["gone"]] == gone and [row["path"] for row in rows] == not_saved
+    [out] = (await checkpoints.restore_files(20))["runs"]
+    assert out["gone"] == gone
+
+
+async def test_what_the_disk_shows_later_doesnt_change_it(ws):
+    _fill(ws)
+    await _run(21, ws, lambda: [(ws / ".env").unlink(), (ws / "server.key").write_text("CHANGED=1")])
+    (ws / ".env").write_text("BACK=1")
+    (ws / "server.key").unlink()
+    assert checkpoints.summary(21, 0)["unsaved"]["secret"] == \
+        _rows(ws, ".env", gone=True) + _rows(ws, "server.key", gone=False)
+
+
+async def test_with_a_later_run_its_last_word_counts(ws):
+    await _run(22, ws, lambda: (ws / ".env").write_text("CHANGED=1"))
+    await _run(23, ws, lambda: (ws / ".env").unlink())
+    assert checkpoints.summary(22, 0)["unsaved"]["secret"] == _rows(ws, ".env", gone=True)
+
+
+async def test_a_record_from_before_gone_says_neither(ws):
+    await _run(24, ws, lambda: (ws / ".env").unlink())
+    _edit_record(24, lambda data: data["roots"][0].pop("gone"))
+    assert checkpoints.summary(24, 0)["unsaved"]["secret"] == _rows(ws, ".env")
+    [out] = (await checkpoints.restore_files(24))["runs"]
+    assert out["gone"] == [] and out["not_saved"] == [".env"]

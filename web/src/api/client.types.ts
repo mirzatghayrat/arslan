@@ -121,8 +121,9 @@ export interface RunCheckpoint {
   expires_at?: string;
   /** What the undo can't bring back, by why, names only, cut and counted as `listed` is. `secret`: secret-shaped files
    *  that changed or were deleted (never copied); `maybe`: the record can't tell whether they did; `other`: couldn't be
-   *  read or copied; `unreadable`: couldn't be read when the folder was saved. */
-  unsaved?: Record<"secret" | "maybe" | "other" | "unreadable", { folder: string; path: string }[]>;
+   *  read or copied; `unreadable`: couldn't be read when the folder was saved. `gone`: deleted, or else changed; absent
+   *  when the record doesn't tell. */
+  unsaved?: Record<"secret" | "maybe" | "other" | "unreadable", { folder: string; path: string; gone?: boolean }[]>;
   unsaved_counts?: Record<"secret" | "maybe" | "other" | "unreadable", number>;
   /** Files with no saved copy that have another name or place now, `from` the old one, cut and counted as `listed` is.
    *  `renamed`: certainly that file; `maybe`: perhaps its only copy; an undo leaves both. `replaces`: perhaps its only
@@ -166,6 +167,8 @@ export interface UndoneRun { run_id: number; trash?: Record<string, string>; lef
   restored?: string[]; trashed?: string[];
   /** left as they are: changed since the run; not in the saved copy; one change that goes back whole or not at all */
   user_changed?: string[]; not_saved?: string[];
+  /** those of `not_saved` that the turn deleted */
+  gone?: string[];
   /** left, because it is (`renamed`) or may be the only copy of `from`, which wasn't saved */
   held?: { path: string; from: string; renamed: boolean }[];
   /** a version in the Trash (by its name there) that may be the only copy of a file that wasn't saved */

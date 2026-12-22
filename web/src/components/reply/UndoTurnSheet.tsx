@@ -259,7 +259,9 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
         {files ? <>
           <p className={line} data-testid="undo-files-line">{t("process.undoFiles", tally)}</p>
           {(["secret", "maybe", "other"] as const).map((kind) => <Names key={kind} text={`process.undoUnsaved_${kind}`}
-            names={(unsaved?.[kind] ?? []).map((one) => where(one))} count={info.unsaved_counts?.[kind] ?? 0} more={more}
+            names={(unsaved?.[kind] ?? []).map((one) => (one.gone == null ? where(one)
+              : t(one.gone ? "process.undoGone" : "process.undoChangedName", { name: where(one) })))}
+            count={info.unsaved_counts?.[kind] ?? 0} more={more}
             id={`undo-unsaved-${kind}`} className={kind === "secret" ? "text-[13.5px] leading-normal text-warning" : line} />)}
           {(["replaces", "renamed", "maybe"] as const).map((kind) => <Names key={kind} text={`process.undoHeld_${kind}`}
             names={(kept?.[kind] ?? []).map((one) => t(kind === "renamed" ? "process.undoWas" : "process.undoFrom",
