@@ -4,6 +4,7 @@ The notes are made by the ways that make them, then given the date and the age v
 mark (`brought_back`) ends with any change of the note, or with "Keep all"; "Delete all" is the ordinary delete.
 """
 import sqlite3
+import sys
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -321,6 +322,25 @@ async def test_the_log_says_how_many_could_not_be_read(store, caplog):
         await conn.run_sync(upgrade_sync)
     [line] = [record.getMessage() for record in caplog.records if "0112" in record.getMessage()]
     assert "1 of the dated notes" in line and "Error" in line
+
+
+@pytest.mark.parametrize("fault", ["a write", "an import"])
+async def test_a_fault_that_is_no_damaged_record_undoes_the_step(store, monkeypatch, fault):
+    """It isn't recorded as done then: the next start does it. A failing write may have rolled the others back."""
+    ids = [await _his(store, says=says.format(text), text=text) for says, text in SAYS]
+    if fault == "a write":
+        async with store.kw["bind"].begin() as conn:
+            await conn.exec_driver_sql(f"CREATE TRIGGER full BEFORE UPDATE ON memory_entries WHEN OLD.id = '{ids[1]}' "
+                                       "BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END")
+    else:
+        monkeypatch.setitem(sys.modules, "server.orchestrator.arslan", None)
+    before = await _state(store)
+    with pytest.raises((sa.exc.DBAPIError, ImportError)):
+        await _step(store)
+    assert await _state(store) == before
+    async with store.kw["bind"].begin() as conn:
+        await conn.exec_driver_sql("DROP TRIGGER IF EXISTS full")
+    monkeypatch.undo()
 
 
 async def test_arslans_wording_of_what_he_asked_stays_out(store):

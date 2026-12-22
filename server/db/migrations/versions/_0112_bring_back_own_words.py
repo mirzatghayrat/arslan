@@ -22,7 +22,8 @@ had left one comes back, the user's own, and of several of those the newest. Onl
 words they are, and changed: a request whose note was replaced is no request any more.
 
 A record that can't be read leaves its words as they are, and never stops the app from starting: the log has the number of
-them and the kinds of error, never a stored word.
+them and the kinds of error, never a stored word. Any other fault, a write that fails for one, undoes the step as in any
+migration, so it isn't recorded as done.
 
 Idempotent: what it changed has no date any more. A new install has no notes. No text is changed.
 """
@@ -54,6 +55,13 @@ def _json(value) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _app():
+    """What the app asks of a message."""
+    from arslan.companion.memory import own_words, same_but_punctuation
+    from server.orchestrator.arslan import typed_text
+    return own_words, same_but_punctuation, typed_text
+
+
 class _Record:
     """What the store kept of one entry."""
 
@@ -78,7 +86,7 @@ class _Record:
             fits(row["created_at"]) or row["status"] == "accepted" and fits(row["resolved_at"])) for row in self.proposals)
 
     def users_words(self) -> bool:
-        from arslan.companion.memory import same_but_punctuation
+        _, same_but_punctuation, _ = _app()
         said = {row["id"]: row["content"] or "" for row in self.versions}
         words = said.get(self.entry["current_revision_id"])
         return bool(words) and (self._asked(words) or self._written(
@@ -86,8 +94,7 @@ class _Record:
 
     def _asked(self, words: str) -> bool:
         """`memory_repository._own`, of the sources the note has."""
-        from arslan.companion.memory import own_words
-        from server.orchestrator.arslan import typed_text
+        own_words, _, typed_text = _app()
         return any(own_words(words, typed_text(row["content"]))
                    for ref in (_json(source["source_ref"]) for source in self.sources)
                    for column, name in (("id", "message_id"), ("run_id", "run_id")) for row in _rows(
@@ -106,8 +113,9 @@ class _Record:
             row["status"] == "accepted" and row["target_version"] == version["previous_version"] for row in self.proposals)
 
 
-def _judge(connection, one: int, now: datetime) -> None:
-    """The words of the entry in row `one`, in its scope and of its kind."""
+def _judge(connection, one: int, now: datetime) -> tuple[list[str], str | None]:
+    """Of the words of the entry in row `one`, in its scope and of its kind: the entries that lose a date ahead, and the
+    one that comes back. Reads only."""
     [key] = _rows(connection, "SELECT owner_id, scope_kind, scope_id, normalized_hash, kind FROM memory_entries "
                   "WHERE rowid = ?", one)
     if not isinstance(key["normalized_hash"], str):
@@ -117,25 +125,20 @@ def _judge(connection, one: int, now: datetime) -> None:
     if any(entry["status"] in ("paused", "quarantined") for entry in everywhere) or _rows(
             connection, "SELECT id FROM memory_deletions WHERE content_digest = ? AND scope_kind = ? AND scope_key = ?",
             key["normalized_hash"], key["scope_kind"], key["scope_id"] or ""):
-        return
+        return [], None
     active = [_Record(connection, entry) for entry in everywhere if entry["status"] == "active" and entry["kind"] == key["kind"]]
     if any((ends := _time(record.entry["expires_at"])) and ends <= now
            or record.date and record.date <= now and not record.arslans_date() for record in active):
-        return
+        return [], None
     his = [record for record in active if record.users_words()]
     if not his:
-        return
+        return [], None
     waits = any(entry["status"] == "proposed" or _rows(
         connection, "SELECT id FROM memory_proposals WHERE target_entry_id = ? AND status = 'pending'", entry["id"])
         for entry in everywhere)
     back = not waits and all(record.date and record.date <= now for record in active)
-    ahead = [record for record in active if record.date and record.date > now and record.arslans_date()]
-    # Everything is read by now: what can't be read has changed nothing.
-    for record in ahead:
-        connection.exec_driver_sql("UPDATE memory_entries SET review_at = NULL WHERE id = ?", (record.entry["id"],))
-    if back:
-        connection.exec_driver_sql("UPDATE memory_entries SET review_at = NULL, brought_back = version WHERE id = ?",
-                                   (his[0].entry["id"],))
+    ahead = [record.entry["id"] for record in active if record.date and record.date > now and record.arslans_date()]
+    return ahead, his[0].entry["id"] if back else None
 
 
 def upgrade_sync(connection) -> None:
@@ -147,13 +150,20 @@ def upgrade_sync(connection) -> None:
     if not _NEEDED <= tables:
         return
     now, unread = datetime.utcnow(), []
+    _app()                                                   # here, where a fault that is no record's undoes the step
     for (one,) in connection.exec_driver_sql(
             "SELECT min(rowid) FROM memory_entries WHERE status = 'active' AND review_at IS NOT NULL "
             "AND normalized_hash IS NOT NULL GROUP BY owner_id, kind, scope_kind, scope_id, normalized_hash").fetchall():
         try:
-            _judge(connection, one, now)
+            ahead, back = _judge(connection, one, now)
         except Exception as exc:  # noqa: BLE001 — see the module docstring; the error's own text can quote a stored word
             unread.append(type(exc).__name__)
+            continue
+        for entry_id in ahead:
+            connection.exec_driver_sql("UPDATE memory_entries SET review_at = NULL WHERE id = ?", (entry_id,))
+        if back:
+            connection.exec_driver_sql("UPDATE memory_entries SET review_at = NULL, brought_back = version WHERE id = ?",
+                                       (back,))
     if unread:
         logger.warning("0112: %d of the dated notes could not be read and stay as they are (%s)", len(unread),
                        ", ".join(sorted(set(unread))))
