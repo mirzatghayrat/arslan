@@ -101,9 +101,10 @@ removes what it taught.
   answer, nothing is saved, the mark does not move, and the receipt counts it.
 - **The owner's No is kept.** Putting an earlier text back, or deleting a note, refuses that text, and the message
   it came from is left out of what the call is shown. "Discard all" on old proposals goes through the same path.
-  Today a deleted text is refused for everyone, his own typing included. Whether his typing it again lifts the
-  refusal is a privacy decision and his (section 8); the design session and the coordinating session recommend
-  yes: what he types again himself, he wants.
+  A deleted text was refused for everyone, his own typing included. By his answer (section 8) his saying it
+  again lifts the refusal, and only that: a message of his that asks to have it remembered, or his own entry on
+  the Memory page. A mention in passing does not, so that a delete is not undone by a stray sentence; and words
+  that reached Arslan before the delete never bring the note back, in any conversation.
 - **Inside a turn the model's tools save one thing: what the owner asked to have remembered or changed**, as today
   by the match with his words. On the model's own initiative they save nothing and create no proposal. The answer
   says whether the write took effect only for reasons that do not depend on notes the model may not see: saved;
@@ -186,7 +187,7 @@ security trade-off: built at Opus level, one review at the highest effort, the d
 Proposals that exist at the upgrade are not deleted: they stay under one folded heading on the Memory page with
 "use" and "discard all". The receipt counts what was not saved, by reason.
 
-## 8. The owner's answers (2026-12-22), and two points still his
+## 8. The owner's answers (2026-12-22)
 
 1. With a cloud model, an item read from the protected store goes to the model's provider for that turn: accepted.
 2. The protected store itself, and a conflict said in the reply with no card, are his own wishes. That what Arslan
@@ -194,9 +195,11 @@ Proposals that exist at the upgrade are not deleted: they stay under one folded 
    session's reading of them; he has seen it and not objected.
 3. Waiting proposals and the notes saved under the old bar are not deleted at the upgrade, and the store is tidied
    only when he asks: put to him, not objected to.
-4. Open: he accepted the store when it was described as keeping the value on this Mac and off the phone. That
-   description was wrong (section 5). He is told, and his yes is asked again on the true one.
-5. Open: whether his typing a deleted text again lifts the refusal (section 3).
+4. He had accepted the store when it was described as keeping the value on this Mac and off the phone. That
+   description was wrong (section 5). Told what it does protect, the note and what Arslan carries into other
+   conversations, he accepted again.
+5. A note he deleted is saved again when he says the same thing again himself. The design session's reading of
+   "himself", told to him: an explicit request or the Memory page, not a mention in passing (section 3).
 
 ## 9. Cuts
 
