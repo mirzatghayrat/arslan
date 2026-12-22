@@ -125,12 +125,12 @@ export interface RunCheckpoint {
    *  when the record doesn't tell. */
   unsaved?: Record<"secret" | "maybe" | "other" | "unreadable", { folder: string; path: string; gone?: boolean }[]>;
   unsaved_counts?: Record<"secret" | "maybe" | "other" | "unreadable", number>;
-  /** Files with no saved copy that have another name or place now, `from` the old one, cut and counted as `listed` is.
-   *  `renamed`: certainly that file; `maybe`: perhaps its only copy; an undo leaves both. `replaces`: perhaps its only
-   *  copy, in the place of a saved file: that one goes back, so this goes to the Trash (`from` null: it was somewhere
-   *  before the turn). */
-  kept?: Record<"renamed" | "maybe" | "replaces", { folder: string; path: string; from: string | null }[]>;
-  kept_counts?: Record<"renamed" | "maybe" | "replaces", number>;
+  /** What else the sheet names, cut and counted as `listed` is. Files with no saved copy that have another name now,
+   *  `from` the old one, which an undo leaves: `renamed`, unchanged, and `maybe`, changed too. `over`: saved files
+   *  that not only Arslan's own tools changed; the older version goes back and this one to the Trash (`later`: a later
+   *  run's). */
+  kept?: Record<"renamed" | "maybe" | "over", { folder: string; path: string; from: string | null; later?: boolean }[]>;
+  kept_counts?: Record<"renamed" | "maybe" | "over", number>;
   conversation: boolean;
   /** Why the conversation can't be undone: none | job | not_own_turn | already | summarised | running | finishing. */
   reason: string | null;

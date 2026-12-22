@@ -19,6 +19,7 @@ import pytest
 from server import config
 from server.db.models import Run
 from server.services import checkpoints
+from tests.server.undo_tools import made_by_a_tool
 
 
 @pytest.fixture(autouse=True)
@@ -103,6 +104,7 @@ async def test_the_checkpoint_says_what_was_saved_and_what_was_not(client, ws):
     await checkpoints.ensure(run_id, [ws], written=ws / "new.txt")
     (ws / "notes.md").write_text("after")
     (ws / "new.txt").write_text("new")
+    made_by_a_tool(run_id, ws / "new.txt")
     await checkpoints.finish(run_id)
     body = (await client.get(f"/api/v1/runs/{run_id}/checkpoint")).json()
     assert body["exists"] is True and body["changed"] == 1 and body["created"] == 1

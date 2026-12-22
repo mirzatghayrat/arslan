@@ -761,22 +761,10 @@ markers = 2
 cases = 10
 xfail = 0
 
-# v0.1.68: a file that was there before the turn, known by its number before it is rewritten. macOS's own disks only.
-["server/test_undo_asked_again.py"]
-markers = 7
-cases = 26
-xfail = 0
-
-# v0.1.68: a file's number on an APFS disk says whether it was there before the turn. Linux uses numbers again.
-["server/test_undo_by_identity.py"]
-markers = 6
-cases = 17
-xfail = 0
-
-# v0.1.68: the name the disk has for a file, and when a file was made, are read on macOS only.
+# v0.1.68: the name the disk has for a file is read on macOS only.
 ["server/test_undo_no_secret_copy.py"]
-markers = 2
-cases = 2
+markers = 1
+cases = 1
 xfail = 0
 
 # v0.1.66 (#1104, the user's decision 2026-12-04): an unread command reaches a local service on 127.0.0.1 and

@@ -136,6 +136,7 @@ async def test_the_window_is_the_process_not_the_wait_for_a_card(ws, monkeypatch
     from server.orchestrator import run_trace
     monkeypatch.setattr(checkpoints, "WINDOW_SLACK_S", 0.05)
     (ws / "data.json").write_text("v1")
+    (ws / "out.json").write_text("before")
 
     async def run(command, *, cwd, **kw):
         time.sleep(0.12)
@@ -157,24 +158,6 @@ async def test_the_window_is_the_process_not_the_wait_for_a_card(ws, monkeypatch
     # One record of the window for both readers (the step list's run time, the checkpoint's attribution).
     ran, window = out["ran"], checkpoints.manifest(25)["commands"][0]
     assert asked <= ran["started"] < ran["ended"] and (window["start"], window["end"]) == (ran["started"], ran["ended"])
-
-
-async def test_a_command_says_what_it_is_about_to_move(ws, monkeypatch):  # noqa: F811
-    """run_command hands its line to the save, so a file it moves is known by what it was before (`came_from`)."""
-    async def run(command, *, cwd, **kw):
-        (ws / ".env").rename(ws / "settings.txt")
-        (ws / "made.txt").write_text("made by the command, under another name first")
-        return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "cwd": str(cwd), "sandbox": "workspace"}
-    monkeypatch.setattr(terminal_exec, "run", run)
-    (ws / ".env").write_text("MODE=made-up\n")
-    await checkpoints.ensure(27, [ws])
-    with execution_context.bind_run(27):
-        await RunCommandExecutor().execute({
-            "command": f"mv {ws}/.env {ws}/settings.txt && echo x > {ws}/one.tmp && mv {ws}/one.tmp {ws}/made.txt"})
-    await checkpoints.finish(27)
-    [(target, [one])] = checkpoints.manifest(27)["came_from"].items()
-    assert target == str(ws.resolve() / "settings.txt")
-    assert one["path"] == str(ws.resolve() / ".env") and one["was"][3] == (ws / "settings.txt").stat().st_ino
 
 
 def test_the_window_is_kept_out_of_what_the_model_reads():  # noqa: F811
@@ -207,6 +190,7 @@ async def test_a_stopped_command_still_records_its_window(ws, monkeypatch):  # n
 
     from server.orchestrator import run_trace
     started = asyncio.Event()
+    (ws / "partial.bin").write_text("before")
 
     async def run(command, *, cwd, **kw):
         (ws / "partial.bin").write_bytes(b"half a download")

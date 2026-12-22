@@ -139,7 +139,6 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const more = () => { void api.runCheckpoint(runId, true).then(setFull).catch(() => {}); };
   // What this undo can't bring back. A folder's own path is said when the turn's folders are more than one.
   const unsaved = full?.unsaved ?? info.unsaved;
-  // Files that weren't saved and have another name now: named with the old one, never a tick.
   const kept = full?.kept ?? info.kept;
   const folders = new Set([...Object.values(unsaved ?? {}), ...Object.values(kept ?? {})].flat().map((one) => one.folder));
   const where = (one: { folder: string; path: string }, whole = folders.size > 1) =>
@@ -154,6 +153,11 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const flip = (k: string) => setFlipped((now) => { const next = new Set(now); if (next.has(k)) next.delete(k); else next.add(k); return next; });
   const pairs = (rows: Row[]) => rows.filter((row) => flipped.has(row.key))
     .flatMap((row) => row.paths.map(({ folder, path }) => ({ folder, path })));
+  // Said by name: saved files whose version now isn't only Arslan's own (but one the user unticked: it stays), and
+  // files that weren't saved and have another name now.
+  const unticked = new Set(pairs(certainRows).map((p) => `${p.folder}\u0000${p.path}`));
+  const named = { ...kept,
+    over: kept?.over?.filter((one) => one.later || !unticked.has(`${one.folder}\u0000${one.path}`)) };
   // Nothing would go back: every certain row unticked (and none past the listed ones), no other row ticked.
   const nothingTicked = !!shown && pairs(changedRows).length === 0
     && (info.counts?.certain ?? 0) <= shown.certain.length && certainRows.every((row) => flipped.has(row.key));
@@ -266,12 +270,12 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
               : t(one.gone ? "process.undoGone" : "process.undoChangedName", { name: where(one) })))}
             count={info.unsaved_counts?.[kind] ?? 0} more={more}
             id={`undo-unsaved-${kind}`} className={kind === "secret" ? "text-[13.5px] leading-normal text-warning" : line} />)}
-          {(["replaces", "renamed", "maybe"] as const).map((kind) => <Names key={kind} text={`process.undoHeld_${kind}`}
-            names={(kept?.[kind] ?? []).map((one) => (one.from == null ? where(one)
+          {(["over", "renamed", "maybe"] as const).map((kind) => <Names key={kind} text={`process.undoHeld_${kind}`}
+            names={(named[kind] ?? []).map((one) => (one.from == null ? where(one)
               : t(kind === "renamed" ? "process.undoWas" : "process.undoFrom",
                 { name: where(one), from: isolate(one.from) })))}
-            count={info.kept_counts?.[kind] ?? 0} more={more} id={`undo-held-${kind}`}
-            className={kind === "replaces" ? "text-[13.5px] leading-normal text-warning" : line} />)}
+            count={(info.kept_counts?.[kind] ?? 0) - (kept?.[kind]?.length ?? 0) + (named[kind]?.length ?? 0)}
+            more={more} id={`undo-held-${kind}`} className={line} />)}
           <Names text="process.undoSkipped" names={notSaved} more={more} id="undo-skipped" className={line}
             count={(info.skipped?.length ?? 0) + (info.unsaved_counts?.unreadable ?? 0)} />
           {(info.later?.length ?? 0) > 0 && <p className={line}>{t("process.undoLaterRuns", { count: info.later!.length })}</p>}

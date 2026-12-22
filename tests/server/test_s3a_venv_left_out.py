@@ -22,6 +22,7 @@ from server import config
 from server.registry import file_tools
 from server.services import checkpoints, execution_context
 from tests.server.test_file_tools import ws as file_ws  # noqa: F401 — the workspace fixture of file_tools
+from tests.server.undo_tools import made_by_a_tool
 
 
 @pytest.fixture(autouse=True)
@@ -134,7 +135,8 @@ async def test_a_saved_project_the_run_makes_an_environment_stays_undoable(ws, t
         (proj / "pyvenv.cfg").write_text("home = /usr/bin\n")
         (proj / "pkg" / "a.py").write_text("changed")
         (proj / ".git" / "HEAD").write_text("ref: refs/heads/other\n")
-    await checkpoints.ensure(6, [ws], written=proj / "pyvenv.cfg")       # a new file only the turn's own can go
+        made_by_a_tool(6, proj / "pyvenv.cfg")                           # a new file only the turn's own can go
+    await checkpoints.ensure(6, [ws], written=proj / "pyvenv.cfg")
     await _run(6, ws, change)
     [root] = checkpoints.manifest(6)["roots"]
     assert {"proj/pkg/a.py", "proj/.git/HEAD", "proj/pyvenv.cfg"} <= set(root["finished"]) and "proj" not in root["marked"]

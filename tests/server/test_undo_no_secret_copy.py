@@ -2,7 +2,6 @@
 before write_file or edit_file changes it, in a folder the checkpoint leaves out (`_save_written`, which didn't check the
 name). It is recorded by name, so an undo leaves it as it is and says so. Every file here is made up."""
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -14,6 +13,7 @@ import pytest
 from server.registry import file_tools
 from server.services import checkpoints, execution_context, file_reader, workspace_paths
 from tests.server.test_file_tools import ws  # noqa: F401 — the workspace fixture
+from tests.server.undo_tools import tool_write
 
 OLD, NEW = "MODE=old-made-up\n", "MODE=new-made-up\n"
 
@@ -39,9 +39,7 @@ def _trash(tmp_path) -> list[str]:
 
 
 async def _write(run_id: int, path: Path, text: str = NEW) -> None:
-    """What write_file and edit_file do: the save, then the write."""
-    await checkpoints.ensure(run_id, [next(p for p in path.parents if p.name == "ws")], written=path)
-    path.write_text(text)
+    await tool_write(run_id, next(p for p in path.parents if p.name == "ws"), path, text)
 
 
 async def _edit(path: str, old: str, new: str) -> None:
@@ -487,45 +485,6 @@ async def test_a_file_that_became_a_left_out_folder_leaves_the_turn_undoable(ws,
     assert _stored(11) == [] and out["not_saved"] == [f"build/{name}"]
 
 
-async def test_a_move_nobody_looked_at_first_is_held(ws):  # noqa: F811
-    """The save is told of a command before it runs; if that ever fails, the file is left, not taken for a new one."""
-    top = ws.resolve()
-    (top / "dist").mkdir()
-    (top / "dist" / ".env").write_text("MODE=made-up\n")
-    await checkpoints.ensure(19, [top])
-    started = time.time()
-    (top / "dist" / ".env").rename(top / "settings.txt")
-    await checkpoints.note_command(19, top, started, time.time(), "mv dist/.env settings.txt")
-    await _write(19, top / "report.md")
-    await checkpoints.finish(19)
-    [out] = (await checkpoints.restore_files(19))["runs"]
-    assert out["trashed"] == ["report.md"] and "settings.txt" in _held(out)
-
-
-async def test_a_move_from_another_disk_is_known_by_its_names(ws):  # noqa: F811
-    """Between two disks `mv` copies and deletes, so nothing keeps its identity: a folder counts as moved to a folder, a
-    file never as moved to the folder it only passed through (what the turn makes there is still its own)."""
-    top = ws.resolve()
-    for name in ("dist/pkg", "build", "sub"):
-        (top / name).mkdir(parents=True, exist_ok=True)
-    (top / "dist/pkg/.env").write_text("MODE=made-up\n")
-    (top / "build/.env").write_text("MODE=made-up too\n")
-    line = "mv dist/pkg conf && mv build/.env sub/ && mv sub/.env settings.txt"
-    await checkpoints.ensure(20, [top], command=line)
-    started = time.time()
-    shutil.copytree(top / "dist/pkg", top / "conf")
-    shutil.rmtree(top / "dist/pkg")
-    shutil.copyfile(top / "build/.env", top / "settings.txt")
-    (top / "build/.env").unlink()
-    await checkpoints.note_command(20, top, started, time.time(), line)
-    await _write(20, top / "sub/made.txt")
-    await checkpoints.finish(20)
-    came = checkpoints.manifest(20)["came_from"]
-    assert [one["path"] for one in came[str(top / "conf")]] == [str(top / "dist/pkg")] and str(top / "sub") not in came
-    [out] = (await checkpoints.restore_files(20))["runs"]
-    assert "conf/" in _held(out) and "sub/made.txt" in out["trashed"], out
-
-
 async def test_a_folder_that_became_a_file_since_the_turn_is_kept(ws):  # noqa: F811
     top = ws.resolve()
     (top / "sub" / "a.txt").write_text("the user's")
@@ -542,7 +501,7 @@ async def test_a_folder_that_became_a_file_since_the_turn_is_kept(ws):  # noqa: 
 
 async def _run(run_id: int, folder: Path, command: str) -> None:
     """What run_command does: the save, the command, then the note of when it ran."""
-    await checkpoints.ensure(run_id, [folder], command=command)
+    await checkpoints.ensure(run_id, [folder])
     started = time.time()
     subprocess.run(["/bin/sh", "-c", command], cwd=folder, check=True)
     await checkpoints.note_command(run_id, folder, started, time.time(), command)
@@ -561,7 +520,7 @@ async def test_an_edited_secret_then_deleted_is_not_copied(ws, tmp_path):  # noq
     await checkpoints.finish(12)
     [out] = (await checkpoints.restore_files(12))["runs"]
     assert _stored(12) == [] and not (top / "dist" / ".env").exists() and out["failed"] == []
-    assert out["trashed"] == ["made.txt"]                       # what the turn made still goes
+    assert out["trashed"] == [] and out["left"] == ["made.txt"]      # what a command made stays
 
 
 @pytest.mark.parametrize("source, command, target", [
@@ -590,38 +549,19 @@ async def test_a_moved_file_with_no_saved_copy_is_left_and_named(ws, tmp_path, s
     [out] = (await checkpoints.restore_files(13, every=True))["runs"]
     assert (top / target).read_text() == (NEW if edited else OLD)
     # `.env` was there before (the fixture's), so what is there now is a changed file that wasn't saved, not a new one.
-    assert target in (out["not_saved"] if target == ".env" else _held(out))
+    assert target in (out["not_saved"] if target == ".env" else _held(out) + out["left"])
     assert target not in out["trashed"] and _stored(13) == []
-
-
-@pytest.mark.parametrize("why", ["skipped", "a glob"])
-async def test_more_places_a_move_can_come_from(ws, monkeypatch, why):  # noqa: F811
-    """A folder of the turn's that wasn't saved at all, and a glob with more than one match."""
-    top = ws.resolve()
-    away = top / "dist" if why == "a glob" else top.parent / "big"
-    away.mkdir()
-    for name in ("a.pdf", "b.pdf"):
-        (away / name).write_text("the user's")
-    if why == "skipped":
-        real = checkpoints._count
-        monkeypatch.setattr(checkpoints, "_count", lambda root, p: "too_large" if root == away else real(root, p))
-        await checkpoints.ensure(27, [away])
-    await _run(27, top, "mv dist/*.pdf ." if why == "a glob" else f"mv {away}/a.pdf {away}/b.pdf .")
-    await checkpoints.finish(27)
-    [out] = (await checkpoints.restore_files(27, every=True))["runs"][-1:]
-    assert _held(out) == ["a.pdf", "b.pdf"] and out["trashed"] == []
 
 
 async def test_a_moved_file_changed_afterwards_is_still_left(ws, tmp_path):  # noqa: F811
     top = ws.resolve()
     (top / ".env").write_text(OLD)
     await _run(14, top, "mv .env settings.txt")
-    (top / "settings.txt").unlink()                            # replaced by a new file, as an editor's save does
     await _write(14, top / "settings.txt")
     await _run(14, top, "mv settings.txt final.txt")
     await checkpoints.finish(14)
     [out] = (await checkpoints.restore_files(14, every=True))["runs"]
-    assert (top / "final.txt").read_text() == NEW and _trash(tmp_path) == [] and "final.txt" in _held(out)
+    assert (top / "final.txt").read_text() == NEW and _trash(tmp_path) == [] and "final.txt" in out["left"]
 
 
 async def test_a_moved_folder_with_no_saved_copy_is_left_but_not_what_the_turn_adds(ws, tmp_path):  # noqa: F811
@@ -636,7 +576,7 @@ async def test_a_moved_folder_with_no_saved_copy_is_left_but_not_what_the_turn_a
     assert (top / "conf" / ".env").read_text() == NEW and out["trashed"] == ["conf/new.txt"]
 
 
-async def test_a_moved_file_with_a_saved_copy_or_made_by_the_turn_goes_as_before(ws, tmp_path):  # noqa: F811
+async def test_of_moved_files_only_one_a_file_tool_made_goes(ws, tmp_path):  # noqa: F811
     top = ws.resolve()
     (top / "dist").mkdir()
     (top / "dist" / "app.js").write_text("old app")
@@ -648,20 +588,5 @@ async def test_a_moved_file_with_a_saved_copy_or_made_by_the_turn_goes_as_before
         await _run(16, top, command)
     await checkpoints.finish(16)
     [out] = (await checkpoints.restore_files(16))["runs"]
-    assert out["trashed"] == ["app.js", "final.txt", "made.txt", "two.txt"] and out["not_saved"] == []
+    assert out["trashed"] == ["made.txt"] and out["left"] == ["app.js", "final.txt", "two.txt"]
     assert (top / "dist" / "app.js").read_text() == "old app" and (top / "draft.txt").read_text() == "the user's draft"
-
-
-@pytest.mark.macos
-@pytest.mark.skipif(sys.platform != "darwin", reason="when a file was made is read on macOS only")
-async def test_a_file_moved_in_from_another_folder(ws, tmp_path):  # noqa: F811
-    """One that was there before the turn is left; one the turn made there (a download to a temp folder) is the turn's."""
-    top, away = ws.resolve(), (tmp_path / "away").resolve()
-    away.mkdir()
-    (away / "old.pdf").write_text("the user's")
-    time.sleep(0.02)
-    for command in (f"echo made > {away}/new.pdf", f"mv {away}/old.pdf old.pdf", f"mv {away}/new.pdf new.pdf"):
-        await _run(17, top, command)
-    await checkpoints.finish(17)
-    [out] = (await checkpoints.restore_files(17))["runs"]
-    assert (top / "old.pdf").exists() and _held(out) == ["old.pdf"] and out["trashed"] == ["new.pdf"]

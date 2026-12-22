@@ -934,8 +934,7 @@ class RunCommandExecutor:
         # command let out of the sandbox can change others, and those are not saved).
         from server.services import checkpoints, execution_context
         if not read_only:                   # B5: a plan-mode command changes nothing, so nothing is saved for undo
-            await checkpoints.ensure(execution_context.current_run_id(), [cwd], command=command,
-                                     closed=closed)
+            await checkpoints.ensure(execution_context.current_run_id(), [cwd])
         # S2a-1 piece 5: the saved tool outputs this conversation was given stay readable, file by file.
         from server.services import move_report, tool_outputs
         import asyncio

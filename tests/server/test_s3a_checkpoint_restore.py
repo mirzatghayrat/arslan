@@ -12,7 +12,8 @@ Path by path, from what `finish` recorded:
 - **later runs on the same folder are undone first**, newest first;
 - refused while a run is changing the folder, for a run that has not finished, and a second time.
 These tests change files directly (no file tool), so they ask for everything (`every=True`, every row ticked), and say
-which new files the turn made (`made`: any other new file can't be ticked): what the default undo selects (D1, the turn's own writes) is tested in test_undo_own_writes_d1.py.
+which new files a file tool made (`made`: any other new file stays):
+what the default undo selects (D1, the turn's own writes) is tested in test_undo_own_writes_d1.py.
 """
 import asyncio
 import os
@@ -25,6 +26,7 @@ import pytest
 
 from server import config
 from server.services import checkpoints
+from tests.server.undo_tools import made_by_a_tool
 
 OLD_NS = 1_600_000_000_000_000_000
 
@@ -64,9 +66,10 @@ def _trash(tmp_path) -> list[str]:
 
 async def _run(run_id, ws, change, made=()):
     await checkpoints.ensure(run_id, [ws])
-    for name in made:                                            # as write_file does before it makes a file
+    for name in made:                                            # what write_file makes
         await checkpoints.ensure(run_id, [ws], written=ws / name)
     change()
+    made_by_a_tool(run_id, *(ws / name for name in made))
     await checkpoints.finish(run_id)
 
 

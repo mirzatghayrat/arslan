@@ -1,7 +1,7 @@
 /**
  * What an undo may touch, as the sheet says it (spec 8.8): a file that only has another name now is named with the old
- * one and is never a tick; so is one that may be an only copy; a new file of unknown origin is listed without a box; and
- * with nothing saved there is no "Undo files", one line instead.
+ * one and is never a tick; a saved file that not only Arslan's tools changed is named with what happens to it; a new
+ * file they didn't make is listed without a box; and with nothing saved there is no "Undo files", one line instead.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -26,16 +26,16 @@ const BOX: RunCheckpoint = {
   listed: { certain: [{ folder: "/w", path: "a.md", kind: "edited", by: "wrote" }], changed: [], new: [] },
 };
 const made = (path: string, more = {}) => ({ folder: "/w", path, kind: "made" as const, by: "changed" as const, ...more });
-const NOTHING = { renamed: [], maybe: [], replaces: [] };
-const kept = (kind: keyof typeof NOTHING, path: string, from: string | null): Partial<RunCheckpoint> => ({
-  kept: { ...NOTHING, [kind]: [{ folder: "/w", path, from }] },
-  kept_counts: { renamed: 0, maybe: 0, replaces: 0, [kind]: 1 } });
+const NOTHING = { renamed: [], maybe: [], over: [] };
+const kept = (kind: keyof typeof NOTHING, path: string, from: string | null, more = {}): Partial<RunCheckpoint> => ({
+  kept: { ...NOTHING, [kind]: [{ folder: "/w", path, from, ...more }] },
+  kept_counts: { renamed: 0, maybe: 0, over: 0, [kind]: 1 } });
 /** A line's text without the marks that keep a file name's own direction (isolate). */
 const text = (id: string) => screen.getByTestId(id).textContent!.replace(/[\u2066-\u2069]/g, "");
 const open = (info: RunCheckpoint) => render(<><UndoTurnSheet runId={7} info={info} onClose={vi.fn()} /><UndoResultHost /></>);
 
 describe("before the click", () => {
-  it.each(["renamed", "maybe", "replaces"] as const)("names a file (%s) with where it came from, and no tick", (kind) => {
+  it.each(["renamed", "maybe", "over"] as const)("names a file (%s) with where it came from, and no tick", (kind) => {
     open({ ...BOX, ...kept(kind, "settings.txt", ".env") });
     expect(text(`undo-held-${kind}`)).toContain(`process.undoHeld_${kind}:`);
     // "was" only where it certainly is that file
@@ -44,11 +44,18 @@ describe("before the click", () => {
     expect(screen.getAllByTestId("undo-tick")).toHaveLength(1);              // a.md's alone
   });
 
-  it("names the file alone where nobody can say what it was called before, and its tick comes off", async () => {
-    open({ ...BOX, ...kept("replaces", "a.md", null) });
-    expect(text("undo-held-replaces")).toBe('process.undoHeld_replaces:{"names":"a.md"}');
+  it("names a saved file that a command, too, changed; not once it's unticked: then it stays", () => {
+    open({ ...BOX, ...kept("over", "a.md", null) });
+    expect(text("undo-held-over")).toBe('process.undoHeld_over:{"names":"a.md"}');
     fireEvent.click(screen.getByTestId("undo-tick"));
+    expect(screen.queryByTestId("undo-held-over")).toBeNull();
     expect((screen.getByTestId("undo-files") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("goes on naming it when undoing a later turn does it, which no tick here stops", () => {
+    open({ ...BOX, ...kept("over", "a.md", null, { later: true }) });
+    fireEvent.click(screen.getByTestId("undo-tick"));
+    expect(text("undo-held-over")).toContain("a.md");
   });
 
   it("lists a new file of unknown origin without a box to tick, a large new folder with its count", () => {
@@ -111,7 +118,7 @@ describe("after it", () => {
 it("every language has the words, with the places for the names", () => {
   for (const [lang, all] of Object.entries(processMessages)) {
     const words = all as Record<string, string>;
-    for (const key of ["undoHeld_renamed", "undoHeld_maybe", "undoHeld_replaces", "undoOnlyCopy", "undoNothingSaved"]) {
+    for (const key of ["undoHeld_renamed", "undoHeld_maybe", "undoHeld_over", "undoOnlyCopy", "undoNothingSaved"]) {
       expect(words[key], `${lang} ${key}`).toContain("{{names}}");
     }
     for (const key of ["undoGone", "undoChangedName"]) expect(words[key], `${lang} ${key}`).toContain("{{name}}");
