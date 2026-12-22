@@ -383,7 +383,7 @@
     "labelDefaultPermissionMode": "新对话的模式",
     "defaultPermissionModeDesc": "每个对话都可以用输入框旁边的按钮切换。手机和灵动岛不能切换。",
     "defaultPermissionModeUnread": "已保存的模式读不出来，在你选一个之前，新对话每一步都会问。",
-    "shellPolicyUndoPointer": "如果某条命令改动或删掉了工作文件夹里你不想动的东西，在那条回复下面点「⋯」，选「撤回这一轮…」，再点「撤回文件」：这些文件会回到这一轮开始前的样子。前提是工作文件夹不超过 20,000 个文件、5 GB（Python 环境、node_modules、构建产物和 Python 缓存不算在内，这些也不会恢复）。",
+    "shellPolicyUndoPointer": "如果某条命令改动或删掉了工作文件夹里你不想动的东西，在那条回复下面点「⋯」，选「撤回这一轮…」，再点「撤回文件」：这些文件会回到这一轮开始前的样子。前提是工作文件夹不超过 20,000 个文件、5 GB（Python 环境、node_modules、构建产物和 Python 缓存不算在内，这些也不会恢复）。可能含有密钥的文件（比如 .env 和密钥文件）也不会恢复：Arslan 从不复制它们。",
     "labelMcpServer": "MCP 服务器（入站）",
     "mcpServerDesc": "允许外部 MCP 客户端（Claude Code、Codex）调用只读工具。默认关闭；需生成 MCP 令牌。仅限本机。",
     "mcpToken": {
@@ -1167,7 +1167,7 @@
   "wswrite": {
     "label": "工作区访问",
     "noUndoLabel": "覆盖一个撤销不回来的文件",
-    "noUndoBody": "Arslan 想覆盖你文件夹里的这个文件。撤销没法把它找回来：Arslan 没能给这个文件夹存检查点。",
+    "noUndoBody": "Arslan 想覆盖你文件夹里的这个文件。撤销没法把它找回来：Arslan 没能给这个文件夹存检查点，或者这个文件可能含有密钥，而 Arslan 从不复制这类文件。",
     "body": "Arslan 想在你的工作区里写入:",
     "allow": "允许",
     "deny": "暂不",

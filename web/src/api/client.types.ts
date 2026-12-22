@@ -105,6 +105,13 @@ export interface RunCheckpoint {
   later_elsewhere?: number;
   running?: boolean;
   restored_at?: number | null;
+  /** When the saved copy goes (UTC, no zone: lib/localeFormatting reads it so). */
+  expires_at?: string;
+  /** What the undo can't bring back, by why, names only, cut and counted as `listed` is. `secret`: secret-shaped files
+   *  that changed or were deleted (never copied); `maybe`: the record can't tell whether they did; `other`: couldn't be
+   *  read or copied; `unreadable`: couldn't be read when the folder was saved. */
+  unsaved?: Record<"secret" | "maybe" | "other" | "unreadable", { folder: string; path: string }[]>;
+  unsaved_counts?: Record<"secret" | "maybe" | "other" | "unreadable", number>;
   conversation: boolean;
   /** Why the conversation can't be undone: none | job | not_own_turn | already | summarised | running | finishing. */
   reason: string | null;
@@ -141,7 +148,11 @@ export interface TurnUndone {
 export interface UndoneRun { run_id: number; trash?: Record<string, string>; left?: string[]; failed?: string[];
   /** a version that couldn't come back: its place in the Trash */
   in_trash?: Record<string, string>; unconfirmed?: Record<string, string>; no_trash?: string[];
-  git?: string | null }
+  git?: string | null;
+  restored?: string[]; trashed?: string[];
+  /** left as they are: changed since the run; not in the saved copy; one change that goes back whole or not at all */
+  user_changed?: string[]; not_saved?: string[];
+  kept_whole?: { paths: string[]; changed_since: string[]; copy_changed: string[] }[] }
 
 /** INB7-c3: GET /runs/{id}/changes. `state`: running (not ended), finishing (ended, not recorded yet), kept (`paths` an undo can
  *  still take back), none (nothing to list), expired (its copy is gone), not_saved (no folder could be saved) or interrupted (ended

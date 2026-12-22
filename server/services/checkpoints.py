@@ -758,8 +758,18 @@ def _finish_root(run_id: int, entry: dict) -> None:
                 side[rel] = os.lstat(base / rel)
             except FileNotFoundError:
                 pass
-    finished, not_saved = {}, []
-    for rel in sorted(set(saved) | set(now)):
+    finished, not_saved, unsure = {}, [], []
+    # What the copy lacks and the walk didn't meet: deleted, or behind a link or a folder that can't be read now. Only
+    # "not there" is a deletion; one that can't be looked at is `unsure`. A record without `unsure` never looked for
+    # deletions (neither walk meets them), so it can't tell.
+    for rel in set(entry["unsaved"]) - set(now):
+        try:
+            now[rel] = os.lstat(root / rel)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError:
+            unsure.append(rel)
+    for rel in sorted(set(saved) | set(now) | (set(entry["unsaved"]) - set(unsure))):
         before, after = saved.get(rel), now.get(rel)
         if before is not None and after is not None and before.st_size == after.st_size \
                 and before.st_mtime_ns == after.st_mtime_ns:
@@ -778,7 +788,7 @@ def _finish_root(run_id: int, entry: dict) -> None:
             continue
         finished[rel] = {"now": _fingerprint(root / rel) if after is not None else None,
                          "saved": _sha256(clone / rel) if before is not None else None}
-    entry["finished"], entry["not_saved"] = finished, not_saved
+    entry["finished"], entry["not_saved"], entry["unsure"] = finished, not_saved, sorted(unsure)
     saved_folders = [rel for rel in saved_folders if not _in_git(rel)]
     now_folders = [rel for rel in now_folders if not _in_git(rel)]
     entry["folders_made"] = sorted(set(now_folders) - set(saved_folders))
@@ -1126,6 +1136,27 @@ def line_diff(before: bytes | None, after: bytes | None) -> dict:
             "removed": sum(1 for line in lines if line[0] == "-"), "lines": lines}
 
 
+def _unsaved(records: list[dict]) -> dict[str, list[dict]]:
+    """What an undo of these runs can't bring back, by why, as (folder, path) rows; names only. `secret`: secret-shaped
+    files that changed or were deleted while a run went (never copied). `maybe`: secret-shaped files of a record that
+    can't tell whether they did (no `unsure`: an older one, or a run that ended before `finish`). `other`: what couldn't
+    be read or copied, and changed or may have. `unreadable`: what couldn't be read when the folder was saved."""
+    found: dict[str, dict[tuple[str, str], None]] = {"secret": {}, "maybe": {}, "other": {}, "unreadable": {}}
+    for data in records:
+        for entry in data["roots"]:
+            if entry["skipped"] is not None:
+                continue
+            secret, lost = set(entry.get("secret", [])), entry.get("not_saved", [])
+            unsure = secret & set(entry["unsure"]) if "unsure" in entry else secret - set(lost)
+            for name, rels in (("secret", [rel for rel in lost if rel in secret]), ("maybe", sorted(unsure)),
+                               ("other", [rel for rel in lost if rel not in secret]),
+                               ("unreadable", entry.get("unreadable", []))):
+                found[name].update(dict.fromkeys((entry["path"], rel) for rel in rels))
+    for pair in found["secret"]:
+        found["maybe"].pop(pair, None)
+    return {name: [{"folder": folder, "path": rel} for folder, rel in pairs] for name, pairs in found.items()}
+
+
 def summary(run_id: int, not_before: float, full: bool = False) -> dict:
     """What GET /runs/{id}/checkpoint answers. A copy made before `not_before` (the run's start) is an
     earlier run's under the same id, so it is not this run's.
@@ -1133,7 +1164,9 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
     comment; a legacy run, everything). `listed` names the paths by group, at most SHOWN rows of each unless `full`
     (the box's "and N more" asks for all), with `counts` (rows); a change of several paths is one row with its `unit`,
     `.git` one row per folder, a large new folder one row (`dir/`, `count`: `_trees`).
-    Paths an earlier undo of this run put back are none of these (`partly`). A legacy run lists none."""
+    Paths an earlier undo of this run put back are none of these (`partly`). A legacy run lists none.
+    `unsaved` names what the undo can't bring back (`_unsaved`), the later runs' that go back with it too; cut and
+    counted (`unsaved_counts`) as `listed` is."""
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
         return {"exists": False}
@@ -1167,6 +1200,7 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
                 **({"unit": unit_of[rel][0], "unit_kind": unit_of[rel][1]} if rel in unit_of else {})})
     saved = {entry["path"] for entry in roots if entry["skipped"] is None}
     later = [] if data.get("restored_at") else _later(run_id, saved)
+    unsaved = _unsaved([data, *(other for _, other in later)])
     return {
         "exists": True,
         "legacy": legacy,
@@ -1177,6 +1211,8 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
         "created": sum(1 for one in left if one["saved"] is None),
         "skipped": [{"path": entry["path"], "reason": entry["skipped"]} for entry in roots if entry["skipped"]],
         "excluded": sorted({name for entry in roots for name in entry["excluded"]}),
+        "unsaved": {name: rows if full else rows[:SHOWN] for name, rows in unsaved.items()},
+        "unsaved_counts": {name: len(rows) for name, rows in unsaved.items()},
         "overlap": data["overlap"],
         "later": [rid for rid, _ in later],
         # #1258: how many of them ran in another conversation (a scheduled task's included), which the sheet names. A run
