@@ -378,7 +378,7 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         # under scope="memory".
         from server.services import judgment, usage_ledger
 
-        async with usage_ledger.scope("memory", conversation_id, run_id=judgment.run_in_hand()):
+        async with usage_ledger.scope("memory", conversation_id, run_id=judgment.run_for()):
             if not await memory_snapshot_guard.is_current(snapshot_token):
                 return
             new_summary = await _summarize(adapter, f"Existing summary:\n{prior or '(none)'}\n\nNew messages:\n{body}")

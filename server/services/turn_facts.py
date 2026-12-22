@@ -249,7 +249,7 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
         + (f"\n\n(Attached to the latest message and not shown to you: {count} picture{'' if count == 1 else 's'}.)"
            if count else "")
     )
-    async with usage_ledger.scope("memory_facts", conversation_id, run_id=judgment.run_in_hand()):
+    async with usage_ledger.scope("memory_facts", conversation_id, run_id=judgment.run_for()):
         response = await (await _get_adapter()).chat(system=build_cached_system(_SYSTEM, ""), user=prompt)
     _practices.set(parse_practices(response.content))
     return parse(response.content)

@@ -141,7 +141,8 @@ export interface UiRunStep {
   ok?: boolean;
   durationMs: number | null;
   isSlowest: boolean;
-  /** Full (untruncated-at-summary-level) tool args JSON — from detail.args_full. Absent once redacted. */
+  /** The tool's args as JSON — from detail.args_full, cut server-side at 2,000 characters. A step that was cut before its result has only
+   *  its 200-character summary here. Absent once redacted. */
   argsFull?: string;
   /** Raw tool result text (may be truncated server-side) — from detail.result_raw. Absent once redacted. */
   resultRaw?: string;
