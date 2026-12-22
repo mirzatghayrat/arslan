@@ -53,6 +53,7 @@ import contextlib
 import ctypes
 import difflib
 import errno
+import functools
 import hashlib
 import json
 import logging
@@ -65,7 +66,7 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -105,6 +106,8 @@ _live: set[int] = set()
 #: What each live run's commands were about to read, copy or move: command -> path -> its lstat just before
 #: (`_note_sources`).
 _looked: dict[int, dict[tuple[str, str], "_Look"]] = {}
+#: The runs each live run met in one of its folders since its record was last saved.
+_met: dict[int, set[int]] = {}
 
 #: v0.1.66-beta.4 (the user's decision D1 of 2026-12-12, reversing the 2026-12-02 rule that undid everything): "Undo
 #: this turn" puts back by default only what the turn certainly wrote, as Claude Code rewinds only its own file edits.
@@ -226,6 +229,7 @@ def manifest(run_id: int | None) -> dict | None:
 
 
 def _save(run_id: int, data: dict) -> None:
+    data["overlap"] += sorted(_met.get(run_id, set()) - set(data["overlap"]))
     path = _run_dir(run_id) / "manifest.json"
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -255,6 +259,7 @@ def _reset_for_tests() -> None:
     _touching.clear()
     _live.clear()
     _looked.clear()
+    _met.clear()
     _last_tidy["at"] = 0.0
 
 
@@ -560,8 +565,8 @@ async def ensure(run_id: int | None, roots: list[Path], written: Path | None = N
         return
     if written is not None:  # its folder resolved, never the file itself: it may be a link
         written = Path(written).parent.resolve() / Path(written).name
-    lock = _locks.setdefault(run_id, asyncio.Lock())
-    async with lock:
+
+    async def work() -> None:
         try:
             await asyncio.to_thread(_ensure_sync, int(run_id), [Path(r).resolve() for r in roots], written)
         except Exception:  # noqa: BLE001 — a save that fails never stops the change; the run has no undo
@@ -573,6 +578,23 @@ async def ensure(run_id: int | None, roots: list[Path], written: Path | None = N
                 _looked.setdefault(int(run_id), {})[command, str(cwd)] = found
             except Exception:  # noqa: BLE001 — never stops the command
                 logger.warning("checkpoints: looking at a command's files for run %s failed", run_id, exc_info=True)
+    await _in_turn(int(run_id), work)
+
+
+#: The work `_in_turn` started, held until it is done: the event loop keeps no task alive by itself.
+_going: set[asyncio.Task] = set()
+
+
+async def _in_turn(run_id: int, work: Callable[[], Awaitable[None]]) -> None:
+    """The run's saves, notes and end, one at a time in the order they came. Stop ends the wait and never the work: a
+    thread goes on whatever became of the task that waits for it, so an end recorded beside it would be written over."""
+    async def one_at_a_time() -> None:
+        async with _locks.setdefault(run_id, asyncio.Lock()):
+            await work()
+    task = asyncio.ensure_future(one_at_a_time())
+    _going.add(task)
+    task.add_done_callback(_going.discard)
+    await asyncio.shield(task)
 
 
 async def save_blocked(run_id: int | None, folder) -> bool:
@@ -613,7 +635,7 @@ def _ensure_locked(run_id: int, roots: list[Path], written: Path | None) -> None
             if other not in data["overlap"]:
                 data["overlap"].append(other)
                 changed = True
-            _note_overlap(other, run_id)
+            _met.setdefault(other, set()).add(run_id)       # in its record at its next save: it may be writing it now
         if _entry(data, root) is None:
             data["roots"].append(_save_root(run_id, root, len(data["roots"])))
             changed = True
@@ -656,18 +678,19 @@ def _follow(data: dict) -> bool:
 
 def _claim(data: dict, path: Path) -> bool:
     """write_file or edit_file is about to write `path`: it is this run's (`wrote`), whatever else changes it."""
+    arrived = _note_arrived(data, path)
     for entry in data["roots"]:
         root = Path(entry["path"])
         if path.is_relative_to(root):
             rel = str(path.relative_to(root))
             claimed = entry.setdefault("claimed", [])
             if rel in claimed:
-                return False
+                return arrived
             claimed.append(rel)
             if not os.path.lexists(path):
                 entry.setdefault("new", []).append(rel)       # nothing was there: the tool makes it (`_origin`)
             return True
-    return False
+    return arrived
 
 
 #: Programs that only read their operands (their output goes to the terminal, or a redirection the reading lists).
@@ -805,9 +828,9 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
         return
     read = _read_command(command)
     flows = read.pop("flows")
-    lock = _locks.setdefault(int(run_id), asyncio.Lock())
-    async with lock:
-        data = manifest(int(run_id))
+
+    async def work() -> None:
+        data = manifest(int(run_id)) if int(run_id) in _live else None       # it may have ended while this waited
         if data is None:
             return
         data.setdefault("commands", []).append({"cwd": str(Path(cwd).resolve()), "start": float(started),
@@ -819,7 +842,12 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
             await asyncio.to_thread(_note_sources, int(run_id), data, before, Path(cwd).resolve(), flows)
         await asyncio.to_thread(_follow, data)
         await asyncio.to_thread(_save, int(run_id), data)
+    await _in_turn(int(run_id), work)
 
+
+# ── Where a new file came from: from here to `_save_written`. Its callers: `ensure` (`_look_first`), `note_command`
+#    (`_note_sources`, `_follow`), `_claim` (`_note_arrived`), `_finish_root` (`_origin`, `_held_rows`), and `summary`,
+#    `changes`, `_chain` and `_later` (`_as_now`).
 
 #: In a word, what only the shell can fill in: the file it names isn't known.
 _FILLED_IN = frozenset("$`{")
@@ -914,6 +942,40 @@ def _identity(st: os.stat_result) -> list[int]:
     return [st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino]
 
 
+def _arrived(data: dict, path: str, st: os.stat_result | None, known: Callable[[], "_Known"]) -> list[dict]:
+    """For a file in a saved folder that was somewhere else when that was saved, though it was there before the turn:
+    what it was, as `_note_sources` notes it. Asked before a tool or a command writes the file, since that gives it a
+    new number and with it takes away the only sign (`_there_before`). [] for any other file."""
+    if st is None or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)) or not _there_before(data, st):
+        return []
+    for entry in data["roots"]:
+        root = Path(entry["path"])
+        if entry["skipped"] is not None or not Path(path).is_relative_to(root):
+            continue
+        rel, clone = Path(path).relative_to(root), _run_dir(data["run_id"]) / entry["clone"]
+        folder = stat.S_ISDIR(st.st_mode)
+        if str(rel) in entry["unsaved"] or _left_out(rel.parts if folder else rel.parts[:-1], root,
+                                                     frozenset(entry.get("marked", [])), clone):
+            return []                                         # `_has_copy` tells for these
+        if folder:
+            return [] if os.path.isdir(clone / rel) else [{"path": None, "moved": True, "dir": False, "was": None}]
+        if st.st_ino in known().copied:
+            return []
+        return [{"path": known().files.get((st.st_dev, st.st_ino)), "moved": True, "dir": False, "was": _identity(st)}]
+    return []
+
+
+def _note_arrived(data: dict, path: Path) -> bool:
+    """`_arrived` for a file that write_file or edit_file is about to write. Whether anything was noted."""
+    found = _arrived(data, str(path), _stat(str(path)), lambda: _known(data["run_id"], data))
+    came = data.setdefault("came_from", {})
+    have = came.get(str(path)) or _inherited(came, str(path))
+    if not found or found[0] in have:
+        return False
+    came[str(path)] = [*have, *found]
+    return True
+
+
 def _note_sources(run_id: int, data: dict, before: _Look | None, cwd: Path,
                   flows: list[tuple[str, list[str], list[str]]]) -> None:
     """`came_from` in the manifest: for each file a command gave a name or content, the files with no saved copy that it
@@ -924,6 +986,7 @@ def _note_sources(run_id: int, data: dict, before: _Look | None, cwd: Path,
     came = data.setdefault("came_from", {})
     passing: dict[str, list[dict]] = {}                       # names given on the way too, gone again by now
     files = before.files if before is not None else {}
+    known = functools.cache(lambda: _known(run_id, data))
 
     def origins(path: str, sure: bool) -> list[dict]:
         if found := passing.get(path) or came.get(path) or _inherited(came, path):
@@ -931,6 +994,8 @@ def _note_sources(run_id: int, data: dict, before: _Look | None, cwd: Path,
         old = files.get(path)
         if old is None and (before is not None or not sure and _stat(path) is None):
             return []                                         # the command made it itself, or it's no file
+        if found := _arrived(data, path, old, known):
+            return found
         folder = old is not None and stat.S_ISDIR(old.st_mode)
         if _has_copy(run_id, data, path, folder, old):
             return []
@@ -1022,16 +1087,19 @@ def _has_copy(run_id: int, data: dict, path: str, folder: bool = False, st: os.s
 
 
 def _lost(data: dict, one: dict) -> str | None:
-    """The file with no saved copy that `one` (an origin) was, when it is gone or isn't as it was then; else None."""
+    """The file with no saved copy that `one` (an origin) was, when it is gone or isn't as it was then; else None. A
+    folder is looked at by the files in it that are known, or else by itself: another one, or other names in it."""
     if one["dir"]:
+        looked = False
         for entry in data["roots"]:
             for rel, (size, mtime) in entry["unsaved"].items():
                 path = str(Path(entry["path"]) / rel)
                 if Path(path).is_relative_to(one["path"]):
-                    st = _stat(path)
+                    looked, st = True, _stat(path)
                     if st is None or [st.st_size, st.st_mtime_ns] != [size, mtime]:
                         return path
-        return one["path"] if _stat(one["path"]) is None else None
+        st, was = _stat(one["path"]), None if looked else one.get("was")
+        return one["path"] if st is None or was is not None and _identity(st)[1:] != was[1:] else None
     st = _stat(one["path"])
     return one["path"] if st is None or one["was"] is not None and _identity(st)[:2] != one["was"][:2] else None
 
@@ -1088,15 +1156,16 @@ def _said(entry: dict, name: str, source: str, renamed: bool) -> dict:
     return {"path": name, "from": str(Path(source).relative_to(root)) if inside else source, "renamed": renamed}
 
 
-def _told(run_id: int, data: dict, entry: dict, rel: str, st: os.stat_result, known: _Known) -> dict | None:
-    """`_origin` by the file itself, unchanged since the save, and by what the commands' lines said."""
+def _told(run_id: int, data: dict, entry: dict, rel: str, st: os.stat_result | None, known: _Known) -> dict | None:
+    """`_origin` by the file itself, unchanged since the save, and by what the commands' lines said. `st` None: it isn't
+    there now. For a file in a moved folder `own` is its own row, beside the folder's (`_held_rows`)."""
     root = Path(entry["path"])
     path = str(root / rel)
 
     def free(source: str, now: os.stat_result) -> bool:
         there = _stat(source)                                 # on a disk that ignores case, `.env` finds `.ENV`
         return there is None or (there.st_dev, there.st_ino) == (now.st_dev, now.st_ino)
-    source = known.unchanged.get(tuple(_identity(st)))
+    source = known.unchanged.get(tuple(_identity(st))) if st is not None else None
     if source is not None and source != path and free(source, st):
         return _said(entry, rel, source, True)
     came = data.get("came_from") or {}
@@ -1110,7 +1179,7 @@ def _told(run_id: int, data: dict, entry: dict, rel: str, st: os.stat_result, kn
             continue
         if (top := one.get("within")) is None:
             if (lost := _lost(data, one)) is not None:
-                same = _identity(st) == one["was"] and free(lost, st) and lost not in known.paths
+                same = st is not None and _identity(st) == one["was"] and free(lost, st) and lost not in known.paths
                 return _said(entry, rel, lost, same)
             continue
         if _has_copy(run_id, data, one["path"]) or _lost(data, one) is None:
@@ -1119,9 +1188,57 @@ def _told(run_id: int, data: dict, entry: dict, rel: str, st: os.stat_result, kn
         if one["path"] in known.paths or now is None or not folder.is_relative_to(root) or folder == root \
                 or not Path(path).is_relative_to(folder):      # moved on, out of the folder that was moved
             return _said(entry, rel, one["path"], False)
-        return _said(entry, f"{folder.relative_to(root)}/", top["path"],
-                    _identity(now)[2:] == (top["was"] or [])[2:] and free(top["path"], now))
+        return {**_said(entry, f"{folder.relative_to(root)}/", top["path"],
+                        _identity(now)[2:] == (top["was"] or [])[2:] and free(top["path"], now)),
+                "own": _said(entry, rel, one["path"], False)}
     return None
+
+
+def _held_rows(found: dict[str, dict], finished: dict) -> list[dict]:
+    """The rows of `held` for these files (rel -> origin). A moved folder is one row, unless an undo changes something
+    else in it: then its files are named one by one, since the folder doesn't stay as it is."""
+    rows, whole = {}, {}
+    for origin in found.values():
+        name = origin["path"]
+        if "own" in origin:
+            if name not in whole:
+                whole[name] = not any(rel.startswith(name) for rel in finished)
+            origin = origin if whole[name] else origin["own"]
+        rows[origin["path"]] = {key: origin[key] for key in ("path", "from", "renamed")}
+    return list(rows.values())
+
+
+def _as_now(data: dict | None) -> dict | None:
+    """The record as it stands now, in memory only: a file that a command made from one that wasn't saved can become its
+    only copy after the turn ended, when a later turn or the user changes or deletes that one. Nothing goes the other
+    way: what the turn's end held stays held."""
+    if data is None or data.get("restored_at") or not data.get("came_from") or data["run_id"] in _live:
+        return data
+    run_id, done = data["run_id"], set(data.get("restored_paths", []))
+    known = _known(run_id, data)
+    for entry in data["roots"]:
+        if entry["skipped"] is not None or not entry.get("finished") or "held" not in entry:
+            continue
+        found, finished = {}, entry["finished"]
+        replaces = {one["path"]: one for one in entry["replaces"]}
+        for rel, state in list(finished.items()):
+            if state.get("now") is None or rel in done or _in_git(rel):
+                continue
+            # Asked of one that isn't there too: undoing a later turn first can bring it back.
+            origin = _told(run_id, data, entry, rel, _stat(str(Path(entry["path"]) / rel)), known)
+            if origin is None:
+                continue
+            if state.get("saved") is not None:
+                replaces.setdefault(rel, {"path": rel, "from": origin.get("own", origin).get("from")})
+            elif "unknown" in origin:
+                entry["by"][rel] = "changed"
+            else:
+                found[rel] = origin
+                del finished[rel]
+        have = {one["path"] for one in entry["held"]}
+        entry["held"] += [one for one in _held_rows(found, finished) if one["path"] not in have]
+        entry["replaces"] = list(replaces.values())
+    return data
 
 
 def _save_written(run_id: int, data: dict, path: Path) -> bool:
@@ -1161,13 +1278,6 @@ def _save_written(run_id: int, data: dict, path: Path) -> bool:
                 entry.setdefault("ids", {})[str(rel)] = [st.st_dev, st.st_ino]
         return True
     return False
-
-
-def _note_overlap(run_id: int, other: int) -> None:
-    data = manifest(run_id)
-    if data is not None and other not in data["overlap"]:
-        data["overlap"].append(other)
-        _save(run_id, data)
 
 
 def _fingerprint(path: Path) -> dict | None:
@@ -1218,7 +1328,7 @@ def _finish_root(run_id: int, data: dict, entry: dict, known: _Known) -> None:
             except (FileNotFoundError, NotADirectoryError):
                 pass
     finished, not_saved, unsure, gone = {}, [], [], []
-    held: dict[str, dict] = {}                 # new names of files that weren't saved: never the run's to take away
+    held: dict[str, dict] = {}                 # rel -> origin, of what wasn't saved: never the run's to take away
     replaces, unknown = [], []
     # What the copy lacks and the walk didn't meet: deleted, or behind a link or a folder that can't be read now. Only
     # "not there" is a deletion; one that can't be looked at is `unsure`. A record without `unsure` never looked for
@@ -1256,14 +1366,14 @@ def _finish_root(run_id: int, data: dict, entry: dict, known: _Known) -> None:
             else:                              # a saved one goes back all the same
                 replaces.append({"path": rel, "from": None})
         elif origin is not None and before is None:
-            held[origin["path"]] = origin
+            held[rel] = origin
             continue
-        elif origin is not None and origin["path"] == rel:
-            replaces.append({"path": rel, "from": origin["from"]})       # it goes back; what is there now may be all
+        elif origin is not None:               # it goes back; what is there now may be all there is
+            replaces.append({"path": rel, "from": origin.get("own", origin)["from"]})
         finished[rel] = {"now": _fingerprint(root / rel) if after is not None else None,
                          "saved": _sha256(clone / rel) if before is not None else None}
     entry["finished"], entry["not_saved"], entry["unsure"], entry["gone"] = finished, not_saved, sorted(unsure), gone
-    entry["held"], entry["replaces"], entry["unknown"] = list(held.values()), replaces, unknown
+    entry["held"], entry["replaces"], entry["unknown"] = _held_rows(held, finished), replaces, unknown
     saved_folders = [rel for rel in saved_folders if not _in_git(rel)]
     now_folders = [rel for rel in now_folders if not _in_git(rel)]
     entry["folders_made"] = sorted(set(now_folders) - set(saved_folders))
@@ -1273,37 +1383,39 @@ def _finish_root(run_id: int, data: dict, entry: dict, known: _Known) -> None:
 
 
 async def finish(run_id: int | None) -> None:
-    """How the run left every path it changed, and the saved copies' hashes; releases its folders."""
-    if run_id is None:
-        return
-    for runs in _touching.values():
-        runs.discard(int(run_id))
-    data = manifest(run_id) if int(run_id) in _live else None
-    _live.discard(int(run_id))
-    _looked.pop(int(run_id), None)
-    if data is None:
-        _locks.pop(int(run_id), None)
-        return
+    """How the run left every path it changed, and the saved copies' hashes; releases its folders. Comes after what is
+    still going for the run and nothing stops it (`_in_turn`); until it is done the run counts as running."""
+    if run_id is not None and holding(run_id):
+        await _in_turn(int(run_id), lambda: _finish(int(run_id)))
+
+
+async def _finish(run_id: int) -> None:
+    data = manifest(run_id) if run_id in _live else None
 
     def work() -> None:
-        roots, known = [entry for entry in data["roots"] if entry["skipped"] is None], _known(int(run_id), data)
+        roots, known = [entry for entry in data["roots"] if entry["skipped"] is None], _known(run_id, data)
         for entry in roots:
-            _finish_root(int(run_id), data, entry, known)
+            _finish_root(run_id, data, entry, known)
             _label(data, entry)
         # A file that only has another name now isn't also one that can't be brought back.
         renamed = {str(Path(entry["path"]) / one["from"]) for entry in roots for one in entry["held"] if one["renamed"]}
         for entry in roots:
             for key in ("not_saved", "gone"):
                 entry[key] = [rel for rel in entry[key] if str(Path(entry["path"]) / rel) not in renamed]
-        data["own_bytes"] = _own_bytes(int(run_id), data)
-        _save(int(run_id), data)
-        _tidy(int(run_id))
+        data["own_bytes"] = _own_bytes(run_id, data)
+        _save(run_id, data)
+        _tidy(run_id)
     try:
-        await asyncio.to_thread(work)
+        if data is not None:
+            await asyncio.to_thread(work)
     except Exception:  # noqa: BLE001 — a checkpoint never fails the run it belongs to
         logger.warning("checkpoints: finishing run %s failed", run_id, exc_info=True)
-    _locks.pop(int(run_id), None)
-
+    finally:
+        for runs in _touching.values():
+            runs.discard(run_id)
+        _live.discard(run_id)
+        for kept in (_looked, _met, _locks):
+            kept.pop(run_id, None)
 
 
 def _changed_at(root: Path, rel: str, state: dict) -> float | None:
@@ -1471,7 +1583,7 @@ def changes(run_id: int, not_before: float) -> dict | None:
     comment), the certain ones first; a run recorded before has none and is `legacy` (its list is everything that changed in the folder while it ran). One
     manifest read; a caller runs it off the event loop."""
     from server.services import run_later
-    data = manifest(run_id)
+    data = _as_now(manifest(run_id))
     if data is None or data["created_at"] < not_before:
         return None
     out, legacy, done = [], _legacy(data), set(data.get("restored_paths", []))
@@ -1652,10 +1764,31 @@ def _unsaved(records: list[dict]) -> dict[str, list[dict]]:
                    for pair in pairs] for name, pairs in found.items()}
 
 
-def _kept(records: list[dict]) -> dict[str, list[dict]]:
+def _first_undone(data: dict, later: list[tuple[int, dict]]) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """What undoing the later runs does first to files of this one, as (folder, path) pairs: those it takes (what they
+    made, and what one that ran at the same time wrote), so they don't stay as this run left them; and those it brings
+    back though they aren't there now."""
+    taken, back = set(), set()
+    for rid, other in later:
+        at_once, done = rid in data["overlap"], set(other.get("restored_paths", []))
+        for entry in other["roots"]:
+            groups = _groups(other, entry) if entry["skipped"] is None else {}
+            for rel, name in groups.items():
+                state, pair = entry["finished"][rel], (entry["path"], rel)
+                if rel in done or name != "certain" and not _legacy(other):
+                    continue
+                if at_once or state["saved"] is None:
+                    taken.add(pair)
+                if state["now"] is None and state["saved"] is not None:
+                    back.add(pair)
+    return taken, back
+
+
+def _kept(records: list[dict], back: set[tuple[str, str]]) -> dict[str, list[dict]]:
     """The files that weren't saved and have another name or place now, as {folder, path, from}. `renamed`: certainly that
     file, and `maybe`: perhaps its only copy; an undo leaves both. `replaces`: perhaps its only copy too, but where a
-    saved file was; that one goes back, so this goes to the Trash. `from` None: it was somewhere before the turn."""
+    saved file was; that one goes back, so this goes to the Trash. `from` None: it was somewhere before the turn.
+    `back`: those that aren't there now and will be (`_first_undone`)."""
     found: dict[str, dict[tuple, dict]] = {"renamed": {}, "maybe": {}, "replaces": {}}
     for data in records:
         for entry in data["roots"]:
@@ -1663,7 +1796,8 @@ def _kept(records: list[dict]) -> dict[str, list[dict]]:
                                ("maybe", [one for one in entry.get("held", ()) if not one["renamed"]]),
                                ("replaces", entry.get("replaces", ()))):
                 for one in rows:
-                    if not os.path.lexists(Path(entry["path"]) / one["path"]):
+                    there = os.path.lexists(Path(entry["path"]) / one["path"])
+                    if not there and (entry["path"], one["path"]) not in back:
                         continue                              # the user gave it its old name back, or deleted it
                     found[name][entry["path"], one["path"]] = {"folder": entry["path"], "path": one["path"],
                                                                "from": one["from"]}
@@ -1690,24 +1824,29 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
     `unsaved` names what the undo can't bring back (`_unsaved`), the later runs' that go back with it too; cut and
     counted (`unsaved_counts`) as `listed` is; `kept` what it leaves because it is or may be an only copy (`_kept`).
     `saved`: whether any folder was; without one there are no files to undo."""
-    data = manifest(run_id)
+    data = _as_now(manifest(run_id))
     if data is None or data["created_at"] < not_before:
         return {"exists": False}
     roots, legacy = data["roots"], _legacy(data)
     left, done = [], set(data.get("restored_paths", []))
     listed: dict[str, list] = {"certain": [], "changed": [], "new": []}
+    saved = {entry["path"] for entry in roots if entry["skipped"] is None}
+    later = [] if data.get("restored_at") else _later(run_id, saved)
+    taken, back = _first_undone(data, later)
     for index, entry in enumerate(roots):
         by, groups = entry.get("by") or {}, _groups(data, entry)
         unit_of = {rel: (f"{index}:{n}", _unit_kind(unit))
                    for n, unit in enumerate(entry.get("units") or ()) for rel in _unit_paths(unit)}
-        trees, trees_shown = _trees(entry, groups, done) if not legacy else {}, set()
+        # Not listed as left when a later run's undo takes it first (`undoLaterRuns` says that those go back).
+        gone = {rel for folder, rel in taken if folder == entry["path"] and groups.get(rel) in ("changed", "new")}
+        trees, trees_shown = _trees(entry, groups, done | gone) if not legacy else {}, set()
         git_shown = False
         for rel, one in sorted((entry["finished"] or {}).items()):
             if rel in done or _in_git(rel) and ".git" in done:
                 continue
             if legacy or groups.get(rel) == "certain":
                 left.append(one)
-            if legacy or _in_git(rel) and git_shown:
+            if legacy or rel in gone or _in_git(rel) and git_shown:
                 continue
             if rel in trees:
                 top, name, count = trees[rel]
@@ -1721,10 +1860,8 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
             listed[groups.get(rel, "changed")].append({
                 "folder": entry["path"], "path": ".git" if _in_git(rel) else rel, "kind": kind, "by": by.get(rel, "changed"),
                 **({"unit": unit_of[rel][0], "unit_kind": unit_of[rel][1]} if rel in unit_of else {})})
-    saved = {entry["path"] for entry in roots if entry["skipped"] is None}
-    later = [] if data.get("restored_at") else _later(run_id, saved)
     records = [data, *(other for _, other in later)]
-    unsaved, kept = _unsaved(records), _kept(records)
+    unsaved, kept = _unsaved(records), _kept(records, back)
     return {
         "exists": True,
         "saved": bool(saved),
@@ -1797,7 +1934,7 @@ def _check_sync(run_id: int) -> None:
 
 def _chain(run_id: int) -> list[tuple[int, dict]]:
     """The runs to put back, newest first, after the checks a restore makes. Raises Refused."""
-    data = manifest(run_id) if run_id not in _live else None
+    data = _as_now(manifest(run_id)) if run_id not in _live else None
     roots = {e["path"] for e in data["roots"] if e["skipped"] is None} if data else set()
     running = sorted({r for root in roots for r in _touching.get(root, set())} | ({run_id} & _live))
     if running:
@@ -1912,7 +2049,7 @@ def _later(run_id: int, roots: set[str]) -> list[tuple[int, dict]]:
         other = manifest(int(path.name)) if path.name.isdigit() and int(path.name) > run_id else None
         if other and not other.get("restored_at") \
                 and roots & {e["path"] for e in other["roots"] if e["skipped"] is None}:
-            found.append((int(path.name), other))
+            found.append((int(path.name), _as_now(other)))
     return sorted(found, key=lambda pair: pair[0], reverse=True)
 
 
@@ -1930,17 +2067,21 @@ def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = N
            "left": [], "replaced": [], "in_trash": {}, "unconfirmed": {}, "no_trash": [], "trash": {}, "kept_whole": [],
            "gone": [], "held": [], "only_copy": {}, "git": None}
     done = set(data.get("restored_paths", []))       # put back by an earlier try that had failures
+    more = False                                     # whether another try could still undo something this one left
     for entry in data["roots"]:
         if entry["skipped"] is None:
+            had = len(out["left"])
             _restore_root(run_id, entry, out, done, _selected(data, entry, keep or [], add, every))
+            closed = {".git" if _in_git(rel) else rel for rel, name in _groups(data, entry).items() if name == "new"}
+            more |= bool(set(out["left"][had:]) - closed)
     done |= set(out["restored"]) | set(out["trashed"]) | ({".git"} if out["git"] in ("restored", "trashed") else set())
     data["restored_paths"], data["restore"] = sorted(done), out
     # A try with failures can be tried again for what failed (⓪Plan's review); a whole one cannot. v0.1.66 (audit P2):
     # one that left paths (unticked) stays undoable for them, path by path, each still checked
-    # against how the run left it; it is undone (`restored_at`) once nothing is left.
+    # against how the run left it; it is undone (`restored_at`) once nothing is left but new files no undo takes away.
     # #1186 review: a `.git` that couldn't be put back is a failure too, so the run stays undoable for it
     failed = out["failed"] or out["git"] == "failed"
-    data["restore_failed_at" if failed else "partly_restored_at" if out["left"] else "restored_at"] = time.time()
+    data["restore_failed_at" if failed else "partly_restored_at" if more else "restored_at"] = time.time()
     _save(run_id, data)
     return out
 

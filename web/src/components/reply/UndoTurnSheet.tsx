@@ -157,6 +157,8 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   // Nothing would go back: every certain row unticked (and none past the listed ones), no other row ticked.
   const nothingTicked = !!shown && pairs(changedRows).length === 0
     && (info.counts?.certain ?? 0) <= shown.certain.length && certainRows.every((row) => flipped.has(row.key));
+  // Nothing has a box: a button that can never be pressed isn't offered, and the conversation can go alone.
+  const undoable = files && !(shown && (info.counts?.certain ?? 0) + (info.counts?.changed ?? 0) === 0);
   // The "Files:" line follows the ticks: the server's counts are the default (the certain paths), each flipped row moves
   // its own paths in or out (a large new folder its `count` new files, the repository one changed item).
   const tally = { changed: info.changed ?? 0, created: info.created ?? 0 };
@@ -234,15 +236,16 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   return (
     <Dialog open onClose={onClose} busy={busy} width={460} testId="undo-turn" title={t("process.undoTitle")} footer={
       <div className="flex w-full flex-col gap-2.5">
-        {files && info.expires_at && <p className="text-[12.5px] leading-normal text-muted-foreground" data-testid="undo-until">
+        {undoable && info.expires_at && <p className="text-[12.5px] leading-normal text-muted-foreground"
+          data-testid="undo-until">
           {t("process.undoUntil", { date: formatUiDateTime(info.expires_at, i18n.resolvedLanguage) })}</p>}
         <div className="flex flex-wrap gap-2">
           <Button tone="secondary" grow={1} onClick={onClose} disabled={busy} data-testid="undo-cancel">{t("kit.cancel")}</Button>
-          {files && <Button tone="destructive" grow={1} disabled={busy || nothingTicked} onClick={() => undo("files")}
-            data-testid="undo-files">{t("process.undoFilesBtn")}</Button>}
-          {conversation && !files && <Button tone="destructive" grow={1} disabled={busy} onClick={() => undo("conversation")}
-            data-testid="undo-conversation">{t("process.undoConvBtn")}</Button>}
-          {files && conversation && <Button tone="destructive" grow={1} disabled={busy} onClick={() => undo("both")}
+          {undoable && <Button tone="destructive" grow={1} disabled={busy || nothingTicked}
+            onClick={() => undo("files")} data-testid="undo-files">{t("process.undoFilesBtn")}</Button>}
+          {conversation && !undoable && <Button tone="destructive" grow={1} disabled={busy}
+            onClick={() => undo("conversation")} data-testid="undo-conversation">{t("process.undoConvBtn")}</Button>}
+          {undoable && conversation && <Button tone="destructive" grow={1} disabled={busy} onClick={() => undo("both")}
             data-testid="undo-both">{t("process.undoBothBtn")}</Button>}
         </div>
       </div>}>

@@ -62,9 +62,24 @@ describe("before the click", () => {
     expect(within(group).queryAllByRole("checkbox")).toHaveLength(0);
   });
 
-  it("with only such files there is nothing to undo", () => {
-    open({ ...BOX, changed: 0, counts: { certain: 0, changed: 0, new: 1 }, listed: { certain: [], changed: [], new: [made("x")] } });
-    expect((screen.getByTestId("undo-files") as HTMLButtonElement).disabled).toBe(true);
+  it("with only such files there is no Undo files, and the conversation can go alone", async () => {
+    undoTurn.mockResolvedValue({ conversation: { conversation_id: "c", history: [] } });
+    open({ ...BOX, changed: 0, conversation: true, expires_at: "2026-12-29T10:00:00",
+      counts: { certain: 0, changed: 0, new: 1 }, listed: { certain: [], changed: [], new: [made("x")] } });
+    for (const id of ["undo-files", "undo-both", "undo-until"]) expect(screen.queryByTestId(id)).toBeNull();
+    expect(text("undo-group-new")).toContain("x");
+    fireEvent.click(screen.getByTestId("undo-conversation"));
+    await waitFor(() => expect(undoTurn).toHaveBeenCalledWith(7, "conversation", undefined, [], []));
+  });
+
+  it("with only unticked changes the button waits for a tick", () => {
+    open({ ...BOX, changed: 0, conversation: true, counts: { certain: 0, changed: 1, new: 0 },
+      listed: { certain: [], changed: [{ folder: "/w", path: "b.md", kind: "edited", by: "changed" }], new: [] } });
+    const button = screen.getByTestId("undo-files") as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.queryByTestId("undo-conversation")).toBeNull();
+    fireEvent.click(screen.getByTestId("undo-tick"));
+    expect(button.disabled).toBe(false);
   });
 
   it("with no folder saved there is no Undo files, and one line says so with the reason", () => {

@@ -761,6 +761,12 @@ markers = 2
 cases = 10
 xfail = 0
 
+# v0.1.68: a file that was there before the turn, known by its number before it is rewritten. macOS's own disks only.
+["server/test_undo_asked_again.py"]
+markers = 7
+cases = 26
+xfail = 0
+
 # v0.1.68: a file's number on an APFS disk says whether it was there before the turn. Linux uses numbers again.
 ["server/test_undo_by_identity.py"]
 markers = 6

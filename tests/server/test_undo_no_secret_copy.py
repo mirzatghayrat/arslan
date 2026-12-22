@@ -194,6 +194,34 @@ async def test_a_branch_with_such_a_name_does_not_stop_the_repository_from_going
     assert out["git"] == "restored" and (top / ".git" / "HEAD").read_text() == "the user's" and branch.exists()
 
 
+async def test_a_repository_in_a_folder_keeps_its_branches_by_the_same_rule(ws):  # noqa: F811
+    top = ws.resolve()
+    heads = top / "lib" / ".git" / "refs" / "heads"
+    heads.mkdir(parents=True)
+    for name in ("credentials", "made.key"):
+        (heads / name).write_text("1" * 40)
+    await checkpoints.ensure(24, [top])
+    for path in list(heads.iterdir()):
+        path.unlink()
+    await checkpoints.finish(24)
+    assert checkpoints.summary(24, 0.0)["unsaved"]["secret"][0]["path"] == "lib/.git/refs/heads/made.key"
+    await checkpoints.restore_files(24, every=True)
+    assert [path.name for path in heads.iterdir()] == ["credentials"]          # the reading list still applies
+
+
+async def test_a_repository_the_turn_made_stays_with_its_sign_in_file(ws):  # noqa: F811
+    top = ws.resolve()
+    await checkpoints.ensure(25, [top], written=top / ".git" / "credentials")
+    (top / ".git").mkdir()
+    (top / ".git" / "credentials").write_text(NEW)
+    await checkpoints.finish(25)
+    with pytest.raises(checkpoints.Refused) as refused:
+        await checkpoints.restore_files(25, add=[(str(top), ".git")])
+    [out] = (await checkpoints.restore_files(25, every=True))["runs"]
+    assert refused.value.code == "not_listed" and out["left"] == [".git"] and out["failed"] == []
+    assert (top / ".git" / "credentials").read_text() == NEW and _stored(25) == []
+
+
 @pytest.mark.parametrize("then", ["as it was", "changed by the turn", "changed since", "deleted by the turn"])
 async def test_gits_own_sign_in_file_stays_when_the_repository_goes_back(ws, tmp_path, then):  # noqa: F811
     """`.git` goes back whole, but this file isn't in the copy: it is taken out of the one that goes to the Trash."""
