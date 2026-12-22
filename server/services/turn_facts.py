@@ -208,6 +208,21 @@ async def _own_words(conversation_id: str, history: list[dict]) -> list[str]:
     return list(reversed(rows))
 
 
+async def _said_before_a_delete(conversation_id: str) -> set[str]:
+    """What the user typed here up to a memory's deletion. Sent again after it ("switch this chat and retry" resends the
+    newest message, and a turn whose model failed has taught already), it is a new message with the same words, which
+    would bring the memory back in others."""
+    from sqlalchemy import select
+
+    from server.db import session as db_session
+    from server.db.models import ArslanMessage
+    from server.orchestrator.arslan import typed_text
+    from server.services.memory_history import suppressed_message
+    async with db_session.AsyncSessionLocal() as db:
+        return {typed_text(text).strip() for text in await db.scalars(select(ArslanMessage.content).where(
+            ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user", suppressed_message()))}
+
+
 async def _known() -> str:
     """The memory block, so the model skips facts already known. #475 recheck, J3: what this reply names takes
     effect as the user's own (a noticed fact, a correction), so a block holding a note from a run off the list
@@ -231,11 +246,14 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
     the user's words — by construction, not by a filter on the output."""
     ctx = await memory.assemble_working_context(conversation_id)
     _after_reply.set(answers_earlier_reply(ctx["history"], ctx.get("summary") or ""))
-    known = await _known()
-    own = await _own_words(conversation_id, ctx["history"])
     from server.orchestrator import untrusted
     from server.orchestrator.arslan import typed_text
     from server.services import judgment, pasted_images
+    gone = await _said_before_a_delete(conversation_id)
+    if user_message.strip() in gone:
+        return []
+    own = [c for c in await _own_words(conversation_id, ctx["history"]) if typed_text(c).strip() not in gone]
+    known = await _known()
     # A framed row (a brief or a bring-back carrying outside content) stays whole, frame and all.
     notes = ["" if c.startswith(untrusted.USER_FRAMES) else pasted_images.for_side_call(c) for c in own[-8:]]
     recent = [f"{typed_text(c)}\n{note}" if note else c for c, note in zip(own[-8:], notes)]
@@ -364,6 +382,7 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
         except MemoryError as exc:
             if exc.code not in {"credentials_not_memory", "memory_source_deleted", "memory_previously_deleted"}:
                 raise
+            logger.info("noticed fact refused: %s", exc.code)       # never its text
     return result
 
 

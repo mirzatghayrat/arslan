@@ -16,16 +16,17 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy import Integer, cast, delete, exists, func, or_, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import aliased
 
 from arslan.companion.content_policy import normalized_memory
 from arslan.companion.design import reference_data
 from arslan.companion.memory import MemoryActor, MemoryError, MemoryScope, MemoryWrite, decide_write, naive_utc
 from server.db import session as db_session
 from server.db.models import (
-    ArslanSummary, Judgment, MemoryDeletion, MemoryEntry, MemoryProposal,
+    ArslanMessage, ArslanSummary, Judgment, MemoryDeletion, MemoryEntry, MemoryProposal,
     MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project, Run,
 )
 from server.services import fact_dedup
@@ -192,12 +193,26 @@ class MemoryRepository:
         if suppressed:
             raise MemoryError("memory_previously_deleted")
         if actor.origin != "user":
+            # A deleted entry's message and run never teach again; its conversation and task teach nothing said up to
+            # the delete, as the history leaves that out (memory_history.suppressed_message). Only what is noticed in
+            # the user's words goes by the time of their message. What Arslan writes comes from all it read: refused.
+            # With the entry's message gone from the history (its turn undone, its conversation deleted), the same words
+            # sent again can't be told (turn_facts._said_before_a_delete): refused for good.
+            said, of_entry = None, aliased(MemorySuppression)
+            gone = exists().where(
+                of_entry.entry_id == MemorySuppression.entry_id, of_entry.source_kind == "message_id",
+                ~exists().where(ArslanMessage.id == cast(of_entry.source_id, Integer)))
+            if actor.origin == "extractor" and actor.source_message_id is not None:
+                said = await self.db.scalar(select(ArslanMessage.timestamp).where(
+                    ArslanMessage.id == actor.source_message_id))
             source_tests = []
             for kind, value in (("message_id", actor.source_message_id), ("task_id", actor.task_id),
                                 ("run_id", actor.source_run_id), ("conversation_id", actor.conversation_id)):
                 if value is not None:
-                    source_tests.append((MemorySuppression.source_kind == kind)
-                                        & (MemorySuppression.source_id == str(value)))
+                    test = (MemorySuppression.source_kind == kind) & (MemorySuppression.source_id == str(value))
+                    if said is not None and kind in ("task_id", "conversation_id"):
+                        test &= or_(MemorySuppression.cutoff_at >= said, gone)
+                    source_tests.append(test)
             if source_tests and await self.db.scalar(select(MemorySuppression.entry_id).where(
                 or_(*source_tests)).limit(1)):
                 raise MemoryError("memory_source_deleted")
@@ -1038,7 +1053,7 @@ class MemoryRepository:
         remember landing on an existing entry); receipts are never pruned. A no-memory or temporary context writes
         no memory receipt, so those answers must carry no memory there (memory_note's listing, privacy fix A). A tree
         with none of (a)-(d) keeps its summaries."""
-        from server.db.models import ArslanMessage, ContextReceiptRecord, ConversationContext
+        from server.db.models import ContextReceiptRecord, ConversationContext
         summaries = (await self.db.execute(select(ArslanSummary.id, ArslanSummary.conversation_id))).all()
         if not summaries:
             return []
