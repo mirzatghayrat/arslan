@@ -45,8 +45,10 @@ PRICE = {
     "deepseek-flash": (0.006, 0.30, 1.20),
     "deepseek-v4-flash": (0.006, 0.30, 1.20),
     "claude-fable-5-1": (0.25, 10.00, 50.00),
+    "claude-opus-5-6": (0.20, 4.00, 20.00),      # this and claude-sonnet-5-6: pricing page read 2026-12-22
     "claude-opus-5-5": (0.20, 4.00, 20.00),
     "claude-opus-5": (0.50, 5.00, 25.00),
+    "claude-sonnet-5-6": (0.10, 2.00, 10.00),
     "claude-sonnet-5-5": (0.20, 2.00, 10.00),
     "claude-sonnet-5": (0.20, 2.00, 10.00),
     "claude-haiku-5-5": (0.01, 0.10, 0.50),
