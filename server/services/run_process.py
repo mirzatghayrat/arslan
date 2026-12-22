@@ -130,10 +130,14 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
                "old": _short(args.get("old_string") or "", TEXT_CAP),
                "new": _short(args.get("new_string") or "", TEXT_CAP),
                "artifact": result.get("artifact"),
-               "diff": diff(str(args.get("old_string") or ""), str(args.get("new_string") or ""),
-                            result.get("line") if isinstance(result.get("line"), int) else None)}
-        if not {"old_string", "new_string"} & args.keys():      # erased: how much it changed isn't known, which is not 0
-            del out["diff"]["added"], out["diff"]["removed"]
+               # A credential file's text isn't kept (tool_review.shown_args): the counts, with every line folded.
+               "diff": {"lines": [["fold", None, None, str(args["added"] + args["removed"])]], "more": 0,
+                        "numbered": False, "added": args["added"], "removed": args["removed"]}
+               if args.get("left_out") and isinstance(args.get("added"), int) and isinstance(args.get("removed"), int)
+               else diff(str(args.get("old_string") or ""), str(args.get("new_string") or ""),
+                         result.get("line") if isinstance(result.get("line"), int) else None)}
+        if not args.get("left_out") and not {"old_string", "new_string"} & args.keys():
+            del out["diff"]["added"], out["diff"]["removed"]    # erased: how much it changed isn't known, which is not 0
     elif tool == "search_files":
         out = {"view": "find", "query": _short(args.get("query") or "", 200), "count": _len(result, "matches")}
     elif tool in ("run_command", "ssh_run"):

@@ -269,7 +269,8 @@ def _route(item: dict) -> str:
 
 
 def _brief(item: dict) -> str:
-    args = item.get("args") or {}
+    from server.services import tool_review
+    args = tool_review.shown_args(item.get("tool") or "", item.get("args") or {}, item.get("result"))
     if item.get("tool") == "run_command":
         return str(args.get("command") or "")[:200]
     return json.dumps(args, ensure_ascii=False, default=str)[:200]

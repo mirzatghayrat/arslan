@@ -75,6 +75,21 @@ def _no_copy(args: dict, result: dict) -> bool:
                                              and is_never_copied_name(PurePath(asked.strip()).name))
 
 
+def shown_args(tool: str, args, result: dict | None = None):
+    """The call's arguments as its line and its step hold them (`card_purpose.args_summary`, `run_trace.record`): as
+    given, but for a write or an edit whose text isn't kept (`_no_copy`) only the path and the size."""
+    if not isinstance(args, dict):
+        return args
+    if tool == "use_tool":
+        inner = str(args.get("name") or "").strip()
+        return {**args, "arguments": shown_args(inner, args["arguments"], result)} if "arguments" in args else args
+    if tool not in ("write_file", "edit_file") or not _no_copy(args, result or {}):
+        return args
+    kept = capture(tool, args, {"no_copy": True})
+    return {"path": args.get("path"), **{k: kept[k] for k in ("bytes", "added", "removed") if k in kept},
+            "left_out": "name"}
+
+
 def capture(tool: str, args: dict, result: dict) -> dict | None:
     """The review record for one finished tool call, or None for tools with nothing to show. `left_out`: "name" when a
     write's or an edit's text isn't in it because of which file it is; the counts are of the whole text."""

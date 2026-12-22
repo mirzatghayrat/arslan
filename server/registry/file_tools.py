@@ -1670,6 +1670,16 @@ def _never_kept(path: Path | None, asked, root: Path | None) -> dict:
     return {} if kept else {"no_copy": True}
 
 
+async def never_kept(tool: str, args) -> bool:
+    """`_never_kept` before the call, for the lines that show and store its arguments (`tool_review.shown_args`)."""
+    if tool == "use_tool" and isinstance(args, dict):
+        tool, args = str(args.get("name") or "").strip(), args.get("arguments")
+    if tool not in ("write_file", "edit_file") or not isinstance(args, dict):
+        return False
+    await asyncio.to_thread(workspace_paths.warm_secret_identities)
+    return bool(_never_kept(None, args.get("path"), await _workspace_root()))
+
+
 def _snapshot_write(root: Path, path: Path, content: str | bytes):
     """Preserve this output before applying it; a failed snapshot prevents a write.
 
