@@ -16,7 +16,7 @@ vi.mock("../api/client", () => ({
 }));
 
 import { PROACTIVE_CHANGED } from "../api/proactive";
-import ActivityView from "../components/ActivityView";
+import PreviousProgress from "../components/PreviousProgress";
 import { REPLAY_MS } from "../components/activity/RunsLane";
 import { useActivityStore } from "../stores/activityStore";
 
@@ -67,7 +67,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers(); });
 
 describe("one pick drives the list, the axis and the inspector", () => {
   it("a row picks the run: the inspector opens it, its bar is picked, and the drawer stays shut", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     expect(useActivityStore.getState().pickedRunId).toBe(11);
     expect(screen.getByTestId("activity-run-11").getAttribute("aria-current")).toBe("true");
@@ -82,13 +82,13 @@ describe("one pick drives the list, the axis and the inspector", () => {
   it("a bar for a run the loaded list does not hold still opens with its name", async () => {
     listRuns.mockImplementation((o: { limit?: number }) => Promise.resolve(o.limit === 200
       ? [...RUNS, run(15, "recorded", T0 + 10 * HOUR, 60_000, { user_message: "Older than the page" })] : RUNS));
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("axis-run-15"));
     expect(within(inspector()).getByRole("heading")).toHaveTextContent("Older than the page");
   });
 
   it("picking another run starts its replay over", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(screen.getByTestId("axis-position")).toHaveTextContent("3 / 3 steps"));
     fireEvent.click(screen.getByRole("button", { name: "Replay" }));
@@ -97,14 +97,14 @@ describe("one pick drives the list, the axis and the inspector", () => {
   });
 
   it("a bar picks the same run in the list", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("axis-run-12"));
     expect(screen.getByTestId("activity-run-12").getAttribute("aria-current")).toBe("true");
     expect(within(inspector()).getByRole("heading")).toHaveTextContent("Run 12");
   });
 
   it("picking the picked row again lets it go, and the inspector says how to pick one", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     fireEvent.click(screen.getByTestId("activity-run-11"));
     expect(useActivityStore.getState().pickedRunId).toBeNull();
@@ -114,7 +114,7 @@ describe("one pick drives the list, the axis and the inspector", () => {
 
 describe("the inspector shows the picked run's steps and follows the replay", () => {
   it("lists the steps in the conversation's words with their times", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(steps()).toHaveLength(3));
     expect(steps().map((step) => step.textContent)).toEqual([
@@ -124,7 +124,7 @@ describe("the inspector shows the picked run's steps and follows the replay", ()
   });
 
   it("marks the step the replay shows, dims the ones ahead, and a click on a step moves the replay there", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(screen.getByTestId("axis-position")).toHaveTextContent("3 / 3 steps"));
     fireEvent.click(screen.getByRole("button", { name: "Replay" }));
@@ -137,7 +137,7 @@ describe("the inspector shows the picked run's steps and follows the replay", ()
   });
 
   it("opens a step to its detail", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(steps()).toHaveLength(3));
     const toggle = within(steps()[0]).getByRole("button", { name: "Show details: Read notes.md" });
@@ -148,14 +148,14 @@ describe("the inspector shows the picked run's steps and follows the replay", ()
   });
 
   it("says why a running run has no steps yet", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-14"));
     await waitFor(() => expect(inspector()).toHaveTextContent("Still running: its steps show when it ends"));
   });
 
   it("over 7 days, with no axis, still lists the steps", async () => {
     useActivityStore.setState({ range: "7d" });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(steps()).toHaveLength(3));
     expect(screen.queryByTestId("axis-steps")).toBeNull();
@@ -165,7 +165,7 @@ describe("the inspector shows the picked run's steps and follows the replay", ()
 describe("the inspector keeps up (⓪Plan's review of PR 624)", () => {
   it("lists a picked run's steps once it ends, over 7 days too, where no axis reads the runs again (A)", async () => {
     useActivityStore.setState({ range: "7d" });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-14"));
     await waitFor(() => expect(inspector()).toHaveTextContent("Still running"));
     runProcess.mockImplementation((id: number) => Promise.resolve({ ...PROCESS, run_id: id }));       // it ended
@@ -174,7 +174,7 @@ describe("the inspector keeps up (⓪Plan's review of PR 624)", () => {
   });
 
   it("over a day the header follows the axis's fresh read: a run that ended says so", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-14"));
     await waitFor(() => expect(within(inspector()).getByRole("heading").nextElementSibling).toHaveTextContent("Running"));
     listRuns.mockResolvedValue(RUNS.map((r) => (r.id === 14 ? { ...r, status: "recorded", total_ms: 600_000 } : r)));
@@ -183,7 +183,7 @@ describe("the inspector keeps up (⓪Plan's review of PR 624)", () => {
   });
 
   it("leaving the page stops a replay, so it is not still playing on return", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(screen.getByTestId("axis-position")).toHaveTextContent("3 / 3 steps"));
     fireEvent.click(screen.getByRole("button", { name: "Replay" }));
@@ -196,7 +196,7 @@ describe("the inspector keeps up (⓪Plan's review of PR 624)", () => {
     // Fake timers (real time still passes), so the read's beat is stepped by exact amounts instead of waited for on the wall clock.
     vi.useFakeTimers({ shouldAdvanceTime: true });
     useActivityStore.setState({ range: "7d" });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-14"));
     await waitFor(() => expect(inspector()).toHaveTextContent("Still running"));
     runProcess.mockImplementation((id: number) => Promise.resolve({ ...PROCESS, run_id: id }));
@@ -218,7 +218,7 @@ describe("the inspector keeps up (⓪Plan's review of PR 624)", () => {
 
   it("clicking the marked step again shows every step, the way back with no axis", async () => {
     useActivityStore.setState({ range: "7d" });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(steps()).toHaveLength(3));
     fireEvent.click(within(steps()[0]).getAllByRole("button")[0]);           // the step itself, not its expander
@@ -229,14 +229,14 @@ describe("the inspector keeps up (⓪Plan's review of PR 624)", () => {
   });
 
   it("a link that names only the run opens it with the list's copy", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await screen.findByTestId("activity-run-12");
     act(() => { useActivityStore.getState().showRun(12); });
     expect(within(inspector()).getByRole("heading")).toHaveTextContent("Run 12");
   });
 
   it("a newly picked run opens with its own steps closed (F)", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(steps()).toHaveLength(3));
     fireEvent.click(within(steps()[0]).getByRole("button", { name: /Show details/ }));
@@ -247,7 +247,7 @@ describe("the inspector keeps up (⓪Plan's review of PR 624)", () => {
 
   it("a replay that reaches its last step stops, and a new range starts it over (C)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await waitFor(() => expect(screen.getByTestId("axis-position")).toHaveTextContent("3 / 3 steps"));
     fireEvent.click(screen.getByRole("button", { name: "Replay" }));
@@ -266,7 +266,7 @@ describe("the old drawer is gone", () => {
   });
 
   it("the inspector has no Details button and opens no drawer; × still lets the run go", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     expect(within(inspector()).queryByRole("button", { name: "Details" })).toBeNull();
     fireEvent.keyDown(document, { key: "ArrowDown" });                      // the drawer's arrows went with it

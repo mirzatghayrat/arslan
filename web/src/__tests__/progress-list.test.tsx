@@ -82,7 +82,7 @@ describe("a row", () => {
     for (const code of ["user", "interrupted", "blocked", "broke_off", "error"] as const) {
       expect(reasonWords({ state: "stopped", reason: { code, detail: null, text: null } }, w)).not.toContain("MISSING");
     }
-    expect(costWords({ cost: "known", usd: 0 }, w)).toBe("$0");
+    expect(costWords({ cost: "known", usd: 0, usd_known: 0 }, w)).toBe("$0");
   });
 });
 
