@@ -23,6 +23,7 @@ both, never neither. `journal_snapshots` therefore stays synchronous.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from typing import Any, Callable
 
 _tasks: dict[int, asyncio.Task] = {}
@@ -116,9 +117,10 @@ def journal_snapshots(conversation_id: str) -> list[tuple[int, list[dict]]]:
     this atomically (no await between) with attach_sink so no frame is lost
     or duplicated across the snapshot/live boundary.
 
-    Shallow copy: the returned lists are fresh, but the event dicts are shared
-    with the live journal — consumers must not mutate them.
+    Each event is a copy with `age_ms`: how long ago it happened. An age, never a
+    time, so a window whose clock is off still counts from the right moment.
     """
+    now = datetime.utcnow()
     out: list[tuple[int, list[dict]]] = []
     for run_id in active_for(conversation_id):
         recorder = _recorders.get(run_id)
@@ -132,7 +134,7 @@ def journal_snapshots(conversation_id: str) -> list[tuple[int, list[dict]]]:
         # on every reconnect for the whole of round 2+.
         if getattr(recorder, "_finalized", False):
             continue
-        events = [ev for (_ts, ev) in recorder._events]
+        events = [{**ev, "age_ms": max(0, int((now - ts).total_seconds() * 1000))} for (ts, ev) in recorder._events]
         # 0.1.59: an answered run is in history too. A host run stays registered after its
         # stream_end through the post-answer work (lesson, task review) until finalize; replaying
         # it there showed the answer twice — and when the hidden window's socket dropped again

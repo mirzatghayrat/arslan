@@ -68,6 +68,23 @@ def test_a_window_card_is_listed_and_approved_from_the_inbox(app_client, shell):
     assert app_client.get("/api/v1/approvals/pending").json() == []
 
 
+def test_a_card_handed_to_another_window_keeps_its_age(app_client, shell):
+    """The asking window reloads and its new socket is there before the old one is known to be gone: the card reaches it
+    as a live frame, not in the replay, and must say how long it has waited all the same."""
+    with app_client.websocket_connect("/ws/arslan/main") as window, \
+            app_client.websocket_connect("/ws/arslan/main") as again:
+        window.receive_json(), again.receive_json()
+        window.send_json({"type": "user_message", "content": "check the repo"})
+        card = _collect_until(window, "propose_run_command")[-1]
+        approvals._pending[card["call_id"]].deadline -= 60
+        window.close()
+        handed = _collect_until(again, "propose_run_command")[-1]
+        assert handed["call_id"] == card["call_id"] and 60_000 <= handed["age_ms"] < 90_000
+        again.send_json({"type": "cancel_run_command", "call_id": card["call_id"]})
+        _collect_until(again, "stream_end")
+    assert shell.calls == []
+
+
 def test_declined_from_the_inbox_runs_nothing(app_client, shell):
     with app_client.websocket_connect("/ws/arslan/main") as window:
         window.receive_json()
