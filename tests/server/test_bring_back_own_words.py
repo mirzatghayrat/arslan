@@ -549,12 +549,13 @@ async def test_a_note_of_another_kind_in_use_is_another_note(store):
     assert (await _state(store))[old]["brought_back"]
 
 
-@pytest.mark.parametrize("scope", [MemoryScope(kind="project", id="project-a"), MemoryScope(kind="project", id="project-b")])
+@pytest.mark.parametrize("scope", [MemoryScope(kind="project", id="project-a"), MemoryScope(kind="project", id="project-b"),
+                                   MemoryScope(kind="domain", id="project-a")])
 async def test_words_he_deleted_in_a_project_come_back_elsewhere(store, scope):
     async with repository() as repo:
         repo.db.add_all([Project(id="project-a", name="A"), Project(id="project-b", name="B")])
     old = await _his(store)
-    if scope.id == "project-b":                                          # his note is another project's
+    if scope != MemoryScope(kind="project", id="project-a"):             # his note is another place's
         async with store() as db:
             await db.execute(update(MemoryEntry).values(scope_kind="project", scope_id="project-a"))
             await db.commit()

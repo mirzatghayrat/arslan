@@ -998,11 +998,12 @@ class MemoryRepository:
         for entry_id, expected_version, expected_copies in rows:
             try:
                 entry, copies = await self._to_delete(entry_id, expected_version, actor, expected_copies)
-                found = [] if entry.status == "deleted" else [entry, *copies]
-                if found and not any(map(self._brought_back, found)):
+                if entry.status == "deleted":
+                    going.append((entry_id, []))
+                elif self._brought_back(entry):              # the row's lead, see `list_entries`
+                    going.append((entry_id, [entry, *copies]))
+                else:
                     left.append(entry_id)
-                    continue
-                going.append((entry_id, found))
             except MemoryError as exc:
                 if exc.code not in ("memory_version_conflict", "memory_not_found"):
                     raise
