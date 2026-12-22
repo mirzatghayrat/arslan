@@ -3,6 +3,9 @@
 Date: 2026-12-19. Status: **direction approved by the owner on 2026-12-19, with the changes in sections 11 and 12.**
 D1 to D6 stand as recommended unless the owner says otherwise before their PRs merge; every merge is the owner's.
 
+Later record (2026-12-22): what v0.1.67 measured, the revised acceptance point 1, and the decisions for v0.1.68 are in
+`docs/specs/2026-12-22-0167-results-0168-decisions.md`. Where it differs from this file, it is the later decision.
+
 ## 1. Intent
 
 The owner's direction (2026-12-19): Arslan runs the strongest model and still gets work done less briskly than OpenClaw
