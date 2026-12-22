@@ -261,12 +261,12 @@ async def redact_all() -> tuple[int, str]:
 
 
 async def resume(runs: set[int] | None = None) -> None:
-    """Finish the erases that had to wait: these runs', or every one marked whose run, job and commands are over. One that
+    """Finish the erases that had to wait: these runs', or every one marked whose run and commands are over. One that
     fails stays marked."""
-    from server.services import background_jobs, background_tasks, tool_outputs
+    from server.services import background_tasks, tool_outputs
     try:
         if runs is None:
-            runs = tool_outputs.waiting() - _going - background_tasks.running_runs() - background_jobs.live_runs()
+            runs = tool_outputs.waiting() - _going - background_tasks.running_runs()
         if runs:
             await _redact(runs)
     except Exception as exc:  # noqa: BLE001 — whoever ends meanwhile goes on; `tidy` tries it again
@@ -336,7 +336,7 @@ def _erase_files(runs: set[int], *, everything: bool = False) -> str:
     try:
         marked = tool_outputs.wait(busy | {run for _, run in tool_outputs.copies() if run in over})
         left |= tool_outputs.erase(gone, keep=background_tasks.open_logs())
-        marked &= tool_outputs.wait(left - {None})
+        tool_outputs.wait(left - {None})
         tool_outputs.end_wait(over - busy - left)
     except OSError as exc:                      # their folder can't be read or written
         logger.warning("saved outputs couldn't be erased: %s", type(exc).__name__)

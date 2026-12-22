@@ -292,6 +292,25 @@ async def test_a_goal_the_user_typed_stays(client, model):
     assert {run.user_message for run in await _rows(client, Run)} == {"hi", "Water the plants in the hall", "sort my notes by year."}
 
 
+async def test_a_goal_given_with_the_command_stays_with_its_criteria(client):
+    """`/goal`: the user's words in full, though no message holds them."""
+    spec = {"instruction": "Ship it", "acceptance": [{"id": "criterion-1", "description": "It builds", "evaluator": "host"}]}
+    async with client.db_maker() as db:
+        db.add(run := Run(conversation_id="c", user_message="Ship it", status="completed"))
+        db.add(CompanionTask(id="job-goal", conversation_id="c", phase="succeeded", budget={}, attempt_id="a",
+                             privacy={"driver": {"kind": "background", "goal": True}}))
+        await db.flush()
+        db.add_all([TaskAttempt(id="a", task_id="job-goal", number=1, spec_revision=1, status="succeeded", run_ids=[run.id]),
+                    TaskRevision(task_id="job-goal", revision=1, spec=spec)])
+        await db.commit()
+    background_jobs._jobs["job-goal"] = background_jobs.Job("job-goal", "c", "Ship it", [], phase="finished", goal_spec=object(),
+                                                            runs={run.id})
+    await run_redact.redact_all()
+    assert [row.spec for row in await _rows(client, TaskRevision)] == [spec]
+    assert [row.user_message for row in await _rows(client, Run)] == ["Ship it"] and "job-goal" in background_jobs._jobs
+    background_jobs._reset_for_tests()
+
+
 async def test_a_job_at_work_keeps_its_goal_until_it_ends(client, model):
     """Its own run is erased while it goes: it is told what it was told, and then that goes too."""
     goal = f"Slow {TOLD}"

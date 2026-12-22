@@ -797,7 +797,7 @@ async def before_redact(run_id: int, db: AsyncSession = Depends(get_session)) ->
     `ended` would be erased with it, `going` left; `older_unknown`: some can't be told, so the numbers aren't all.
     `ssh_history`: the history of commands on other machines, which an erase leaves whole, has some of its."""
     from server.services import run_redact, ssh_nodes
-    return {"started": (await run_redact.started(db, run_id))[1], "ssh_history": await ssh_nodes.ran_in(db, run_id)}
+    return {"started": (await run_redact.started(db, run_id))[1], "ssh_history": await ssh_nodes.has_commands_of(db, run_id)}
 
 
 @router.post("/runs/{run_id}/redact")

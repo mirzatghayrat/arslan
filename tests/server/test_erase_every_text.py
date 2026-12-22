@@ -278,6 +278,33 @@ async def test_the_sweep_clears_no_more_of_an_old_run_than_before_but_its_cards_
     assert WORDS in (await _read(client, old))["/background-tasks?conversation_id=c"]
 
 
+async def test_the_sweep_leaves_nothing_it_cleared_in_the_databases_files(client, tmp_path):
+    await _add(client, Run(conversation_id="c", kind="host", user_message="q", system_prompt=WORDS, status="completed",
+                           created_at=datetime.utcnow() - timedelta(days=60)))
+    assert _bytes_hold(tmp_path) != []
+    assert await run_redact.sweep(30) == 1
+    assert _bytes_hold(tmp_path) == []
+
+
+async def test_the_sweep_leaves_an_old_run_that_is_still_going(client):
+    run_id = await _add(client, Run(conversation_id="c", kind="host", user_message="q", system_prompt="p", status="recording",
+                                    created_at=datetime.utcnow() - timedelta(days=60)))
+    assert await run_redact.sweep(30) == 0
+    async with client.db_maker() as db:
+        assert (await db.get(Run, run_id)).system_prompt == "p"
+
+
+async def test_a_row_that_holds_one_of_these_texts_alone_loses_it(client, tmp_path):
+    """And a card whose run is gone, which only "all" reaches."""
+    run_id = await _add(client, Run(conversation_id="c", kind="host", user_message="q", injected_kb=WORDS, status="completed"))
+    await _add(client, ApprovalEvent(conversation_id="c", run_id="run:999", kind="command", target=WORDS, mode="ask",
+                                     decided_by="user", decision="allow", scope="once"),
+               *[ArslanMessage(conversation_id="c", role="arslan", content="a", run_id=run_id, **{name: WORDS})
+                 for name in ("tool_results", "native_turn", "native_receipt")])
+    assert (await run_redact.redact_all())[1] == "erased"
+    assert _bytes_hold(tmp_path) == []
+
+
 async def test_after_the_sweep_the_phone_shows_a_step_without_a_box_and_the_counts_stay(client):
     """What it kept of an old step's own texts goes as the window's does; "0 lines changed" would be false."""
     from server.services import phone_details, phone_reads, tool_review
@@ -372,8 +399,23 @@ async def test_a_mark_that_cant_be_written_does_not_stop_the_deletion(client, mo
     assert (await run_redact.redact_run(other))["outputs"] == "failed" and tool_outputs.copies() == []
 
 
+async def test_a_folder_that_cant_be_read_is_told_and_the_rest_is_erased(client, monkeypatch):
+    run_id, scandir = await _seed(client), os.scandir
+
+    def shut(path="."):
+        if Path(path) == tool_outputs.outputs_dir():
+            raise PermissionError("held")
+        return scandir(path)
+    with monkeypatch.context() as held:
+        held.setattr(os, "scandir", shut)
+        assert (await run_redact.redact_run(run_id))["outputs"] == "failed"
+    async with client.db_maker() as db:
+        assert (await db.get(Run, run_id)).system_prompt is None
+
+
 async def test_a_hands_list_that_cant_be_written_is_told_and_tried_again(client, monkeypatch):
     run_id, other, replace = await _seed(client), await _seed(client, "d"), os.replace
+    tool_outputs.erase(lambda run: run == run_id, keep=set())                  # it left nothing but its entry in that list
 
     def full(source, target):
         if str(target).endswith(".jsonl"):
@@ -386,6 +428,21 @@ async def test_a_hands_list_that_cant_be_written_is_told_and_tried_again(client,
     assert tool_outputs.waiting() == {run_id, other} and tool_outputs.copies() == []
     await run_redact.tidy()
     assert WORDS not in str(hands_service.read_trace()) and list(tool_outputs.outputs_dir().iterdir()) == []
+
+
+async def test_a_hands_list_that_cant_be_read_is_told_and_tried_again(client, monkeypatch):
+    run_id, read = await _seed(client), Path.read_text
+
+    def shut(path, *args, **kwargs):
+        if path.suffix == ".jsonl":
+            raise PermissionError("held")
+        return read(path, *args, **kwargs)
+    with monkeypatch.context() as held:
+        held.setattr(Path, "read_text", shut)
+        assert (await run_redact.redact_run(run_id))["outputs"] == "failed"
+    assert tool_outputs.waiting() == {run_id}
+    await run_redact.tidy()
+    assert WORDS not in str(hands_service.read_trace()) and tool_outputs.waiting() == set()
 
 
 async def test_an_entry_of_the_hands_list_is_found_whatever_its_names_hold(client):
@@ -416,12 +473,24 @@ async def _going(client):
     return await run_recorder.RunRecorder.start(conversation_id="c", spawn_name="Arslan", user_message="hi", kind="host")
 
 
-async def test_a_going_run_keeps_its_copies_until_it_ends(client):
+async def tidy_while_busy(monkeypatch):
+    """What still has to wait is not worked on again each minute."""
+    async def again(runs):
+        raise AssertionError(f"erased again: {runs}")
+    with monkeypatch.context() as watched:
+        watched.setattr(run_redact, "_redact", again)
+        watched.setattr(run_redact.logger, "warning", lambda *said: pytest.fail(str(said)))
+        await run_redact.tidy()
+
+
+@pytest.mark.parametrize("how", ["one", "all"])
+async def test_a_going_run_keeps_its_copies_until_it_ends(client, monkeypatch, how):
     recorder = await _going(client)
     first = _save(recorder.run_id)
-    assert (await run_redact.redact_run(recorder.run_id))["outputs"] == "later" and first.read_text() == WORDS
+    got = await run_redact.redact_all() if how == "all" else (0, (await run_redact.redact_run(recorder.run_id))["outputs"])
+    assert got[1] == "later" and first.read_text() == WORDS
     second = _save(recorder.run_id)
-    await run_redact.tidy()
+    await tidy_while_busy(monkeypatch)
     assert first.exists() and second.exists()
     await recorder.finalize(summary_message_id=None, full_output="done")
     assert list(tool_outputs.outputs_dir().iterdir()) == []
@@ -473,7 +542,7 @@ async def test_a_background_command_keeps_its_log_until_it_ends(client, monkeypa
     assert (await run_redact.redact_run(run_id))["outputs"] == "later"
     assert [path for path, _ in tool_outputs.copies()] == [log]
     os.utime(log, (time.time() - 9 * 86400,) * 2)
-    await run_redact.tidy()
+    await tidy_while_busy(monkeypatch)
     task.log.write(b" more")
     assert log.read_text() == f"{WORDS} more"
     late = _save(run_id)                                               # what the command's own end saves

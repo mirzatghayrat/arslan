@@ -133,7 +133,7 @@ async def record(session: AsyncSession, *, host: str, username: str, command: st
                          username, host, full[:120])
 
 
-async def ran_in(session: AsyncSession, run_id: int) -> bool:
+async def has_commands_of(session: AsyncSession, run_id: int) -> bool:
     """Whether the history has a command this run ran on another machine. A row names no run: it is the run's when it was
     written in the run's conversation while an `ssh_run` step of it was at work, or, for a run that has written no steps
     (it is going, or a crash cut it), while the run was."""
