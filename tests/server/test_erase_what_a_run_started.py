@@ -284,14 +284,22 @@ async def test_a_judgment_of_a_job_that_called_no_tool_names_its_run(client, mod
 
 
 @pytest.mark.parametrize("how", ["one", "all"])
-@pytest.mark.parametrize("when", ["while it went", "after its answer", "while it is judged"])
+@pytest.mark.parametrize("when", ["while it went", "after its answer", "while it is judged", "as it is stored"])
 async def test_what_is_judged_about_a_run_after_its_erase_is_stored_without_texts(client, model, monkeypatch, when, how):
     """Whether a recalled practice was followed is asked after the turn, with the turn's calls."""
     async def adapter():
         return model
     monkeypatch.setattr(judgment, "_adapter", adapter)
-    model.hold["memory.applied" if when != "while it is judged" else TOLD] = gate = asyncio.Event()
+    model.hold[TOLD] = gate = asyncio.Event()
     recorder = await _open()
+
+    async def locked(*args, real=run_redact._erase, **kwargs):
+        ids = await real(*args, **kwargs)                    # it has the write lock, and hasn't said whose texts go
+        gate.set()
+        await asyncio.sleep(0.3)
+        return ids
+    if when == "as it is stored":
+        monkeypatch.setattr(run_redact, "_erase", locked)
 
     async def judged():
         with judgment.of_run(recorder.run_id):
@@ -306,7 +314,7 @@ async def test_what_is_judged_about_a_run_after_its_erase_is_stored_without_text
     if when == "after its answer":
         await erase()
     asking = asyncio.create_task(judged())
-    if when == "while it is judged":
+    if when in ("while it is judged", "as it is stored"):
         await _until(lambda: TOLD in str(model.asked))
         await erase()
     gate.set()
@@ -390,10 +398,11 @@ def _between_batches(monkeypatch, do):
     monkeypatch.setattr(run_redact, "asyncio", SimpleNamespace(sleep=then))            # its only use there
 
 
-@pytest.mark.parametrize("then", ["goes on", "is killed"])
+@pytest.mark.parametrize("then", ["goes on", "is overtaken", "is killed"])
 @pytest.mark.parametrize("how", ["one", "all"])
 async def test_a_job_that_ends_while_the_erase_is_at_it_is_erased_later(client, model, monkeypatch, how, then):
-    """Its run had ended, the job was still being judged when the texts went. "Killed" is before the erase is through."""
+    """Its run had ended, the job was still being judged when the texts went. "Killed" is before the erase is through;
+    "overtaken": the minute's try takes the mark meanwhile."""
     asked, gate, commit, merge = asyncio.Event(), asyncio.Event(), run_redact._commit_erase, db_session.drop_index_pieces
 
     async def judging(job, text):
@@ -418,6 +427,8 @@ async def test_a_job_that_ends_while_the_erase_is_at_it_is_erased_later(client, 
             await _over()
             if then == "is killed":
                 raise KeyboardInterrupt
+            if then == "is overtaken":
+                await run_redact.tidy()
         return await merge(db)
     monkeypatch.setattr(run_redact, "_commit_erase", texts_gone)
     monkeypatch.setattr(db_session, "drop_index_pieces", merging)
@@ -489,9 +500,10 @@ async def test_a_command_whose_end_is_being_told_at_the_click_leaves_no_text(cli
     await run_redact.tidy()                                                            # the minute's try comes too early
     go.set()
     await task.ender
-    await _over()
-    await run_redact.tidy()
-    assert await _said(client) == [] and tool_outputs.waiting() == set() and background_tasks.get("b7") is None
+    if at == "its turn is being woken":                                                # that turn is a job: the next minute
+        await _over()
+        await run_redact.tidy()
+    assert tool_outputs.waiting() == set() and await _said(client) == [] and background_tasks.get("b7") is None
     assert list(tool_outputs.outputs_dir().iterdir()) == []
 
 

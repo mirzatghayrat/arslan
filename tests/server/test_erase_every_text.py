@@ -238,6 +238,17 @@ async def test_an_index_that_cant_be_merged_is_not_told_as_erased_and_keeps_no_f
 
 
 @pytest.mark.parametrize("how", ["one", "all"])
+async def test_a_merge_that_fails_with_no_mark_to_come_back_by_is_told(client, monkeypatch, how):
+    async def fails(db):
+        return False
+    run_id = await _seed(client)
+    monkeypatch.setattr(run_redact.db_session, "drop_index_pieces", fails)
+    monkeypatch.setattr(tool_outputs, "wait", lambda runs: None)                       # the disk is full
+    got = await (run_redact.redact_all() if how == "all" else run_redact.redact_run(run_id))
+    assert (got[1] if how == "all" else got["outputs"]) == "failed"
+
+
+@pytest.mark.parametrize("how", ["one", "all"])
 async def test_after_the_erase_no_text_of_its_tools_or_cards_is_read_back(client, tmp_path, how):
     async with client.db_maker() as db:
         await settings_service._set_raw(db, "show_technical_details", "true")
