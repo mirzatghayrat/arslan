@@ -261,7 +261,7 @@ async def test_an_erase_takes_only_its_own_copies_and_only_what_save_wrote(clien
     (folder / f"{stamp}-0a1b2c3d.txt").symlink_to(outside)
     (folder / f"{stamp}-1a1b2c3d.txt").mkdir()
     (folder / "sub").mkdir()
-    named = [folder / f"{stamp}-2a1b2c3d.md", folder / f"x{stamp}-3a1b2c3d.txt", folder / "sub" / f"{stamp}-4a1b2c3d.txt",
+    named = [folder / f"{stamp}-2a1b2c3d.md", folder / f"{stamp}-6a1b2c3d.txt.bak", folder / f"x{stamp}-3a1b2c3d.txt", folder / "sub" / f"{stamp}-4a1b2c3d.txt",
              folder / f"20260105-120000.run{mine}0-command-5a1b2c3d.txt"]
     for path in named:
         path.write_text("x")
@@ -410,6 +410,9 @@ async def test_a_run_says_whether_the_history_of_other_machines_holds_some_of_it
     async def said(run):
         return [(await client.get(f"/api/v1/runs/{run}{end}")).json()["ssh_history"] for end in ("", "/process")]
     assert await said(run_id) == [True, True] and await said(without) == [False, False]
+    local = await _add(client, Run(conversation_id="c", kind="host", user_message="q", started_at=AT, created_at=AT))
+    await _add(client, _step(local, 0, "run_command"))                       # at work then too, but on this Mac
+    assert await said(local) == [False, False]
     await run_redact.redact_run(run_id)
     assert await said(run_id) == [True, True]
     async with client.db_maker() as db:
