@@ -10,11 +10,23 @@ import pytest
 from sqlalchemy import delete, event, select, update
 
 from arslan.companion.contracts import CheckResult
+from arslan.execution_budget import Budget, Limits
+from arslan.execution_budget import current as current_budget
 from arslan.llm import prices
 from server.db.companion_models import ConversationContext
 from server.db.models import ArslanMessage, Run, RunStep, ScheduledTask, ScheduledTaskRun, UsageLedger
 from server.db.task_models import CompanionTask, TaskAttempt, TaskEvent, TaskRevision
-from server.services import approvals, background_jobs, host_run, progress_page, sub_sessions, task_service, task_validation
+from server.services import (
+    approvals,
+    background_jobs,
+    host_run,
+    personal_context,
+    progress,
+    progress_page,
+    sub_sessions,
+    task_service,
+    task_validation,
+)
 from server.services.progress import _job_stuck
 from server.services.task_repository import TaskError, repository
 from server.services.task_restore import quarantine_sync
@@ -434,7 +446,8 @@ def _task(name, phase, reason, *attempts) -> list:
 #: accept r:458, recover r:618, restore t:45. `boot` is the cancel a background job gets after a cut (background_jobs.py:818).
 #: No step leaves `verifying` or a phase without its status: test_the_table_has_every_attempt_there_can_be.
 #: `-`: that run can't have that attempt. A run's row is closed before its attempt is (host_run.py:91), and at the start all runs
-#: are closed before any attempt (main.py:501); only a cancel is written first, and then the run is stopped (task_service.py:1050).
+#: are closed before any attempt (main.py:501); only a cancel is written first, and then the run is stopped (task_service.py:1050). A time limit cancels the run from
+#: outside, so that one is `cancelled` with an attempt that says `budget`.
 ATTEMPTS = """
 status       | phase        | cut | steps                 | completed | at a limit | failed | cancelled | interrupted | recording
 running      |              |     |                       | running   | running    | failed | user      | cut         | running
@@ -442,21 +455,21 @@ succeeded    | succeeded    |     | succeed               | done      | limit   
 succeeded    | waiting_user |     | review accept         | done      | limit      | failed | -         | -           | -
 waiting_user | waiting_user |     | review                | done      | limit      | failed | -         | -           | -
 waiting_user | waiting_user |     | ask                   | done      | limit      | failed | -         | -           | -
-waiting_user | waiting_user |     | budget                | limit     | limit      | failed | -         | -           | -
-waiting_user | waiting_user |     | stuck                 | blocked   | limit      | failed | -         | -           | -
+waiting_user | waiting_user |     | budget                | limit     | limit      | limit  | limit     | -           | -
+waiting_user | waiting_user |     | stuck                 | blocked   | limit      | blocked | -         | -           | -
 failed       | failed       |     | fail                  | failed    | failed     | failed | -         | -           | -
 interrupted  |              | yes | recover               | cut       | cut        | failed | user      | cut         | -
 cancelled    |              |     | cancel                | user      | user       | failed | user      | cut         | running
 cancelled    | succeeded    |     | succeed restore cancel | done     | limit      | failed | -         | -           | -
 cancelled    | waiting_user |     | review cancel         | done      | limit      | failed | -         | -           | -
-cancelled    | waiting_user |     | stuck cancel          | blocked   | limit      | failed | -         | -           | -
+cancelled    | waiting_user |     | stuck cancel          | blocked   | limit      | blocked | -         | -           | -
 cancelled    | failed       |     | fail cancel           | failed    | failed     | failed | -         | -           | -
 cancelled    |              | yes | recover boot          | cut       | cut        | failed | user      | cut         | -
 cancelled    |              | yes | recover cancel        | cut       | cut        | failed | user      | cut         | -
 restored     |              |     | restore               | ended     | limit      | failed | user      | cut         | -
 restored     | succeeded    |     | succeed restore       | done      | limit      | failed | -         | -           | -
 restored     | waiting_user |     | review accept restore | done      | limit      | failed | -         | -           | -
-restored     | waiting_user |     | stuck restore         | blocked   | limit      | failed | -         | -           | -
+restored     | waiting_user |     | stuck restore         | blocked   | limit      | blocked | -         | -           | -
 restored     | failed       |     | fail restore          | failed    | failed     | failed | -         | -           | -
 restored     |              | yes | recover restore       | cut       | cut        | failed | user      | cut         | -
 """
@@ -603,6 +616,52 @@ async def test_a_turn_whose_check_broke_after_its_run_ended_is_not_done(world, m
         task = (await db.execute(select(CompanionTask))).scalar_one()
     assert set((await _told(world)).values()) == {SAYS[says]}
     assert _job_stuck(task) == {"cut": "interrupted", "user": "stopped"}.get(says, says)
+
+
+@pytest.mark.parametrize("driver", [{"kind": "background"}, None])
+@pytest.mark.parametrize("broken,recorded,says", [
+    ("clock", ("cancelled", "wall_seconds"), ("stopped", "limit", "wall_seconds")),
+    ("count", ("failed", "tool_calls"), ("stopped", "limit", "tool_calls")),
+    ("memory", ("failed", None), ("stopped", "blocked", "task_memory_changed"))])
+async def test_a_limit_that_ended_the_run_itself_is_told_as_one(world, driver, broken, recorded, says):
+    """A whole turn: the clock cancels it, as the user's stop does; a count, or a memory changed under it, raises out of it."""
+    async def turn(conversation, message, emit):
+        async def body(sink):
+            if broken == "clock":
+                await asyncio.sleep(60)
+            if broken == "count":
+                current_budget().stop("tool_calls")
+            raise TaskError("task_memory_changed")
+        return await host_run.execute(conversation, message, emit, body)
+    world.now = datetime.utcnow()
+    await world.add(ArslanMessage(conversation_id="live", role="user", content="Create a verified result"))
+    context = personal_context.TaskMemoryContext(task_id="live-task", run_id="initial", conversation_id="live")
+    with pytest.raises((Exception, asyncio.CancelledError)), personal_context.bind(context):
+        await task_service.run_turn(turn, "live", "Create a verified result", lambda event: None, _driver=driver,
+                                    _budget=Budget(limits=Limits(wall_seconds=0.5)) if broken == "clock" else None)
+    async with world.maker() as db:
+        run = (await db.execute(select(Run))).scalar_one()
+        assert (run.status, (run.execution_budget or {}).get("stop_reason")) == recorded
+        if broken != "memory":                          # the run alone doesn't say it, so a chat turn's card reads "failed" there
+            assert set((await progress.stuck(db, world.now)).why.values()) == {"blocked"}
+    [row] = (await world.list())["rows"]
+    assert (row["state"], row["reason"]["code"], row["reason"]["detail"]) == says
+
+
+@pytest.mark.parametrize("status,limit,says", [("cancelled", "wall_seconds", "limit"), ("failed", "tool_calls", "limit"),
+                                               ("cancelled", None, "user"), ("failed", None, "failed")])
+async def test_where_the_attempt_no_longer_says_how_the_run_says_whether_a_limit_ended_it(world, status, limit, says):
+    run_id = await _attempt(world, "job", "restore", status=status, execution_budget=limit and {"stop_reason": limit},
+                            error_kind="HostError" if status == "failed" else None)
+    assert await _told(world) == {run_id: SAYS[says]}
+
+
+@pytest.mark.parametrize("later", ["cancel", "resume", "restore", "revise cancel"])
+async def test_an_attempt_a_backup_caught_at_work_is_ended_whatever_the_user_does_after(world, later):
+    run_id = await _attempt(world, "job", "restore")
+    for step in later.split():
+        await _step(world, "job", step)
+        assert await _told(world) == {run_id: SAYS["ended"]}
 
 
 @pytest.mark.parametrize("later", ["resume", "revise", "revise park", "cancel", "restore"])

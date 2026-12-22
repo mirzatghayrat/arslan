@@ -291,8 +291,9 @@ async def test_an_old_cut_step_does_not_say_that_something_was_erased(world):
 
 
 @pytest.mark.parametrize("detail,about,hidden", [
-    ("x" * 487 + " --key sk-ant", "x" * 487 + " --key", None), ("y" * 499, "y" * 499, None), ("z" * 500, None, "not_available")],
-    ids=["words", "whole", "one word"])
+    ("x" * 487 + " --key sk-ant", "x" * 487 + " --key", None), ("y" * 499, "y" * 499, None), ("z" * 500, None, "not_available"),
+    (" " + "x" * 486 + " --key sk-ant", "x" * 486 + " --key", None), ("\n" + "x" * 486 + " --key sk-ant", "x" * 486 + " --key", None)],
+    ids=["words", "whole", "one word", "a space first", "a line break first"])
 async def test_the_last_word_of_a_text_the_ledger_cut_is_not_given(world, detail, about, hidden):
     """It can be the first part of a key, which no longer looks like one."""
     root = await world.run()

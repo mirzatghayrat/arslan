@@ -270,11 +270,19 @@ def _reason(code: str, detail: str | None = None, text: str | None = None) -> di
 
 
 def _ended(run, attempts: dict[int, tuple[str, dict | None]]) -> tuple[str, dict | None]:
-    """A run's state and why. How its own record says it broke off stands; one that got to its end is as its attempt is
-    (`_attempts`). A crash reads `stopped`, as on the usage page; so does a run a limit cut short, though its status says
+    """A run's state and why. How its own record says it broke off stands, unless its attempt says that a limit or a block
+    ended it: those reach the run as a cancel or an error. One that got to its end is as its attempt is (`_attempts`). A
+    crash reads `stopped`, as on the usage page; so does a run a limit cut short, though its status says
     completed."""
     if run.status == "recording":
         return "running", None
+    state, reason = attempts.get(run.id, ("done", None))
+    if run.status in ("cancelled", "failed"):
+        code = reason and reason["code"]
+        if code == "limit" or state == "ended" and run.stop_reason:
+            return "stopped", _reason("limit", run.stop_reason)
+        if code == "blocked":
+            return state, reason
     if run.status == "cancelled":
         return "stopped", _reason("user")
     if run.status == "interrupted":
@@ -284,7 +292,6 @@ def _ended(run, attempts: dict[int, tuple[str, dict | None]]) -> tuple[str, dict
             return "failed", _reason("broke_off", None, run.error_text)
         provider = _provider_problem(run.error_text)
         return "failed", _reason("provider" if provider else "error", provider, run.error_text)
-    state, reason = attempts.get(run.id, ("done", None))
     if run.stop_reason and (state in ("done", "ended") or reason is not None and reason["code"] in ("limit", "blocked")):
         return "stopped", _reason("limit", run.stop_reason)
     return state, reason
@@ -316,7 +323,7 @@ async def _attempts(db, since: datetime) -> dict[int, tuple[str, dict | None]]:
     for attempt, kind, payload in (await db.execute(
             select(TaskEvent.attempt_id, TaskEvent.kind, TaskEvent.payload)
             .join(CompanionTask, CompanionTask.id == TaskEvent.task_id).where(CompanionTask.updated_at >= since, TaskEvent.kind.in_(
-                ("state_changed", "process_interrupted", "cancel_requested", "human_acceptance"))).order_by(TaskEvent.sequence))).all():
+                ("state_changed", "process_interrupted", "cancel_requested", "backup_restored", "human_acceptance"))).order_by(TaskEvent.sequence))).all():
         if kind == "human_acceptance":
             accepted.add(attempt)
         else:
@@ -331,6 +338,8 @@ async def _attempts(db, since: datetime) -> dict[int, tuple[str, dict | None]]:
             continue
         if kind is None:
             told = ("running" if status == "running" else "ended", None)
+        elif kind == "backup_restored" and end["phase"] != "cancelled":
+            told = "ended", None
         elif kind != "state_changed":
             told = "stopped", _reason("interrupted" if kind == "process_interrupted" else "user")
         elif end["phase"] == "failed":
@@ -764,7 +773,7 @@ def _card(event, part, *, withheld: str | None) -> dict:
     """An answered card. Its sentence isn't kept: what it was about is the ledger's text, or its target where that names a
     thing and not a rule."""
     named = not event.target.startswith(("rules:", "text:", "unsandboxed:", "*"))
-    about, hidden = _shown(_ledger(event.detail.strip() or (event.target if named else "")), withheld)
+    about, hidden = _shown(_ledger(event.detail if event.detail.strip() else event.target if named else ""), withheld)
     if not about and hidden is None:
         about, hidden = None, "not_available" if event.target else "erased"      # a card always had a target; an erase takes it
     return {"kind": "card", "at": run_process.utc(event.created_at - timedelta(milliseconds=event.wait_ms or 0)),
