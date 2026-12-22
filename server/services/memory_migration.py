@@ -69,6 +69,7 @@ def _time(value):
 
 def migrate_legacy_sync(connection, *, fault_after: int | None = None) -> dict:
     """Run inside the caller's transaction; fault_after is for crash-injection tests."""
+    from server.services.memory_restore import apply_pending_guard_sync, is_restored_sync, stored_rows
     for model in (Project, MemoryEntry, MemoryRevision, MemorySource,
                   MemoryStoreState, MemoryMigrationReport, MemorySuppression):
         model.__table__.create(connection, checkfirst=True)
@@ -81,7 +82,6 @@ def migrate_legacy_sync(connection, *, fault_after: int | None = None) -> dict:
         ))
         state = connection.execute(stored_rows(connection, MemoryStoreState)).mappings().one()
     namespace = uuid.UUID(state["instance_id"])
-    from server.services.memory_restore import apply_pending_guard_sync, is_restored_sync, stored_rows
     restored = is_restored_sync(connection)
     if state["phase"] == "active":
         apply_pending_guard_sync(connection)
