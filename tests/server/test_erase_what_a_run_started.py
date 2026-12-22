@@ -19,7 +19,7 @@ from server.db.models import (ArslanMessage, CompanionTask, Judgment, Run, RunSt
                               TaskRevision)
 from server.orchestrator import memory, run_trace, tool_loop, untrusted
 from server.registry import task_tools
-from server.services import (approvals, background_jobs, background_tasks, checkpoints, execution_context, hands_service, judgment, permissions,
+from server.services import (approvals, background_jobs, background_tasks, checkpoints, execution_context, hands_service, judgment, lessons, permissions,
                              personal_context, phone_reads, proactive_detectors, run_reaper, run_recorder, run_redact, runtime_messages, scheduler,
                              sub_sessions, task_service, tool_outputs)
 from tests.server import test_erase_every_column as columns
@@ -193,7 +193,7 @@ async def _killed():
     cut = [job.task for job in background_jobs.unreported()]
     background_jobs._jobs.clear()
     run_redact._going.clear()
-    run_redact._were_going.clear()
+    run_redact._erased.clear()
     await run_reaper.mark_interrupted_runs()
     await task_service.recover_interrupted()
     assert await background_jobs.report_interrupted() == len(cut)
@@ -281,6 +281,38 @@ async def test_a_judgment_of_a_job_that_called_no_tool_names_its_run(client, mod
     assert judged.run_id == run.id and TOLD in str(judged.state)
     await _erase(client, run_id)
     assert await _said(client) == []
+
+
+@pytest.mark.parametrize("how", ["one", "all"])
+@pytest.mark.parametrize("when", ["while it went", "after its answer", "while it is judged"])
+async def test_what_is_judged_about_a_run_after_its_erase_is_stored_without_texts(client, model, monkeypatch, when, how):
+    """Whether a recalled practice was followed is asked after the turn, with the turn's calls."""
+    async def adapter():
+        return model
+    monkeypatch.setattr(judgment, "_adapter", adapter)
+    model.hold["memory.applied" if when != "while it is judged" else TOLD] = gate = asyncio.Event()
+    recorder = await _open()
+
+    async def judged():
+        with judgment.of_run(recorder.run_id):
+            await lessons.record_applied([{"id": 1, "text": "Look first"}], [
+                {"tool": "run_command", "args": {"command": TOLD}, "result": {"ok": True}}], ok=True, conversation_id="c")
+
+    async def erase():
+        await client.post("/api/v1/runs/redact-all" if how == "all" else f"/api/v1/runs/{recorder.run_id}/redact")
+    if when == "while it went":
+        await erase()
+    await _close(recorder)
+    if when == "after its answer":
+        await erase()
+    asking = asyncio.create_task(judged())
+    if when == "while it is judged":
+        await _until(lambda: TOLD in str(model.asked))
+        await erase()
+    gate.set()
+    await asking
+    [row] = await _rows(client, Judgment, Judgment.point == "memory.applied")
+    assert row.run_id == recorder.run_id and row.ref == "lesson:1" and await _said(client) == []
 
 
 async def test_the_note_of_a_job_out_of_budget_loses_the_goal_and_an_answer_keeps_its_words(client, model, monkeypatch):

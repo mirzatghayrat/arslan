@@ -546,4 +546,4 @@ def _no_run_erased_while_going():
     """Which runs were erased before they ended is kept in memory by their ids, and each test's database hands out the same."""
     from server.services import run_redact
     run_redact._going.clear()
-    run_redact._were_going.clear()
+    run_redact._erased.clear()

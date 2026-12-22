@@ -55,7 +55,7 @@ _CODE = re.compile(r"(?=.{1,40}$)(?:[a-z]+(?:[._][a-z]+)*|[A-Z]+(?:_[A-Z]+)*)")
 
 #: The runs erased while they were going. In memory: no run outlives this process, and one a crash cut writes no steps.
 _going: set[int] = set()
-_were_going: set[int] = set()                   # and those of them that have ended
+_erased: set[int] = set()                       # and every run erased since the start
 
 #: No run has this number: its mark says that the search index still has to be merged after "all".
 _INDEX = 0
@@ -69,16 +69,15 @@ def erased_going(run_id: int) -> bool:
     return run_id in _going
 
 
-def erased_before_its_end(run_id: int | None) -> bool:
+def was_erased(run_id: int | None) -> bool:
     """For who writes about a run after it: its text must not come back."""
-    return run_id in _going or run_id in _were_going
+    return run_id in _erased
 
 
 async def ended(run_id: int) -> None:
     """The run ended, and what it wrote is committed: one erased meanwhile loses the rest too."""
     if run_id in _going:
         _going.discard(run_id)
-        _were_going.add(run_id)
         await resume({run_id})
 
 
@@ -116,6 +115,7 @@ async def erase(db, runs: set[int] | None) -> set[int]:
     messages = of(ArslanMessage.run_id)
     cards = of(ApprovalEvent.run_id, "run:{}".format, select(literal("run:") + cast(Run.id, String)))
     ids = await _erase(db, of(Run.id), messages, cards, clear=_without_texts)
+    _erased.update(ids)
     _going.update((await db.execute(select(Run.id).where(of(Run.id), Run.status == "recording"))).scalars())
     await db.execute(update(Run).where(of(Run.id)).values(error_text=None))
     # The run's own copy of its answer stays only where the chat shows the same text. One pass over the answers.

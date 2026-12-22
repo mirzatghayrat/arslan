@@ -324,7 +324,7 @@ async def record_outcome(task_id: int, ok: bool, *, row_id: int,
     task failure — the cancel path passes False so the row still finalizes as
     error/'cancelled by user' but never advances the 3-fail auto-pause counter."""
     from server.services import run_redact
-    if run_redact.erased_before_its_end(run_id):
+    if run_redact.was_erased(run_id):
         reason = run_redact.ERASED
     now = datetime.utcnow()
     notify: tuple[str, str] | None = None  # (conversation_id, task_name)
