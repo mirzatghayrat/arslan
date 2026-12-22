@@ -110,7 +110,10 @@ describe("the pill", () => {
   it("a sub-session narrowed by its parent says so under the menu (Q4)", async () => {
     api.get.mockResolvedValue(state({ own: "full_access", chosen: "ask", mode: "ask" }));
     render(<Harness id="conv-1" />);
-    await waitFor(() => expect(pill().textContent).toContain("modes.ask"));
+    // Not the label: the default is "ask" here, so it reads the same before the server answers, and a menu opened
+    // before the narrowed answer closes when it comes.
+    await waitFor(() => expect(pill().className).not.toContain("opacity-60"));
+    expect(pill().textContent).toBe("modes.ask");
     open();
     expect(screen.getByTestId("permission-mode-narrowed").textContent).toBe("modes.narrowed");
   });
