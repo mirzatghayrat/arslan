@@ -1207,8 +1207,8 @@ def changes(run_id: int, not_before: float) -> dict | None:
     (`not_saved`) are not. `.git` is left out (it goes back whole); paths are relative to their folder, with
     the folder alongside. HR-2b: a CI file (`run_later.is_ci_file`, run by the CI service after a push) is marked
     `ci: true`. v0.1.66: each path says how sure it is that the run wrote it (`by`, and its `group`: CERTAIN's
-    comment), the certain ones first and the new files an undo leaves ("new") last; a run recorded before has none and is `legacy` (its list is everything that changed in the folder while it ran). One
-    manifest read; a caller runs it off the event loop."""
+    comment), the certain ones first and the new files an undo leaves ("new") last; a run recorded before has none and
+    is `legacy` (its list is everything that changed in the folder while it ran). One manifest read; a caller runs it off the event loop."""
     from server.services import run_later
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
@@ -1453,7 +1453,8 @@ def _over(records: list[dict], add: set[tuple[str, str]]) -> dict[tuple[str, str
     """The saved files whose going back moves a version to the Trash that a later one of these runs' commands left, as
     (folder, path): which of `records` puts it back. Follows the undo, newest run first, with `add` ticked; a file is
     known here by size and time, or by content once a run has put it back."""
-    made = {(entry["path"], rel) for data in records[1:] for entry in data["roots"] for rel in entry.get("in_command", ())}
+    made = {(entry["path"], rel) for data in records[1:] for entry in data["roots"]
+            for rel in entry.get("in_command", ())}
     later, here, found = {}, {}, {}
     for n in [*range(1, len(records)), 0] if made else ():
         data, done = records[n], set(records[n].get("restored_paths", []))
@@ -1469,7 +1470,8 @@ def _over(records: list[dict], add: set[tuple[str, str]]) -> dict[tuple[str, str
                     def same(one): return (one["sha256"] if one else None) == here[pair]
                 else:
                     st = _stat(os.path.join(*pair))
-                    def same(one): return (st and (st.st_size, st.st_mtime_ns)) == (one and (one["size"], one["mtime_ns"]))
+                    def same(one, st=st):
+                        return (st and (st.st_size, st.st_mtime_ns)) == (one and (one["size"], one["mtime_ns"]))
                 if same(state["now"]):
                     here[pair] = state["saved"]
                 elif state["saved"] is not None and any(same(one) for one in later.get(pair, ())):
@@ -1499,7 +1501,7 @@ def _kept(records: list[dict], back: set[tuple[str, str]]) -> dict[str, list[dic
                 continue
             for one in entry.get("held", ()):
                 pair = entry["path"], one["path"]
-                if pair in back or os.path.lexists(os.path.join(*pair)):     # else the user renamed it back, or deleted it
+                if pair in back or os.path.lexists(os.path.join(*pair)):     # else renamed back, or deleted
                     found["renamed" if one["renamed"] else "maybe"][pair] = {
                         "folder": pair[0], "path": pair[1], "from": one["from"]}
             now, once = (_selected(data, entry, [], add) for add in ([], boxes))
@@ -1782,8 +1784,8 @@ def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = N
                  add: list[tuple[str, str]] | None = None, every: bool = False, later: _Later | None = None) -> dict:
     # `left`: what this undo did not select (D1: not certain and not ticked, or unticked), left as it is. `replaced`: the paths whose version a put-back replaced;
     # `trash`: every version this undo moved to the Trash (a replaced one, a made file, `.git`), by its name there.
-    # `gone`: those of `not_saved` that the run deleted. `again`: the saved files that couldn't go back because something
-    # else is there now; their text is only in this run's copy, so the run stays undoable for them.
+    # `gone`: those of `not_saved` that the run deleted. `again`: the saved files that couldn't go back because
+    # something else is there now; their text is only in this run's copy, so the run stays undoable for them.
     # `held`: what it left because it is, or may be, the only copy of a file that wasn't saved (`_origin`); `only_copy`:
     # what it moved to the Trash that may be one, by its name there, since a saved file goes back in its place.
     # `unconfirmed` (#1161): a failed path that did move to the Trash, where what is under that name now isn't the item

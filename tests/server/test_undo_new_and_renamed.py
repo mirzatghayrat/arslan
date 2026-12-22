@@ -212,8 +212,8 @@ async def test_undoing_later_turns_too_never_reaches_one(top):
 def _texts(top: Path, tmp_path: Path, out: dict) -> tuple[dict[str, str], list[str]]:
     """Every file of the folder with its text, and the texts this undo put in the Trash."""
     trash = tmp_path / "home" / ".Trash"
-    return {str(p.relative_to(top)): p.read_text() for p in top.rglob("*") if p.is_file() and p.name != "do.sh"}, sorted(
-        (trash / name).read_text() for run in out["runs"] for name in run["trash"].values())
+    files = {str(p.relative_to(top)): p.read_text() for p in top.rglob("*") if p.is_file() and p.name != "do.sh"}
+    return files, sorted((trash / name).read_text() for run in out["runs"] for name in run["trash"].values())
 
 
 LATER_LEFT = {
@@ -282,7 +282,8 @@ async def _an_only_copy(top: Path, tmp_path: Path) -> None:
     await _turn(20, top, "mv .env notes.md")
 
 
-@pytest.mark.parametrize("then", [_saves_between, _saves_after, _turn_undone_before, _turn_in_a_folder_above, _an_only_copy])
+@pytest.mark.parametrize("then", [
+    _saves_between, _saves_after, _turn_undone_before, _turn_in_a_folder_above, _an_only_copy])
 async def test_nothing_else_is_ever_replaced_and_the_turn_stays_open(top, tmp_path, then):
     """What the user saved after the turn, also while a later one ran, and what a turn left that isn't undone in the
     same click: it stays, byte for byte. The saved text isn't lost either: with that file moved away it goes back."""
@@ -322,7 +323,7 @@ async def test_a_file_the_user_changed_after_the_turn_gives_way_only_once_it_is_
 
 async def test_the_sheet_follows_the_later_turns_one_by_one(top, tmp_path):
     """Three turns after it: a file tool's edit on what a command left, then a deletion. The path isn't there now, and
-    the command's text goes to the Trash. In the middle one's own sheet it is this turn's; in the first's, a later one's."""
+    the command's text goes to the Trash. In the middle one's own sheet it is this turn's; in the first's, a later's."""
     (top / "keep.txt").write_text("k")
     (top / "notes.md").write_text("notes")
     (top / "draft.md").write_text("draft")
@@ -370,7 +371,8 @@ async def test_every_listed_box_has_its_name_with_hundreds_written_over(top, mon
 
 async def test_a_folder_undo_leaves_out_is_named_when_the_turn_made_it(top):
     info = await _turn(19, top, "mkdir -p web/node_modules/m && echo x > web/node_modules/m/i.js")
-    assert "node_modules" in info["excluded"] and not any("node_modules" in path for path in _paths(info["listed"]["new"]))
+    assert "node_modules" in info["excluded"]
+    assert not any("node_modules" in path for path in _paths(info["listed"]["new"]))
 
 
 async def test_a_repository_made_while_the_turn_ran_cant_be_ticked(top):

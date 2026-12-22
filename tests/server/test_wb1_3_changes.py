@@ -75,7 +75,7 @@ async def test_each_turn_lists_its_paths_and_what_happened_to_them_newest_first(
     assert body["turns"][1]["paths"] == [
         {"folder": str(ws), "path": "notes.md", "kind": "edited", "by": "changed", "group": "changed"},
         {"folder": str(ws), "path": "old.txt", "kind": "deleted", "by": "changed", "group": "changed"},
-        {"folder": str(ws), "path": "new.txt", "kind": "made", "by": "changed", "group": "new"}]     # no tick in the box
+        {"folder": str(ws), "path": "new.txt", "kind": "made", "by": "changed", "group": "new"}]
     assert body["turns"][0]["paths"] == [{"folder": str(ws), "path": "new.txt", "kind": "edited", "by": "changed", "group": "changed"}]
     assert body["turns"][0]["undone"] is False and body["turns"][0]["at"]
 
