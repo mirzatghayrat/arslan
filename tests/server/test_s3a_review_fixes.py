@@ -156,24 +156,23 @@ async def test_the_reproduction_a_file_that_failed_to_copy_is_never_trashed(ws, 
 
 
 def _half_then_fail(name):
-    real = shutil.copy2
+    real = shutil.copyfileobj
 
-    def copy(src, dst, **kw):
-        if str(src).endswith(name):
-            with open(dst, "wb") as f:
-                f.write(open(src, "rb").read()[:100])
-            raise OSError(errno.ENOSPC, "No space left on device", str(dst))
-        return real(src, dst, **kw)
+    def copy(src, dst, *rest):
+        if f".{name}." in str(dst.name):
+            dst.write(src.read(100))
+            raise OSError(errno.ENOSPC, "No space left on device", str(dst.name))
+        return real(src, dst, *rest)
     return copy
 
 
 async def test_a_copy_that_fails_halfway_never_puts_half_a_file_back(ws, monkeypatch):
-    """⓪Plan's re-check: copy2 writes the target before it can fail (ENOSPC, EIO, copystat); the partial
+    """⓪Plan's re-check: a copy writes the target before it can fail (ENOSPC, EIO); the partial
     file stayed in the copy, read as changed by the run, and undo wrote it over an untouched file."""
     monkeypatch.setattr(checkpoints, "sys", types.SimpleNamespace(platform="linux"))   # the copy path
     (ws / "doc.txt").write_text("the whole document, untouched by the run\n" * 50)
     whole = (ws / "doc.txt").read_text()
-    monkeypatch.setattr(checkpoints.shutil, "copy2", _half_then_fail("doc.txt"))
+    monkeypatch.setattr(checkpoints.shutil, "copyfileobj", _half_then_fail("doc.txt"))
     await checkpoints.ensure(77, [ws])
     (ws / "notes.md").write_text("after")
     await checkpoints.finish(77)
@@ -187,7 +186,7 @@ async def test_a_left_out_file_that_fails_halfway_is_not_put_back_over_the_runs_
     (ws / "node_modules").mkdir()
     lib = ws / "node_modules" / "lib.js"
     lib.write_text("module.exports = 1;\n" * 40)
-    monkeypatch.setattr(checkpoints.shutil, "copy2", _half_then_fail("lib.js"))
+    monkeypatch.setattr(checkpoints.shutil, "copyfileobj", _half_then_fail("lib.js"))
     await checkpoints.ensure(78, [ws], written=lib)
     lib.write_text("changed by the run")
     await checkpoints.finish(78)

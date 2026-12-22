@@ -821,10 +821,11 @@ def test_a_link_anywhere_on_the_path_is_refused(tmp_path):
     assert hands_tools._look(tmp_path / "via" / "a.txt") == "other"
 
 
-async def test_a_secret_name_outside_is_refused_before_its_card(home, hands, asks, in_job, opener):
-    (home["home"] / "Movies" / "id_rsa.txt").write_text("k")
+@pytest.mark.parametrize("name", ["id_rsa.txt", "id_r\u017fa.txt"])
+async def test_a_secret_name_outside_is_refused_before_its_card(home, hands, asks, in_job, opener, name):
+    (home["home"] / "Movies" / name).write_text("k")
     seen, _ = asks
-    result = await _open("~/Movies/id_rsa.txt")
+    result = await _open(f"~/Movies/{name}")
     assert result["code"] == "path_refused" and seen == [] and opener == [], result
 
 
