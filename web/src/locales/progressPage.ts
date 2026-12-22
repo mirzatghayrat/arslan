@@ -1,4 +1,6 @@
 /** The progress page (docs/specs/2026-12-22-progress-page.md). Six languages; plural forms (_one/_other) as i18next picks them. */
+import { progressTaskMessages as task } from "./progressTask";
+
 type Messages = Record<string, string>;
 
 const en: Messages = {
@@ -445,4 +447,8 @@ const fr: Messages = {
   emptyBody: "Ce que vous demandez à Arslan apparaît ici : le résultat, ce qui a changé et le coût.",
 };
 
-export const progressPageMessages = { en, zh, ja, es, de, fr };
+/** The list's texts, and one task's (progressTask.ts). */
+export const progressPageMessages = {
+  en: { ...en, ...task.en }, zh: { ...zh, ...task.zh }, ja: { ...ja, ...task.ja },
+  es: { ...es, ...task.es }, de: { ...de, ...task.de }, fr: { ...fr, ...task.fr },
+};

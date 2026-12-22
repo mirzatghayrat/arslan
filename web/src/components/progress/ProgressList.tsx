@@ -1,8 +1,6 @@
 /**
  * The progress page's list (docs/specs/2026-12-22-progress-page.md, 2.1): what waits for the user, the last 7 or 30 days as one square
  * per task, and the tasks by day. It draws what `useProgressList` answers and never answers a card itself.
- *
- * Not on screen yet: the page takes the old one's place together with the one-task view, so that a row has somewhere to open.
  */
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -11,7 +9,7 @@ import type { ProgressDay, ProgressDays, ProgressList as Listing, ProgressMoney,
 import type { ProgressListView } from "../../hooks/useProgress";
 import { uiDate, uiLocale } from "../../lib/localeFormatting";
 import { fmtUsd } from "../../lib/usageFormat";
-import { costWords, dayKey, localDay, reasonWords, span, StateMark, type Words } from "./parts";
+import { Again, Blank, costWords, dayKey, localDay, Quiet, reasonOwnWords, reasonWords, span, StateMark, Waits, type Words } from "./parts";
 
 const STATES: ProgressState[] = ["done", "running", "waiting", "stopped", "failed", "ended"];
 /** The most squares one day's column draws; the rest is a number on top. */
@@ -23,9 +21,11 @@ interface Props {
   view: ProgressListView;
   onOpenRun: (runId: number) => void;
   onOpenConversation: (conversationId: string) => void;
+  /** What else waits for the user, above the list (AlsoWaiting). */
+  also?: ReactNode;
 }
 
-export default function ProgressList({ days, onDays, view, onOpenRun, onOpenConversation }: Props) {
+export default function ProgressList({ days, onDays, view, onOpenRun, onOpenConversation, also }: Props) {
   const { t } = useTranslation();
   const w: Words = (key, values) => t(`progressPage.${key}`, values ?? {});
   const { list } = view;
@@ -43,6 +43,7 @@ export default function ProgressList({ days, onDays, view, onOpenRun, onOpenConv
         </div>
       </header>
       {view.stale && <p role="status" className="mt-3 text-[12.5px] text-muted-foreground">{w("stale")} <Again onClick={view.reload}>{w("retry")}</Again></p>}
+      {also}
       {view.status === "error" ? (
         <Blank title={w("errorTitle")} body={w("errorBody")}><Quiet onClick={view.reload}>{w("retry")}</Quiet></Blank>
       ) : !list ? <p role="status" className="py-20 text-center text-muted-foreground">{w("loading")}</p>
@@ -104,16 +105,8 @@ function WaitingRow({ ask, w, onOpen }: { ask: ProgressWaiting; w: Words; onOpen
   const { i18n } = useTranslation();
   const since = ask.since ? w("waitingFor", { time: span(Date.now() - uiDate(ask.since).getTime(), i18n.language) }) : "";
   const { conversation_id } = ask;
-  return (
-    <div data-testid="progress-waiting" className="mt-5 flex flex-wrap items-start gap-3 rounded-[14px] px-4 py-3.5" style={{ background: "color-mix(in srgb, var(--color-info) 7%, transparent)" }}>
-      <span aria-hidden="true" className="ml-[3px] mr-1 mt-1.5 h-2 w-2 shrink-0 rounded-full bg-info" style={{ boxShadow: "0 0 0 3px color-mix(in srgb, var(--color-info) 24%, transparent)" }} />
-      <div className="min-w-0 flex-1">
-        <p className="break-words font-semibold">{ask.title ?? w("titleHidden")}</p>
-        <p className="mt-px break-words text-muted-foreground">{[ask.ask ?? w("askHidden"), ask.more > 0 ? w("askMore", { count: ask.more }) : "", since].filter(Boolean).join(w("comma"))}</p>
-      </div>
-      {conversation_id && <Quiet onClick={() => onOpen(conversation_id)}>{w("goToQuestion")}</Quiet>}
-    </div>
-  );
+  return <Waits testId="progress-waiting" title={ask.title ?? w("titleHidden")} open={conversation_id ? () => onOpen(conversation_id) : undefined} button={w("goToQuestion")}
+    body={[ask.ask ?? w("askHidden"), ask.more > 0 ? w("askMore", { count: ask.more }) : "", since].filter(Boolean).join(w("comma"))} />;
 }
 
 /** One column a day, one square a task. The squares are for the pointer; the rows below open the same tasks from the keyboard, and each
@@ -164,7 +157,7 @@ const ROW = "-mx-2.5 flex min-h-[42px] w-[calc(100%+20px)] items-center gap-3 ro
 
 function TaskRow({ row, w, onOpen }: { row: ProgressRow; w: Words; onOpen: (runId: number) => void }) {
   const { i18n } = useTranslation();
-  const note = [row.title === null ? w("titleHiddenWhy") : "", reasonWords(row, w) ?? ""].filter(Boolean).join(w("comma"));
+  const note = [row.title === null ? w("titleHiddenWhy") : "", reasonWords(row, w) ?? "", row.reason?.code === "blocked" ? reasonOwnWords(row.reason) ?? "" : ""].filter(Boolean).join(w("comma"));
   const tag = row.origin === "scheduled" ? w("tagScheduled") : row.origin === "summary" ? w("tagSummary") : "";
   const time = row.state === "running" ? w("soFar", { time: span(Date.now() - uiDate(row.started_at).getTime(), i18n.language) })
     : row.duration_ms === null ? "" : span(row.duration_ms, i18n.language);
@@ -174,7 +167,7 @@ function TaskRow({ row, w, onOpen }: { row: ProgressRow; w: Words; onOpen: (runI
       <span className="sr-only">{w(`state_${row.state}`)}{w("comma")}</span>
       <span className="min-w-0 flex-1">
         <span className={`block truncate ${row.title === null ? "text-muted-foreground" : ""}`}>{row.title ?? w("titleHidden")}</span>
-        {note && <span className="block text-[12px] leading-[17px] text-muted-foreground">{note}</span>}
+        {note && <span className="line-clamp-2 text-[12px] leading-[17px] text-muted-foreground">{note}</span>}
       </span>
       {tag && <span className="shrink-0 rounded-[5px] bg-fill px-1.5 py-px text-[11.5px] text-muted-foreground">{tag}</span>}
       <Figures time={time} cost={costWords(row, w)} />
@@ -228,16 +221,4 @@ function weeks(rows: ProgressRow[], list: Listing, locale: string) {
 
 function DayHead({ children }: { children: ReactNode }) {
   return <h2 className="mb-1 mt-7 text-[12px] font-medium text-muted-foreground">{children}</h2>;
-}
-
-function Quiet({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return <button type="button" onClick={onClick} className="h-8 shrink-0 whitespace-nowrap rounded-[9px] bg-background px-3 font-semibold shadow-[inset_0_0_0_1px_var(--color-border)] hover:bg-surface-raised">{children}</button>;
-}
-
-function Again({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return <button type="button" onClick={onClick} className="underline underline-offset-2 hover:text-foreground">{children}</button>;
-}
-
-function Blank({ title, body, children }: { title: string; body: string; children?: ReactNode }) {
-  return <div role="status" className="px-6 pb-16 pt-[88px] text-center text-muted-foreground"><p className="mb-1 text-[16px] font-semibold text-foreground">{title}</p><p>{body}</p>{children && <div className="mt-[18px] text-foreground">{children}</div>}</div>;
 }
