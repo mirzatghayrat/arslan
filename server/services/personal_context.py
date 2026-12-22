@@ -419,7 +419,13 @@ async def assemble(query: str = "", *, context: TaskMemoryContext | None = None,
         # Permission filtering precedes every ranking and token-budget operation.
         rows = _once_each((await db.execute(statement)).all())
         indexed = set() if browse else await _indexed_matches(db, rows, terms)
+        past = await _past_review(db, ctx, now, rows, browse, terms)
+    receipt = receipt.model_copy(update={"eligible": len(rows), "past_review": past})
     return _render(rows, indexed, browse, terms, limit_tokens, receipt, ctx, leave_out)
+
+
+def _words_key(entry):
+    return entry.kind, entry.scope_kind, entry.scope_id, entry.normalized_hash
 
 
 def _once_each(rows):
@@ -428,7 +434,7 @@ def _once_each(rows):
     admitted by the same rule, so neither reads as less restricted than the context allows."""
     seen, kept = set(), []
     for entry, revision in sorted(rows, key=lambda pair: pair[0].created_at or datetime.min):
-        key = (entry.kind, entry.scope_kind, entry.scope_id, entry.normalized_hash)
+        key = _words_key(entry)
         if entry.normalized_hash is not None and key in seen:
             continue
         seen.add(key)
@@ -436,7 +442,8 @@ def _once_each(rows):
     return kept
 
 
-async def _eligible_statement(db, ctx, now):
+async def _eligible_statement(db, ctx, now, *, past_review=False):
+    """`past_review`: the entries it leaves out for nothing but their review date, instead of those it lets through."""
     scopes = [and_(MemoryEntry.scope_kind == "global", MemoryEntry.scope_id.is_(None))]
     # Archived/missing/cross-owner projects must not donate context, even if a
     # stale conversation setting still refers to them.
@@ -459,10 +466,23 @@ async def _eligible_statement(db, ctx, now):
         MemoryEntry.use_policy.in_(allowed_use),
         or_(MemoryEntry.valid_from.is_(None), MemoryEntry.valid_from <= now),
         or_(MemoryEntry.expires_at.is_(None), MemoryEntry.expires_at > now),
-        or_(MemoryEntry.review_at.is_(None), MemoryEntry.review_at > now),
+        MemoryEntry.review_at <= now if past_review
+        else or_(MemoryEntry.review_at.is_(None), MemoryEntry.review_at > now),
         MemoryRevision.content.is_not(None), or_(*scopes),
     )
     return statement
+
+
+async def _past_review(db, ctx, now, rows, browse, terms) -> int:
+    """For the receipt only: how many entries this request would have had but for their review date. One whose words
+    went as another entry's isn't among them."""
+    live = {_words_key(entry) for entry, _ in rows}
+    statement = await _eligible_statement(db, ctx, now, past_review=True)
+    due = [pair for pair in _once_each((await db.execute(statement)).all()) if _words_key(pair[0]) not in live]
+    indexed = set() if browse else await _indexed_matches(db, due, terms)
+    return sum(1 for entry, revision in due if browse or entry.id in indexed
+               or (revision.structured_value or {}).get("core")
+               or memory_relevance.score(terms, revision.content, kind=entry.kind))
 
 
 async def dependencies_current(dependencies):
@@ -581,7 +601,10 @@ def _render_relevant(rows, indexed, browse, terms, limit_tokens, receipt, ctx):
     return PersonalContext(rendered, receipt.model_copy(update={
         "used": tuple(refs), "estimated_tokens": estimate_tokens(rendered),
         "filter_reasons": tuple(( ["budget"] if excluded else []) + ( ["inactive"] if inactive_reference else [])
-                                + (["irrelevant"] if irrelevant else [])),
+                                + (["irrelevant"] if irrelevant else [])
+                                + ([] if ranked or browse else ["no_shared_term"] if terms else ["no_terms"])
+                                + (["past_review"] if receipt.past_review else [])),
+        "matched": len(ranked), "chosen": len(chosen),
         "cloud_use": "approved" if refs and not ctx.model_is_local else "not_sent",
         "local_only_used": local_only_used,
     }))

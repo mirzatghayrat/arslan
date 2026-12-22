@@ -143,8 +143,11 @@ async def recall(args, caller):
     # (a model copying remember's `preference`, say) reads memory too: the enum isn't checked (_schema_problem).
     # beta.4 (item 9): each entry is named once, as `[id vN]` in the text. The receipt (`used`) is stored by
     # `pc.record` for deletion and the Memory evidence view; the model's copy carried it twice more.
-    hits = [{"kind": "memory", "content": result.text}] if (result.text and args.get("kind") != "material") else []
-    if hits:
+    # One that finds nothing is stored too: it says why.
+    hits = []
+    if args.get("kind") != "material":
+        if result.text:
+            hits.append({"kind": "memory", "content": result.text})
         with pc.bind(ctx):
             await pc.record(result, block=False)
     if query and args.get("kind") in {None, "material"}:

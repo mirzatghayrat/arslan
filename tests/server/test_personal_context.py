@@ -119,7 +119,7 @@ async def test_empty_query_is_not_an_implicit_browse_all(memories):
     await create("Design reports with orange headings")
     result = await pc.assemble(context=context())
     assert result.text == "" and result.receipt.used == ()
-    assert result.receipt.filter_reasons == ("irrelevant",)
+    assert result.receipt.filter_reasons == ("irrelevant", "no_terms")
 
 
 async def test_explicit_inventory_still_obeys_scope_and_privacy(memories):
@@ -136,7 +136,7 @@ async def test_current_task_query_is_fallback_but_explicit_query_wins(memories):
     ctx = context(query="Prepare a report")
     assert "concise reports" in (await pc.assemble(context=ctx)).text
     result = await pc.assemble("What is 2 + 2?", context=ctx)
-    assert result.text == "" and result.receipt.filter_reasons == ("irrelevant",)
+    assert result.text == "" and result.receipt.filter_reasons == ("irrelevant", "no_terms")
     assert "Prepare a report" not in result.receipt.model_dump_json()
 
 
