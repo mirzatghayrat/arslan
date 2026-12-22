@@ -604,6 +604,11 @@ markers = 2
 cases = 2
 xfail = 0
 
+["server/test_pip_older_python_0168.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # v0.1.66 #1224 (#1152): a command whose work folder holds the page preview's folder writes into main's (/tmp) and is
 # refused by the sandbox in the server's temp area (2 cases).
 ["server/test_preview_folder_1224.py"]
