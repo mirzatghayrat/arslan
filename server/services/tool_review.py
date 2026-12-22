@@ -67,15 +67,17 @@ def _line_counts(old: str, new: str) -> tuple[int, int]:
     return added, removed
 
 
-def _by_name(args: dict, result: dict) -> bool:
-    """Whether the file has a name that is never copied, as asked for or as resolved: its text isn't kept here."""
-    return any(isinstance(path, str) and is_never_copied_name(PurePath(path).name)
-               for path in (args.get("path"), result.get("path")))
+def _no_copy(args: dict, result: dict) -> bool:
+    """Whether the file's text isn't kept here: the file tool says so (`file_tools._never_kept`: `no_copy`). A call it
+    never got, one declined on its card, is told by the name asked for alone, read as the tool reads it."""
+    asked = args.get("path")
+    return result.get("no_copy") is True or (isinstance(asked, str)
+                                             and is_never_copied_name(PurePath(asked.strip()).name))
 
 
 def capture(tool: str, args: dict, result: dict) -> dict | None:
     """The review record for one finished tool call, or None for tools with nothing to show. `left_out`: "name" when a
-    write's or an edit's text isn't in it because of the file's name; the counts are of the whole text."""
+    write's or an edit's text isn't in it because of which file it is; the counts are of the whole text."""
     args = args if isinstance(args, dict) else {}
     result = result if isinstance(result, dict) else {}
     path = str(args.get("path") or "")[:500]
@@ -85,7 +87,7 @@ def capture(tool: str, args: dict, result: dict) -> dict | None:
         # history fetch from the capped snippet.
         old, new = (v if isinstance(v, str) else "" for v in (args.get("old_string"), args.get("new_string")))
         added, removed = _line_counts(old, new)
-        text = ({"left_out": "name"} if _by_name(args, result) else
+        text = ({"left_out": "name"} if _no_copy(args, result) else
                 {"old": _text(old, SNIPPET_CHARS), "new": _text(new, SNIPPET_CHARS)})
         return {"kind": "edit", "path": str(result.get("path") or path)[:500], **text,
                 "added": added, "removed": removed}
@@ -95,7 +97,8 @@ def capture(tool: str, args: dict, result: dict) -> dict | None:
         # IPB: `lines` counts the whole file, so the phone's changed-line total doesn't stop at the head.
         return {"kind": "write", "path": str(result.get("path") or path)[:500], "bytes": len(content.encode("utf-8")),
                 "lines": content.count("\n") + (1 if content and not content.endswith("\n") else 0),
-                **({"left_out": "name"} if _by_name(args, result) else {"head": _text(content, HEAD_CHARS)}),
+                **({"left_out": "name"} if content and _no_copy(args, result)
+                   else {"head": _text(content, HEAD_CHARS)}),
                 "file_id": artifact.get("filename")}
     if tool == "run_command":
         from server.services import terminal_policy

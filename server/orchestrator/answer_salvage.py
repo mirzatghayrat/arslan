@@ -50,7 +50,8 @@ def _evidence_digest(tool_trace: list, *, max_items: int = 8, snippet: int = 240
         args = step.get("args") or {}
         head = str(args.get("query") or args.get("url") or "")[:60]
         # #1299 review: `ran` and `net_reached` are run_command's records for the host, kept out of the model's copy
-        payload = {k: v for k, v in res.items() if k not in ("ok", "artifact", "external", "ran", "net_reached")}
+        payload = {k: v for k, v in res.items()
+                   if k not in ("ok", "artifact", "external", "ran", "net_reached", "no_copy")}
         body = json.dumps(payload, ensure_ascii=False)[:snippet]
         lines.append(f"- {step.get('tool')}({head}): {body}")
     return "\n".join(lines)[:total]
@@ -192,7 +193,7 @@ def _clean_findings(tool_trace: list, *, limit: int = 8000) -> str:
             # raw-dump digest floor + a bogus 「继续」 nudge (which reads as "still working" when the
             # tool already returned everything needed).
             payload = {k: v for k, v in res.items()
-                       if k not in ("ok", "artifact", "external", "error", "ran", "net_reached")}
+                       if k not in ("ok", "artifact", "external", "error", "ran", "net_reached", "no_copy")}
             if payload:
                 lines.append(f"{step.get('tool')} returned: {json.dumps(payload, ensure_ascii=False)[:900]}")
     return "\n".join(lines)[:limit]

@@ -1,12 +1,13 @@
 """write_file and edit_file keep what they write as the turn's file (`file_tools._snapshot_write`), in a store with no
-end date. Never for a name that undo's store doesn't copy either. Every file here is made up."""
+end date, and parts of it in the record of the run's changes (`tool_review.capture`). Neither for a name that undo's
+store doesn't copy, nor for the user's credential files. Every file here is made up."""
 import os
 from pathlib import Path
 
 import pytest
 
 from server.registry import file_tools
-from server.services import artifact_store, execution_context, workspace_paths
+from server.services import artifact_store, execution_context, tool_review, workspace_paths
 from tests.server.test_file_tools import ws  # noqa: F811, F401 — the workspace fixture
 
 OLD, NEW = "mode=one\ntoken=made-up\n", "mode=two\ntoken=made-up\n"
@@ -68,3 +69,98 @@ async def test_an_ordinary_file_is_kept_as_before(ws, tool, name):  # noqa: F811
     (ws / name).write_text(OLD)
     done = await _do(tool, name, ws / name)
     assert (artifact_store.root() / done["artifact"]["filename"]).read_text() == NEW
+
+
+# ── The record of the run's changes goes by what the tool says ────────────────────────────────────
+
+async def _try(tool: str, asked: str, file: Path, old: str = "mode=one") -> dict:
+    """The tool's result and the record made of it, whether the call worked or not."""
+    args = {"path": asked, **({"content": NEW} if tool == "write_file" else
+                              {"old_string": old, "new_string": "mode=two"})}
+    file_tools.approve_run_later(file.resolve())
+    run = file_tools.WriteFileExecutor if tool == "write_file" else file_tools.EditFileExecutor
+    with execution_context.bind_run(7):
+        done = await run().execute(args)
+    return {**done, "record": tool_review.capture(tool, args, done)}
+
+
+@pytest.fixture
+def home(ws, tmp_path, monkeypatch):  # noqa: F811
+    (home := (tmp_path / "home").resolve()).mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+
+    async def root():
+        return home
+    monkeypatch.setattr(file_tools, "_workspace_root", root)
+    return home
+
+
+@pytest.mark.parametrize("name", [".kube/config", ".docker/config.json", ".aws/config", ".config/gh/hosts.yml",
+                                  ".git-credentials", ".pypirc", ".cargo/credentials.toml", ".ssh/config"])
+@pytest.mark.parametrize("tool", ["write_file", "edit_file"])
+@pytest.mark.parametrize("by", ["its place", "a link"])
+async def test_a_credential_file_known_by_its_place(home, tool, name, by):
+    (home / name).parent.mkdir(parents=True, exist_ok=True)
+    (home / name).write_text("mode=one\n")
+    if by == "a link":
+        os.symlink(home / name, home / "plain.txt")
+    done = await _try(tool, name if by == "its place" else "plain.txt", home / name)
+    assert done["no_copy"] is True and done["record"]["left_out"] == "name" and _kept() == []
+    assert "mode=" not in str(done["record"])
+
+
+async def test_an_ordinary_file_beside_them_keeps_its_text(home):
+    (home / ".config").mkdir()
+    done = await _try("write_file", ".config/notes.txt", home / ".config" / "notes.txt")
+    assert "no_copy" not in done and done["record"]["head"] == NEW and _kept() != []
+
+
+LINKS = {
+    # name: (the links, what they lead to, the path asked for, whether its text is kept)
+    "the name in the middle": ({"plain.txt": ".npmrc", ".npmrc": "conf/npm"}, "conf/npm", "plain.txt", False),
+    "the name at the end": ({"plain.txt": "real/credentials"}, "real/credentials", "plain.txt", False),
+    "a key that is always refused": ({"plain.txt": "real/id_rsa"}, "real/id_rsa", "plain.txt", False),
+    "a folder link with such a name": ({"credentials": "real"}, "real/notes.txt", "credentials/notes.txt", True),
+    "a folder with such a name": ({}, "credentials/notes.txt", "credentials/notes.txt", True),
+    "a space at the end": ({}, ".npmrc", ".npmrc ", False),
+}
+
+
+@pytest.mark.parametrize("name", LINKS)
+@pytest.mark.parametrize("tool, old", [("write_file", ""), ("edit_file", "mode=one"), ("edit_file", "not in there")])
+async def test_links_on_the_way_and_calls_that_failed(ws, tool, old, name):  # noqa: F811
+    links, file, asked, kept = LINKS[name]
+    (ws / file).parent.mkdir(exist_ok=True)
+    (ws / file).write_text(OLD)
+    for link, to in links.items():
+        os.symlink(to, ws / link)
+    done = await _try(tool, asked, ws / file, old)
+    assert done["ok"] == (old != "not in there" and "id_rsa" not in file)
+    assert ("left_out" in done["record"], done.get("no_copy")) == ((False, None) if kept else (True, True))
+    assert bool(_kept()) == (kept and done["ok"])
+
+
+async def test_links_that_cant_be_followed_keep_nothing(ws, monkeypatch):  # noqa: F811
+    (ws / "a.txt").write_text(OLD)
+
+    def broken(*_):
+        raise workspace_paths.RunLaterUnknown("made up")
+    monkeypatch.setattr(workspace_paths, "_link_hops", broken)
+    assert file_tools._never_kept(ws / "a.txt", "a.txt", ws) == {"no_copy": True}
+
+
+@pytest.mark.parametrize("asked, left", [(".npmrc", True), (".npmrc ", True), ("sub/Credentials", True),
+                                         ("credentials/notes.txt", False)])
+def test_a_call_the_tool_never_got_is_told_by_its_name(asked, left):
+    record = tool_review.capture("write_file", {"path": asked, "content": NEW}, {"ok": False, "error": "declined"})
+    assert ("left_out" in record) == left and ("made-up" in str(record)) != left
+
+
+def test_the_model_and_the_salvaged_answer_are_not_told():
+    from server.orchestrator import answer_salvage, tool_loop
+    frames, trace, convo = [], [], []
+    args, done = {"path": "plain.txt", "content": NEW}, {"ok": True, "path": "plain.txt", "bytes": 1, "no_copy": True}
+    tool_loop._record_tool_result("write_file", args, done, frames.append, trace, None, convo)
+    assert frames[0]["review"]["left_out"] == "name" and "no_copy" not in trace[0]["sent"]
+    assert "no_copy" not in answer_salvage._evidence_digest(trace)

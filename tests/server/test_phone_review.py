@@ -267,8 +267,7 @@ def _secret_calls(asked, resolved=None, ok=True):
 
 @pytest.mark.parametrize("asked, resolved, ok", [
     (".env", ".env", True), ("sub/.npmrc", "sub/.npmrc", True), ("~/Credentials", "Credentials", True),
-    (".npmrc", "dotfiles/npm", True), ("config", "real/credentials", True),       # a link, by either name
-    ("server.key.bak", None, False)])                                               # it didn't work
+    (".npmrc", "dotfiles/npm", True), ("server.key.bak", None, False)])              # a link; one that didn't work
 async def test_the_text_of_a_file_with_such_a_name_is_not_kept(client, asked, resolved, ok):
     rec = await run_recorder.RunRecorder.start(conversation_id="c", spawn_name="Arslan", user_message="x", kind="host")
     run_registry._recorders[rec.run_id] = rec
@@ -300,3 +299,13 @@ def test_an_ordinary_name_keeps_its_text(name):
     write, edit = (tool_review.capture(*call) for call in _secret_calls(name, name))
     assert write["head"] == _WRITE["content"] and (edit["old"], edit["new"]) == tuple(_EDIT.values())
     assert "left_out" not in write and "left_out" not in edit
+
+
+def test_an_empty_file_says_nothing_was_left_out_and_a_long_one_that_it_was_cut():
+    def lines(name, content):
+        record = tool_review.capture("write_file", {"path": name, "content": content}, {"ok": True, "path": name})
+        return phone_reads.phone_step("write_file", True, 1, {"review": record})["diff"]["lines"]
+    rest = ["fold", None, None, "…"]
+    assert lines(".npmrc", "") == lines("a.txt", "") == []
+    assert lines("a.txt", "x\n" * 40)[-1] == ["+", None, 40, "x"] and lines("a.txt", "x\n" * 41)[40:] == [rest]
+    assert lines("a.txt", "x" * (tool_review.HEAD_CHARS + 1))[-1] == rest

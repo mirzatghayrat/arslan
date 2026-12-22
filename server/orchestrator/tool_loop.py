@@ -181,8 +181,9 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     if web_feedback is not None:
         result, raw_payload = web_feedback
     else:
-        # `ran`: run_command's own window; `net_reached`: its proxy's record, for the framing below (beta.4 item 7)
-        feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran", "net_reached")}
+        # `ran`: run_command's own window; `net_reached`: its proxy's record, for the framing below (beta.4 item 7);
+        # `no_copy`: the file tools' word to `tool_review.capture`
+        feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran", "net_reached", "no_copy")}
         raw_payload = json.dumps(feedback, ensure_ascii=False)
         from server.orchestrator import context_window
         limits = context_window.current()                  # v0.1.66 (7): by the turn's model, never below 8,000
