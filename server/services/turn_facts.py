@@ -223,31 +223,39 @@ def words_key(message: str) -> str:
 
 
 async def _around_the_deletes(conversation_id: str) -> tuple[set[str], set[str]] | None:
-    """What the user said here (`words_key`s) up to the newest deletion of a memory from this conversation, undone
-    messages too, and what only since; None when none was deleted. The same words sent again after it ("switch this chat
-    and retry" resends the newest message, and a turn whose model failed has taught already) count as said before: they
-    would bring the memory back in others."""
-    from sqlalchemy import func, or_, select
+    """What the user said here (`words_key`s) up to the newest deletion of a memory, whatever conversation it came from
+    (memory_history.sent_since_every_delete), undone messages too, and what only since; None when none was deleted. The
+    same words sent again after it ("switch this chat and retry" resends the newest message, and a turn whose model
+    failed has taught already) count as said before: they would bring the memory back in others."""
+    from sqlalchemy import func, select
 
-    from server.db.models import ArslanMessage, MemorySuppression
-    from server.services.memory_history import sent_before_a_delete, suppressed_message
+    from server.db.models import ArslanMessage, MemoryDeletion, MemorySuppression
+    from server.services.memory_history import sent_since_every_delete
     from server.services.memory_repository import repository
     async with repository() as repo:
-        newest = await repo.db.scalar(select(func.max(MemorySuppression.cutoff_at)).where(
-            MemorySuppression.source_kind == "conversation_id", MemorySuppression.source_id == conversation_id))
+        newest = await repo.db.scalar(select(func.max(MemoryDeletion.created_at)))
         if newest is None:
             return None
         before, since = set(), set()
-        for text, old in await repo.db.execute(select(ArslanMessage.content, or_(
-                suppressed_message(), sent_before_a_delete())).where(
+        for text, new in await repo.db.execute(select(ArslanMessage.content, sent_since_every_delete()).where(
                 ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user")):
-            (before if old else since).add(words_key(text))
+            (since if new else before).add(words_key(text))
         undone = set(await repo.db.scalars(select(MemorySuppression.source_id).where(
             MemorySuppression.source_kind == "undone_words", MemorySuppression.entry_id == conversation_id,
             MemorySuppression.cutoff_at <= newest)))
         if undone:
             before |= {key for key in since if await repo.digest(key) in undone}
     return before, since - before
+
+
+async def _teaches() -> bool:
+    """Whether this job's message was sent after every delete, also one that landed while the model answered. Its facts
+    are asked the same as they are stored (memory_repository._not_suppressed)."""
+    from server.db import session as db_session
+    from server.services import memory_history, personal_context
+    turn = personal_context.current()
+    async with db_session.AsyncSessionLocal() as db:
+        return turn is None or await memory_history.teaches(db, turn.source_message_id)
 
 
 async def _known() -> str:
@@ -339,7 +347,8 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
                 return 0
         from server.services import personal_context
         with personal_context.bind(context) if context is not None else contextlib.nullcontext():
-            _learn_practices(conversation_id, emit, own_words(user_message))
+            if await _teaches():
+                _learn_practices(conversation_id, emit, own_words(user_message))
             if not facts:
                 return 0
             created = await save_facts(facts)

@@ -1,10 +1,10 @@
 """Deletion-aware model history. Display history remains untouched."""
 from datetime import datetime
 
-from sqlalchemy import String, and_, cast, exists, insert, literal, or_, select
+from sqlalchemy import Integer, String, and_, cast, exists, func, insert, literal, or_, select
 
 from server.db import session as db_session
-from server.db.models import ArslanMessage, ArslanSummary, CompanionTask, MemorySuppression
+from server.db.models import ArslanMessage, ArslanSummary, CompanionTask, MemoryDeletion, MemorySuppression
 
 
 def suppressed_message():
@@ -32,24 +32,42 @@ def suppressed_message():
 
 
 def sent_before_a_delete():
-    """Whether a message (correlated to ArslanMessage) was sent before a memory from its conversation was deleted and
-    stored after it: it may have waited for a running turn, or hours on the phone. It teaches nothing, as those stored
-    before the delete. Unlike them it stays in the model's history: a turn after the delete answered it."""
+    """Whether a message (correlated to ArslanMessage) was sent before a memory was deleted and stored after it: it may
+    have waited for a running turn, or hours on the phone. It teaches nothing, as those stored before the delete.
+    Unlike them it stays in the model's history: a turn after the delete answered it."""
     return exists(select(MemorySuppression.source_kind).where(
         MemorySuppression.source_kind == "sent_before",
         MemorySuppression.source_id == cast(ArslanMessage.id, String)))
 
 
-async def mark_sent_before(db, conversation_id: str, message_id: int, said_at: datetime | None) -> None:
-    """In the transaction that stores a user message: `sent_before_a_delete` holds for it when a memory from this
-    conversation was deleted since `said_at`, or ever, when that isn't known."""
-    since = [MemorySuppression.cutoff_at >= said_at] if said_at is not None else []
+def sent_since_every_delete():
+    """Whether a message (correlated to ArslanMessage) was sent after the newest delete of a memory, from whatever
+    conversation: only such a message teaches facts or practices. Another conversation may have named the deleted thing
+    too, and nothing records that (a fact known already is skipped). What was stored by then (`stored_by_a_delete`,
+    written by `MemoryRepository._erase`) goes by its id, whatever the clock did; a delete by an older version left only
+    its time. Undoing a turn is no delete: what another conversation says stands."""
+    deleted = select(func.max(MemoryDeletion.created_at)).scalar_subquery()
+    stored = select(func.max(cast(MemorySuppression.source_id, Integer))).where(
+        MemorySuppression.source_kind == "stored_by_a_delete").scalar_subquery()
+    return or_(deleted.is_(None), and_(~sent_before_a_delete(), ArslanMessage.timestamp > deleted,
+                                       ArslanMessage.id > func.coalesce(stored, 0)))
+
+
+async def teaches(db, message_id: int | None) -> bool:
+    """`sent_since_every_delete` for one message. One that is gone has no time: it does only when none was deleted."""
+    return bool(await db.scalar(select(or_(
+        ~exists(select(MemoryDeletion.id)),
+        exists(select(ArslanMessage.id).where(ArslanMessage.id == message_id, sent_since_every_delete()))))))
+
+
+async def mark_sent_before(db, message_id: int, said_at: datetime | None) -> None:
+    """In the transaction that stores a user message: `sent_before_a_delete` holds for it when a memory was deleted since
+    `said_at`, or ever, when that isn't known."""
+    since = [MemoryDeletion.created_at >= said_at] if said_at is not None else []
     await db.execute(insert(MemorySuppression).from_select(
         ["source_kind", "source_id", "entry_id", "cutoff_at", "created_at"],
-        select(literal("sent_before"), literal(str(message_id)), MemorySuppression.entry_id,
-               MemorySuppression.cutoff_at, literal(datetime.utcnow())).where(
-            MemorySuppression.source_kind == "conversation_id", MemorySuppression.source_id == conversation_id,
-            *since).order_by(MemorySuppression.cutoff_at.desc()).limit(1)))
+        select(literal("sent_before"), literal(str(message_id)), MemoryDeletion.entry_id, MemoryDeletion.created_at,
+               literal(datetime.utcnow())).where(*since).order_by(MemoryDeletion.created_at.desc()).limit(1)))
 
 
 def eligible_messages(conversation_id):

@@ -199,8 +199,9 @@ class MemoryRepository:
 
     async def _not_suppressed(self, write: MemoryWrite, actor: MemoryActor):
         """Refuses what would bring a deleted memory back. Its text is refused in its scope, and its message and run
-        never teach again. Its conversation and task teach nothing said up to the delete, as the history leaves that out
-        (memory_history.suppressed_message). What the user asks to remember after the delete is saved, that text too."""
+        never teach again. What is noticed was said after it, in any conversation (memory_history.teaches). Its
+        conversation and task teach nothing said up to it, as the history leaves that out (`suppressed_message` there).
+        What the user asks to remember after the delete is saved, that text too."""
         digest = await self.digest(write.content)
         said = await self._said_at(write, actor)
         deleted = select(MemoryDeletion.id).where(
@@ -212,6 +213,10 @@ class MemoryRepository:
             deleted = deleted.where(MemoryDeletion.created_at >= said)
         if await self.db.scalar(deleted.limit(1)):
             raise MemoryError("memory_previously_deleted")
+        if actor.origin == "extractor":
+            from server.services.memory_history import teaches
+            if not await teaches(self.db, actor.source_message_id):
+                raise MemoryError("memory_source_deleted")
         if actor.origin != "user":
             source_tests = []
             for kind, value in (("message_id", actor.source_message_id), ("task_id", actor.task_id),
@@ -916,6 +921,9 @@ class MemoryRepository:
         for kind, source_id in suppressions:
             self.db.add(MemorySuppression(source_kind=kind, source_id=source_id,
                                           entry_id=entry_id, cutoff_at=now))
+        self.db.add(MemorySuppression(               # memory_history.sent_since_every_delete
+            source_kind="stored_by_a_delete", entry_id=entry_id, cutoff_at=now,
+            source_id=str(await self.db.scalar(select(func.max(ArslanMessage.id))) or 0)))
         revision_id = _id()
         result = await self.db.execute(update(MemoryEntry).where(
             MemoryEntry.id == entry_id, MemoryEntry.version == version,

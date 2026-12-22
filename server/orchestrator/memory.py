@@ -180,7 +180,7 @@ async def add_message(
         message_id = await db.scalar(statement)
         if role == "user" and message_id is not None:
             from server.services.memory_history import mark_sent_before
-            await mark_sent_before(db, conversation_id, message_id, said_at)
+            await mark_sent_before(db, message_id, said_at)
         await db.commit()
     if message_id is None:
         from arslan.companion.memory import MemoryError

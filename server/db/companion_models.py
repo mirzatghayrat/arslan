@@ -261,8 +261,9 @@ class MemoryMigrationReport(Base):
 
 
 class MemorySuppression(Base):
-    """Deleted source may remain in history but must not seed memory again. Two kinds are no source of an entry:
-    `sent_before` (memory_history.mark_sent_before) and `undone_words` (turn_undo: `source_id` is a keyed digest of an
+    """Deleted source may remain in history but must not seed memory again. Three kinds are no source of an entry:
+    `sent_before` (memory_history.mark_sent_before), `stored_by_a_delete` (sent_since_every_delete: `source_id` is the
+    newest message there was) and `undone_words` (turn_undo: `source_id` is a keyed digest of an
     undone message's words, `entry_id` its conversation, `cutoff_at` when it was said)."""
     __tablename__ = "memory_suppressions"
     source_kind = Column(String(30), primary_key=True)
