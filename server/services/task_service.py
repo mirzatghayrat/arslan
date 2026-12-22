@@ -1100,6 +1100,19 @@ class TaskRuntime:
         self.memory_dependencies.setdefault(scope, set()).update(
             (ref.id, ref.revision) for ref in refs if ref.kind == "memory")
 
+    def memory_edited(self, edits):
+        """This task's own edits that took effect, as (entry id, the version replaced, the version made): what it holds
+        of an entry moves from exactly the one to exactly the other, so its next request isn't stopped by its own edit.
+        A version it doesn't hold (the user changed the entry in between) moves nothing, and check_memory still asks
+        whether the new version may be shown in this turn. The old words stay in the running turn's messages: that is
+        fine here, since the model was allowed them and replaced them itself. It is not for a change by the user (or
+        another task), who may have taken them back: those never come here, and still stop the task."""
+        for refs in self.memory_dependencies.values():
+            for entry_id, held, made in edits:
+                if (entry_id, held) in refs:
+                    refs.remove((entry_id, held))
+                    refs.add((entry_id, made))
+
     async def check_memory(self):
         snapshot = tuple((scope, tuple(refs)) for scope, refs in self.memory_dependencies.items())
         history = tuple((cid, tuple(messages), tuple(summaries))
