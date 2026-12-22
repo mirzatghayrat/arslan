@@ -19,7 +19,7 @@ from sqlalchemy import case, update
 from arslan.llm import usage_sink
 from server.db import session as db_session
 from server.db.models import ArslanMessage, Run, RunStep
-from server.services import memory_snapshot_guard
+from server.services import memory_snapshot_guard, run_redact
 
 RUN_RAW_CAP = 2000   # per-tool args_full / result_raw truncation cap
 RUN_ERR_CAP = 2000   # error_text truncation cap
@@ -428,6 +428,11 @@ class RunRecorder:
                             msg = await db.get(ArslanMessage, summary_message_id)
                             if msg is not None:
                                 msg.run_id = self.run_id
+                        # Erased while it was going. Looked up once the flush holds the write lock: an erase that comes
+                        # later waits for this commit and finds the steps (run_redact._erase).
+                        await db.flush()
+                        if run_redact.erased_going(self.run_id):
+                            await run_redact.erase_run(db, self.run_id)
                     # Residual ambiguity accepted (final review): aiosqlite may land the
                     # commit on its worker thread even when THIS await is cancelled
                     # mid-flight — _finalized would then stay False and the pre-commit arm
@@ -441,6 +446,7 @@ class RunRecorder:
                     # landed; re-entry short-circuits on _finalized. A run cancelled in that
                     # window keeps the status written above.
                     self._finalized = True
+                    run_redact.ended(self.run_id)
             except asyncio.CancelledError:
                 # Pre-commit cancel: the session __aexit__ rolled everything back —
                 # release the latch so the cancel handler's re-finalize is not blocked.

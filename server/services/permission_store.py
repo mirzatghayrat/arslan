@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from server.db.models import ApprovalEvent, PermissionGrant, PermissionRule
@@ -171,6 +171,36 @@ async def record(db, **fields) -> ApprovalEvent:
     return row
 
 
+#: What an erased row holds in place of its texts (`erase_texts`, and `permissions` for a run erased while it goes). `target`
+#: too: it can be a command, a folder or a site.
+NO_TEXTS = {"target": "", "detail": "", "extra": None, "reviewer": None}
+#: A row that still has its texts. The lists of what could not be asked leave an erased one out: it has nothing to show,
+#: and nothing "Always allow" or "In this conversation" could store.
+HAS_TEXTS = or_(ApprovalEvent.target != "", ApprovalEvent.detail != "")
+
+
+async def erase_texts(db, where) -> None:
+    """The user's erase, or the retention sweep (run_redact): what these rows say about a step goes, and what was decided
+    stays (kind, answer, scope, who, when). No standing answer is lost: rules and grants are rows of their own. The names
+    of the apps a grant that still stands was given for stay, since Settings names it by them (`_app_names` in
+    server/api/permissions.py)."""
+    named = (await db.execute(select(ApprovalEvent.id, ApprovalEvent.extra).where(
+        where, ApprovalEvent.grant_id.in_(select(PermissionGrant.id).where(
+            PermissionGrant.kind == "app", PermissionGrant.task_id == ""))))).all()
+    await db.execute(update(ApprovalEvent).where(where).values(**NO_TEXTS))
+    for row_id, extra in named:
+        names = [{key: item[key] for key in ("app", "bundle_id")} for item in app_items(extra)]
+        if names:
+            await db.execute(update(ApprovalEvent).where(ApprovalEvent.id == row_id).values(extra={"items": names}))
+
+
+def app_items(extra) -> list[dict]:
+    """The apps a row's `extra` names, a many-app card's items included."""
+    items = [extra, *(extra.get("items") or [])] if isinstance(extra, dict) else []
+    return [item for item in items if isinstance(item, dict) and isinstance(item.get("bundle_id"), str)
+            and isinstance(item.get("app"), str)]
+
+
 async def recent(db, *, limit: int = 200) -> list[ApprovalEvent]:
     return list((await db.execute(select(ApprovalEvent).order_by(
         ApprovalEvent.created_at.desc(), ApprovalEvent.id.desc()).limit(limit))).scalars().all())
@@ -197,8 +227,10 @@ async def refused_groups(db, since: datetime, *, limit: int = 500, conversation_
     together, an away row's set would have been offered over both).
 
     `conversation_id` (INB3): only that conversation's rows, picked before grouping. Grouped first, two
-    conversations that refused the same thing would make one group whose latest row names one of them."""
-    where = [_listed(), ApprovalEvent.created_at >= since]
+    conversations that refused the same thing would make one group whose latest row names one of them.
+
+    A row whose texts were erased is in none (`HAS_TEXTS`)."""
+    where = [_listed(), HAS_TEXTS, ApprovalEvent.created_at >= since]
     if conversation_id is not None:
         where.append(ApprovalEvent.conversation_id == conversation_id)
     groups = (await db.execute(

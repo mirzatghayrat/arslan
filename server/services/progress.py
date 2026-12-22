@@ -37,6 +37,7 @@ from server.db.models import (ApprovalEvent, ArslanMessage, CompanionTask, Conve
                               ScheduledTaskRun)
 from server.run_kinds import USER_RUN_KINDS
 from server.services import approvals
+from server.services.permission_store import HAS_TEXTS
 
 #: How long a card nobody could answer stays listed: the window "not done while you were away" has always used.
 AWAY_HOURS = 24
@@ -69,7 +70,7 @@ async def _latest_not_asked(db: AsyncSession, decided_by: str, hours: int) -> di
     conversation it writes into."""
     who, decision = {"away": (("away", "expired"), "expired"), "policy": (("policy",), "deny")}[decided_by]
     rows = await db.execute(select(ApprovalEvent.conversation_id, func.max(ApprovalEvent.created_at))
-                            .where(ApprovalEvent.decided_by.in_(who), ApprovalEvent.decision == decision,
+                            .where(ApprovalEvent.decided_by.in_(who), ApprovalEvent.decision == decision, HAS_TEXTS,
                                    ApprovalEvent.conversation_id.is_not(None),
                                    ApprovalEvent.created_at >= datetime.utcnow() - timedelta(hours=hours))
                             .group_by(ApprovalEvent.conversation_id))
