@@ -285,6 +285,11 @@ class Pending:
         if not self.deadline:
             self.deadline = time.monotonic() + TIMEOUT_S
 
+    def aged_frame(self) -> dict:
+        """The card for a window that gets it after it opened, with how long it has waited (as a replayed run's events,
+        `run_registry.journal_snapshots`)."""
+        return {**self.frame, "age_ms": int((time.time() - self.opened_at) * 1000)}
+
 
 _pending: dict[str, Pending] = {}
 
@@ -436,7 +441,7 @@ def _same_kind(reply: str, card: str) -> bool:
 
 def pending_cards(conversation_id: str) -> list[dict]:
     """Shared cards to replay into a (re)connecting socket — never a window's private one."""
-    return [p.frame for p in _pending.values() if p.conversation_id == conversation_id and not p.private]
+    return [p.aged_frame() for p in _pending.values() if p.conversation_id == conversation_id and not p.private]
 
 
 def known_ids() -> set[str]:

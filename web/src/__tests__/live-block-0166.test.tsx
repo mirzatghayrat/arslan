@@ -202,12 +202,12 @@ describe("which cards the running turn waits on (review of #1338)", () => {
     expect(turnWaitingSince(store())).toBe(2_000_000);               // the capability card, the older of the two
   });
 
-  it("a card replayed after a reconnect keeps its first arrival, so the wait does not restart at 0", () => {
+  it("a card replayed after a reconnect says how long it has waited, so the wait does not restart at 0", () => {
     let now = 1_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     act(() => store().handleFrame(command("replayed-1") as never));
     now += 40_000;
-    act(() => store().handleFrame(command("replayed-1") as never));
+    act(() => store().handleFrame({ ...command("replayed-1"), age_ms: 40_000 } as never));
     expect(store().pendingCommands).toHaveLength(1);
     expect(turnWaitingSince(store())).toBe(1_000_000);
     expect(store().pendingCommands[0].receivedAt).toBe(1_040_000);          // its countdown restarts, as before
