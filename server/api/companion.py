@@ -478,7 +478,7 @@ class ShownMemories(Contract):
 
 @router.post("/memory/entries/delete")
 async def delete_memories(body: ShownMemories, repo=Depends(_repository, scope="function")):
-    """Each as DELETE takes one. Answers the ids that are gone and those `left`, changed since the page showed them."""
+    """Each as DELETE takes one. Answers the ids that are gone and those `left`: changed or kept since the page showed them, or unknown."""
     return await repo.delete_entries([(row.id, row.expected_version, row.expected_copies) for row in body.entries], USER)
 
 

@@ -676,6 +676,9 @@ async def test_delete_all_takes_what_was_shown_and_names_what_changed(store, api
     async with store() as db:
         assert await db.scalar(select(Run.system_prompt)) is None
     assert cleared == [1]
+    async with repository() as repo:                                     # and a deleted one, asked for as it is now
+        now = [(ids[1], state[ids[1]]["version"], 1)]
+        assert await repo.delete_entries(now, USER) == {"deleted": [ids[1]], "left": []}
 
 
 @pytest.mark.parametrize("copy", [False, True])
