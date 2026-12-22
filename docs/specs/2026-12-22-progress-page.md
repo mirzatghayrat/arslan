@@ -34,11 +34,13 @@ From top to bottom:
   The block is absent when nothing waits. A waiting run appears here and not in the list below. A card that cannot
   be tied to one run (two background jobs of one conversation at once) is listed under the conversation's title.
 - **The range, 7 or 30 days.** One column per day, one small square per task, stacked. A done task is neutral grey,
-  a stopped one hatched, a failed one red, a waiting one the accent colour, a running one an outline. A day without
-  tasks shows a short baseline. In the 30-day range only Mondays and today are labelled. Beside it: the number of
-  tasks, how many stopped and failed, the summed cost of the tasks whose cost is known, and how many have no known
-  price. No success percentage. Under it, only when not zero, one line for calls that belong to no task shown (their
-  amount, their number, how many have no known price) and one for side chats, which are not listed.
+  a stopped one hatched, a failed one red, a waiting one the accent colour, a running one an outline. One that ended
+  with nothing recorded of how (below) is drawn without colour and so that it is not taken for done; its look is the
+  interface session's. A day without tasks shows a short baseline. In the 30-day range only Mondays and today are
+  labelled. Beside it: the number of tasks, how many stopped and failed and, only when not zero, how many ended with
+  nothing recorded of how, the summed cost of the tasks whose cost is known, and how many have no known price. No
+  success percentage. Under it, only when not zero, one line for calls that belong to no task shown (their amount,
+  their number, how many have no known price) and one for side chats, which are not listed.
 - **The tasks, by day.** Today and yesterday row by row: the status square, the title, for a stopped or failed run
   its reason in a few words, the duration, the cost or "price unknown". A running task shows the time so far and no
   cost. A scheduled run carries a small tag. Older tasks are folded: in the 7-day range as one line with their count,
@@ -52,6 +54,32 @@ From top to bottom:
   crash and a quit cannot be told apart, and the reason line says so; such a run has no end time and no duration.
   Failed: it did not finish and nobody chose that. That includes an error of the model's provider (rate limit,
   payment, key, region); the reason line then says it was the provider.
+- **Ended, how not recorded.** A fifth outcome, for older records only: a job's attempt from before v0.1.68 on
+  whose task something was done afterwards (resumed, changed, cancelled), or one that was at work when a backup now
+  in use was made. It is not going any more, and nothing says how it ended. It is never shown as done, as stopped or
+  as failed, and it is not an error.
+- **The reason line.** The read path gives a code and, where there is one, a detail; the words are the page's. The
+  English source, for the interface session to set and translate. The words for `limit`, for `ended` and for the
+  hidden texts below are the ones agreed with the interface session on 2026-12-22; where the page and this table
+  come to differ, the page's words are brought here, not the other way round:
+
+  | code | words |
+  |---|---|
+  | `user` | Stopped by you. |
+  | `interrupted` | Arslan quit or crashed while it ran. |
+  | `limit` | Stopped: it reached its limit (with the limit's name). |
+  | `blocked` | Stopped: it could not go on (with the reason's own words where there are any). |
+  | `provider` | Failed: the model's provider (with the kind: rate limit, payment, key, region). |
+  | `broke_off` | Failed: the answer broke off partway. |
+  | `error` | Failed with an error. |
+  | state `ended` | Ended. How it ended was not recorded. |
+
+  A task that its own limit ended is stopped by the limit, never "stopped by you", although the clock ends a run by
+  cancelling it. Whether a task reads stopped or failed is taken from the first thing that ended its attempt, never
+  from what was done to the task later.
+  That holds for every kind of run, a chat turn or a sub-session included. A result that passed its check, or
+  that the owner accepted, is done also when its run had reached a limit; one that was answered but not yet looked
+  at stays stopped by the limit.
 - **Cost of a task** is every call the record ties to it: its run, its sub-sessions, its summary, and its helper
   calls (title, memory, judgements). Unknown is shown as unknown, never as zero. A figure may rise for a moment after
   a task is done, since some helper calls run after the end.
@@ -88,8 +116,13 @@ A click on a square or a row opens that task's detail.
   answer reaches (an answered card's own sentence is not kept); each failed step, consecutive failures of one kind
   as one entry, with what happened next;
   each sub-session it started, with its step count and outcome; each memory write, with the note's first line; each
-  move to the Trash; the end. Everything else is not a moment. A text that looks like it holds a secret, or whose
-  record was erased, is shown as hidden with the reason, never as blank.
+  move to the Trash; the end. Everything else is not a moment. A text that is not given is shown as hidden with the
+  reason, never as blank, on cards, on failed steps and on commands alike. The four reasons and their English
+  source: it may hold a secret ("Not shown: it may contain a key or password."); the task's details were erased
+  ("Erased."); the task ended without a record of its steps, in a crash say ("No details of this task were
+  saved."); an older step that was cut before its result, where an erase cannot be told from none ("Not kept for
+  this older task." on a command, a card or a change; "No error text was recorded." on a failed step). The last
+  is not an error and is not drawn in colour.
 - **All steps and usage**, folded: the step list as today, the model, the input and output tokens, and the helper
   calls' part of the cost. Input tokens are shown whole; for older runs that have no whole figure they are absent,
   not zero.
@@ -151,6 +184,14 @@ with the coordinating session, as `docs/sessions.md` records.
 Each is its own change. The pieces of the old page that this one replaces (the run replay, the vitals endpoint, the
 chart fallback for the old backend, the repeated lists, the triple "needs you") go on the W6 removal list for the
 owner and are not deleted here.
+
+## 5a. Brought in line with the read path (2026-12-22)
+
+The read path as built gives the answers in a shape whose sixth version this document now follows: the outcome
+"ended", the fourth reason for a hidden text, a reason on failed steps too, and the reason codes above. The
+clearest statement of what the page says of each way a task can end is the table in the read path's own test,
+which a second test walks through the real repository. Named there and left: a chat turn that stopped because a
+note it used was changed reads stopped on the page and failed on the Running card.
 
 ## 6. Evidence for this document
 
