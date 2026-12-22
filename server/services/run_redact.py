@@ -304,14 +304,15 @@ async def redact_all() -> tuple[int, str]:
             batch = set((await db.execute(select(Run.id).where(Run.id > last).order_by(Run.id).limit(_BATCH))).scalars())
             if not batch:
                 break
+            waits = _busy()
             await _commit_erase(db, batch)
-            failed |= _erase_files(batch) == "failed"
+            failed |= _erase_files(batch, waits) == "failed"
         last, count = max(batch), count + len(batch)
         await asyncio.sleep(_PAUSE_S)
     async with db_session.AsyncSessionLocal() as db:
         await _commit_erase(db, None)
         there = set((await db.execute(select(Run.id))).scalars())
-        failed |= _erase_files(set(), there=there) == "failed"
+        failed |= _erase_files(set(), set(), there=there) == "failed"
         await db_session.drop_index_pieces(db)
         await db_session.drop_old_pages(db)
     await resume()
@@ -338,11 +339,12 @@ async def resume(runs: set[int] | None = None) -> None:
 
 
 async def _redact(runs: set[int]) -> tuple[str, dict]:
+    waits = _busy()                             # what goes now and ends before this is through keeps its mark: its texts may stay
     async with db_session.AsyncSessionLocal() as db:
         below, numbers = await started(db, runs)
         await _commit_erase(db, runs | below)
         await db_session.drop_index_pieces(db)                  # first: a quit in it leaves the mark
-        outputs = _erase_files(runs | below)
+        outputs = _erase_files(runs | below, waits)
         await db_session.drop_old_pages(db)
     return outputs, numbers
 
@@ -384,13 +386,14 @@ async def sweep(retention_days: int) -> int:
 
 # -- files ---------------------------------------------------------------------------------------------------------------
 
-def _erase_files(runs: set[int], *, there: set[int] | None = None) -> str:
+def _erase_files(runs: set[int], waits: set[int], *, there: set[int] | None = None) -> str:
     """After the commit: what these runs' calls left outside the database (ended commands, finished jobs, the list of Hands
     calls, saved long outputs); with `there`, the runs there are, also what names none of them. `erased`; `later` when a run,
-    or a command or job it started, is still going; `failed` when something stayed: what is marked is tried again (`resume`).
+    or a command or job it started, is still going, or was as the erase began (`waits`); `failed` when something stayed: what
+    is marked is tried again (`resume`).
     Runs on the event loop without a pause, so none of them ends in between."""
     from server.services import background_jobs, background_tasks, hands_service, tool_outputs
-    over, busy = runs - _going, runs & _busy()
+    over, busy = runs - _going, runs & (waits | _busy())
 
     def gone(run: int | None) -> bool:
         return run in over or there is not None and run not in there
@@ -401,7 +404,7 @@ def _erase_files(runs: set[int], *, there: set[int] | None = None) -> str:
         left |= over
     try:
         left |= tool_outputs.erase(gone, keep=background_tasks.open_logs())
-        tool_outputs.wait(left - {None})
+        tool_outputs.wait(left - {None} | busy)     # again: who ended meanwhile may have taken its mark
         tool_outputs.end_wait(runs - busy - left)
         left |= busy - tool_outputs.waiting()   # it couldn't be marked: nothing will come back to it
     except OSError as exc:                      # their folder can't be read or written

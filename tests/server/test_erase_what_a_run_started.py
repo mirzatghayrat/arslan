@@ -7,12 +7,14 @@ import contextlib
 import json
 import uuid
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event, select
 
 from arslan.companion.contracts import TaskSpec
 from arslan.models import LLMResponse
+from server.db import session as db_session
 from server.db.models import (ArslanMessage, CompanionTask, Judgment, Run, RunStep, ScheduledTask, ScheduledTaskRun, TaskAttempt,
                               TaskRevision)
 from server.orchestrator import run_trace, tool_loop, untrusted
@@ -348,14 +350,56 @@ async def test_each_chat_is_read_once(client, model, monkeypatch):
 
 def _between_batches(monkeypatch, do):
     """Batches of one run, and `do` after each with its number."""
-    count, sleep = iter(range(99)), asyncio.sleep
+    count = iter(range(99))
 
-    async def then(seconds, *rest):
-        if seconds == run_redact._PAUSE_S:
-            await do(next(count))
-        await sleep(0 if seconds == run_redact._PAUSE_S else seconds, *rest)
+    async def then(seconds):
+        await do(next(count))
     monkeypatch.setattr(run_redact, "_BATCH", 1)
-    monkeypatch.setattr(run_redact.asyncio, "sleep", then)
+    monkeypatch.setattr(run_redact, "asyncio", SimpleNamespace(sleep=then))            # its only use there
+
+
+@pytest.mark.parametrize("then", ["goes on", "is killed"])
+@pytest.mark.parametrize("how", ["one", "all"])
+async def test_a_job_that_ends_while_the_erase_is_at_it_is_erased_later(client, model, monkeypatch, how, then):
+    """Its run had ended, the job was still being judged when the texts went. "Killed" is before the erase is through."""
+    asked, gate, commit, merge = asyncio.Event(), asyncio.Event(), run_redact._commit_erase, db_session.drop_index_pieces
+
+    async def judging(job, text):
+        asked.set()
+        await gate.wait()
+        return False
+    monkeypatch.setattr(background_jobs, "_goal_not_reached", judging)
+    run_id, _ = await _turn(("start_background_work", {"goal": f"Sum up {TOLD}", "criteria": []}))
+    await asked.wait()
+
+    async def texts_gone(db, runs):
+        if runs is None and then == "is killed":
+            raise KeyboardInterrupt
+        await commit(db, runs)
+        if how == "all" and not gate.is_set():
+            gate.set()
+            await _over()
+
+    async def merging(db):
+        if not gate.is_set():
+            gate.set()
+            await _over()
+            if then == "is killed":
+                raise KeyboardInterrupt
+        return await merge(db)
+    monkeypatch.setattr(run_redact, "_commit_erase", texts_gone)
+    monkeypatch.setattr(db_session, "drop_index_pieces", merging)
+    erase = run_redact.redact_all if how == "all" else lambda: run_redact.redact_run(run_id)
+    if then == "is killed":
+        with pytest.raises(KeyboardInterrupt):
+            await erase()
+        async with _killed():
+            assert await _said(client) == []
+    else:
+        got = await erase()
+        assert (got[1] if how == "all" else got["outputs"]) == ("erased" if how == "all" else "later")
+        await run_redact.tidy()
+        assert await _said(client) == [] and tool_outputs.waiting() == set()
 
 
 async def test_a_run_that_begins_after_the_last_batch_loses_nothing(client, model, monkeypatch):
