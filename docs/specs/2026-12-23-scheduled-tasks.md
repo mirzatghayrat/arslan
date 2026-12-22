@@ -3,7 +3,7 @@
 Status: the design session's proposal, 2026-12-23, with the owner's decisions of that day marked as his. It is new
 function for after v0.1.68, which keeps only the read fields for the page (`upcoming`, `recent`, `refused`) and the
 one-time task. The coordinating session's conditions are folded in and marked. What exists today is stated from its
-reading of main and was not run by the design session; a brief with probes comes before each cut. Section 4 is
+reading of main and was not run by the design session; a brief with probes comes before each cut. Section 3 is
 built after the outside-content marks of W7 are closed, and a card is asked until then.
 
 ## 1. What he gets
@@ -22,7 +22,9 @@ A change to a task is asked on a card that shows the old and the new side by sid
 2. "For the rest of this conversation" does not answer such a card once the conversation has read outside content.
 3. The model proposes no change that he did not ask for.
 4. An edit never clears a task's outside mark.
-5. Pausing and resuming ask no card, unless the task changed since he last saw it.
+5. Pausing asks no card anywhere. Resuming through the chat, and putting back from the bin through the chat, ask
+   no card unless the task changed since he last saw it or the conversation has read outside content: a resumed
+   task starts work by itself later. His own click on the page asks nothing in either case.
 6. A one-time task is made like any other.
 
 (All six are the coordinating session's.)
@@ -104,12 +106,23 @@ and goes into the translation files with this work.
 | S5 | The at-once change with Undo (3), after W7's marks and the paste check | max, second read |
 | S6 | `/watch` and `/plan`, once section 8's two points are settled | ordinary |
 
-Each cut is one PR with its completion evidence. S1 touches no boundary and can go first.
+Each cut is one PR with its completion evidence. S1 touches no boundary and can go first. Its clearing deletes
+tasks for good without a click, so its brief names two tests: a clock set forward does not clear early (the date
+is counted from the stored day and checked again at a start), and a task put back a moment before the clearing
+survives.
 
-## 8. Open
+## 8. Open, and what the code says
 
-1. Whether the composer can tell a paste from typing (3.3, 4.2). Checked before S4 and S5.
-2. Where a watch's findings are shown.
-3. Whether `/plan` maps to an existing mode. If not, it is left out.
-4. Not read by the design session: how a task's revisions are stored today, and whether the two-minute hold of 3.8
-   needs a new field.
+Read from main by the coordinating session; nothing was run.
+
+1. **Paste.** The composer has a paste handler already, so the window can tell a paste from typing. It sends plain
+   text with no mark today. The server would have to take the window's word, and the mark has to survive a draft,
+   an edit of the pasted text, and text dropped in with the mouse. Possible, not there; it is part of S4 and S5.
+2. **Where a watch's findings are shown.** Not read. The watches are a table of their own, checked by code without
+   a model.
+3. **`/plan`.** A permission mode of that name exists and is set per conversation by the window, so the command
+   maps to it.
+4. **Revisions.** There are none: a task's row is overwritten and holds one name, one prompt and one schedule. The
+   line with old and new, Undo and a history need a table of their own with a migration, in S2. The two-minute hold
+   of 3.8 needs a field too: moving the next run's time is not enough, since "run now" goes past it.
+5. A task's outside mark is set and never cleared in the code today, so rule 4 of section 2 describes what is.
