@@ -26,7 +26,7 @@ from sqlalchemy import select
 from arslan.proactive_policy import JOB_REASONS, Candidate, Evidence, ProactiveConfig, cooldown_over
 from server.db import session as db_session
 from server.db.models import (CompanionTask, ProactiveWatch, ScheduledTask, ScheduledTaskRun, TaskRevision)
-from server.services import background_jobs, runtime_messages
+from server.services import background_jobs, run_redact, runtime_messages
 from server.services.scheduler import CONVERSATION_DELETED
 
 #: Tasks stop being interesting after this long (the policy also expires items).
@@ -79,7 +79,7 @@ async def job_followups(ctx: Context) -> list[Found]:
             revision = await db.get(TaskRevision, (row.id, row.spec_revision))
             spec = (revision.spec if revision else None) or {}
             goal = " ".join(str(spec.get("instruction") or "").split())
-            if not goal:
+            if goal in ("", run_redact.ERASED):
                 continue
             reason = row.pause_reason if row.pause_reason in STOPPED_REASONS else (
                 "execution_failed" if row.phase == "failed" else "other")

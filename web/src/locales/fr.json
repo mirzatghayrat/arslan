@@ -1349,7 +1349,7 @@
     "noteTitle": "Supprimer cette note ?",
     "noteBody": "« {{title}} » est supprimée avec ses liens. C’est définitif.",
     "runTitle": "Effacer les détails de cette exécution ?",
-    "runBody": "Les prompts et sorties d’outils sont effacés. Le résultat dans la discussion reste.",
+    "runBody": "Les prompts et sorties d’outils sont effacés, ainsi que ceux du travail en arrière-plan qu’elle a lancé ; ce qui est encore en cours est effacé à la fin. Le résultat dans la discussion reste.",
     "conversationTitle": "Supprimer cette conversation ?",
     "conversationBody": "Les messages sont supprimés pour de bon. L’usage et l’historique restent.",
     "taskTitle": "Supprimer « {{name}} » ?",

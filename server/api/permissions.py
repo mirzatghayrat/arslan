@@ -213,9 +213,7 @@ async def _app_names(db: AsyncSession, grants: list[PermissionGrant]) -> dict[st
     extras = (await db.execute(select(ApprovalEvent.extra).where(
         ApprovalEvent.grant_id.in_([g.id for g in grants])))).scalars().all()
     for extra in extras:
-        for item in [extra, *(extra.get("items") or [])] if isinstance(extra, dict) else []:
-            if isinstance(item, dict) and isinstance(item.get("bundle_id"), str) and isinstance(item.get("app"), str):
-                names[item["bundle_id"]] = item["app"]
+        names |= {item["bundle_id"]: item["app"] for item in permission_store.app_items(extra)}
     return names
 
 

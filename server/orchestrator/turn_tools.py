@@ -151,6 +151,23 @@ def block(tool_trace: list[dict] | None, *, outside: bool = False) -> str:
     return "\n".join([OPEN, *lines, CLOSE])
 
 
+def without_texts(content: str) -> str:
+    """An erased turn's stored answer: the block after the reply says which tools ran and how each ended, no more. That
+    one read outside content stays said (skill_forge reads it)."""
+    reply, found, rest = content.rpartition(f"\n\n{OPEN}\n")
+    if not found or not rest.endswith(f"\n{CLOSE}"):
+        return content
+    lines = []
+    for line in rest.removesuffix(f"\n{CLOSE}").split("\n"):
+        if line != OUTSIDE and not re.fullmatch(r"- … \d+ more tool calls", line):
+            name = re.match(r"- ([\w.-]+)", line)
+            line = f"- {name[1] if name else 'tool'}: " + (
+                "external content, source only" if line.endswith(": external content, source only")
+                else "failed: error" if ": failed: " in line else "ok")
+        lines.append(line)
+    return "\n".join([reply + found.removesuffix("\n"), *lines, CLOSE])
+
+
 # ── T1 (the user's decision, 2026-12-12): the turn's tool results, carried into the next turns' history ──────────────
 # Claude Code keeps every tool call and its result in the conversation until it nears the window. The block above
 # keeps only an outcome line per call (arslan_messages.content), and follow-up turns redid the work: 10% of their

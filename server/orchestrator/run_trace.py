@@ -71,6 +71,8 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     if tool in COMMAND_TOOLS:
         # v0.1.68 (`note_ran`). A call that started nothing says so too: with neither, a step is from before the mark.
         entry |= {"ran_in": ran_in} if ran_in else {"not_started": True}
+    if isinstance(result, dict) and isinstance(result.get("exit_code"), int):
+        entry["exit_code"] = result["exit_code"]
     if isinstance(result, dict) and result.get("sandbox_denied"):
         # v0.1.66 reply area: the sandbox stopped this command (terminal_exec.explain). Kept whole here, since
         # result_raw is cut at RUN_RAW_CAP, so the step's detail and the footer can say "stopped by the sandbox".

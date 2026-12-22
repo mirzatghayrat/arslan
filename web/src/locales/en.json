@@ -1349,7 +1349,7 @@
     "noteTitle": "Delete this note?",
     "noteBody": "“{{title}}” is deleted with its links. This can't be undone.",
     "runTitle": "Clear this run's details?",
-    "runBody": "Its prompts and tool output are erased. The result in the chat stays.",
+    "runBody": "Its prompts and tool output are erased, and those of the background work it started too; work still running is erased when it ends. The result in the chat stays.",
     "conversationTitle": "Delete this conversation?",
     "conversationBody": "Its messages are deleted for good. Usage and run history are kept.",
     "taskTitle": "Delete “{{name}}”?",

@@ -19,7 +19,7 @@ from sqlalchemy import case, update
 from arslan.llm import usage_sink
 from server.db import session as db_session
 from server.db.models import ArslanMessage, Run, RunStep
-from server.services import memory_snapshot_guard
+from server.services import memory_snapshot_guard, run_redact
 
 RUN_RAW_CAP = 2000   # per-tool args_full / result_raw truncation cap
 RUN_ERR_CAP = 2000   # error_text truncation cap
@@ -446,6 +446,7 @@ class RunRecorder:
                     # landed; re-entry short-circuits on _finalized. A run cancelled in that
                     # window keeps the status written above.
                     self._finalized = True
+                    await run_redact.ended(self.run_id)         # erased while it was going: what was written goes now
             except asyncio.CancelledError:
                 # Pre-commit cancel: the session __aexit__ rolled everything back —
                 # release the latch so the cancel handler's re-finalize is not blocked.
@@ -538,6 +539,10 @@ class RunRecorder:
             sandboxed = bool(entry.get("sandbox_denied")) and same
             if sandboxed:
                 s["detail"]["sandbox_denied"] = True        # v0.1.66 reply area: run_trace.record
+            if entry.get("code") == "time_limit" and same:
+                s["detail"]["time_limit"] = True            # whole, like the exit code below: an erase keeps them
+            if entry.get("exit_code") is not None and same:
+                s["detail"]["exit_code"] = entry["exit_code"]
             if entry.get("not_started") and same:
                 s["detail"]["not_started"] = True           # v0.1.68: run_trace.record
             ran_in = entry.get("ran_in") if same else None

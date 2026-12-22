@@ -232,6 +232,7 @@ async def judge(point_name: str, state: dict, *, ref: str | None = None,
             for key, value in small.items()} if point.redact else small
     digest = state_hash(point.name, kept)
     from server.db.models import Judgment
+    from server.services import run_redact
     verdict = probability = model = error = None
     started = time.monotonic()
     try:
@@ -270,6 +271,9 @@ async def judge(point_name: str, state: dict, *, ref: str | None = None,
                            error=error, ref=(ref or None) and str(ref)[:80], conversation_id=conversation_id,
                            run_id=run)
             db.add(row)
+            await db.flush()                    # with the write lock: an erase of its run is over, or will find this row
+            if run_redact.was_erased(run):
+                row.state, row.state_hash = {}, ""
             await db.commit()
             judgment_id = row.id
     except Exception as exc:  # noqa: BLE001

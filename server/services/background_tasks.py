@@ -51,6 +51,7 @@ import logging
 import os
 import signal
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -144,8 +145,7 @@ class Log:
         if self._fd is not None:
             return self.path
         from server.services import tool_outputs
-        folder = tool_outputs.outputs_dir(create=True)
-        path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-background-{os.urandom(4).hex()}.txt"
+        path = tool_outputs.new_path("background")
         self._fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600)
         self.path = path            # round 2: only a file that exists is named
         tool_outputs._remember(self.path)       # the conversation's own copies: its commands may read the file too
@@ -206,17 +206,25 @@ class Task:
     mode: str | None = None          # its sandbox, as terminal_exec reports it
     note: str | None = None          # HR-1's git note on its result (`git_told`): in the end note
     left_note: str | None = None     # #1275: what its command left holding its output or running (`left_told`)
+    erased: bool = False             # its run's details were erased: nothing it says names its command or its output
     group_started: float | None = None
     cursor: int = 0
     future: asyncio.Future | None = field(default=None, repr=False)
     ender: asyncio.Task | None = field(default=None, repr=False)
+    told: bool = False               # its end message is stored, and the turn it wakes has its place
     spawned: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
     @property
     def summary(self) -> str:
         from server.services import terminal_exec
+        if self.erased:
+            return ""
         one = " ".join(self.command.split())
         return terminal_exec._cleaned(one if len(one) <= 120 else one[:117] + "…", 200)
+
+    @property
+    def going(self) -> bool:
+        return self.state in ACTIVE or (self.ender is not None and not self.told)
 
     @property
     def wakes(self) -> bool:
@@ -418,6 +426,17 @@ def _ending(task: Task) -> None:
 
 
 async def _ended(task: Task) -> None:
+    from server.services import run_redact, tool_outputs
+    try:
+        await _tell(task)
+    finally:
+        task.told = True
+    if task.run_id in tool_outputs.waiting():       # erased before that
+        await run_redact.resume()
+
+
+async def _tell(task: Task) -> None:
+    from server.services import run_redact, tool_outputs
     future = task.future
     task.ended = time.time()
     if future.cancelled():
@@ -433,6 +452,9 @@ async def _ended(task: Task) -> None:
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
     task.log.close()
+    if task.run_id in tool_outputs.waiting() and not run_redact.erased_going(task.run_id):
+        # erased while it ran: its log goes now, and its note says how it ended
+        forget(task.run_id.__eq__)
     _write_records()
     _prune(task.conversation_id)
     _changed(task.conversation_id)
@@ -450,8 +472,28 @@ async def _ended(task: Task) -> None:
     except Exception:  # noqa: BLE001
         logger.warning("background task %s: its note wasn't posted", task.id, exc_info=True)
         return
-    if task.wakes and task.stopped_by is None and _idle(task.conversation_id):
+    if task.wakes and not task.erased and task.stopped_by is None and _idle(task.conversation_id):
         await _wake(task, note)
+
+
+def open_logs() -> set[Path]:
+    """The logs commands are still writing: no erase and no pruning takes one away under its command."""
+    return {task.log.path for task in _tasks.values() if task.state in ACTIVE and task.log.path is not None}
+
+
+def running_runs() -> set[int]:
+    """The runs with a background command still running, or whose end is being told."""
+    return {task.run_id for task in _tasks.values() if task.going and task.run_id is not None}
+
+
+def forget(gone: Callable[[int | None], bool]) -> None:
+    """The details of the runs that are `gone` were erased: their ended commands leave the list, with what they printed.
+    One still running stays, so it can be seen and stopped, and one whose end is being told until that is done (`_ended`)."""
+    for task in [task for task in _tasks.values() if gone(task.run_id) and task.state not in ACTIVE]:
+        task.erased, task.note, task.left_note, task.log.path = True, None, None, None
+        task.log.discard()
+        if not task.going:
+            del _tasks[task.id]
 
 
 def how_it_ended(task: Task) -> str:
@@ -509,10 +551,16 @@ def left_told(result: dict, *, logged: bool) -> str | None:
 
 
 def ended_note(task: Task) -> str:
+    if task.erased:
+        return f"Background command {task.id}: {how_it_ended(task)}. {ERASED}"
     where = (f"Its whole output is in {task.log.path} (read it with read_file)." if task.log.path is not None
              else "Its output wasn't saved to a file.")
     said = "".join(f" {told}" for told in (task.note, task.left_note) if told)
     return f"Background command {task.id} (`{task.summary}`): {how_it_ended(task)}.{said} {where}"
+
+
+#: In place of a background command's own words, once its run's details were erased.
+ERASED = "Its command and output were erased with the run's details."
 
 
 def _duration(seconds: float) -> str:
@@ -546,13 +594,15 @@ async def _post(task: Task, note: str) -> None:
     record = ended_record(task)
     message_id = await memory.add_message(task.conversation_id, "arslan", stored, display_content=shown,
                                           background_end=json.dumps(record))
+    if task.erased and record["command"]:       # its run was erased while this was being stored
+        shown, record = ended_note(task), ended_record(task)
     run_registry.make_emit(task.conversation_id)(protocol.message(message_id, shown, "arslan")
                                                  | {"background_task": task.id, "background_end": record})
 
 
 def ended_record(task: Task) -> dict:
     """The program's own record of how a task ended, as the window's quiet line shows it (never model text)."""
-    return {"id": task.id, "command": task.summary, "state": task.state, "exit_code": task.exit_code,
+    return {"id": task.id, "run_id": task.run_id, "command": task.summary, "state": task.state, "exit_code": task.exit_code,
             "stopped_by": task.stopped_by, "ran_s": round((task.ended or time.time()) - task.started, 1),
             "log": str(task.log.path) if task.log.path else None}
 
@@ -567,14 +617,14 @@ async def _wake(task: Task, note: str) -> None:
     (it is inside a job), so its end wakes nothing."""
     from server.orchestrator import untrusted
     from server.services import background_jobs
-    goal = (f"{note} Look at how it went and tell the user briefly; start nothing again unless the user asked for "
-            "it to keep running.")
+    goal = ("A background command ended. Look at how it went and tell the user briefly; start nothing again unless the "
+            "user asked for it to keep running.")
     tail = task.log.tail_text()
     if tail:
         frame = untrusted.wrap_external if _online(task) else untrusted.wrap_tool_output
-        goal = f"{goal}\n\nIts last lines:\n{frame(tail)}"
+        note = f"{note}\n\nIts last lines:\n{frame(tail)}"
     try:
-        await background_jobs.start(task.conversation_id, goal, [], outside_seen=_online(task))
+        await background_jobs.start(task.conversation_id, goal, [], outside_seen=_online(task), aside=note, by_run=task.run_id)
     except Exception:  # noqa: BLE001 — the note is posted; the user's next message reads it
         logger.warning("background task %s: no turn was woken", task.id, exc_info=True)
 

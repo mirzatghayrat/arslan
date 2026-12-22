@@ -279,7 +279,7 @@ async def start(parent_id: str, brief: str, *, outside_seen: bool) -> str:
             await _set_state([child], None)
             raise SubSessionError("sub_session_stopped")
         _parents[child] = parent_id
-        background_jobs.start_placed(child, brief, [], placed, outside_seen=outside_seen, parent_id=parent_id)
+        background_jobs.start_placed(child, brief, [], placed, outside_seen=outside_seen, parent_id=parent_id, by_run=turn)
     return child
 
 
