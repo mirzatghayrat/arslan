@@ -23,6 +23,13 @@ def _columns(connection, table):
     return {row[1] for row in connection.exec_driver_sql(f"PRAGMA table_info({table})")}
 
 
+def stored_rows(connection, model):
+    """`select` of whole rows, of the columns this store has: a restored one is read before its migrations have run, so
+    it lacks what the model gained since."""
+    present = _columns(connection, model.__tablename__)
+    return select(*(column for column in model.__table__.columns if column.name in present))
+
+
 def is_restored_sync(connection) -> bool:
     return "memory_restore_guard" in _tables(connection) and bool(connection.execute(
         text("SELECT 1 FROM memory_restore_guard WHERE id=1")).first())
@@ -94,9 +101,9 @@ def apply_pending_guard_sync(connection) -> dict:
         return {"quarantined_entries": 0}
     MemorySuppression.__table__.create(connection, checkfirst=True)
     now = datetime.utcnow()
-    rows = connection.execute(select(MemoryEntry.__table__).where(MemoryEntry.status != "deleted")).mappings().all()
+    rows = connection.execute(stored_rows(connection, MemoryEntry).where(MemoryEntry.status != "deleted")).mappings().all()
     for entry in rows:
-        revision = connection.execute(select(MemoryRevision.__table__).where(
+        revision = connection.execute(stored_rows(connection, MemoryRevision).where(
             MemoryRevision.id == entry["current_revision_id"], MemoryRevision.entry_id == entry["id"],
         )).mappings().one()
         revision_id, source_id = str(uuid4()), str(uuid4())
