@@ -42,25 +42,25 @@ function Dots({ still }: { still: boolean }) {
   </span>;
 }
 
-/** The amber clock of the waiting row (board Combined-1). */
+/** The clock of the waiting row, in the ask colour (board Combined-1). */
 function Clock() {
   return <svg aria-hidden width={14} height={14} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth={1.8}
-    strokeLinecap="round" className="justify-self-center text-warning"><circle cx="7" cy="7" r="5" /><path d="M7 4.5V7l1.8 1.2" /></svg>;
+    strokeLinecap="round" className="justify-self-center text-ask"><circle cx="7" cy="7" r="5" /><path d="M7 4.5V7l1.8 1.2" /></svg>;
 }
 
-/** A finished step's mark in the window: a green check, a red ✕, or amber for one the sandbox stopped; each named. */
+/** A finished step's mark in the window: a quiet check, a red ✕, or a dark ! for one the sandbox stopped; each named. */
 function LineMark({ entry }: { entry: ProcessEntry }) {
   const { t } = useTranslation();
   if (sandboxStopped(entry)) {
     return <span role="img" aria-label={t('process.ra_tagSandbox')} data-mark="sandbox"
-      className="w-3 shrink-0 text-center text-[11px] font-semibold leading-none text-warning">!</span>;
+      className="w-3 shrink-0 text-center text-[11px] font-semibold leading-none text-foreground">!</span>;
   }
   if (entry.status === 'error') {
     return <span role="img" aria-label={t(entry.refused ? neverRanWords(entry.refused).tag : 'process.stepFailed')} data-mark="error"
       className="w-3 shrink-0 text-center text-[11px] font-semibold leading-none text-danger">✕</span>;
   }
   return <svg role="img" aria-label={t('process.ra_stepDone')} data-mark="ok" width={12} height={12} viewBox="0 0 14 14" fill="none"
-    stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-success">
+    stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-subtle-foreground">
     <path d="M3 7.5l2.6 2.6L11 4.5" /></svg>;
 }
 
@@ -69,7 +69,7 @@ function LineMark({ entry }: { entry: ProcessEntry }) {
  * A fixed top row: the pulsing dot matrix, the current step as one sentence with a light sweep, "第 N 步 · S 秒".
  * Under it a fixed-height window: each finished step one smaller grey line (its mark, sentence, seconds), at most
  * three, older ones rolling up under a top fade. A turn just started shows the top row alone. A click opens the full
- * list (board New-7). While a card waits for the user (board Combined-1) the top row is the amber clock, "等你确认" and how
+ * list (board New-7). While a card waits for the user (board Combined-1) the top row is the clock, "等你确认" and how
  * long it has waited, over the rail with the latest two steps; the card itself is drawn at its step by lane U2
  * (StepSlotContext). At the turn's end the block is swapped for the reply's pill (ReplyFooter): no fold animation.
  * Reduced motion: nothing moves and the title is plain text.
@@ -136,11 +136,11 @@ export default function LiveActivity({
         <div className="grid min-h-8 grid-cols-[22px_1fr_auto] items-center gap-x-3" data-testid="live-top">
           <Clock />
           <span className="truncate text-[14px] text-foreground" data-testid="live-title">{t('process.ra_waiting')}</span>
-          <span className="whitespace-nowrap text-[12.5px] tabular-nums text-warning" data-testid="live-time">
+          <span className="whitespace-nowrap text-[12.5px] tabular-nums text-ask" data-testid="live-time">
             {t('process.ra_waited', { time: fmtSpan(now - waitingSince, t) })}</span>
         </div>
         <div className="relative flex flex-col pl-7" data-testid="step-timeline">
-          <span aria-hidden className="absolute bottom-5 left-2 top-5 w-px bg-border" />
+          <span aria-hidden className="absolute bottom-4 left-2 top-4 w-px bg-border" />
           {hidden > 0 && <button type="button" onClick={() => setUnfolded(true)} data-testid="live-earlier"
             className="relative flex min-h-[30px] items-center text-left text-[12.5px] text-muted-foreground hover:text-foreground">
             <span aria-hidden className="absolute -left-[22px] top-1/2 -mt-[2.5px] h-[5px] w-[5px] rounded-full bg-subtle-foreground shadow-[0_0_0_3px_var(--background)]" />
@@ -165,7 +165,7 @@ export default function LiveActivity({
         <span className="whitespace-nowrap text-[12.5px] tabular-nums text-subtle-foreground" data-testid="live-time">
           {tools.length ? t('process.ra_stepOf', { n: tools.length, time }) : time}</span>
       </button>
-      {open ? <div className="ml-[34px]" data-testid="live-full"><Timeline entries={entries} runKey={runKey} /></div>
+      {open ? <div className="ml-[34px]" data-testid="live-full"><Timeline entries={entries} runKey={runKey} boxed follow /></div>
         : shown > 0 && (
           <button type="button" onClick={() => setOpen(true)} data-testid="live-window" aria-label={t('process.viewProcess')}
             className="ra-window relative ml-[34px] overflow-hidden text-left" style={{ height: shown * LINE_PX }}>

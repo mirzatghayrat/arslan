@@ -19,6 +19,14 @@ markers = 3
 cases = 114
 xfail = 0
 
+# v0.1.68: an atomic save (a temporary file put in place of the old one) from a sandboxed command, online, offline, in a
+# sub-session and for git's own config (4 cases), in plan mode's temp folder, with the save folder out of sight, and with
+# only the saved file in the turn's changes. Counted by the macOS job of PR 1461 (run 51049517241).
+["server/sbx/test_atomic_saves.py"]
+markers = 4
+cases = 7
+xfail = 0
+
 # v0.1.66-beta.4 D3: a sandboxed command writes /tmp and /var/tmp, so a here-document works from a folder it can't write;
 # plan mode's read-only profile keeps /tmp closed and reports the here-document as failed. Seatbelt is macOS-only.
 ["server/sbx/test_cmdenv_seatbelt.py"]

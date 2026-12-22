@@ -103,6 +103,29 @@ SANDBOX_OSA_COMPILE_HINT = (
     "script may fail to compile here. A real typo prints the same error.")
 
 
+# v0.1.68: SwiftPM in the command sandbox. It reads `Package.swift` in a sandbox of its own, which can't start in this
+# one, and its default build system (swift-build) stops at the first property list or product it makes. With both
+# options below build, test and run pass (probed on macOS 27.2.1, Swift 6.4). Only SwiftPM's own lines are matched, on
+# either stream and at any exit code: `swift build 2>&1 | tail` exits 0.
+# Each alternative is two lines, or one line anchored to its own start, so a lone `error: permissionDenied` echoed from
+# a file or a page is not enough: the link failure needs the `error: Ld ` line under it, the one a stopped SwiftPM
+# build prints. `foo: error: permissionDenied` is not at a line start, so it is out too. xcodebuild stops on the same
+# `permissionDenied` and the same `mkdtemp`, but its lines differ (`xcodebuild: error: Could not resolve package
+# dependencies:` under the first; the target's name after `(1)` on the second) and `--disable-sandbox` is not its
+# option, so it gets no note. The result carries no command text, so the hint is not gated on the program being
+# `swift`; the two-line shapes stand in for that. A read-only (plan-mode) run gets no note: there the command can
+# neither leave the sandbox nor reach the network, so `--disable-sandbox` can't help.
+# LOOK AGAIN when SwiftPM removes `--build-system native`, which it calls deprecated (Swift 6.4): this note, and the
+# choice behind it (the profile opens nothing in the per-user temp folder for swift-build).
+_SANDBOX_SWIFT_PACKAGE = re.compile(
+    r"^error: '[^'\n]*': Invalid manifest \([^\n]*\nsandbox-exec: sandbox_apply: Operation not permitted$"
+    r"|^error: permissionDenied\nerror: Ld "
+    r"|^error: mkdtemp\([^\n]*/swbuild\.tmp\.\w+\): Operation not permitted \(1\)$", re.M)
+SANDBOX_SWIFT_PACKAGE_HINT = (
+    "Run it again here with `--disable-sandbox --build-system native` (also `swift test`, `swift run`). "
+    "Outside this sandbox, leave out `--disable-sandbox`.")
+
+
 # An MCP result whose text says an image file was saved and that returned no picture (server/mcp/pictures.py), from a
 # tool known to just read. Arslan's own words: they quote nothing of the server's, and ask for no call again (the
 # text could be anyone's, about anything).
@@ -120,9 +143,13 @@ MCP_OUTSIDE_ROOTS_HINT = (
 
 
 def hint_for(tool_key: str, result: dict) -> str | None:
-    """A trusted recovery hint for a failed tool result (or an MCP result whose picture went to a file), or None."""
+    """A trusted recovery hint for a failed tool result (or an MCP result whose picture went to a file, or a Swift
+    package's build that a pipe hid the failure of), or None."""
     if tool_key.startswith("mcp_") and result.get("ok") and result.get("image_saved") is True:
         return MCP_IMAGE_SAVED_HINT
+    if result.get("sandbox") == "workspace" and not result.get("read_only") and any(
+            _SANDBOX_SWIFT_PACKAGE.search(str(result.get(stream) or "")) for stream in ("stderr", "stdout")):
+        return SANDBOX_SWIFT_PACKAGE_HINT
     if result.get("ok"):
         return None
     if tool_key.startswith("mcp_") and _MCP_OUTSIDE_ROOTS.search(str(result.get("error") or "")):

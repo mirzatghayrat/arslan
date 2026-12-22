@@ -260,7 +260,8 @@ async def test_cards_are_answered_by_call_id_and_kind_and_time_out_to_no(monkeyp
         waiting = asyncio.create_task(_job_ask(CID, {"type": "propose_schedule", "call_id": "c1",
                                                      "name": "n", "when": "daily"}))
         await _wait(lambda: sent)
-        assert approvals.pending_cards(CID) == [sent[0]]
+        [card] = approvals.pending_cards(CID)
+        assert card == {**sent[0], "age_ms": card["age_ms"]}
         assert desktop_status.snapshot()["awaiting"] == 1
         assert not approvals.answer({"type": "confirm_run_command", "call_id": "c1"}), "wrong kind"
         assert not approvals.answer({"type": "confirm_schedule", "call_id": "other"})
@@ -426,7 +427,9 @@ def test_a_background_card_is_answered_over_the_socket_and_resent_on_reconnect(a
         assert ws.receive_json() == frame | {"background": True, "phone_can_approve": False}
     with app_client.websocket_connect("/ws/arslan/main") as ws:   # a tab that opened later
         replay = [ws.receive_json() for _ in range(3)]
-        assert frame | {"background": True, "phone_can_approve": False} in replay, "a pending background card is shown to a reconnecting tab"
+        ages = [f.pop("age_ms") for f in replay if f["type"] == "propose_schedule"]
+        assert len(ages) == 1 and frame | {"background": True, "phone_can_approve": False} in replay, \
+            "a pending background card is shown to a reconnecting tab"
         ws.send_json({"type": "confirm_run_command", "call_id": "bg-card"})   # wrong kind: ignored
         ws.send_json({"type": "confirm_schedule", "call_id": "bg-card"})
         assert waiting.result(timeout=5) is True

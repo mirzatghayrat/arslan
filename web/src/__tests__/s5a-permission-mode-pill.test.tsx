@@ -272,6 +272,40 @@ describe("Ask every step that nobody chose", () => {
   });
 });
 
+describe("the icons", () => {
+  // The first svg of an element, as its shape: lucide writes the icon's name into the class.
+  const shape = (el: Element) => /lucide-([a-z-]+)/.exec(el.querySelector("svg")!.getAttribute("class")!)![1];
+  const red = (el: Element) => el.querySelector("svg")!.classList.contains("text-danger");
+
+  it.each([
+    ["plan", "list", false], ["ask_risky", "shield-check", false],
+    ["full_access", "zap", true], ["ask", "hand", false],
+  ] as const)("%s has a shape of its own on the closed button", async (mode, icon, isRed) => {
+    api.get.mockResolvedValue(state({ own: mode, chosen: mode, mode }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(shape(pill())).toBe(icon));
+    expect(red(pill())).toBe(isRed);
+  });
+
+  it("the menu shows the same shapes, and only Full access is red", async () => {
+    api.get.mockResolvedValue(state());
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().textContent).toContain("modes.askRisky"));
+    open();
+    const lines = rows().map((r) => r.parentElement!);
+    expect(lines.map(shape)).toEqual(["list", "shield-check", "zap"]);
+    expect(lines.map(red)).toEqual([false, false, true]);
+  });
+
+  it("asking for now has the shape of what applies, not of the mode chosen", async () => {
+    api.get.mockResolvedValue(state({ chosen: "full_access", mode: "ask", fallback: "sandbox_off" }));
+    render(<Harness id="conv-1" />);
+    await waitFor(() => expect(pill().textContent).toContain("modes.askForNow"));
+    expect(shape(pill())).toBe("hand");
+    expect(red(pill())).toBe(false);
+  });
+});
+
 it("the mode's name is always written out, never only on hover", async () => {
   api.get.mockResolvedValue(state());
   render(<Harness id="conv-1" />);

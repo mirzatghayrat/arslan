@@ -19,7 +19,11 @@ vi.mock("../api/client", async (importOriginal) => ({
       error_text: null, system_prompt: "s", injected_kb: null } }) }, request,
 }));
 
+// The records are at the foot of the new page (v0.1.68); its tasks are progress-run.test.tsx's.
+vi.mock("../api/progress", () => ({ progressApi: { list: () => new Promise(() => {}), run: () => new Promise(() => {}) } }));
+
 import ActivityView from "../components/ActivityView";
+import PreviousProgress from "../components/PreviousProgress";
 import { useActivityStore } from "../stores/activityStore";
 
 const T0 = 1_790_000_000;
@@ -64,7 +68,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("the 「应用」 chip", () => {
   it("asks the server for the runs that used Mac apps, with its count", async () => {
-    render(<ActivityView waiting={waiting} />);
+    render(<PreviousProgress waiting={waiting} />);
     const chip = await screen.findByRole("button", { name: "Apps, 4" });
     fireEvent.click(chip);
     await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ used: "apps" })));
@@ -77,7 +81,7 @@ describe("the two records at the page's foot (the user, 2026-11-02: kept on Prog
 
   it("are two titled rows, both collapsed, and read nothing until opened", async () => {
     render(<ActivityView waiting={waiting} />);
-    await screen.findByTestId("activity-run-11");
+    await screen.findByTestId("activity-hands-records");
     const hands = screen.getByTestId("activity-hands-records"), judged = screen.getByTestId("activity-judgment-records");
     expect(hands).toHaveTextContent("Mac app actions (last 7 days)");
     expect(judged).toHaveTextContent("Judgment log");
@@ -89,7 +93,7 @@ describe("the two records at the page's foot (the user, 2026-11-02: kept on Prog
 
   it("each opens on its own and reads only its own list", async () => {
     render(<ActivityView waiting={waiting} />);
-    await screen.findByTestId("activity-run-11");
+    await screen.findByTestId("activity-hands-records");
     fireEvent.click(screen.getByTestId("activity-hands-records"));
     expect(await screen.findByTestId("hands-trace")).toBeTruthy();
     expect(screen.queryByTestId("judgments-card")).toBeNull();
@@ -108,7 +112,7 @@ describe("the two records at the page's foot (the user, 2026-11-02: kept on Prog
     request.mockImplementation((path: string) => Promise.resolve(
       path.startsWith("/hands/trace") ? { entries: [] } : path.startsWith("/judgments") ? { items: [] } : { items: [], entries: [] }));
     render(<ActivityView waiting={waiting} />);
-    await screen.findByTestId("activity-run-11");
+    await screen.findByTestId("activity-hands-records");
     fireEvent.click(screen.getByTestId("activity-hands-records"));
     fireEvent.click(screen.getByTestId("activity-judgment-records"));
     expect(await screen.findAllByText("Nothing recorded yet.")).toHaveLength(2);
@@ -117,7 +121,7 @@ describe("the two records at the page's foot (the user, 2026-11-02: kept on Prog
 
 describe("what the cards guarded, in 「诊断」", () => {
   it("an icon per kind of call, typed text as a length only; the judge's view, what you chose, and a shadow question marked", async () => {
-    render(<ActivityView waiting={waiting} />);
+    render(<PreviousProgress waiting={waiting} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     fireEvent.click(await within(inspector()).findByRole("tab", { name: /Diagnosis/ }));
     const calls = await within(panel()).findAllByTestId("diag-hands-row");
