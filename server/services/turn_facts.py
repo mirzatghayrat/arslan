@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import dataclasses
 import logging
 import re
 from types import SimpleNamespace
@@ -326,6 +327,8 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
     if ctx is None or ctx.no_learning or ctx.temporary:
         return []
     actor = ctx.actor("extractor")
+    # "Remember ..." covers the words the user asked to keep, which are stored as they are, not what else was noticed.
+    noticed = dataclasses.replace(ctx, explicit_save_ref=None)
     scope = MemoryScope(kind="project", id=ctx.project_id) if ctx.project_id else MemoryScope(kind="global")
     known = {fact_dedup.norm(text) for text in await _live_contents(scope, [f.get("content") or "" for f in facts])}
     result = []
@@ -334,11 +337,11 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
         if not content or fact_dedup.norm(content) in known:
             continue
         known.add(fact_dedup.norm(content))
-        if await _repeats_what_the_judge_may_not_see(content, ctx=ctx, scope=scope, sensitive=bool(fact.get("sensitive"))):
+        if await _repeats_what_the_judge_may_not_see(content, ctx=noticed, scope=scope, sensitive=bool(fact.get("sensitive"))):
             continue
         # A refresh is not a new memory, so it is not announced ("remembered … [Undo]" would undo the older entry);
         # a proposal it makes or joins is, as INB2's memory_proposed, in the write's own words (#559 review, L2).
-        match = await memory_merge.same_meaning(content, ctx=ctx, kind="preference", scope=scope, core=None,
+        match = await memory_merge.same_meaning(content, ctx=noticed, kind="preference", scope=scope, core=None,
                                                 sensitive=bool(fact.get("sensitive")))
         try:
             async with repository() as repo:
@@ -385,10 +388,11 @@ def _live(scope) -> tuple:
 
 async def _repeats_what_the_judge_may_not_see(content: str, *, ctx, scope, sensitive: bool) -> bool:
     """Near-equal words (fact_dedup.similar) to a note that waits or is turned off, where the judge may not be asked: a
-    sensitive fact with sensitive entries off, a local-only note in a cloud conversation. Every rewording would make
-    another card, or bring back as active what the user turned off. A judge that may be asked and gives no answer is
-    not this case. The cost: a changed number in such a note is skipped too."""
-    from sqlalchemy import and_, not_, select, true
+    sensitive fact with sensitive entries off, a local-only note in a cloud conversation, an always-in-view note
+    (`same_meaning` leaves those out). Every rewording would make another card, or bring back as active what the user
+    turned off. A judge that may be asked and gives no answer is not this case. The cost: a changed number in such a
+    note is skipped too."""
+    from sqlalchemy import and_, not_, or_, select, true
 
     from server.db.models import MemoryEntry, MemoryRevision
     from server.services import fact_dedup, memory_merge
@@ -399,7 +403,8 @@ async def _repeats_what_the_judge_may_not_see(content: str, *, ctx, scope, sensi
     async with repository() as repo:
         texts = await repo.db.scalars(select(MemoryRevision.content).join(
             MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(
-            *_live(scope), MemoryEntry.status != "active", hidden))
+            *_live(scope), MemoryEntry.status != "active",
+            or_(hidden, MemoryRevision.structured_value["core"].as_string().is_not(None))))
         return any(fact_dedup.similar(content, text or "") for text in texts)
 
 

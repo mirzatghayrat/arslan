@@ -345,6 +345,39 @@ async def test_a_turned_off_local_only_note_stays_off_in_a_cloud_conversation(ac
     assert await active_contents() == []
 
 
+@pytest.mark.parametrize("status", ["waiting", "turned off"])
+async def test_an_always_in_view_note_reworded_is_skipped(active_memory, judge, status):  # noqa: F811
+    """The judge is never asked about those notes, so what he turned off came back active in other words."""
+    short, reworded = "Prefers short replies in the morning", "Prefers short replies in the mornings"
+    if status == "waiting":
+        async with repository() as repo:
+            await repo.create(MemoryWrite(content=short, scope=MemoryScope(kind="global"), core="about_you"),
+                              MemoryActor(origin="extractor"))
+    else:
+        await _turned_off(short, core="about_you")
+    assert await _notice(reworded) == []
+    assert await active_contents() == []
+
+
+async def test_a_turned_off_sensitive_note_noticed_as_an_ordinary_fact_stays_off(active_memory, judge):  # noqa: F811
+    """Nothing in the words says sensitive, so the judge may be asked about the fact, but not beside that note."""
+    await _turned_off("Goes to the clinic on Harbour Street", sensitivity="sensitive", sensitive_acknowledged=True)
+    assert await _notice("Goes to the clinic in Harbour Street") == []
+    assert await active_contents() == []
+
+
+@pytest.mark.parametrize("in_use", [True, False], ids=["in use", "waiting"])
+async def test_a_correction_noticed_in_a_turn_that_asks_to_remember_is_judged(active_memory, judge, in_use):  # noqa: F811
+    """"Remember ..." is about the words he asks to keep, not about the other facts of that turn."""
+    judge.answers.update({"memory.same": False, "memory.contradicts": True})
+    [first] = await _notice(MONDAY, ctx=dataclasses.replace(NOTICED, auto_activate_noticed=in_use))
+    assert first.status == ("active" if in_use else "proposed")
+    [said] = await _notice(TUESDAY, ctx=dataclasses.replace(NOTICED, explicit_save_ref="message:7",
+                                                            explicit_save_digest="d" * 64))
+    # A waiting note takes no proposal against it: the correction is stored, with Undo.
+    assert (said.status, said.content) == ("proposed" if in_use else "active", TUESDAY)
+
+
 async def test_a_near_equal_text_is_only_skipped_where_the_judge_may_not_be_asked(active_memory, judge):  # noqa: F811
     """A turned-off note the judge may be shown goes to it, and one in use never stops a rewording."""
     judge.answers["memory.same"] = None                        # asked, no answer
