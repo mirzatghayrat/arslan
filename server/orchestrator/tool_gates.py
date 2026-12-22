@@ -371,6 +371,22 @@ async def file_arguments_then_app_data(tool_key, args, turn: ToolTurn) -> dict |
     return refused if refused is not None else await app_data(tool_key, args, turn)
 
 
+#: "Ask every step" (kept from before, or standing in for another mode) needs the card for a list of deletes, as `rm`
+#: asks there, and that card isn't built yet: the change that brings it lifts this refusal, with a card in that mode for
+#: items inside the work folder too.
+TRASH_NEEDS_CARD = ("Nothing was moved: this conversation asks before every step, and the card that asks about a delete "
+                    "isn't there yet. Tell the user which items you want to delete and why, so they can do it themselves. "
+                    "Don't use rm, mv or a script for it.")
+
+
+async def trash(tool_key, args, turn: ToolTurn) -> dict | None:
+    """move_to_trash: what it moves needs no card (it stays in the Trash, and undo brings back what was saved), except
+    where every step asks (`TRASH_NEEDS_CARD`). Read with the save checked, so the windows hear that undo is off first."""
+    from server.services import permissions
+    mode = await permissions.mode_for(turn.conversation_id, check_save=True)
+    return {"ok": False, "code": "needs_card", "error": TRASH_NEEDS_CARD} if mode.mode == "ask" else None
+
+
 async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
     """write_file and edit_file: SBX-5b's app-data card for another app's private data first (it doesn't stand in for
     the folder's card: both are asked); then the run-later card for a file that runs later (HR-2a), which stands in

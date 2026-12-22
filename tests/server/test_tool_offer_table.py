@@ -54,19 +54,20 @@ CHAT_LISTED = {
     "task_progress", "start_sub_session", "update_plan", "ask_user_choice", *BACKGROUND, "browser_open", "browser_look",
     "browser_back", "mac_list_shortcuts", *ACTING, *HANDS, "read_skill", "find_capability", "propose_capability", "create_skill",
     "import_memories", "verify", "whats_new", "my_status", "progress_report", "list_my_capabilities", "read_file", "list_dir",
-    "search_files", "write_file", "edit_file", "schedule_task", "list_my_tasks", "cancel_task", "run_command",
+    "search_files", "write_file", "edit_file", "move_to_trash", "schedule_task", "list_my_tasks", "cancel_task", "run_command",
     "process", "attach_file", "mcp_1__lookup"}     # process: L6 (#1266), with run_command
 CHAT_SHOWN = {"web_search", "web_extract", "recall", "remember", "update_plan", "ask_user_choice",
               "start_background_work", *HANDS, "read_skill", "list_my_capabilities", "read_file", "list_dir",
-              "search_files", "write_file", "edit_file", "run_command", "process",
+              "search_files", "write_file", "edit_file", "move_to_trash", "run_command", "process",
               "attach_file",   # attach_file: v0.1.64 fix; process: L6 (#1266)
               "background_status", "stop_background_work", "my_status", "whats_new"}   # beta.4 (toolcall)
 # What a case lists and shows besides its base: (listed +, listed -, shown +, shown -)
 NONE = (set(), set(), set(), set())
 BASE_CHANGES = {
     "job": (JOB_ONLY, BACKGROUND | SUB, {"desktop_takeover"}, BACKGROUND),
-    "scheduled": (set(), BACKGROUND | SUB | ACTING | {"run_command", "process", "verify"}, set(),
-                  {"run_command", "process", *BACKGROUND}),
+    # here a scheduled run is not a task's own fire (the heartbeat): no commands, so no delete tool either
+    "scheduled": (set(), BACKGROUND | SUB | ACTING | {"run_command", "process", "verify", "move_to_trash"}, set(),
+                  {"run_command", "process", "move_to_trash", *BACKGROUND}),
 }
 FLIP_CHANGES = {
     "chat": {
@@ -80,7 +81,8 @@ FLIP_CHANGES = {
         "hands": (set(), HANDS, set(), HANDS),
         "skills": (set(), {"read_skill"}, set(), {"read_skill"}),
         "project": ({"propose_plan_change"}, set(), set(), set()),
-        "workspace": (set(), {"write_file", "edit_file", "verify"}, set(), {"write_file", "edit_file"}),
+        "workspace": (set(), {"write_file", "edit_file", "move_to_trash", "verify"}, set(),
+                      {"write_file", "edit_file", "move_to_trash"}),
         "own_folder": NONE,
         "default_read": NONE,
         "lan": ({"scan_local_network"}, set(), set(), set()),
@@ -92,14 +94,16 @@ FLIP_CHANGES = {
     "job": {
         "platform": (set(), {"mac_list_shortcuts", "mac_run_shortcut", "mac_applescript"}, set(), set()),
         "task": (set(), {"task_progress"}, set(), set()),
-        "asker": (set(), {"run_command", "process", "verify"}, set(), {"run_command", "process"}),
+        "asker": (set(), {"run_command", "process", "verify", "move_to_trash"}, set(),
+                  {"run_command", "process", "move_to_trash"}),
         "scheduled": NONE,
         "browser": (set(), {"browser_open", "browser_look", "browser_back", "browser_click", "browser_type",
                             "browser_select", "browser_press"}, set(), set()),
         "hands": (set(), HANDS | {"desktop_takeover"}, set(), HANDS | {"desktop_takeover"}),
     },
     "scheduled": {
-        "task": ({"run_command", "process", "verify"}, {"task_progress"}, {"run_command", "process"}, set()),
+        "task": ({"run_command", "process", "verify", "move_to_trash"}, {"task_progress"},
+                 {"run_command", "process", "move_to_trash"}, set()),
         "job": (JOB_ONLY | ACTING, set(), {"desktop_takeover"}, set()),
         "workspace": (set(), {"write_file", "edit_file"}, set(), {"write_file", "edit_file"}),
         "shell": NONE,
@@ -110,8 +114,9 @@ EXTRA = {
     "chat, ssh=True, enrolled=True": ({**CHAT, "ssh": True, "enrolled": True},
                                       ({"ssh_probe", "enroll_node", "ssh_run", "list_nodes"}, set(), set(), set())),
     "chat, no workspace, closed folders": ({**CHAT, "workspace": False, "default_read": False}, (
-        set(), {"read_file", "list_dir", "search_files", "write_file", "edit_file", "verify", "attach_file"}, set(),
-        {"read_file", "list_dir", "search_files", "write_file", "edit_file"})),
+        set(), {"read_file", "list_dir", "search_files", "write_file", "edit_file", "move_to_trash", "verify",
+                "attach_file"}, set(),
+        {"read_file", "list_dir", "search_files", "write_file", "edit_file", "move_to_trash"})),
     "job, chosen folder": ({**BASES["job"], "own_folder": False}, NONE),
 }
 
@@ -161,7 +166,7 @@ TRAITS = {
     "my_status": "read parallel", "progress_report": "read parallel", "list_my_capabilities": "read parallel",
     "read_file": "read parallel outside gate=file_arguments_then_app_data", "list_dir": "read parallel gate=app_data",
     "search_files": "read parallel outside", "write_file": "local_write saves gate=file_arguments_then_write",
-    "edit_file": "local_write saves gate=workspace_write", "scan_local_network": "external_write",
+    "edit_file": "local_write saves gate=workspace_write", "move_to_trash": "local_write gate=trash", "scan_local_network": "external_write",
     "ssh_probe": "external_write", "enroll_node": "external_write gate=enrol",
     "ssh_run": "external_write gate=remote_command", "list_nodes": "read parallel",
     "schedule_task": "external_write gate=schedule", "list_my_tasks": "read parallel", "cancel_task": "external_write",

@@ -454,6 +454,28 @@ class RunStep(Base):
     duration_ms = Column(Integer, nullable=True)
 
 
+class TrashedItem(Base):
+    """One item the delete tool moved to the Mac's Trash (`services/move_to_trash.py`), written right after its move, so
+    a crash later in the run loses none. A table of its own because the run's saved copy goes after 7 days, and its steps
+    are cut and written only at its end. A detail of the run, with the user's own paths in it: erasing the run's details
+    (`run_redact`) and deleting its conversation delete the rows."""
+
+    __tablename__ = "trashed_items"
+
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Integer, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    path = Column(Text, nullable=False)          # where it was
+    trash_path = Column(Text, nullable=False)    # where it went: whether it is still there is looked up, never stored
+    inode = Column(String(20), nullable=False)   # which item it is, to know it there again; text: 64 bits, unsigned
+    is_folder = Column(Boolean, nullable=False, default=False)
+    # Set once, by the move (`move_to_trash._take`). True: right after the rename the item at `trash_path` was the one
+    # that was judged. False: a rename happened, but something else was there by then (another process swapped it), so
+    # what `trash_path` holds isn't known; nothing was moved back.
+    confirmed = Column(Boolean, nullable=False)
+    copy = Column(String(10), nullable=False)    # what undo's saved copy held of it then: whole | part | none
+    moved_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class Collection(Base):
     """A shared, named knowledge collection (layer A). Spawn wells stay on
     knowledge_chunks.spawn_id; shared material lives under collection_id."""

@@ -4,8 +4,8 @@ the working folder, or is Arslan's own data or keys, isn't run, and the step nam
 themselves. A delete whose every target resolves inside runs as any command there (undo where its checkpoint saved
 it); one whose targets can't be told from the words keeps the card it had ("permanent", or the sandbox's).
 
-What stays here serves undo and the git-hook quarantine (an item of the working folder renamed into its volume's
-Trash through descriptors: `into_trash`, `move_held`, `_open_held`), `plan` (the one-`rm` reading that `command_confirm`
+What stays here serves undo and the delete tool, `move_to_trash` (an item renamed into its volume's Trash through
+descriptors: `into_trash`, `move_held`, `_open_held`), `plan` (the one-`rm` reading that `command_confirm`
 and the batch gate use to list a delete's targets) and `card_note` (the card's delete sentence).
 """
 from __future__ import annotations
@@ -19,6 +19,7 @@ import sys
 import re
 import shlex
 import stat
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -173,11 +174,15 @@ def _identity(path: Path) -> os.stat_result | None:
 
 
 def _numbered(name: str):
-    """`name`, then `stem 2.ext`, `stem 3.ext`, ...: the names a Trash item may take."""
+    """`name`, then `stem 2.ext`, `stem 3.ext`, ...: the names a Trash item may take, each cut to the 255 bytes a name
+    can have (the stem gives way; the extension too, when it is most of the name)."""
     yield name
     stem, dot, ext = name.partition(".") if not name.startswith(".") else (name, "", "")
+    if len(os.fsencode(ext)) > 100:
+        stem, dot, ext = name, "", ""
     for n in range(2, 10_000):
-        yield f"{stem} {n}{dot}{ext}"
+        tail = f" {n}{dot}{ext}"
+        yield os.fsencode(stem)[:255 - len(os.fsencode(tail))].decode("utf-8", "ignore") + tail
 
 
 def held_identity(entry: os.stat_result) -> bool:
@@ -191,12 +196,13 @@ def held_identity(entry: os.stat_result) -> bool:
     return False
 
 
-def into_trash(folder: int, name: str, names=None) -> Path:
+def into_trash(folder: int, name: str, names=None, *, expect: tuple[int, int] | None = None) -> Path:
     """`name` in the opened folder `folder` to the same volume's Trash, decided and moved through descriptors
     (`move_held`); the Trash is opened with no link in any component of its path. #1158 review: both Trash movers had
     checked a path and then moved by path, and a sandboxed process that swapped a folder of the path with a link to the
     one holding Arslan's data won the window. Across disks it is refused: nothing is copied, then deleted. `names`: the
-    Trash names to try in turn (default: `name`, numbered). OSError when nothing moved."""
+    Trash names to try in turn (default: `name`, numbered). `expect`: the item judged earlier (`move_held`). OSError when
+    nothing moved."""
     from server.services import workspace_paths
     where = workspace_paths.fd_path(folder)
     if where is None:
@@ -206,7 +212,7 @@ def into_trash(folder: int, name: str, names=None) -> Path:
     # swapped for a link since is refused, not followed
     into = _open_trash(trash)
     try:
-        return trash / move_held(folder, name, into, names if names is not None else _numbered(name))
+        return trash / move_held(folder, name, into, names if names is not None else _numbered(name), expect=expect)
     except Unconfirmed as exc:              # the path a person can find it at
         raise Unconfirmed(name, trash / exc.where) from None
     except OSError as exc:
@@ -262,7 +268,7 @@ class Unconfirmed(OSError):
         self.where = where
 
 
-def move_held(folder: int, name: str, into: int, names) -> str:
+def move_held(folder: int, name: str, into: int, names, *, expect: tuple[int, int] | None = None) -> str:
     """The entry `name` of the open folder `folder` into the open folder `into`, under the first free name of
     `names`; the name it took. Decided and moved through the descriptors, so whatever a path says now changes nothing:
     refused (EPERM) when the folder's real place now (`F_GETPATH`) and `name` are, are inside, or hold Arslan's data
@@ -273,12 +279,15 @@ def move_held(folder: int, name: str, into: int, names) -> str:
     Afterwards the item at the new name is looked at again; if it isn't the one checked (the entry changed between the
     check and the rename, or the item was swapped where it landed), `Unconfirmed` names where it went, and nothing is
     moved again: a move back by name would move whatever is there now, from a folder a leftover process may write into
-    one it may not. Never a rename whose source is `into`."""
+    one it may not. Never a rename whose source is `into`. `expect`: the (device, inode) of the item judged earlier, by
+    `move_to_trash.judge`; another item under that name now is left."""
     from server.services import workspace_paths
     where = workspace_paths.fd_path(folder)
     if where is None:
         raise OSError(errno.EPERM, "where its folder is can't be told, so nothing was moved", name)
     entry = os.lstat(name, dir_fd=folder)
+    if expect is not None and (entry.st_dev, entry.st_ino) != expect:
+        raise OSError(errno.EAGAIN, "it isn't the item that was checked any more, so nothing was moved", name)
     if touches_protected(where / name) or held_identity(entry):
         raise OSError(errno.EPERM, "it is or holds Arslan's own data, which Arslan never moves or deletes", name)
     for target in names:
@@ -296,6 +305,19 @@ def move_held(folder: int, name: str, into: int, names) -> str:
     if moved is None or not os.path.samestat(moved, entry):     # reported, never moved back (#1161)
         raise Unconfirmed(name, target)
     return target
+
+
+def renames_excl(folder: int) -> bool:
+    """Whether the disk of the open folder `folder` can refuse a rename over an existing item (exFAT and FAT can't: there
+    `into_trash` moves nothing). True where it can't be told: the move itself refuses."""
+    if sys.platform != "darwin":
+        return True
+    # getattrlist(2): ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES gives capabilities[4] and valid[4]; [1] is the interfaces
+    want, buf = struct.pack("HHIIIII", 5, 0, 0, 0x80000000 | 0x00020000, 0, 0, 0), ctypes.create_string_buffer(64)
+    if ctypes.CDLL(None).fgetattrlist(folder, want, buf, ctypes.c_size_t(64), ctypes.c_uint(0)) != 0:
+        return True
+    _size, _format, interfaces, _r1, _r2, _format_ok, known, *_ = struct.unpack_from("I8I", buf.raw)
+    return not known & 0x80000 or bool(interfaces & 0x80000)           # VOL_CAP_INT_RENAME_EXCL
 
 
 def _rename_excl(src: int, name: str, dst: int, target: str) -> None:

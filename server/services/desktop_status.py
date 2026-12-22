@@ -191,6 +191,8 @@ def step_target(tool: str, args: dict) -> str | None:
     if tool in ("read_file", "write_file", "edit_file", "list_dir"):
         path = args.get("path")
         return PurePosixPath(path).name or None if isinstance(path, str) else None
+    if tool == "move_to_trash" and isinstance(args.get("paths"), list):
+        return _clip(" · ".join(PurePosixPath(str(path)).name for path in args["paths"]), TARGET_CHARS) or None
     if tool == "web_search":
         return _clip(args.get("query") or args.get("q"), TARGET_CHARS)
     if tool == "run_command":

@@ -38,6 +38,7 @@
   "mac_list_shortcuts": { "family": "read" },
   "mac_run_shortcut": { "family": "command", "arg": "name" },
   "memory_note": { "family": "memory" },
+  "move_to_trash": { "family": "write" },
   "my_status": { "family": "read" },
   "process": { "family": "command" },
   "progress_report": { "family": "read" },

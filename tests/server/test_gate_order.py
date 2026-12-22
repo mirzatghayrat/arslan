@@ -104,6 +104,12 @@ def _plan(env):
     env.monkeypatch.setattr(permissions, "_chosen", plan)
 
 
+def _every_step(env):
+    async def ask(_conversation_id):
+        return "ask"
+    env.monkeypatch.setattr(permissions, "_chosen", ask)
+
+
 def _plan_command(env):
     """B5 (v0.1.66): plan mode lets a command that needs no OK run read-only; one that asks (here, to leave the
     sandbox) is refused by the command gate's plan-mode stage, after what never runs and before any card."""
@@ -244,6 +250,9 @@ CHAINS = {
              "available on this channel"),
         WRITE_DECLINED]),
     "edit_file": ({"path": "a.md"}, [*COMMON, PLAN, WRITE_DECLINED]),
+    "move_to_trash": ({"paths": ["a.md"], "why": "x"}, [
+        *COMMON, PLAN,
+        Gate("every step asks", _every_step, "Nothing was moved: this conversation asks before every step")]),
     "schedule_task": ({"name": "n", "when": "every: 3600", "prompt": "p"}, [
         *COMMON, PLAN,
         Gate("no schedule card", _no_schedule_card, "scheduling needs your permission, which is not available on "

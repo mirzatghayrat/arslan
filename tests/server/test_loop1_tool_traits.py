@@ -18,7 +18,7 @@ def test_the_derived_sets_are_the_ones_before_a6():
         "background_status", "browser_open", "browser_look", "browser_back", "mac_list_shortcuts",
         "update_plan", "desktop_apps", "desktop_look", "progress_report"}    # INB7-f
     assert task_service._LOCAL_WRITE_TOOLS == {
-        "write_file", "edit_file", "run_python", "remember", "create_skill", "import_memories",
+        "write_file", "edit_file", "move_to_trash", "run_python", "remember", "create_skill", "import_memories",
         "start_background_work", "stop_background_work", "attach_file", "verify",   # CAP10: verify writes only its copy
         "process"}      # L6 (#1266): it may stop a background command
     assert tool_loop.WRAP_UP_TOOLS == {"write_file", "edit_file"}

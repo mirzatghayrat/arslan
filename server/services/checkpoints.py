@@ -805,6 +805,46 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
     await _in_turn(int(run_id), work)
 
 
+# ── What the delete tool moved to the Trash (`move_to_trash`; `trashed` in the folder's entry, read by `_labels` and
+#    `_restore_root`) ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+async def copy_of(run_id: int | None, root: Path, rel: str, is_folder: bool) -> str:
+    """How much of the item at `rel`, about to be moved to the Trash, the run's saved copy holds, so that undo can bring
+    it back: "whole", "part" or "none". What the run itself made has no copy."""
+    def look() -> str:
+        data = manifest(run_id) if run_id is not None and int(run_id) in _live else None
+        entry = _entry(data, root) if data is not None else None
+        if entry is None or entry["skipped"] is not None or not os.path.lexists(
+                there := _run_dir(run_id) / entry["clone"] / rel):
+            return "none"
+        if not is_folder:
+            return "whole"
+        without: list[str] = []            # links, sockets, folders left out and what can't be read: not in the copy
+        left_out: set[str] = set()
+        same = all(os.path.lexists(there / one) for one, _, _ in _walk(
+            root / rel, _protected(), left_out, without, git=_in_git(rel), unreadable=without))
+        return "whole" if same and not without and not left_out else "part"
+    try:
+        return await asyncio.to_thread(look)
+    except Exception:  # noqa: BLE001 — never stops the move; said as what is certain
+        logger.warning("checkpoints: looking for a copy for run %s failed", run_id, exc_info=True)
+        return "none"
+
+
+async def note_trashed(run_id: int | None, root: Path, rel: str) -> None:
+    """The run moved `rel` of `root` to the Trash: what is gone there is certainly its doing, so undo ticks it."""
+    if run_id is None:
+        return
+
+    async def work() -> None:
+        data = manifest(int(run_id)) if int(run_id) in _live else None
+        entry = _entry(data, root) if data is not None else None
+        if entry is not None:
+            entry.setdefault("trashed", []).append(rel)
+            await asyncio.to_thread(_save, int(run_id), data)
+    await _in_turn(int(run_id), work)
+
+
 def _stat(path: str) -> os.stat_result | None:
     try:
         return os.lstat(path)
@@ -1142,6 +1182,8 @@ def _labels(data: dict, entry: dict, finished: dict) -> tuple[dict, list, list]:
                 in_command.append(rel)
         elif rel in claimed:
             by[rel] = "wrote"
+        elif deleted and _under(rel, entry.get("trashed", [])):
+            by[rel] = "named"         # the delete tool moved it, or the folder it was in
         elif when is not None and any(_in_window(when, c) and (
                 any(_is(w, Path(c["cwd"]), target) for w in c.get("outputs") or ())
                 or deleted and _removes(c, target)) for c in commands):
@@ -1235,7 +1277,7 @@ def changes(run_id: int, not_before: float) -> dict | None:
 
 
 #: INB7-c3: the tools whose first call in a run saves its folder.
-SAVING_TOOLS = ("write_file", "edit_file", "run_command")
+SAVING_TOOLS = ("write_file", "edit_file", "run_command", "move_to_trash")
 
 
 def not_before(run) -> float:
@@ -1879,7 +1921,9 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
             finished = {rel: left for rel, left in finished.items() if rel not in members}
     for rel in entry["folders_removed"]:
         # v0.1.66: a removed folder comes back only above a path being put back (all of them for a whole undo).
-        if selected is not None and not any(path.startswith(rel + "/") for path in finished):
+        # One the delete tool moved, empty or holding empty ones, comes back with this turn's default too.
+        if selected is not None and not any(path.startswith(rel + "/") for path in finished) \
+                and not _under(rel, entry.get("trashed", [])):
             continue
         if _contained(rel) and not _left_out(Path(rel).parts, root, marked, clone):
             with contextlib.suppress(OSError):

@@ -33,7 +33,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server.db import session as db_session
-from server.services import checkpoints, execution_context, masked_view, root_pin, settings_service, workspace_paths
+from server.services import (
+    checkpoints,
+    execution_context,
+    masked_view,
+    move_to_trash,
+    root_pin,
+    settings_service,
+    workspace_paths,
+)
 from server.services.workspace_paths import (
     PathEscape,
     SecretFile,
@@ -1420,6 +1428,26 @@ def _overwrites_hidden(pin: root_pin.Pin, path: Path, root: Path, asked=None) ->
                          "read_file shows in full, or ask the user to make this change",
                 "note": _masked_note(path, shown=True, asked=asked)}
     return None
+
+
+class MoveToTrashExecutor:
+    """The delete tool (`services/move_to_trash.py`). It works in the folder this run's `rm` would: a schedule's own
+    fire in Arslan's own folder, any other run in its work folder."""
+    key = "move_to_trash"
+    timeout_s = move_to_trash.TIMEOUT_S
+
+    async def execute(self, args: dict) -> dict:
+        from server.orchestrator import command_gate
+        paths = args.get("paths")
+        if not isinstance(paths, list) or not paths:
+            return {"ok": False, "error": "'paths' must be a list of paths"}
+        if len(paths) > move_to_trash.MAX_ITEMS:
+            return {"ok": False, "error": f"{len(paths)} items: at most {move_to_trash.MAX_ITEMS} in one call, so nothing "
+                                          "was moved. Name the folder they are in instead, or split the list."}
+        work = await command_gate.run_folder()
+        if work is None:
+            return {"ok": False, "error": "there is no working folder, so nothing was moved"}
+        return await move_to_trash.run(paths, Path(os.path.realpath(work)))
 
 
 class EditFileExecutor:

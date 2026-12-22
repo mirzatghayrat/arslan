@@ -499,12 +499,14 @@ async def run_checkpoint(run_id: int, full: bool = Query(False), db: AsyncSessio
     """0.1.63 S3: whether this run's file changes can be undone, and what an undo covers and does not;
     S3b: whether its conversation can (`conversation`, or `reason` why not), how many messages and later
     turns that removes, and how many facts."""
-    from server.services import checkpoints, turn_undo
+    from server.services import checkpoints, move_to_trash, turn_undo
     run = await db.get(Run, run_id)
     if run is None:
         raise HTTPException(404, detail={"code": "run_not_found"})
     # v0.1.66: `full`, every path the undo puts back named (the box's "and N more").
-    return {**checkpoints.summary(run_id, checkpoints.not_before(run), full), **await turn_undo.preview(run_id)}
+    saved = checkpoints.summary(run_id, checkpoints.not_before(run), full)
+    return {**saved, "to_trash": await move_to_trash.rows(db, run_id, copy_kept=bool(saved.get("saved"))),
+            **await turn_undo.preview(run_id)}
 
 
 @router.get("/runs/{run_id}/changes")
@@ -518,21 +520,23 @@ async def run_changes(run_id: int, db: AsyncSession = Depends(get_session)) -> d
     - `none`: nothing to list (it never saved a folder, or saved one and changed nothing in it);
     - `expired`: a call that saves the folder ran, but its copy is gone (KEEP_S or the quota) or is an earlier run's;
     - `not_saved`: no folder could be saved (too many files, too little disk, another volume).
+    `to_trash`, in every state: what the delete tool moved to the Trash, one row per item (`move_to_trash.rows`).
     Read only."""
-    from server.services import checkpoints
+    from server.services import checkpoints, move_to_trash
     run = await db.get(Run, run_id)
     if run is None or run.kind not in USER_RUN_KINDS:
         raise HTTPException(404, detail={"code": "run_not_found"})
     base = {"undone": False, "paths": [], "conversation_id": run.conversation_id}
     if run.status == "recording":
-        return {"state": "running", **base}
+        return {"state": "running", **base, "to_trash": await move_to_trash.rows(db, run_id, copy_kept=True)}
     state, found = await asyncio.to_thread(checkpoints.state, run_id, checkpoints.not_before(run))
+    base["to_trash"] = await move_to_trash.rows(db, run_id, copy_kept=state in ("kept", "none", "finishing"))
     if state == "missing":
         tools = (await db.execute(select(RunStep.ref).where(RunStep.run_id == run_id, RunStep.kind == "tool_call"))).scalars()
         # Only a call that ran saves the folder: a failed write_file or edit_file, or a refused command, never does.
         state = "expired" if any(isinstance(ref, dict) and ref.get("tool") in checkpoints.SAVING_TOOLS and ref.get("ok") for ref in tools) else "none"
     if state == "kept":
-        return {"state": "kept", "undone": found["undone"], "paths": found["paths"], "conversation_id": run.conversation_id,
+        return {"state": "kept", **base, "undone": found["undone"], "paths": found["paths"],
                 "legacy": found.get("legacy", False)}                 # v0.1.66: the list is everything (RunInspector)
     return {"state": state, **base}
 
@@ -678,7 +682,7 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
     conversation, under the conversation's turn lock. A file that could not be put back keeps the
     conversation (409 files_failed with what was done; ⓪Plan's review 🟠4); a conversation that fails after
     the files went back is reported with them (409 conversation_failed, 🟡13)."""
-    from server.services import checkpoints, turn_undo
+    from server.services import checkpoints, move_to_trash, turn_undo
     run = await db.get(Run, run_id)
     if run is None:
         raise HTTPException(404, detail={"code": "run_not_found"})
@@ -688,13 +692,19 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
     try:
         keep = [(one.folder, one.path) for one in body.keep]
         add = [(one.folder, one.path) for one in body.add]
+
+        async def put_back() -> dict:
+            out = await checkpoints.restore_files(run_id, keep, add)
+            for one in out["runs"]:       # what the delete tool moved: what came back, and where the rest is
+                one["to_trash"] = await move_to_trash.rows(db, one["run_id"], copy_kept=True)
+            return out
         if body.what == "files":
-            return await checkpoints.restore_files(run_id, keep, add)
+            return await put_back()
         if body.what == "conversation":
             return {"conversation": await _with_history(await turn_undo.undo(run_id, last=body.last_message_id))}
 
         async def files_first() -> dict:
-            out = await checkpoints.restore_files(run_id, keep, add)
+            out = await put_back()
             if any(r["failed"] or r.get("git") == "failed" for r in out["runs"]):
                 raise _FilesFailed(out)
             return out

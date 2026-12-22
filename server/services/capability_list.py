@@ -91,10 +91,10 @@ async def _builtin_rows() -> list[dict]:
     # "files" is reading the Desktop, Documents and Downloads (default_read). Arslan's own
     # working folder stays readable and writable either way, so the off row says so
     # rather than claiming file tools vanished.
-    file_tools = ("read_file", "list_dir", "search_files", "attach_file") + (("write_file", "edit_file") if workspace else ())
+    file_tools = ("read_file", "list_dir", "search_files", "attach_file") + (("write_file", "edit_file", "move_to_trash") if workspace else ())
     rows.append(_row("files", "on" if default_read else "off", switch="setting",
                      tools=file_tools if default_read else (),
-                     uses=("read_file", "list_dir", "search_files", "attach_file", "write_file", "edit_file"),
+                     uses=("read_file", "list_dir", "search_files", "attach_file", "write_file", "edit_file", "move_to_trash"),
                      detail=None if default_read else ("own_folder_only" if workspace is not None else None)))
     rows.append(_row("terminal", "on" if shell else "off", switch="setting",
                      tools=("run_command", "process") if shell else (), uses=("run_command", "process")))
