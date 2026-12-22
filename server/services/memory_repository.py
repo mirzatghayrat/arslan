@@ -853,14 +853,26 @@ class MemoryRepository:
             "confirmation_kind": entry.confirmation_kind, "confirmed_at": _iso(entry.confirmed_at),
             "valid_from": _iso(entry.valid_from), "review_at": _iso(entry.review_at),
             "expires_at": _iso(entry.expires_at), "created_at": _iso(entry.created_at),
-            "updated_at": _iso(entry.updated_at),
+            "updated_at": _iso(entry.updated_at), "brought_back": self._brought_back(entry),
             "sources": [{"id": row.id, "revision_id": row.revision_id, "kind": row.source_kind, "reference": row.source_ref,
                          "author": row.author, "observed_at": _iso(row.observed_at)} for row in sources],
             **extra,
         }
 
+    @staticmethod
+    def _brought_back(entry) -> bool:
+        """Whether 0112 put this note back in use and nothing has changed it since (`MemoryEntry.brought_back`)."""
+        return entry.status == "active" and entry.brought_back == entry.version
+
+    async def keep_brought_back(self, *, owner_id="local") -> dict:
+        """The user's "Keep all" on what came back: the marks go, the notes stay as they are."""
+        result = await self.db.execute(update(MemoryEntry).where(
+            MemoryEntry.owner_id == owner_id, MemoryEntry.brought_back.is_not(None)).values(brought_back=None))
+        return {"kept": result.rowcount}
+
     async def list_entries(self, *, owner_id="local", scope: MemoryScope | None = None,
-                           include_deleted=False, limit=200, offset=0) -> list[dict]:
+                           include_deleted=False, limit=200, offset=0, brought_back=False) -> list[dict]:
+        """`brought_back`: only the rows that carry 0112's mark, however old (the page loads the list in parts)."""
         query = select(MemoryEntry).where(MemoryEntry.owner_id == owner_id)
         if not include_deleted:
             query = query.where(MemoryEntry.status != "deleted")
@@ -877,6 +889,8 @@ class MemoryRepository:
         for entry in rows:
             key = (entry.kind, entry.scope_kind, entry.scope_id, entry.normalized_hash) if entry.normalized_hash else entry.id
             groups.setdefault(key, []).append(entry)
+        if brought_back:
+            groups = {key: rows for key, rows in groups.items() if any(map(self._brought_back, rows))}
         start = max(offset, 0)
         page = list(groups.values())[start:start + min(max(limit, 1), 500)]
         # 0.1.55 §13: "used N times this week", counted from the turn receipts.
@@ -922,6 +936,7 @@ class MemoryRepository:
         in_view = [row for row in effective if core[row.id]]
         return {"copies": len(copies), "strictest_sensitivity": sensitivity, "loosest_use": use,
                 "in_view": core[in_view[0].id] if in_view else None,
+                "brought_back": any(map(self._brought_back, copies)),
                 "in_view_copies": [await self.present(row) for row in in_view] if len(copies) > 1 else [],
                 "active_copies": [await self.present(row) for row in copies if row.status == "active"]
                 if len(copies) > 1 else [],
@@ -966,13 +981,41 @@ class MemoryRepository:
         number: the audit, 2026-12-03). Any other number now, a copy made or gone since, is a version conflict, so the
         delete never removes more than it said. A caller naming none (the chat line's Undo, any internal caller) means
         one: it deletes one entry only, or is refused."""
+        entry, copies = await self._to_delete(entry_id, expected_version, actor, expected_copies)
+        if entry.status == "deleted":
+            return {"id": entry.id, "status": "deleted", "version": entry.version}
+        state = await self._erase_all([entry, *copies])
+        await self.db.refresh(entry)
+        return {"id": entry_id, "status": "deleted", "version": entry.version,
+                "deletion_epoch": state.deletion_epoch, "copies_deleted": [row.id for row in copies]}
+
+    async def delete_entries(self, rows, actor: MemoryActor) -> dict:
+        """Several of the user's deletes at once: `rows` of (entry id, expected version, expected copies), each as
+        `delete_entry` takes it. One that changed since the page showed it is left, and named; one already gone counts
+        as deleted. What the runs stored is cleared once for all of them."""
+        going, left = [], []
+        for entry_id, expected_version, expected_copies in rows:
+            try:
+                entry, copies = await self._to_delete(entry_id, expected_version, actor, expected_copies)
+                going.append((entry_id, [] if entry.status == "deleted" else [entry, *copies]))
+            except MemoryError as exc:
+                if exc.code != "memory_version_conflict":
+                    raise
+                gone = (await self.get(entry_id, owner_id=actor.owner_id)).status == "deleted"
+                going.append((entry_id, [])) if gone else left.append(entry_id)
+        if entries := {row.id: row for _, found in going for row in found}:
+            await self._erase_all(entries.values())
+        return {"deleted": [entry_id for entry_id, _ in going], "left": left}
+
+    async def _to_delete(self, entry_id: str, expected_version: int, actor: MemoryActor, expected_copies: int):
+        """The entry and its copies when the delete is the one the user was shown; nothing is changed yet."""
         if actor.origin != "user":
             raise MemoryError("user_confirmation_required")
         entry = await self.get(entry_id, owner_id=actor.owner_id)
         if entry.version != expected_version:
             raise MemoryError("memory_version_conflict")
         if entry.status == "deleted":
-            return {"id": entry.id, "status": "deleted", "version": entry.version}
+            return entry, []
         copies = (await self.db.execute(select(MemoryEntry).where(
             MemoryEntry.owner_id == entry.owner_id, MemoryEntry.id != entry.id, MemoryEntry.kind == entry.kind,
             MemoryEntry.scope_kind == entry.scope_kind, MemoryEntry.scope_id == entry.scope_id,
@@ -980,18 +1023,19 @@ class MemoryRepository:
         ).order_by(MemoryEntry.id))).scalars().all() if entry.normalized_hash else []
         if expected_copies != 1 + len(copies):
             raise MemoryError("memory_version_conflict")
+        return entry, copies
+
+    async def _erase_all(self, entries) -> MemoryStoreState:
         state = await self.state()
         state.deletion_epoch += 1
-        for row in (entry, *copies):
+        for row in entries:
             await self._erase(row, state)
         # Run prompts are still all cleared, as the user decided (B7, 2026-12-01: keep wiping them all). So are the words
         # an older version kept in the recap's "memory" lines, up to three notes in one; nothing shows them.
         await self.db.execute(update(Run).values(system_prompt=None, injected_kb=None))
         await self.db.execute(update(ConversationEvent).where(ConversationEvent.kind == "memory").values(summary=""))
-        await self.db.refresh(entry)
         self.deletions_changed = True
-        return {"id": entry_id, "status": "deleted", "version": entry.version,
-                "deletion_epoch": state.deletion_epoch, "copies_deleted": [row.id for row in copies]}
+        return state
 
     async def _erase(self, entry: MemoryEntry, state) -> None:
         """One entry's full erase (Delete): a deletion record per digest it ever had, its sources' suppressions, the
