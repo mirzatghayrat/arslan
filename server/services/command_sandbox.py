@@ -733,8 +733,10 @@ def _temporary_items() -> Path | None:
     on macOS 27.2.1). Its metadata decides: refusing only the listing changes nothing.
 
     Only the folder itself is refused, not what is in it: a path the user hands over (a screenshot dragged from its
-    thumbnail lies there) still opens. What stops: resolving such a path's links first (`realpath`, Node, `ditto`, `cd`
-    into it), and the exit code 0 of an `ls -l` of the per-user temp folder.
+    thumbnail lies there) still opens, and `cd` into an item's own folder works. What stops: resolving such a path's
+    links first (`realpath`, Node, `ditto`); `sips` on it, which reports it not a valid file and exits 0, reading
+    nothing (copy the file out first, or `cd` into its folder); and reaching `TemporaryItems` itself -- `ls -l` or
+    `find` of the per-user temp folder, and from inside an item's folder `cd ..`, `git status` or `ls -la`.
 
     It is the folder `confstr` names, as Foundation finds it, never TMPDIR's, which Arslan moves (`run_temp`,
     `server_temp`). None where there is no such name (not a Mac): no rule."""

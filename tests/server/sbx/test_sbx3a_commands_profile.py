@@ -232,6 +232,32 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     assert shown[len(shown) - 8 - len(later)].startswith("(deny network-outbound ")   # the base's protected sockets
 
 
+def test_temporary_items_deny_stays_after_the_open_once_and_allowed_allows(home, monkeypatch):
+    """v0.1.67: the `TemporaryItems` deny is after every allow (last match wins), so neither an `open_once`
+    reopen nor an allowed root can leave it open. Each opening adds a read allow; the deny still follows it.
+    (The two mutations that moved or dropped the rule under these kwargs had no test before.)"""
+    items = temporary_items_closed().strip()
+    if not items:
+        pytest.skip("no per-user temp folder name on this platform")
+    work = home / "ws"
+    messages = home / "Library/Messages"
+    messages.mkdir(parents=True)
+    proj = home / "proj"
+    proj.mkdir()
+    stand_in = home / "stand-in-system"
+    stand_in.mkdir()
+    monkeypatch.setattr(command_sandbox, "SYSTEM_FOLDERS", (stand_in,))     # keep proj out of the system list (S4b-0)
+    cases = {"open_once": dict(open_once=messages, mark=str(messages)),
+             "allowed": dict(allowed=[proj], mark=str(command_sandbox._real(proj)))}
+    for name, case in cases.items():
+        mark = case.pop("mark")
+        lines = command_sandbox.commands_profile(work, offline=True, **case).splitlines()
+        assert lines.count(items) == 1, name
+        opening = [i for i, line in enumerate(lines) if line.startswith("(allow") and mark in line]
+        assert opening, name                                   # the kwarg really added an allow for that folder
+        assert lines.index(items) > max(opening), name         # and the TemporaryItems deny comes after it
+
+
 # ── checks moved from the pre-SBX-3 text (v0.1.64, when `command_sandbox.profile` went) ──
 
 def test_a_closed_folder_with_nothing_inside_to_reopen_stays_closed(home):

@@ -46,6 +46,8 @@ def test_outside_the_sandbox_it_gets_no_such_note(output, sandbox):
     "Sources/App/main.swift:3:1: error: cannot find 'foo' in scope\nerror: Build failed\n",
     "error: 'greeter': Invalid manifest (compiled with: [])\nPackage.swift:3:1: error: expected ')'\n",
     CACHE + "Build complete! (1.22s)\n",
+    "foo: error: permissionDenied\nerror: Ld /w/x normal failed\n",     # not at a line start: a wrapped/prefixed line
+    "note: see the log\nerror: permissionDenied\n(no linker line under it)\n",   # the bare line, as a page/file echoes it
 ])
 def test_other_failures_get_no_such_note(output):
     for result in (_ran(output), _ran(stdout=output), _ran(stdout=output, exit_code=0)):
@@ -57,3 +59,20 @@ def test_the_note_is_short_and_names_no_way_out_of_the_sandbox():
     assert "--disable-sandbox --build-system native" in SANDBOX_SWIFT_PACKAGE_HINT
     for word in ("outside_sandbox", "xcodebuild", "because"):
         assert word not in SANDBOX_SWIFT_PACKAGE_HINT
+
+
+
+def test_a_read_only_plan_mode_run_gets_no_note():
+    """A plan-mode command runs read-only and offline in the sandbox, so `--disable-sandbox` can't help there; the
+    executor marks the result `read_only` (server/registry/executors.py) and the note is withheld."""
+    plan = {**_ran(LINK), "read_only": True}
+    assert hint_for("run_command", plan) != SANDBOX_SWIFT_PACKAGE_HINT
+    assert hint_for("run_command", _ran(LINK)) == SANDBOX_SWIFT_PACKAGE_HINT        # the same output, not read-only
+
+
+def test_catting_a_file_that_holds_the_bare_line_gets_no_note():
+    """`cat` of a file or page that prints `error: permissionDenied` with no SwiftPM linker line under it is not a
+    stopped build, so it gets no note. The result carries no command text, so the two-line shape stands in for it."""
+    page = "error: permissionDenied\nSee the troubleshooting guide for details.\n"
+    for result in (_ran(stdout=page, exit_code=0), _ran(page)):
+        assert hint_for("run_command", result) != SANDBOX_SWIFT_PACKAGE_HINT
