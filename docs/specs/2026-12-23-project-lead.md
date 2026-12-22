@@ -91,11 +91,16 @@ always, so the mark has to be exact and what a marked lead may do has to be writ
 1. **The mark follows the text, both ways.** A session that read outside content marks its report. A brief written
    on a marked turn marks the session it goes to, from its first step. A report of a session that read none, whose
    brief was not marked, does not mark the lead.
-2. **The app's part of a report is not outside content:** the outcome word, the file names, a check's result, the
-   cost. The page and the lead's list of sessions are built from these. The report's text is outside content.
+2. **The app's part of a report is not outside content:** the outcome word, which is one of five, the number of
+   files, a check's pass or fail, and the cost. The page and the lead's list of sessions are built from these. The
+   report's text is outside content, and so are the file names: the session chose them. The page shows names as
+   names; the lead receives them as outside content.
 3. **On a marked turn the lead may, without a card:** read reports and files, write to its own sessions, start a
-   session, close or stop one, set a model within section 6, and bring work in under section 9. Each of these stays
-   inside the project's folder and the tree, and each is undone or reversed by a control on the page.
+   session, close or stop one, set a model within section 6, and bring work in under section 9. Writing to a
+   session or starting one does not keep text inside the tree: the session has the web, and a brief can leave
+   through its searches and the addresses it opens. It is allowed because of rule 1, not because it is contained:
+   the session is marked from its first step, and whatever W7 rules for a marked turn's requests to the web holds
+   for it from then on. A marked lead gains nothing by passing text to a session that it could not do itself.
 4. **Everything that asks a card on a marked turn in an ordinary conversation asks it here.** The lead gets no
    exemption, and "for the rest of this conversation" does not answer once outside content was read, as elsewhere.
 5. **No note is saved from a report's text.** The rule of the notes design holds: a note's text comes from his
