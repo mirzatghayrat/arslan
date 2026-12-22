@@ -376,9 +376,9 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         # S3-M3 usage ledger: compaction runs at orchestration level (after the turn,
         # never inside a dispatch's collecting region) — ledger its 1-2 summarize calls
         # under scope="memory".
-        from server.services import usage_ledger
+        from server.services import judgment, usage_ledger
 
-        async with usage_ledger.scope("memory", conversation_id):
+        async with usage_ledger.scope("memory", conversation_id, run_id=judgment.run_in_hand()):
             if not await memory_snapshot_guard.is_current(snapshot_token):
                 return
             new_summary = await _summarize(adapter, f"Existing summary:\n{prior or '(none)'}\n\nNew messages:\n{body}")

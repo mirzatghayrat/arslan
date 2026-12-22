@@ -475,6 +475,8 @@ class BrowserPressExecutor(_BrowserTool):
 async def _run(argv: list[str], *, timeout: float = 120) -> dict:
     process = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.PIPE,
                                                    stderr=asyncio.subprocess.PIPE)
+    from server.orchestrator import run_trace
+    run_trace.note_ran("allowed")          # a script or a Shortcut runs outside the sandbox, after its card or grant
     try:
         out, err = await within(process.communicate(), timeout)
     except TimeoutError:

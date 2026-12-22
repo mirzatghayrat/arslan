@@ -323,12 +323,12 @@ async def _detour_adapter():
 async def detour_candidates(found: list[dict], user_request: str, conversation_id: str | None) -> list[Candidate]:
     from arslan.llm.cached_system import build_cached_system
     from server.orchestrator.json_protocol import parse_json_object
-    from server.services import usage_ledger
+    from server.services import judgment, usage_ledger
     out = []
     for detour in found:
         facts = {"user_request": (user_request or "")[:300], "failed": detour["failed"], "worked": detour["worked"]}
         try:
-            async with usage_ledger.scope("lessons", conversation_id):
+            async with usage_ledger.scope("lessons", conversation_id, run_id=judgment.run_in_hand()):
                 response = await within((await _detour_adapter()).chat(
                     system=build_cached_system(_DETOUR_SYSTEM, ""),
                     user="Facts (JSON):\n" + json.dumps(facts, ensure_ascii=False)), timeout=15)

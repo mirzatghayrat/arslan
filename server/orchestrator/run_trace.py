@@ -27,6 +27,12 @@ _call: ContextVar[int | None] = ContextVar("run_call", default=None)
 _serial = itertools.count(1)
 
 
+#: The tools that start a program for the model, each marked with where that program ran (`note_ran`). Not among them:
+#: ssh_run (another machine), a connected server's tools, the desktop_* and browser_* tools, an installation and
+#: Arslan's own fixed helpers (git, ps, a file converter).
+COMMAND_TOOLS = frozenset({"run_command", "verify", "run_python", "mac_applescript", "mac_run_shortcut"})
+
+
 def _cap(s: str) -> str:
     return s if len(s) <= RUN_RAW_CAP else s[:RUN_RAW_CAP]
 
@@ -61,6 +67,10 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     offline = held.pop("offline", None) if held is not None else None
     if offline:
         entry["offline"] = offline                   # S2a-3 step 3: SBX-8's count of unread commands run offline
+    ran_in = held.pop("ran_in", None) if held is not None else None
+    if tool in COMMAND_TOOLS:
+        # v0.1.67 (`note_ran`). A call that started nothing says so too: with neither, a step is from before the mark.
+        entry |= {"ran_in": ran_in} if ran_in else {"not_started": True}
     if isinstance(result, dict) and result.get("sandbox_denied"):
         # v0.1.66 reply area: the sandbox stopped this command (terminal_exec.explain). Kept whole here, since
         # result_raw is cut at RUN_RAW_CAP, so the step's detail and the footer can say "stopped by the sandbox".
@@ -114,6 +124,23 @@ def note_offline(reason: str) -> None:
     held = _denial.get()
     if held is not None:
         held["offline"] = reason
+
+
+def note_ran(where: str) -> None:
+    """v0.1.67: a program for the call being handled has started, and where: `sandbox`, `allowed` (outside it, with a
+    permission) or `sandbox_off` (outside it, because the sandbox is switched off or can't start). Made by the runner
+    once the program runs, never from what the call asked for. Like the offline mark it goes on that call's entry and
+    the run step's `ref`, never into what the model reads. A record for the progress page only: no decision reads it.
+    Of several programs of one call (verify), one outside counts."""
+    held = _denial.get()
+    if held is not None and held.get("ran_in") in (None, "sandbox"):
+        held["ran_in"] = where
+
+
+def ran_unrecorded() -> str | None:
+    """`note_ran` of a call that was stopped before its result was recorded: its step has no entry."""
+    held = _denial.get()
+    return held.get("ran_in") if held is not None else None
 
 
 def note_card_wait(ms: int) -> None:

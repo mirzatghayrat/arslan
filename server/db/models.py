@@ -647,7 +647,9 @@ class UsageLedger(Base):
     ts = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
     scope = Column(String(20), nullable=False)  # answer|router|judge|memory|titler|direct_chat
     conversation_id = Column(String(50), nullable=True, index=True)  # direct chat: "spawn-{id}"
-    run_id = Column(Integer, nullable=True)            # judge rows: the scored Run
+    # The run the call was made for, where that is certain (a judgment, a turn's facts, lessons, compaction, its title):
+    # its cost is not in the run's own. NULL: a call of no known run, and most rows from before v0.1.67.
+    run_id = Column(Integer, nullable=True)
     model = Column(String(80), nullable=True)          # None on the pure-estimate no-detail path
     provider = Column(String(40), nullable=True)
     tokens_in = Column(Integer, nullable=True)         # real provider tokens, or None (estimated)

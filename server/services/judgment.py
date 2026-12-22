@@ -218,6 +218,12 @@ def _run_for(explicit) -> int | None:
     return None
 
 
+def run_in_hand() -> int | None:
+    """The run a helper call is made for, for its `usage_ledger` row (the progress page adds those to the run's own
+    cost). None where no run is certain: the row then says none."""
+    return _run_for(None)
+
+
 async def judge(point_name: str, state: dict, *, ref: str | None = None,
                 conversation_id: str | None = None, run_id: int | None = None) -> Verdict | None:
     """Ask, record, answer. None = no answer (off, cap, timeout, error): the caller falls back. A point marked
@@ -248,7 +254,7 @@ async def judge(point_name: str, state: dict, *, ref: str | None = None,
             # A short structured judgment: thinking off where the endpoint allows it
             # (official DeepSeek), temperature 0, bounded output — as research review.
             with critique_request():
-                async with usage_ledger.scope(point.budget, conversation_id):
+                async with usage_ledger.scope(point.budget, conversation_id, run_id=run):
                     response = await within(
                         adapter.chat(system=build_cached_system(_SYSTEM, ""), user=user),
                         timeout=AFTER_TURN_TIMEOUT_S)
