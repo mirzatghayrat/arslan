@@ -767,6 +767,12 @@ markers = 6
 cases = 17
 xfail = 0
 
+# v0.1.68: the name the disk has for a file, and when a file was made, are read on macOS only.
+["server/test_undo_no_secret_copy.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # v0.1.66 (#1104, the user's decision 2026-12-04): an unread command reaches a local service on 127.0.0.1 and
 # ::1 but not Arslan's own ports or a proxy set on this Mac, measured on seatbelt, beside a read command.
 ["server/test_unread_loopback_0166.py"]

@@ -1,5 +1,6 @@
 """An undo never sends the only copy of a file to the Trash unseen, however the command that moved it was written: a
-file's number on the disk says whether it was there before the turn, and a rename keeps it. Every file here is made up."""
+file's number on the disk says whether it was there before the turn, and a rename keeps it. Every file here is
+made up."""
 import asyncio
 import os
 import subprocess

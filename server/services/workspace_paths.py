@@ -98,9 +98,10 @@ HIDDEN_ON_READ = (
     ".env", ".env.*", "*.key", "*.pem", "*.p12", "*.pfx",
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
 )
-#: What undo's checkpoint never copies: all of that, and names that often hold a sign-in but read as any file does.
-NEVER_COPIED_FOR_UNDO = (*HIDDEN_ON_READ, ".envrc", ".netrc", ".npmrc", ".env~", ".env-*", "*.key.*", "*.p8",
-                         "credentials")
+#: What undo's checkpoint never copies: all of that, and names that often hold a sign-in but read as any file does,
+#: with a key's usual backup names and the one Apple gives a key to download (in lower case, as `_named` compares).
+NEVER_COPIED_FOR_UNDO = (*HIDDEN_ON_READ, ".envrc", ".netrc", ".npmrc", ".env~", "credentials",
+                         "*.key.bak", "*.key.old", "*.key.orig", "*.key~", "authkey_*.p8")
 
 
 def _named(name: str, globs: tuple[str, ...]) -> bool:
@@ -120,13 +121,14 @@ def is_never_copied_name(name: str) -> bool:
 def goes_by(path: Path, on_list, fd: int | None = None) -> bool:
     """Whether `path` is on a list of names (`on_list`: `is_secret_name` and the others here) by the name asked for or by
     the name the disk has for it: the open file's (`fd`), so what is judged is what is read or copied, else the path's.
+    An open file whose name can't be told counts as on it.
     The one check for a caller that was given a path. One that lists a folder has the disk's names already."""
     if on_list(path.name):
         return True
     if fd is None:
         return on_list(name_on_disk(path) or "")
     real = fd_path(fd)
-    return real is not None and on_list(real.name)
+    return real is None or on_list(real.name)
 
 
 @lru_cache(maxsize=1)

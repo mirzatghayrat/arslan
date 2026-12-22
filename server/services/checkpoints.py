@@ -420,16 +420,19 @@ def _libc():
     return ctypes.CDLL(None, use_errno=True)
 
 
+#: A file git keeps for a branch or a tag, named after it.
+_BRANCH_FILE = re.compile(r"/\.git/(modules/.+/)?(refs|logs)/")
+
+
 class _MayHoldSecrets(Exception):
     """The file opened to be copied is one a checkpoint never copies, by its name on the disk."""
 
 
 def _never_copied(rel: str, path: Path, fd: int | None = None) -> bool:
-    """`workspace_paths.NEVER_COPIED_FOR_UNDO`; for a branch's file inside `.git` only the names reading hides, or a
-    branch called `credentials` would keep the repository, which goes back whole, from being undone."""
+    """`workspace_paths.NEVER_COPIED_FOR_UNDO`; for a branch's file inside `.git`, a submodule's too, only the names
+    reading hides, or a branch called `credentials` would be missing from the repository that goes back."""
     from server.services.workspace_paths import goes_by, is_never_copied_name, is_secret_name
-    branch = any(f"/.git/{kind}/" in f"/{rel}" for kind in ("refs", "logs"))
-    return goes_by(path, is_secret_name if branch else is_never_copied_name, fd)
+    return goes_by(path, is_secret_name if _BRANCH_FILE.search(f"/{rel}") else is_never_copied_name, fd)
 
 
 def _clone_file(src: Path, dst: Path, rel: str) -> str:
@@ -1975,7 +1978,8 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
         # what `finish` hashed, `.git` still as the run left it. Any miss: none of it goes back, never half a change.
         moved_on = [rel for rel in members if not _in_git(rel) and _fingerprint(root / rel) != finished[rel]["now"]]
         copy_changed = [rel for rel in members if not _in_git(rel) and not _copy_as_saved(clone, rel, finished[rel])]
-        if any(_in_git(rel) for rel in members) and not _git_as_left(root, clone, entry["finished"]):
+        if any(_in_git(rel) for rel in members) \
+                and not _git_as_left(root, clone, entry["finished"], _never_copied_in_git(entry)):
             moved_on.append(".git")
         if moved_on or copy_changed:
             out["kept_whole"].append({"paths": sorted(members), "changed_since": sorted(moved_on),
@@ -2035,7 +2039,7 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
         out["git"] = "outside"     # a worktree's or submodule's pointer: its repository, commits too, is elsewhere
     elif ".git" not in done and any(_in_git(rel) for rel in finished):
         try:
-            out["git"] = _restore_git(root, clone, entry, out["trash"])
+            out["git"] = _restore_git(root, clone, entry, out)
         except OSError as exc:
             out["git"] = "failed"
             if ".git" in out["trash"]:          # #1186 review: it went to the Trash, and the sheet says under what name
@@ -2309,9 +2313,14 @@ def _same_index(saved: Path, now: Path) -> bool:
     return one is not None and one == two
 
 
-def _git_as_left(root: Path, clone: Path, finished: dict) -> bool:
-    """Every file of `.git` but objects as the run left it (listed by `finish`, else as saved). A git
-    command holding the index (`index.lock`) or any other new file there is a change since the run."""
+def _never_copied_in_git(entry: dict) -> list[str]:
+    """What the saved repository lacks because of its name (`.git/credentials`): the user's, however it is now."""
+    return [rel for rel in entry.get("secret", ()) if rel.startswith(".git/") and _contained(rel)]
+
+
+def _git_as_left(root: Path, clone: Path, finished: dict, besides: Iterable[str] = ()) -> bool:
+    """Every file of `.git` but objects, and but `besides`, as the run left it (listed by `finish`, else as
+    saved). A git command holding the index (`index.lock`) or any other new file there is a change since the run."""
     now = {f".git/{rel}": st for rel, _, st in _walk(root / ".git", [], set(), [], git=True)
            if not rel.startswith("objects/")}
     saved = {f".git/{rel}": st for rel, _, st in _walk(clone / ".git", [], set(), [], git=True)
@@ -2319,7 +2328,7 @@ def _git_as_left(root: Path, clone: Path, finished: dict) -> bool:
     listed = {rel for rel in finished if _in_git(rel) and not rel.startswith(".git/objects/")}
     if not all(_contained(rel) for rel in listed):
         return False
-    for rel in set(now) | set(saved) | listed:
+    for rel in (set(now) | set(saved) | listed).difference(besides):
         if rel in listed:
             if _fingerprint(root / rel) != finished[rel]["now"]:
                 return False
@@ -2330,12 +2339,13 @@ def _git_as_left(root: Path, clone: Path, finished: dict) -> bool:
     return True
 
 
-def _restore_git(root: Path, clone: Path, entry: dict, trash: dict | None = None) -> str:
+def _restore_git(root: Path, clone: Path, entry: dict, out: dict) -> str:
     """`.git` back whole or not at all (a half-restored repository is worse than none): "restored",
-    "trashed" when the run made it, "kept" (untouched) when anything in it changed since the run."""
+    "trashed" when the run made it, "kept" (untouched) when anything in it changed since the run. What was never copied
+    is then taken out of the one in the Trash; what can't be is `failed`, with its place there."""
     saved_git = clone / ".git"
     recorded = entry["git_saved"]
-    if not _git_as_left(root, clone, entry["finished"]) or recorded is None \
+    if not _git_as_left(root, clone, entry["finished"], _never_copied_in_git(entry)) or recorded is None \
             or _git_hashes(saved_git) != recorded:
         return "kept"
     # #1186 review (P2-1): the work folder held once, for search only when it can't be read (0o300), and both the move
@@ -2343,18 +2353,34 @@ def _restore_git(root: Path, clone: Path, entry: dict, trash: dict | None = None
     # refused it, and `.git` was gone with the saved copy never put back
     from server.services import delete_to_trash
     folder = delete_to_trash._open_held(Path(os.path.realpath(root)))
+    apart: dict[str, int] = {}                           # what was never copied -> its folder, open through the move
     try:
         try:
             os.lstat(".git", dir_fd=folder)
         except FileNotFoundError:
             pass
         else:
-            moved = _trash_inside(root, ".git", folder)
-            if trash is not None:
-                trash[".git"] = moved.name
+            for rel in _never_copied_in_git(entry) if os.path.lexists(saved_git) else ():
+                with contextlib.suppress(FileNotFoundError):
+                    apart[rel] = _open_folder(root, Path(rel).parts[:-1], create=False)
+            out["trash"][".git"] = (moved := _trash_inside(root, ".git", folder)).name
         if not os.path.lexists(saved_git):
             return "trashed"
         os.rename(saved_git, ".git", dst_dir_fd=folder)  # the same volume: checked when it was saved
+        for rel, there in apart.items():
+            name = Path(rel).name
+            try:
+                here = _open_folder(root, Path(rel).parts[:-1])
+                try:
+                    with contextlib.suppress(FileNotFoundError):       # deleted before the undo
+                        os.rename(name, name, src_dir_fd=there, dst_dir_fd=here)
+                finally:
+                    os.close(here)
+            except OSError:
+                logger.warning("checkpoints: a file never copied stays in the Trash with its repository", exc_info=True)
+                out["failed"].append(rel)
+                out["in_trash"][rel] = str(moved / Path(rel).relative_to(".git"))
     finally:
-        os.close(folder)
+        for fd in (folder, *apart.values()):
+            os.close(fd)
     return "restored"
