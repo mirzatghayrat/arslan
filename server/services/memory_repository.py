@@ -354,19 +354,24 @@ class MemoryRepository:
         await self.db.flush()
         return proposal.id
 
-    async def _dated(self, entry, write: MemoryWrite, actor: MemoryActor) -> MemoryWrite:
+    async def _dated(self, entry, write: MemoryWrite, origin: str) -> MemoryWrite:
         """Arslan's new words for an entry, with the dates they get, whatever the write carries: the entry's own
         `valid_from` and `expires_at` (Arslan never sets either, and losing an expiry would keep alive what the user
         wanted gone), and a review date. One the user set is kept, any other follows the rule a new entry's does
-        (`_version_date`). The user's own write is unchanged.
+        (`_version_date`). An entry without one whose words stay (taken out of the set) gets none: they may be the
+        user's, whom the rule never dates. The user's own write (`origin`) is unchanged.
         A date is the rule's when it is VERSION_NOTE_REVIEW_DAYS after Arslan wrote a version of the entry or a proposal
-        for it. The store keeps no mark of who set it, and the author of the current version doesn't tell: the user's
-        yes, and an edit on the Memory page, carry the rule's date over."""
-        if actor.origin == "user":
+        for it, or after the user's yes to one (`resolve_proposal` dates it again). The store keeps no mark of who set
+        it, and the author of the current version doesn't tell: the user's yes, and an edit on the Memory page, carry
+        the rule's date over."""
+        if origin == "user":
             return write
         kept = {name: value.replace(tzinfo=UTC) if value else None
                 for name, value in (("valid_from", entry.valid_from), ("expires_at", entry.expires_at))}
-        if entry.review_at is not None:
+        if entry.review_at is None:
+            if await self.digest(write.content) == entry.normalized_hash:
+                return write.model_copy(update={**kept, "review_at": None})
+        else:
             ruled = entry.review_at - timedelta(days=VERSION_NOTE_REVIEW_DAYS)
             window = (ruled, ruled + _SAME_WRITE)
             by_rule = await self.db.scalar(select(MemoryRevision.id).join(
@@ -374,7 +379,9 @@ class MemoryRepository:
                 MemoryRevision.entry_id == entry.id, MemorySource.source_kind != "manual",
                 MemoryRevision.created_at.between(*window)).limit(1)) or await self.db.scalar(
                 select(MemoryProposal.id).where(
-                    MemoryProposal.target_entry_id == entry.id, MemoryProposal.created_at.between(*window),
+                    MemoryProposal.target_entry_id == entry.id, or_(
+                        MemoryProposal.created_at.between(*window),
+                        (MemoryProposal.status == "accepted") & MemoryProposal.resolved_at.between(*window)),
                     func.json_extract(MemoryProposal.provenance, "$.source_kind") != "user").limit(1))
             if by_rule is None:
                 return write.model_copy(update={**kept, "review_at": entry.review_at.replace(tzinfo=UTC)})
@@ -409,7 +416,7 @@ class MemoryRepository:
         # INB2's own reason, when the write would have waited anyway (it read outside content, nobody was there, it
         # is sensitive), stays beside `reason`: "To sort" and the chat line say both (#1058 review).
         waits_because = decision.reason if decision.status == "proposed" and decision.reason in _WAITS_BECAUSE else None
-        write = await self._dated(entry, write, actor)
+        write = await self._dated(entry, write, actor.origin)
         proposal_id = await self._proposal(entry, actor, write.model_dump(mode="json"), reason=reason,
                                            waits_because=waits_because)
         return {"proposal_id": proposal_id, "status": "proposed", "target_id": entry.id, "id": entry.id,
@@ -451,7 +458,7 @@ class MemoryRepository:
             pending = await self.db.scalar(select(MemoryProposal).where(
                 MemoryProposal.target_entry_id == entry.id, MemoryProposal.status == "pending").limit(1))
             proposal_id = pending.id if pending is not None else await self._proposal(
-                entry, actor, (await self._dated(entry, write, actor)).model_dump(mode="json"),
+                entry, actor, (await self._dated(entry, write, actor.origin)).model_dump(mode="json"),
                 reason=decision.reason or "confirmation_required")
             # The chat line names this proposal (INB2's memory_proposed, ②Main's L2), in the write's own words.
             return {"proposal_id": proposal_id, "status": "proposed", "target_id": entry.id, "id": entry.id,
@@ -506,7 +513,7 @@ class MemoryRepository:
             # the narrower use when an automatic path takes the entry into effect.
             write = MemoryWrite.model_validate({**write.model_dump(), "sensitivity": _stricter(
                 _SENSITIVITY, {"secret": "unknown"}.get(entry.sensitivity, entry.sensitivity), write.sensitivity)})
-            write = await self._dated(entry, write, actor)
+            write = await self._dated(entry, write, actor.origin)
         decision = decide_write(write, actor)
         if wait and decision.status == "active":
             decision = dataclasses.replace(decision, status="proposed", confirmation_kind=None,
@@ -622,6 +629,9 @@ class MemoryRepository:
             write = MemoryWrite.model_validate(data)
             if decide_write(write, actor).status != "active":
                 raise MemoryError("sensitive_confirmation_required")
+            # Arslan's words are dated from the yes, not from when they were proposed: a yes two weeks later hid the note
+            # at once. The entry's own start and expiry hold, also for a proposal stored before proposals carried them.
+            write = await self._dated(entry, write, (proposal.provenance or {}).get("source_kind") or "user")
             result = await self.revise(entry.id, entry.version, write, actor)    # meets the set's room check
         else:
             result = {"id": entry.id, "status": "dismissed"}

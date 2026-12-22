@@ -434,7 +434,8 @@ async def note(args, caller):
                     core=member if action == "replace" else None,
                 )
                 editor = replace(actor, explicit_save_ref=None, allow_global_save=False)
-                result = await repo.revise(entry.id, entry.version, edit, editor, wait=hold,
+                # The version the listing read: a change by the user since then wins, and the model is told.
+                result = await repo.revise(entry.id, target["version"], edit, editor, wait=hold,
                                            shows=lambda entry_id: _shows(repo, ctx, entry_id))
             out = _answer(result)
             # B7, as for `remember`: a landing on an existing entry this context may show is receipted by id

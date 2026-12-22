@@ -524,3 +524,190 @@ async def test_arslans_edit_keeps_the_start_and_expiry_of_the_note(store, way):
         entry = await db.get(MemoryEntry, note["id"])
         assert (entry.version, entry.valid_from, entry.expires_at) == (
             2, start.replace(tzinfo=None), end.replace(tzinfo=None))
+
+
+@pytest.mark.parametrize("waits", [False, True])
+async def test_the_users_undated_words_stay_undated_when_arslan_takes_them_out_of_view(store, waits):
+    """They name a version, but the user wrote them: the rule never dated them. Arslan's own new words are dated."""
+    note = await _note(DATED)
+    assert await _review(store, note["id"]) is None
+    await _tool(external=waits, action="remove", set="notes", id=note["id"])
+    if waits:
+        await _accept(store, note["id"])
+    stored = await _stored(note["id"])
+    assert (stored["version"], stored["content"], stored["core"], stored["review_at"]) == (2, DATED, None, None)
+
+
+async def _proposed_ago(store, entry_id, past):
+    """As if the waiting proposal, and the entry when it is waiting itself, had been written `past` ago."""
+    async with store() as db:
+        proposal = await db.scalar(select(MemoryProposal).where(MemoryProposal.target_entry_id == entry_id,
+                                                                MemoryProposal.status == "pending"))
+        proposal.created_at -= past
+        if proposal.candidate is not None:
+            due = proposal.candidate["review_at"]
+            proposal.candidate = {**proposal.candidate, "review_at": due and (
+                datetime.fromisoformat(due.replace("Z", "+00:00")) - past).isoformat()}
+        else:
+            entry = await db.get(MemoryEntry, entry_id)
+            entry.created_at, entry.review_at = entry.created_at - past, entry.review_at - past
+            for revision in await db.scalars(select(MemoryRevision).where(MemoryRevision.entry_id == entry_id)):
+                revision.created_at -= past
+        await db.commit()
+
+
+@pytest.mark.parametrize("before", [DATED, UNDATED])
+@pytest.mark.parametrize("way", ["replace", "supersede", "same", "contradicts", "add"])
+async def test_a_yes_two_weeks_later_dates_the_words_from_the_yes(store, way, before):
+    """The note is in view after the yes, and Arslan's next edit still reads that date as the rule's."""
+    from types import SimpleNamespace
+    if way == "add":                                            # a new note that waits: the proposal has no candidate
+        entry_id = await _tool(external=True, action="add", set="notes", text=DATED_TOO)
+    else:
+        entry_id = await _arslans_note(store, before)
+    if way == "replace":
+        await _tool(external=True, action="replace", set="notes", id=entry_id, text=DATED_TOO)
+    elif way == "supersede":
+        async with store() as db:
+            await db.execute(update(MemoryRevision).values(structured_value={}))
+            await db.commit()
+        await _tool("remember", action="supersede", kind="learning", target_id=f"[{entry_id} v1]", content=DATED_TOO)
+    elif way != "add":
+        async with repository() as repo:
+            await repo.place(SimpleNamespace(id=entry_id, version=1, relation=way),
+                             MemoryWrite(content=DATED_TOO, kind="experience", scope=GLOBAL, core="notes"),
+                             MemoryActor(origin="host"))
+    await _proposed_ago(store, entry_id, timedelta(days=VERSION_NOTE_REVIEW_DAYS + 1))
+    await _accept(store, entry_id)
+    stored = await _stored(entry_id)
+    assert (stored["content"], stored["status"]) == (DATED_TOO, "active") and _fresh(await _review(store, entry_id))
+    assert entry_id in (await pc.assemble("arslan restarts", context=_ctx())).text
+    async with repository() as repo:
+        entry = await repo.get(entry_id)
+        await repo.revise(entry_id, entry.version, MemoryWrite(content=NEW, kind="experience", scope=GLOBAL),
+                          MemoryActor(origin="host", auto_activate_own_notes=True))
+    assert (await _stored(entry_id))["content"] == NEW and await _review(store, entry_id) is None
+
+
+async def test_a_no_to_a_proposal_doesnt_make_the_users_date_the_rules(store):
+    """The user says no and, in the same minute, picks two weeks for the note."""
+    note = await _note(UNDATED)
+    await _tool(external=True, action="replace", set="notes", id=note["id"], text=DATED)
+    async with store() as db:
+        proposal = await db.scalar(select(MemoryProposal))
+        proposal.created_at -= timedelta(days=1)
+        await db.commit()
+    chosen = datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)
+    async with repository() as repo:
+        await repo.resolve_proposal(proposal.id, accept=False, actor=USER)
+        await repo.revise(note["id"], 1, MemoryWrite(content=UNDATED, kind="experience", scope=GLOBAL, core="notes",
+                                                     review_at=chosen), USER)
+    await _tool(action="replace", set="notes", id=note["id"], text=NEW)
+    assert await _review(store, note["id"]) == chosen.replace(tzinfo=None)
+
+
+async def test_the_users_own_proposal_isnt_dated_at_their_yes(store):
+    """Its words are theirs, its dates as they were proposed. Two weeks out is still the user's date after that yes."""
+    from types import SimpleNamespace
+    note = await _note(UNDATED, expires_at=CHOSEN)
+    chosen = datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)
+    async with repository() as repo:
+        await repo.place(SimpleNamespace(id=note["id"], version=1, relation="same"),
+                         MemoryWrite(content=DATED, kind="experience", scope=GLOBAL, core="notes", review_at=chosen), USER)
+    await _accept(store, note["id"])
+    assert await _review(store, note["id"]) == chosen.replace(tzinfo=None)
+    assert (await _stored(note["id"]))["expires_at"] is None
+    await _tool(action="replace", set="notes", id=note["id"], text=NEW)
+    assert await _review(store, note["id"]) == chosen.replace(tzinfo=None)
+
+
+async def test_a_proposal_stored_before_proposals_carried_dates_keeps_the_notes_own(store):
+    start, end = datetime(2026, 1, 1, tzinfo=UTC), datetime(2032, 1, 1, tzinfo=UTC)
+    note = await _note(UNDATED, valid_from=start, expires_at=end, review_at=CHOSEN)
+    await _tool(external=True, action="replace", set="notes", id=note["id"], text=NEW)
+    async with store() as db:
+        proposal = await db.scalar(select(MemoryProposal))
+        proposal.candidate = {key: value for key, value in proposal.candidate.items()
+                              if key not in ("valid_from", "review_at", "expires_at")}
+        await db.commit()
+    await _accept(store, note["id"])
+    async with store() as db:
+        entry = await db.get(MemoryEntry, note["id"])
+    assert (entry.version, entry.valid_from, entry.expires_at, entry.review_at) == (
+        2, start.replace(tzinfo=None), end.replace(tzinfo=None), CHOSEN.replace(tzinfo=None))
+
+
+# -- the write itself ---------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("action", ["replace", "remove"])
+@pytest.mark.parametrize("change", ["edits", "pauses", "deletes"])
+async def test_the_users_change_after_the_set_was_listed_wins(store, monkeypatch, change, action):
+    """Between memory_note's listing and its write. The model is told; the user's change is as they left it."""
+    from server.registry.memory_executors import MemoryNoteExecutor
+    note, listing, left = await _note(), memory_tools_v2._listing, []
+
+    async def then_the_user(*args):
+        shown = await listing(*args)
+        await _the_user(change, note["id"])
+        left.append(await _stored(note["id"]))
+        return shown
+    monkeypatch.setattr(memory_tools_v2, "_listing", then_the_user)
+    with pc.bind(_ctx()), _host():
+        out = await MemoryNoteExecutor().execute({"action": action, "set": "notes", "id": note["id"], "text": NEW})
+    assert out == {"ok": False, "code": "memory_deleted" if change == "deletes" else "memory_version_conflict"}
+    assert left[0]["version"] == 2 and await _stored(note["id"]) == left[0]
+
+
+async def test_an_edit_whose_commit_fails_moves_nothing(store, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from server.registry.memory_executors import MemoryNoteExecutor
+    note = await _note()
+
+    async def locked(self):
+        raise OperationalError("COMMIT", {}, Exception("database is locked"))
+
+    async def body(runtime):
+        with monkeypatch.context() as patch:
+            patch.setattr(AsyncSession, "commit", locked)
+            out = await MemoryNoteExecutor().execute({"action": "replace", "set": "notes", "id": note["id"], "text": NEW})
+        assert out == {"ok": False, "code": "memory_version_conflict"}
+        assert (await _stored(note["id"]))["version"] == 1 and _held(runtime) == {(note["id"], 1)}
+        await runtime.check_memory()                                    # nothing changed: the turn goes on
+    await _in_task(body)
+
+
+async def test_the_task_is_told_of_its_edit_only_once_it_is_committed(store, monkeypatch):
+    """As another connection sees it, when the held version moves."""
+    note = await _note()
+
+    async def body(runtime):
+        seen, commit = [], store.class_.commit
+
+        async def committing(self):
+            seen.append(_held(runtime))
+            await commit(self)
+            seen.append(_held(runtime))
+        with monkeypatch.context() as patch:
+            patch.setattr(store.class_, "commit", committing)
+            await _edits(note["id"])
+        assert seen and all(held == {(note["id"], 1)} for held in seen)
+        assert _held(runtime) == {(note["id"], 2)}
+    await _in_task(body)
+
+
+async def test_every_scope_that_holds_the_note_moves(store):
+    """A specialist of the task was shown it too, under its own scope."""
+    note = await _note()
+
+    async def body(runtime):
+        with pc.bind(pc.worker_context(pc.current(), "7")):
+            await pc.record(await pc.assemble("homebrew"), block=False)
+        assert [set(refs) for refs in runtime.memory_dependencies.values()] == [{(note["id"], 1)}] * 2
+        await _edits(note["id"])
+        assert [set(refs) for refs in runtime.memory_dependencies.values()] == [{(note["id"], 2)}] * 2
+        await runtime.check_memory()
+        await _the_user("pauses", note["id"])
+        await _stopped(runtime)
+    await _in_task(body)
