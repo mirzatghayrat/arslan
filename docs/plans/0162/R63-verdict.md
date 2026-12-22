@@ -1,5 +1,11 @@
 # R63 第 6 步：v0.1.63 门槛判定（2026-10-27）
 
+> **Correction (2026-12-22):** in this round the bench started Claude Code with `--bare` (known from the runner's code; the
+> logs are gone): 3 tools and a 415-character prompt, where the ordinary one offers 20 tools and about 6,200
+> characters. So "17 of 24 against 17 of 24, gap closed" compares Arslan with
+> a cut-down Claude Code, and that gate's conclusion is not known. See section 7 of
+> [`docs/specs/2026-12-22-0167-results-0168-decisions.md`](../../specs/2026-12-22-0167-results-0168-decisions.md).
+
 R63 第 6 步：每条门槛写「达到 / 未达到」，附证据；附删除期限清单（`docs/sessions.md` §11 第 2 条）。⓪Plan 写。打 tag 由用户点。
 
 ## 要打 tag 的提交

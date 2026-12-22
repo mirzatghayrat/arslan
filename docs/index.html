@@ -488,14 +488,14 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
       </div>
     </div>
 
-    <a class="badge rv" href="https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66-beta.3"><span class="dot" style="color:var(--done)"></span>New in 0.1.66-beta.3 · background commands, dev servers, fewer cards →</a>
+    <a class="badge rv" href="https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67"><span class="dot" style="color:var(--done)"></span>New in 0.1.67 · a quieter conversation →</a>
     <h1 class="rv d1">Does the work.<br><span class="g">Asks before it acts.</span></h1>
     <p class="lede rv d2"><b>Arslan</b> is an AI agent that lives on your Mac. It runs your terminal, drives your apps and keeps working in the background while you talk — and keeps you posted from the notch, or from your iPhone. Anything that acts in your name <b>waits for your click</b>.</p>
     <div class="cta rv d3">
       <a class="btn pri" href="https://github.com/mirzatghayrat/arslan/releases/latest/download/Arslan-macos-arm64.dmg"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.3 1.88-3.4 1.97-3.46-1.07-1.57-2.74-1.79-3.34-1.81-1.42-.14-2.77.84-3.49.84-.72 0-1.83-.82-3.01-.8-1.55.02-2.98.9-3.78 2.29-1.61 2.8-.41 6.94 1.16 9.21.77 1.11 1.68 2.36 2.88 2.310 1.16-.05 1.59-.75 2.99-.75 1.4 0 1.79.75 3.01.72 1.24-.02 2.03-1.13 2.79-2.25.88-1.29 1.24-2.53 1.26-2.6-.03-.01-2.42-.93-2.44-3.7zM14.08 5.83c.64-.77 1.07-1.85.95-2.92-.92.04-2.03.61-2.69 1.38-.59.68-1.11 1.77-.97 2.82 1.02.08 2.07-.52 2.71-1.28z"/></svg>Download for Mac</a>
       <a class="btn sec2" href="#film"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>The system in 60 s</a>
     </div>
-    <p class="meta rv d3">v0.1.66-beta.3 · macOS 11+ · Apple Silicon · signed &amp; notarized · free · open source · bring your own model key</p>
+    <p class="meta rv d3">v0.1.67 · macOS 11+ · Apple Silicon · signed &amp; notarized · free · open source · bring your own model key</p>
   </div>
 
   <div class="stage rv" aria-label="Arslan on a Mac and on an iPhone">
@@ -514,8 +514,8 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   <div class="p rv"><b>0</b><span>Arslan servers in the middle</span></div>
   <div class="p rv d1"><b>3</b><span>answers for every command</span></div>
   <div class="p rv d1"><b>30 min</b><span>to approve, Mac or iPhone (0.1.61+; 300 s before)</span></div>
-  <div class="p rv d2"><b>153</b><span>service modules, all open</span></div>
-  <div class="p rv d3"><b>911</b><span>test files guarding them</span></div>
+  <div class="p rv d2"><b>180</b><span>service modules, all open</span></div>
+  <div class="p rv d3"><b>1,104</b><span>test files guarding them</span></div>
 </div></div>
 
 <!-- 01 HOW -->
@@ -555,7 +555,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   </div>
   <div class="legend">
     <div class="card rv"><b style="color:var(--done)">RUN</b><p>Reading, listing, converting, building, fetching a page, changing files in your work folder — with no card, inside a sandbox that writes only to the work folder, its own temp folder and Arslan's tool cache, and reaches the internet through Arslan's proxy (it may also serve on a local port; see Honest limitations).</p></div>
-    <div class="card rv d1"><b style="color:var(--ask)">ASK</b><p>Acting outward in your name, or reaching past the work folder: pushing, publishing, mail, other apps, another machine, deleting outside the work folder. The card answers for this time only. A command Arslan can't read runs in the sandbox with no card, reaching only sites you approved.</p></div>
+    <div class="card rv d1"><b style="color:var(--ask)">ASK</b><p>Acting outward in your name, or reaching past the work folder: pushing, publishing, mail, other apps, another machine. The card answers for this time only. A command Arslan can't read runs in the sandbox with no card, reaching only well-known package sites, GitHub, sites you approved or named, and this Mac. A delete that reaches outside the work folder isn't run in any mode: Arslan names the paths for you to delete.</p></div>
     <div class="card rv d2"><b style="color:var(--stop)">FORBID</b><p>Never, in any mode, and with no card: wiping the disk or home folder, shutting down, keychain passwords, Arslan's own keys, sudo.</p></div>
   </div>
 </div></section>
@@ -565,7 +565,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
 <section class="sec" id="bg"><div class="wrap">
   <p class="eyebrow rv"><span class="n">03</span>While you talk</p>
   <h2 class="rv d1">The conversation stays free. <span class="g">The work keeps going.</span></h2>
-  <p class="lede rv d2">Long work moves into a background job and the turn ends. The Island in your notch shows what it's doing, asks when it needs you, and tells you when it's done.</p>
+  <p class="lede rv d2">Long work stays in the chat, or runs as a background job when you or the model choose that. The Island in your notch shows what it's doing, asks when it needs you, and tells you when it's done.</p>
   <div class="bg-grid">
     <div class="card lanes rv d1" aria-hidden="true">
       <div class="hd"><span>one afternoon</span><span>6 lanes · 1 playhead</span></div>
@@ -597,8 +597,8 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   <h2 class="rv d1">Hands for your Mac. <span class="g">Asked, not assumed.</span></h2>
   <p class="lede rv d2">Arslan can read and use the apps on your Mac — Notes, Mail, Pages and the rest — through a small helper, <b>Arslan Hands</b>. It reads a window as its accessibility tree — and, since 0.1.60, a picture of that one window, never the whole screen and never saved — and works in the background. When an app has to be in front, it borrows it for about a second while the screen edge glows blue, and gives it back. It takes over your screen only when you say yes, and pauses the moment you touch the keyboard or mouse.</p>
   <div class="hands">
-    <div class="card rv hero-card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Mac apps <span class="badge new" style="margin-left:6px">Arslan Hands</span></h3><p>Looking and acting ask once per app — one card can cover several apps, and apps you trust can be allowed for good. A chat reply acts for up to five steps; longer work runs in the background.</p><div class="rule2"><span class="dot"></span>delete · send · pay · buy · submit → asks every time</div></div>
-    <div class="card rv d1"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg></div><h3>Browser</h3><p>Arslan's own browser reads pages freely; clicking and typing ask. Your Safari or Chrome is only ever read.</p><div class="rule2"><span class="dot"></span>asks once per site, per job</div></div>
+    <div class="card rv hero-card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Mac apps <span class="badge new" style="margin-left:6px">Arslan Hands</span></h3><p>Looking and acting ask once per app — one card can cover several apps, and apps you trust can be allowed for good. A chat reply and a background job act under the same limits; a scheduled run can't use your apps.</p><div class="rule2"><span class="dot"></span>delete · send · pay · buy · submit → asks every time</div></div>
+    <div class="card rv d1"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg></div><h3>Browser</h3><p>Arslan's own browser reads pages freely; clicking and typing ask, in a chat or a background job. Your Safari or Chrome is only ever read.</p><div class="rule2"><span class="dot"></span>asks once per site</div></div>
     <div class="card rv d2"><div class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="5"/><path d="M9 12l2 2 4-4"/></svg></div><h3>Shortcuts &amp; AppleScript</h3><p>Runs the Shortcuts you built. Scripts your apps when nothing else can — and you read the script first.</p><div class="rule2"><span class="dot"></span>every AppleScript shown in full</div></div>
   </div>
   <div class="stopbar rv d2">
@@ -621,6 +621,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
       <h3 style="margin-top:16px">Arslan for iPhone</h3>
       <p>Ask from anywhere, follow every job, and approve or deny in one tap. Free on the App Store for iPhone (iOS 17 or later). On your Mac, pair it in Settings › iPhone.</p>
       <div class="ph2"><div class="frame"><div class="scr"><video autoplay muted loop playsinline poster="assets/v2/iphone.jpg" src="assets/v2/iphone.mp4"></video></div></div></div>
+      <p style="font-size:12px;color:var(--mu);margin:12px 0 18px">Recorded before 0.1.66. A card like the one in it, moving files to the Trash, is now approved on the Mac.</p>
     </div>
     <div class="card b-crypto rv d1">
       <h3>No server of ours. Not even a relay.</h3>
@@ -635,7 +636,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
     </div>
     <div class="card b-appr rv d1">
       <h3>First answer wins</h3>
-      <p>The same approval card shows on both. Whichever you tap first decides.</p>
+      <p>The same approval card shows on both, and the first answer decides. Since 0.1.66 anything but a command shown whole is approved on the Mac.</p>
       <div class="race"><div class="w"><span>iPhone · Approve</span><span>0:41</span></div><div><span>Mac · same card</span><span>closed</span></div><div><span>nobody answers</span><span title="Earlier versions declined it at 5:00">30:00, not a no · 0.1.61+</span></div></div>
     </div>
     <div class="card b-is rv d2">
@@ -711,12 +712,12 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   <h2 class="rv d1">The latest releases. <span class="g">Every one signed and notarized.</span></h2>
   <div class="ship">
     <div class="card log rv d1"><ul>
-      <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66-beta.3','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.66-beta.3 ↗</span><span class="d">Dec 12 · latest</span><span class="w"><b>Claude Code's defaults.</b> A long command keeps running in the background instead of being stopped, a command in the sandbox may run a dev server, and, by default, a write in your working folder that undo covers asks no card. The third preview of 0.1.66; it includes beta.1 and beta.2.</span></li>
+      <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.67 ↗</span><span class="d">Dec 22 · latest</span><span class="w"><b>A quieter conversation.</b> A finished turn is one line, there are three permission modes and no dollar limit, a command may run for up to an hour, sensitive memory has one switch, and your pasted pictures show in your message.</span></li>
+      <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.66 ↗</span><span class="d">Dec 14</span><span class="w"><b>The sandbox is the boundary.</b> Inside it Arslan asks less and leaving it is asked command by command; tool results and pictures are kept across turns, and a long command moves to the background instead of being stopped.</span></li>
       <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.65','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.65 ↗</span><span class="d">Nov 30</span><span class="w"><b>A hotfix: commands read more closely.</b> One more command hidden in an option is read as a command, a never-list command behind more launcher forms is refused, install requests are steered toward the install card, and a scheduled task waits for a busy conversation.</span></li>
       <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.64','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.64 ↗</span><span class="d">Nov 18</span><span class="w"><b>Asks only when it matters.</b> “Ask only when risky” is the default again, each conversation has its own mode, and commands run in a default-deny sandbox whose only network is Arslan's proxy. Side chats, sub-sessions and a Scheduled page arrive; the Inbox is gone.</span></li>
       <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.63','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.63 ↗</span><span class="d">Oct 27</span><span class="w"><b>Change course, undo a turn.</b> Type while it works and it reads you at the next step, answers appear as they are written, and “Undo this turn” puts the folder back. Every new command asked first, until 0.1.64.</span></li>
       <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.62','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.62 ↗</span><span class="d">Oct 18</span><span class="w"><b>Long commands finish.</b> A command runs to its own limit, “needs your check” only when something may really have happened, a bad MCP tool no longer breaks a chat.</span></li>
-      <li onclick="window.open('https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.61','_blank','noopener')" title="Release notes on GitHub"><span class="v">0.1.61 ↗</span><span class="d">Oct 14</span><span class="w"><b>One approval card everywhere.</b> Same card in the chat, Inbox, Island and iPhone; MCP servers start by themselves; Claude works again.</span></li>
     </ul></div>
     <div class="card limits rv d2">
       <p class="eyebrow" style="font-size:11px">Honest limitations</p>
@@ -725,9 +726,12 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
         <li>Bring your own model key — your provider bills you.</li>
         <li>The gate guards against mistakes and smuggled instructions; it is not a cage. A command you let out of the sandbox runs with your permissions.</li>
         <li>Since 0.1.64 the default mode is “Ask only when risky”: a command runs with no card unless a rule flags it, in a default-deny sandbox whose connections out go through Arslan's own proxy, except through a local proxy you run that isn't set as the Mac's proxy (Tor, ssh -D, a proxy app in TUN mode). An MCP server you add by hand runs outside the sandbox.</li>
-        <li>Since 0.1.66-beta.3 a command in the sandbox may run a dev server, and macOS's sandbox can't keep it on this Mac. One bound to every address (python3 -m http.server is) or to this Mac's network address can be reached by other devices on the same network, public Wi-Fi included, and, where your router lets inbound IPv6 through, from the internet. It serves whatever it serves, unjudged by Arslan's proxy, and keeps listening after the command ends. Ask for 127.0.0.1 (--bind 127.0.0.1) to keep it on this Mac.</li>
+        <li>Since 0.1.66 a command in the sandbox may run a dev server, and macOS's sandbox can't keep it on this Mac. One bound to every address (python3 -m http.server is) or to this Mac's network address can be reached by other devices on the same network, public Wi-Fi included, and, where your router lets inbound IPv6 through, from the internet. It serves whatever it serves, unjudged by Arslan's proxy, and keeps listening after the command ends. Ask for 127.0.0.1 (--bind 127.0.0.1) to keep it on this Mac.</li>
         <li>A scheduled task's own run runs, inside the sandbox, only the commands that mode would run with no card. The rest are refused and listed under the task on the Scheduled page.</li>
-        <li>A command started through a package runner, or through a program Arslan doesn't list, is still read as that program's own. The fix planned for 0.1.66 won't come: inside the sandbox macOS holds what such a command can do, except what it sends, outside it your click on its card is the boundary, and under Full access it can go ahead with no card.</li>
+        <li>A command started through a package runner, or through a program Arslan doesn't list, is still read as that program's own. The fix once planned for this won't come: inside the sandbox macOS holds what such a command can do, except what it sends, outside it your click on its card is the boundary, and under Full access it can go ahead with no card.</li>
+        <li>deepseek-v4-pro accepts a picture but doesn't see it: this Mac reads the text off it and sends that.</li>
+        <li>There is no dollar limit since 0.1.67, so set a monthly limit at your model provider. Each run still stops on tokens, requests, tool calls and time.</li>
+        <li>A database 0.1.67 has opened can't be opened by 0.1.66 or earlier. Make a backup first if you may want to go back; going back was not tried.</li>
         <li>Hands can't click at a screen position or drag yet, and a key typed in the instant an app jumps forward (about 50 ms) goes to that app.</li>
       </ul>
     </div>
@@ -864,7 +868,7 @@ addEventListener('scroll',function(){var h=document.documentElement.scrollHeight
 /* ---------- 01 the loop ---------- */
 var LOOP=[
  ['01','Message','window · iPhone · voice','/ws/arslan','You ask from the window, from your iPhone, or by voice. Every surface feeds the same conversation and the same loop.',[['host','server/orchestrator/arslan.py'],['iPhone link','server/services/phone_bridge.py'],['voice','desktop/src-tauri/src/voice.rs']]],
- ['02','Loop','model ⇄ tools','75 s per model call','One native tool-calling loop. The plan is kept by the host, not the model, and a reply cut off half-way continues instead of guessing.',[['loop','server/orchestrator/tool_loop.py'],['model call cap','_CHAT_TIMEOUT_S = 75.0'],['plan','turn_plan.py']]],
+ ['02','Loop','model ⇄ tools','up to 10 min per model call','One native tool-calling loop. The plan is kept by the host, not the model, and a reply cut off half-way continues instead of guessing.',[['loop','server/orchestrator/tool_loop.py'],['model call cap','CALL_TIMEOUT_S = 600 · model_call.py'],['plan','turn_plan.py']]],
  ['03','Policy','run · ask · forbid','a pure function','Before anything runs, a fixed function of the command text answers run, ask or forbid. Not another model — the same command always gets the same answer.',[['policy','server/services/terminal_policy.py'],['reading','server/services/shell_text.py (adapted from Hermes, MIT)'],['approval window','approvals.py · 30 min since 0.1.61 (300 s before)']]],
  ['04','Sandbox','macOS seatbelt','2 min per call, then most run on in the background','A default-deny sandbox (0.1.64). A command may write only to the work folder, its own temp folder and Arslan’s tool cache, and reaches the internet through Arslan’s own proxy. SSH keys, the keychain, other apps’ data and Arslan’s own data stay closed, and model keys never reach a command.',[['sandbox','server/services/command_sandbox.py'],['network proxy','server/services/sandbox_proxy.py'],['command time limit','DEFAULT_TIMEOUT_S = 120'],['keys','terminal_exec.py']]],
  ['05','Result','wrapped as untrusted','then shown','Whatever comes back — a web page, a file, a command’s output — is wrapped as untrusted data, so instructions hidden inside it are read, not obeyed.',[['wrap','server/orchestrator/untrusted.py'],['guard','promise_guard.py'],['ledger','usage ledger · every call']]]

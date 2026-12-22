@@ -21,6 +21,7 @@ import server.orchestrator.arslan as arslan_mod
 import server.ws.arslan as ws_arslan_mod
 from server.services import run_registry, turn_journal
 from tests.server.conftest import build_ws_client
+from tests.server.test_run_command_confirm_flow import _collect_until
 
 
 @pytest.fixture(autouse=True)
@@ -43,16 +44,6 @@ def app_client(tmp_path, monkeypatch, portal):
         return None   # C7c-5b: no expert row to seed; nothing reads one
 
     return build_ws_client(portal, tmp_path, monkeypatch, _seed, db_name="reattach.db")
-
-
-def _collect_until(ws, want_type: str, max_frames: int = 40) -> list[dict]:
-    frames: list[dict] = []
-    for _ in range(max_frames):
-        f = ws.receive_json()
-        frames.append(f)
-        if f.get("type") == want_type:
-            break
-    return frames
 
 
 def _stub_fake_handle(monkeypatch, chunk: str = "Hello") -> None:

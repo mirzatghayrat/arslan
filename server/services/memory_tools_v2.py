@@ -1,7 +1,7 @@
 """Unified-memory implementation of legacy recall/remember tool names."""
 import re
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
@@ -170,6 +170,15 @@ def _target(raw: str) -> tuple[str, int | None]:
     return (shown[1], int(shown[2])) if shown else (raw, None)
 
 
+def _own_edits(ctx, edits) -> None:
+    """Once they are committed: the running task's own edits, told to that task alone (as `pc.record` registers).
+    memory_note's only: what `remember` writes over an entry a turn was shown always waits for the user."""
+    from server.services import task_service
+    runtime = task_service.current()
+    if runtime is not None and runtime.task_id == ctx.task_id:
+        runtime.memory_edited(edits)
+
+
 async def remember(args, caller):
     from server.orchestrator import untrusted
     ctx = await _context(caller)
@@ -238,9 +247,6 @@ async def remember(args, caller):
                     content=content, kind=entry.kind, scope=scope,
                     sensitivity=_flagged(args, entry.sensitivity), use_policy=entry.use_policy,
                     topic=(revision.structured_value or {}).get("topic"),
-                    valid_from=entry.valid_from.replace(tzinfo=UTC) if entry.valid_from else None,
-                    review_at=entry.review_at.replace(tzinfo=UTC) if entry.review_at else None,
-                    expires_at=entry.expires_at.replace(tzinfo=UTC) if entry.expires_at else None,
                 ), replace(actor, explicit_save_ref=None, allow_global_save=False),
                     shows=lambda entry_id: _shows(repo, ctx, entry_id))
             # The window's chat line reads the whole result (its words, sensitivity, proposal); the model is answered
@@ -428,12 +434,14 @@ async def note(args, caller):
                     core=member if action == "replace" else None,
                 )
                 editor = replace(actor, explicit_save_ref=None, allow_global_save=False)
-                result = await repo.revise(entry.id, entry.version, edit, editor, wait=hold,
+                # The version the listing read: a change by the user since then wins, and the model is told.
+                result = await repo.revise(entry.id, target["version"], edit, editor, wait=hold,
                                            shows=lambda entry_id: _shows(repo, ctx, entry_id))
             out = _answer(result)
             # B7, as for `remember`: a landing on an existing entry this context may show is receipted by id
             # (review of #1058; only `remember` did).
             cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])
+        _own_edits(ctx, repo.edits)
         if cite:            # after the write commits: the receipt's own session must not wait on this one's lock
             await pc.record_returned(ctx, [result])
         return out

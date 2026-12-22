@@ -97,5 +97,115 @@
     "draft_file": null,
     "title": "0.1.59 beta",
     "summary": "Public prerelease before 0.1.59."
+  },
+  {
+    "version": "v0.1.66-beta.1",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-04T18:06:59Z",
+    "published_at_shanghai": "2026-12-05T02:06:59+08:00",
+    "tagged_commit": "5a8f5b175e4e6a5dabe5908af03ced5f7226acec",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66-beta.1",
+    "draft_file": "docs/releases/v0.1.66-beta.1.md",
+    "title": "The sandbox is the boundary, clearer cards and steps, one memory",
+    "summary": "Public beta before 0.1.66, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.66-beta.2",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-07T09:37:09Z",
+    "published_at_shanghai": "2026-12-07T17:37:09+08:00",
+    "tagged_commit": "d3f61502bb53507434e3ad5ec46dfb1b63e07d76",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66-beta.2",
+    "draft_file": "docs/releases/v0.1.66-beta.2.md",
+    "title": "Most of beta.1's Known issues fixed, your secrets and temp files kept to yourself",
+    "summary": "Public beta before 0.1.66, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.66-beta.3",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-12T09:02:05Z",
+    "published_at_shanghai": "2026-12-12T17:02:05+08:00",
+    "tagged_commit": "f6619c7c6bcec1dfa96b53e91c075a13a4d31840",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66-beta.3",
+    "draft_file": "docs/releases/v0.1.66-beta.3.md",
+    "title": "Claude Code's defaults: background commands, dev servers in the sandbox, fewer cards",
+    "summary": "Public beta before 0.1.66, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.66-beta.4",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-13T03:47:44Z",
+    "published_at_shanghai": "2026-12-13T11:47:44+08:00",
+    "tagged_commit": "db0933c5ac5b3880cd4a1e79b7f6ba0f4db857f1",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66-beta.4",
+    "draft_file": "docs/releases/v0.1.66-beta.4.md",
+    "title": "Tool calling as Claude Code does it: file tools first, results and pictures kept across turns",
+    "summary": "Public beta before 0.1.66, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.67-beta.1",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-14T06:04:40Z",
+    "published_at_shanghai": "2026-12-14T14:04:40+08:00",
+    "tagged_commit": "90ec149ff5b9a615ad8de8b8dc12bf3c11ff482f",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67-beta.1",
+    "draft_file": "docs/releases/v0.1.67-beta.1.md",
+    "title": "Swift compiles in the sandbox, quieter mode menu",
+    "summary": "Public beta before 0.1.67, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.67-beta.2",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-14T13:41:50Z",
+    "published_at_shanghai": "2026-12-14T21:41:50+08:00",
+    "tagged_commit": "ac65f4925e0d9ca6c90d3cc3cb8b56c891854600",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67-beta.2",
+    "draft_file": "docs/releases/v0.1.67-beta.2.md",
+    "title": "A narrower chat column, and old code removed",
+    "summary": "Public beta before 0.1.67, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.67-beta.3",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-20T03:06:23Z",
+    "published_at_shanghai": "2026-12-20T11:06:23+08:00",
+    "tagged_commit": "480fe02ea1d0553b97c65982ca94111b430a6e2d",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67-beta.3",
+    "draft_file": "docs/releases/v0.1.67-beta.3.md",
+    "title": "Fewer stops in the middle of a task, one switch for sensitive memory, leftovers removed",
+    "summary": "Public beta before 0.1.67, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.67-beta.4",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-20T10:46:23Z",
+    "published_at_shanghai": "2026-12-20T18:46:23+08:00",
+    "tagged_commit": "624de0df271e2140c10d3b8afa966c3fc43e38ca",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67-beta.4",
+    "draft_file": "docs/releases/v0.1.67-beta.4.md",
+    "title": "Fewer cards and fewer false stops when a connected browser does the work",
+    "summary": "Public beta before 0.1.67, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.67-beta.5",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-20T17:57:09Z",
+    "published_at_shanghai": "2026-12-21T01:57:09+08:00",
+    "tagged_commit": "838efde1cbd9b37fde4ddfb576fe17c3aaa29de9",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67-beta.5",
+    "draft_file": "docs/releases/v0.1.67-beta.5.md",
+    "title": "A quieter conversation page, three permission modes, a smaller composer",
+    "summary": "Public beta before 0.1.67, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.67-beta.6",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-21T06:23:41Z",
+    "published_at_shanghai": "2026-12-21T14:23:41+08:00",
+    "tagged_commit": "63d59f0e8060a875dae4d26f7da6bed0708b4375",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67-beta.6",
+    "draft_file": "docs/releases/v0.1.67-beta.6.md",
+    "title": "A short prompt for Fable 5.2, Claude's 1M windows, one network rule",
+    "summary": "Public beta before 0.1.67, not marked as a prerelease on GitHub."
   }
 ]
