@@ -136,15 +136,20 @@ _CAN = ("(?:can|could|will|would) you", "(?:me )?(?:puedes|podr[ií]as)", "(?:pe
         "(?:kannst|könntest) du", "你?(?:能不能|可以|能)")  # lang-check: allow (input to match)
 _BEFORE = ("please", "also", "and", "por favor", "tambi[eé]n", "adem[aá]s", "y", "s'il te pla[iî]t", "aussi", "et",
            "bitte", "auch", "ausserdem", "und",
-           "arslan", "ok(?:ay)?", "hey", "hi", "oh", "alright",
+           "arslan", "ok(?:ay)?", "hey", "hi", "oh", "alright", "so", "well", "yes", "yeah", "sure", "right", "now", "just", "always",
+           "btw", "by the way", "from now on", "going forward", "one more thing:?", "i(?: want|'d like) you to",
+           "you (?:should|must|need to|have to)",
            "请", "麻烦", "也", "还有", "另外", "顺便", "帮我", "また", "あと", "それと",  # lang-check: allow (input to match)
-           "好的?", "嗯", "哦", "对了", "那就?", "(?:以|今)后[都也就]?", "给我", "请你", "你[要得]", "你(?!记得)", "要")  # lang-check: allow (input to match)
-_ASKS = ("remember", "keep in mind", "(?:don't|do not) forget", "save (?:this )?to memory",
+           "好的?", "嗯", "哦", "对了", "那就?", "(?:以|今)后[都也就]?", "给我", "请你", "你可?[要得]", "你(?!记得)", "要",  # lang-check: allow (input to match)
+           "那?行", "一定", "千万", "先", "再", "还要", "同时", "然后", "下次", "从(?:现在起|现在开始|今以后|今往后)", "帮忙",  # lang-check: allow (input to match)
+           "我?需要你", "我(?:想?要|希望|想让)你", "这[个点]")  # lang-check: allow (input to match)
+_ASKS = ("remember", "keep in mind", "(?:don't|do not) forget", "(?:save|add) (?:this )?to (?:your )?memory",
+         "memori[sz]e", "make a note(?: of this)?",
          "recuerda", "recordar", "acu[eé]rdate", "ten en cuenta", "no olvides", "guarda (?:esto )?en (?:la )?memoria",
          "souviens-toi", "rappelle-toi", "te souvenir", "garde en t[eê]te", "n'oublie pas",
          "enregistre (?:ceci |[cç]a )?en m[eé]moire",
          "merke? dir(?: bitte)?", "dir merken", "behalte? im kopf", "vergiss nicht", "speichere? (?:das )?im ged[aä]chtnis",
-         "(?:记住|记下|记得)(?:一下|(?:了|哦|啊|吧)(?=[\\s:,、。!]))?", "记一下", "(?:别|不要)忘(?:了|记)", "(?:把这个?)?(?:存|保存|记)到记忆里?",  # lang-check: allow (input to match)
+         "记[住下得着好牢](?:一下|(?:了|哦|啊|吧)(?=[\\s:,、。!]))?", "[记存]一下", "(?:别|不要)忘(?:了|记)", "(?:把这个?)?(?:(?:存|保存|记|加)到|[写存加]进)记忆里?",  # lang-check: allow (input to match)
          "(?:覚えて|記憶して)(?:おいて)?(?:ください|くれる)?", "忘れないで", "(?:これを)?メモリに保存して")  # lang-check: allow (input to match)
 _LINKS = ("that", "this", "de que", "que", "esto", "de ceci", "ceci", "dass", "das", "这个", "这一?点", "これを")  # lang-check: allow (input to match)
 _OPENS = (rf"(?:^|(?<=[.!?]\s)|(?<=[。!?]))(?:[^\S\n]|[¿¡])*"
