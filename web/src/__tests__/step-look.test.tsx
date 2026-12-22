@@ -140,8 +140,9 @@ describe("D7: a delete that cannot be taken back", () => {
     const { onConfirm } = card(RM);
     const el = screen.getByTestId("runcmd-card");
     expect(el).toHaveAttribute("data-irreversible", "true");
-    expect(el.className).toContain("border-danger");
     expect(screen.getByTestId("ask-risk-row")).toHaveClass("text-danger");
+    expect(screen.getByTestId("runcmd-cancel")).toHaveClass("bg-foreground");      // v0.1.68: No is the solid button, the yes red words
+    expect(screen.getByTestId("runcmd-run")).toHaveClass("text-danger-strong");
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
     expect(screen.getByTestId("ask-step-command")).toHaveAttribute("data-whole", "true");
     expect(screen.getByTestId("ask-step-command")).toHaveTextContent(`rm -rf ${many.join(" ")}`);

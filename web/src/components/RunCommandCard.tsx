@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Globe2, ShieldAlert, Terminal } from "lucide-react";
+import { Globe2, Server, ShieldAlert, Terminal } from "lucide-react";
 import { AskCard, CodeBox } from "./kit";
 import { useCardLook } from "./kit/cardLook";
 import { DeclineNote, Fingerprints, RED_KINDS, ScopeChoice, lineIcon, offeredScopes, scopeToSend } from "./kit/askParts";
@@ -136,7 +136,7 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
     ...(others.length === 1 ? [{ key: others[0], items: rest }] : []),
     ...(others.length !== 1 && (others.length > 1 || !actions.includes("delete")) ? [{ key: "other", items: actions.includes("delete") && !deleted.length ? [] : rest }] : []),
   ].filter((l) => l.items.length);
-  const riskText = risk.keys.map(k => t(`runcmd.risk.${k.key}`, k.params)).join(t("kit.riskJoin"));
+  const riskText = risk.keys.map(k => t(`runcmd.risk.${k.key}`, k.params)).join(t(step ? "cards.stop" : "kit.riskJoin")) + (step ? t("cards.end") : "");
   const context = [
     ...(background ? [{ icon: lineIcon(Terminal), text: <span data-testid="runcmd-background">{t("jobs.askingBadge")}</span> }] : []),
     ...(sandbox ? [{ icon: lineIcon(ShieldAlert), text: <span data-testid="runcmd-sandbox-note">
@@ -144,7 +144,7 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
     ...(isRemote ? [{ icon: lineIcon(Globe2), text: <span data-testid="runcmd-remote-note">{t("runcmd.remoteWarning")}</span> }] : []),
   ];
   return (
-    <AskCard testId="runcmd-card" attrs={isRemote ? { "data-remote": "true" } : undefined}
+    <AskCard testId="runcmd-card" icon={isRemote ? Server : Terminal} attrs={isRemote ? { "data-remote": "true" } : undefined}
       who={background ? t("jobs.askingBadge") : t("kit.whoArslan")}
       title={<span data-testid="runcmd-purpose"><Escaped text={purpose} /></span>}
       purposeFrom={leadsWithWhy ? "arslan" : "command"}

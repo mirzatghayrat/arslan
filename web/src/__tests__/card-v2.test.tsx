@@ -94,19 +94,27 @@ describe("card v2 in the chat", () => {
     render(<AskSlot send={vi.fn()} />);
     frame({ type: "propose_workspace_write", call_id: "w1", workspace: "/w", action: "write_file", path: "a.md",
             options: ["once", "conversation"], expires_at: Date.now() / 1000 + 1790 });
-    expect(screen.getByTestId("ask-countdown")).toHaveAccessibleName(/^29:\d\d$/);
+    expect(screen.queryByTestId("ask-time-left")).toBeNull();            // v0.1.68: said for the last five minutes only
+    act(() => { vi.advanceTimersByTime(1_490_000); });
+    expect(screen.getByTestId("ask-time-left")).toHaveTextContent('cards.timeLeft:{"time":"5:00"}');
+    expect(screen.getByRole("timer")).toBe(screen.getByTestId("ask-time-left"));
     cleanup();
     useArslanStore.setState(initialArslanState(), true);                 // a reload: the card is replayed
     render(<AskSlot send={vi.fn()} />);
     frame({ type: "propose_workspace_write", call_id: "w1", workspace: "/w", action: "write_file", path: "a.md",
-            options: ["once", "conversation"], expires_at: Date.now() / 1000 + 600 });
-    expect(screen.getByTestId("ask-countdown")).toHaveAccessibleName(/^(10:00|9:\d\d)$/);
+            options: ["once", "conversation"], expires_at: Date.now() / 1000 + 200 });
+    expect(screen.getByTestId("ask-time-left")).toHaveTextContent('{"time":"3:20"}');
+    act(() => { vi.advanceTimersByTime(20_000); });
+    expect(screen.getByTestId("ask-time-left")).toHaveTextContent('{"time":"3:00"}');
   });
 
   it("a frame without expires_at counts down the thirty minutes the Mac waits, not five", () => {
     render(<AskSlot send={vi.fn()} />);
     frame({ type: "propose_run_command", call_id: "o1", command: "mv", argv: ["a", "b"], pretty: "mv a b", reason: "", sandbox: "outside" });
-    expect(screen.getByTestId("ask-countdown")).toHaveAccessibleName(/^(30:00|29:\d\d)$/);
+    act(() => { vi.advanceTimersByTime(1_499_000); });
+    expect(screen.queryByTestId("ask-time-left")).toBeNull();
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(screen.getByTestId("ask-time-left")).toHaveTextContent('{"time":"5:00"}');
   });
 
   it("a card answered by a message typed meanwhile (card_resolved, declined) leaves and says nothing more", () => {

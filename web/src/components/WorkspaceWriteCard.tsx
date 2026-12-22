@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileText } from "lucide-react";
+import { FilePenLine, FileText } from "lucide-react";
 import { AskCard, CodeBox, type AskQueuePosition } from "./kit";
+import { useCardLook } from "./kit/cardLook";
 import { DeclineNote, ScopeChoice, lineIcon, scopeToSend } from "./kit/askParts";
+import { isolate } from "../lib/outsideText";
 
 interface Props {
   callId: string;
@@ -43,12 +45,19 @@ export default function WorkspaceWriteCard({ callId, workspace, action, path, ba
   const verb = noUndo ? t("wswrite.action.replace") : action === "edit_file" ? t("wswrite.action.edit") : t("wswrite.action.write");
   // Starts on the narrowest choice the card shows: Always is never the default, whatever its place.
   const [scope, setScope] = useState(() => scopeToSend(options, undefined, alwaysLabel) ?? "");
+  // In the window's conversation the title is the act itself; the folder a longer yes covers stays below, whole.
+  const step = useCardLook().look === "step";
+  const file = path.split("/").pop() || path;
   return (
-    <AskCard testId="wswrite-card" who={background ? t("jobs.askingBadge") : t("kit.whoArslan")}
-      title={noUndo ? t("wswrite.noUndoLabel") : t("wswrite.label")}
-      detail={<><p className="text-[13px] text-muted-foreground" data-testid={noUndo ? "wswrite-no-undo" : undefined}>
+    <AskCard testId="wswrite-card" icon={FilePenLine} who={background ? t("jobs.askingBadge") : t("kit.whoArslan")}
+      title={step ? t(`cards.write.${noUndo ? "replace" : action === "edit_file" ? "edit" : "write"}`, { file: isolate(file) })
+        : noUndo ? t("wswrite.noUndoLabel") : t("wswrite.label")}
+      riskRow={step ? noUndo ? { level: "irreversible", text: <span data-testid="wswrite-no-undo">{t("wswrite.noUndoBody")}</span> }
+        : action === "edit_file" ? undefined : { level: "info", text: t("cards.write.how") } : undefined}
+      facts={step ? [[t("cards.write.file"), isolate(path)], [t("cards.write.folder"), isolate(workspace)]] : undefined}
+      detail={step ? undefined : <><p className="text-[13px] text-muted-foreground" data-testid={noUndo ? "wswrite-no-undo" : undefined}>
         {noUndo ? t("wswrite.noUndoBody") : t("wswrite.body")}</p><CodeBox code={workspace} numbered={false} /></>}
-      context={[{ icon: lineIcon(FileText), text: `${verb} · ${path}` }]}
+      context={step ? undefined : [{ icon: lineIcon(FileText), text: `${verb} · ${path}` }]}
       // "In this conversation" covers any file in the folder, not the one shown (the grant's target is the folder).
       options={<ScopeChoice options={options} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
         conversationLabel={t("wswrite.anyFile")} subSession={subSession} testId="wswrite-scope" />}

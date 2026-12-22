@@ -1,8 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, Lock, Shield, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, Lock, Shield, type LucideIcon } from "lucide-react";
 import { Button } from "./Button";
-import { CARD_MS, Countdown } from "./Countdown";
+import { CardTile } from "./CardTile";
+import { CARD_MS, Countdown, TimeLeft } from "./Countdown";
 import { useAnswerGuard, useAnswerHeld } from "./guard";
 import { SURFACE, useAnswerKeys, useLayer } from "./layers";
 import { useCardLook } from "./cardLook";
@@ -52,6 +53,9 @@ export interface AskCardProps {
   said?: string | null;
   /** Derived from the code / command itself (decision 1): amber, with a lock. */
   risk?: string | null;
+  /** What the card is about, on its tile, and exact values to check, each with its name. In the window's conversation only. */
+  icon?: LucideIcon;
+  facts?: [name: string, value: ReactNode][];
   /** Folded detail: a CodeBox, a path, a fingerprint, a form. */
   detail?: ReactNode;
   /** Context lines: which job, the scope of the grant, what still asks. */
@@ -161,68 +165,69 @@ export function AskCard(p: AskCardProps) {
     if (!typing && !onAnother && !modalOutside) root.current?.querySelector<HTMLButtonElement>(`[data-testid="${p.declineTestId ?? "ask-decline"}"]`)?.focus();
   }, [safeDefault, p.declineTestId]);
   if (step) {
-    const Icon = irreversible ? TriangleAlert : Shield;
     const riskText = p.riskRow?.text ?? p.risk;
     // Where it came from (5a: "后台作业"), or who else is asking: the only place some cards say it.
     const tag = look.tag ?? (p.who !== t("kit.whoArslan") ? p.who : undefined);
-    const allowButton = (
-      <Button key="allow" tone={p.destructive || irreversible ? "destructive" : "primary"} grow={safeDefault ? 1 : 1.4}
-        kbd={allowKey && hints ? "⌘⏎" : undefined} disabled={p.busy || p.allowDisabled} aria-disabled={held || undefined}
-        onClick={allow} data-testid={p.allowTestId ?? "ask-allow"}>
-        {hasRows && !irreversible ? t("kit.step.confirm") : p.allowLabel ?? t("kit.allow")}
-      </Button>
-    );
-    const declineButton = (
-      <Button key="decline" tone="secondary" grow={1} kbd={hints ? "esc" : undefined} disabled={p.busy} aria-disabled={held || undefined}
-        onClick={() => { if (!guarded()) p.onDecline(); }} data-testid={p.declineTestId ?? "ask-decline"}>
-        {hasRows && !irreversible ? t("kit.step.cancel") : p.declineLabel ?? t("kit.decline")}
-      </Button>
-    );
+    const whole = p.commandWhole || irreversible;
     return (
       <section ref={root} data-testid={p.testId ?? "ask-card"} role="alertdialog" aria-label={p.who} data-look="step"
         data-irreversible={irreversible ? "true" : undefined}
         aria-describedby={p.said ? `${titleId} ${saidId}` : undefined} {...p.attrs}
-        className={`flex w-full flex-col gap-2 rounded-xl border bg-surface px-3 pb-2 pt-3 text-foreground ${irreversible
-          ? "border-danger/50" : "border-border"} ${p.className ?? ""}`}>
-        <div className="flex items-start gap-2.5 px-0.5">
-          <Icon size={16} aria-hidden="true" className={`mt-[3px] shrink-0 ${irreversible ? "text-danger" : "text-ask"}`} />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <h3 ref={titleRef} id={titleId} className="text-[14.5px] font-semibold leading-[1.4] [overflow-wrap:anywhere]">{p.title}</h3>
+        // A card that must be seen whole comes up at once: a part still clipped by the unfolding would count as seen.
+        className={`@container flex w-full flex-col gap-3.5 rounded-2xl border border-border bg-surface p-[18px] text-[13px] leading-5 text-foreground shadow-card ${
+          p.wholeFirst ? "" : "card-unfold"} ${p.className ?? ""}`}>
+        <div className="flex items-start gap-3.5">
+          <CardTile icon={p.icon ?? Shield} />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <h3 ref={titleRef} id={titleId} className="text-[15px] font-semibold leading-[21px] [overflow-wrap:anywhere]">{p.title}</h3>
             {riskText ? <span data-testid={p.riskRow ? "ask-risk-row" : "ask-risk"} data-level={p.riskRow?.level}
-              className={`text-[13px] ${irreversible ? "text-danger" : p.riskRow?.level === "info" ? "text-muted-foreground" : "text-ask"}`}>
-              {riskText}</span> : null}
-            {p.said ? <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="text-[12.5px] text-muted-foreground [overflow-wrap:anywhere]">
+              className={irreversible ? "font-medium text-danger" : "text-muted-foreground"}>{riskText}</span> : null}
+            {p.said ? <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="text-muted-foreground [overflow-wrap:anywhere]">
               <span data-testid="ask-said-label" className="font-medium">{t("kit.arslanSays")}</span>{p.said}</p> : null}
           </div>
-          {tag ? <span data-testid="ask-step-tag" className="ml-auto whitespace-nowrap rounded-full border border-border px-2 text-[11px] leading-[18px] text-muted-foreground">
-            {tag}</span> : null}
-          {p.expiresAt ? <Countdown expiresAt={p.expiresAt} totalMs={p.totalMs ?? CARD_MS} /> : null}
+          {tag ? <span data-testid="ask-step-tag" className="shrink-0 whitespace-nowrap text-[12px] leading-[21px] text-muted-foreground">{tag}</span> : null}
+          {p.expiresAt ? <TimeLeft expiresAt={p.expiresAt} /> : null}
         </div>
         {/* The command is never flattened or cut: every line as sent, wrapped. A long one scrolls inside its box (the whole text
             is there); one whose click is the boundary (D7, outside the sandbox) is drawn whole with no scroll. */}
         {p.command !== undefined ? (
-          <pre ref={cmdRef} data-testid="ask-step-command" data-scrolls={cmdScrolls || undefined} data-whole={p.commandWhole || irreversible ? "true" : undefined} tabIndex={0}
-            className={`m-0 whitespace-pre-wrap rounded-lg bg-surface-raised px-3 py-2 font-mono text-[12.5px] leading-[1.7] [overflow-wrap:anywhere] ${
-              p.commandWhole || irreversible ? "" : "max-h-[8.5rem] overflow-y-auto"}`}>
+          <pre ref={cmdRef} data-testid="ask-step-command" data-scrolls={cmdScrolls || undefined} data-whole={whole ? "true" : undefined} tabIndex={0}
+            className={`m-0 whitespace-pre-wrap rounded-xl border border-border px-3.5 py-2.5 font-mono text-[12.5px] leading-5 [overflow-wrap:anywhere] ${
+              whole ? "" : "max-h-[8.5rem] overflow-y-auto"}`}>
             {p.command}{irreversible && p.touchesHost ? <span data-testid="ask-step-host" className="block text-muted-foreground">
               {t("kit.step.onHost", { host: p.touchesHost })}</span> : null}
-            {irreversible && p.touches ? <span data-testid="ask-step-deletes" className="block text-muted-foreground">
+            {irreversible && p.touches ? <span data-testid="ask-step-deletes" className="mt-1.5 block">
               {p.touchesLabel ?? t("kit.step.list.other")}{p.touches}</span> : null}</pre>
-        ) : p.folded ? <div className="rounded-lg bg-surface-raised px-3 py-2">{p.folded.body}</div> : null}
+        ) : p.folded ? <div className="rounded-xl border border-border px-3.5 py-2.5">{p.folded.body}</div> : null}
+        {p.facts?.length ? (
+          <dl data-testid="ask-facts" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-1 pl-[50px] @max-[26rem]:pl-0">
+            {p.facts.map(([name, value]) => <Fragment key={name}><dt className="text-muted-foreground">{name}</dt>
+              <dd className="m-0 [overflow-wrap:anywhere]">{value}</dd></Fragment>)}
+          </dl>
+        ) : null}
         {detail}
         {p.context && p.context.length > 0 && (
-          <ul className="flex flex-col gap-1 text-[12.5px] text-muted-foreground">
-            {p.context.map((c, i) => (<li key={i} className="flex items-center gap-2">{c.icon}<span>{c.text}</span></li>))}
+          <ul className="flex flex-col gap-1 text-muted-foreground">
+            {p.context.map((c, i) => (<li key={i}>{c.text}</li>))}
           </ul>
         )}
-        {irreversible && !p.irreversibleRows ? null : <div ref={rowsRef}>{p.options}</div>}
-        <div className="flex flex-wrap gap-2.5 pb-0.5 pt-1">
-          {safeDefault ? [declineButton, allowButton] : [allowButton, declineButton]}
+        {irreversible && !p.irreversibleRows ? null : <div ref={rowsRef} className="empty:hidden">{p.options}</div>}
+        {/* No, then yes. On an act that cannot be taken back No is the solid one and the yes is red words. */}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button tone={safeDefault ? "primary" : "outline"} size="card" kbd={hints ? "esc" : undefined} disabled={p.busy}
+            aria-disabled={held || undefined} onClick={() => { if (!guarded()) p.onDecline(); }} data-testid={p.declineTestId ?? "ask-decline"}>
+            {hasRows && !irreversible ? t("kit.step.cancel") : p.declineLabel ?? t("kit.decline")}
+          </Button>
           {p.actions?.map((a, i) => (
-            <Button key={i} tone={a.destructive ? "destructive" : "secondary"} grow={1} disabled={p.busy || p.allowDisabled}
+            <Button key={i} tone={a.destructive ? "outlineDanger" : "outline"} size="card" disabled={p.busy || p.allowDisabled}
               aria-disabled={held || undefined}
               onClick={() => { if (!guarded()) a.onClick(); }} data-testid={a.testId}>{a.label}</Button>
           ))}
+          <Button tone={p.destructive || irreversible ? "outlineDanger" : safeDefault ? "outline" : "primary"} size="card"
+            kbd={allowKey && hints ? "⌘⏎" : undefined} disabled={p.busy || p.allowDisabled} aria-disabled={held || undefined}
+            onClick={allow} data-testid={p.allowTestId ?? "ask-allow"}>
+            {hasRows && !irreversible ? t("kit.step.confirm") : p.allowLabel ?? t("kit.allow")}
+          </Button>
         </div>
         {p.extra}
       </section>

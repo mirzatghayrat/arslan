@@ -248,8 +248,12 @@ describe("the cards of every kind, together", () => {
   });
 
   it("an enroll-node card counts down to the 30 minutes it is held for", () => {
-    render(<AskSlot send={vi.fn()} />);
-    frame(KINDS[5].make("a"));
-    expect(screen.getByTestId("ask-countdown")).toHaveAccessibleName(/^(30:00|29:\d\d)$/);
+    vi.useFakeTimers();
+    try {
+      render(<AskSlot send={vi.fn()} />);
+      frame(KINDS[5].make("a"));
+      act(() => { vi.advanceTimersByTime(1_500_000); });                              // 25 minutes after it arrived
+      expect(screen.getByTestId("ask-time-left")).toHaveTextContent('{"time":"5:00"}');
+    } finally { vi.useRealTimers(); }
   });
 });
