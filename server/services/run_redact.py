@@ -57,6 +57,9 @@ _CODE = re.compile(r"(?=.{1,40}$)(?:[a-z]+(?:[._][a-z]+)*|[A-Z]+(?:_[A-Z]+)*)")
 _going: set[int] = set()
 _were_going: set[int] = set()                   # and those of them that have ended
 
+#: No run has this number: its mark says that the search index still has to be merged after "all".
+_INDEX = 0
+
 #: In place of a goal, a criterion or a brief that no person typed.
 ERASED = "Erased with the run's details."
 
@@ -313,8 +316,8 @@ async def redact_all() -> tuple[int, str]:
         await _commit_erase(db, None)
         there = set((await db.execute(select(Run.id))).scalars())
         failed |= _erase_files(set(), set(), there=there) == "failed"
-        await db_session.drop_index_pieces(db)
-        await db_session.drop_old_pages(db)
+    tool_outputs.wait({_INDEX})                 # before the merge: one that is cut or fails is finished by `tidy`
+    failed |= _INDEX not in tool_outputs.waiting()
     await resume()
     return count, "failed" if failed else "later" if tool_outputs.waiting() else "erased"
 
@@ -343,7 +346,8 @@ async def _redact(runs: set[int]) -> tuple[str, dict]:
     async with db_session.AsyncSessionLocal() as db:
         below, numbers = await started(db, runs)
         await _commit_erase(db, runs | below)
-        await db_session.drop_index_pieces(db)                  # first: a quit in it leaves the mark
+        if not await db_session.drop_index_pieces(db):          # first: a quit in it leaves the mark
+            waits = runs | below
         outputs = _erase_files(runs | below, waits)
         await db_session.drop_old_pages(db)
     return outputs, numbers

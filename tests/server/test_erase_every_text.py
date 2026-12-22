@@ -1,8 +1,10 @@
 """The user's "erase details": afterwards no text of the run's tools or cards can be read back by any read path, nor found
 in the database's files, and its saved long outputs are gone. The retention sweep stays weaker (`run_redact.sweep`)."""
 import asyncio
+import contextlib
 import json
 import os
+import sqlite3
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -130,7 +132,7 @@ def _bytes_hold(folder: Path) -> list[str]:
     return sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file() and WORDS.encode() in path.read_bytes())
 
 
-@pytest.mark.parametrize("how", ["one", "all", "quit in it"])
+@pytest.mark.parametrize("how", ["one", "all", "quit in one", "quit in all"])
 async def test_no_piece_of_a_text_stays_in_the_search_index(client, monkeypatch, tmp_path, how):
     """The index keeps every three letters with their place, also of a text that is gone, until it merges them: from those a
     command could be put together again. What an earlier version deleted goes too."""
@@ -152,12 +154,12 @@ async def test_no_piece_of_a_text_stays_in_the_search_index(client, monkeypatch,
     await _add(client, ArslanMessage(conversation_id="c", role="arslan", content="ran ΩψξЖЩ", background_end=json.dumps(
         {"id": "b1", "run_id": run_id, "command": "ΩψξЖЩ", "log": None})))
     assert {"юэя", "ψξж"} <= set(held())
-    if how == "quit in it":
+    if how.startswith("quit"):
         async def quits(db):
             raise KeyboardInterrupt
         with monkeypatch.context() as cut, pytest.raises(KeyboardInterrupt):
             cut.setattr(run_redact.db_session, "drop_index_pieces", quits)
-            await run_redact.redact_run(run_id)
+            await (run_redact.redact_all() if how.endswith("all") else run_redact.redact_run(run_id))
         assert held() != []
         await run_redact.tidy()                                                        # the next start
     else:
@@ -167,6 +169,72 @@ async def test_no_piece_of_a_text_stays_in_the_search_index(client, monkeypatch,
         found = (await db.execute(text("SELECT count(*) FROM arslan_messages_fts WHERE arslan_messages_fts MATCH 'garden'"))).scalar()
         await db.execute(text("INSERT INTO arslan_messages_fts(arslan_messages_fts, rank) VALUES ('integrity-check', 1)"))
     assert found == 40
+
+
+async def test_other_writers_get_their_turn_between_the_steps_of_the_merge(tmp_path):
+    """Each step holds the lock for 0.28 s here, as on a busy machine. Who waits asks again only every 0.1 s, and gives up
+    after 5 s; so with a short pause it finds the lock taken again and again."""
+    path, waited = tmp_path / "locks.db", []
+    with contextlib.closing(sqlite3.connect(path)) as made:
+        made.execute("CREATE TABLE said (word)")
+
+    def write():
+        with contextlib.closing(sqlite3.connect(path, timeout=5)) as other:
+            for _ in range(8):
+                since = time.monotonic()
+                with other:
+                    other.execute("INSERT INTO said VALUES ('hello')")
+                waited.append(time.monotonic() - since)
+    with contextlib.closing(sqlite3.connect(path, isolation_level=None, timeout=5)) as merging:
+        class Steps:
+            """The merge's session: real locks, and as many steps as the writer needs."""
+            changes = 0
+
+            async def scalar(self, statement):
+                self.changes += 5 if not writer.done() else 0
+                return self.changes
+
+            async def execute(self, statement, values):
+                merging.execute("BEGIN IMMEDIATE")
+                await asyncio.sleep(0.28)
+
+            async def commit(self):
+                merging.execute("COMMIT")
+        writer = asyncio.create_task(asyncio.to_thread(write))
+        assert await run_redact.db_session.drop_index_pieces(Steps())
+        await writer
+    assert len(waited) == 8 and max(waited) < 1.5
+
+
+@pytest.mark.parametrize("why", ["locked", "damaged"])
+@pytest.mark.parametrize("how", ["one", "all"])
+async def test_an_index_that_cant_be_merged_is_not_told_as_erased_and_keeps_no_file(client, monkeypatch, how, why):
+    from server.db.migrations.versions._0059_messages_fts import upgrade_sync
+    async with client.db_maker.kw["bind"].begin() as conn:
+        await conn.run_sync(upgrade_sync)
+    run_id, merge = await _seed(client), run_redact.db_session.drop_index_pieces
+    _save(run_id)
+
+    async def fails(db):
+        if why == "damaged":
+            await db.execute(text("UPDATE arslan_messages_fts_data SET block = x'0004ffff' WHERE id > 100"))
+            await db.commit()
+            return await merge(db)
+        await db.execute(text("PRAGMA busy_timeout=10"))
+        with contextlib.closing(sqlite3.connect(client.db_maker.kw["bind"].url.database)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            return await merge(db)
+    with monkeypatch.context() as cut:
+        cut.setattr(run_redact.db_session, "drop_index_pieces", fails)
+        got = await (run_redact.redact_all() if how == "all" else run_redact.redact_run(run_id))
+    assert (got[1] if how == "all" else got["outputs"]) == "later"
+    assert tool_outputs.copies() == [] and len(tool_outputs.waiting()) == 1
+    async with client.db_maker() as db:
+        if why == "damaged":
+            await db.execute(text("INSERT INTO arslan_messages_fts(arslan_messages_fts) VALUES ('rebuild')"))
+            await db.commit()
+    await run_redact.tidy()                                                            # the next minute, or the next start
+    assert tool_outputs.waiting() == set()
 
 
 @pytest.mark.parametrize("how", ["one", "all"])
