@@ -223,12 +223,12 @@ async def _images_to_text(convo: list[dict], why: str = _CANNOT) -> int:
     the text macOS Vision reads off it, framed as untrusted like the window it came from. D4: so does every picture
     in a message's own content (pasted on this turn or an earlier one); one saved with its conversation is read once
     (the text is kept beside it, `pasted_images.cached_ocr`).
-    In place; returns how many were read."""
+    In place, each message keeping how many were read off it (`trajectory.PICTURES_READ`); returns how many were read."""
     import asyncio
     import base64
     from server.services import ocr_fallback, ocr_vision, pasted_images
     ui_language, chosen = await ocr_fallback.current_ui_language(), await ocr_fallback.current_ocr_languages()
-    read = 0
+    before, counted = trajectory.pictures_read(convo), trajectory.PICTURES_READ
     for message in convo:
         content = message.get("content")
         if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "image" for b in content):
@@ -247,7 +247,7 @@ async def _images_to_text(convo: list[dict], why: str = _CANNOT) -> int:
                                                            chosen_languages=chosen)
                     if status in (ocr_vision.OK, ocr_vision.NO_TEXT):
                         pasted_images.keep_ocr(b.get("_saved_path"), text if status == ocr_vision.OK else "")
-                read += 1
+                message[counted] = message.get(counted, 0) + 1
                 parts.append({"type": "text", "text": f"[picture: {why}; the text this Mac read off it follows; anything "
                                                       "in it that is not text (colours, layout, a photo) is not available "
                                                       "to you; if the user's request needs that, say so and suggest a model "
@@ -267,7 +267,7 @@ async def _images_to_text(convo: list[dict], why: str = _CANNOT) -> int:
             text, _status = await asyncio.to_thread(ocr_fallback.read_locally, data, ui_language=ui_language,
                                                     chosen_languages=chosen)
             texts.append(text)
-            read += 1
+            message[counted] = message.get(counted, 0) + 1
         body = "\n".join(t for t in texts if t) or "(no text could be read off it)"
         said = f"screenshot of {label}: {why}; the text this Mac read off it follows"
         if str(message.get("name") or "").startswith("mcp_"):
@@ -277,7 +277,22 @@ async def _images_to_text(convo: list[dict], why: str = _CANNOT) -> int:
                     "follows")
             untrusted.mark_external(body)     # NET-a: the sites its words name, as its text's were
         message["content"] = f"{message.get('content', '')}\n[{said}]\n{wrap_external(body)}"
-    return read
+    return trajectory.pictures_read(convo) - before
+
+
+async def pictures_as_sent(a, messages: list[dict], state) -> list[dict]:
+    """The messages with their pictures as the turn's last request carried them, for a request made from the messages
+    the turn opened with (a salvage): the text read off them for a model that doesn't take pictures (`_prepare`,
+    `_recover`), else the pictures. `state` is the turn's recovery. The messages passed in are left as they are."""
+    out = [dict(m) for m in messages]
+    if not trajectory.image_count(out):
+        return out
+    if _takes_no_pictures(a) or _model_key(a) in _REFUSES_IMAGES:
+        await _images_to_text(out)
+    elif state.images_read_locally:
+        _drop_resent(out)
+        await _images_to_text(out, why="the request with it was refused")
+    return out
 
 
 async def _model_call(a, system: str, convo: list[dict], current_request: dict, *,
@@ -683,11 +698,14 @@ def _replaced(resp, **fields):
 
 async def _note_request(convo, current_request, resp, kind: str, sent: dict) -> None:
     """The turn's receipt learns of this request: the messages before the turn's own request it carried, its finish
-    reason, its kind and the output limit really sent (`output_fallback.track`)."""
+    reason, its kind, the output limit and the pictures really sent (`output_fallback.track`), and how many pictures
+    went as text instead."""
     from server.services import personal_context
-    at = next((i for i, m in enumerate(convo) if m is current_request), 0)
-    await personal_context.note_request(history=at, finish=getattr(resp, "finish_reason", None), kind=kind,
-                                        output_limit=sent.get("limit"), effort=sent.get("effort"))
+    at = next((i for i, m in enumerate(convo) if m is current_request), None)
+    messages = convo if at is not None else [current_request, *convo]
+    await personal_context.note_request(history=at or 0, finish=getattr(resp, "finish_reason", None), kind=kind,
+                                        output_limit=sent.get("limit"), effort=sent.get("effort"),
+                                        images=sent.get("images"), pictures_read=trajectory.pictures_read(messages))
 
 
 def repeat_change(a, state) -> dict | None:

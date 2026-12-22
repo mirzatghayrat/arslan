@@ -8,7 +8,7 @@ from contextvars import ContextVar
 
 from arslan.aio import within
 from arslan.execution_budget import BudgetExceeded
-from arslan.llm import output_fallback
+from arslan.llm import output_fallback, trajectory
 from arslan.runtime_policy import FailureKind, exception_kind
 
 from server.orchestrator.answer_contract import GROUNDED_ANSWER_RULES
@@ -198,7 +198,7 @@ def _clean_findings(tool_trace: list, *, limit: int = 8000) -> str:
     return "\n".join(lines)[:limit]
 
 
-async def _synthesize_from_findings(a, system: str, user_content: str, tool_trace: list, *,
+async def _synthesize_from_findings(a, system: str, user_content: str | list[dict], tool_trace: list, *,
                                     history: list[dict], or_none: bool = False) -> str | None:
     """SALVAGE 2 of 2 (receipt kind "salvage_findings"). For: a reply that cannot stand (tool-call text, a promise, a
     claim) after the two corrections, or a forced step that answered with calls, when tools ran. Never after a cut or an
@@ -225,8 +225,11 @@ async def _synthesize_from_findings(a, system: str, user_content: str, tool_trac
         "Keep each item's link from the notes next to it (the <…> or […] address); never invent one. "
         "Output ONLY the prose answer — never JSON, never a tool call, never 'let me…' or 'I'll search'."
         + GROUNDED_ANSWER_RULES + "\n\n" + GUARD_NOTE)
-    synth_user = (f"The user asked:\n{user_content}\n\nReference notes:\n{wrap_external(digest)}"
-                  "\n\nNow write the final answer.")
+    notes = f"Reference notes:\n{wrap_external(digest)}\n\nNow write the final answer."
+    # A turn with a picture has its request in blocks, which stay blocks: written into the text, a picture went as its
+    # base64 in words.
+    synth_user = ([{"type": "text", "text": "The user asked:"}, *user_content, {"type": "text", "text": notes}]
+                  if isinstance(user_content, list) else f"The user asked:\n{user_content}\n\n{notes}")
     try:
         sent = output_fallback.track()
         resp = await _chat_retry(a, synth_system, synth_user, history=history, tools=None)
@@ -285,7 +288,8 @@ async def _note_salvage(resp, history: list[dict], sent: dict, kind: str) -> Non
     """The turn's receipt learns of this request: it carried `len(history)` earlier messages, and which salvage it is."""
     from server.services import personal_context
     await personal_context.note_request(history=len(history), finish=getattr(resp, "finish_reason", None),
-                                        kind=kind, output_limit=sent.get("limit"))
+                                        kind=kind, output_limit=sent.get("limit"), images=sent.get("images"),
+                                        pictures_read=trajectory.pictures_read(history))
 
 
 #: Set by `_marked` when the salvage that just ran was itself cut ("cut" or "window"); the caller reads it.
@@ -302,7 +306,7 @@ async def _marked(resp, text: str) -> str:
     return f"{text}\n\n{runtime_messages.render(key, await runtime_messages.selected_locale())}"
 
 
-async def _salvage_plain(a, system: str, user_content: str, *, history: list[dict]) -> str | None:
+async def _salvage_plain(a, system: str, user_content: str | list[dict], *, history: list[dict]) -> str | None:
     """SALVAGE 1 of 2 (receipt kind "salvage_plain"). For: tool-call text or a bare promise or claim as the answer
     after the two corrections, with no tool run (weak models), or a forced step that answered with calls. Never after a
     cut or an empty reply. DELETE when the evaluations (W2) show frontier models do not need it: switch it off for them

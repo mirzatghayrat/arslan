@@ -1,5 +1,6 @@
 """D2 (0.1.55): Arslan knows its own version and what changed."""
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -83,3 +84,11 @@ async def test_whats_new_tool_answers_from_the_notes(monkeypatch, tmp_path):
 def test_the_prompt_names_the_running_version():
     from server.orchestrator import arslan
     assert f"You are Arslan {config.settings.app_version}." in arslan._ANSWER_STABLE_PREFIX
+
+
+@pytest.mark.parametrize("prompt", ["ANSWER_STABLE_PREFIX", "SHORT_STABLE_PREFIX"])
+def test_the_prompt_names_no_other_version(prompt):
+    """The work section opened with "How you work (0.1.48 — …)" through v0.1.67."""
+    from server.orchestrator import answer_rules
+    version = re.compile(r"\d+\.\d+\.\d+")
+    assert version.findall(getattr(answer_rules, prompt)) == version.findall(config.settings.app_version)

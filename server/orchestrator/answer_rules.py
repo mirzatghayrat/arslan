@@ -220,7 +220,7 @@ EVIDENCE_RULES = "".join((
 # tells it exactly what it can do itself and forbids claiming it can't. Added on the answer
 # path, right after the web guidance.
 
-WORK_HEADER = "\n\nHow you work (0.1.48 — this replaces any older description of your abilities):"
+WORK_HEADER = "\n\nHow you work (this replaces any older description of your abilities):"
 WORK_TOOLS_ARE_THE_TRUTH = (
     "\n- Your tools, with their descriptions, are the complete and current truth about what you can do. "
     "Use them; never say you can't do something a tool can do, and never claim a tool you don't have."

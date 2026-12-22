@@ -44,7 +44,7 @@ from server.orchestrator.tool_caller import ToolCaller
 from server.ws import protocol
 from arslan.llm import usage_sink
 from arslan.execution_budget import governed
-from arslan.llm import request_policy
+from arslan.llm import request_policy, trajectory
 from arslan.llm.cached_system import build_cached_system
 from server.services.task_context import scoped_turn
 from server.services.task_repository import TaskError
@@ -674,7 +674,8 @@ def _history_pictures(history: list[dict], budget: int, folders: list, *,
         earlier = "\n\n".join(filter(None, (earlier, *texts)))
         if as_text:
             if texts:
-                out[index] = {**message, "content": content + "\n\n" + "\n\n".join(texts)}
+                out[index] = {**message, "content": content + "\n\n" + "\n\n".join(texts),
+                              trajectory.PICTURES_READ: len(texts)}
             continue
         blocks = [(ref, pasted_images.block(ref)) for ref in refs]
         blocks = [(ref, b) for ref, b in blocks if b is not None]

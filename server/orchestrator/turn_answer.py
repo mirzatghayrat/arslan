@@ -183,11 +183,15 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
         from server.services import runtime_messages
         notice_locale = await runtime_messages.selected_locale()
         await _correct(turn_text, streamed)
-        earlier = turn_replay.plain(request.history)       # the conversation goes with every request of the turn
         replacement = None
         # Nothing usable and a limit or a refusal is why, or an empty reply that asking again did not change: no
         # salvage and no made-up ending, one plain message and a status the job, goal and scheduled run read.
         honest = why != "empty" or (not final_text and not tool_calls)
+        if not honest:
+            # The conversation goes with every request of the turn, a salvage too, its pictures as the last one had them.
+            from server.orchestrator import model_step
+            *earlier, asked = await model_step.pictures_as_sent(
+                a, [*turn_replay.plain(request.history), state.current_request], turn_state)
         if honest:
             final_text = await _unfinished_message(state, notice_locale, why)
             replacement = final_text
@@ -199,11 +203,11 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
                 replacement = f"{await _kept_note(turn_text)}\n\n{replacement}"
         elif tool_trace:
             answer_salvage.salvage_cut.set(None)
-            replacement = await _synthesize_from_findings(a, system, user_content, tool_trace, history=earlier,
+            replacement = await _synthesize_from_findings(a, system, asked["content"], tool_trace, history=earlier,
                                                           or_none=True)
         else:
             answer_salvage.salvage_cut.set(None)
-            replacement = await _salvage_plain(a, system, user_content, history=earlier)
+            replacement = await _salvage_plain(a, system, asked["content"], history=earlier)
         if not honest and replacement:
             ending = answer_salvage.salvage_cut.get()      # a salvage that was itself cut is not finished either
         if replacement and not honest and not short and _unverified_claim(replacement, tool_trace, state.wired_keys):
