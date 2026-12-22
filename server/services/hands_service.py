@@ -1056,6 +1056,7 @@ def erase_trace(gone: Callable[[int | None], bool]) -> set[int | None]:
                     out.write("\n".join(lines))
                 os.replace(temp, path)
         except OSError as exc:
+            path.with_suffix(".tmp").unlink(missing_ok=True)
             logger.warning("the Hands list of %s couldn't be erased: %s", path.stem, type(exc).__name__)
             left |= named
     return left

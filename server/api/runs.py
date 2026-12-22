@@ -772,15 +772,15 @@ async def cancel_run(run_id: int, db: AsyncSession = Depends(get_session)) -> di
 @router.get("/runs/{run_id}/redact")
 async def before_redact(run_id: int, db: AsyncSession = Depends(get_session)) -> dict:
     """What the question before "erase details" needs. `started`: the work this run started, as far down as that goes:
-    `ended` would be erased with it, `going` left; `older_unknown`: some can't be told, so the numbers aren't all.
+    `ended` would be erased with it, `going` when it ends; `older_unknown`: some can't be told, so the numbers aren't all.
     `ssh_history`: the history of commands on other machines, which an erase leaves whole, has some of its."""
     from server.services import run_redact, ssh_nodes
-    return {"started": (await run_redact.started(db, run_id))[1], "ssh_history": await ssh_nodes.has_commands_of(db, run_id)}
+    return {"started": (await run_redact.started(db, {run_id}))[1], "ssh_history": await ssh_nodes.has_commands_of(db, run_id)}
 
 
 @router.post("/runs/{run_id}/redact")
 async def redact_run_endpoint(run_id: int) -> dict:
-    """The user's "erase details" for one run (`run_redact`), and for the ended work it started. No-op if it doesn't exist.
+    """The user's "erase details" for one run (`run_redact`), and for the work it started. No-op if it doesn't exist.
     `outputs` says how its files stand: `erased`; `later`, when the run, its job or a background command of it is still
     going; `failed`. `started`: as before the click (`before_redact`), now `ended` were erased."""
     from server.services import run_redact

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from server.db.models import ApprovalEvent, ArslanMessage, Judgment, Run, RunStep, SshAudit
 from server.orchestrator import turn_tools
@@ -31,7 +31,6 @@ def _data(tmp_path, monkeypatch):
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     for module in (background_tasks, desktop_status):
         module._reset_for_tests()
-    run_redact._going.clear()
     yield
     for module in (background_tasks, desktop_status):
         module._reset_for_tests()
@@ -129,6 +128,45 @@ async def _read(client, run_id, conversation="c") -> dict[str, str]:
 
 def _bytes_hold(folder: Path) -> list[str]:
     return sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file() and WORDS.encode() in path.read_bytes())
+
+
+@pytest.mark.parametrize("how", ["one", "all", "quit in it"])
+async def test_no_piece_of_a_text_stays_in_the_search_index(client, monkeypatch, tmp_path, how):
+    """The index keeps every three letters with their place, also of a text that is gone, until it merges them: from those a
+    command could be put together again. What an earlier version deleted goes too."""
+    from server.db.migrations.versions._0059_messages_fts import upgrade_sync
+    engine = client.db_maker.kw["bind"]
+    async with engine.begin() as conn:
+        await conn.run_sync(upgrade_sync)
+    run_id = await _seed(client)
+
+    def held():
+        return sorted({piece for piece in ("ωψξ", "ψξж", "ξжщ", "юэя") for path in tmp_path.rglob("*") if path.is_file()
+                       and piece.encode() in path.read_bytes()})
+    old = await _add(client, ArslanMessage(conversation_id="d", role="user", content="juni ЮЭЯ"))
+    for number in range(40):
+        await _add(client, ArslanMessage(conversation_id="d", role="user", content=f"the garden, part {number}"))
+    async with client.db_maker() as db:
+        (await db.get(ArslanMessage, old)).content = "changed"
+        await db.commit()
+    await _add(client, ArslanMessage(conversation_id="c", role="arslan", content="ran ΩψξЖЩ", background_end=json.dumps(
+        {"id": "b1", "run_id": run_id, "command": "ΩψξЖЩ", "log": None})))
+    assert {"юэя", "ψξж"} <= set(held())
+    if how == "quit in it":
+        async def quits(db):
+            raise KeyboardInterrupt
+        with monkeypatch.context() as cut, pytest.raises(KeyboardInterrupt):
+            cut.setattr(run_redact.db_session, "drop_index_pieces", quits)
+            await run_redact.redact_run(run_id)
+        assert held() != []
+        await run_redact.tidy()                                                        # the next start
+    else:
+        await (run_redact.redact_all() if how == "all" else run_redact.redact_run(run_id))
+    assert held() == []
+    async with client.db_maker() as db:
+        found = (await db.execute(text("SELECT count(*) FROM arslan_messages_fts WHERE arslan_messages_fts MATCH 'garden'"))).scalar()
+        await db.execute(text("INSERT INTO arslan_messages_fts(arslan_messages_fts, rank) VALUES ('integrity-check', 1)"))
+    assert found == 40
 
 
 @pytest.mark.parametrize("how", ["one", "all"])
@@ -237,6 +275,9 @@ async def test_an_erased_step_gives_no_count_of_what_is_not_stored(client):
     found = {"web_search": {"results": []}, "web_extract": {"text": ""}, "read_file": {"content": ""}, "list_dir": {"entries": []},
              "search_files": {"matches": []}, "recall": {"hits": [], "results": [1]}, "conversation_search": {"count": 0}}
     assert [run_process.plain(tool, {}, found[tool], ok=True)[field] for tool, field in calls.items()] == [0, 0, 0, 0, 0, 1, 0]
+    assert {"added", "removed"} & run_process.plain("edit_file", {}, {}, ok=True)["diff"].keys() == set()
+    assert run_process.plain("edit_file", {"old_string": "", "new_string": "a"}, {}, ok=True)["diff"] | {"lines": 0} == {
+        "lines": 0, "more": 0, "numbered": False, "added": 1, "removed": 0}
 
 
 async def test_a_tools_own_answer_cannot_put_a_text_in_the_code_of_its_refusal():
@@ -387,16 +428,22 @@ async def test_a_copy_that_cant_be_deleted_is_told_and_tried_again(client, monke
 
 
 async def test_a_mark_that_cant_be_written_does_not_stop_the_deletion(client, monkeypatch, tmp_path):
-    """The disk is full, or something else has the mark's name. No link is followed, and nothing says "erased"."""
+    """The disk is full, or something else has the mark's name. No link is followed, and one that has to wait, which nothing
+    would come back to, doesn't say so."""
     run_id, theirs = await _seed(client), tmp_path / "theirs"
     folder = tool_outputs.outputs_dir()
     (folder / f"run{run_id}.erase").symlink_to(theirs)
-    assert (await run_redact.redact_run(run_id))["outputs"] == "failed"
+    assert (await run_redact.redact_run(run_id))["outputs"] == "erased"                # nothing had to wait
     assert not theirs.exists() and tool_outputs.copies() == [] and tool_outputs.waiting() == set()
     assert WORDS not in str(hands_service.read_trace()) and background_tasks.get(f"b{run_id}") is None
     other = await _seed(client, "d")
     (folder / f"run{other}.erase").mkdir()
-    assert (await run_redact.redact_run(other))["outputs"] == "failed" and tool_outputs.copies() == []
+    task = await _command(client, other)
+    assert (await run_redact.redact_run(other))["outputs"] == "failed" and len(tool_outputs.copies()) == 1
+    assert (await run_redact.redact_all())[1] == "failed"
+    task.future.set_result({"exit_code": 0})
+    await asyncio.sleep(0)
+    await task.ender
 
 
 async def test_a_folder_that_cant_be_read_is_told_and_the_rest_is_erased(client, monkeypatch):
@@ -424,6 +471,7 @@ async def test_a_hands_list_that_cant_be_written_is_told_and_tried_again(client,
     with monkeypatch.context() as held:
         held.setattr(os, "replace", full)
         assert (await run_redact.redact_run(run_id))["outputs"] == "failed"
+        assert list(hands_service._trace_dir().glob("*.tmp")) == []                    # it holds the other runs' names
         assert (await run_redact.redact_all())[1] == "failed"
     assert tool_outputs.waiting() == {run_id, other} and tool_outputs.copies() == []
     await run_redact.tidy()
@@ -491,6 +539,9 @@ async def test_a_going_run_keeps_its_copies_until_it_ends(client, monkeypatch, h
     assert got[1] == "later" and first.read_text() == WORDS
     second = _save(recorder.run_id)
     await tidy_while_busy(monkeypatch)
+    with monkeypatch.context() as watched:
+        watched.setattr(tool_outputs.logger, "warning", lambda *said: pytest.fail(str(said)))
+        await run_redact.redact_run(recorder.run_id)                                   # pressed again: it is marked already
     assert first.exists() and second.exists()
     await recorder.finalize(summary_message_id=None, full_output="done")
     assert list(tool_outputs.outputs_dir().iterdir()) == []
@@ -650,3 +701,41 @@ async def test_a_run_that_wrote_no_steps_goes_by_its_own_time_for_that(client):
     await _add(client, SshAudit(created_at=at + timedelta(minutes=1), conversation_id="c", **row),
                SshAudit(created_at=at + timedelta(minutes=1), conversation_id="d", **row))
     assert (await said(going), await said(cut)) == (True, True)
+
+
+# -- who reads a run in a way of their own ---------------------------------------------------------------------------------
+
+async def test_the_progress_page_shows_an_erased_run_by_its_head_and_counts(client):
+    run_id = await _seed(client)
+    said = [f"The user said no to {WORDS}", f"Nobody answered the card {WORDS}"]           # their card's moment, never a failure
+    await _add(client, *[_step(run_id, 20 + at, "write_file", ok=False, error=error, result_raw=json.dumps(
+        {"ok": False, "error": error})) for at, error in enumerate(said)])
+    await _add(client, ApprovalEvent(created_at=datetime.utcnow(), conversation_id="c", run_id=f"run:{run_id}", kind="write",
+                                     target=WORDS, detail=WORDS, mode="ask", decided_by="user", decision="deny", scope="once"))
+    paths = ["/api/v1/progress/runs", f"/api/v1/progress/runs/{run_id}"]
+    before = [await client.get(path) for path in paths]
+    await run_redact.redact_run(run_id)
+    after = [await client.get(path) for path in paths]
+    assert [got.status_code for got in before + after] == [200] * 4
+    assert WORDS in before[1].text and all(WORDS not in got.text for got in after)
+    (rows, told), (rows_before, was) = ([got.json() for got in gots] for gots in (after, before))
+    for one in (*rows_before["rows"], was):
+        assert one["reason"]["text"] == WORDS
+        one["reason"]["text"] = None                                     # the state and its code stay
+    assert rows == rows_before
+    assert {key: told[key] for key in told if key not in ("moments", "changed")} == {
+        key: was[key] for key in was if key not in ("moments", "changed")}
+    assert [(one["kind"], one["at"]) for one in told["moments"]] == [(one["kind"], one["at"]) for one in was["moments"]]
+    assert {one["hidden"] for one in told["moments"] if one["kind"] == "card"} == {"erased"}
+
+
+async def test_an_erased_failed_turn_still_says_that_it_failed(client):
+    from server.ws.arslan import _history
+    at = datetime.utcnow()
+    run_id = await _add(client, Run(conversation_id="c", kind="host", user_message="The question.", status="failed",
+                                    started_at=at + timedelta(milliseconds=5), error_kind="HostError", error_text=WORDS))
+    await _add(client, ArslanMessage(conversation_id="c", role="user", content="The question.", timestamp=at))
+    assert WORDS in json.dumps(await _history("c"), default=str)
+    await run_redact.redact_run(run_id)
+    told = json.dumps(await _history("c"), default=str)
+    assert WORDS not in told and '"outcome": "failed"' in told

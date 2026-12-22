@@ -274,14 +274,16 @@ def live() -> set[str]:
 
 
 def live_runs() -> set[int]:
-    return {run for job in unreported() for run in job.runs}
+    """The runs of these jobs, and the runs that started them."""
+    return {run for job in unreported() for run in (*job.runs, started_by(job.job_id)) if run is not None}
 
 
 def forget(runs: set[int]) -> None:
     """These runs' details were erased: their finished jobs, whose goal can be a tool's text (a `/goal`'s is typed), leave
     the list."""
     over = _jobs.keys() - live()
-    for job_id in [job_id for job_id in over if _jobs[job_id].goal_spec is None and _jobs[job_id].runs & runs]:
+    for job_id in [job_id for job_id in over if _jobs[job_id].goal_spec is None
+                   and {*_jobs[job_id].runs, started_by(job_id)} & runs]:         # it may never have begun
         del _jobs[job_id]
 
 
@@ -554,7 +556,6 @@ async def _goal_not_reached(job: Job, text: str) -> bool:
     if any(check.get("id") != "answer-delivered" for check in job.acceptance) or not text.strip():
         return False
     from server.services import judgment
-    # The job's own run; None for a job whose run took no step, which never noted one (`_job_sink`).
     point, facts = (("job.accomplished.noted", {"goal": job.goal, "answer": text, "user_notes": list(job.user_notes)})
                     if job.user_notes else ("job.accomplished", {"goal": job.goal, "answer": text}))
     verdict = await judgment.judge(point, facts,
@@ -595,6 +596,7 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
 
     async def function(conversation_id, instruction, emit):
         async def body(sink):
+            job.run_id = job.run_id or execution_context.current_run_id()       # also of one that calls no tool
             job.runs.add(execution_context.current_run_id())
             if job.reports is not None:                  # SUB5a: its task row is written; a restart is this turn's
                 await sub_sessions.summing(job.job_id)

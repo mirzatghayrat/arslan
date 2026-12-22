@@ -1349,7 +1349,7 @@
     "noteTitle": "¿Eliminar esta nota?",
     "noteBody": "«{{title}}» se elimina con sus enlaces. No se puede deshacer.",
     "runTitle": "¿Borrar los detalles de esta ejecución?",
-    "runBody": "Se borran los prompts y la salida de herramientas. El resultado en el chat se queda.",
+    "runBody": "Se borran los prompts y la salida de herramientas, también los del trabajo en segundo plano que inició; lo que siga en marcha se borra al terminar. El resultado en el chat se queda.",
     "conversationTitle": "¿Eliminar esta conversación?",
     "conversationBody": "Los mensajes se eliminan para siempre. Se conservan el uso y el historial.",
     "taskTitle": "¿Eliminar «{{name}}»?",

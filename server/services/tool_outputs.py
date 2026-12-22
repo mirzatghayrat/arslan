@@ -100,16 +100,16 @@ def waiting() -> set[int]:
     return {run for _, run in _files(_WAITS)}
 
 
-def wait(runs: set[int]) -> bool:
-    """Mark them. False when one couldn't be: the disk is full, or something else has the mark's name (never followed)."""
-    marked = True
-    for run in runs - waiting() if runs else ():
+def wait(runs: set[int]) -> None:
+    """Mark them. `waiting` says whether it held: the disk can be full, or something else have the mark's name (never
+    followed)."""
+    for run in runs:
         try:
             os.close(os.open(outputs_dir(create=True) / f"run{run}.erase", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            pass
         except OSError as exc:
             logger.warning("the erase of run %s couldn't be marked: %s", run, type(exc).__name__)
-            marked = False
-    return marked
 
 
 def end_wait(runs: set[int]) -> None:

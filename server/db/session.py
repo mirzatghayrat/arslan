@@ -89,6 +89,26 @@ def _roll_back_a_cancelled_transaction(dbapi_conn, record, exception) -> None:  
         logger.warning("rollback of a cancelled transaction failed", exc_info=True)
 
 
+async def drop_index_pieces(session: AsyncSession) -> None:
+    """After an erase was committed: the search index only notes that a text is gone, and keeps its pieces until it merges them.
+    Merged to the end, a few pages at a time, each its own transaction, so other writers get their turn. (Its `secure-delete`
+    would take each out at once, but a message then takes 10 to 40 ms to change or delete, also with its chat.)"""
+    if not await session.scalar(text("SELECT 1 FROM sqlite_master WHERE name = 'arslan_messages_fts'")):
+        return
+    pages, changed = -500, 2                         # below zero: what is merged already too, once
+    try:
+        while changed > 1:                           # as SQLite says to ask whether it is done
+            before = await session.scalar(text("SELECT total_changes()"))
+            await session.execute(text("INSERT INTO arslan_messages_fts(arslan_messages_fts, rank) VALUES ('merge', :pages)"),
+                                  {"pages": pages})
+            changed, pages = await session.scalar(text("SELECT total_changes()")) - before, 500
+            await session.commit()
+            await asyncio.sleep(0.02)
+    except OperationalError as exc:                  # the erase itself stands; the next one merges these too
+        await session.rollback()
+        logger.warning("the search index couldn't be merged after an erase: %s", exc.orig)
+
+
 async def drop_old_pages(session: AsyncSession) -> None:
     """After an erase was committed: the pages as they were before it can still stand in the write-ahead log. Moved into the
     database and cut off, unless someone is reading: then they go with a later checkpoint. The wait is short, since every

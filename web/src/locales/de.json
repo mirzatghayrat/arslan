@@ -1349,7 +1349,7 @@
     "noteTitle": "Diese Notiz löschen?",
     "noteBody": "„{{title}}“ wird samt Verknüpfungen gelöscht. Das lässt sich nicht rückgängig machen.",
     "runTitle": "Details dieses Laufs leeren?",
-    "runBody": "Prompts und Werkzeugausgaben werden gelöscht. Das Ergebnis im Chat bleibt.",
+    "runBody": "Prompts und Werkzeugausgaben werden gelöscht, auch die der Hintergrundarbeit, die er gestartet hat; was noch läuft, wird nach seinem Ende gelöscht. Das Ergebnis im Chat bleibt.",
     "conversationTitle": "Diese Unterhaltung löschen?",
     "conversationBody": "Die Nachrichten werden endgültig gelöscht. Nutzung und Laufverlauf bleiben.",
     "taskTitle": "„{{name}}“ löschen?",

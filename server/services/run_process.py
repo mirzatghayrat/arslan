@@ -132,6 +132,8 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
                "artifact": result.get("artifact"),
                "diff": diff(str(args.get("old_string") or ""), str(args.get("new_string") or ""),
                             result.get("line") if isinstance(result.get("line"), int) else None)}
+        if not {"old_string", "new_string"} & args.keys():      # erased: how much it changed isn't known, which is not 0
+            del out["diff"]["added"], out["diff"]["removed"]
     elif tool == "search_files":
         out = {"view": "find", "query": _short(args.get("query") or "", 200), "count": _len(result, "matches")}
     elif tool in ("run_command", "ssh_run"):

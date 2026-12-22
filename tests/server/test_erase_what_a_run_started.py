@@ -1,24 +1,30 @@
-"""Erasing a run's details goes down to the work it started that has ended: background jobs, sub-sessions, the turn a
-background command's end woke. A goal, criteria and a brief no person typed go with them; what the user typed stays.
+"""Erasing a run's details goes down to everything it started: background jobs, sub-sessions, the turn a background
+command's end woke. What still runs is erased when it ends, in whatever order things end, and also after a crash. A goal, criteria and a brief no person typed go with them; what the user typed stays.
 
 The jobs run for real (runner, task rows, tool loop) with a scripted model."""
 import asyncio
+import contextlib
 import json
 import uuid
+from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from arslan.companion.contracts import TaskSpec
 from arslan.models import LLMResponse
-from server.db.models import ArslanMessage, CompanionTask, Run, RunStep, TaskAttempt, TaskRevision
-from server.orchestrator import tool_loop, untrusted
+from server.db.models import (ArslanMessage, CompanionTask, Judgment, Run, RunStep, ScheduledTask, ScheduledTaskRun, TaskAttempt,
+                              TaskRevision)
+from server.orchestrator import run_trace, tool_loop, untrusted
 from server.registry import task_tools
-from server.services import (approvals, background_jobs, background_tasks, execution_context, permissions, personal_context,
-                             phone_reads, run_recorder, run_redact, sub_sessions, tool_outputs)
+from server.services import (approvals, background_jobs, background_tasks, execution_context, hands_service, judgment, permissions,
+                             personal_context, phone_reads, proactive_detectors, run_reaper, run_recorder, run_redact, runtime_messages, scheduler,
+                             sub_sessions, task_service, tool_outputs)
+from tests.server import test_erase_every_column as columns
 
 TOLD = "ZzToldzZ"                               # in every text a tool wrote, and in nothing that stays
 NONE = {"ended": 0, "going": 0, "older_unknown": False}
+JUDGE = background_jobs._goal_not_reached
 
 
 class _Model:
@@ -51,7 +57,6 @@ async def model(client, tmp_path, monkeypatch):
     modules = (background_jobs, approvals, sub_sessions, background_tasks)
     for module in modules:
         module._reset_for_tests()
-    run_redact._going.clear()
     yield scripted
     for gate in scripted.hold.values():
         gate.set()
@@ -73,22 +78,39 @@ async def _over(*briefs):
                  and (briefs or not sub_sessions._summaries))
 
 
-async def _turn(*calls, conversation="c"):
-    """A run of the user's that made these calls, each a tool's name and arguments. Returns its id and the results."""
+async def _open(conversation="c"):
+    recorder = await run_recorder.RunRecorder.start(conversation_id=conversation, spawn_name="Arslan", user_message="hi", kind="host")
+    recorder.made, recorder.chat = [], conversation
+    return recorder
+
+
+async def _call(recorder, name, args) -> dict:
+    """A tool call of this run, for real; recorded as the tool loop does."""
     async def ask(frame):
         raise AssertionError("no card")
-    recorder = await run_recorder.RunRecorder.start(conversation_id=conversation, spawn_name="Arslan", user_message="hi", kind="host")
-    context = personal_context.TaskMemoryContext(task_id="t", run_id=f"run:{recorder.run_id}", conversation_id=conversation)
-    results = []
+    context = personal_context.TaskMemoryContext(task_id="t", run_id=f"run:{recorder.run_id}", conversation_id=recorder.chat)
+    executor = {"start_background_work": task_tools.StartBackgroundWorkExecutor, "start_sub_session": task_tools.StartSubSessionExecutor}[name]()
     with permissions.asking_with(ask), personal_context.bind(context), execution_context.bind_run(recorder.run_id):
-        for name, args in calls:
-            executor = {"start_background_work": task_tools.StartBackgroundWorkExecutor,
-                        "start_sub_session": task_tools.StartSubSessionExecutor}[name]()
-            results.append(await executor.execute(args))
-            for event in ({"type": "tool_call", "tool": name, "args_summary": json.dumps(args)},
-                          {"type": "tool_result", "tool": name, "ok": results[-1]["ok"], "summary": "ok"}):
-                recorder.tee(lambda event: None)(event)
-    await recorder.finalize(summary_message_id=None, full_output="Started.")
+        result = await executor.execute(args)
+    for frame in ({"type": "tool_call", "tool": name, "args_summary": json.dumps(args)},
+                  {"type": "tool_result", "tool": name, "ok": result["ok"], "summary": "ok"}):
+        recorder.tee(lambda event: None)(frame)
+    recorder.made.append((name, args, result))
+    return result
+
+
+async def _close(recorder) -> None:
+    with run_trace.collecting():
+        for name, args, result in recorder.made:
+            run_trace.record(tool=name, args=args, result=json.dumps(result), ok=result["ok"], error=None, ms=1)
+        await recorder.finalize(summary_message_id=None, full_output="Started.")
+
+
+async def _turn(*calls, conversation="c"):
+    """A run of the user's that made these calls, each a tool's name and arguments. Returns its id and the results."""
+    recorder = await _open(conversation)
+    results = [await _call(recorder, name, args) for name, args in calls]
+    await _close(recorder)
     return recorder.run_id, results
 
 
@@ -124,7 +146,15 @@ async def _holds(client, run_id) -> bool:
 
 # -- down the chain ------------------------------------------------------------------------------------------------------
 
-async def test_three_levels_go_down_to_the_one_still_going_which_is_left(client, model):
+async def _said(client) -> list[str]:
+    """The columns of any table that still hold what a tool told one of these jobs, but for those that stay (no person typed
+    it), whether or not the row says whose it is; and the marks."""
+    async with client.db_maker() as db:
+        held = await columns.held(db, TOLD) - (columns.stays() - {"runs.user_message"})
+    return sorted(held) + sorted(map(str, tool_outputs.waiting())) + [job.job_id for job in background_jobs._jobs.values() if TOLD in job.goal]
+
+
+async def test_three_levels_go_down_and_the_one_still_going_goes_when_it_ends(client, model):
     one, two = f"First {TOLD}", f"Second {TOLD}"
     model.starts[one], model.hold[two] = two, asyncio.Event()
     run_id, [begun] = await _turn(("start_sub_session", {"brief": one}))
@@ -135,34 +165,353 @@ async def test_three_levels_go_down_to_the_one_still_going_which_is_left(client,
     assert [background_jobs.started_by(job.job_id) for job in (first, second)] == [run_id, first_run.id]
     assert await _holds(client, first_run.id)
 
-    assert await _erase(client, run_id) == {"redacted": True, "outputs": "erased", "started": NONE | {"ended": 1, "going": 1}}
-    assert not await _holds(client, first_run.id) and await _holds(client, second_run.id)
+    assert await _erase(client, run_id) == {"redacted": True, "outputs": "later", "started": NONE | {"ended": 1, "going": 1}}
+    assert not await _holds(client, first_run.id)
     [brief], [left] = [await _rows(client, ArslanMessage, ArslanMessage.conversation_id == job.conversation_id, ArslanMessage.role == "user")
                        for job in (first, second)]
-    assert (brief.display_content, left.content) == (run_redact.ERASED, two)
-    assert background_jobs._jobs.get(first.job_id) is None and tool_outputs.waiting() == set()          # no mark for the one left
+    assert (brief.display_content, left.content) == (run_redact.ERASED, two)          # it is told what it was told until it ends
+    assert background_jobs._jobs.get(first.job_id) is None and _job(two).phase == "running"             # and never stopped
+    assert tool_outputs.waiting() == {first_run.id, second_run.id}
 
     model.hold[two].set()
-    await _over(two)
-    await run_redact.tidy()
-    assert await _holds(client, second_run.id)
-    assert (await _erase(client, run_id))["started"] == NONE | {"ended": 2}
-    assert not await _holds(client, second_run.id)
+    await _over()
+    await run_redact.tidy()                          # the next minute
+    assert await _said(client) == []
     answers = await _rows(client, ArslanMessage, ArslanMessage.conversation_id == second.conversation_id, ArslanMessage.role == "arslan")
     assert [answer.display_content or answer.content for answer in answers] == ["done"]
 
 
-async def test_what_ended_below_one_still_going_is_erased_and_it_isnt(client, model):
-    one, two = f"First {TOLD}", f"Second {TOLD}"
-    model.starts[one], model.hold[one] = two, asyncio.Event()
-    run_id, _ = await _turn(("start_sub_session", {"brief": one}))
-    await _until(lambda: any(two in job.goal for job in background_jobs._jobs.values()))
-    await _over(two)
-    first, second = _job(one), _job(two)
-    assert (await _erase(client, run_id))["started"] == NONE | {"ended": 1, "going": 1}
-    [below] = await _runs_of(client, second.job_id)
-    [spec] = [row.spec for row in await _rows(client, TaskRevision, TaskRevision.task_id == first.job_id)]
-    assert not await _holds(client, below.id) and one in spec["instruction"] and background_jobs._jobs[first.job_id] is first
+def _args(tool, told):
+    return tool, {"brief": told} if tool == "start_sub_session" else {"goal": told, "criteria": []}
+
+
+@contextlib.asynccontextmanager
+async def _killed():
+    """This process is gone with all it had in memory, and the next one starts as `main` does, up to the sweep."""
+    cut = [job.task for job in background_jobs.unreported()]
+    background_jobs._jobs.clear()
+    run_redact._going.clear()
+    run_redact._were_going.clear()
+    await run_reaper.mark_interrupted_runs()
+    await task_service.recover_interrupted()
+    assert await background_jobs.report_interrupted() == len(cut)
+    await run_redact.tidy()
+    yield
+    for task in cut:
+        task.cancel()
+    await asyncio.gather(*cut, return_exceptions=True)
+
+
+@pytest.mark.parametrize("tool", ["start_sub_session", "start_background_work"])
+@pytest.mark.parametrize("how", ["one", "all"])
+@pytest.mark.parametrize("ends", ["before the run", "after it", "with the app"])
+async def test_what_an_erased_run_starts_after_the_click_goes_too_whatever_ends_first(client, model, tool, how, ends):
+    told, recorder = f"Late {TOLD}", await _open()
+    if how == "all":
+        assert (await client.post("/api/v1/runs/redact-all")).json() == {"redacted": 1, "outputs": "later"}
+    else:
+        assert (await _erase(client, recorder.run_id))["outputs"] == "later"
+    if ends != "before the run":
+        model.hold[told] = asyncio.Event()
+    assert (await _call(recorder, *_args(tool, told)))["ok"]
+    if ends == "before the run":
+        await _over()
+    else:
+        await _until(lambda: told in str(model.asked))
+    await _close(recorder)
+    if ends == "with the app":
+        async with _killed():
+            assert await _said(client) == []
+            [note] = await _rows(client, ArslanMessage, ArslanMessage.job_outcome == "interrupted")
+            assert f"before it finished: {run_redact.ERASED}. Nothing more" in f"{note.content}"
+            assert note.display_content in note.content and note.display_content != note.content
+        return
+    if ends == "after it":
+        assert (await _said(client))[-1].startswith("job-by-run")                    # it goes on, and is told what it was told
+        model.hold[told].set()
+        await _over()
+    await run_redact.tidy()
+    assert await _said(client) == []
+
+
+@pytest.mark.parametrize("how", ["one", "all"])
+@pytest.mark.parametrize("stopped", ["before the click", "after it"])
+async def test_the_brief_of_a_sub_session_that_never_began_goes_and_no_other(client, model, monkeypatch, stopped, how):
+    monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 0)                          # none gets its turn
+    other, _ = await _turn(("start_sub_session", {"brief": "Another one's brief"}), conversation="d")
+    [theirs] = background_jobs._jobs.values()
+    run_id, [begun] = await _turn(("start_sub_session", {"brief": f"Never {TOLD}"}))
+    job = _job(TOLD)
+    if how == "one":                                                                   # cut as well, but not this run's
+        theirs.task.cancel()
+        await _over("Another one's brief")
+    if stopped == "before the click":
+        job.task.cancel()
+        await _over(TOLD)
+    got = (await client.post("/api/v1/runs/redact-all" if how == "all" else f"/api/v1/runs/{run_id}/redact")).json()
+    assert got["outputs"] == ("erased" if stopped == "before the click" and how == "one" else "later")
+    if how == "one":                                                                   # stopped before it began, it has no record
+        assert got["started"] == NONE | ({"going": 1} if stopped == "after it" else {"older_unknown": True})
+    if stopped == "after it":
+        assert TOLD in str([row.content for row in await _rows(client, ArslanMessage)])
+        job.task.cancel()
+        await _over(TOLD)
+        await run_redact.tidy()
+    assert [name for name in await _said(client) if not name.isdigit()] == []
+    [brief] = await _rows(client, ArslanMessage, ArslanMessage.conversation_id == begun["sub_session_id"])
+    assert brief.display_content == run_redact.ERASED and str(run_id) not in await _said(client)
+    [left] = await _rows(client, ArslanMessage, ArslanMessage.conversation_id == theirs.conversation_id)
+    assert left.display_content == "Another one's brief"                                      # its run wasn't erased, or it still waits
+    theirs.task.cancel()
+    background_jobs._slots.release()                                                  # for the turns that sum up
+
+
+async def test_a_judgment_of_a_job_that_called_no_tool_names_its_run(client, model, monkeypatch):
+    """It is given the goal and the answer, and can still be at it when its run is erased."""
+    async def adapter():
+        return model
+    monkeypatch.setattr(background_jobs, "_goal_not_reached", JUDGE)
+    monkeypatch.setattr(judgment, "_adapter", adapter)
+    run_id, _ = await _turn(("start_background_work", {"goal": f"Sum up {TOLD}", "criteria": []}))
+    await _over()
+    [judged] = await _rows(client, Judgment, Judgment.point == "job.accomplished")
+    [run] = await _runs_of(client, judged.ref)
+    assert judged.run_id == run.id and TOLD in str(judged.state)
+    await _erase(client, run_id)
+    assert await _said(client) == []
+
+
+async def test_the_note_of_a_job_out_of_budget_loses_the_goal_and_an_answer_keeps_its_words(client, model, monkeypatch):
+    goal = f"Too long {TOLD}"
+    run_id, [begun] = await _turn(("start_background_work", {"goal": goal, "criteria": []}))
+    await _over()
+    job = _job(goal)
+    for locale in runtime_messages.MESSAGES:
+        async def selected(locale=locale):
+            return locale
+        monkeypatch.setattr(runtime_messages, "selected_locale", selected)
+        for outside in (True, False):
+            job.outcome, job.outside_seen, job.closing = "out_of_budget", outside, "What it did."
+            await background_jobs._report(job, "")
+    await background_jobs._report(job, "The answer: done, as far as I got")
+    notes = [ArslanMessage.job_outcome == "out_of_budget"]
+    before = [(row.content, row.display_content) for row in await _rows(client, ArslanMessage, *notes)]
+    await _erase(client, run_id)
+    after = [(row.content, row.display_content) for row in await _rows(client, ArslanMessage, *notes)]
+    assert len(after) == 2 * len(runtime_messages.MESSAGES) + 1 and TOLD in str(before)
+    assert after == [tuple(text and text.replace(goal, run_redact.ERASED) for text in row) for row in before]
+
+
+async def test_a_job_that_was_cut_before_it_had_a_run_loses_its_goal_too(client):
+    run_id, _ = await _turn()
+    async with client.db_maker() as db:
+        db.add(CompanionTask(id=(task := f"job-by-run{run_id}-{uuid.uuid4()}"), conversation_id="c", phase="cancelled", budget={},
+                             attempt_id="a", privacy={"driver": {"kind": "background"}}))
+        await db.flush()
+        db.add_all([TaskAttempt(id="a", task_id=task, number=1, spec_revision=1, status="cancelled", run_ids=[]),
+                    TaskRevision(task_id=task, revision=1, spec={"instruction": TOLD, "acceptance": []})])
+        await db.commit()
+    assert (await _erase(client, run_id))["started"] == NONE | {"ended": 1}
+    assert await _said(client) == []
+
+
+async def test_a_later_turn_of_a_sub_session_takes_no_brief_with_it(client, model):
+    """Woken by a command's end there: erasing that turn leaves the first one's brief, whose run isn't erased."""
+    _, [begun] = await _turn(("start_sub_session", {"brief": f"Build it {TOLD}"}))
+    await _over()
+    child = begun["sub_session_id"]
+    by = (await _runs_of(client, _job("Build it").job_id))[0].id
+    woken = await background_jobs.start(child, "A command ended.", [], outside_seen=True, by_run=by)
+    await _over()
+    await _erase(client, (await _runs_of(client, woken.job_id))[0].id)
+    [brief] = await _rows(client, ArslanMessage, ArslanMessage.conversation_id == child, ArslanMessage.role == "user")
+    [spec] = [row.spec for row in await _rows(client, TaskRevision, TaskRevision.task_id == woken.job_id)]
+    assert TOLD in brief.content and spec["instruction"] == run_redact.ERASED
+
+
+async def test_each_chat_is_read_once(client, model, monkeypatch):
+    await _turn(*[("start_background_work", {"goal": f"Part {n} {TOLD}", "criteria": []}) for n in range(5)])
+    await _over()
+    reads = []
+
+    def seen(conn, cursor, statement, parameters, context, many):
+        if statement.startswith("SELECT arslan_messages.id") and "arslan_messages.role = ?" in statement and "job_outcome IN" in statement:
+            reads.append(parameters)
+    engine = client.db_maker.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", seen)
+    await run_redact.redact_all()
+    event.remove(engine, "before_cursor_execute", seen)
+    assert len(reads) == 1 and await _said(client) == []
+
+
+# -- "all", in batches ----------------------------------------------------------------------------------------------------
+
+def _between_batches(monkeypatch, do):
+    """Batches of one run, and `do` after each with its number."""
+    count, sleep = iter(range(99)), asyncio.sleep
+
+    async def then(seconds, *rest):
+        if seconds == run_redact._PAUSE_S:
+            await do(next(count))
+        await sleep(0 if seconds == run_redact._PAUSE_S else seconds, *rest)
+    monkeypatch.setattr(run_redact, "_BATCH", 1)
+    monkeypatch.setattr(run_redact.asyncio, "sleep", then)
+
+
+async def test_a_run_that_begins_after_the_last_batch_loses_nothing(client, model, monkeypatch):
+    late = {}
+
+    async def nothing(batch):
+        pass
+
+    async def erase_none(db, runs, of=run_redact._commit_erase):
+        if runs is None:                                     # the last batch is done
+            run = await _open("late")
+            with execution_context.bind_run(run.run_id):
+                late.update(run=run, copy=tool_outputs.save(TOLD, label="web_search"))
+            late["command"] = background_tasks._tasks["b5"] = background_tasks.Task(
+                id="b5", conversation_id="late", command=TOLD, cwd="/", run_id=run.run_id, unattended=False, state="exited")
+            hands_service.trace({"run_id": run.run_id, "app": TOLD, "op": "click", "conversation": "late", "outcome": "ok"})
+            async with client.db_maker() as other:                                     # its sub-session's brief is stored, its job not yet begun
+                child = (await sub_sessions.create_child(other, "late")).id
+                other.add(ArslanMessage(conversation_id=child, role="user", content=TOLD, source=sub_sessions.BRIEF_SOURCE))
+                await other.commit()
+        await of(db, runs)
+    monkeypatch.setattr(run_redact, "_commit_erase", erase_none)
+    _between_batches(monkeypatch, nothing)
+    await _turn(), await _turn()
+    assert await run_redact.redact_all() == (2, "erased")
+    assert len(tool_outputs.copies()) == 1 and background_tasks.get("b5") is late["command"]
+    assert (await _rows(client, ArslanMessage, ArslanMessage.source == sub_sessions.BRIEF_SOURCE))[0].content == TOLD
+    assert TOLD in str(hands_service.read_trace()) and tool_outputs.waiting() == set() and not run_redact.erased_going(late["run"].run_id)
+    await _close(late["run"])
+
+
+async def test_a_command_that_ends_after_its_runs_batch_leaves_no_text(client, model, monkeypatch):
+    woken = []
+
+    async def wake(task, note):
+        woken.append(note)
+    monkeypatch.setattr(background_tasks, "_wake", wake)
+    run_id, _ = await _turn()
+    await _turn()
+    task = background_tasks.Task(id="b7", conversation_id="c", command=TOLD, cwd="/", run_id=run_id, unattended=False)
+    task.future = asyncio.get_running_loop().create_future()
+    with execution_context.bind_run(run_id):
+        background_tasks.to_background(task, moved=False)
+    task.log.write(TOLD.encode())
+
+    async def end(batch):
+        if batch == 0:
+            assert tool_outputs.waiting() == {run_id}                                  # marked with its batch, not at the end
+            task.future.set_result({"exit_code": 0})
+            await _until(lambda: task.ender is not None)
+            await task.ender
+    _between_batches(monkeypatch, end)
+    assert await run_redact.redact_all() == (2, "erased") and task.ender.done()
+    assert await _said(client) == [] and woken == [] and list(tool_outputs.outputs_dir().iterdir()) == []
+
+
+async def test_an_erase_that_failed_as_its_run_ended_is_tried_again_after_the_last_batch(client, model, monkeypatch):
+    going = await _open()
+    await _turn()
+    redact = run_redact._redact
+
+    async def fails(runs):
+        raise OSError("disk full")
+
+    async def end(batch):
+        if batch == 0:
+            with monkeypatch.context() as full:
+                full.setattr(run_redact, "_redact", fails)
+                await _close(going)
+            assert tool_outputs.waiting() == {going.run_id} and run_redact._redact is redact
+    _between_batches(monkeypatch, end)
+    assert await run_redact.redact_all() == (2, "erased")
+    assert tool_outputs.waiting() == set() and await _said(client) == []
+
+
+async def test_a_cut_between_two_batches_loses_nothing_of_those_done(client, model, monkeypatch):
+    """The first run still goes when the app is killed; what it left goes at the next start, and the second one's stays."""
+    going = await _open()
+    other, _ = await _turn()
+    for run_id in (going.run_id, other):
+        with execution_context.bind_run(run_id):
+            tool_outputs.save(TOLD, label="web_search")
+
+    async def cut(batch):
+        raise KeyboardInterrupt
+    _between_batches(monkeypatch, cut)
+    with pytest.raises(KeyboardInterrupt):
+        await run_redact.redact_all()
+    assert tool_outputs.waiting() == {going.run_id}
+    async with _killed():
+        assert [run for _, run in tool_outputs.copies()] == [other] and tool_outputs.waiting() == set()
+
+
+async def test_a_crash_between_the_commit_and_the_files_is_made_good_at_start(client, model, monkeypatch):
+    run_id, _ = await _turn()
+    with execution_context.bind_run(run_id):
+        tool_outputs.save(TOLD, label="web_search")
+
+    def cut(*args, **kwargs):
+        raise KeyboardInterrupt
+    with monkeypatch.context() as crash:
+        crash.setattr(run_redact, "_erase_files", cut)
+        with pytest.raises(KeyboardInterrupt):
+            await run_redact.redact_run(run_id)
+    assert tool_outputs.waiting() == {run_id} and len(tool_outputs.copies()) == 1
+    async with _killed():
+        assert list(tool_outputs.outputs_dir().iterdir()) == []
+
+
+# -- a schedule's run ----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("own_chat", [True, False])
+@pytest.mark.parametrize("when", ["after it paused", "while the last one goes"])
+async def test_why_a_schedule_paused_loses_the_error_text_of_an_erased_run(client, model, when, own_chat):
+    async with client.db_maker() as db:
+        db.add(task := ScheduledTask(name="Morning", prompt="Look", schedule_kind="interval", interval_s=3600, enabled=True,
+                                     conversation_id="sched" if own_chat else None))
+        await db.commit()
+        task_id = task.id
+        chat = task.conversation_id or f"scheduled-{task_id}"
+
+    async def fire(erase=False):
+        recorder = await _open(chat)
+        if erase:
+            await run_redact.redact_run(recorder.run_id)
+        await _close(recorder)
+        async with client.db_maker() as db:
+            db.add(row := ScheduledTaskRun(task_id=task_id))
+            await db.commit()
+        await scheduler.record_outcome(task_id, False, row_id=row.id, run_id=recorder.run_id, reason=f"it said {TOLD}: 50%_ " + "x" * 600)
+        return recorder.run_id
+    during = when.startswith("while")
+    runs = [await fire(), await fire(), await fire(erase=during)]
+    if not during:
+        [task] = await _rows(client, ScheduledTask)
+        assert TOLD in task.paused_reason and TOLD in str([row.content for row in await _rows(client, ArslanMessage)])
+        await run_redact.redact_run(runs[-1])
+    [task] = await _rows(client, ScheduledTask)
+    [notice] = await _rows(client, ArslanMessage, ArslanMessage.conversation_id == chat)
+    fires = await _rows(client, ScheduledTaskRun)
+    assert (task.enabled, task.paused_reason) == (False, f"连续失败 3 次:{run_redact.ERASED}")
+    assert notice.content == f"定时任务「Morning」连续失败 3 次,已自动暂停:{run_redact.ERASED}"
+    assert [TOLD in (row.reason or "") for row in fires] == [True, True, False]
+
+
+async def test_the_inbox_proposes_no_erased_work(client, model):
+    async with client.db_maker() as db:
+        for n, goal in enumerate((run_redact.ERASED, "Sort the notes")):
+            db.add(CompanionTask(id=f"job-{n}", conversation_id="c", phase="failed", budget={}, spec_revision=1, attempt_id=f"a{n}",
+                                 privacy={"driver": {"kind": "background"}}, updated_at=datetime(2026, 1, 5)))
+            await db.flush()
+            db.add(TaskRevision(task_id=f"job-{n}", revision=1, spec={"instruction": goal, "acceptance": []}))
+        await db.commit()
+    found = await proactive_detectors.job_followups(proactive_detectors.Context(
+        now=datetime(2026, 1, 5) + proactive_detectors.SETTLE + timedelta(minutes=1), config=None))
+    assert [one.candidate.params["goal"] for one in found] == ["Sort the notes"]
 
 
 async def test_what_he_typed_in_a_sub_session_stays_with_its_turn(client, model):
@@ -209,7 +558,7 @@ async def test_a_circle_in_the_marks_ends(client):
             await db.flush()
             db.add(TaskAttempt(id=attempt, task_id=task, number=1, spec_revision=1, status="succeeded", run_ids=[run]))
         await db.commit()
-        assert await run_redact.started(db, one) == ({one, two, three}, NONE | {"ended": 4})
+        assert await run_redact.started(db, {one}) == ({one, two, three}, NONE | {"ended": 4})
 
 
 # -- the mark ------------------------------------------------------------------------------------------------------------
@@ -251,7 +600,7 @@ async def test_work_from_before_the_mark_is_said_to_be_unknown(client, model):
         await db.commit()
         db.add(ArslanMessage(conversation_id="d", role="arslan", content="x", background_end=json.dumps({"id": "b1"})))
         await db.commit()
-        assert (await run_redact.started(db, old.id))[1] == NONE | {"older_unknown": True}
+        assert (await run_redact.started(db, {old.id}))[1] == NONE | {"older_unknown": True}
 
 
 # -- what no person typed ------------------------------------------------------------------------------------------------
