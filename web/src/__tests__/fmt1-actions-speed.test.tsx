@@ -183,10 +183,17 @@ describe('splitBlocks', () => {
 
 const CLASS = 'x';
 
-/** What a reply draws: the wrappers that make blocks add no box, and whitespace between blocks draws nothing. */
-function drawn(html: string): string {
-  const host = document.createElement('div');
-  host.innerHTML = html;
+const parse = (html: string) => { const host = document.createElement('div'); host.innerHTML = html; return host; };
+
+/** How many code blocks are in the part of a live reply still being written. */
+const growingCode = (html: string) => [...parse(html).querySelectorAll('div.contents')].at(-1)?.querySelectorAll('[data-testid=code-block]').length ?? 0;
+
+/** What a reply draws: the wrappers that make blocks add no box, and whitespace between blocks draws nothing. The last `growing`
+ *  code blocks count as their code alone: one still being written keeps a shape of its own (v0.1.68, fmt1-code-block.test.tsx). */
+function drawn(html: string, growing = 0): string {
+  const host = parse(html);
+  const code = [...host.querySelectorAll('[data-testid=code-block]')];
+  for (const block of code.slice(code.length - growing)) block.replaceWith(Object.assign(document.createElement('pre'), { textContent: block.querySelector('pre')!.textContent }));
   for (const wrapper of [...host.querySelectorAll('div.contents')]) wrapper.replaceWith(...wrapper.childNodes);
   return host.querySelector('[data-md-root]')!.firstElementChild!.innerHTML.replace(/>\s+</g, '><');
 }
@@ -197,9 +204,10 @@ describe('a live reply', () => {
     const points = [...REPLY].flatMap((_, n) => (n % 11 === 0 || REPLY.slice(Math.max(0, n - 3), n).includes('\n') ? [n + 1] : []));
     for (const n of points) {
       const text = REPLY.slice(0, n);
-      const live = drawn(renderToStaticMarkup(<MessageBody text={text} streaming className={CLASS} />));
-      const whole = drawn(renderToStaticMarkup(<MessageBody text={text} className={CLASS} footerActions />));
-      expect(live, `after ${n} characters`).toBe(whole);
+      const live = renderToStaticMarkup(<MessageBody text={text} streaming className={CLASS} />);
+      const whole = renderToStaticMarkup(<MessageBody text={text} className={CLASS} footerActions />);
+      const growing = growingCode(live);
+      expect(drawn(live, growing), `after ${n} characters`).toBe(drawn(whole, growing));
     }
   }, 60_000);
 
