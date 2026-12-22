@@ -1024,6 +1024,32 @@ def trace(entry: dict) -> None:
     prune_trace(now.date())
 
 
+def erase_trace(runs: set[int]) -> None:
+    """These runs' details were erased: their entries keep what was done, when, how long and how it ended, and lose the app
+    and whatever else the call named (`target`). Raises OSError."""
+    folder = _dir() / "trace"
+    for path in sorted(folder.glob("*.jsonl")) if folder.is_dir() else ():
+        lines, changed = path.read_text().splitlines(), False
+        for at, line in enumerate(lines):
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and entry.get("run_id") in runs:
+                kept = {key: value for key, value in entry.items() if key in _TRACE_KEEPS or not isinstance(value, str)}
+                changed = changed or kept != entry
+                lines[at] = json.dumps(kept | {"app": ""}, ensure_ascii=False)
+        if changed:
+            temp = path.with_suffix(".tmp")
+            with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out:
+                out.write("\n".join(lines) + "\n")
+            os.replace(temp, path)
+
+
+#: The texts of an entry that say nothing of what the call was given: its run, its time, the operation and its code.
+_TRACE_KEEPS = ("at", "conversation", "job", "op", "outcome")
+
+
 def read_trace(days: int = TRACE_DAYS, limit: int = 500) -> list[dict]:
     folder = _dir() / "trace"
     if not folder.is_dir():

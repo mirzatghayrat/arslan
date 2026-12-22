@@ -446,7 +446,7 @@ class RunRecorder:
                     # landed; re-entry short-circuits on _finalized. A run cancelled in that
                     # window keeps the status written above.
                     self._finalized = True
-                    run_redact.ended(self.run_id)
+                    await run_redact.ended(self.run_id)
             except asyncio.CancelledError:
                 # Pre-commit cancel: the session __aexit__ rolled everything back —
                 # release the latch so the cancel handler's re-finalize is not blocked.

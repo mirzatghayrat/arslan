@@ -5,7 +5,8 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator
 
-from sqlalchemy import event
+from sqlalchemy import event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -36,6 +37,9 @@ def build_engine(db_url: str, *, poolclass=None) -> AsyncEngine:
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.execute("PRAGMA busy_timeout=5000")
         cursor.execute("PRAGMA foreign_keys=ON")
+        # What is deleted or overwritten is zeroed in the file, not only unlinked: "erased" holds for the bytes too
+        # (run_redact), also for a row's earlier copies, which later writes leave behind in freed space.
+        cursor.execute("PRAGMA secure_delete=ON")
         cursor.close()
 
     return install_cancel_rollback(engine)
@@ -83,6 +87,19 @@ def _roll_back_a_cancelled_transaction(dbapi_conn, record, exception) -> None:  
         raise
     except Exception:  # noqa: BLE001 — the close that follows still runs, as before
         logger.warning("rollback of a cancelled transaction failed", exc_info=True)
+
+
+async def drop_old_pages(session: AsyncSession) -> None:
+    """After an erase was committed: the pages as they were before it can still stand in the write-ahead log. Moved into the
+    database and cut off, unless someone is reading: then they go with a later checkpoint. The wait is short, since every
+    other write waits meanwhile."""
+    await session.execute(text("PRAGMA busy_timeout=250"))
+    try:
+        await session.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+    except OperationalError as exc:                  # the erase itself stands
+        logger.warning("the write-ahead log couldn't be cut after an erase: %s", exc.orig)
+    finally:
+        await session.execute(text("PRAGMA busy_timeout=5000"))
 
 
 engine: AsyncEngine = build_engine(settings.db_url)

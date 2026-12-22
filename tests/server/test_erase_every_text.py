@@ -1,0 +1,419 @@
+"""The user's "erase details": afterwards no text of the run's tools or cards can be read back by any read path, nor found
+in the database's files, and its saved long outputs are gone. The retention sweep stays weaker (`_every_text`)."""
+import asyncio
+import json
+import os
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from server.db.models import ApprovalEvent, ArslanMessage, Run, RunStep, SshAudit
+from server.services import (background_tasks, execution_context, hands_service, run_redact, run_recorder, settings_service,
+                             tool_outputs)
+
+WORDS = "ZzInventedzZ"                          # in every text of the run's tools and cards, and in nothing that stays
+AT = datetime(2026, 1, 5, 12)
+
+
+@pytest.fixture(autouse=True)
+def _data(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    background_tasks._reset_for_tests()
+    run_redact._going.clear()
+    yield
+    background_tasks._reset_for_tests()
+
+
+async def _add(client, *rows):
+    async with client.db_maker() as db:
+        db.add_all(rows)
+        await db.commit()
+        return rows[0].id
+
+
+def _step(run_id, seq, tool, *, ok=True, kind="tool_call", ref=None, **detail):
+    args = json.dumps({"command": WORDS, "path": WORDS, "query": WORDS, "why": WORDS, "key": WORDS, "old_string": WORDS})
+    raw = json.dumps({"ok": ok, "error": WORDS, "stdout": WORDS, "stderr": WORDS, "path": WORDS, "summary": WORDS})
+    review = {"kind": {"run_command": "command", "edit_file": "edit"}.get(tool, "other"), "command": WORDS, "path": WORDS,
+              "old": "", "new": WORDS, "lines": [WORDS], "exit": 1, "added": 1, "removed": 0}
+    return RunStep(run_id=run_id, seq=seq, kind=kind, ref={"tool": tool, "ok": ok, "sandbox_denied": not ok} if ref is None else ref,
+                   started_at=AT, ended_at=AT + timedelta(seconds=2), duration_ms=2000, detail={
+                       "args_summary": args, "args_full": args, "result_raw": raw, "summary": WORDS, "error": WORDS,
+                       "narration": WORDS, "plan": [{"text": WORDS, "status": "done"}], "paths": [WORDS], "target": WORDS,
+                       "review": review, "a_field_of_a_later_version": WORDS, "card_wait_ms": 7, "call": seq + 1,
+                       "ran": {"started": 1.0, "ended": 2.5}, **detail})
+
+
+async def _seed(client, conversation="c", *, days_ago=0, answer="The answer.") -> int:
+    at = datetime.utcnow() - timedelta(days=days_ago, minutes=5)
+    run_id = await _add(client, Run(
+        conversation_id=conversation, kind="host", user_message="The question.", started_at=at, created_at=at, ended_at=at,
+        status="failed", error_kind="HostError", error_text=WORDS, final_output=answer, system_prompt=WORDS, injected_kb=WORDS,
+        injected_kb_sources=[WORDS], model="m", tokens_in=3, tokens_out=4, total_ms=9, read_outside=True))
+    steps = [_step(run_id, seq, tool, ok=seq != 1) for seq, tool in enumerate(
+        ("run_command", "run_command", "edit_file", "write_file", "web_search", "update_plan", "read_skill", "mcp_1_find", "ssh_run"))]
+    await _add(client, *steps, _step(run_id, 9, "", kind="note", ref={}), _step(run_id, 10, "", kind="escalation", ref={
+        "kind": "data", "need": WORDS}, how=WORDS, detail=WORDS, why=WORDS), _step(run_id, 11, "", kind="dispatch", ref={
+            "spawn_name": "Arslan"}, output_preview=WORDS), _step(run_id, 12, "send", ref={
+                "tool": "send", "ok": False, "refused": f"said {WORDS}"}), _step(run_id, 13, "send", ref={
+                    "tool": "send", "ok": False, "refused": "cut_off"}))
+    task = background_tasks.Task(id=f"b{run_id}", conversation_id=conversation, command=WORDS, cwd="/", run_id=run_id,
+                                 unattended=False, state="exited", exit_code=0, ended=time.time())
+    with execution_context.bind_run(run_id):
+        task.log.write(WORDS.encode())
+        task.log.spill()
+        task.log.close()
+        tool_outputs.save(WORDS, label="web_search")
+    background_tasks._tasks[task.id] = task
+    await _add(client,
+               ArslanMessage(conversation_id=conversation, role="user", content="The question.", timestamp=at),
+               ArslanMessage(conversation_id=conversation, role="arslan", content="The answer.", run_id=run_id, timestamp=at,
+                             tool_results=WORDS, native_turn=WORDS, native_receipt=WORDS),
+               ArslanMessage(conversation_id=conversation, role="arslan", content=WORDS, display_content=WORDS, timestamp=at,
+                             background_end=json.dumps(background_tasks.ended_record(task))))
+    await _add(client, ApprovalEvent(created_at=datetime.utcnow(), conversation_id=conversation, run_id=f"run:{run_id}",
+                                     kind="command", target=WORDS, detail=WORDS, extra={"label": WORDS}, reviewer={"why": WORDS},
+                                     mode="ask", decided_by="away", decision="expired", scope="once"))
+    hands_service.trace({"target": WORDS, "minutes": 3, "run_id": run_id, "conversation": conversation, "job": None,
+                         "app": WORDS, "bundle_id": WORDS, "op": "click", "outcome": "ok", "ms": 4})
+    return run_id
+
+
+async def _read(client, run_id, conversation="c") -> dict[str, str]:
+    """Everything that reads a run back, by name: the API, the socket's history, the phone, what a model is told, the
+    diagnostics, the MCP server."""
+    from server.mcp_server import tools as mcp_tools
+    from server.orchestrator import turn_context_facts
+    from server.services import capability_list, phone_details, self_status
+    from server.ws.arslan import _history
+    out = {}
+    for path in (f"/runs/{run_id}", f"/runs/{run_id}/process", f"/runs/{run_id}/checkpoint", f"/runs/{run_id}/changes",
+                 f"/runs/{run_id}/artifacts", "/runs", "/runs?chip=failed", "/runs/vitals", "/runs/counts", "/usage/summary",
+                 f"/conversations/{conversation}/recap", f"/conversations/{conversation}/changes", "/conversations",
+                 "/approvals/refused", "/approvals/pending", "/permissions/rules", "/permissions/grants", "/hands/trace",
+                 f"/background-tasks?conversation_id={conversation}", "/phone/conversations", "/phone/status", "/phone/live",
+                 f"/phone/conversations/{conversation}/history", f"/phone/runs/{run_id}", f"/phone/runs/{run_id}/files"):
+        got = await client.get(f"/api/v1{path}")
+        assert got.status_code < 500, (path, got.text)
+        out[path] = got.text
+    out["history"] = json.dumps(await _history(conversation), default=str)
+    out["failed turn"] = str(await turn_context_facts.failed_turn(conversation, None))
+    out["skills last used"] = str(await capability_list._last_used())
+    out["mcp server"] = str(await mcp_tools.get_run_status(run_id))
+    async with client.db_maker() as db:
+        out["phone changes"] = str(await phone_details._changes(db, conversation))
+        out["self status"] = str(await self_status._failures(db))
+    return out
+
+
+def _bytes_hold(folder: Path) -> list[str]:
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file() and WORDS.encode() in path.read_bytes())
+
+
+@pytest.mark.parametrize("how", ["one", "all"])
+async def test_after_the_erase_no_text_of_its_tools_or_cards_is_read_back(client, tmp_path, how):
+    async with client.db_maker() as db:
+        await settings_service._set_raw(db, "show_technical_details", "true")
+        await db.commit()
+    run_id = await _seed(client)
+    before = await _read(client, run_id)
+    showed = {path for path, text in before.items() if WORDS in text}
+    assert {f"/runs/{run_id}", f"/runs/{run_id}/process", "/approvals/refused", "/hands/trace", "history", "skills last used",
+            "/background-tasks?conversation_id=c", f"/phone/runs/{run_id}", "/phone/conversations/c/history"} <= showed
+    assert _bytes_hold(tmp_path)
+    got = await client.post("/api/v1/runs/redact-all" if how == "all" else f"/api/v1/runs/{run_id}/redact")
+    assert got.json() == {"redacted": 1 if how == "all" else True, "outputs": "erased"}
+    after = await _read(client, run_id)
+    assert [path for path, text in after.items() if WORDS in text] == []
+    assert _bytes_hold(tmp_path) == []                       # the database, its write-ahead log and every file beside it
+
+
+async def test_the_erase_keeps_what_happened_when_and_how_it_went(client):
+    run_id = await _seed(client)
+    counts = json.loads((await _read(client, run_id))[f"/runs/{run_id}/process"])
+    await run_redact.redact_run(run_id)
+    async with client.db_maker() as db:
+        run = await db.get(Run, run_id)
+        steps = (await db.execute(select(RunStep).where(RunStep.run_id == run_id).order_by(RunStep.seq))).scalars().all()
+        messages = (await db.execute(select(ArslanMessage).order_by(ArslanMessage.id))).scalars().all()
+    assert (run.user_message, run.final_output, run.status, run.error_kind, run.error_text) == (
+        "The question.", "The answer.", "failed", "HostError", None)
+    assert (run.model, run.tokens_in, run.tokens_out, run.total_ms, run.read_outside) == ("m", 3, 4, 9, True)
+    marks = {"card_wait_ms": 7, "ran": {"started": 1.0, "ended": 2.5}}
+    assert all(step.detail == marks | {"call": step.seq + 1} and step.duration_ms == 2000 for step in steps)
+    assert [steps[at].ref for at in (1, 9, 10, 11, 12, 13)] == [
+        {"tool": "run_command", "ok": False, "sandbox_denied": True}, {}, {"kind": "data"}, {"spawn_name": "Arslan"},
+        {"tool": "send", "ok": False, "refused": "refused"}, {"tool": "send", "ok": False, "refused": "cut_off"}]
+    assert [message.content for message in messages] == [
+        "The question.", "The answer.", f"Background command b{run_id} ended. {background_tasks.ERASED}"]
+    ended = json.loads(messages[2].background_end)
+    assert (ended["command"], ended["log"], ended["state"], ended["exit_code"]) == ("", None, "exited", 0)
+    process = (await client.get(f"/api/v1/runs/{run_id}/process")).json()
+    assert {key: process[key] for key in ("steps", "failed", "ms", "tools", "usage", "ended")} == {
+        key: counts[key] for key in ("steps", "failed", "ms", "tools", "usage", "ended")}
+    entry = hands_service.read_trace()[0]
+    assert {key: entry[key] for key in entry if key != "at"} == {
+        "run_id": run_id, "conversation": "c", "job": None, "op": "click", "outcome": "ok", "ms": 4, "minutes": 3, "app": ""}
+
+
+async def test_a_failed_step_keeps_the_kind_of_its_failure_as_a_code(client):
+    """The kinds the window reads from a result's words are kept without them, also by a second erase."""
+    run_id = await _seed(client)
+    said = [({"code": "time_limit", "exit_code": 124, "error": WORDS}, {"exit_code": 124, "time_limit": True}),
+            ({"exit_code": 0, "error": WORDS}, {"exit_code": 0}), ({"exit_code": WORDS, "error": WORDS}, {}),
+            ({"error": f"The user said no to {WORDS}"}, {"blocked": "declined"}),
+            ({"error": f"Nobody answered the card {WORDS}"}, {"blocked": "unanswered"}),
+            ({"error": f"Arslan never runs this {WORDS}"}, {"blocked": "refused"})]
+    await _add(client, *[_step(run_id, 20 + at, "run_command", ok=False, error=result["error"], result_raw=json.dumps(
+        {"ok": False, **result})) for at, (result, _) in enumerate(said)])
+    for _ in range(2):
+        await run_redact.redact_run(run_id)
+        async with client.db_maker() as db:
+            steps = (await db.execute(select(RunStep).where(RunStep.seq >= 20).order_by(RunStep.seq))).scalars().all()
+        always = {"card_wait_ms", "call", "ran"}
+        assert [{k: v for k, v in step.detail.items() if k not in always} for step in steps] == [kept for _, kept in said]
+    rows = [row for row in (await client.get(f"/api/v1/runs/{run_id}/process")).json()["entries"] if row["kind"] == "tool"][-6:]
+    assert [(row["detail"]["exit_code"], row["detail"].get("time_limit"), row.get("blocked")) for row in rows] == [
+        (124, True, None), (0, None, None), (None, None, None), (None, None, "declined"), (None, None, "unanswered"),
+        (None, None, "refused")]
+
+
+async def test_a_tools_own_answer_cannot_put_a_text_in_the_code_of_its_refusal():
+    for code, kept in (("browser.busy", True), ("TASK_ALREADY_RUNNING", True), ("cut_off", True), ("sk-abc", False),
+                       ("Xk29fjQ0", False), ("two words", False), ("a" * 41, False), ("", False), ("cut_off\n", False)):
+        assert run_redact._codes({"refused": code}) == {"refused": code if kept else "refused"}, code
+
+
+async def test_an_erase_stands_though_someone_reads_the_database_meanwhile(client):
+    run_id = await _seed(client)
+    async with client.db_maker() as reader:
+        await reader.execute(select(Run))
+        assert await run_redact.redact_run(run_id) == "erased"
+    async with client.db_maker() as db:
+        assert (await db.get(Run, run_id)).error_text is None
+
+
+async def test_a_copy_of_the_answer_stays_only_where_the_chat_shows_it(client):
+    """A page's preview keeps what it read there, and a turn that broke off its unfinished text; the chat shows neither."""
+    kept, page = await _seed(client), await _seed(client, "browser:1", answer=json.dumps({"text": WORDS}))
+    await run_redact.redact_all()
+    async with client.db_maker() as db:
+        assert ((await db.get(Run, kept)).final_output, (await db.get(Run, page)).final_output) == ("The answer.", None)
+
+
+async def test_the_sweep_clears_no_more_of_an_old_run_than_before_but_its_cards_and_long_outputs(client):
+    old, new = await _seed(client, days_ago=40), await _seed(client, "d")
+    await run_redact.sweep(30)
+    async with client.db_maker() as db:
+        steps = {run: (await db.execute(select(RunStep).where(RunStep.run_id == run, RunStep.seq == 0))).scalar_one()
+                 for run in (old, new)}
+        run = await db.get(Run, old)
+        cards = {row.run_id: row.detail for row in (await db.execute(select(ApprovalEvent))).scalars()}
+    assert steps[old].detail == {k: v for k, v in steps[new].detail.items() if k not in ("args_full", "result_raw")}
+    assert WORDS in steps[old].detail["args_summary"] and run.error_text == WORDS and run.system_prompt is None
+    assert cards == {f"run:{old}": "", f"run:{new}": WORDS}
+    assert {run for _, run in tool_outputs.copies()} == {new}
+    assert WORDS in (await _read(client, old))["/background-tasks?conversation_id=c"]
+
+
+# -- the saved long outputs ---------------------------------------------------------------------------------------------
+
+def _save(run_id, label="command") -> Path:
+    if run_id is None:
+        return tool_outputs.save(WORDS, label=label)
+    with execution_context.bind_run(run_id):
+        return tool_outputs.save(WORDS, label=label)
+
+
+async def test_an_erase_takes_only_its_own_copies_and_only_what_save_wrote(client, tmp_path):
+    """No text names a copy's run: its file's own name does, and a label can't hold that part."""
+    mine, other = await _seed(client), await _seed(client, "d")
+    folder, outside = tool_outputs.outputs_dir(), tmp_path / "keep.txt"
+    outside.write_text("mine")
+    stamp = f"20260105-120000.run{mine}-command"
+    (folder / f"{stamp}-0a1b2c3d.txt").symlink_to(outside)
+    (folder / f"{stamp}-1a1b2c3d.txt").mkdir()
+    (folder / "sub").mkdir()
+    named = [folder / f"{stamp}-2a1b2c3d.md", folder / f"x{stamp}-3a1b2c3d.txt", folder / "sub" / f"{stamp}-4a1b2c3d.txt",
+             folder / f"20260105-120000.run{mine}0-command-5a1b2c3d.txt"]
+    for path in named:
+        path.write_text("x")
+    labelled, untied, theirs = _save(None, label=f".run{mine}-x"), _save(None), _save(other)
+    long, ours = _save(mine, label="a" * 99), _save(mine)
+    before = set(folder.iterdir())
+    assert await run_redact.redact_run(mine) == "erased"
+    gone = before - set(folder.iterdir())
+    assert {long, ours} <= gone and len(gone) == 4               # with the two `_seed` saved
+    assert all(path.exists() for path in (*named, labelled, untied, theirs, outside))
+    assert outside.read_text() == "mine"
+
+
+async def test_erasing_all_takes_the_copies_that_name_no_run_too(client):
+    await _seed(client)
+    untied = _save(None)
+    os.utime(untied, (time.time() - 5, time.time() - 5))
+    assert (await run_redact.redact_all())[1] == "erased"
+    assert tool_outputs.copies() == [] and list(tool_outputs.outputs_dir().iterdir()) == []
+
+
+async def test_a_copy_that_cant_be_deleted_is_told_and_tried_again(client, monkeypatch):
+    run_id, unlink = await _seed(client), Path.unlink
+    stuck = _save(run_id)
+
+    def refuses(path, *args, **kwargs):
+        if path == stuck:
+            raise PermissionError("held")
+        unlink(path, *args, **kwargs)
+    with monkeypatch.context() as held:
+        held.setattr(Path, "unlink", refuses)
+        assert (await client.post(f"/api/v1/runs/{run_id}/redact")).json() == {"redacted": True, "outputs": "failed"}
+    async with client.db_maker() as db:
+        assert (await db.get(Run, run_id)).system_prompt is None         # the rest is erased all the same
+    assert [path for path, _ in tool_outputs.copies()] == [stuck]
+    run_redact.tidy_outputs(now=True)
+    assert list(tool_outputs.outputs_dir().iterdir()) == []
+
+
+async def _going(client):
+    return await run_recorder.RunRecorder.start(conversation_id="c", spawn_name="Arslan", user_message="hi", kind="host")
+
+
+async def test_a_going_run_keeps_its_copies_until_it_ends(client):
+    recorder = await _going(client)
+    first = _save(recorder.run_id)
+    assert await run_redact.redact_run(recorder.run_id) == "later" and first.read_text() == WORDS
+    second = _save(recorder.run_id)
+    run_redact.tidy_outputs(now=True)
+    assert first.exists() and second.exists()
+    await recorder.finalize(summary_message_id=None, full_output="done")
+    assert list(tool_outputs.outputs_dir().iterdir()) == []
+
+
+async def test_a_crash_before_it_ended_does_not_lose_the_erase(client, monkeypatch):
+    recorder = await _going(client)
+    copy = _save(recorder.run_id)
+    await run_redact.redact_run(recorder.run_id)
+    monkeypatch.setattr(run_redact, "_going", set())                      # a new process
+    await run_redact.sweep(0)
+    assert not copy.exists() and list(copy.parent.iterdir()) == []
+
+
+async def _command(client, run_id):
+    """A background command of that run, still writing its log."""
+    task = background_tasks.Task(id="b77", conversation_id="c", command=WORDS, cwd="/", run_id=run_id, unattended=False)
+    task.future = asyncio.get_running_loop().create_future()
+    with execution_context.bind_run(run_id):
+        background_tasks.to_background(task, moved=False)
+    task.log.write(WORDS.encode())
+    return task
+
+
+async def _notices(client):
+    async with client.db_maker() as db:
+        return list((await db.execute(select(ArslanMessage).where(ArslanMessage.background_end.like('%"b77"%')))).scalars())
+
+
+async def test_a_background_command_keeps_its_log_until_it_ends(client, monkeypatch):
+    """Its log isn't taken away under it, however quiet; it goes when the command ends, whose note then has no words of it."""
+    woken = []
+
+    async def wake(task, note):
+        woken.append(task.id)
+    monkeypatch.setattr(background_tasks, "_wake", wake)
+    run_id = await _seed(client)
+    task = await _command(client, run_id)
+    log = task.log.path
+    assert await run_redact.redact_run(run_id) == "later"
+    assert [path for path, _ in tool_outputs.copies()] == [log]
+    os.utime(log, (time.time() - 9 * 86400,) * 2)
+    run_redact.tidy_outputs(now=True)
+    task.log.write(b" more")
+    assert log.read_text() == f"{WORDS} more"
+    late = _save(run_id)                                               # what the command's own end saves
+    task.future.set_result({"exit_code": 0, "git_note": WORDS})
+    await asyncio.sleep(0)
+    await task.ender
+    assert not log.exists() and not late.exists() and list(log.parent.iterdir()) == [] and background_tasks.get("b77") is None
+    [notice] = await _notices(client)
+    assert WORDS not in f"{notice.content}{notice.display_content}{notice.background_end}"
+    assert "exit code 0" in notice.content and woken == []
+
+
+async def test_a_command_that_ends_before_its_erased_run_does_waits_for_it(client, monkeypatch):
+    async def wake(task, note):
+        pass
+    monkeypatch.setattr(background_tasks, "_wake", wake)
+    recorder = await _going(client)
+    task = await _command(client, recorder.run_id)
+    log = task.log.path
+    await run_redact.redact_run(recorder.run_id)
+    task.future.set_result({"exit_code": 0})
+    await asyncio.sleep(0)
+    await task.ender
+    assert log.exists() and WORDS in (await _notices(client))[0].content      # the run goes on, and may read it
+    await recorder.finalize(summary_message_id=None, full_output="done")
+    assert not log.exists() and background_tasks.get("b77") is None and WORDS not in (await _notices(client))[0].content
+
+
+async def test_seven_days_mean_seven_days_though_nothing_is_saved(client, monkeypatch):
+    from server.services import scheduler
+    old, young = _save(None), _save(None)
+    os.utime(old, (time.time() - 7 * 86400 - 60,) * 2)
+    os.utime(young, (time.time() - 7 * 86400 + 600,) * 2)
+    monkeypatch.setattr(run_redact, "_last_prune", {"at": 0.0})
+    stop = asyncio.Event()
+    loop = asyncio.create_task(scheduler.watch_loop(interval=0.01, stop_event=stop))
+    for _ in range(200):
+        if not old.exists():
+            break
+        await asyncio.sleep(0.02)
+    stop.set()
+    await loop
+    assert not old.exists() and young.exists()
+
+
+# -- commands on other machines ------------------------------------------------------------------------------------------
+
+async def test_a_run_says_whether_the_history_of_other_machines_holds_some_of_its(client):
+    run_id, without = await _seed(client), await _seed(client, "d")
+    row = {"host": "192.0.2.7", "username": "u", "command": "uptime", "ok": True}
+    await _add(client, SshAudit(created_at=AT + timedelta(seconds=1), conversation_id="c", **row),
+               SshAudit(created_at=AT + timedelta(seconds=9), conversation_id="d", **row))       # no step of its was at work
+
+    async def said(run):
+        return [(await client.get(f"/api/v1/runs/{run}{end}")).json()["ssh_history"] for end in ("", "/process")]
+    assert await said(run_id) == [True, True] and await said(without) == [False, False]
+    await run_redact.redact_run(run_id)
+    assert await said(run_id) == [True, True]
+    async with client.db_maker() as db:
+        assert {row.command for row in (await db.execute(select(SshAudit))).scalars()} == {"uptime"}
+
+
+# -- with the branches that read a run in their own way ------------------------------------------------------------------
+
+async def test_the_progress_page_shows_an_erased_run_by_its_head_and_counts(client):
+    page = pytest.importorskip("server.services.progress_page", reason="comes with feat/progress-read-path")
+    assert page
+    run_id = await _seed(client)
+    paths = ["/api/v1/progress/runs", f"/api/v1/progress/runs/{run_id}"]
+    before = [await client.get(path) for path in paths]
+    await run_redact.redact_run(run_id)
+    after = [await client.get(path) for path in paths]
+    assert [got.status_code for got in before + after] == [200] * 4
+    assert WORDS in before[1].text and all(WORDS not in got.text for got in after)
+
+
+async def test_an_erased_failed_turn_still_says_that_it_failed(client):
+    pytest.importorskip("server.services.turn_failures", reason="comes with fix/failed-turn-trace")
+    from server.ws.arslan import _history
+    at = datetime.utcnow()
+    run_id = await _add(client, Run(conversation_id="c", kind="host", user_message="The question.", status="failed",
+                                    started_at=at + timedelta(milliseconds=5), error_kind="HostError", error_text=WORDS))
+    await _add(client, ArslanMessage(conversation_id="c", role="user", content="The question.", timestamp=at))
+    assert WORDS in json.dumps(await _history("c"), default=str)
+    await run_redact.redact_run(run_id)
+    told = json.dumps(await _history("c"), default=str)
+    assert WORDS not in told and '"outcome": "failed"' in told

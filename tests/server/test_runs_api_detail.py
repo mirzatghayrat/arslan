@@ -82,7 +82,7 @@ async def test_redact_run_endpoint(client):
 
     resp = await client.post(f"/api/v1/runs/{run_id}/redact")
     assert resp.status_code == 200
-    assert resp.json() == {"redacted": True}
+    assert resp.json() == {"redacted": True, "outputs": "erased"}
 
     body = (await client.get(f"/api/v1/runs/{run_id}")).json()["run"]
     assert body["system_prompt"] is None
@@ -94,7 +94,7 @@ async def test_redact_run_endpoint(client):
 async def test_redact_run_endpoint_missing_run_is_noop(client):
     resp = await client.post("/api/v1/runs/9999/redact")
     assert resp.status_code == 200
-    assert resp.json() == {"redacted": True}
+    assert resp.json() == {"redacted": True, "outputs": "erased"}
 
 
 async def test_redact_all_endpoint(client):
@@ -103,7 +103,7 @@ async def test_redact_all_endpoint(client):
 
     resp = await client.post("/api/v1/runs/redact-all")
     assert resp.status_code == 200
-    assert resp.json() == {"redacted": 2}
+    assert resp.json() == {"redacted": 2, "outputs": "erased"}
 
     for rid in (id1, id2):
         body = (await client.get(f"/api/v1/runs/{rid}")).json()["run"]

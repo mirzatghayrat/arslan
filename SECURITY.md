@@ -294,6 +294,10 @@ Stop the app before taking a backup. `python -m scripts.backup_data create` uses
 
 Run text is checkpointed periodically and interrupted runs are marked at boot. This is partial-output recovery, not transparent replay of external effects. Task recipes retain completed-step outputs; retrying unfinished steps requires explicit confirmation and can repeat effects that completed before a crash.
 
+### What "Erase details" removes
+
+Erasing a run's details (one run, or all of them) removes from the database the prompt and the knowledge put into it, and every text of its tools and cards: what each tool was given and returned, summaries, error texts, narration, the plan, what the cards said, and the kept copies of long outputs. A run that is still going is erased when it ends, and so is a background command's output. What stays is which tool ran, when, how long, whether it worked and a code for what went wrong, usage, each card's kind and answer, your message, the answer in the chat with its files and pictures, and the names and saved copies of the files the run changed (undo needs them). The history of commands run on other machines over SSH is a separate record and stays whole. Deleted text is overwritten in the database file, not only unlinked; text freed by a version before 0.1.68 can remain there until its space is reused. Copies made from the run elsewhere are not reached: judgments, a task's specification, checkpoints and evidence, a sub-session's own title, events, lessons, memories and summaries made from it, permission rules you allowed, and the files under `goal-outputs/`. Backups keep what they held when they were made: Arslan keeps its newest 3 automatic upgrade backups and never deletes one you made. The automatic retention (30 days unless you change it) is less strict: it leaves each step's short summary.
+
 ## Reporting a vulnerability
 
 Please report security issues **privately** — do not open a public issue for a vulnerability.

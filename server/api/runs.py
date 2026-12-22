@@ -446,7 +446,7 @@ async def download_run_artifact(run_id: int, filename: str) -> FileResponse:
 async def run_process(run_id: int, db: AsyncSession = Depends(get_session)) -> dict:
     """0.1.58 §1: what a reply did, in order and in plain data — the list under its footer.
     Raw input/output only with 设置 › 通用 › 显示技术细节 on."""
-    from server.services import run_process as rp, settings_service
+    from server.services import run_process as rp, settings_service, ssh_nodes
     run = await db.get(Run, run_id)
     if run is None:
         raise HTTPException(404, detail={"code": "run_not_found"})
@@ -459,7 +459,7 @@ async def run_process(run_id: int, db: AsyncSession = Depends(get_session)) -> d
     # shows its unfinished items as not done, never spinning.
     from server.services.phone_reads import run_state
     return {"run_id": run_id, "status": run.status, "conversation_id": run.conversation_id, **summary,
-            "ended": run_state(run, False),
+            "ended": run_state(run, False), "ssh_history": await ssh_nodes.ran_in(db, run_id),
             "started_at": rp.utc(run.started_at),
             "ended_at": rp.utc(run.ended_at), "entries": rp.entries(list(steps), raw=raw)}
 
@@ -735,7 +735,7 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
 
 @router.get("/runs/{run_id}", response_model=RunDetailOut)
 async def get_run(run_id: int, db: AsyncSession = Depends(get_session)) -> RunDetailOut:
-    from server.services import artifact_store
+    from server.services import artifact_store, ssh_nodes
     run = await db.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
@@ -744,6 +744,7 @@ async def get_run(run_id: int, db: AsyncSession = Depends(get_session)) -> RunDe
     )).scalars().all()
     return RunDetailOut(
         artifacts=artifact_store.list_artifacts(run_id),
+        ssh_history=await ssh_nodes.ran_in(db, run_id),
         run=RunOut(
             no_learning=bool(run.no_learning),
             execution_budget=run.execution_budget,
@@ -793,17 +794,17 @@ async def cancel_run(run_id: int, db: AsyncSession = Depends(get_session)) -> di
 
 @router.post("/runs/{run_id}/redact")
 async def redact_run_endpoint(run_id: int) -> dict:
-    """Manually clear sensitive/bulky debug detail for one run. No-op if it doesn't exist."""
+    """The user's "erase details" for one run (`run_redact`). No-op if it doesn't exist. `outputs` says how its saved long
+    outputs stand: `erased`; `later`, when the run or a background command of it is still going; `failed`."""
     from server.services import run_redact
 
-    await run_redact.redact_run(run_id)
-    return {"redacted": True}
+    return {"redacted": True, "outputs": await run_redact.redact_run(run_id)}
 
 
 @router.post("/runs/redact-all")
 async def redact_all_endpoint() -> dict:
-    """Manually clear sensitive/bulky debug detail for every run. Returns the count touched."""
+    """The same for every run. Returns the count touched."""
     from server.services import run_redact
 
-    n = await run_redact.redact_all()
-    return {"redacted": n}
+    n, outputs = await run_redact.redact_all()
+    return {"redacted": n, "outputs": outputs}

@@ -79,6 +79,17 @@ def _result(step_detail: dict) -> dict:
     return result if isinstance(result, dict) else {}
 
 
+def outcome(step_detail: dict) -> dict:
+    """What a call's result says of how it went, without a text: its exit code, the time limit, and what stopped it before it
+    ran (`_blocked_kind`). An erase keeps this in place of the result (run_redact), and `entries` reads it back."""
+    from server.orchestrator.answer_salvage import _blocked_kind
+    result = _result(step_detail)
+    blocked = _blocked_kind({"error": step_detail.get("error") or result.get("error")})
+    return {**({"exit_code": result["exit_code"]} if isinstance(result.get("exit_code"), int) else {}),
+            **({"time_limit": True} if result.get("code") == "time_limit" else {}),
+            **({"blocked": blocked} if blocked else {})}
+
+
 def _kv(args: dict) -> list[list[str]]:
     return [[str(k), _short(v, 200)] for k, v in list(args.items())[:ARGS_SHOWN]]
 
@@ -277,16 +288,20 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
             continue
         if detail.get("narration"):
             out.append({"kind": "note", "text": detail["narration"]})
+        kept = ({"exit_code": detail["exit_code"]} if "exit_code" in detail else {}) | (
+            {"code": "time_limit"} if detail.get("time_limit") else {})              # of an erased step (`outcome`)
         entry = {"kind": "tool", "tool": tool, "ok": ok, "ms": s.duration_ms, "at": utc(s.started_at),
                  **_wait_and_run(detail.get("card_wait_ms"), detail.get("ran")),
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
-                 "detail": plain(tool, _args(detail), _result(detail) | ({"_plan": detail["plan"]} if isinstance(
+                 "detail": plain(tool, _args(detail), _result(detail) | kept | ({"_plan": detail["plan"]} if isinstance(
                      detail.get("plan"), list) else {}) | ({"sandbox_denied": True} if detail.get("sandbox_denied")
                                                           else {}), ok=ok, summary=detail.get("summary") or "")}
         if isinstance(detail.get("call"), int):
             entry["call"] = detail["call"]                  # v0.1.66 reply area: the step's key (run_trace serial)
         if ref.get("refused"):
             entry["refused"] = str(ref["refused"])          # RL1: refused before it ran, with the refusal's code
+        if detail.get("blocked"):
+            entry["blocked"] = detail["blocked"]            # an erased step has no error text to read it from
         if raw:
             entry["raw"] = {"args": detail.get("args_full") or detail.get("args_summary") or "",
                             "result": detail.get("result_raw") or detail.get("summary") or ""}

@@ -21,7 +21,7 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from server.db.models import SshAudit, SshNode
+from server.db.models import Run, RunStep, SshAudit, SshNode
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +131,16 @@ async def record(session: AsyncSession, *, host: str, username: str, command: st
     except Exception:                      # pragma: no cover - storage failure
         logger.exception("ssh audit row could not be written: %s@%s %r",
                          username, host, full[:120])
+
+
+async def ran_in(session: AsyncSession, run_id: int) -> bool:
+    """Whether the history has a command this run ran on another machine. A row names no run: it is the run's when it was
+    written in the run's conversation while an `ssh_run` step of it was at work."""
+    return await session.scalar(
+        select(SshAudit.id).join(Run, Run.conversation_id == SshAudit.conversation_id)
+        .join(RunStep, RunStep.run_id == Run.id)
+        .where(Run.id == run_id, RunStep.ref["tool"].as_string() == "ssh_run",
+               SshAudit.created_at.between(RunStep.started_at, RunStep.ended_at)).limit(1)) is not None
 
 
 async def recent(session: AsyncSession, limit: int = AUDIT_PAGE) -> list[SshAudit]:
