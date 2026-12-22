@@ -314,7 +314,7 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
                  "detail": plain(tool, _args(detail), _result(detail) | kept | ({"_plan": detail["plan"]} if isinstance(
                      detail.get("plan"), list) else {}) | ({"sandbox_denied": True} if detail.get("sandbox_denied")
-                     else {}) | ({"_left_out": review} if review.get("left_out") else {}),
+                     else {}) | ({"_left_out": review} if review.get("left_out") == "name" else {}),
                                  ok=ok, summary=detail.get("summary") or "")}
         if isinstance(detail.get("call"), int):
             entry["call"] = detail["call"]                  # v0.1.66 reply area: the step's key (run_trace serial)

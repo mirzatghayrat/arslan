@@ -77,10 +77,12 @@ def _no_copy(args: dict, result: dict) -> bool:
 
 def write_call(tool: str, args) -> tuple[str, dict | None]:
     """The file tool that a call names, by itself or in `use_tool`, and its arguments; ("", None) for any other call.
-    The arguments are None when they aren't where that tool reads them (no path that is text, text beside them): then
-    which file is meant can't be told, so nothing of the call is shown or stored."""
+    The arguments are None when they aren't where that tool reads them (no path that is text, text beside them, a
+    `use_tool` that names no tool): then which file is meant can't be told, so nothing of the call is shown or stored."""
     if tool == "use_tool" and isinstance(args, dict):
-        tool, args = str(args.get("name") or "").strip(), args.get("arguments") if len(args) == 2 else None
+        if not isinstance(args.get("name"), str):
+            return tool, None
+        tool, args = args["name"].strip(), args.get("arguments") if len(args) == 2 else None
     if tool not in ("write_file", "edit_file"):
         return "", None
     path = args.get("path") if isinstance(args, dict) else None

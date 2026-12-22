@@ -587,7 +587,7 @@ async def _start_call(tool_key, args, emit, tool_trace, convo, mcp_fail_counts=N
     from arslan.companion.content_policy import secret_kind
     kind = secret_kind(args)
     if kind is not None:
-        result = {"ok": False, "external": False, "code": "credentials_not_tool_data",
+        result = {"ok": False, "external": False, "executed": False, "code": "credentials_not_tool_data",
                   "error": f"This step did not run: its arguments hold what looks like {kind}. If it isn't a real "
                            "secret, reword it, or write a placeholder such as $TOKEN in its place. "
                            f"{tool_execute.NO_SECRETS}"}

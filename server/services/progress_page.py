@@ -774,9 +774,10 @@ def _failure(group: list[dict]) -> dict:
 
 def _card(event, part, *, withheld: str | None) -> dict:
     """An answered card. Its sentence isn't kept: what it was about is the ledger's text, or its target where that names a
-    thing and not a rule."""
+    thing and not a rule. A file that something runs or reads later is named only: its text can be a credential file's."""
     named = not event.target.startswith(("rules:", "text:", "unsandboxed:", "*"))
-    about, hidden = _shown(_ledger(event.detail if event.detail.strip() else event.target if named else ""), withheld)
+    said = event.detail if event.kind != "run_later" else ""
+    about, hidden = _shown(_ledger(said if said.strip() else event.target if named else ""), withheld)
     if not about and hidden is None:
         about, hidden = None, "not_available" if event.target else "erased"      # a card always had a target; an erase takes it
     return {"kind": "card", "at": run_process.utc(event.created_at - timedelta(milliseconds=event.wait_ms or 0)),

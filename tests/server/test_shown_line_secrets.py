@@ -5,12 +5,13 @@ import ast
 import json
 import os
 import threading
+from datetime import datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
-from server.db.models import RunStep
+from server.db.models import Run, RunStep
 from server.orchestrator import arslan, finished_actions, run_trace, tool_loop
 from server.registry import file_tools
 from server.services import card_purpose, desktop_status, lessons, run_process, tool_review
@@ -88,6 +89,8 @@ async def test_a_call_with_a_secret_in_a_batch_is_refused_before_its_line(execut
     assert "fake-value" not in _said(frames, steps) and asked == []
     assert [ref["tool"] for ref, _ in steps] == ["list_dir", name, "list_dir"]          # the others went on
     assert [ev["tool"] for ev in frames if ev["type"] == "tool_call"] == ["list_dir", "list_dir"]
+    assert [ev.get("refused") for ev in frames if ev["type"] == "tool_result"] == [None, "credentials_not_tool_data", None]
+    assert steps[1][0]["refused"] == "credentials_not_tool_data"
     results = [part for part in sent[1]["messages"][-1]["content"] if part["type"] == "tool_result"]
     assert len(results) == 3 and REFUSED in _said(results[1])
 
@@ -258,6 +261,23 @@ async def test_the_calls_own_words_cant_fold_an_edits_lines(home, execution_db, 
                                                           ("+", "other=made-up-two")]
 
 
+@pytest.mark.parametrize("path", [".npmrc", "notes.txt"])
+@pytest.mark.parametrize("by_age", [True, False])
+async def test_an_erased_edit_has_no_counts(home, execution_db, monkeypatch, path, by_age):
+    """The record of an erased step says "erased" where a credential file's says "name": its counts aren't drawn."""
+    from server.services import run_redact
+    (home / path).write_text("mode=made-up-old\n")
+    args = {"path": path, "old_string": "mode=made-up-old\n", "new_string": TEXT + "x" * 200}
+    await _turn(monkeypatch, execution_db, "edit_file", args, tools=("edit_file",))
+    assert {"added", "removed"} <= (await _drawn(execution_db))[1]["diff"].keys()
+    if by_age:
+        async with execution_db() as db:
+            await db.execute(update(Run).values(created_at=datetime(2026, 1, 1)))
+            await db.commit()
+    assert (await run_redact.sweep(30) == 1) if by_age else await run_redact.redact_run(1) is not False
+    assert {"added", "removed"} & (await _drawn(execution_db))[1]["diff"].keys() == set()
+
+
 async def test_it_is_told_off_the_loop(home, monkeypatch):
     seen, told = [], file_tools._never_kept
     monkeypatch.setattr(file_tools, "_never_kept", lambda *a: seen.append(threading.current_thread()) or told(*a))
@@ -280,6 +300,8 @@ SHAPES = {
     "use_tool, beside": ("use_tool", {"name": "write_file", "arguments": {"path": ".npmrc"}, "content": TEXT}),
     "use_tool, two paths": ("use_tool", {"name": "write_file", "arguments": {"path": "notes.txt"}, "path": ".npmrc",
                                          "content": TEXT}),
+    "use_tool, spaces": ("use_tool", {"name": " write_file\n", "arguments": {"file_path": ".npmrc", "content": TEXT}}),
+    "use_tool, no name": ("use_tool", {"tool": "write_file", "arguments": {"path": ".npmrc", "content": TEXT}}),
     "use_tool, an edit": ("use_tool", {"name": "edit_file", "arguments": {"file_path": ".npmrc", "new_string": TEXT}})}
 
 
@@ -311,6 +333,21 @@ async def test_its_record_is_made_with_no_arguments(home, shape):
 async def test_an_ordinary_write_refused_for_its_shape_keeps_it(home, execution_db, monkeypatch, name, args):
     _, steps, _, _ = await _turn(monkeypatch, execution_db, name, args, tools=("write_file", "edit_file"))
     assert steps[1][0]["ok"] is False and json.loads(steps[1][1]["args_full"]) == args
+
+
+@pytest.mark.parametrize("inner", ["Write_File", "functions.write_file", "use_tool"])
+async def test_a_name_use_tool_cant_call_is_all_that_is_kept(home, execution_db, monkeypatch, inner):
+    """No rule says what the arguments of a tool that doesn't exist hold, so none are kept."""
+    args = {"name": inner, "arguments": {"path": ".npmrc", "content": TEXT}}
+    frames, steps, _, _ = await _turn(monkeypatch, execution_db, "use_tool", args)
+    assert json.loads(steps[1][1]["args_full"]) == {"name": inner}
+    assert "made-up" not in _said(frames, await _tables(execution_db))
+
+
+async def test_a_credential_files_write_through_use_tool_keeps_that_calls_shape(home):
+    args = {"name": " write_file\n", "arguments": {"path": ".npmrc", "content": TEXT}}
+    assert tool_review.shown_args("use_tool", args, {}) == {
+        "name": "write_file", "arguments": {"path": ".npmrc", "bytes": len(TEXT), "left_out": "name"}}
 
 
 async def test_with_no_folder_to_tell_it_by_the_text_is_left_out(home, execution_db, monkeypatch):

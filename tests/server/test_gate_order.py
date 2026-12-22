@@ -385,11 +385,11 @@ async def test_a_former_eval_id_gets_the_live_gates(monkeypatch):
     assert approved.cards == ["write"] and approved.ran == ["write_file"], outcome
 
 
-@pytest.mark.parametrize("gate,recorded_args,counted", [(CREDENTIALS, {}, 1), (UNAVAILABLE, {"q": 1}, 1)])
+@pytest.mark.parametrize("gate,recorded_args,counted", [(CREDENTIALS, {}, 0), (UNAVAILABLE, {"q": 1}, 1)])
 async def test_what_a_refusal_records(gate, recorded_args, counted, monkeypatch):
-    """A credentials refusal records no arguments, in the trace and in the call's own text. The rest record the call
-    as it came. Each counts against an MCP tool's streak. (The helpers' scope refusal, which recorded none and didn't
-    count, went with the helpers in v0.1.64 SUB6.)"""
+    """A credentials refusal records no arguments, in the trace and in the call's own text, and says it never ran, so
+    it isn't a failure of the MCP server. The rest record the call as it came and count against its streak. (The
+    helpers' scope refusal, which recorded none and didn't count, went with the helpers in v0.1.64 SUB6.)"""
     env = _Env("mcp_1__lookup", {"q": 1}, monkeypatch)
     gate.trip(env)
     await _outcome(env)

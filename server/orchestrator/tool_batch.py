@@ -336,7 +336,9 @@ async def _unwrap(request: TurnRequest, state: TurnState, call: Call) -> Call | 
             real, inner, refusal = on_demand.unwrap(wanted, reachable, state.wired_keys, _tool_params,
                                                     _schema_problem)
             if refusal is not None:
-                kept = await _unrun_args(name, args)
+                # A name this turn has no tool for: no rule says what its arguments hold, so only the name is kept.
+                asked = str(wanted.get("name") or "").strip()
+                kept = await _unrun_args(name, args if asked in reachable else {"name": asked})
                 result = _record_tool_result(name, kept, refusal, emit, tool_trace,
                                              json.dumps({"tool": name, "args": kept}, ensure_ascii=False), convo)
                 policy.observe(name, args, result)

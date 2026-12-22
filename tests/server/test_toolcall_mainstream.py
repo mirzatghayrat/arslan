@@ -284,7 +284,7 @@ _REAL_LOOKING = [
     *_after("sk-", _RUN, f"proj-{_RUN}", _HEX, f"ant-api03-{_RUN}", f"or-v1-{_HEX}", "abcdefghijklmnopqrst",
             "my-company-master-key", f"your-{_RUN}", f"your-api-key-{_RUN}", "your-api-key-hunter22", "your-api-key-here-9f8e",
             "your-mothers-maiden-name", "your-api-key-here:hunter22", "your-api-key-here/hunter22",
-            "your-api-key-here.hunter22", "yours-api-key-abcdef", f"proj-your-{_RUN}"),
+            "your-api-key-here.hunter22", "your-api-key-here|hunter22", "yours-api-key-abcdef", f"proj-your-{_RUN}"),
     *_after("Bearer ", _RUN, _HEX, "correct-horse-battery-staple", f"YOUR_ACCESS_TOKEN_{_RUN}", "YOUR_ACCESS_TOKEN.hunter22",
             "YOUR_ACCESS_TOKEN=hunter22", "YOUR_ACCESS_TOKEN/abc", "your-dog-ate-the-token",
             "eyJhbGciOiJub25lIn0.eyJhIjoxfQ.c2ln", f"your-token-here\nBearer {_RUN}"),

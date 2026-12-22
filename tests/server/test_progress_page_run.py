@@ -303,6 +303,14 @@ async def test_the_last_word_of_a_text_the_ledger_cut_is_not_given(world, detail
     assert (card["about"], card["hidden"]) == (about, hidden)
 
 
+async def test_a_card_about_a_file_says_which_file_and_not_what_was_to_be_written(world):
+    """Its ledger row keeps what the card showed: the text of a credential file, for one."""
+    root = await world.run()
+    await _asked(world, root, 0.5, kind="run_later", target="/w/.npmrc", detail="/w/.npmrc\nWrites:\nmode=made-up")
+    await _step(world, root, 1)
+    assert [(one["about"], one["hidden"]) for one in _of(await _get(world, root), "card")] == [("/w/.npmrc", None)]
+
+
 async def test_a_card_of_the_same_number_in_another_conversation_is_not_this_runs(world):
     root = await world.run()
     await _asked(world, root, 0.5, conversation="other", detail="theirs")
