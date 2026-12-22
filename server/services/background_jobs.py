@@ -17,6 +17,7 @@ import asyncio
 import contextvars
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -30,6 +31,16 @@ MAX_CONCURRENT = 3
 MAX_CRITERIA = 5
 _inside_job: contextvars.ContextVar[str | None] = contextvars.ContextVar("background_job", default=None)
 _slots: asyncio.Semaphore | None = None
+#: The id of a job a run started names that run: `start_placed` writes it, `started_by` reads it. Nothing else does.
+BY_RUN = "job-by-run"
+_BY_RUN = re.compile(BY_RUN + r"([0-9]+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+#: The tools that start one (`run_redact.started` counts their calls).
+START_TOOLS = ("start_background_work", "start_sub_session")
+
+
+def started_by(job_id: str) -> int | None:
+    match = _BY_RUN.fullmatch(job_id)
+    return match and int(match[1])
 
 
 def inside_job() -> bool:
@@ -85,6 +96,9 @@ class Job:
     # SUB4: a summary turn's reports, each framed as outside content: given to the model after the goal, never stored
     # as the goal (the card and the task show the goal).
     reports: str | None = field(default=None, repr=False)
+    # What a tool said (a background command's end), given to the model after the goal like `reports`: never stored.
+    aside: str | None = field(default=None, repr=False)
+    runs: set[int] = field(default_factory=set, repr=False)       # every run it made, the first to the one at work
     results: dict = field(default_factory=dict)   # check_id -> status
     # INB9-a: its last validation report (codes, the file a check found), for the acceptance sheet.
     report: dict | None = field(default=None, repr=False)
@@ -255,6 +269,22 @@ def unreported() -> list[Job]:
     return [job for job in _jobs.values() if job.task is not None and not job.task.done()]
 
 
+def live() -> set[str]:
+    return {job.job_id for job in unreported()}
+
+
+def live_runs() -> set[int]:
+    return {run for job in unreported() for run in job.runs}
+
+
+def forget(runs: set[int]) -> None:
+    """These runs' details were erased: their finished jobs, whose goal can be a tool's text (a `/goal`'s is typed), leave
+    the list."""
+    over = _jobs.keys() - live()
+    for job_id in [job_id for job_id in over if _jobs[job_id].goal_spec is None and _jobs[job_id].runs & runs]:
+        del _jobs[job_id]
+
+
 def sub_session_turns(conversation_id: str) -> set[asyncio.Task]:
     """SUB5b (card, rule 3): a sub-session's background turns not over yet. A message typed in its window waits for
     them (`ws.arslan`), as one typed during a chat turn does; an ordinary conversation's jobs never hold it up."""
@@ -263,7 +293,7 @@ def sub_session_turns(conversation_id: str) -> set[asyncio.Task]:
 
 async def start(conversation_id: str, goal: str, criteria: list[dict], *,
                 outside_seen: bool | Callable[[], bool], origin: str = "mac", parent_id: str | None = None,
-                reports: str | None = None) -> Job:
+                reports: str | None = None, aside: str | None = None, by_run: int | None = None) -> Job:
     """S64-0: the job runs in a clean context, but its goal is someone's words, and every caller
     says whether they may carry outside content. A turn passes `untrusted.turn_so_far()`, asked
     when the job gets its slot: a queued job reads the history after that turn may have read more.
@@ -271,12 +301,13 @@ async def start(conversation_id: str, goal: str, criteria: list[dict], *,
     put together). SUB3: `parent_id` makes it a sub-session's job (`sub_sessions.start`). SUB4: `reports` makes it a
     summary turn (`sub_sessions`), its id marked so its spend counts in its tree after a restart too. SUB5b: any job
     in a sub-session is the sub-session's, whoever starts it (an accepted Inbox follow-up): its parent is read from
-    the stored kind (`sub_sessions.placement`)."""
+    the stored kind (`sub_sessions.placement`). `by_run`: the run this is started for, None when a person or the app
+    starts it; from `execution_context` or that run's own record, never from a text."""
     _goal(goal)                     # refused before the placement read writes anything
     from server.services import sub_sessions
     placed = await sub_sessions.placement(conversation_id)
     return start_placed(conversation_id, goal, criteria, placed, outside_seen=outside_seen, origin=origin,
-                        parent_id=parent_id, reports=reports)
+                        parent_id=parent_id, reports=reports, aside=aside, by_run=by_run)
 
 
 def _goal(goal: str) -> str:
@@ -288,18 +319,19 @@ def _goal(goal: str) -> str:
 
 def start_placed(conversation_id: str, goal: str, criteria: list[dict], placed: tuple[str | None, str | None], *,
                  outside_seen: bool | Callable[[], bool], origin: str = "mac", parent_id: str | None = None,
-                 reports: str | None = None) -> Job:
+                 reports: str | None = None, aside: str | None = None, by_run: int | None = None) -> Job:
     """`start` once its `sub_sessions.placement` is read. Not async, so nothing can come between a caller's last
     check and the job's registration: SUB5a's `sub_sessions.start` reads the placement, checks the stop, then calls
     this, so a stop either refuses it or finds its job (`stop_tree`)."""
     from server.services import sub_sessions
     goal = _goal(goal)
     stored_parent, commander = placed
-    job = Job(job_id=f"{sub_sessions.SUMMARY_JOB if reports is not None else 'job-'}{uuid.uuid4()}",
+    kind = sub_sessions.SUMMARY_JOB if reports is not None else "job-" if by_run is None else f"{BY_RUN}{by_run}-"
+    job = Job(job_id=f"{kind}{uuid.uuid4()}",
               conversation_id=conversation_id, goal=goal, acceptance=criteria_to_acceptance(criteria),
               origin="phone" if origin == "phone" else "mac",
               outside_seen=True if outside_seen is None else outside_seen,   # None: nobody knows
-              parent_id=parent_id or stored_parent, commander=commander, reports=reports)
+              parent_id=parent_id or stored_parent, commander=commander, reports=reports, aside=aside)
     _forget_old_finished()
     _jobs[job.job_id] = job
     # A clean context: the job must not inherit the starting turn's task,
@@ -413,7 +445,7 @@ async def _run(job: Job) -> None:
             # each of its turns starts from it; NET-a: with the sites its goal, its criteria (the model reads them too)
             # and a summary turn's reports name, which else would be unknown at the proxy here, and pass. A site the
             # user typed here, in a `/goal` too, stays allowed (`net_policy._named`)
-            brought = (job.goal, json.dumps(job.acceptance, ensure_ascii=False, default=str), job.reports)
+            brought = (job.goal, json.dumps(job.acceptance, ensure_ascii=False, default=str), job.reports, job.aside)
             with untrusted.carried(job.outside_seen, text="\n\n".join(filter(None, brought))) as run:
                 final_text, phase, reason = await _execute(job)
             job.outside_seen = run["seen"]          # S64-0b: or one of its turns read outside content
@@ -548,8 +580,8 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
     from server.orchestrator import arslan, untrusted
     from arslan.execution_budget import BudgetExceeded, run_budget
     from server.db import session as db_session
-    from server.services import (approvals, host_run, permissions, personal_context, settings_service, steering,
-                                 sub_sessions, task_context, task_service)
+    from server.services import (approvals, execution_context, host_run, permissions, personal_context, settings_service,
+                                 steering, sub_sessions, task_context, task_service)
     from server.services.task_repository import repository
     async with db_session.AsyncSessionLocal() as db:
         tier = await settings_service.background_job_budget(db)
@@ -563,6 +595,7 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
 
     async def function(conversation_id, instruction, emit):
         async def body(sink):
+            job.runs.add(execution_context.current_run_id())
             if job.reports is not None:                  # SUB5a: its task row is written; a restart is this turn's
                 await sub_sessions.summing(job.job_id)
             goal = instruction
@@ -570,6 +603,8 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
                 goal = untrusted.wrap_external(goal)     # SUB3: a brief that may carry outside content, framed
             if job.reports is not None:
                 goal = f"{goal}\n\n{job.reports}"       # SUB4: a summary turn's reports, framed each
+            if job.aside:
+                goal = f"{goal}\n\n{job.aside}"
             runtime = task_service.current()
             try:
                 return await arslan.background_body(conversation_id, goal, _job_sink(job, sink), confirmations,

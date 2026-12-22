@@ -16,12 +16,16 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import os
 import plistlib
 import re
 import threading
+from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 TRACE_DAYS = 7
 MAX_NEVER = 200
@@ -1024,26 +1028,37 @@ def trace(entry: dict) -> None:
     prune_trace(now.date())
 
 
-def erase_trace(runs: set[int]) -> None:
-    """These runs' details were erased: their entries keep what was done, when, how long and how it ended, and lose the app
-    and whatever else the call named (`target`). Raises OSError."""
-    folder = _dir() / "trace"
+def erase_trace(gone: Callable[[int | None], bool]) -> set[int | None]:
+    """The details of the runs that are `gone` were erased (asked with None for an entry that names none): their entries
+    keep what was done, when, how long and how it ended, and lose the app and whatever else the call named (`target`).
+    Returns the runs whose entries couldn't be changed; None when a day's list couldn't be read."""
+    folder, left = _dir() / "trace", set()
     for path in sorted(folder.glob("*.jsonl")) if folder.is_dir() else ():
-        lines, changed = path.read_text().splitlines(), False
-        for at, line in enumerate(lines):
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(entry, dict) and entry.get("run_id") in runs:
-                kept = {key: value for key, value in entry.items() if key in _TRACE_KEEPS or not isinstance(value, str)}
-                changed = changed or kept != entry
-                lines[at] = json.dumps(kept | {"app": ""}, ensure_ascii=False)
-        if changed:
-            temp = path.with_suffix(".tmp")
-            with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out:
-                out.write("\n".join(lines) + "\n")
-            os.replace(temp, path)
+        named: set[int | None] = {None}
+        try:
+            # by "\n" alone, and bytes that aren't UTF-8 kept: a name in an entry can hold either
+            lines, changed = path.read_text("utf-8", errors="surrogateescape").split("\n"), False
+            named = set()
+            for at, line in enumerate(lines):
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and gone(entry.get("run_id")):
+                    kept = {key: value for key, value in entry.items() if key in _TRACE_KEEPS or not isinstance(value, str)}
+                    if kept | {"app": ""} != entry:
+                        lines[at], changed = json.dumps(kept | {"app": ""}, ensure_ascii=False), True
+                        named.add(entry.get("run_id"))
+            if changed:
+                temp = path.with_suffix(".tmp")
+                with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8",
+                               errors="surrogateescape") as out:
+                    out.write("\n".join(lines))
+                os.replace(temp, path)
+        except OSError as exc:
+            logger.warning("the Hands list of %s couldn't be erased: %s", path.stem, type(exc).__name__)
+            left |= named
+    return left
 
 
 #: The texts of an entry that say nothing of what the call was given: its run, its time, the operation and its code.

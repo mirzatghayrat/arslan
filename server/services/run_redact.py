@@ -5,8 +5,8 @@
   readable: its steps keep their short summaries.
 - The user's "erase details" (`redact_run`, `redact_all`): that, and every other text of the run's tools and cards.
   `_every_text` is the whole difference. What is left says which tool ran, when, how long and whether it worked, a code for
-  what went wrong, the usage, and what was answered to each card. The user's message, the answer in the chat and the record
-  an undo needs stay; so does the history of commands on other machines (ssh_audit).
+  what went wrong, the usage, and what was answered to each card. What the user typed, the answers in the chat and the
+  record an undo needs stay; so does the history of commands on other machines (ssh_audit).
 
 T1/T1b: an answer's copies kept for later turns (arslan_messages.tool_results: what its calls returned;
 native_turn: its turn as the model got it, turn context included) are run detail too: the sweep and
@@ -14,20 +14,25 @@ native_turn: its turn as the model got it, turn context included) are run detail
 answer row carries the run's id, run_recorder sets it at finalize). The history then replays those turns by their
 outcome lines (arslan_messages.content), as before T1.
 
+The runs it started (`started`: background jobs, sub-sessions, the turn a command's end woke) are erased with it once they
+have ended; one still going is left.
+
 An erase also holds for a run that is still going: its steps are written when it ends, and `RunRecorder.finalize` then
-erases them in the same commit (`erased_going`); its files go right after (`ended`)."""
+erases them in the same commit (`erased_going`); the rest goes right after (`ended`). What has to wait is marked on disk
+(`tool_outputs.wait`) and finished by `resume`, also after a crash."""
 from __future__ import annotations
 
 import json
 import logging
 import re
-import time
+from collections import defaultdict
 from datetime import datetime, timedelta
 
-from sqlalchemy import String, and_, cast, exists, func, literal, null, or_, select, update
+from sqlalchemy import String, and_, cast, func, literal, null, or_, select, true, update
 
 from server.db import session as db_session
-from server.db.models import ApprovalEvent, ArslanMessage, Run, RunStep
+from server.db.models import (ApprovalEvent, ArslanMessage, CompanionTask, Judgment, Run, RunStep, TaskAttempt,
+                              TaskRevision)
 from server.services import permission_store
 
 logger = logging.getLogger(__name__)
@@ -44,8 +49,8 @@ _CODE = re.compile(r"(?=.{1,40}$)(?:[a-z]+(?:[._][a-z]+)*|[A-Z]+(?:_[A-Z]+)*)")
 #: The runs erased while they were going. In memory: no run outlives this process, and one a crash cut writes no steps.
 _going: set[int] = set()
 
-_PRUNE_EVERY_S = 3600
-_last_prune = {"at": 0.0}
+#: In place of a goal, a criterion or a brief that no person typed.
+ERASED = "Erased with the run's details."
 
 
 def erased_going(run_id: int) -> bool:
@@ -54,13 +59,10 @@ def erased_going(run_id: int) -> bool:
 
 
 async def ended(run_id: int) -> None:
-    """The run ended, and what it wrote is committed: one erased meanwhile loses its files too."""
-    if run_id not in _going:
-        return
-    _going.discard(run_id)
-    _erase_files({run_id}, every_text=True)
-    async with db_session.AsyncSessionLocal() as db:
-        await db_session.drop_old_pages(db)
+    """The run ended, and what it wrote is committed: one erased meanwhile loses the rest too."""
+    if run_id in _going:
+        _going.discard(run_id)
+        await resume({run_id})
 
 
 def _without_bulk(step: RunStep) -> None:
@@ -84,25 +86,31 @@ async def _erase(db, runs, messages, cards, *, clear=_without_bulk) -> set[int]:
     return ids
 
 
-async def _every_text(db, runs, messages, cards, notices) -> set[int]:
-    """The user's erase: the sweep's, and every other text, in the same transaction. `notices`: which messages about a
-    background command's end go with these runs. `user_message` stays: it is what the user asked, and a failed turn's
-    notice finds its run by it."""
-    ids = await _erase(db, runs, messages, cards, clear=_without_texts)
-    _going.update((await db.execute(select(Run.id).where(runs, Run.status == "recording"))).scalars())
-    await db.execute(update(Run).where(runs).values(error_text=None))
-    # The run's own copy of its answer stays only where the chat shows the same text.
-    in_chat = exists(select(ArslanMessage.id).where(
-        ArslanMessage.conversation_id == Run.conversation_id,
-        func.instr(func.coalesce(ArslanMessage.display_content, ArslanMessage.content),
-                   func.trim(Run.final_output, " \n\t")) > 0))
-    await db.execute(update(Run).where(runs, Run.final_output.is_not(None), ~in_chat).values(final_output=None)
-                     .execution_options(synchronize_session=False))
-    from server.services import background_tasks
-    for notice in (await db.execute(select(ArslanMessage).where(ArslanMessage.background_end.is_not(None), notices))).scalars():
-        record = json.loads(notice.background_end)
-        notice.content = notice.display_content = f"Background command {record.get('id')} ended. {background_tasks.ERASED}"
-        notice.background_end = json.dumps({**record, "command": "", "log": None})
+async def erase(db, runs: set[int] | None) -> set[int]:
+    """The user's erase of these runs (None: every run, and what names none), in the caller's transaction: the sweep's, and
+    every other text. Returns the runs there are."""
+    def of(column, ids=None):
+        return true() if runs is None else column.in_(runs if ids is None else ids)
+    messages = of(ArslanMessage.run_id)
+    ids = await _erase(db, of(Run.id), messages, of(ApprovalEvent.run_id, [f"run:{run_id}" for run_id in runs or ()]),
+                       clear=_without_texts)
+    _going.update((await db.execute(select(Run.id).where(of(Run.id), Run.status == "recording"))).scalars())
+    await db.execute(update(Run).where(of(Run.id)).values(error_text=None))
+    # The run's own copy of its answer stays only where the chat shows the same text. One pass over the answers.
+    shown = select(ArslanMessage.run_id).join(Run, Run.id == ArslanMessage.run_id).where(messages, func.instr(
+        func.coalesce(ArslanMessage.display_content, ArslanMessage.content), func.trim(Run.final_output, " \n\t")) > 0)
+    await db.execute(update(Run).where(of(Run.id), Run.final_output.is_not(None), Run.id.not_in(shown.correlate(None)))
+                     .values(final_output=None).execution_options(synchronize_session=False))
+    await db.execute(update(Judgment).where(of(Judgment.run_id)).values(state={}, state_hash=""))
+    from server.orchestrator import turn_tools
+    for answer in (await db.execute(select(ArslanMessage).where(
+            messages, ArslanMessage.role == "arslan", ArslanMessage.display_content.is_not(None),
+            ArslanMessage.content.contains(turn_tools.OPEN)))).scalars():
+        answer.content = turn_tools.without_texts(answer.content)
+    for notice in (await db.execute(select(ArslanMessage).where(ArslanMessage.background_end.is_not(None), of(
+            func.json_extract(ArslanMessage.background_end, "$.run_id"))))).scalars():
+        erase_notice(notice)
+    await _erase_told(db, ids)
     return ids
 
 
@@ -122,40 +130,143 @@ def _codes(stored: dict | None) -> dict:
     return kept
 
 
-async def erase_run(db, run_id: int) -> set[int]:
-    """The user's erase of one run, in the caller's transaction."""
-    return await _every_text(
-        db, Run.id == run_id, ArslanMessage.run_id == run_id, ApprovalEvent.run_id == f"run:{run_id}",
-        func.json_extract(ArslanMessage.background_end, "$.run_id") == run_id)
+def erase_notice(notice: ArslanMessage) -> None:
+    """The message about a background command's end keeps that it ended, and how."""
+    from server.services import background_tasks
+    record = json.loads(notice.background_end)
+    notice.display_content = f"Background command {record.get('id')} ended. {background_tasks.ERASED}"
+    notice.content = _framed(notice.content, notice.display_content)
+    notice.background_end = json.dumps({**record, "command": "", "log": None})
 
 
-async def redact_run(run_id: int) -> str:
-    """The user's "erase details" for one run. No-op if the run doesn't exist. How its files stand is returned
-    (`_erase_files`)."""
+def _framed(before: str, text: str) -> str:
+    """`text` under the header that marked `before` as outside content: later turns still start as having read some."""
+    from server.orchestrator import untrusted
+    header = next((one for one in (untrusted.JOB_RESULT_FROM_OUTSIDE, *untrusted.USER_FRAMES) if before.startswith(one)), None)
+    return f"{header}\n{text}" if header else text
+
+
+async def _erase_told(db, ids: set[int]) -> None:
+    """What the background jobs among these runs were told to do: a goal, criteria or a sub-session's brief that a tool
+    wrote is a tool's text. What the user typed stays: a goal one of his messages there holds, with the criteria he gave
+    from the phone (`phone_reads.start_task`), and a `/goal`. A job at work still needs its own; it goes when that ends."""
+    from server.services import background_jobs, net_policy, phone_reads, side_chats, sub_sessions
+    jobs: dict[tuple[str, str], set[int]] = defaultdict(set)
+    driver = CompanionTask.privacy["driver"]
+    for task_id, conversation, runs in await db.execute(select(
+            CompanionTask.id, CompanionTask.conversation_id, TaskAttempt.run_ids).join(
+            TaskAttempt, TaskAttempt.task_id == CompanionTask.id).where(
+            driver["kind"].as_string() == "background", driver["goal"].as_boolean().is_(None))):
+        jobs[task_id, conversation].update(runs or ())
+    for (task_id, conversation), runs in jobs.items():
+        if not runs & ids or task_id in background_jobs.live():
+            continue
+        mine = (await db.execute(select(ArslanMessage).where(
+            ArslanMessage.conversation_id == conversation, ArslanMessage.role == "user"))).scalars().all()
+        first = net_policy._brief_id(conversation, [message.id for message in mine])
+        briefs = [message for message in mine if message.id == first or message.source == sub_sessions.BRIEF_SOURCE]
+        said = [" ".join((message.display_content or message.content).split()) for message in mine
+                if message not in briefs and message.source != side_chats.BACK_SOURCE]
+
+        def typed(text: str) -> bool:
+            return any(" ".join(text.split()) in one for one in said)
+        for run in (await db.execute(select(Run).where(Run.id.in_(runs)))).scalars():
+            run.user_message = run.user_message if typed(run.user_message) else ERASED
+        for revision in (await db.execute(select(TaskRevision).where(TaskRevision.task_id == task_id))).scalars():
+            spec, his = revision.spec, typed(revision.spec["instruction"])
+            revision.spec = {**spec, "instruction": spec["instruction"] if his else ERASED,
+                             "acceptance": spec["acceptance"] if his and conversation.startswith(phone_reads.TASK_PREFIX)
+                             else [_check(one) for one in spec["acceptance"]]}
+        for brief in briefs:
+            brief.content, brief.display_content = _framed(brief.content, ERASED), ERASED
+
+
+def _check(check: dict) -> dict:
+    """An acceptance check without its words: its result still says which one it is of, and how it was judged."""
+    from server.services.task_service import ANSWER_DELIVERED
+    if check.get("id") == ANSWER_DELIVERED["id"]:
+        return check
+    rule = check.get("rule") and {key: value for key, value in check["rule"].items()
+                                  if key in ("kind", "when", "locale") or isinstance(value, int)}
+    return {**check, "description": ERASED, "rule": rule or None}
+
+
+async def started(db, run_id: int) -> tuple[set[int], dict]:
+    """The runs of the work this run started that has ended, as far down as that goes, and in numbers: `ended`; `going`,
+    which an erase leaves; `older_unknown` when it started some that can't be told, since their ids name no run
+    (`background_jobs.started_by`: work from before v0.1.68, or stopped before it began)."""
+    from server.services import background_jobs
+    live = background_jobs.live()
+    jobs: dict[str, set[int]] = {job_id: set() for job_id in live}
+    for job_id, runs in await db.execute(select(TaskAttempt.task_id, TaskAttempt.run_ids).where(
+            TaskAttempt.task_id.startswith(background_jobs.BY_RUN))):
+        jobs.setdefault(job_id, set()).update(runs or ())
+    below: dict[str, set[int]] = {}
+    queue = [run_id]
+    while queue:
+        run = queue.pop()
+        for job_id, runs in jobs.items():
+            if job_id not in below and background_jobs.started_by(job_id) == run:     # each once: a circle ends
+                below[job_id] = runs
+                queue += runs
+    ended = [job_id for job_id in below if job_id not in live]
+    known = sum(background_jobs.started_by(job_id) == run_id for job_id in below)
+    calls = await db.scalar(select(func.count()).select_from(RunStep).where(
+        RunStep.run_id == run_id, RunStep.ref["tool"].as_string().in_(background_jobs.START_TOOLS), RunStep.ref["ok"].as_boolean()))
+    # a command's end from before then doesn't say whose it was, nor whether it woke a turn
+    untold = await db.scalar(select(ArslanMessage.id).join(Run, Run.conversation_id == ArslanMessage.conversation_id).where(
+        Run.id == run_id, ArslanMessage.timestamp >= Run.started_at, ArslanMessage.background_end.is_not(None),
+        func.json_type(ArslanMessage.background_end, "$.run_id").is_(None)).limit(1))
+    return set().union(*(below[job_id] for job_id in ended)), {
+        "ended": len(ended), "going": len(below) - len(ended), "older_unknown": calls > known or untold is not None}
+
+
+async def redact_run(run_id: int) -> dict:
+    """The user's "erase details" for one run, and for what it started that has ended. No-op if the run doesn't exist.
+    `outputs`: how the files stand (`_erase_files`); `started`: `started`'s numbers."""
     async with db_session.AsyncSessionLocal() as db:
-        ids = await erase_run(db, run_id)
-        await db.commit()
-        outputs = _erase_files(ids, every_text=True)
-        await db_session.drop_old_pages(db)
-    return outputs
+        below, numbers = await started(db, run_id)
+    return {"outputs": (await _redact({run_id} | below))[1], "started": numbers}
 
 
 async def redact_all() -> tuple[int, str]:
     """The same for every run. Returns how many, and how their files stand."""
-    began = time.time()
+    return await _redact(None)
+
+
+async def resume(runs: set[int] | None = None) -> None:
+    """Finish the erases that had to wait: these runs', or every one marked whose run, job and commands are over. One that
+    fails stays marked."""
+    from server.services import background_jobs, background_tasks, tool_outputs
+    try:
+        if runs is None:
+            runs = tool_outputs.waiting() - _going - background_tasks.running_runs() - background_jobs.live_runs()
+        if runs:
+            await _redact(runs)
+    except Exception as exc:  # noqa: BLE001 — whoever ends meanwhile goes on; `tidy` tries it again
+        logger.warning("a waiting erase wasn't finished: %s", type(exc).__name__)
+
+
+async def _redact(runs: set[int] | None) -> tuple[int, str]:
+    from server.services import desktop_status, lessons, look_diff
     async with db_session.AsyncSessionLocal() as db:
-        ids = await _every_text(db, Run.id.is_not(None), ArslanMessage.id.is_not(None), ApprovalEvent.id.is_not(None),
-                                ArslanMessage.id.is_not(None))
+        ids = await erase(db, runs)
+        conversations = (await db.execute(select(Run.conversation_id).where(
+            true() if runs is None else Run.id.in_(ids)).distinct())).scalars().all()
         await db.commit()
-        outputs = _erase_files(ids, every_text=True, untied_before=began)
+        for conversation in conversations:      # in memory: the last look at each window, what worked in the last turn
+            look_diff.forget(conversation)
+            lessons.forget_turn(conversation)
+            desktop_status.forget_jobs(conversation)
+        outputs = _erase_files(ids if runs is None else runs, everything=runs is None)
         await db_session.drop_old_pages(db)
     return len(ids), outputs
 
 
 async def sweep(retention_days: int) -> int:
-    """Clear runs older than *retention_days*, less strictly than the user's erase (`_every_text` is not for it).
-    retention_days <= 0 clears no run. Returns the number of runs cleared. Saved outputs past their own days go in any case."""
-    tidy_outputs(now=True)
+    """Clear runs older than *retention_days*, less strictly than the user's erase (`erase` is not for it), at start.
+    retention_days <= 0 is a no-op. Returns the number of runs cleared."""
+    from server.services import background_tasks, tool_outputs
     if not retention_days or retention_days <= 0:
         return 0
     cutoff = datetime.utcnow() - timedelta(days=retention_days)
@@ -168,50 +279,43 @@ async def sweep(retention_days: int) -> int:
             ApprovalEvent.created_at < cutoff,
             ApprovalEvent.run_id.in_(select(literal("run:") + cast(Run.id, String)).where(old))))
         await db.commit()
-        _erase_files(ids, every_text=False, untied_before=time.time() - retention_days * 86400)
+        tool_outputs.erase(ids.__contains__, keep=background_tasks.open_logs())
         await db_session.drop_old_pages(db)
     return len(ids)
 
 
 # -- files ---------------------------------------------------------------------------------------------------------------
 
-def _erase_files(runs: set[int], *, every_text: bool, untied_before: float | None = None) -> str:
-    """After the commit: these runs' saved long outputs (`tool_outputs`), and for the user's erase what else their calls left
-    outside the database. `erased`; `later` when a run or a background command of one is still going (they go when it
-    ends, a restart included); `failed` when a file stayed. Runs on the event loop without a pause, so no run and no command
-    ends in between."""
-    from server.services import background_tasks, hands_service, tool_outputs
+def _erase_files(runs: set[int], *, everything: bool = False) -> str:
+    """After the commit: what these runs' calls left outside the database (ended commands, finished jobs, the list of Hands
+    calls, saved long outputs); with `everything`, also what names no run. `erased`; `later` when a run, its job or a
+    background command of one is still going (it goes when that ends, a restart included); `failed` when something stayed:
+    what is marked is tried again (`resume`). Runs on the event loop without a pause, so none of them ends in between."""
+    from server.services import background_jobs, background_tasks, hands_service, tool_outputs
+    over = runs - _going
+    busy = runs & (_going | background_tasks.running_runs() | background_jobs.live_runs())
+
+    def gone(run: int | None) -> bool:
+        return run in over or everything and run not in _going
+    background_tasks.forget(gone)
+    background_jobs.forget(over)
+    left = hands_service.erase_trace(gone)
+    if None in left and not everything:         # it couldn't be read: whether it names one of these is unknown
+        left |= over
     try:
-        busy = _going | background_tasks.running_runs()
-        waits = runs & busy
-        tool_outputs.wait(waits | (runs & {run for _, run in tool_outputs.copies() if run is not None}))
-        left = settle(untied_before=untied_before)
-        if every_text:
-            background_tasks.forget(runs - _going)
-            hands_service.erase_trace(runs - _going)
-        return "failed" if left else "later" if waits else "erased"
-    except OSError as exc:
-        logger.warning("a run's files couldn't be erased: %s", type(exc).__name__)
+        marked = tool_outputs.wait(busy | {run for _, run in tool_outputs.copies() if run in over})
+        left |= tool_outputs.erase(gone, keep=background_tasks.open_logs())
+        marked &= tool_outputs.wait(left - {None})
+        tool_outputs.end_wait(over - busy - left)
+    except OSError as exc:                      # their folder can't be read or written
+        logger.warning("saved outputs couldn't be erased: %s", type(exc).__name__)
         return "failed"
+    return "failed" if left or not marked else "later" if busy else "erased"
 
 
-def settle(*, untied_before: float | None = None) -> set[int | None]:
-    """Delete the saved outputs of every run that waits for it (`tool_outputs.wait`) and is no longer going, but for a log
-    a background command still writes."""
+async def tidy() -> None:
+    """At start, before the sweep, and every minute from the scheduler's loop: the erases that waited, and saved outputs
+    past their days."""
     from server.services import background_tasks, tool_outputs
-    return tool_outputs.erase(tool_outputs.waiting() - _going, keep=background_tasks.open_logs(),
-                              keep_runs=background_tasks.running_runs(), untied_before=untied_before)
-
-
-def tidy_outputs(*, now: bool = False) -> None:
-    """At start, and hourly from the scheduler's loop: saved outputs older than their days go, and what an erase left
-    waiting."""
-    from server.services import background_tasks, tool_outputs
-    if not now and _last_prune["at"] and time.monotonic() - _last_prune["at"] < _PRUNE_EVERY_S:
-        return
-    _last_prune["at"] = time.monotonic()
-    try:
-        settle()
-        tool_outputs.prune(background_tasks.open_logs())
-    except OSError as exc:
-        logger.warning("saved outputs not pruned (non-fatal): %s", type(exc).__name__)
+    await resume()
+    tool_outputs.prune(background_tasks.open_logs())

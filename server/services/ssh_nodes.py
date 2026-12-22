@@ -18,7 +18,7 @@ import json
 import logging
 from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.db.models import Run, RunStep, SshAudit, SshNode
@@ -135,12 +135,15 @@ async def record(session: AsyncSession, *, host: str, username: str, command: st
 
 async def ran_in(session: AsyncSession, run_id: int) -> bool:
     """Whether the history has a command this run ran on another machine. A row names no run: it is the run's when it was
-    written in the run's conversation while an `ssh_run` step of it was at work."""
+    written in the run's conversation while an `ssh_run` step of it was at work, or, for a run that has written no steps
+    (it is going, or a crash cut it), while the run was."""
     return await session.scalar(
         select(SshAudit.id).join(Run, Run.conversation_id == SshAudit.conversation_id)
-        .join(RunStep, RunStep.run_id == Run.id)
-        .where(Run.id == run_id, RunStep.ref["tool"].as_string() == "ssh_run",
-               SshAudit.created_at.between(RunStep.started_at, RunStep.ended_at)).limit(1)) is not None
+        .outerjoin(RunStep, RunStep.run_id == Run.id)
+        .where(Run.id == run_id, or_(
+            and_(RunStep.ref["tool"].as_string() == "ssh_run", SshAudit.created_at.between(RunStep.started_at, RunStep.ended_at)),
+            and_(RunStep.id.is_(None), SshAudit.created_at.between(
+                Run.started_at, func.coalesce(Run.ended_at, datetime.utcnow()))))).limit(1)) is not None
 
 
 async def recent(session: AsyncSession, limit: int = AUDIT_PAGE) -> list[SshAudit]:

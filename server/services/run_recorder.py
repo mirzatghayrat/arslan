@@ -432,7 +432,7 @@ class RunRecorder:
                         # later waits for this commit and finds the steps (run_redact._erase).
                         await db.flush()
                         if run_redact.erased_going(self.run_id):
-                            await run_redact.erase_run(db, self.run_id)
+                            await run_redact.erase(db, {self.run_id})
                     # Residual ambiguity accepted (final review): aiosqlite may land the
                     # commit on its worker thread even when THIS await is cancelled
                     # mid-flight — _finalized would then stay False and the pre-commit arm
@@ -539,6 +539,10 @@ class RunRecorder:
             sandboxed = bool(entry.get("sandbox_denied")) and same
             if sandboxed:
                 s["detail"]["sandbox_denied"] = True        # v0.1.66 reply area: run_trace.record
+            if entry.get("code") == "time_limit" and same:
+                s["detail"]["time_limit"] = True            # whole, like the exit code below: an erase keeps them
+            if entry.get("exit_code") is not None and same:
+                s["detail"]["exit_code"] = entry["exit_code"]
             if entry.get("not_started") and same:
                 s["detail"]["not_started"] = True           # v0.1.67: run_trace.record
             ran_in = entry.get("ran_in") if same else None

@@ -652,7 +652,7 @@ async def watch_loop(*, interval: float = DEFAULT_INTERVAL,
         except Exception as exc:  # noqa: BLE001 — a tick failure must not kill the loop
             logger.warning("scheduler tick failed (non-fatal): %s", exc)
         from server.services import run_redact
-        run_redact.tidy_outputs()               # at most hourly: a saved output's seven days end though none is saved
+        await run_redact.tidy()
         if stop_event is None:
             await asyncio.sleep(interval)
         else:

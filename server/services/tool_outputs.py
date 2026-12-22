@@ -20,6 +20,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -99,38 +100,41 @@ def waiting() -> set[int]:
     return {run for _, run in _files(_WAITS)}
 
 
-def wait(runs: set[int]) -> None:
-    for run in runs:
-        (outputs_dir(create=True) / f"run{run}.erase").touch(mode=0o600)
+def wait(runs: set[int]) -> bool:
+    """Mark them. False when one couldn't be: the disk is full, or something else has the mark's name (never followed)."""
+    marked = True
+    for run in runs - waiting() if runs else ():
+        try:
+            os.close(os.open(outputs_dir(create=True) / f"run{run}.erase", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except OSError as exc:
+            logger.warning("the erase of run %s couldn't be marked: %s", run, type(exc).__name__)
+            marked = False
+    return marked
 
 
-def erase(runs: set[int], *, keep: set[Path], keep_runs: set[int], untied_before: float | None = None) -> set[int | None]:
-    """Delete these runs' copies, but for the files in `keep`, and end the wait of each run but `keep_runs`. With
-    `untied_before`, also the copies that name no run and were last written before then. Returns the runs with a copy that
-    couldn't be deleted (None: one that names no run); such a run still waits."""
+def end_wait(runs: set[int]) -> None:
+    for run in runs & waiting():
+        (outputs_dir() / f"run{run}.erase").unlink(missing_ok=True)
+
+
+def erase(gone: Callable[[int | None], bool], *, keep: set[Path]) -> set[int | None]:
+    """Delete the copies of the runs that are `gone` (asked with None for one that names no run), but for the files in
+    `keep`. Returns the runs with a copy that couldn't be deleted."""
     left: set[int | None] = set()
     for path, run in copies():
         try:
-            if path not in keep and (run in runs if run is not None else
-                                     untied_before is not None and path.lstat().st_mtime < untied_before):
+            if path not in keep and gone(run):
                 path.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("a saved output of run %s couldn't be erased: %s", run, type(exc).__name__)
             left.add(run)
-    for run in runs - keep_runs - left:
-        (outputs_dir() / f"run{run}.erase").unlink(missing_ok=True)
     return left
 
 
 def prune(keep: set[Path]) -> None:
     """What is older than RETENTION_DAYS goes, but for `keep` (a background command's log can be quiet for longer)."""
-    if outputs_dir().is_dir():
-        _prune(outputs_dir(), keep)
-
-
-def _prune(folder: Path, keep: set[Path]) -> None:
     cutoff = time.time() - RETENTION_DAYS * 86400
-    for item in folder.glob("*.txt"):
+    for item in outputs_dir().glob("*.txt"):
         try:
             if item not in keep and item.lstat().st_mtime < cutoff:
                 item.unlink()
@@ -140,9 +144,7 @@ def _prune(folder: Path, keep: set[Path]) -> None:
 
 def save(text: str, *, label: str) -> Path:
     """Write the full text; returns its path. Raises OSError on failure."""
-    from server.services import background_tasks
     path = new_path(label)
-    prune(background_tasks.open_logs())
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(text)

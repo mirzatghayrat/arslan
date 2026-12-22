@@ -51,6 +51,7 @@ import logging
 import os
 import signal
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -420,6 +421,7 @@ def _ending(task: Task) -> None:
 
 
 async def _ended(task: Task) -> None:
+    from server.services import run_redact, tool_outputs
     future = task.future
     task.ended = time.time()
     if future.cancelled():
@@ -435,7 +437,8 @@ async def _ended(task: Task) -> None:
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
     task.log.close()
-    _erase_ended(task)
+    if task.run_id in tool_outputs.waiting():       # erased while it ran: its log goes now, and its note says how it ended
+        await run_redact.resume({task.run_id})
     _write_records()
     _prune(task.conversation_id)
     _changed(task.conversation_id)
@@ -467,27 +470,13 @@ def running_runs() -> set[int]:
     return {task.run_id for task in _tasks.values() if task.state in ACTIVE and task.run_id is not None}
 
 
-def forget(runs: set[int]) -> None:
-    """These runs' details were erased: their ended commands leave the list, with what they printed. One still running
-    stays, so it can be seen and stopped, until it ends (`_erase_ended`)."""
-    for task in [task for task in _tasks.values() if task.run_id in runs and task.state not in ACTIVE]:
-        _blank(task)
-
-
-def _blank(task: Task) -> None:
-    task.erased, task.note, task.left_note, task.log.path = True, None, None, None
-    task.log.discard()
-    _tasks.pop(task.id, None)
-
-
-def _erase_ended(task: Task) -> None:
-    """It ended after its run's details were erased: its log goes now, and its note says only how it ended. While the run
-    itself goes on, both stay until that ends (`run_redact.ended`)."""
-    from server.services import run_redact, tool_outputs
-    if task.run_id not in tool_outputs.waiting() or run_redact.erased_going(task.run_id):
-        return
-    run_redact.settle()
-    _blank(task)
+def forget(gone: Callable[[int | None], bool]) -> None:
+    """The details of the runs that are `gone` were erased: their ended commands leave the list, with what they printed.
+    One still running stays, so it can be seen and stopped, until it ends (`_ended`)."""
+    for task in [task for task in _tasks.values() if gone(task.run_id) and task.state not in ACTIVE]:
+        task.erased, task.note, task.left_note, task.log.path = True, None, None, None
+        task.log.discard()
+        del _tasks[task.id]
 
 
 def how_it_ended(task: Task) -> str:
@@ -588,6 +577,10 @@ async def _post(task: Task, note: str) -> None:
     record = ended_record(task)
     message_id = await memory.add_message(task.conversation_id, "arslan", stored, display_content=shown,
                                           background_end=json.dumps(record))
+    if task.erased and record["command"]:       # its run was erased while this was being stored
+        from server.services import run_redact
+        await run_redact.resume({task.run_id})
+        shown, record = ended_note(task), ended_record(task)
     run_registry.make_emit(task.conversation_id)(protocol.message(message_id, shown, "arslan")
                                                  | {"background_task": task.id, "background_end": record})
 
@@ -609,14 +602,14 @@ async def _wake(task: Task, note: str) -> None:
     (it is inside a job), so its end wakes nothing."""
     from server.orchestrator import untrusted
     from server.services import background_jobs
-    goal = (f"{note} Look at how it went and tell the user briefly; start nothing again unless the user asked for "
-            "it to keep running.")
+    goal = ("A background command ended. Look at how it went and tell the user briefly; start nothing again unless the "
+            "user asked for it to keep running.")
     tail = task.log.tail_text()
     if tail:
         frame = untrusted.wrap_external if _online(task) else untrusted.wrap_tool_output
-        goal = f"{goal}\n\nIts last lines:\n{frame(tail)}"
+        note = f"{note}\n\nIts last lines:\n{frame(tail)}"
     try:
-        await background_jobs.start(task.conversation_id, goal, [], outside_seen=_online(task))
+        await background_jobs.start(task.conversation_id, goal, [], outside_seen=_online(task), aside=note, by_run=task.run_id)
     except Exception:  # noqa: BLE001 — the note is posted; the user's next message reads it
         logger.warning("background task %s: no turn was woken", task.id, exc_info=True)
 

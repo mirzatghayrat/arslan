@@ -407,8 +407,6 @@ class RunDetailOut(BaseModel):
     artifacts: list[dict] = Field(default_factory=list)
     run: RunOut
     steps: list[RunStepOut]
-    #: The history of commands on other machines (ssh_audit), which erasing the run's details leaves whole, has some of its.
-    ssh_history: bool = False
 
 
 class KnowledgeIn(BaseModel):

@@ -85,7 +85,10 @@ def outcome(step_detail: dict) -> dict:
     from server.orchestrator.answer_salvage import _blocked_kind
     result = _result(step_detail)
     blocked = _blocked_kind({"error": step_detail.get("error") or result.get("error")})
-    return {**({"exit_code": result["exit_code"]} if isinstance(result.get("exit_code"), int) else {}),
+    exit_code = result.get("exit_code")
+    if not result and isinstance(step_detail.get("review"), dict):
+        exit_code = step_detail["review"].get("exit")       # a long result was cut (RUN_RAW_CAP) and reads as nothing
+    return {**({"exit_code": exit_code} if isinstance(exit_code, int) else {}),
             **({"time_limit": True} if result.get("code") == "time_limit" else {}),
             **({"sandbox_denied": True} if result.get("sandbox_denied") else {}),
             **({"blocked": blocked} if blocked else {})}
@@ -93,6 +96,13 @@ def outcome(step_detail: dict) -> dict:
 
 def _kv(args: dict) -> list[list[str]]:
     return [[str(k), _short(v, 200)] for k, v in list(args.items())[:ARGS_SHOWN]]
+
+
+def _len(result: dict, *keys: str) -> int | None:
+    """How much a result holds under the first of these keys with something in it; None when none is there (an erased
+    step, or one whose long result was cut), which is not 0."""
+    held = [result[key] or "" for key in keys if key in result]
+    return max(map(len, held)) if held else None
 
 
 def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -> dict:
@@ -103,14 +113,14 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
         links = [{"title": _short(r.get("title") or r.get("url") or "", 160), "url": r.get("url") or ""}
                  for r in (result.get("results") or []) if isinstance(r, dict) and r.get("url")][:LINK_LIMIT]
         out = {"view": "search", "query": _short(args.get("query") or "", 200),
-               "count": len(result.get("results") or []), "links": links, "provider": result.get("provider")}
+               "count": _len(result, "results"), "links": links, "provider": result.get("provider")}
     elif tool == "web_extract":
         out = {"view": "page", "url": result.get("url") or args.get("url") or "",
-               "title": _short(result.get("title") or "", 200), "chars": len(result.get("text") or "")}
+               "title": _short(result.get("title") or "", 200), "chars": _len(result, "text")}
     elif tool in ("read_file", "list_dir"):
         out = {"view": "file", "path": result.get("path") or args.get("path") or "",
-               "entries": len(result.get("entries") or []) if tool == "list_dir" else None,
-               "chars": len(result.get("content") or "") if tool == "read_file" else None}
+               "entries": _len(result, "entries") if tool == "list_dir" else None,
+               "chars": _len(result, "content") if tool == "read_file" else None}
     elif tool == "write_file":
         out = {"view": "write", "path": result.get("path") or args.get("path") or "", "bytes": result.get("bytes"),
                "artifact": result.get("artifact")}
@@ -123,7 +133,7 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
                "diff": diff(str(args.get("old_string") or ""), str(args.get("new_string") or ""),
                             result.get("line") if isinstance(result.get("line"), int) else None)}
     elif tool == "search_files":
-        out = {"view": "find", "query": _short(args.get("query") or "", 200), "count": len(result.get("matches") or [])}
+        out = {"view": "find", "query": _short(args.get("query") or "", 200), "count": _len(result, "matches")}
     elif tool in ("run_command", "ssh_run"):
         output = "\n".join(x for x in (result.get("stdout"), result.get("stderr"), result.get("output")) if x)
         out = {"view": "command", "command": _short(_shell(args), TEXT_CAP),
@@ -146,7 +156,7 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
                "releases": [r.get("version") for r in (result.get("releases") or []) if isinstance(r, dict)][:5]}
     elif tool in ("recall", "conversation_search"):
         out = {"view": "recall", "query": _short(args.get("query") or "", 200),
-               "count": result.get("count") if isinstance(result.get("count"), int) else len(result.get("hits") or result.get("results") or [])}
+               "count": result["count"] if isinstance(result.get("count"), int) else _len(result, "hits", "results")}
     elif tool == "update_plan":
         from server.orchestrator.turn_plan import items_of
         # The step's own list (the frame's, kept whole by the recorder) first: args_full is cut at 2000 characters

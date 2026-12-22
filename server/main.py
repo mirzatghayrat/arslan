@@ -471,19 +471,6 @@ async def lifespan(app: FastAPI):
 
     # 0.1.48: the built-in example experts are no longer seeded — one Arslan does the work.
 
-    # Privacy retention sweep: redact sensitive/bulky run debug detail
-    # (system_prompt, injected_kb, per-step args_full/result_raw) for runs older
-    # than the configured retention window (default 30 days). Best-effort — a
-    # sweep failure must never block boot.
-    try:
-        from server.services import run_redact, settings_service
-
-        async with AsyncSessionLocal() as db:
-            retention_days = await settings_service.run_debug_retention_days(db)
-        await run_redact.sweep(retention_days)
-    except Exception as exc:  # noqa: BLE001 — retention sweep must never block boot
-        logger.warning("run debug retention sweep failed (non-fatal): %s", exc)
-
     # 0.1.52 S2: keep the judgment ledger bounded (90 days, 20k rows). Best-effort.
     try:
         from server.services import judgment
@@ -503,6 +490,20 @@ async def lifespan(app: FastAPI):
         await background_jobs.report_interrupted()
     except Exception as exc:  # noqa: BLE001 — reaper must never block boot
         logger.warning("run reaper failed (non-fatal): %s", exc)
+
+    # Privacy retention sweep: redact sensitive/bulky run debug detail
+    # (system_prompt, injected_kb, per-step args_full/result_raw) for runs older
+    # than the configured retention window (default 30 days). Best-effort — a
+    # sweep failure must never block boot. After the reaper: no run is recording any more.
+    try:
+        from server.services import run_redact, settings_service
+
+        async with AsyncSessionLocal() as db:
+            retention_days = await settings_service.run_debug_retention_days(db)
+        await run_redact.tidy()         # first the erases that waited, while their marks stand
+        await run_redact.sweep(retention_days)
+    except Exception as exc:  # noqa: BLE001 — retention sweep must never block boot
+        logger.warning("run debug retention sweep failed (non-fatal): %s", exc)
 
     # Undecryptable-key canary: if any stored BYOK provider key can't be decrypted, the
     # ARSLAN_SECRET_KEY differs from the one that stored it — EVERY such key silently reads
