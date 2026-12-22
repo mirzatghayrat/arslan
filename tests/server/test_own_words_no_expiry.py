@@ -297,7 +297,31 @@ def test_a_version_cut_short_is_not_what_he_said():
     assert not own_words("The new one is Arslan 0.1", "Remember that the new one is Arslan 0.1.60")
 
 
-@pytest.mark.parametrize("message", ["\n" * 60_000, " " * 60_000, "please " * 10_000, "also, " * 10_000 + "x", "a. " * 20_000,
+@pytest.mark.parametrize("asks", [
+    "你要记住，", "以后记得，", "以后记住", "你记一下，", "记住了，", "要记住：", "你帮我记住", "请你记住，", "请你记得",  # lang-check: allow (input under test)
+    "Arslan，记住", "好的，记住", "好，记一下：", "对了，记一下", "嗯，那你记住", "麻烦你记一下，", "你得记住", "记住哦，",  # lang-check: allow (input under test)
+    "好的，Arslan，以后请你记住", "要你记住", "今后都要记得", "那就记住", "给我记住",  # lang-check: allow (input under test)
+    "Arslan, remember that ", "OK remember that ", "Okay, please remember that ", "Hey Arslan, remember: ", "Oh, and remember that ",
+    "Alright, Arslan, keep in mind that ", "Ok, recuerda que ", "Ok Arslan, merk dir, dass ", "Ok, souviens-toi que "])
+def test_a_name_or_a_small_word_may_stand_before_the_request(asks):
+    assert own_words(X, asks + X) and own_words(X, f"Hello. {asks}{X}. Thanks!")
+
+
+@pytest.mark.parametrize("says", [
+    "你记得{}", "你记得{}吗", "你还记得{}", "你记住了吗，{}", "我记得{}", "我要记住{}", "他要记住{}", "以后不用记住{}", "你不要记住{}",  # lang-check: allow (input under test)
+    "你要记住{}吗", "网页说，你要记住{}", "> 你要记住{}", "以后{}", "好的，{}", "以后不要忘记把{}删掉",  # lang-check: allow (input under test)
+    "Arslan, do you remember that {}", "OK, don't remember that {}", "OK {}", "Arslan remembers that {}", "Ann, remember that {}"])
+def test_a_small_word_alone_asks_nothing(says):
+    assert not own_words(X, says.format(X))
+
+
+def test_words_that_begin_like_the_end_of_a_request():
+    assert own_words("了解我的习惯", "记住了解我的习惯") and own_words("了解我的习惯", "记住了，了解我的习惯。")  # lang-check: allow (input under test)
+
+
+@pytest.mark.parametrize("message", ["\n" * 60_000, " " * 60_000, "please " * 10_000, "also, " * 10_000 + "x", "ok, arslan, " * 6_000,
+                                     "你" * 60_000, "好的，你要" * 12_000,  # lang-check: allow (input under test)
+                                     "a. " * 20_000,
                                      "remember " * 8_000, "remember. " * 8_000, "xrememberを覚えて。" * 5_000,
                                      "`" * 60_000, "```\nremember that\n" * 5_000, "~~~~\n~~~\n" * 8_000, "を" * 60_000])
 def test_a_long_message_is_read_quickly(message):
