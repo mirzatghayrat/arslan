@@ -7,8 +7,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
-from server.db.models import ArslanMessage, Run
+from server.db import session as db_session
+from server.db.models import ArslanMessage, Run, RunStep
 from server.services import (artifact_store, background_jobs, desktop_status, execution_context, phone_reads,
                              run_recorder, run_registry, tool_review)
 from server.services.background_jobs import Job
@@ -250,3 +252,51 @@ def test_a_job_says_what_it_is_doing_and_which_run_it_is():
         sink({"type": "tool_call", "tool": "run_command", "target": "npm test"})
     assert (job.step, job.run_id) == ("run_command npm test", 42)
     assert job.frame()["run_id"] == 42 and job.frame()["origin"] == "mac"
+
+
+# ------------------------------------------------------------------ a name that is never copied
+
+_WRITE = {"content": "a=made-up-1\nb=made-up-2\nc=made-up-3\n"}
+_EDIT = {"old_string": "a=made-up-1\nb=made-up-2\n", "new_string": "a=made-up-1\nb=made-up-4\nc=made-up-5\n"}
+
+
+def _secret_calls(asked, resolved=None, ok=True):
+    return [(tool, {"path": asked, **args}, {"ok": ok, **({"path": resolved} if resolved else {})})
+            for tool, args in (("write_file", _WRITE), ("edit_file", _EDIT))]
+
+
+@pytest.mark.parametrize("asked, resolved, ok", [
+    (".env", ".env", True), ("sub/.npmrc", "sub/.npmrc", True), ("~/Credentials", "Credentials", True),
+    (".npmrc", "dotfiles/npm", True), ("config", "real/credentials", True),       # a link, by either name
+    ("server.key.bak", None, False)])                                               # it didn't work
+async def test_the_text_of_a_file_with_such_a_name_is_not_kept(client, asked, resolved, ok):
+    rec = await run_recorder.RunRecorder.start(conversation_id="c", spawn_name="Arslan", user_message="x", kind="host")
+    run_registry._recorders[rec.run_id] = rec
+    tee = rec.tee(lambda e: None)
+    for tool, args, result in _secret_calls(asked, resolved, ok):
+        tee({"type": "tool_call", "tool": tool, "args_summary": "{}", "target": asked})
+        tee({"type": "tool_result", "tool": tool, "ok": ok, "summary": "ok",
+             "review": tool_review.capture(tool, args, result)})
+    live = (await client.get(f"/api/v1/phone/runs/{rec.run_id}")).json()["steps"]
+    run_registry._recorders.clear()
+    await rec.finalize(summary_message_id=None, full_output="done")
+    async with db_session.AsyncSessionLocal() as db:
+        reviews = [step.detail["review"] for step in (await db.execute(
+            select(RunStep).where(RunStep.run_id == rec.run_id).order_by(RunStep.seq))).scalars()]
+    path = resolved or asked
+    assert reviews == [
+        {"kind": "write", "path": path, "bytes": 36, "lines": 3, "file_id": None, "left_out": "name"},
+        {"kind": "edit", "path": path, "added": 2, "removed": 1, "left_out": "name"}]
+    # the phone: the true counts and the row it draws as "the rest wasn't sent", never an empty change
+    got = (await client.get(f"/api/v1/phone/runs/{rec.run_id}")).json()["steps"]
+    rest = [["fold", None, None, "…"]]
+    assert [step["diff"] for step in got] == [step["diff"] for step in live] == [
+        {"path": path, "added": 3, "removed": 0, "new_file": True, "lines": rest},
+        {"path": path, "added": 2, "removed": 1, "new_file": False, "lines": rest}]
+
+
+@pytest.mark.parametrize("name", ["credentials.md", "sort.key.ts", "credentials/notes.txt"])
+def test_an_ordinary_name_keeps_its_text(name):
+    write, edit = (tool_review.capture(*call) for call in _secret_calls(name, name))
+    assert write["head"] == _WRITE["content"] and (edit["old"], edit["new"]) == tuple(_EDIT.values())
+    assert "left_out" not in write and "left_out" not in edit

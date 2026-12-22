@@ -13,6 +13,9 @@ fields only, so this key stays between the tool loop and the run recorder.
 from __future__ import annotations
 
 import re
+from pathlib import PurePath
+
+from server.services.workspace_paths import is_never_copied_name
 
 SNIPPET_CHARS = 6000        # an edit's old / new text, each
 HEAD_CHARS = 2400           # the start of a newly written file
@@ -64,8 +67,15 @@ def _line_counts(old: str, new: str) -> tuple[int, int]:
     return added, removed
 
 
+def _by_name(args: dict, result: dict) -> bool:
+    """Whether the file has a name that is never copied, as asked for or as resolved: its text isn't kept here."""
+    return any(isinstance(path, str) and is_never_copied_name(PurePath(path).name)
+               for path in (args.get("path"), result.get("path")))
+
+
 def capture(tool: str, args: dict, result: dict) -> dict | None:
-    """The review record for one finished tool call, or None for tools with nothing to show."""
+    """The review record for one finished tool call, or None for tools with nothing to show. `left_out`: "name" when a
+    write's or an edit's text isn't in it because of the file's name; the counts are of the whole text."""
     args = args if isinstance(args, dict) else {}
     result = result if isinstance(result, dict) else {}
     path = str(args.get("path") or "")[:500]
@@ -75,15 +85,18 @@ def capture(tool: str, args: dict, result: dict) -> dict | None:
         # history fetch from the capped snippet.
         old, new = (v if isinstance(v, str) else "" for v in (args.get("old_string"), args.get("new_string")))
         added, removed = _line_counts(old, new)
-        return {"kind": "edit", "path": str(result.get("path") or path)[:500],
-                "old": _text(old, SNIPPET_CHARS), "new": _text(new, SNIPPET_CHARS), "added": added, "removed": removed}
+        text = ({"left_out": "name"} if _by_name(args, result) else
+                {"old": _text(old, SNIPPET_CHARS), "new": _text(new, SNIPPET_CHARS)})
+        return {"kind": "edit", "path": str(result.get("path") or path)[:500], **text,
+                "added": added, "removed": removed}
     if tool == "write_file":
         content = args.get("content") if isinstance(args.get("content"), str) else ""
         artifact = result.get("artifact") if isinstance(result.get("artifact"), dict) else {}
         # IPB: `lines` counts the whole file, so the phone's changed-line total doesn't stop at the head.
         return {"kind": "write", "path": str(result.get("path") or path)[:500], "bytes": len(content.encode("utf-8")),
                 "lines": content.count("\n") + (1 if content and not content.endswith("\n") else 0),
-                "head": _text(content, HEAD_CHARS), "file_id": artifact.get("filename")}
+                **({"left_out": "name"} if _by_name(args, result) else {"head": _text(content, HEAD_CHARS)}),
+                "file_id": artifact.get("filename")}
     if tool == "run_command":
         from server.services import terminal_policy
         output = "\n".join(part for part in (result.get("stdout"), result.get("stderr")) if isinstance(part, str) and part)
