@@ -1339,10 +1339,10 @@ class WriteFileExecutor:
         await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
         root, walk, pin, path, err = await _pinned(args, for_write=True, make_parents=True, run_later_ok=approved,
                                                    app_data_ok=other_app)
-        no_copy = _never_kept(path, args.get("path"), root)
         if err:
-            return {**err, **no_copy}
+            return {**err, **await asyncio.to_thread(_never_kept, path, args.get("path"), root)}
         try:                                            # SBX-9: one pin from the resolution to the write
+            no_copy = await asyncio.to_thread(_never_kept, path, args.get("path"), root)
             return {**await self._write(root, pin, path, content, approved, walk, other_app, asked=args.get("path"),
                                         keep=not no_copy), **no_copy}
         finally:
@@ -1444,10 +1444,10 @@ class EditFileExecutor:
         # nothing is read, counted or snapshotted before they pass; before, only the write refused, after the read.
         await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
         root, walk, pin, path, err = await _pinned(args, for_write=True, run_later_ok=approved, app_data_ok=other_app)
-        no_copy = _never_kept(path, args.get("path"), root)
         if err:
-            return {**err, **no_copy}
+            return {**err, **await asyncio.to_thread(_never_kept, path, args.get("path"), root)}
         try:                                            # SBX-9: one pin from the resolution to the write
+            no_copy = await asyncio.to_thread(_never_kept, path, args.get("path"), root)
             return {**await self._edit(root, pin, path, old, new, approved, walk, other_app, asked=args.get("path"),
                                        keep=not no_copy), **no_copy}
         finally:

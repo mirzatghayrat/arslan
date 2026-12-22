@@ -2,6 +2,7 @@
 end date, and parts of it in the record of the run's changes (`tool_review.capture`). Neither for a name that undo's
 store doesn't copy, nor for the user's credential files. Every file here is made up."""
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -150,6 +151,21 @@ async def test_links_that_cant_be_followed_keep_nothing(ws, monkeypatch):  # noq
     assert file_tools._never_kept(ws / "a.txt", "a.txt", ws) == {"no_copy": True}
 
 
+@pytest.mark.parametrize("tool", ["write_file", "edit_file"])
+async def test_it_is_told_off_the_loop_and_a_call_that_ends_there_lets_the_folder_go(ws, monkeypatch, tool):  # noqa: F811
+    (ws / "a.txt").write_text(OLD)
+    seen, let_go, release = [], [], file_tools.root_pin.release
+
+    def ends(*_):
+        seen.append(threading.current_thread() is threading.main_thread())
+        raise RuntimeError("made up")
+    monkeypatch.setattr(file_tools, "_never_kept", ends)
+    monkeypatch.setattr(file_tools.root_pin, "release", lambda pins: let_go.extend(pins) or release(pins))
+    with pytest.raises(RuntimeError):
+        await _try(tool, "a.txt", ws / "a.txt")
+    assert seen == [False] and len(let_go) == 1
+
+
 @pytest.mark.parametrize("asked, left", [(".npmrc", True), (".npmrc ", True), ("sub/Credentials", True),
                                          ("credentials/notes.txt", False)])
 def test_a_call_the_tool_never_got_is_told_by_its_name(asked, left):
@@ -164,3 +180,5 @@ def test_the_model_and_the_salvaged_answer_are_not_told():
     tool_loop._record_tool_result("write_file", args, done, frames.append, trace, None, convo)
     assert frames[0]["review"]["left_out"] == "name" and "no_copy" not in trace[0]["sent"]
     assert "no_copy" not in answer_salvage._evidence_digest(trace)
+    said = answer_salvage._clean_findings(trace)
+    assert "plain.txt" in said and "no_copy" not in said

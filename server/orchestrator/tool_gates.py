@@ -5,6 +5,7 @@ executor. A gate answers with the refusal to record (enrolling, with its card's 
 is `command_gate.check`, which answers with its plan instead."""
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import uuid
@@ -304,11 +305,17 @@ async def _run_later_card(path: Path, conversation_id: str | None, tool_key: str
     """HR-2a: a once-only `run_later` card for this one write, in every folder (Arslan's own too) and whatever grant
     exists: no grant or rule answers the kind. A yes gives this call's executor the path (`approve_run_later`), which
     it checks again as it writes. With nobody to ask, `decide` refuses and lists it in the Inbox. ACM: the card
-    shows what is written (`_run_later_detail`)."""
+    shows what is written (`_run_later_detail`); a credential file's row in the ledger doesn't when no card was shown."""
     from server.registry import file_tools
-    from server.services import background_jobs, permissions
+    from server.services import background_jobs, permissions, tool_review
+    unseen, args = "", args or {}
+    if await asyncio.to_thread(file_tools._never_kept, path, args.get("path"), await _workspace_root_or_none()):
+        size = tool_review.capture(tool_key, args, {"no_copy": True})
+        unseen = f"{path}\n" + (f"Size: {size['bytes']} bytes" if tool_key == "write_file" else
+                                f"Lines added: {size['added']}, removed: {size['removed']}")
     decision = await permissions.decide(permissions.Request(
-        kind="run_later", target=str(path), detail=_run_later_detail(path, tool_key, args or {}), once_only=True,
+        kind="run_later", target=str(path), detail=_run_later_detail(path, tool_key, args), once_only=True,
+        unseen_detail=unseen,
         title=title or f"Write {path.name}? Another program runs it or loads it as settings later."),
         permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()))
     if not decision.allowed:
