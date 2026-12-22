@@ -355,13 +355,17 @@ class MemoryRepository:
         return proposal.id
 
     async def _dated(self, entry, write: MemoryWrite, actor: MemoryActor) -> MemoryWrite:
-        """Arslan's new words for an entry, with their review date: a date the user set is kept, any other follows the
-        rule a new entry's does (`_version_date`), whatever date the write carries. The user's own write is unchanged.
+        """Arslan's new words for an entry, with the dates they get, whatever the write carries: the entry's own
+        `valid_from` and `expires_at` (Arslan never sets either, and losing an expiry would keep alive what the user
+        wanted gone), and a review date. One the user set is kept, any other follows the rule a new entry's does
+        (`_version_date`). The user's own write is unchanged.
         A date is the rule's when it is VERSION_NOTE_REVIEW_DAYS after Arslan wrote a version of the entry or a proposal
         for it. The store keeps no mark of who set it, and the author of the current version doesn't tell: the user's
         yes, and an edit on the Memory page, carry the rule's date over."""
         if actor.origin == "user":
             return write
+        kept = {name: value.replace(tzinfo=UTC) if value else None
+                for name, value in (("valid_from", entry.valid_from), ("expires_at", entry.expires_at))}
         if entry.review_at is not None:
             ruled = entry.review_at - timedelta(days=VERSION_NOTE_REVIEW_DAYS)
             window = (ruled, ruled + _SAME_WRITE)
@@ -373,8 +377,8 @@ class MemoryRepository:
                     MemoryProposal.target_entry_id == entry.id, MemoryProposal.created_at.between(*window),
                     func.json_extract(MemoryProposal.provenance, "$.source_kind") != "user").limit(1))
             if by_rule is None:
-                return write.model_copy(update={"review_at": entry.review_at.replace(tzinfo=UTC)})
-        return write.model_copy(update={"review_at": _version_date(write)})
+                return write.model_copy(update={**kept, "review_at": entry.review_at.replace(tzinfo=UTC)})
+        return write.model_copy(update={**kept, "review_at": _version_date(write)})
 
     async def place(self, match, write: MemoryWrite, actor: MemoryActor) -> dict | None:
         """Where a write memory_merge matched goes (None: store it as a new entry). Arslan's write that says the same

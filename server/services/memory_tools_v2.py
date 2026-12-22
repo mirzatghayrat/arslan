@@ -1,7 +1,7 @@
 """Unified-memory implementation of legacy recall/remember tool names."""
 import re
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
@@ -247,9 +247,6 @@ async def remember(args, caller):
                     content=content, kind=entry.kind, scope=scope,
                     sensitivity=_flagged(args, entry.sensitivity), use_policy=entry.use_policy,
                     topic=(revision.structured_value or {}).get("topic"),
-                    valid_from=entry.valid_from.replace(tzinfo=UTC) if entry.valid_from else None,
-                    review_at=entry.review_at.replace(tzinfo=UTC) if entry.review_at else None,
-                    expires_at=entry.expires_at.replace(tzinfo=UTC) if entry.expires_at else None,
                 ), replace(actor, explicit_save_ref=None, allow_global_save=False),
                     shows=lambda entry_id: _shows(repo, ctx, entry_id))
             # The window's chat line reads the whole result (its words, sensitivity, proposal); the model is answered

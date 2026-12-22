@@ -3,7 +3,8 @@
 1. A turn that edits a note it was shown goes on: the task's own edit moves its own registered version
    (`TaskRuntime.memory_edited`), and nothing else does. Any other change to a shown entry still stops the next
    request (test_memory_inflight_revocation.py).
-2. The review date follows an edit's text by the rule a new note's does; a date the user set stays.
+2. The review date follows an edit's text by the rule a new note's does; a date the user set stays, and so do the
+   entry's start and expiry.
 """
 import asyncio
 import json
@@ -496,3 +497,30 @@ async def test_the_users_own_edit_and_yes_keep_the_date_they_carry_and_arslans_n
     assert _fresh(await _review(store, entry_id))
     await _tool(action="replace", set="notes", id=entry_id, text=UNDATED)
     assert await _review(store, entry_id) is None
+
+
+@pytest.mark.parametrize("way", ["replace", "replace, waiting", "remove", "supersede", "same", "contradicts"])
+async def test_arslans_edit_keeps_the_start_and_expiry_of_the_note(store, way):
+    """The Memory API sets both (and the v2 migration a start). A lost expiry kept a note the user wanted gone."""
+    from types import SimpleNamespace
+    start, end = datetime(2026, 1, 1, tzinfo=UTC), datetime(2032, 1, 1, tzinfo=UTC)
+    in_view = {} if way == "supersede" else {"core": "notes"}
+    async with repository() as repo:
+        note = await repo.create(MemoryWrite(content=UNDATED, kind="experience", scope=GLOBAL, valid_from=start,
+                                             expires_at=end, **in_view), USER)
+    waits = way not in ("replace", "remove")
+    if way in ("same", "contradicts"):
+        async with repository() as repo:
+            await repo.place(SimpleNamespace(id=note["id"], version=1, relation=way),
+                             MemoryWrite(content=NEW, kind="experience", scope=GLOBAL, core="notes"),
+                             MemoryActor(origin="host"))
+    elif way == "supersede":
+        await _tool("remember", action="supersede", kind="learning", target_id=f"[{note['id']} v1]", content=NEW)
+    else:
+        await _tool(external=waits, action=way.split(",")[0], set="notes", id=note["id"], text=NEW)
+    if waits:
+        await _accept(store, note["id"])
+    async with store() as db:
+        entry = await db.get(MemoryEntry, note["id"])
+        assert (entry.version, entry.valid_from, entry.expires_at) == (
+            2, start.replace(tzinfo=None), end.replace(tzinfo=None))
