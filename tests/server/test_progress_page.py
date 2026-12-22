@@ -393,6 +393,8 @@ async def test_a_card_of_a_sub_session_whose_task_is_from_before_these_days_is_s
     ({"status": "failed", "error_kind": "X", "error_text": "HTTP 429 insufficient_quota"}, "failed", "provider", "payment"),
     ({"status": "failed", "error_kind": "model_error_after_text", "error_text": "cut"}, "failed", "broke_off", None),
     ({"status": "completed", "execution_budget": {"stop_reason": "tokens"}}, "stopped", "limit", "tokens"),
+    ({"status": "cancelled", "execution_budget": {"stop_reason": "wall_seconds"}}, "stopped", "limit", "wall_seconds"),
+    ({"status": "failed", "error_kind": "X", "execution_budget": {"stop_reason": "tool_calls"}}, "stopped", "limit", "tool_calls"),
 ])
 async def test_why_a_run_ended_short_is_a_code(world, run, state, code, detail):
     await world.run(**run)
@@ -451,8 +453,8 @@ def _task(name, phase, reason, *attempts) -> list:
 ATTEMPTS = """
 status       | phase        | cut | steps                 | completed | at a limit | failed | cancelled | interrupted | recording
 running      |              |     |                       | running   | running    | failed | user      | cut         | running
-succeeded    | succeeded    |     | succeed               | done      | limit      | failed | -         | -           | -
-succeeded    | waiting_user |     | review accept         | done      | limit      | failed | -         | -           | -
+succeeded    | succeeded    |     | succeed               | done      | done       | failed | -         | -           | -
+succeeded    | waiting_user |     | review accept         | done      | done       | failed | -         | -           | -
 waiting_user | waiting_user |     | review                | done      | limit      | failed | -         | -           | -
 waiting_user | waiting_user |     | ask                   | done      | limit      | failed | -         | -           | -
 waiting_user | waiting_user |     | budget                | limit     | limit      | limit  | limit     | -           | -
@@ -460,15 +462,15 @@ waiting_user | waiting_user |     | stuck                 | blocked   | limit   
 failed       | failed       |     | fail                  | failed    | failed     | failed | -         | -           | -
 interrupted  |              | yes | recover               | cut       | cut        | failed | user      | cut         | -
 cancelled    |              |     | cancel                | user      | user       | failed | user      | cut         | running
-cancelled    | succeeded    |     | succeed restore cancel | done     | limit      | failed | -         | -           | -
+cancelled    | succeeded    |     | succeed restore cancel | done     | done       | failed | -         | -           | -
 cancelled    | waiting_user |     | review cancel         | done      | limit      | failed | -         | -           | -
 cancelled    | waiting_user |     | stuck cancel          | blocked   | limit      | blocked | -         | -           | -
 cancelled    | failed       |     | fail cancel           | failed    | failed     | failed | -         | -           | -
 cancelled    |              | yes | recover boot          | cut       | cut        | failed | user      | cut         | -
 cancelled    |              | yes | recover cancel        | cut       | cut        | failed | user      | cut         | -
 restored     |              |     | restore               | ended     | limit      | failed | user      | cut         | -
-restored     | succeeded    |     | succeed restore       | done      | limit      | failed | -         | -           | -
-restored     | waiting_user |     | review accept restore | done      | limit      | failed | -         | -           | -
+restored     | succeeded    |     | succeed restore       | done      | done       | failed | -         | -           | -
+restored     | waiting_user |     | review accept restore | done      | done       | failed | -         | -           | -
 restored     | waiting_user |     | stuck restore         | blocked   | limit      | blocked | -         | -           | -
 restored     | failed       |     | fail restore          | failed    | failed     | failed | -         | -           | -
 restored     |              | yes | recover restore       | cut       | cut        | failed | user      | cut         | -

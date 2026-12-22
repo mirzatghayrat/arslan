@@ -272,14 +272,14 @@ def _reason(code: str, detail: str | None = None, text: str | None = None) -> di
 def _ended(run, attempts: dict[int, tuple[str, dict | None]]) -> tuple[str, dict | None]:
     """A run's state and why. How its own record says it broke off stands, unless its attempt says that a limit or a block
     ended it: those reach the run as a cancel or an error. One that got to its end is as its attempt is (`_attempts`). A
-    crash reads `stopped`, as on the usage page; so does a run a limit cut short, though its status says
-    completed."""
+    crash reads `stopped`, as on the usage page; so does a run a limit cut short, though its status says completed, unless
+    its result passed the check or the user accepted it."""
     if run.status == "recording":
         return "running", None
-    state, reason = attempts.get(run.id, ("done", None))
+    state, reason = attempts.get(run.id, (None, None))
     if run.status in ("cancelled", "failed"):
         code = reason and reason["code"]
-        if code == "limit" or state == "ended" and run.stop_reason:
+        if code == "limit" or state in (None, "ended") and run.stop_reason:
             return "stopped", _reason("limit", run.stop_reason)
         if code == "blocked":
             return state, reason
@@ -292,9 +292,9 @@ def _ended(run, attempts: dict[int, tuple[str, dict | None]]) -> tuple[str, dict
             return "failed", _reason("broke_off", None, run.error_text)
         provider = _provider_problem(run.error_text)
         return "failed", _reason("provider" if provider else "error", provider, run.error_text)
-    if run.stop_reason and (state in ("done", "ended") or reason is not None and reason["code"] in ("limit", "blocked")):
+    if run.stop_reason and (state in (None, "ended") or reason is not None and reason["code"] in ("limit", "blocked")):
         return "stopped", _reason("limit", run.stop_reason)
-    return state, reason
+    return state or "done", reason
 
 
 def _provider_problem(text: str | None) -> str | None:
@@ -311,8 +311,8 @@ def _provider_problem(text: str | None) -> str | None:
 
 
 async def _attempts(db, since: datetime) -> dict[int, tuple[str, dict | None]]:
-    """How each attempt at a task ended, by its last run; one that did its part isn't in it, and one that waits for the
-    user's answer or look has. The run ends first: then the answer is checked, which can fail, be stopped or be cut.
+    """How each attempt at a task ended, by its last run; one that waits for the user's answer or look has done its part and
+    isn't in it. The run ends first: then the answer is checked, which can fail, be stopped or be cut.
 
     Read from the attempt's own events, written with every change of its status (task_repository): the first that ended it
     says how. What came after (resumed, revised, cancelled, a restart's or a backup's pass) changes the task's row and the
@@ -334,7 +334,10 @@ async def _attempts(db, since: datetime) -> dict[int, tuple[str, dict | None]]:
                    TaskAttempt.status, TaskAttempt.run_ids).join(TaskAttempt, TaskAttempt.task_id == CompanionTask.id)
             .where(CompanionTask.updated_at >= since))).all():
         kind, end = ends.get(attempt, (None, {}))
-        if not run_ids or attempt in accepted or end.get("phase") == "succeeded":
+        if not run_ids:
+            continue
+        if attempt in accepted or end.get("phase") == "succeeded":
+            out[max(run_ids)] = "done", None
             continue
         if kind is None:
             told = ("running" if status == "running" else "ended", None)
