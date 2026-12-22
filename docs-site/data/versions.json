@@ -2522,5 +2522,55 @@
       }
     ],
     "commit_count_no_merges_since_previous_tag": 46
+  },
+  {
+    "version": "v0.1.66",
+    "title": "沙箱就是边界、Claude Code 的默认做法、工具结果与图片跨轮保留",
+    "date": "2026-12-14",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-14T02:27:54Z",
+    "published_at_shanghai": "2026-12-14T10:27:54+08:00",
+    "summary": "沙箱内少问：长命令转入后台继续运行，沙箱内可以跑开发服务器，工作文件夹里撤回能覆盖的写入不再弹卡片，“完全访问”只问它的同意管不住的事；离开沙箱按每条命令询问，工作文件夹外的删除不执行。按 Claude Code 的方式调用工具，工具返回的结果和粘贴的图片跨轮保留，撤回只放回这一轮确定写过的内容。卡片放进对话里，停止会关闭卡片，只有完整显示卡片的地方才能批准。安全修复：服务的密钥、凭据文件（以遮蔽视图读取）、废纸篓、shell 启动文件和 git 配置、各自独立的临时文件夹和下载缓存、SSH 私钥不落盘、内嵌私有地址的 IPv6 写法。升级时移除旧的记忆存储。说明列出已知问题。",
+    "status": "published_stable",
+    "tagged_commit": "753c73d76f092a234b115e886f29a67c61056f9f",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66",
+        "published_at": "2026-12-14T02:27:54Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.65...v0.1.66"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 238
+  },
+  {
+    "version": "v0.1.67",
+    "title": "更安静的对话页、三种权限模式、取消美元上限、给 Claude Fable 5.2 的短提示词",
+    "date": "2026-12-22",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-22T01:45:52Z",
+    "published_at_shanghai": "2026-12-22T09:45:52+08:00",
+    "summary": "完成的一轮收成一行；输入区更小，模型菜单更短。可选的权限模式为三种：计划、只在有风险时问、完全访问。取消每个任务的美元上限。中途停下的情况更少：被截断的回复保留对话，命令最长可运行一小时，工具可以重复同一动作。已连接服务器中可能删除的工具在每个对话里按服务器问一次，在其上运行代码每次都问，自带的 Playwright 浏览器每个对话一张卡片。Claude Fable 5.2 使用短提示词，当前的 Claude 模型使用 1M 窗口；网页搜索先用模型自带的搜索；敏感记忆由一个开关控制；swiftc 可在沙箱内运行；粘贴的图片显示在你的消息里。迁移 0109 和 0110：之后 0.1.66 及更早版本无法打开数据库。",
+    "status": "published_stable",
+    "tagged_commit": "4fd55e4d15086b9b9372359c05998a3aef04b9c6",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67",
+        "published_at": "2026-12-22T01:45:52Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.66...v0.1.67"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 65
   }
 ]
