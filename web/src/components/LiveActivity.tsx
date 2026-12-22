@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LiveSteps, PlanStepSlots, RailStep, Timeline } from './reply/ProcessList';
 import PlanCard from './reply/PlanCard';
+import DotMark from './kit/DotMark';
+import type { MarkName } from './kit/dotShapes';
 import { planView } from '../lib/plan';
 import { fromSteps, neverRanWords, stepWords, type ProcessEntry } from '../lib/process';
-import { fmtSpan, rowKeys, runKeyOf, sandboxStopped } from '../lib/stepKinds';
+import { fmtSpan, iconKindOf, rowKeys, runKeyOf, sandboxStopped, type IconKind } from '../lib/stepKinds';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import type { ToolStep } from '../api/client.types';
 import type { useArslanStore } from '../stores/arslanStore';
@@ -35,17 +37,14 @@ export function turnWaitingSince(s: CardLists): number | null {
     .reduce<number | null>((a, p) => (a == null || p.at! < a ? p.at! : a), null);
 }
 
-/** The 3x3 dot matrix that pulses while a turn runs (still under reduced motion). */
-function Dots({ still }: { still: boolean }) {
-  return <span aria-hidden data-testid="live-dots" className={`ra-dots justify-self-center text-foreground ${still ? 'ra-dots--still' : ''}`}>
-    {Array.from({ length: 9 }, (_, i) => <i key={i} />)}
-  </span>;
-}
+/** The mark for each kind of tool (kit/dotShapes). A kind without a mark of its own is simply busy: the globe. */
+const MARK: Partial<Record<IconKind, MarkName>> = {
+  folder: 'look', file: 'look', edit: 'write', command: 'run', code: 'run', web: 'web', hands: 'hand', memory: 'memory', plan: 'plan',
+};
 
-/** The clock of the waiting row, in the ask colour (board Combined-1). */
-function Clock() {
-  return <svg aria-hidden width={14} height={14} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth={1.8}
-    strokeLinecap="round" className="justify-self-center text-ask"><circle cx="7" cy="7" r="5" /><path d="M7 4.5V7l1.8 1.2" /></svg>;
+/** What the top row's dots show: the tool in use now, from the program's record; between two steps, thinking. */
+export function markOf(running: Pick<ProcessEntry, 'tool'> | undefined): MarkName {
+  return (running && MARK[iconKindOf(running.tool)]) || 'think';
 }
 
 /** A finished step's mark in the window: a quiet check, a red ✕, or a dark ! for one the sandbox stopped; each named. */
@@ -66,10 +65,10 @@ function LineMark({ entry }: { entry: ProcessEntry }) {
 
 /**
  * LiveActivity — the block while a turn runs (v0.1.66 reply area, board New-4; spec section A).
- * A fixed top row: the pulsing dot matrix, the current step as one sentence with a light sweep, "第 N 步 · S 秒".
+ * A fixed top row: the dot mark of what is being done (kit/DotMark), the current step as one sentence with a light sweep, "第 N 步 · S 秒".
  * Under it a fixed-height window: each finished step one smaller grey line (its mark, sentence, seconds), at most
  * three, older ones rolling up under a top fade. A turn just started shows the top row alone. A click opens the full
- * list (board New-7). While a card waits for the user (board Combined-1) the top row is the clock, "等你确认" and how
+ * list (board New-7). While a card waits for the user (board Combined-1) the top row is the still waiting mark, "等你确认" and how
  * long it has waited, over the rail with the latest two steps; the card itself is drawn at its step by lane U2
  * (StepSlotContext). At the turn's end the block is swapped for the reply's pill (ReplyFooter): no fold animation.
  * Reduced motion: nothing moves and the title is plain text.
@@ -134,7 +133,7 @@ export default function LiveActivity({
     return (
       <div className="flex max-w-xl flex-col gap-1" data-testid="live-activity" data-state="waiting">
         <div className="grid min-h-8 grid-cols-[22px_1fr_auto] items-center gap-x-3" data-testid="live-top">
-          <Clock />
+          <DotMark mark="wait" className="justify-self-center text-ask" testId="live-wait" />
           <span className="truncate text-[14px] text-foreground" data-testid="live-title">{t('process.ra_waiting')}</span>
           <span className="whitespace-nowrap text-[12.5px] tabular-nums text-ask" data-testid="live-time">
             {t('process.ra_waited', { time: fmtSpan(now - waitingSince, t) })}</span>
@@ -159,7 +158,7 @@ export default function LiveActivity({
     <div className="flex max-w-xl flex-col gap-1" data-testid="live-activity" data-state="running">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} data-testid="live-top"
         className="grid min-h-8 w-full grid-cols-[22px_1fr_auto] items-center gap-x-3 text-left">
-        <Dots still={still} />
+        <DotMark mark={markOf(running)} className="justify-self-center text-foreground" testId="live-dots" />
         <span className="min-w-0 truncate text-[14px]" data-testid="live-title">
           <span className={still ? 'text-foreground' : 'ra-sweep'} data-sweep={still ? undefined : ''}>{title}</span></span>
         <span className="whitespace-nowrap text-[12.5px] tabular-nums text-subtle-foreground" data-testid="live-time">

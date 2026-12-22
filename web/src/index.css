@@ -2584,16 +2584,9 @@ button:disabled {
 .md-math-display { display: block; margin: 0.85em 0; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; overflow-y: hidden; }
 .md-math-display .katex-display { margin: 0; }
 
-/* v0.1.66 reply area, the running block (board New-4): a 3x3 dot matrix that pulses, the current step's sentence with
-   a light sweep, finished lines rolling up under a top fade. Reduced motion: nothing moves, the title is plain text
+/* v0.1.66 reply area, the running block (board New-4): the current step's sentence with a light sweep (its dot mark
+   is kit/DotMark), finished lines rolling up under a top fade. Reduced motion: nothing moves, the title is plain text
    (LiveActivity also drops these classes when the user asks for reduced motion). */
-.ra-dots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; width: 14px; height: 14px; }
-.ra-dots i { display: block; border-radius: 50%; background: currentColor; opacity: .25; animation: ra-dot 1.2s ease-in-out infinite; }
-.ra-dots i:nth-child(2), .ra-dots i:nth-child(4) { animation-delay: .12s; }
-.ra-dots i:nth-child(3), .ra-dots i:nth-child(5), .ra-dots i:nth-child(7) { animation-delay: .24s; }
-.ra-dots i:nth-child(6), .ra-dots i:nth-child(8) { animation-delay: .36s; }
-.ra-dots i:nth-child(9) { animation-delay: .48s; }
-.ra-dots--still i { animation: none; opacity: .6; }
 .ra-sweep {
   color: transparent;
   background: linear-gradient(100deg, var(--muted-foreground) 0%, var(--muted-foreground) 40%, var(--foreground) 50%,
@@ -2604,11 +2597,10 @@ button:disabled {
 .ra-roll { animation: ra-roll .4s ease-out; }
 .ra-window { transition: height .3s ease-out; }
 .ra-fade { background: linear-gradient(var(--background), transparent); }
-@keyframes ra-dot { 0%, 100% { opacity: .25; transform: scale(.8); } 40% { opacity: 1; transform: scale(1); } }
 @keyframes ra-sweep { 0% { background-position: 120% 0; } 100% { background-position: -100% 0; } }
 @keyframes ra-roll { from { transform: translateY(28px); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .ra-dots i, .ra-sweep, .ra-roll { animation: none; }
+  .ra-sweep, .ra-roll { animation: none; }
   .ra-window { transition: none; }
   .ra-sweep { color: var(--foreground); background: none; }
 }
