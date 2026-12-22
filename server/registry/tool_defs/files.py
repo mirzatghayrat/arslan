@@ -99,8 +99,8 @@ FILES = (
     # Spec 8.9. Where run_command isn't run (the heartbeat: nobody to ask, and not a schedule's own fire), neither is this;
     # a sub-session isn't offered it (`sub_sessions.TOOLS`).
     Tool("move_to_trash",
-         "Delete files or folders in the working folder: moves them to the Mac's Trash. Use it to delete, not rm. Up to "
-         "200 exact paths, no patterns; a folder moves whole. If it refuses an item, don't use rm, mv or a script instead.",
+         "Delete files or folders: moves them to the Mac's Trash. Use it, not rm. Outside the working folder it asks the "
+         "user once per call: list all. Up to 200 exact paths, no patterns. Don't delete what it leaves another way.",
          {"type": "object", "properties": {
              "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1},
              "why": {"type": "string", "description": "One sentence for the user."}},

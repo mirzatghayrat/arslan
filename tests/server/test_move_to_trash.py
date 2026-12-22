@@ -17,7 +17,7 @@ from server import config
 from server.api import runs as runs_api
 from server.db import session as db_session
 from server.db.models import Run, RunStep, TrashedItem
-from server.orchestrator import answer_rules, command_gate, tool_gates
+from server.orchestrator import answer_rules, command_gate
 from server.registry import tool_defs
 from server.registry.executors import EXECUTORS
 from server.services import (
@@ -714,21 +714,6 @@ async def test_a_schedules_own_fire_deletes_in_arslans_folder_as_its_rm_does(top
         command_gate._FIRE.reset(token)
     assert [i["result"] for i in out["items"]] == ["moved", "not moved"]
     assert not (own / "report.txt").exists() and (top / "notes.md").exists()
-
-
-@pytest.mark.parametrize("mode, moved", [("ask", False), ("ask_risky", True), ("full_access", True)])
-async def test_ask_every_step_waits_for_the_card(top, monkeypatch, mode, moved):
-    from types import SimpleNamespace
-
-    async def fixed(_conversation_id, check_save=False):
-        return permissions.Mode(mode, mode)
-    monkeypatch.setattr(permissions, "mode_for", fixed)
-    said = await TOOL.gate("move_to_trash", {"paths": ["notes.md"]}, SimpleNamespace(conversation_id="c1"))
-    assert (said is None) is moved
-    if not moved:
-        assert said["error"] == tool_gates.TRASH_NEEDS_CARD
-        for words in ("Nothing was moved", "Tell the user which items", "Don't use rm, mv or a script"):
-            assert words in said["error"]
 
 
 # ── what the model is told ───────────────────────────────────────────────────────────────────────────────────────────

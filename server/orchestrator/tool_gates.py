@@ -371,20 +371,42 @@ async def file_arguments_then_app_data(tool_key, args, turn: ToolTurn) -> dict |
     return refused if refused is not None else await app_data(tool_key, args, turn)
 
 
-#: "Ask every step" (kept from before, or standing in for another mode) needs the card for a list of deletes, as `rm`
-#: asks there, and that card isn't built yet: the change that brings it lifts this refusal, with a card in that mode for
-#: items inside the work folder too.
-TRASH_NEEDS_CARD = ("Nothing was moved: this conversation asks before every step, and the card that asks about a delete "
-                    "isn't there yet. Tell the user which items you want to delete and why, so they can do it themselves. "
-                    "Don't use rm, mv or a script for it.")
-
-
 async def trash(tool_key, args, turn: ToolTurn) -> dict | None:
-    """move_to_trash: what it moves needs no card (it stays in the Trash, and undo brings back what was saved), except
-    where every step asks (`TRASH_NEEDS_CARD`). Read with the save checked, so the windows hear that undo is off first."""
-    from server.services import permissions
+    """move_to_trash: one card for the whole call when an item lies outside the work folder, or where every step asks. It
+    lists every item that would move, the inside ones too, and only its yes moves them (`move_to_trash.approve`); a no
+    moves nothing. No card where all of it is inside: it stays in the Trash, and undo brings back what was saved. With
+    nobody to ask, what is inside still goes. The mode is read with the save checked, so the windows hear that undo is off
+    first."""
+    from server.orchestrator import command_gate
+    from server.services import background_jobs, card_purpose, move_to_trash, permissions
+    move_to_trash.approve(None)
     mode = await permissions.mode_for(turn.conversation_id, check_save=True)
-    return {"ok": False, "code": "needs_card", "error": TRASH_NEEDS_CARD} if mode.mode == "ask" else None
+    paths, work = args.get("paths"), await command_gate.run_folder()
+    if work is None or not isinstance(paths, list) or not 0 < len(paths) <= move_to_trash.MAX_ITEMS:
+        return None                                                              # the executor says what is wrong
+    judged = await asyncio.to_thread(move_to_trash.judge, paths, work)
+    asked = (move_to_trash.CARD, move_to_trash.INSIDE) if mode.mode == "ask" else (move_to_trash.CARD,)
+    if not any(item.verdict in asked for item in judged):
+        return None
+    listed = await asyncio.to_thread(move_to_trash.look_at, judged)
+    if not listed.seen:
+        return None
+    req = move_to_trash.request(listed, str(args.get("why") or "").strip(), await card_purpose.language())
+    if permissions.current_asker() is not None:
+        size = sum(len(item["path"]) for item in req.frame["items"])
+        if size > move_to_trash.CARD_MAX:
+            return {"ok": False, "code": "too_long_to_show",
+                    "error": f"Nothing was moved: the paths are {size} characters, more than one card can show the user "
+                             f"({move_to_trash.CARD_MAX}). Ask with fewer items in each call, or name the folder they are in."}
+    decision = await permissions.decide(req, permissions.Context(turn.conversation_id,
+                                                                 job_id=background_jobs._inside_job.get()))
+    if decision.allowed and decision.by == "user":
+        move_to_trash.approve(listed)
+        return None
+    if decision.by == "policy" and mode.mode != "ask":
+        return None                                                              # the executor moves what is inside
+    return {"ok": False, "code": "not_moved",
+            "error": f"Nothing was moved. {_declined('The user said no.', 'this delete')} {move_to_trash.NOT_BY_OTHER_MEANS}"}
 
 
 async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:

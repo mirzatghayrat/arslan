@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { AppWindow, CircleQuestionMark, Globe, LockKeyhole, Terminal, TriangleAlert, Zap } from "lucide-react";
+import { Fragment, useState } from "react";
+import { AppWindow, CircleQuestionMark, Globe, LockKeyhole, Terminal, Trash2, TriangleAlert, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { TrashItem } from "../api/client.types";
 import { AskCard, CodeBox, type AskQueuePosition } from "./kit";
 import { CONVERSATION_FIRST_KINDS, DeclineNote, RED_KINDS, ScopeChoice, lineIcon, offeredScopes, scopeToSend, scriptRiskLine, visibleScopes } from "./kit/askParts";
 
@@ -10,7 +11,9 @@ const ICONS: Record<string, typeof Globe> = { browser_site: Globe, mac_shortcut:
   run_later: TriangleAlert,
   // SBX-5b: another app's private data (once only): a file tool's one call, or one command run again. The target is
   // the app's name, the detail its path (and the command), folded.
-  app_data_file: LockKeyhole, app_data_command: LockKeyhole };
+  app_data_file: LockKeyhole, app_data_command: LockKeyhole,
+  // The delete tool: one card for its whole list (`items`), once only.
+  trash: Trash2 };
 const APP_DATA_KINDS = new Set(["app_data_file", "app_data_command"]);
 /** The Hands kinds whose card line says what is granted apart from for how long (`hands.grant.<kind>`,
  *  cut from `hands.scope.<kind>`). A Shortcut's line is only its scope, so it has none. */
@@ -34,10 +37,31 @@ const LOCALIZED_TITLES = new Set(["network", "mcp_tool"]);
  *  a yes allows (card-purposes.json `card`), by the permission kinds that write it. Such a card heads with the title;
  *  any other (an old frame with no title, a kind the server words otherwise) with the kind's own words. */
 const SERVER_HEADINGS: Record<string, readonly string[]> = { desktop_app: ["app"], browser_site: ["site"],
-  mac_script: ["app", "app_risky", "opaque", "money"] };
+  mac_script: ["app", "app_risky", "opaque", "money"], trash: ["trash"] };
+
+/** Every item a yes moves, none folded and no scroll box: its size, its last change, its whole path. Each name in a path keeps its
+ *  own writing direction, so none moves the names around it. */
+function TrashList({ items }: { items: TrashItem[] }) {
+  const { t } = useTranslation();
+  return (
+    <ul data-testid="action-items" className="grid grid-cols-[max-content_max-content_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-[10px] bg-surface-raised px-3 py-2.5 text-[12px]">
+      {items.map((item, n) => (
+        <li key={n} className="contents">
+          <span className="text-right tabular-nums text-foreground">{item.size}</span>
+          <span className="tabular-nums text-muted-foreground">{item.date}</span>
+          <span className="min-w-0">
+            <span className="block whitespace-pre-wrap font-mono text-foreground [overflow-wrap:anywhere]">
+              {item.path.split("/").map((name, i) => <Fragment key={i}>{i > 0 && "/"}<bdi>{name}</bdi></Fragment>)}</span>
+            {item.changing && <span className="block text-muted-foreground">{t("hands.trash.changing")}</span>}
+            {item.unread && <span className="block text-muted-foreground">{t("hands.trash.unread")}</span>}
+          </span>
+        </li>))}
+    </ul>
+  );
+}
 
 export default function ActionApprovalCard({ kind, target, detail, expiresAt, options, alwaysLabel, title, why, permKind,
-  preselect, serverName, stillAsks, runsCode, background, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: {
+  preselect, serverName, stillAsks, runsCode, items, background, subSession, busy, queue, onOpenContext, onConfirm, onCancel }: {
   kind: string; target: string; detail: string;
   /** SUB3: a sub-session asks (the frame's `sub_session`). */
   subSession?: boolean;
@@ -52,6 +76,8 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
   preselect?: "conversation"; serverName?: string;
   /** The tool that server's yes doesn't cover (`still_asks`), and whether the detail is code a yes runs (`runs_code`). */
   stillAsks?: string; runsCode?: boolean;
+  /** The delete tool's list (`items`). */
+  items?: TrashItem[];
   /** An answer is on its way: the card is inert (its buttons, its keys and its note). */
   busy?: boolean;
   queue?: AskQueuePosition; onOpenContext?: () => void;
@@ -99,7 +125,8 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
   // (or the target) is the heading itself, and is not said twice.
   const subject = known || !modelLine ? "" : (frameTitle || target);
   // ACM (P2): a run-later card's detail is the path and the text written, lines kept as they will be in the file.
-  const detailLine = !detail ? null : runsCode
+  const trash = kind === "trash";
+  const detailLine = trash ? <TrashList items={items ?? []} /> : !detail ? null : runsCode
     // Every line, none folded, in the order it runs: right-to-left letters don't reorder the code around them.
     ? <pre data-testid="action-code" dir="ltr" style={{ unicodeBidi: "bidi-override" }}
         className="whitespace-pre-wrap break-all rounded-[10px] bg-surface-raised px-3 py-2.5 font-mono text-[12px] text-foreground">{detail}</pre>
@@ -116,7 +143,7 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
         <span data-testid="action-title" lang={fromFrame && englishTitle ? "en" : undefined} className="min-w-0 [overflow-wrap:anywhere]">{heading}</span></span>}
       said={known && modelLine && !appData ? modelLine : null} saidTestId="action-said"
       risk={script ? scriptRiskLine(detail, t) : appData ? t("hands.appData.risk") : null}
-      destructive={red} wholeFirst={runsCode}
+      destructive={red} wholeFirst={runsCode || trash}
       // The owner (2026-12-13): an action card that pays or cannot be undone is D7 in the window's conversation.
       irreversible={red || undefined}
       // The one red card whose yes may last: an MCP server's (the owner, 2026-12-19). Its rows say what that yes covers.
@@ -147,8 +174,8 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
       extra={<DeclineNote testId="action-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(note) : onCancel())} />}
       expiresAt={expiresAt} queue={queue} busy={busy} onOpenContext={onOpenContext}
-      allowDisabled={scopeToSend(offered, scope, alwaysLabel) === undefined}
-      allowLabel={appData ? t("hands.appData.allowOnce") : t("hands.allow")} declineLabel={t("hands.deny")}
+      allowDisabled={scopeToSend(offered, scope, alwaysLabel) === undefined || (trash && !items?.length)}
+      allowLabel={appData ? t("hands.appData.allowOnce") : trash ? t("hands.trash.allow") : t("hands.allow")} declineLabel={t("hands.deny")}
       allowTestId="action-allow" declineTestId="action-deny"
       onAllow={() => onConfirm(scopeToSend(offered, scope, alwaysLabel))}
       onDecline={() => onCancel()} />

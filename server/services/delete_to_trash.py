@@ -1284,7 +1284,8 @@ def refusal(found: Reach) -> dict:
                          f"{shown(found.protected)}. Nothing was deleted.",
                 "note": "Tell the user. Don't run this delete again in another form."}
     return {"ok": False, "executed": False,
-            "error": "Not run: this deletes outside the working folder, and Arslan doesn't delete or move anything "
-                     f"there. Nothing was deleted or moved: {shown(found.outside)}.",
-            "note": "Ask the user to delete these themselves (in the Finder or Terminal), and give them the paths "
-                    "above. Don't run this delete again in another form for these paths."}
+            "error": "Not run: this deletes outside the working folder, which no command does here. "
+                     f"Nothing was deleted or moved: {shown(found.outside)}.",
+            "note": "If you have move_to_trash, use it for these paths: the user is asked once for the whole list. "
+                    "Without it, ask the user to delete these themselves (in the Finder or Terminal), and give them the "
+                    "paths above. Don't run this delete again in another form for these paths."}

@@ -1253,7 +1253,10 @@ export interface SshAuditEntry {
 /** What a confirmation card for an action asks about (0.1.45 browser / Mac;
  * 0.1.53 Mac apps through Arslan Hands; 0.1.61: looking at an app and acting in it is one
  * `desktop_app` card, for this task, the conversation or always; a risky button every time). */
-export type ActionKind = "browser_site" | "mac_shortcut" | "mac_script" | "desktop_app" | "desktop_risky";
+export type ActionKind = "browser_site" | "mac_shortcut" | "mac_script" | "desktop_app" | "desktop_risky" | "trash";
+
+/** One line of the delete tool's card. `changing`: a yes covers the folder, whatever is in it then. `unread`: part of it can't be read. */
+export interface TrashItem { size: string; date: string; path: string; changing?: boolean; unread?: boolean }
 
 /** 0.1.61 §A4: what a card from the permission layer carries (server permissions._ask). All absent
  *  on an old frame, which is shown and answered exactly as before. `expires_at` is Unix seconds. */
@@ -1270,6 +1273,8 @@ export interface CardV2Fields {
   still_asks?: string;
   /** The detail is code that the yes runs on this Mac: drawn as code, all of it. */
   runs_code?: boolean;
+  /** The delete tool's card: every item a yes moves to the Trash, as the card shows it (sizes in the user's words). */
+  items?: TrashItem[];
   /** The model's one-line reason, if any: for a kind the card has no words for, it is the question (spec §A4). */
   why?: string;
   expires_at?: number;
