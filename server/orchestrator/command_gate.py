@@ -14,7 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from server.orchestrator.tool_gates import _declined, _unattended
+from server.orchestrator.tool_gates import _not_run, _unattended
 from server.orchestrator.turn_state import ToolTurn
 
 
@@ -212,7 +212,7 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
 
     Returns {"offline": bool, "note": str} or {"refused": model text}."""
     from server.orchestrator import untrusted as _untrusted
-    from server.services import background_jobs, command_sandbox, permissions, task_service
+    from server.services import approvals, background_jobs, command_sandbox, permissions, task_service
     if not _untrusted.external_seen():
         return {}
     if unwrapped:
@@ -235,7 +235,8 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
         decision = await permissions.decide(request, permissions.Context(
             conversation_id, job_id=background_jobs._inside_job.get()))
         return {} if decision.allowed else {
-            "refused": decision.model_text or "the user did not allow this Shortcut to use the network"}
+            "refused": decision.model_text or "the user did not allow this Shortcut to use the network",
+            **approvals.unanswered()}
     wrapped = command_sandbox.available()
     inside = sandbox_on and not run_outside and wrapped
     # NET-a: online in the sandbox, judged at the proxy; a scheduled fire stays offline below (ASK1-b, the docstring).
@@ -255,7 +256,8 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
         permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()))
     if decision.allowed:
         return {}
-    return {"refused": decision.model_text or "the user did not allow this command to use the network"}
+    return {"refused": decision.model_text or "the user did not allow this command to use the network",
+            **approvals.unanswered()}
 
 
 def _network_card_due(command: str, args: dict, *, sandboxed: bool = False) -> bool:
@@ -424,7 +426,7 @@ async def _git_config(args: dict, conversation_id: str | None) -> bool | dict:
     """HR-1b: whether this command runs under the git_config grant (stored: every sandboxed command, no card; a failed
     lookup is none), or the refusal the model reads. Otherwise only `git_config: true` with a why asks: one card."""
     from server.orchestrator import untrusted as _untrusted
-    from server.services import background_jobs, permissions
+    from server.services import approvals, background_jobs, permissions
     context = permissions.Context(conversation_id, job_id=background_jobs._inside_job.get())
     request = _git_config_request()
     try:
@@ -444,7 +446,8 @@ async def _git_config(args: dict, conversation_id: str | None) -> bool | dict:
     decision = await permissions.decide(replace(request, why=why), context)
     if decision.allowed:
         return True
-    return {"ok": False, "error": decision.model_text or "the user did not let git update this repository's settings"}
+    return {"ok": False, "error": decision.model_text or "the user did not let git update this repository's settings",
+            **approvals.unanswered()}
 
 
 #: HR-2b: a `git add` or `git commit` in the text, generously (a false positive is one more card in a marked
@@ -457,7 +460,7 @@ async def _git_refused_card(command: str, conversation_id: str | None) -> dict |
     its next `git add` or `git commit` asks first: one card, this time only (kind `git_refused`, never automatic; the
     island never answers it; with nobody to ask it is refused and listed in the Inbox). The risk it names: a commit
     over a half-updated tree. The user's answer, yes or no, clears the mark. None: it runs."""
-    from server.services import background_jobs, command_sandbox, permissions
+    from server.services import approvals, background_jobs, command_sandbox, permissions
     key = conversation_id or ""
     if key not in command_sandbox.GIT_REFUSED_IN or not _ADD_OR_COMMIT.search(command):
         return None
@@ -474,7 +477,8 @@ async def _git_refused_card(command: str, conversation_id: str | None) -> dict |
     if decision.allowed:
         return None
     return {"ok": False, "error": decision.model_text or "the user did not let git add or commit yet: an earlier git "
-                                                          "command left some files not updated; check git status"}
+                                                          "command left some files not updated; check git status",
+            **approvals.unanswered()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -559,7 +563,7 @@ async def _app_data(d: "_Draft", args: dict, confirm_command, conversation_id: s
                                                          "Nothing ran."}
     if d.run_outside or not d.confined:
         return None
-    from server.services import background_jobs, command_sandbox, permissions
+    from server.services import approvals, background_jobs, command_sandbox, permissions
     from server.ws import protocol
     found = command_sandbox.app_data_entry(Path(raw.strip()).expanduser())
     if found is None:
@@ -582,7 +586,8 @@ async def _app_data(d: "_Draft", args: dict, confirm_command, conversation_id: s
     if decision.allowed and decision.by == "user":
         return folder
     return {"ok": False, "executed": False,
-            "error": decision.model_text or f"the user did not let this command read {app}'s private data"}
+            "error": decision.model_text or f"the user did not let this command read {app}'s private data",
+            **approvals.unanswered()}
 
 
 def _run_later_refused(targets) -> dict:
@@ -1093,8 +1098,7 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     once = {"once": True} if routed else {}           # S1-R1: a routed card is this time only
     if not await confirm_command(command, argv, sandbox="outside", why=why, **once, **d.net_kw, **_delete_kw(d, True),
                                  **({"run_later": d.later_line} if d.later_line else {})):
-        result = {"ok": False, "error": _declined("user declined running this command outside the sandbox", "running this command outside the sandbox")}
-        return result
+        return _not_run("user declined running this command outside the sandbox", "running this command outside the sandbox")
     d.run_outside = True
     # ⓪Plan review, fix 2: the network is answered only by the user's own click on this card (as below for
     # the command's card), never by whatever else let the command out.
@@ -1146,8 +1150,7 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
                                      **({"run_later": d.later_line} if d.lift and d.later_line else {}),
                                      **({"let_out": True} if d.outside else {}))   # v0.1.66: it runs outside already
     if not approved:
-        result = {"ok": False, "error": _declined("user declined this command", "this command")}
-        return result
+        return _not_run("user declined this command", "this command")
     # S2a-1 (the user, via ⓪Plan): only an explicitly recorded click unlocks the bare run — decide's
     # record of this card, answered by the user. Nothing recorded (a yes from any other path) keeps
     # the command wrapped.
@@ -1173,8 +1176,7 @@ async def _network(d: _Draft, args: dict, conversation_id: str | None) -> dict |
         if kept:
             d.network = {**d.network, "note": " ".join(filter(None, (kept, d.network.get("note"))))}
     if d.network.get("refused"):
-        result = {"ok": False, "error": d.network["refused"]}
-        return result
+        return {"ok": False, "error": d.network["refused"], **({"code": d.network["code"]} if "code" in d.network else {})}
     # NET-b: the pre-flight, beside NET-a's rule above (`_network_after_outside_content`, `_where_it_runs`):
     # a command that will run online in the sandbox, through the proxy that judges each site (not offline, not let out
     # of the sandbox, not bare), asks NET-a's card up front for a site its text names that only outside content named.

@@ -281,6 +281,15 @@ async def test_a_no_on_the_network_card_runs_nothing(tmp_path, runs, cards):
     cards["answer"] = False
     out = await _verify(_project(tmp_path), network=True)
     assert runs == [] and (out["ok"], out["executed"]) == (False, False) and "said no" in out["error"]
+    assert out["code"] == "network_refused"
+
+
+async def test_nobody_answering_the_network_card_is_not_a_no(tmp_path, runs, monkeypatch):
+    async def expired(_request, _context):
+        return permissions._done(permissions.Decision(False, "expired", model_text="nobody answered"))
+    monkeypatch.setattr(permissions, "decide", expired)
+    out = await _verify(_project(tmp_path), network=True)
+    assert runs == [] and (out["executed"], out["code"], out["error"]) == (False, "no_answer", "nobody answered")
 
 
 async def test_an_allowed_network_with_no_proxy_runs_nothing(tmp_path, runs, cards, monkeypatch):

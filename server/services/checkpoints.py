@@ -995,6 +995,31 @@ def changes(run_id: int, not_before: float) -> dict | None:
     return {"paths": out, "undone": bool(data.get("restored_at")), "legacy": legacy}
 
 
+#: INB7-c3: the tools whose first call in a run saves its folder.
+SAVING_TOOLS = ("write_file", "edit_file", "run_command")
+
+
+def not_before(run) -> float:
+    """A run's start, as `summary`, `changes` and `state` take it: a copy made before it is an earlier run's."""
+    return run.started_at.replace(tzinfo=timezone.utc).timestamp() - 1
+
+
+def state(run_id: int, not_before: float) -> tuple[str, dict]:
+    """How this ended run's copies stand (GET /runs/{id}/changes names each word), with `changes` when they can be listed;
+    `missing` when it has none, or an earlier run's. File reads: off the event loop."""
+    data = manifest(run_id)
+    if data is None or data["created_at"] < not_before:
+        return "missing", {}
+    roots = data.get("roots") or []
+    if roots and all(entry.get("skipped") for entry in roots):
+        return "not_saved", {}
+    if any(entry.get("skipped") is None and entry.get("finished") is None for entry in roots):
+        # Being finished only while this process holds it; else finish will never run (⓪Plan's re-check of PR 629).
+        return ("finishing" if holding(run_id) else "interrupted"), {}
+    found = changes(run_id, not_before) or {"paths": [], "undone": False}
+    return ("kept" if found["paths"] else "none"), found
+
+
 def _legacy(data: dict) -> bool:
     """Recorded before v0.1.66: no `by` on a folder it finished. Its undo and its list stay as they were."""
     return any(entry.get("finished") is not None and "by" not in entry for entry in data["roots"])

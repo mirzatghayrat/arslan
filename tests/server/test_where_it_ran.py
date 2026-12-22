@@ -1,4 +1,4 @@
-"""v0.1.67: a step that ran a program for the model says where it really ran (`run_trace.note_ran`), so the progress page
+"""v0.1.68: a step that ran a program for the model says where it really ran (`run_trace.note_ran`), so the progress page
 can count what ran outside the sandbox. With the sandbox off no ledger row is written, and a ledger row says "allowed",
 not "ran": the mark comes from the runner, once the program has started. The programs here are real; the wrapper is a
 stand-in (`env`), so the tests say the same on a machine without seatbelt."""

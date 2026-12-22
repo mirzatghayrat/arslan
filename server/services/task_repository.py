@@ -381,7 +381,7 @@ class TaskRepository:
         await self._advance(row, "state_changed", changes={
             "phase": phase, "results": [result.model_dump(mode="json") for result in results],
             "pause_reason": reason,
-        })
+        }, payload={"reason": reason})         # the row's is overwritten by what the user does next
         if phase != "verifying":
             attempt = await self.db.get(TaskAttempt, attempt_id)
             attempt.status, attempt.ended_at = phase, datetime.utcnow()

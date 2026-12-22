@@ -473,8 +473,10 @@ Cost: W4 rises by one point for the eval set. The total is about 31.
   deletes is not visible before it runs). This is the owner's trade-off; it goes on the owner's list for v0.1.68
   with the undo surfaces of W9, and is recorded here as a known limit until then.
   Corrected on 2026-12-22: at v0.1.67 the undo sheet did not list them; it names them from the change recorded in
-  section 8.8 of `docs/specs/2026-12-22-0167-results-0168-decisions.md`. The owner's decision there: still no copy,
-  and the sheet says before the click what will not come back.
+  section 8.8 of `docs/specs/2026-12-22-0167-results-0168-decisions.md`. Still no copy, and the sheet says before
+  the click what will not come back. Reworded on 2026-12-22: an earlier wording here called that the owner's
+  decision. He was told, with the price (a deleted file of this kind is gone), and did not object; he has not
+  decided it in words.
 
 - **MCP tools that may change or delete, in Full access (owner, 2026-12-19): asked once per server per
   conversation.** The owner's list of 2026-11-14 and the window's text said Full access runs these without asking;

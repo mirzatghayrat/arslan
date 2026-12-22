@@ -192,7 +192,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
                                           expired=approvals.LAST_OUTCOME.get() == "expired")
     if not decision.get("approved"):
         outcome = approvals.LAST_OUTCOME.get() or "declined"
-        return {"ok": False, "declined": True,
+        return {"ok": False, "declined": True, "executed": False, **approvals.unanswered(),
                 "note": f"The user did not import them ({outcome}), and nothing was stored. Do not propose it again now."}
     kept = set(decision.get("kept") or [])
     saved = not_saved = 0
