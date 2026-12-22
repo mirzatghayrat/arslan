@@ -65,11 +65,27 @@ def typed_just_now(frame: dict, now: datetime | None = None) -> bool:
     present: until the Bridge passes it (Q1b), a phone turn is not present and its "about you" entries wait."""
     if frame.get("source") != "phone":
         return True
-    try:
-        sent = datetime.fromisoformat(str(frame.get("sent_at") or "").replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    if sent.tzinfo is None:
+    sent = _sent_at(frame)
+    if sent is None:
         return False
     age = (now or datetime.now(timezone.utc)) - sent
     return -CLOCK_SKEW <= age <= FRESH_FOR + CLOCK_SKEW
+
+
+def _sent_at(frame: dict) -> datetime | None:
+    try:
+        sent = datetime.fromisoformat(str(frame.get("sent_at") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return sent if sent.tzinfo is not None else None
+
+
+def said_at(frame: dict) -> datetime | None:
+    """When the user sent this `user_message` frame, as it arrives (naive UTC, as the store's times): now, or its own
+    `sent_at` when that is earlier (it waited on the phone, or in a window with no connection). None when a phone's
+    says nothing: it may be hours old. It can be stored much later still (a turn runs), and a memory deleted in
+    between must not come back from it (memory_history.mark_sent_before)."""
+    now, sent = datetime.now(timezone.utc), _sent_at(frame)
+    if sent is None and frame.get("source") == "phone":
+        return None
+    return min(now, sent or now).astimezone(timezone.utc).replace(tzinfo=None)

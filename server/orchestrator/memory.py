@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime
 
 from sqlalchemy import select, update
 
@@ -148,9 +149,11 @@ async def add_message(
     tool_results: str | None = None,
     native_turn: str | None = None,
     background_end: str | None = None,
+    said_at: datetime | None = None,
 ) -> int:
     """Append an arslan_messages row; return its id. `run_id` on a user message: one sent while that run
-    was working, which it read mid-turn (K9b); the turn's own first message has none.
+    was working, which it read mid-turn (K9b); the turn's own first message has none. `said_at` on a user message: when
+    it was sent, which can be long before now (memory_history.mark_sent_before); None: not known.
 
     Never into a deleted conversation (SIDE-1, #910 review): the row goes in by one statement that reads the
     conversation's tombstone itself (`sub_sessions.tombstone`), and refuses with MemoryError `conversation_deleted`
@@ -175,6 +178,9 @@ async def add_message(
     ).returning(ArslanMessage.id)
     async with db_session.AsyncSessionLocal() as db:
         message_id = await db.scalar(statement)
+        if role == "user" and message_id is not None:
+            from server.services.memory_history import mark_sent_before
+            await mark_sent_before(db, conversation_id, message_id, said_at)
         await db.commit()
     if message_id is None:
         from arslan.companion.memory import MemoryError

@@ -16,10 +16,9 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Integer, cast, delete, exists, func, or_, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import aliased
 
 from arslan.companion.content_policy import normalized_memory
 from arslan.companion.design import reference_data
@@ -183,35 +182,44 @@ class MemoryRepository:
             observed_at=datetime.utcnow(),
         ))
 
+    async def _said_at(self, write: MemoryWrite, actor: MemoryActor) -> datetime | None:
+        """When the user said what this write holds, for the two that go by it: what is noticed in the user's words, and
+        what the user asks to remember, in the message's own words or in others that name the same thing (what the model
+        adds on its own comes from all it read). None for any other write, and when it isn't known."""
+        from arslan.companion.memory_relevance import terms
+        from server.services.memory_history import sent_before_a_delete
+        asked = actor.origin == "host" and actor.explicit_save_ref is not None
+        if actor.source_message_id is None or not (asked or actor.origin == "extractor"):
+            return None
+        said = (await self.db.execute(select(ArslanMessage.timestamp, ArslanMessage.content).where(
+            ArslanMessage.id == actor.source_message_id, ~sent_before_a_delete()))).first()
+        if said is None or (asked and not terms(write.content) & terms(said.content)):
+            return None
+        return said.timestamp
+
     async def _not_suppressed(self, write: MemoryWrite, actor: MemoryActor):
+        """Refuses what would bring a deleted memory back. Its text is refused in its scope, and its message and run
+        never teach again. Its conversation and task teach nothing said up to the delete, as the history leaves that out
+        (memory_history.suppressed_message). What the user asks to remember after the delete is saved, that text too."""
         digest = await self.digest(write.content)
-        suppressed = await self.db.scalar(select(MemoryDeletion.id).where(
+        said = await self._said_at(write, actor)
+        deleted = select(MemoryDeletion.id).where(
             MemoryDeletion.content_digest == digest,
             MemoryDeletion.scope_kind == write.scope.kind,
             MemoryDeletion.scope_key == (write.scope.id or ""),
-        ).limit(1))
-        if suppressed:
+        )
+        if said is not None and actor.origin == "host":
+            deleted = deleted.where(MemoryDeletion.created_at >= said)
+        if await self.db.scalar(deleted.limit(1)):
             raise MemoryError("memory_previously_deleted")
         if actor.origin != "user":
-            # A deleted entry's message and run never teach again; its conversation and task teach nothing said up to
-            # the delete, as the history leaves that out (memory_history.suppressed_message). Only what is noticed in
-            # the user's words goes by the time of their message. What Arslan writes comes from all it read: refused.
-            # With the entry's message gone from the history (its turn undone, its conversation deleted), the same words
-            # sent again can't be told (turn_facts._said_before_a_delete): refused for good.
-            said, of_entry = None, aliased(MemorySuppression)
-            gone = exists().where(
-                of_entry.entry_id == MemorySuppression.entry_id, of_entry.source_kind == "message_id",
-                ~exists().where(ArslanMessage.id == cast(of_entry.source_id, Integer)))
-            if actor.origin == "extractor" and actor.source_message_id is not None:
-                said = await self.db.scalar(select(ArslanMessage.timestamp).where(
-                    ArslanMessage.id == actor.source_message_id))
             source_tests = []
             for kind, value in (("message_id", actor.source_message_id), ("task_id", actor.task_id),
                                 ("run_id", actor.source_run_id), ("conversation_id", actor.conversation_id)):
                 if value is not None:
                     test = (MemorySuppression.source_kind == kind) & (MemorySuppression.source_id == str(value))
                     if said is not None and kind in ("task_id", "conversation_id"):
-                        test &= or_(MemorySuppression.cutoff_at >= said, gone)
+                        test &= MemorySuppression.cutoff_at >= said
                     source_tests.append(test)
             if source_tests and await self.db.scalar(select(MemorySuppression.entry_id).where(
                 or_(*source_tests)).limit(1)):
@@ -900,8 +908,9 @@ class MemoryRepository:
         for digest in digests:
             await self.db.execute(sqlite_insert(MemoryDeletion).values(
                 id=_id(), instance_id=state.instance_id, entry_id=entry_id, epoch=state.deletion_epoch,
-                content_digest=digest, scope_kind=entry.scope_kind, scope_key=entry.scope_id or "",
-            ).on_conflict_do_nothing())
+                content_digest=digest, scope_kind=entry.scope_kind, scope_key=entry.scope_id or "", created_at=now,
+            ).on_conflict_do_update(index_elements=["instance_id", "content_digest", "scope_kind", "scope_key"],
+                                    set_={"created_at": now}))              # deleted again: the newest delete counts
         suppressions = {(key, str(value)) for source in sources for key, value in source.source_ref.items()
                         if key in {"task_id", "message_id", "conversation_id", "run_id"} and value is not None}
         for kind, source_id in suppressions:

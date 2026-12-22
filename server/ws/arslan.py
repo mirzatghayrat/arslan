@@ -396,6 +396,8 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                 t = data.get("type") if isinstance(data, dict) else None
                 if t in ("ping", "pong"):
                     continue
+                if t == "user_message":        # kept on the frame through every wait until the message is stored
+                    data = {**data, "_said_at": presence.said_at(data)}
                 if isinstance(data, dict) and message_source(data) == "phone" and await phone_view_only(conversation_id):
                     # SUB5f: on a sub-session's socket, nothing the phone sends does anything: ahead of answering a
                     # card, reaching a running turn (steering) or starting one. Its message is told why. A child's card
@@ -796,6 +798,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                                                    images=images or None,
                                                    source=message_source(data),
                                                    from_side_chat=_from_side_chat(data),
+                                                   said_at=data.get("_said_at"),
                                                    confirm_command=confirm_command,
                                                    confirm_workspace_write=confirm_workspace_write,
                                                    confirm_schedule=confirm_schedule),

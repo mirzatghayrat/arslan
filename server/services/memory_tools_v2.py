@@ -179,6 +179,16 @@ def _own_edits(ctx, edits) -> None:
         runtime.memory_edited(edits)
 
 
+def _refused(exc: MemoryError) -> dict:
+    """The model tells the user what a refusal says. After a delete it said "not possible", and the noticing step, which
+    goes by when the user said it, then kept the same thing."""
+    if exc.code not in {"memory_source_deleted", "memory_previously_deleted"}:
+        return {"ok": False, "code": exc.code}
+    return {"ok": False, "code": exc.code, "note": "This tool did not save it: a memory was deleted here. What the user "
+            "says in their own words can still be remembered after your reply, and a line under it says so. Tell them "
+            "neither that it was saved nor that it can't be."}
+
+
 async def remember(args, caller):
     from server.orchestrator import untrusted
     ctx = await _context(caller)
@@ -264,7 +274,7 @@ async def remember(args, caller):
             _tell_the_window(ctx, window)
         return out
     except MemoryError as exc:
-        return {"ok": False, "code": exc.code}
+        return _refused(exc)
     except ValidationError:
         return {"ok": False, "code": "invalid_memory_input"}
 
@@ -446,6 +456,6 @@ async def note(args, caller):
             await pc.record_returned(ctx, [result])
         return out
     except MemoryError as exc:
-        return {"ok": False, "code": exc.code}
+        return _refused(exc)
     except ValidationError:
         return {"ok": False, "code": "invalid_memory_input"}
