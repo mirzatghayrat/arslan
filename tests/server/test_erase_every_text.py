@@ -1,5 +1,5 @@
 """The user's "erase details": afterwards no text of the run's tools or cards can be read back by any read path, nor found
-in the database's files, and its saved long outputs are gone. The retention sweep stays weaker (`_every_text`)."""
+in the database's files, and its saved long outputs are gone. The retention sweep stays weaker (`run_redact.sweep`)."""
 import asyncio
 import json
 import os

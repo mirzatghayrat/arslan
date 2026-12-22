@@ -527,7 +527,7 @@ def _a_yes_to_every_card():
 @pytest.mark.usefixtures("_a_yes_to_every_card")
 async def test_a_tool_error_echoing_the_servers_key_is_masked_wherever_it_goes(execution_db, monkeypatch):
     """F3 (review I-2, P4): the executor masks both failure texts — a tool's own error and a failed
-    call — before it stores them and before the model reads them. The server's own key reaches
+    call — before the model reads them, and stores only which kind it was. The server's own key reaches
     neither mcp_servers.last_error, the server list, the Capabilities rows, the /connect fallback
     nor the tool result in plain form."""
     from server.mcp import executor
@@ -540,20 +540,21 @@ async def test_a_tool_error_echoing_the_servers_key_is_masked_wherever_it_goes(e
 
     async def call_failed(server, name, args):
         raise RuntimeError(f"upstream rejected {secret}")
-    for fake, said in ((tool_error, "invalid key ****"), (call_failed, "upstream rejected ****")):
+    for fake, said, kind in ((tool_error, "invalid key ****", "the tool answered with an error"),
+                             (call_failed, "upstream rejected ****", "failed (RuntimeError)")):
         monkeypatch.setattr(session.manager, "call_tool", fake)
         out = await executor.MCPProxyExecutor(1, "t").execute({})
         assert out["ok"] is False and said in out["error"] and secret not in out["error"]
         async with execution_db() as db:
             stored = (await db.get(MCPServer, 1)).last_error
-        assert said in stored and secret not in stored
+        assert stored.endswith(f"call_tool t: {kind}")
     async with execution_db() as db:
         (await db.get(MCPServer, 1)).status = "error"          # a row the Capabilities page details
         await db.commit()
     (listed,) = await mcp_service.list_servers()
     rows = {r["key"]: r for r in await capability_list._mcp_rows()}
     served = [listed["last_error"], rows["mcp:1"]["detail"], await mcp_service.last_error_text(1)]
-    assert all("****" in text and secret not in text for text in served)
+    assert all("failed (RuntimeError)" in text and secret not in text for text in served)
 
 
 async def test_the_boot_reset_retry_spares_a_ready_this_process_wrote(execution_db, own_supervisor, monkeypatch):

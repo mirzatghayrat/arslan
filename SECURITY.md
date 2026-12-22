@@ -304,7 +304,7 @@ What stays is which tool ran, when, how long, whether it worked and a code for w
 
 Copies made from the run elsewhere are not reached: a task's results, checkpoints, events and evidence, a sub-session's own title, events, noticed items, lessons, memories and summaries made from it, permissions you gave (one given "in this conversation" can hold a whole command), and a project's notes of what was done. Nor is what the run made: files, notes, schedules, skills, and the files under `goal-outputs/`; nor the agent browser's profile, the lines Arslan and its MCP servers wrote to their log files, or what is on screen or in memory until the window or the app closes. Backups keep what they held when they were made: Arslan keeps its newest 3 automatic upgrade backups and never deletes one you made.
 
-Deleted text is overwritten in the database file, not only unlinked. While another program or a long read holds the database open, its write-ahead log can keep the old text until that ends; text freed by a version before 0.1.68 can remain in the file until its space is reused. The automatic retention (30 days unless you change it) is less strict: it leaves each step's short summary, and goals and briefs.
+Deleted text is overwritten in the database file, not only unlinked. While another program or a long read holds the database open, its write-ahead log can keep the old text until that ends; text freed by a version before 0.1.68 can remain in the file until its space is reused. The automatic retention (30 days unless you change it) is less strict: it leaves each step's short summary, goals and briefs, the list of its tools, and what a judgment was given.
 
 ## Reporting a vulnerability
 

@@ -1,10 +1,10 @@
 """Clearing what a run's details say, at two strengths. Neither deletes a run, and both can be repeated.
 
 - The retention sweep (`sweep`): the prompt and the knowledge put into it, each step's full input and output (the
-  phone's excerpt of them too), the answer's copies kept for later turns, the texts of the cards the run asked, and its long outputs' saved copies. The run stays
-  readable: its steps keep their short summaries.
+  phone's excerpt of them too), the answer's copies kept for later turns, the texts of the cards the run asked, and its
+  long outputs' saved copies. The run stays readable: its steps keep their short summaries.
 - The user's "erase details" (`redact_run`, `redact_all`): that, and every other text of the run's tools and cards.
-  `_every_text` is the whole difference. What is left says which tool ran, when, how long and whether it worked, a code for
+  `erase` is the whole difference. What is left says which tool ran, when, how long and whether it worked, a code for
   what went wrong, the usage, and what was answered to each card. What the user typed, the answers in the chat and the
   record an undo needs stay; so does the history of commands on other machines (ssh_audit).
 
