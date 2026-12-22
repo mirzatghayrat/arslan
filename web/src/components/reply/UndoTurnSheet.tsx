@@ -176,8 +176,10 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
     if (!left && !skipped.length) toast(short);
     onClose();
   };
-  /** This try's results after those of the tries before it, which put back and kept things too. */
-  const withEarlier = (runs: Failed[]) => [...(useUndoResult.getState().tries[runId] ?? []), ...runs];
+  /** This try's results after those of the tries before it, which put back and kept things too. Not for the conversation
+   *  alone: its files are no part of that undo, and another one may have put them back since. */
+  const withEarlier = (what: string, runs: Failed[]) =>
+    [...(what !== "conversation" && useUndoResult.getState().tries[runId] || []), ...runs];
   const failed = (runs: Failed[], stuck: string[]) => {
     useUndoResult.setState((s) => ({ tries: { ...s.tries, [runId]: runs } }));
     setStayed(whatStayed(runs));
@@ -191,7 +193,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
       const out = await api.undoTurn(runId, what, info.last_message_id, keep, add);
       // v0.1.66: the result says where every replaced version went; the toast says how many are in the Trash.
       const now = out.runs ?? out.files?.runs ?? [];
-      const runs = withEarlier(now);
+      const runs = withEarlier(what, now);
       // #1094 high review: "files" answers 200 even when some paths failed. Those (and any version left in the Trash)
       // stay on the sheet, as a refusal's do, so they can be tried again; never "done".
       const stuck = failedPaths({ runs: now }, (name) => t("process.undoInTrash", { name }),
@@ -209,7 +211,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
     } catch (err) {
       const detail = err instanceof ApiError ? err.detail as { code?: string; reason?: string; files?: { runs?: Failed[] } }
         | undefined : undefined;
-      const runs = withEarlier(detail?.files?.runs ?? []);
+      const runs = withEarlier(what, detail?.files?.runs ?? []);
       if (detail?.code === "files_failed") {
         failed(runs, failedPaths(detail.files, (name) => t("process.undoInTrash", { name }),
           (name) => t("process.undoUnconfirmed", { name }), t("process.undoNoTrash")));  // files can be tried again

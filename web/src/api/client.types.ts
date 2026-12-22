@@ -98,7 +98,7 @@ export interface RunCheckpoint {
   exists: boolean;
   changed?: number;
   created?: number;
-  /** `wrote`: the turn wrote into it, as far as its record tells. */
+  /** `wrote`: the turn may have written into it, as far as its record tells. */
   skipped?: { path: string; reason: string; wrote?: boolean }[];
   excluded?: string[];
   later?: number[];

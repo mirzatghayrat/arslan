@@ -224,6 +224,18 @@ describe("after the click", () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith("process.undoDone"));
   });
 
+  it("undoing only the conversation later doesn't bring up what an earlier try on the files kept", async () => {
+    await undoRuns([{ run_id: 7, failed: ["a.md"], user_changed: ["b.md"] }]);
+    await screen.findByTestId("undo-not-back");
+    cleanup();
+    undoTurn.mockReset();                                          // a later undo of an earlier turn put the files back
+    undoTurn.mockResolvedValue({ conversation: { conversation_id: "c1", messages: 2, later_turns: 0, facts: 0, history: [] } });
+    open({ ...BOX, restored_at: 1, conversation: true, reason: null, last_message_id: 3 });
+    fireEvent.click(screen.getByTestId("undo-conversation"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("process.undoDone"));
+    expect(screen.queryByTestId("undo-stayed")).toBeNull();
+  });
+
   it("a folder that wasn't saved is repeated when the turn wrote into it, with the files that may have changed", async () => {
     const maybe = { unsaved: { ...NONE, maybe: [row(".env")] }, unsaved_counts: { ...ZERO, maybe: 1 } };
     const skipped = { path: "/w2", reason: "too_large" };
