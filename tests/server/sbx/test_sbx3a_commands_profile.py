@@ -149,7 +149,18 @@ def _shared_caches_read_only(ws: Path | None = None) -> str:
     return ("(deny file-write* " + " ".join(f'(subpath "{p}")' for p in command_sandbox.shared_caches()) + ")\n"
             + RUN_LATER_TEXT + home_text() + startup_text()
             + '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))\n' + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
-            + trash_closed(_own_cache(ws) if ws is not None else None))
+            + temporary_items_closed() + trash_closed(_own_cache(ws) if ws is not None else None))
+
+
+def temporary_items_closed() -> str:
+    """v0.1.67: the per-user temp folder's `TemporaryItems` out of sight, after every allow (`_temporary_items`); no rule
+    on Linux, where macOS's `confstr` name (65537) is unknown."""
+    try:
+        folder = os.confstr(65537)
+    except (OSError, ValueError):
+        folder = None
+    return (f'(deny file-read* file-read-metadata (literal "{os.path.realpath(folder)}/TemporaryItems"))\n'
+            if folder else "")
 
 
 def trash_closed(own_cache: Path | None = None) -> str:
@@ -204,8 +215,10 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text, startup_text
     later = (RUN_LATER_TEXT + (home_text() + startup_text()).replace(os.path.realpath(home), "<H>")).splitlines()
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
-    assert text.endswith(trash_closed(_own_cache(desk / "ws")))     # #1162: the Trash, last; then what is checked below
-    shown = shown[:-len(trash_closed(_own_cache(desk / "ws")).splitlines())]       # #1188, #1190: the temp roots before it
+    # #1162: the Trash, last; #1188, #1190: the temp roots before it; v0.1.67: `TemporaryItems` before them
+    last = temporary_items_closed() + trash_closed(_own_cache(desk / "ws"))
+    assert text.endswith(last)                              # then what is checked below
+    shown = shown[:-len(last.splitlines())]
     tail = shown[len(shown) - 7 - len(later):]
     assert tail[0] == '(allow file-read* file-write* file-map-executable (subpath "<H>/Desktop/ws"))'
     assert tail[1] == '(allow file-read* file-map-executable (subpath "<H>/Desktop/proj"))'
