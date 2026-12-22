@@ -65,6 +65,13 @@ def _left(entry) -> bool:
     return entry.review_at is not None and entry.review_at <= datetime.utcnow()
 
 
+def _kept(entry) -> dict:
+    """The entry's own start and expiry, for a write that takes its place: Arslan never sets either, and losing an expiry
+    would keep alive what the user wanted gone."""
+    return {name: value.replace(tzinfo=UTC) if value else None
+            for name, value in (("valid_from", entry.valid_from), ("expires_at", entry.expires_at))}
+
+
 def _version_date(write: MemoryWrite) -> datetime | None:
     """The review date the rule above gives Arslan's text: none unless it is a note that names an Arslan version."""
     if write.kind != "experience" or not _NAMES_A_VERSION.search(write.content):
@@ -99,7 +106,7 @@ def _stricter(order: tuple[str, ...], kept: str | None, new: str) -> str:
 
 
 def _is_stricter(one, other) -> bool:
-    """Whether an entry is more restricted than another, in sensitivity or in use."""
+    """Whether an entry, a write or a decision is more restricted than another, in sensitivity or in use."""
     return (_stricter(_SENSITIVITY, one.sensitivity, other.sensitivity) != other.sensitivity
             or _stricter(_USE, one.use_policy, other.use_policy) != other.use_policy)
 
@@ -298,7 +305,8 @@ class MemoryRepository:
                 # so the landing never depends on it (I2), and nothing hidden is revived or restricted further.
                 duplicate = None
                 for row in reversed(duplicates):
-                    if known is not None and await known(row.id) and not (own and _left(row)):      # `_asked_again`
+                    # What the user asks for never lands on one that left (`_asked_again`) or was folded into another.
+                    if known is not None and await known(row.id) and not (own and (_left(row) or row.status == "superseded")):
                         duplicate = row
                         break
                 beside, decision = bool(duplicates), held_decision
@@ -373,12 +381,13 @@ class MemoryRepository:
 
     async def _asked_again(self, rows, write: MemoryWrite, actor: MemoryActor, decision, shows, wait: bool) -> None:
         """The user asks for words Arslan has noted before: that note's review date goes, so one that had left comes
-        back. Not a date the user set that is still ahead, and not beside a copy the user turned off or a stricter one
-        (`create`, I1). When the save waits, only a waiting note's: the user's yes brings back one that left
+        back. Not a date the user set that is still ahead, not beside a copy the user turned off or a stricter one, and
+        not when what is saved now is itself stricter (`create`, I1). When the save waits, only a waiting note's: the user's yes brings back one that left
         (`resolve_proposal`)."""
         for row in rows:
-            if row.review_at is None or any(other.status in ("paused", "quarantined") or _is_stricter(other, row)
-                                            for other in rows) or not _left(row) and await self._users_date(row):
+            if row.review_at is None or _is_stricter(decision, row) or any(
+                    other.status in ("paused", "quarantined") or _is_stricter(other, row) for other in rows) or (
+                    not _left(row) and await self._users_date(row)):
                 continue
             if row.status == "active" and (wait or decision.status != "active"):
                 continue
@@ -424,14 +433,12 @@ class MemoryRepository:
 
     async def _dated(self, entry, write: MemoryWrite, origin: str, own: bool) -> MemoryWrite:
         """Arslan's new words for an entry, with the dates they get, whatever the write carries: the entry's own
-        `valid_from` and `expires_at` (Arslan never sets either, and losing an expiry would keep alive what the user
-        wanted gone), and a review date. One the user set is kept (`_users_date`), any other follows the rule a new
+        start and expiry (`_kept`), and a review date. One the user set is kept (`_users_date`), any other follows the rule a new
         entry's does: none for the user's words (`own`), else `_version_date`. An entry without one whose words stay
         (taken out of the set) gets none: they may be the user's. The user's own write (`origin`) is unchanged."""
         if origin == "user":
             return write
-        kept = {name: value.replace(tzinfo=UTC) if value else None
-                for name, value in (("valid_from", entry.valid_from), ("expires_at", entry.expires_at))}
+        kept = _kept(entry)
         if await self._users_date(entry) and not (own and _left(entry)):
             return write.model_copy(update={**kept, "review_at": entry.review_at.replace(tzinfo=UTC)})
         undated = own or entry.review_at is None and await self.digest(write.content) == entry.normalized_hash
@@ -508,7 +515,8 @@ class MemoryRepository:
         if entry.status == "active" and decision.status != "active":
             pending = await self.db.scalar(select(MemoryProposal).where(
                 MemoryProposal.target_entry_id == entry.id, MemoryProposal.status == "pending").limit(1))
-            if pending is not None and own:
+            if pending is not None and pending.candidate and await self._own(
+                    write.model_copy(update={"content": pending.candidate["content"]}), actor):      # the card's words
                 pending.provenance = {**(pending.provenance or {}), "own_words": True}
             proposal_id = pending.id if pending is not None else await self._proposal(
                 entry, actor, (await self._dated(entry, write, actor.origin, own)).model_dump(mode="json"),
@@ -522,7 +530,7 @@ class MemoryRepository:
         entry.sensitivity = _stricter(_SENSITIVITY, entry.sensitivity, decision.sensitivity)
         entry.use_policy = _stricter(_USE, entry.use_policy, decision.use_policy)
         entry.updated_at = datetime.utcnow()
-        if own and not await self._users_date(entry):
+        if own and (_left(entry) or not await self._users_date(entry)):
             entry.review_at = None                            # what the user asked to keep stands in this entry now
         changed = {key: value for key, old, value in (("sensitivity", before[0], entry.sensitivity),
                                                       ("use_policy", before[1], entry.use_policy)) if old != value}
@@ -702,9 +710,12 @@ class MemoryRepository:
                 MemoryEntry.scope_kind == entry.scope_kind, MemoryEntry.scope_id == entry.scope_id,
                 MemoryEntry.normalized_hash == entry.normalized_hash, MemoryEntry.status == "active",
                 MemoryEntry.review_at <= datetime.utcnow(),
+                or_(MemoryEntry.expires_at.is_(None), MemoryEntry.expires_at > datetime.utcnow()),
             ).order_by(MemoryEntry.created_at.desc()).limit(1))
-            if older is not None and _is_stricter(older, entry):
+            if older is not None and _is_stricter(older, write):
                 older = None
+            if older is not None:
+                write = write.model_copy(update=_kept(older))
             taker = older or entry
             result = await self.revise(taker.id, taker.version, write, actor)    # meets the set's room check
             if older is not None:

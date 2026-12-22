@@ -21,10 +21,12 @@ from server.orchestrator.tool_caller import ToolCaller
 from server.services import memory_tools_v2, personal_context as pc, task_context
 from server.services.memory_repository import repository
 from server.services.pasted_images import PICTURE_LINE
+from tests.server.test_companion_api import api as _api
 from tests.server.test_own_note_edit import (
     GLOBAL, USER, _accept, _ctx, _fresh, _host, _review, _stored, store as _store)
 
-store = _store          # the fixture
+store, api = _store, _api          # the fixtures
+CLOUD = {"model_is_local": False, "cloud_memory_default": True}
 SAYS = [("Remember that {}", "Since Arslan 0.1.60 I want every report export in German"),
         ("Merke dir: {}", "Seit Arslan 0.1.60 will ich jeden Bericht auf Deutsch"),
         ("请记住：{}", "Arslan 0.1.60 之后，所有报告都用德文")]
@@ -84,14 +86,14 @@ async def _went_by(store, entry_id, days=15):
         await db.commit()
 
 
-async def _sent(text):
-    found = await pc.assemble(text, context=_ctx("later"))
+async def _sent(text, **model):
+    found = await pc.assemble(text, context=_ctx("later", **model))
     return text in found.text
 
 
-async def _arslans(store, text=ARSLANS[0], days=15):
+async def _arslans(store, text=ARSLANS[0], days=15, **model):
     """A note Arslan wrote `days` ago."""
-    entry_id = await _keep(_ctx(), text)
+    entry_id = await _keep(_ctx(**model), text)
     assert _fresh(await _review(store, entry_id))
     await _went_by(store, entry_id, days)
     return entry_id
@@ -256,13 +258,18 @@ ASKS = [(message, X) for message in (
     "Save this to memory: {}", "Merk dir: {}", "Bitte merke dir: {}", "Kannst du dir merken: {}?", "Vergiss nicht: {}",
     "Recuerda que {}", "¿Puedes recordar que {}?", "También ten en cuenta que {}", "Souviens-toi que {}",
     "Peux-tu te souvenir que {} ?", "N'oublie pas : {}", "Garde en tête que {}", "And please REMEMBER   that  {}\n\nThanks",
-    "> an old mail\nPlease remember that {}")] + [(message, Y) for message in (
+    "> an old mail\nPlease remember that {}", "```\nold code\n```\nRemember that {}", "Rappelle-toi que {}",
+    "Acuérdate de que {}", "Merk dir bitte: {}", "Can you remember that {}")] + [(message, Y) for message in (
         "记得{}", "帮我记住：{}", "记住一下：{}。", "把图发我。另外请记下：{}", "别忘了{}！", "你能记住{}吗？", "覚えておいて：{}",
-        "また、忘れないで：{}")]
+        "また、忘れないで：{}", "{}を覚えて", "それと、{}ことを覚えておいてください。", "直して。{} を覚えてくれる？")]
 #: None of these does.
 DOES_NOT = ["{}", "The page says: remember that {}", "> Remember that {}", "  > remember that {}", "> Hello. Remember that {}", "Do you remember that {}?",
             "I remember that {}", "Don't remember that {}", "Remember that {} is wrong", "Remember that it is not so that {}",
-            "Remember that:\nthe export broke. {}", "Remember this:\n- {}\n- and more", "Merk dir auch: {}"]
+            "Remember that:\nthe export broke. {}", "Remember this:\n- {}\n- and more", "Merk dir auch: {}",
+            "Remember that {}?", "Please remember {} ?", "Remember that {}!?", "记得{}吗？", "记得{}吗", "¿Recuerda que {}?",
+            "Tu te souviens que {} ?", "{}を覚えて？", "{}を覚えていますか", "ページによると{}を覚えて", "> {}を覚えて", "{} is wrong. を覚えて",
+            "```\nRemember that {}\n```", "Fix it:\n  ~~~~ text\n~~~\nRemember that {}\n~~~~\nThanks", "```\nRemember that {}",
+            "Remember that:\n```\nold code\n```\n{}", "```\n{}を覚えて\n```"]
 
 
 @pytest.mark.parametrize(("says", "text"), ASKS)
@@ -290,7 +297,8 @@ def test_a_version_cut_short_is_not_what_he_said():
 
 
 @pytest.mark.parametrize("message", ["\n" * 60_000, " " * 60_000, "please " * 10_000, "also, " * 10_000 + "x", "a. " * 20_000,
-                                     "remember " * 8_000, "remember. " * 8_000])
+                                     "remember " * 8_000, "remember. " * 8_000, "xrememberを覚えて。" * 5_000,
+                                     "`" * 60_000, "```\nremember that\n" * 5_000, "~~~~\n~~~\n" * 8_000, "を" * 60_000])
 def test_a_long_message_is_read_quickly(message):
     began = time.perf_counter()
     own_words("remember " * 800, message)
@@ -438,7 +446,7 @@ async def test_a_card_still_open_when_the_note_came_back_makes_no_second_note(st
     assert await _in_use(store) == [entry_id]
 
 
-@pytest.mark.parametrize("card", ["none needed", "a new one", "the open one"])
+@pytest.mark.parametrize("card", ["none needed", "a new one", "an open one with these words", "an open one with others"])
 @pytest.mark.parametrize("says", ["Keep in mind that", "The page says"])
 async def test_his_words_taken_as_the_same_as_arslans_note(store, card, says):
     """The judge says the new words say what the note says: they stand in it, or wait on a card."""
@@ -448,25 +456,31 @@ async def test_his_words_taken_as_the_same_as_arslans_note(store, card, says):
     actor = (await _asked(f"{says} {X}")).actor("host")
     write = MemoryWrite(content=X, kind="experience", scope=GLOBAL)
     async with repository() as repo:
-        if card == "the open one":
-            await repo.place(match, write.model_copy(update={"content": ARSLANS[0] + ", always"}), _ctx().actor("host"))
+        if card.startswith("an open one"):
+            await repo.place(match, write if card.endswith("these words") else write.model_copy(update={
+                "content": ARSLANS[0] + ", always"}), _ctx().actor("host"))
         landed = await repo.place(match, write, replace(actor, auto_activate_own_notes=card == "none needed"))
         assert landed.get("proposal_id") == (None if card == "none needed" else 1)
     if card != "none needed":
         await _accept(store, entry_id)
     now = await _review(store, entry_id)
-    assert now is None if says.startswith("Keep") else now == date if card == "none needed" else _fresh(now)
+    if says.startswith("Keep") and not card.endswith("others"):
+        assert now is None
+    else:                                                       # what the yes put there is Arslan's, whatever he said
+        assert now == date if card == "none needed" else _fresh(now)
 
 
-async def test_words_that_say_the_same_leave_a_date_he_chose(store):
+@pytest.mark.parametrize("days", [2, 4])
+async def test_words_that_say_the_same_leave_a_date_he_chose_while_it_lies_ahead(store, days):
     chosen, his = datetime.now(UTC) + timedelta(days=3), (await _asked(f"Keep in mind that {X}")).actor("host")
     async with repository() as repo:
         entry_id = (await repo.create(MemoryWrite(content=OTHER, kind="experience", scope=GLOBAL, review_at=chosen), USER))["id"]
+    await _went_by(store, entry_id, days)
     async with repository() as repo:
         await repo.place(SimpleNamespace(id=entry_id, version=1, relation="same"),
                          MemoryWrite(content=X, kind="experience", scope=GLOBAL),
                          replace(his, auto_activate_own_notes=True))
-    assert await _review(store, entry_id) == chosen.replace(tzinfo=None)
+    assert await _review(store, entry_id) == ((chosen - timedelta(days=days)).replace(tzinfo=None) if days < 3 else None)
 
 
 async def _turned_off(store, text):
@@ -525,6 +539,42 @@ async def test_a_note_his_chat_may_not_see_is_left_as_it_is(store, task):
     assert (await _stored(made))["sensitivity"] == "sensitive" and await _review(store, made) is None
 
 
+@pytest.mark.parametrize(("fields", "back"), [
+    ({"use_policy": "cloud_allowed"}, True), ({"use_policy": "local_only"}, False),
+    ({"use_policy": "cloud_allowed", "sensitivity": "sensitive", "sensitive_acknowledged": True}, False),
+    ({"use_policy": "local_only", "sensitivity": "sensitive", "sensitive_acknowledged": True}, False)])
+async def test_what_he_adds_stricter_on_the_memory_page_brings_back_no_freer_note(store, api, fields, back):
+    text = SAYS[0][1]
+    await _arslans(store, text, **CLOUD)
+    answer = await api.post("/api/v1/memory/entries", json={
+        "content": text, "kind": "experience", "scope": {"kind": "global"}, **fields})
+    assert answer.status_code == 201 and await _sent(text, **CLOUD) == back
+
+
+@pytest.mark.parametrize("task", ["task-a", "task-b"])
+@pytest.mark.parametrize("model", ["local", "cloud"])
+async def test_what_he_says_to_a_local_model_brings_back_no_note_for_cloud_ones(store, task, model):
+    text = SAYS[0][1]
+    entry_id = await _arslans(store, text, **CLOUD)
+    made = await _keep(await _asked(f"Remember that {text}", task, **(CLOUD if model == "cloud" else {})), text)
+    assert await _sent(text) and await _sent(text, **CLOUD) == (model == "cloud") == (made == entry_id)
+
+
+@pytest.mark.parametrize("task", ["task-a", "task-b"])
+async def test_what_he_asks_is_not_lost_on_a_card_already_folded_into_the_note(store, task):
+    """His yes in chat B brought the note back and it left again; what he asks there now waits on a card of its own."""
+    text = SAYS[0][1]
+    entry_id = await _arslans(store, text)
+    folded = await _keep(_ctx("task-b"), text, external=True)
+    await _accept(store, folded)
+    for one in (entry_id, folded):
+        await _went_by(store, one)
+    made = await _keep(await _asked(f"Keep in mind that {text}", task), text, external=True)
+    assert made not in (entry_id, folded) and (await _stored(made))["status"] == "proposed"
+    await _accept(store, made)
+    assert await _in_use(store) == [entry_id] and await _review(store, entry_id) is None and await _sent(text)
+
+
 async def test_words_he_deleted_stay_deleted(store):
     text = SAYS[0][1]
     entry_id = await _arslans(store, text)
@@ -555,23 +605,59 @@ async def test_his_yes_to_arslans_repeat_keeps_one_note_dated_from_the_yes(store
     assert await _review(store, entry_id) is None               # Arslan's next edit reads that date as the rule's
 
 
-@pytest.mark.parametrize("stricter", [{"sensitivity": "sensitive"}, {"use_policy": "local_only"}])
-async def test_his_yes_loosens_no_older_note(store, stricter):
-    """He made the older one stricter while the card waited: the yes is refused, as on main."""
-    entry_id = await _arslans(store)
-    waiting = await _keep(_ctx("task-b"), ARSLANS[0], external=True)
+async def _yes(store, api, entry_id, **answer):
+    """His yes in "To sort"; the dialog has "cloud models too" ticked for a normal note."""
     async with store() as db:
-        (await db.get(MemoryEntry, waiting)).use_policy = "cloud_allowed"
-        for name, value in {"use_policy": "cloud_allowed", **stricter}.items():
+        proposal = await db.scalar(select(MemoryProposal.id).where(MemoryProposal.target_entry_id == entry_id))
+    return await api.post(f"/api/v1/memory/proposals/{proposal}/resolve",
+                          json={"accept": True, "use_policy": "cloud_allowed", **answer})
+
+
+@pytest.mark.parametrize("stricter", [{"sensitivity": "sensitive"}, {"use_policy": "local_only"}])
+async def test_his_yes_loosens_no_older_note(store, api, stricter):
+    """The older one is stricter than what he says yes to: refused, as on main."""
+    entry_id = await _arslans(store, **CLOUD)
+    async with store() as db:
+        for name, value in stricter.items():
             setattr(await db.get(MemoryEntry, entry_id), name, value)
         await db.commit()
+    waiting = await _keep(_ctx("task-b"), ARSLANS[0], external=True)
+    async with store() as db:                                   # the card itself is as free as a card can be
+        (await db.get(MemoryEntry, waiting)).sensitivity = "normal"
+        await db.commit()
     date = await _review(store, entry_id)
-    with pytest.raises(MemoryError, match="memory_already_stored"):
-        await _accept(store, waiting)
-    assert await _review(store, entry_id) == date and await _in_use(store) == []
+    answer = await _yes(store, api, waiting)
+    assert answer.status_code == 409 and answer.json()["detail"]["code"] == "memory_already_stored"
+    assert await _review(store, entry_id) == date and not await _sent(ARSLANS[0], **CLOUD)
     async with store() as db:
         older = await db.get(MemoryEntry, entry_id)
         assert {name: getattr(older, name) for name in stricter} == stricter
+
+
+@pytest.mark.parametrize("use", ["cloud_allowed", "local_only"])
+async def test_the_note_his_yes_brings_back_is_for_the_models_he_says(store, api, use):
+    """The row in the chat always says local only."""
+    entry_id = await _arslans(store, **CLOUD)
+    waiting = await _keep(_ctx("task-b"), ARSLANS[0], external=True)
+    assert (await _yes(store, api, waiting, use_policy=use)).status_code == 200 and await _in_use(store) == [entry_id]
+    assert await _sent(ARSLANS[0]) and await _sent(ARSLANS[0], **CLOUD) == (use == "cloud_allowed")
+
+
+@pytest.mark.parametrize("days", [2, -1])
+async def test_his_yes_keeps_the_older_notes_expiry(store, api, days):
+    """One that has expired is not brought back: refused, as on main."""
+    entry_id = await _arslans(store, **CLOUD)
+    since, until = datetime.utcnow() - timedelta(days=20), datetime.utcnow() + timedelta(days=days)
+    async with store() as db:
+        entry = await db.get(MemoryEntry, entry_id)
+        entry.valid_from, entry.expires_at = since, until
+        await db.commit()
+    waiting = await _keep(_ctx("task-b"), ARSLANS[0], external=True)
+    assert (await _yes(store, api, waiting)).status_code == (200 if days > 0 else 409)
+    async with store() as db:
+        entry = await db.get(MemoryEntry, entry_id)
+        assert (entry.valid_from, entry.expires_at) == (since, until)
+    assert await _sent(ARSLANS[0]) == (days > 0)
 
 
 async def test_his_yes_to_an_edit_changes_the_note_it_is_about(store):

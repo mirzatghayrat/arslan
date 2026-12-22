@@ -128,25 +128,31 @@ def sensitive_words(text: str) -> bool:
     return any(_SENSITIVE.search(form) for read in (text, visible_only(text)) for form in (read, normalized_memory(read)))
 
 
-# What may stand before a request to remember, the request, and the word that leads into what it is about ("that", "this"),
-# in the app's six languages, as `_folded` writes them. Nothing beyond these is guessed.
-_BEFORE = ("please", "also", "and", "(?:can|could|will|would) you",
-           "por favor", "tambi[eé]n", "adem[aá]s", "y", "(?:me )?(?:puedes|podr[ií]as)",
-           "s'il te pla[iî]t", "aussi", "et", "(?:peux|pourrais)-tu", "tu peux",
-           "bitte", "auch", "ausserdem", "und", "(?:kannst|könntest) du",
-           "请", "麻烦", "也", "还有", "另外", "顺便", "你?(?:能不能|可以|能)", "帮我",  # lang-check: allow (input to match)
-           "また", "あと", "それと")
+# What may stand before a request to remember ("can you" and its like alone make a question a request), the request, and
+# the word that leads into what it is about ("that", "this"), in the app's six languages, as `_folded` writes them. In
+# Japanese the request may also come last. Nothing beyond these is guessed.
+_CAN = ("(?:can|could|will|would) you", "(?:me )?(?:puedes|podr[ií]as)", "(?:peux|pourrais)-tu", "tu peux",
+        "(?:kannst|könntest) du", "你?(?:能不能|可以|能)")  # lang-check: allow (input to match)
+_BEFORE = ("please", "also", "and", "por favor", "tambi[eé]n", "adem[aá]s", "y", "s'il te pla[iî]t", "aussi", "et",
+           "bitte", "auch", "ausserdem", "und",
+           "请", "麻烦", "也", "还有", "另外", "顺便", "帮我", "また", "あと", "それと")  # lang-check: allow (input to match)
 _ASKS = ("remember", "keep in mind", "(?:don't|do not) forget", "save (?:this )?to memory",
-         "recuerda", "recordar", "ten en cuenta", "no olvides", "guarda (?:esto )?en (?:la )?memoria",
-         "souviens-toi", "te souvenir", "garde en t[eê]te", "n'oublie pas", "enregistre (?:ceci |[cç]a )?en m[eé]moire",
-         "merke? dir", "dir merken", "behalte? im kopf", "vergiss nicht", "speichere? (?:das )?im ged[aä]chtnis",
+         "recuerda", "recordar", "acu[eé]rdate", "ten en cuenta", "no olvides", "guarda (?:esto )?en (?:la )?memoria",
+         "souviens-toi", "rappelle-toi", "te souvenir", "garde en t[eê]te", "n'oublie pas",
+         "enregistre (?:ceci |[cç]a )?en m[eé]moire",
+         "merke? dir(?: bitte)?", "dir merken", "behalte? im kopf", "vergiss nicht", "speichere? (?:das )?im ged[aä]chtnis",
          "(?:记住|记下|记得)(?:一下)?", "记一下", "(?:别|不要)忘(?:了|记)", "(?:把这个?)?(?:存|保存|记)到记忆里?",  # lang-check: allow (input to match)
          "(?:覚えて|記憶して)(?:おいて)?(?:ください|くれる)?", "忘れないで", "(?:これを)?メモリに保存して")  # lang-check: allow (input to match)
-_LINKS = ("that", "this", "que", "esto", "de ceci", "ceci", "dass", "das", "这个", "这一?点", "これを")  # lang-check: allow (input to match)
-_ASKED = re.compile(rf"(?:^|(?<=[.!?]\s)|(?<=[。!?]))(?:[^\S\n]|[¿¡])*(?:(?:{'|'.join(_BEFORE)})[^\S\n]*(?:[,、][^\S\n]*)?){{0,4}}"
-                    rf"(?P<asks>{'|'.join(_ASKS)})[\s:,、。]*(?P<link>(?:{'|'.join(_LINKS)})[\s:,、。]*)?", re.MULTILINE)
+_LINKS = ("that", "this", "de que", "que", "esto", "de ceci", "ceci", "dass", "das", "这个", "这一?点", "これを")  # lang-check: allow (input to match)
+_OPENS = (rf"(?:^|(?<=[.!?]\s)|(?<=[。!?]))(?:[^\S\n]|[¿¡])*"
+          rf"(?:(?:(?P<can>{'|'.join(_CAN)})|{'|'.join(_BEFORE)})[^\S\n]*(?:[,、][^\S\n]*)?){{0,4}}")
+_ASKED = re.compile(rf"{_OPENS}(?P<asks>{'|'.join(_ASKS)})[\s:,、。]*(?P<link>(?:{'|'.join(_LINKS)})[\s:,、。]*)?", re.MULTILINE)
+_ASKED_LAST = re.compile("(?:ことを|を)(?:覚えて|記憶して)(?:おいて)?(?:ください|(?P<can>くれる))?")  # lang-check: allow (input to match)
+_OPENED = re.compile(rf"{_OPENS}\Z", re.MULTILINE)
 _QUOTED = re.compile(r"[^\S\n]*>")
-_SENTENCE_ENDS = re.compile(r"(?:吗|か)?\s*(?:[!?。;]|\.(?!\w)|$)|[^\S\n]*\n")  # lang-check: allow (input to match)
+_FENCED = re.compile(r"^[^\S\n]*(?P<fence>`{3,}|~{3,})[^`\n]*(?:\Z|\n(?:.*?^[^\S\n]*(?P=fence)[`~]*[^\S\n]*$|.*))",
+                     re.MULTILINE | re.DOTALL)
+_ENDS = re.compile(r"(?P<asks>吗|か)?(?:\s*(?:(?:[!?。;]|\.(?!\w))+|$)|[^\S\n]*\n)")  # lang-check: allow (input to match)
 
 
 def _folded(text: str) -> str:
@@ -154,23 +160,39 @@ def _folded(text: str) -> str:
 
 
 def own_words(content: str, message: str) -> bool:
-    """Whether these are the user's words: in the message they typed, outside quoted lines, a sentence begins with a
-    request to remember, and this stands right after it word for word, up to the end of a sentence. Case, white space and
-    closing punctuation don't count. It decides a note's review date and nothing else: what a request lets take effect
-    is `decide_write`'s."""
+    """Whether these are the user's words: in the message they typed, outside quoted lines and fenced code, a sentence
+    begins with a request to remember, and this stands right after it word for word, up to the end of a sentence (in
+    Japanese also right before it). A question is no request ("Remember that ...?") unless it says "can you". Case, white
+    space and closing punctuation don't count. Text pasted without quote marks or a fence can't be told from typed text
+    and counts as the user's. It decides a note's review date and nothing else: what a request lets take effect is
+    `decide_write`'s."""
     said, words = _folded(message), "".join(_folded(content).split()).rstrip(".!?。;")
 
-    def follows(at: int) -> bool:
-        for letter in words:
-            while said[at:at + 1].isspace():
-                at += 1
-            if said[at:at + 1] != letter:
-                return False
-            at += 1
-        return _SENTENCE_ENDS.match(said, at) is not None
-    return bool(words) and any(
-        follows(asked.end()) or (asked["link"] is not None and follows(asked.start("link"))) for asked in _ASKED.finditer(said)
-        if not _QUOTED.match(said, said.rfind("\n", 0, asked.start("asks")) + 1))
+    def past(at: int, step: int) -> int | None:
+        """Where the words end that begin at `at`, read forwards or backwards; None when others stand there."""
+        for letter in words[::step]:
+            while 0 <= at < len(said) and said[at].isspace():
+                at += step
+            if not 0 <= at < len(said) or said[at] != letter:
+                return None
+            at += step
+        return at
+
+    def asked(begins: int, ends: int | None, can) -> bool:
+        """A request that ends its sentence there, on a line that isn't quoted."""
+        end = None if ends is None else _ENDS.match(said, ends)
+        return end is not None and bool(can or not (end["asks"] or "?" in end[0])) and not _QUOTED.match(
+            said, said.rfind("\n", 0, begins) + 1)
+
+    def asked_last(request, at: int | None) -> bool:
+        opened = None if at is None else _OPENED.search(said, max(0, at - 80), at + 1)
+        return opened is not None and asked(at + 1, request.end(), request["can"] or opened["can"])
+    typed = _FENCED.sub(lambda block: "\0" * len(block[0]), said)                     # no request begins in a block
+    return bool(words) and (any(
+        asked(request.start("asks"), past(at, 1), request["can"]) for request in _ASKED.finditer(typed)
+        for at in (request.end(), request.start("link")) if at >= 0) or any(
+        asked_last(request, past(at - 1, -1)) for request in _ASKED_LAST.finditer(typed)
+        for at in (request.start(), request.start() + request[0].index("を"))))  # lang-check: allow (input to match)
 
 
 def same_but_punctuation(one: str, other: str) -> bool:
