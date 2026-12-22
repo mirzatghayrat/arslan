@@ -64,6 +64,21 @@ describe.each(PALETTES)("%s", (palette) => {
   });
 });
 
+describe("the default palette's ground (v0.1.68)", () => {
+  const GROUND = ["background", "surface", "surface-raised", "sidebar"];
+
+  it.each(["light", "dark"] as const)("%s: ground, lines and text have no hue", (mode) => {
+    for (const name of [...GROUND, "border", "border-strong", "foreground", "muted-foreground", "subtle-foreground"])
+      expect(token(block("current", mode), name), name).toMatch(/^#(..)\1\1$/);
+  });
+
+  it.each(["light", "dark"] as const)("%s: body, secondary, red and blue text clear 4.5:1 on all of it", (mode) => {
+    const src = block("current", mode);
+    for (const text of ["foreground", "muted-foreground", "danger", "info"]) for (const ground of GROUND)
+      expect(contrastRatio(token(src, text), token(src, ground)), `${text} on ${ground}`).toBeGreaterThanOrEqual(AA_TEXT);
+  });
+});
+
 describe("primary-coloured text", () => {
   const root = resolve(here, "..");
   const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {

@@ -26,7 +26,7 @@ import Markdown from '../components/Markdown';
 import HighlightedCode from '../components/HighlightedCode';
 import { answerFor, ask } from '../lib/highlightClient';
 import Prism from 'prismjs';                                            // after highlightTokens: it loads Prism with auto-highlight off
-import { buildStandaloneHtml } from '../components/MessageBody';
+import MessageBody, { buildStandaloneHtml } from '../components/MessageBody';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const writeText = vi.fn(() => Promise.resolve());
@@ -145,6 +145,39 @@ describe('line numbers', () => {
     'none for a "%s" fence of %i lines', (lang, count) => {
       expect(numbers(fence(lang as string, 'x\n'.repeat(count as number)))).toBeNull();
     });
+});
+
+describe('a block still being written keeps its shape', () => {
+  const at = (text: string, streaming = true) => { cleanup(); return render(<MessageBody text={text} streaming={streaming} />).container; };
+  const F = '```';
+  const label = (c: HTMLElement) => c.querySelector('[data-testid=code-lang]')?.textContent;
+  const column = (c: HTMLElement) => c.querySelector('[data-testid=code-numbers]');
+
+  it('a half-written language is not named, and there is nothing to copy, until there is code', () => {
+    for (const opening of [F, `${F}ba`, `${F}bash`, `${F}pyth`, `${F}python\n`]) {
+      const c = at(`Look:\n\n${opening}`);
+      expect(c.querySelector('[data-testid=code-block]'), opening).not.toBeNull();
+      expect(label(c), opening).toBeUndefined();
+      expect(c.querySelector('button'), opening).toBeNull();
+    }
+    expect(label(at(`${F}python\nx`))).toBe('python');
+  });
+
+  it('the place for the numbers is there from the first line, empty until the fifth', () => {
+    const one = column(at(`${F}python\nx = 1`))!;
+    expect(one.textContent).toBe('');
+    const five = column(at(`${F}python\n${'x = 1\n'.repeat(5)}`))!;
+    expect(five.textContent).toBe('1\n2\n3\n4\n5');
+    expect((one as HTMLElement).style.minWidth).toBe((five as HTMLElement).style.minWidth);
+  });
+
+  it('a short block gives the place back once the reply goes on, or ends; a shell block never has one', () => {
+    const short = `${F}python\nx = 1\n${F}\n\n`;
+    expect(column(at(short))).not.toBeNull();
+    expect(column(at(`${short}Next`))).toBeNull();
+    expect(column(at(short, false))).toBeNull();
+    expect(column(at(`${F}bash\nls`))).toBeNull();
+  });
 });
 
 describe('highlighting', () => {

@@ -20,6 +20,7 @@ import { useDismissable } from "../hooks/useDismissable";
 import { Dialog } from './kit';
 import { withFrameCsp } from '../lib/frameCsp';
 import { splitBlocks } from '../lib/markdownBlocks';
+import { GrowingBlock } from './CodeBlock';
 
 const LONG_CHARS = 1800;      // prose longer than this collapses in-bubble AND gets .md/.html downloads
 const COPY_MIN_CHARS = 240;   // shorter messages don't get a standalone copy row (keeps chat clean)
@@ -295,7 +296,8 @@ function ProseBody({ text, className, streaming, hasMessageActions, footerAction
         <div data-md-root className="md-root">
           {streaming
             // Only the block still growing is parsed again. `contents`: the blocks lay out as one, like the finished reply.
-            ? <div className={className}>{splitBlocks(text).map((block, i) => <Markdown key={i} className="contents">{block}</Markdown>)}</div>
+            ? <div className={className}>{splitBlocks(text).map((block, i, all) => (
+                <GrowingBlock.Provider key={i} value={i === all.length - 1}><Markdown className="contents">{block}</Markdown></GrowingBlock.Provider>))}</div>
             : <Markdown className={className}>{text}</Markdown>}
         </div>
         {collapsed && (

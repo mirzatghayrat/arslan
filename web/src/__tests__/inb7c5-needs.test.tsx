@@ -17,7 +17,7 @@ vi.mock("../api/client", async (importOriginal) => ({
     getRun: () => new Promise(() => {}) }, request,
 }));
 
-import ActivityView from "../components/ActivityView";
+import PreviousProgress from "../components/PreviousProgress";
 import { useActivityStore } from "../stores/activityStore";
 
 const T0 = 1_790_000_000;
@@ -55,7 +55,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const view = (over: Record<string, unknown> = {}, props: Record<string, unknown> = {}) => {
   const onOpenConversation = vi.fn(); const onOpenProject = vi.fn();
-  render(<ActivityView waiting={waiting(over)} threads={THREADS} projects={PROJECTS}
+  render(<PreviousProgress waiting={waiting(over)} threads={THREADS} projects={PROJECTS}
     onOpenConversation={onOpenConversation} onOpenProject={onOpenProject} {...props} />);
   return { onOpenConversation, onOpenProject };
 };
@@ -109,12 +109,12 @@ describe("「要你做」 in the inspector while no run is picked", () => {
 
   it("reads the tasks' names again when another task starts to wait (#633 review, 1)", async () => {
     const props = { threads: THREADS, projects: PROJECTS };
-    const { rerender } = render(<ActivityView waiting={waiting({ conversations: [], projects: [], count: 1 })} {...props} />);
+    const { rerender } = render(<PreviousProgress waiting={waiting({ conversations: [], projects: [], count: 1 })} {...props} />);
     await waitFor(() => expect(within(inspector()).getByTestId("needs-row-s-7")).toHaveTextContent("Weekly report"));
     listScheduledTasks.mockResolvedValue([{ id: 7, name: "Weekly report" }, { id: 8, name: "Backup check" }]);
-    rerender(<ActivityView waiting={waiting({ conversations: [], projects: [], scheduled: [7, 8], count: 2 })} {...props} />);
+    rerender(<PreviousProgress waiting={waiting({ conversations: [], projects: [], scheduled: [7, 8], count: 2 })} {...props} />);
     await waitFor(() => expect(within(inspector()).getByTestId("needs-row-s-8")).toHaveTextContent("Backup check"));
-    rerender(<ActivityView waiting={waiting({ conversations: [], projects: [], scheduled: [8, 7], count: 2 })} {...props} />);
+    rerender(<PreviousProgress waiting={waiting({ conversations: [], projects: [], scheduled: [8, 7], count: 2 })} {...props} />);
     expect(listScheduledTasks).toHaveBeenCalledTimes(2);                 // the same tasks in another order are no news
   });
 

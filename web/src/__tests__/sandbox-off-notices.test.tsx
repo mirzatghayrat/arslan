@@ -49,6 +49,8 @@ describe("the strip: Full access with the sandbox off", () => {
     render(<Harness id="c1" />);
     await waitFor(() => expect(strip()).toBeTruthy());
     expect(strip()!.textContent).toBe("modes.sandboxOffBanner");
+    // The same colour as Full access has on the button, so the more serious state never looks the weaker.
+    expect(strip()!.className).toContain("border-danger/40");
   });
 
   it("says nothing with the sandbox on, or while the setting is not known", async () => {
@@ -131,7 +133,9 @@ describe("Settings: the note under the sandbox switch", () => {
     const { rerender } = render(<AdvancedSection {...base} terminalSandboxEnabled={true} />);
     expect(screen.queryByTestId("settings-terminal-sandbox-off-note")).toBeNull();
     rerender(<AdvancedSection {...base} terminalSandboxEnabled={false} />);
-    expect(screen.getByTestId("settings-terminal-sandbox-off-note").textContent).toBe("settings.terminalSandboxOffNote");
+    const note = screen.getByTestId("settings-terminal-sandbox-off-note");
+    expect(note.textContent).toBe("settings.terminalSandboxOffNote");
+    expect(note.classList.contains("text-danger")).toBe(true);   // the same state as the strip's notice, the same colour
   });
 });
 

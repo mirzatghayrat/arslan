@@ -721,6 +721,32 @@ def _no_launchctl() -> tuple[str, str]:
     return literal(Path(LAUNCHCTL)), regex(LAUNCHCTL_ANY)
 
 
+#: v0.1.68: `_CS_DARWIN_USER_TEMP_DIR` in <unistd.h>, asked for by number: not every Python names it (`os.confstr_names`).
+_USER_TEMP_CONFSTR = 65537
+
+
+def _temporary_items() -> Path | None:
+    """v0.1.68: `TemporaryItems` in the per-user temp folder. Apple's Foundation makes the new version of a file there
+    when it saves atomically (`textutil`, `swift build`, most Mac programs), then moves it over the old one. A command
+    can't write there, so while it could see the folder the save failed (NSCocoaErrorDomain 513). When the folder can't
+    be seen, or isn't there, Foundation uses a folder of its own beside the file and removes it after the save (measured
+    on macOS 27.2.1). Its metadata decides: refusing only the listing changes nothing.
+
+    Only the folder itself is refused, not what is in it: a path the user hands over (a screenshot dragged from its
+    thumbnail lies there) still opens, and `cd` into an item's own folder works. What stops: resolving such a path's
+    links first (`realpath`, Node, `ditto`); `sips` on it, which reports it not a valid file and exits 0, reading
+    nothing (copy the file out first, or `cd` into its folder); and reaching `TemporaryItems` itself -- `ls -l` or
+    `find` of the per-user temp folder, and from inside an item's folder `cd ..`, `git status` or `ls -la`.
+
+    It is the folder `confstr` names, as Foundation finds it, never TMPDIR's, which Arslan moves (`run_temp`,
+    `server_temp`). None where there is no such name (not a Mac): no rule."""
+    try:
+        folder = os.confstr(_USER_TEMP_CONFSTR)
+    except (OSError, ValueError):
+        return None
+    return _real(folder) / "TemporaryItems" if folder else None
+
+
 def _verify_root() -> Path:
     from server.services import run_temp
     return _real(run_temp.verify_root())
@@ -929,6 +955,9 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.allow("mach-lookup", _TRUST_SERVICE)
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
     after.allow_paths("file-read*", given_copies(copies), literal)
+    items = _temporary_items()
+    if items is not None:                   # v0.1.68: out of sight, so an atomic save goes beside its file; after every allow
+        after.deny("file-read* file-read-metadata", literal(items))
     close_private(after, own_run=temp, own_verify=private, own_cache=own_cache)  # #1188, #1190: the temp roots, but its own run or area
     close_trash(after)                      # #1162: last, after every grant and reopen above
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header

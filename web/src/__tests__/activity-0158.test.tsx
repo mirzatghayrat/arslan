@@ -15,7 +15,7 @@ vi.mock("../api/client", () => ({ api: { listRuns, getUsageSummary, runProcess, 
 vi.mock("../components/ScheduledTasksCard", () => ({ default: () => null }));
 vi.mock("../components/RunReplay", () => ({ default: ({ runId }: { runId: number }) => <div data-testid="replay">run {runId}</div> }));
 
-import ActivityView, { RUNS_PAGE } from "../components/ActivityView";
+import PreviousProgress, { RUNS_PAGE } from "../components/PreviousProgress";
 import UsageCard from "../components/UsageCard";
 import JudgmentsCard from "../components/JudgmentsCard";
 import HandsTraceCard from "../components/HandsTraceCard";
@@ -51,7 +51,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe("最近的工作", () => {
   it("shows where each run came from with its own icon", async () => {
     listRuns.mockResolvedValue([run(3, "job"), run(2, "phone"), run(1)]);
-    render(<ActivityView waiting={WAITING} />);
+    render(<PreviousProgress waiting={WAITING} />);
     await screen.findByTestId("activity-run-3");
     const origins = Array.from(document.querySelectorAll("[data-origin]")).map((el) => el.getAttribute("data-origin"));
     expect(origins).toEqual(["job", "phone", "chat"]);
@@ -59,7 +59,7 @@ describe("最近的工作", () => {
 
   it("picks a run while the list stays, with no drawer", async () => {
     listRuns.mockResolvedValue([run(3), run(2), run(1)]);
-    render(<ActivityView waiting={WAITING} />);
+    render(<PreviousProgress waiting={WAITING} />);
     fireEvent.click(await screen.findByTestId("activity-run-2"));
     expect(screen.getByTestId("activity-run-2")).toHaveAttribute("aria-current", "true");
     expect(screen.getByTestId("activity-run-3")).toBeInTheDocument();
@@ -71,7 +71,7 @@ describe("最近的工作", () => {
 
   it("loads the next 20 back from the last row when the box reaches its end", async () => {
     listRuns.mockResolvedValueOnce(page(100, RUNS_PAGE)).mockResolvedValueOnce(page(80, 5));
-    render(<ActivityView waiting={WAITING} />);
+    render(<PreviousProgress waiting={WAITING} />);
     const box = await screen.findByTestId("activity-runs-box");
     Object.defineProperty(box, "scrollHeight", { value: 1000, configurable: true });
     Object.defineProperty(box, "clientHeight", { value: 400, configurable: true });
@@ -83,13 +83,13 @@ describe("最近的工作", () => {
 
   it("comes back to the same place after leaving the page", async () => {
     listRuns.mockResolvedValue([run(3), run(2), run(1)]);
-    const first = render(<ActivityView waiting={WAITING} />);
+    const first = render(<PreviousProgress waiting={WAITING} />);
     fireEvent.click(await screen.findByTestId("activity-run-2"));
     const box = screen.getByTestId("activity-runs-box");
     box.scrollTop = 120;
     fireEvent.scroll(box);
     first.unmount();                               // App unmounts the page on leaving it
-    render(<ActivityView waiting={WAITING} />);
+    render(<PreviousProgress waiting={WAITING} />);
     // INB7-c1: the pick survives, so the inspector opens on the same run.
     expect(await screen.findByTestId("activity-run-2")).toHaveAttribute("aria-current", "true");
     expect(screen.getByTestId("run-inspector")).toHaveTextContent("task 2");
@@ -109,7 +109,7 @@ describe("the usage chart", () => {
 
   it("clicking a column narrows recent work to that slice; the chip clears it", async () => {
     listRuns.mockResolvedValue([run(1)]);
-    render(<ActivityView waiting={WAITING} />);
+    render(<PreviousProgress waiting={WAITING} />);
     fireEvent.click(await screen.findByTestId("usage-col-1"));
     await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(
       expect.objectContaining({ since: 1_790_003_600, until: 1_790_007_200 })));
@@ -122,7 +122,7 @@ describe("the usage chart", () => {
 
   it("clicking a model row narrows recent work to that model", async () => {
     listRuns.mockResolvedValue([run(1)]);
-    render(<ActivityView waiting={WAITING} />);
+    render(<PreviousProgress waiting={WAITING} />);
     fireEvent.click(await screen.findByTestId("usage-cost"));                  // INB7-a: the model rows open from the cost tile
     fireEvent.click(await screen.findByTestId("usage-row"));
     await waitFor(() => expect(listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ model: "deepseek-v4-flash" })));
