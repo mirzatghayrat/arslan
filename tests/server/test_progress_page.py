@@ -1,20 +1,26 @@
 """The progress page's list (`progress_page.listing`, GET /progress/runs): a task is one run with what works for it folded
 in, counted and costed once, on the owner's own day. Money that no task holds has its own place, so that everything adds
 up to what the usage page's records say. The invented runs here are stored as the recorder stores them."""
+import asyncio
 import json
 import time
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import delete, event, select, update
 
+from arslan.companion.contracts import CheckResult
 from arslan.llm import prices
 from server.db.companion_models import ConversationContext
 from server.db.models import ArslanMessage, Run, RunStep, ScheduledTask, ScheduledTaskRun, UsageLedger
-from server.db.task_models import CompanionTask, TaskAttempt, TaskEvent
-from server.services import approvals, background_jobs, progress_page, sub_sessions
-from server.services.task_repository import repository
-from tests.server.test_task_repository import spec
+from server.db.task_models import CompanionTask, TaskAttempt, TaskEvent, TaskRevision
+from server.services import approvals, background_jobs, host_run, progress_page, sub_sessions, task_service, task_validation
+from server.services.progress import _job_stuck
+from server.services.task_repository import TaskError, repository
+from server.services.task_restore import quarantine_sync
+from tests.server.test_task_repository import evidence, spec
+from tests.server.test_task_service import Crash
+from tests.server.test_task_service import run as run_turn
 
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 
@@ -66,7 +72,8 @@ class World:
         run_id = await self.run(conversation, start, minutes, usd=usd, user_message="Sum up", **kw)
         task = f"{sub_sessions.SUMMARY_JOB}{run_id}"
         await self.add(CompanionTask(id=task, conversation_id=conversation, attempt_id="a", budget={}, phase="succeeded"),
-                       TaskAttempt(id=f"at-{run_id}", task_id=task, number=1, spec_revision=1, run_ids=[run_id]))
+                       TaskAttempt(id=f"at-{run_id}", task_id=task, number=1, spec_revision=1, status="succeeded", run_ids=[run_id]),
+                       TaskEvent(task_id=task, sequence=1, attempt_id=f"at-{run_id}", kind="state_changed", payload={"phase": "succeeded"}))
         return run_id
 
     async def call(self, usd=0.001, *, run_id=None, conversation="c", start=1, **kw):
@@ -412,71 +419,245 @@ async def test_a_task_whose_sub_session_was_cut_by_a_restart_is_cut_though_a_sum
 
 
 def _task(name, phase, reason, *attempts) -> list:
+    """A task as it was recorded before v0.1.68: no event says why."""
     return [CompanionTask(id=name, conversation_id="c", attempt_id=f"{name}-{len(attempts)}", budget={}, phase=phase, pause_reason=reason),
             *(TaskAttempt(id=f"{name}-{n}", task_id=name, number=n, spec_revision=1, status=status, run_ids=runs)
-              for n, (status, runs) in enumerate(attempts, 1))]
+              for n, (status, runs) in enumerate(attempts, 1)),
+            *(TaskEvent(task_id=name, sequence=n, attempt_id=f"{name}-{n}", **(
+                {"kind": "cancel_requested", "payload": {"phase": status}} if status == "cancelled" else
+                {"kind": "state_changed", "payload": {"phase": status}})) for n, (status, _) in enumerate(attempts, 1))]
 
 
-async def _attempt(world, name, reason) -> tuple[int, dict]:
-    """A job's first attempt, with its run, ended waiting for the user because of `reason`."""
+#: Every way an attempt can be recorded, and what the page says of its last run by how that run ended. An attempt's status, the
+#: phase of its last `state_changed` event and whether it has a `process_interrupted` one are what the steps leave, all through
+#: task_repository (r) or task_restore (t): start r:234, finish r:386 (its two callers: task_service.py:1320, 1352), cancel r:404,
+#: accept r:458, recover r:618, restore t:45. `boot` is the cancel a background job gets after a cut (background_jobs.py:818).
+#: No step leaves `verifying` or a phase without its status: test_the_table_has_every_attempt_there_can_be.
+#: `-`: that run can't have that attempt. A run's row is closed before its attempt is (host_run.py:91), and at the start all runs
+#: are closed before any attempt (main.py:501); only a cancel is written first, and then the run is stopped (task_service.py:1050).
+ATTEMPTS = """
+status       | phase        | cut | steps                 | completed | at a limit | failed | cancelled | interrupted | recording
+running      |              |     |                       | running   | running    | failed | user      | cut         | running
+succeeded    | succeeded    |     | succeed               | done      | limit      | failed | -         | -           | -
+succeeded    | waiting_user |     | review accept         | done      | limit      | failed | -         | -           | -
+waiting_user | waiting_user |     | review                | done      | limit      | failed | -         | -           | -
+waiting_user | waiting_user |     | ask                   | done      | limit      | failed | -         | -           | -
+waiting_user | waiting_user |     | budget                | limit     | limit      | failed | -         | -           | -
+waiting_user | waiting_user |     | stuck                 | blocked   | limit      | failed | -         | -           | -
+failed       | failed       |     | fail                  | failed    | failed     | failed | -         | -           | -
+interrupted  |              | yes | recover               | cut       | cut        | failed | user      | cut         | -
+cancelled    |              |     | cancel                | user      | user       | failed | user      | cut         | running
+cancelled    | succeeded    |     | succeed restore cancel | done     | limit      | failed | -         | -           | -
+cancelled    | waiting_user |     | review cancel         | done      | limit      | failed | -         | -           | -
+cancelled    | waiting_user |     | stuck cancel          | blocked   | limit      | failed | -         | -           | -
+cancelled    | failed       |     | fail cancel           | failed    | failed     | failed | -         | -           | -
+cancelled    |              | yes | recover boot          | cut       | cut        | failed | user      | cut         | -
+cancelled    |              | yes | recover cancel        | cut       | cut        | failed | user      | cut         | -
+restored     |              |     | restore               | ended     | limit      | failed | user      | cut         | -
+restored     | succeeded    |     | succeed restore       | done      | limit      | failed | -         | -           | -
+restored     | waiting_user |     | review accept restore | done      | limit      | failed | -         | -           | -
+restored     | waiting_user |     | stuck restore         | blocked   | limit      | failed | -         | -           | -
+restored     | failed       |     | fail restore          | failed    | failed     | failed | -         | -           | -
+restored     |              | yes | recover restore       | cut       | cut        | failed | user      | cut         | -
+"""
+RUNS, *CASES = [[cell.strip() for cell in line.split("|")] for line in ATTEMPTS.strip().splitlines()]
+SAYS = {"running": ("running", None), "done": ("done", None), "ended": ("ended", None), "user": ("stopped", "user"),
+        "cut": ("stopped", "interrupted"), "limit": ("stopped", "limit"), "blocked": ("stopped", "blocked"), "failed": ("failed", "error")}
+FINISH = {"succeed": ("succeeded", None), "review": ("waiting_user", "acceptance_review_required"), "ask": ("waiting_user", "task_input_required"),
+          "budget": ("waiting_user", "task_budget_exhausted"), "stuck": ("waiting_user", "task_no_progress"), "fail": ("failed", "execution_failed")}
+
+
+async def _step(world, name, step) -> None:
+    if step == "recover":
+        async with repository() as repo:
+            if await repo.recover_interrupted() != 1:
+                raise TaskError("nothing_to_recover")
+        return
+    if step == "restore":
+        async with world.maker.kw["bind"].begin() as connection:
+            await connection.run_sync(quarantine_sync)
+        return
     async with repository() as repo:
-        made = await repo.create(spec(name), name)
+        row = await repo.get(name)
+        if step in FINISH:
+            phase, reason = FINISH[step]
+            await repo.finish(name, row.attempt_id, phase=phase, reason=reason, results=(CheckResult(
+                check_id="openable", status="passed", evaluator="human", evidence=(evidence(),)),) if step == "succeed" else ())
+        elif step in ("cancel", "boot"):
+            await repo.cancel(name, reason="process_interrupted" if step == "boot" else "user_cancelled")
+        elif step == "accept":
+            await repo.accept_review(name, row.version)
+        elif step == "resume":
+            await repo.start(name, row.version, explicit_resume=True)
+        elif step == "park":
+            await repo.park_goal(name, {})
+        else:
+            await repo.revise(name, row.version, _asks(name, revision=row.spec_revision + 1, instruction="Create another document"))
+
+
+def _asks(name, **changes):
+    return spec(name, acceptance=[{"id": "openable", "description": "It reads well", "evaluator": "human", "critical": True}], **changes)
+
+
+async def _attempt(world, name, *steps, **run) -> int:
+    """A task's first attempt with its run, after these steps of the real repository."""
+    run_id = await world.run(name, **run)
+    async with repository() as repo:
+        made = await repo.create(_asks(name), name, privacy={"driver": {"kind": "background", "goal": True}})
         made = await repo.start(name, made["version"])
-    run_id = await world.run(name)
-    async with repository() as repo:
-        attempt = (await repo.get(name)).attempt_id
-        await repo.link_run(name, attempt, run_id)
-        return run_id, await repo.finish(name, attempt, phase="waiting_user", reason=reason)
+        await repo.link_run(name, made["state"]["run_id"], run_id)
+    for step in steps:
+        await _step(world, name, step)
+    return run_id
 
 
-async def _then(name, what) -> None:
-    async with repository() as repo:
-        version = (await repo.get(name)).version
-        if what == "resume":
-            await repo.start(name, version, explicit_resume=True)
-        elif what == "revise":
-            await repo.revise(name, version, spec(name, revision=2, instruction="Create and verify another document"))
-        elif what == "cancel":
-            await repo.cancel(name)
+async def _recorded(world, name) -> tuple[str, str, str]:
+    """A task's first attempt, in the table's first three columns."""
+    async with world.maker() as db:
+        attempt = (await db.execute(select(TaskAttempt).where(TaskAttempt.task_id == name, TaskAttempt.number == 1))).scalar_one()
+        events = (await db.execute(select(TaskEvent).where(TaskEvent.attempt_id == attempt.id).order_by(TaskEvent.sequence))).scalars().all()
+    phases = [one.payload["phase"] for one in events if one.kind == "state_changed"]
+    return attempt.status, phases[-1] if phases else "", "yes" if any(one.kind == "process_interrupted" for one in events) else ""
 
 
-@pytest.mark.parametrize("later", ["resume", "revise", "cancel"])
-@pytest.mark.parametrize("reason,state,why", [
-    ("acceptance_review_required", "done", None), ("task_input_required", "done", None),
-    ("task_budget_exhausted", "stopped", ("limit", None)), ("task_no_progress", "stopped", ("blocked", "task_no_progress"))])
-async def test_how_an_attempt_ended_is_never_changed_by_what_the_user_did_later(world, reason, state, why, later):
-    run_id, _ = await _attempt(world, "job", reason)
-
-    async def told():
-        [row] = (await world.list())["rows"]
-        assert row["run_id"] == run_id
-        return row["state"], row["reason"] and (row["reason"]["code"], row["reason"]["detail"])
-    assert await told() == (state, why)
-    await _then("job", later)
-    assert await told() == (state, why)
+async def _told(world) -> dict[int, tuple[str, str | None]]:
+    return {row["run_id"]: (row["state"], row["reason"] and row["reason"]["code"]) for row in (await world.list())["rows"]}
 
 
-@pytest.mark.parametrize("reason,before", [("acceptance_review_required", "done"), ("task_no_progress", "stopped")])
-@pytest.mark.parametrize("later", ["resume", "revise", "cancel"])
-async def test_an_attempt_recorded_without_its_reason_is_ended_once_something_was_done_since(world, reason, before, later):
-    """From before v0.1.68: the task's row had the reason, and the next step wrote over it. Neither done nor stopped is known."""
-    await _attempt(world, "job", reason)
+@pytest.mark.parametrize("status,phase,cut,steps,says", [
+    pytest.param(*case[:4], case[4:], id=case[3] or "going") for case in CASES])
+async def test_what_the_page_says_of_an_attempt_and_its_run(world, status, phase, cut, steps, says):
+    runs = {"at a limit": {"execution_budget": {"stop_reason": "tool_calls"}}, "failed": {"status": "failed", "error_kind": "HostError"},
+            "cancelled": {"status": "cancelled"}, "interrupted": {"status": "interrupted"}, "recording": {"status": "recording"}}
+    run_id = await _attempt(world, "job", *steps.split())
+    assert await _recorded(world, "job") == (status, phase, cut)
+    async with world.maker() as db:
+        task, usual = await db.get(CompanionTask, "job"), {"status": "completed", "error_kind": None, "execution_budget": None}
+    for ended, say in zip(RUNS[4:], says, strict=True):
+        async with world.maker() as db:
+            await db.execute(update(Run).values({**usual, **runs.get(ended, {})}))
+            await db.commit()
+        if say != "-":
+            assert await _told(world) == {run_id: SAYS[say]}, ended
+        if ended == "completed" and steps in ("", *FINISH, "review accept", "recover", "recover boot", "cancel"):
+            # Nothing was done since, so the task's row still tells of this attempt: the Running card reads that.
+            assert _job_stuck(task) == {"cut": "interrupted", "user": "stopped", "limit": "blocked"}.get(
+                say, say if say in ("failed", "blocked") else None)
+
+
+async def test_the_table_has_every_attempt_there_can_be(world):
+    """Every order of the steps, as far as anything new comes of it: what the first attempt is then is in the table. Every
+    write goes to the task's current attempt, so a resume is the last step that can matter to the first."""
+    steps = ("succeed", "review", "stuck", "fail", "recover", "boot", "cancel", "accept", "restore", "revise", "park", "resume")
+    seen, found, going = set(), set(), [()]
+    while going:
+        done = going.pop(0)
+        async with world.maker() as db:
+            for table in (TaskEvent, TaskAttempt, TaskRevision, CompanionTask, Run):
+                await db.execute(delete(table))
+            await db.commit()
+        try:
+            await _attempt(world, "job", *done)
+        except TaskError:                               # refused there, or nothing to recover
+            continue
+        async with repository() as repo:
+            row = await repo.get("job")
+        recorded = await _recorded(world, "job")
+        found.add(recorded)
+        if "resume" not in done and (left := (recorded, row.phase, row.pause_reason)) not in seen:
+            seen.add(left)
+            going += [(*done, step) for step in steps]
+    assert found == {tuple(case[:3]) for case in CASES}
+
+
+@pytest.mark.parametrize("broken,says", [("raises", "failed"), ("cut", "cut"), ("stopped", "user")])
+async def test_a_turn_whose_check_broke_after_its_run_ended_is_not_done(world, monkeypatch, broken, says):
+    """A whole turn: its run is written, then the finish-time check raises, Arslan ends in it, or the user stops it."""
+    checking = asyncio.Event()
+
+    async def check(*args, **kwargs):
+        checking.set()
+        if broken == "raises":
+            raise RuntimeError("the check broke")
+        if broken == "cut":
+            raise Crash()
+        await asyncio.sleep(60)
+
+    async def turn(conversation, message, emit):
+        async def body(sink):
+            return "Done"
+        return await host_run.execute(conversation, message, emit, body)
+    monkeypatch.setattr(task_validation, "validate_output", check)
+    world.now = datetime.utcnow()
+    job = asyncio.ensure_future(run_turn(turn))
+    await checking.wait()
+    if broken == "stopped":
+        assert set((await _told(world)).values()) == {SAYS["running"]}
+        job.cancel()
+    with pytest.raises({"raises": RuntimeError, "cut": Crash, "stopped": asyncio.CancelledError}[broken]):
+        await job
+    if broken == "cut":
+        await task_service.recover_interrupted()
+    async with world.maker() as db:
+        assert (await db.execute(select(Run.status))).scalars().all() == ["completed"]
+        task = (await db.execute(select(CompanionTask))).scalar_one()
+    assert set((await _told(world)).values()) == {SAYS[says]}
+    assert _job_stuck(task) == {"cut": "interrupted", "user": "stopped"}.get(says, says)
+
+
+@pytest.mark.parametrize("later", ["resume", "revise", "revise park", "cancel", "restore"])
+@pytest.mark.parametrize("ended", ["review", "ask", "budget", "stuck"])
+async def test_how_an_attempt_ended_is_never_changed_by_what_was_done_later(world, ended, later):
+    run_id = await _attempt(world, "job", ended)
+    before = await _told(world)
+    assert before == {run_id: SAYS[next(case[4] for case in CASES if case[3] == ended)]}
+    for step in later.split():
+        await _step(world, "job", step)
+    assert await _told(world) == before
+
+
+@pytest.mark.parametrize("ended,later,says", [("review", "accept", "done"), *((ended, later, "ended") for ended in (
+    "review", "stuck") for later in ("resume", "revise", "revise park", "cancel", "restore"))])
+async def test_an_attempt_recorded_without_its_reason_is_ended_once_something_was_done_since(world, ended, later, says):
+    """From before v0.1.68: the task's row had the reason, and the next step wrote over it. Neither done nor stopped is known,
+    unless the user accepted it."""
+    run_id = await _attempt(world, "job", ended)
     async with world.maker() as db:
         for one in (await db.execute(select(TaskEvent).where(TaskEvent.kind == "state_changed"))).scalars():
             one.payload = {key: value for key, value in one.payload.items() if key != "reason"}
         await db.commit()
-    assert [row["state"] for row in (await world.list())["rows"]] == [before]
-    await _then("job", later)
+    assert await _told(world) == {run_id: SAYS["done" if ended == "review" else "blocked"]}
+    for step in later.split():
+        await _step(world, "job", step)
     found = await world.list()
-    assert [(row["state"], row["reason"]) for row in found["rows"]] == [("ended", None)] and found["totals"]["ended"] == 1
+    assert await _told(world) == {run_id: SAYS[says]} and found["totals"][says] == 1
     await _adds_up(world, found)
 
 
-async def test_an_attempt_the_user_accepted_has_done_its_part_however_it_was_recorded(world):
-    run_id = await world.run()
-    await world.add(*_task("job", "succeeded", None, ("succeeded", [run_id])),
-                    TaskEvent(task_id="job", sequence=1, attempt_id="job-1", kind="state_changed", payload={"phase": "waiting_user"}))
-    assert [row["state"] for row in (await world.list())["rows"]] == ["done"]
+@pytest.mark.parametrize("steps,sub,says", [
+    ("stuck", None, "blocked"), ("restore", None, "ended"), ("restore", "recover", "cut"), ("review", "recover", "cut"), ("fail", "recover", "failed")])
+@pytest.mark.parametrize("summed", [False, True])
+async def test_a_task_that_ended_without_a_word_still_says_what_its_other_parts_do(world, steps, sub, says, summed):
+    """A sub-session cut in the check after its run gave no report either. A summary that got done says nothing of the task's own end."""
+    root = await _attempt(world, "job", steps)
+    child = await world.sub("sub-1", "job", 0, started_by=root)
+    await world.sub("sub-2", "job", 1, started_by=root)
+    if sub:
+        async with repository() as repo:
+            made = await repo.create(_asks("child"), "sub-1")
+            made = await repo.start("child", made["version"])
+            await repo.link_run("child", made["state"]["run_id"], child)
+        await _step(world, "child", sub)
+    if summed:
+        await world.summary("job", 9)
+    assert await _told(world) == {root: SAYS[says]}
+
+
+async def test_a_summary_that_failed_is_the_word_of_a_task_that_has_none(world):
+    root = await _attempt(world, "job", "restore")
+    await world.sub("sub-1", "job", 0, started_by=root)
+    await world.summary("job", 9, status="failed", error_kind="X")
+    assert await _told(world) == {root: SAYS["failed"]}
 
 
 async def test_a_job_that_stopped_short_says_its_own_reason_and_an_earlier_attempt_none(world):
@@ -492,7 +673,7 @@ async def test_a_job_that_stopped_short_says_its_own_reason_and_an_earlier_attem
     assert [rows[run] for run in runs] == [
         ("ended", None), ("done", None), ("stopped", ("blocked", "tool_result_uncertain")),
         ("stopped", ("limit", None)), ("done", None), ("ended", None), ("done", None), ("done", None),
-        ("done", None)]
+        ("stopped", ("user", None))]                    # its run had ended, and it was stopped in the check that follows
 
 
 async def test_a_title_or_a_reason_that_holds_a_secret_is_not_given(world, monkeypatch):

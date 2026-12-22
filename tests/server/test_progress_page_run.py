@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event, select, update
 
 from server import config
 from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision, MemorySource
@@ -335,6 +335,15 @@ async def test_a_failures_text_that_is_not_given_always_says_why(world):
     assert await told() == [("error", None, "erased")] * 3
 
 
+@pytest.mark.parametrize("result", [
+    {"error": "x" * 285 + " --key sk-ant-api03-a1B2c3D4"}, {"error": "exit code 1", "stderr": "x" * 185 + " --key sk-ant-api03-a1B2c3D4"}])
+async def test_the_last_word_of_a_failures_text_that_was_cut_is_not_given(world, result):
+    root = await world.run()
+    await _step(world, root, 1, ok=False, result={"ok": False, **result})
+    [one] = _of(await _get(world, root), "failure")
+    assert one["text"].endswith("x --key") and one["hidden"] is None
+
+
 @pytest.mark.skipif(not hasattr(run_process, "outcome"), reason="`blocked` comes with fix/erase-means-erased")
 async def test_a_step_an_erase_left_with_its_kind_alone_is_read_as_that_kind(world):
     """The user's no and a card nobody answered stay their card's moments when the error text is gone (`blocked`)."""
@@ -420,7 +429,40 @@ async def test_a_card_about_a_rule_shows_no_rule_name(world):
     await _asked(world, root, 1, kind="command", target="rules:git-push", detail="")
     await _asked(world, root, 2, kind="shortcut", target="Weekly report", detail="")
     await _step(world, root, 3)
-    assert [card["about"] for card in _of(await _get(world, root), "card")] == [None, "Weekly report"]
+    await _asked(world, root, 4, kind="shortcut", target="Weekly report", detail="  \n")
+    await _asked(world, root, 5, target="", detail="")                     # as an erase leaves it
+    assert [(card["about"], card["hidden"]) for card in _of(await _get(world, root), "card")] == [
+        (None, "not_available"), ("Weekly report", None), ("Weekly report", None), (None, "erased")]
+
+
+async def test_what_a_run_still_going_said_before_it_was_erased_says_so(world):
+    """Its later steps have their texts, so the run isn't erased as a whole."""
+    root = await world.run(status="recording")
+    for at in (1, 2, 3):
+        await _step(world, root, at, ok=False, ran_in="allowed", args={} if at == 2 else {"command": "ls"}, result={
+            "ok": False, **({"error": "exit code 1"} if at == 3 else {})})
+    async with world.maker() as db:
+        step = (await db.execute(select(RunStep).order_by(RunStep.id))).scalars().first()
+        step.detail = {"call": 1}
+        await db.commit()
+    found = await _get(world, root)
+    assert [(one["command"], one["cut"], one["hidden"]) for one in found["changed"]["outside"]["items"]] == [
+        (None, False, "erased"), (None, False, "not_available"), ("ls", False, None)]
+    for n, moment in enumerate(((None, "erased"), (None, "not_available"), ("exit code 1", None)), 1):
+        async with world.maker() as db:
+            await db.execute(update(RunStep).values(ref={"tool": "run_command", "ok": True}))
+            await db.execute(update(RunStep).where(RunStep.seq == n * 10).values(ref={"tool": "run_command", "ok": False}))
+            await db.commit()
+        [one] = _of(await _get(world, root), "failure")
+        assert (one["text"], one["hidden"]) == moment
+
+
+async def test_an_old_cut_call_without_arguments_was_not_erased(world):
+    root = await world.run()
+    await _asked(world, root, 0.5)
+    await world.add(RunStep(run_id=root, seq=1, kind="tool_call", started_at=_at(1), ref={"tool": "mac_app_action"}, detail={
+        "args_summary": "", "summary": ""}))
+    assert _of(await _get(world, root), "card")[0]["hidden"] == "not_available"
 
 
 # -- memory -------------------------------------------------------------------------------------------------------

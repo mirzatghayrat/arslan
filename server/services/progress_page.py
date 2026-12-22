@@ -73,10 +73,14 @@ def _shown(text: str | None, withheld: str | None = None, limit: int = LEDGER_CU
     return _line(shown_words(text), limit), None
 
 
+def _whole_words(text: str, cut: bool) -> str:
+    """A stored text that was `cut` can end in the first part of a key, which no longer looks like one: its last unbroken
+    word isn't given."""
+    return re.sub(r"\S+\Z", "", text) if cut else text
+
+
 def _ledger(text: str) -> str:
-    """A text of the approval ledger. One it cut (LEDGER_CUT) can end in the first part of a key, which no longer looks like
-    one: its last unbroken word isn't given."""
-    return text if len(text) < LEDGER_CUT else re.sub(r"\S+\Z", "", text)
+    return _whole_words(text, len(text) >= LEDGER_CUT)
 
 
 def _title(text: str | None) -> str | None:
@@ -265,9 +269,12 @@ def _reason(code: str, detail: str | None = None, text: str | None = None) -> di
     return {"code": code, "detail": detail, "text": _shown(text, limit=TEXT_MAX)[0]}
 
 
-def _ended(run, blocked: dict[int, str | None]) -> tuple[str, dict | None]:
-    """An ended run's state and why. A crash reads `stopped`, as on the usage page; so does a run a limit cut short,
-    though its status says completed."""
+def _ended(run, attempts: dict[int, tuple[str, dict | None]]) -> tuple[str, dict | None]:
+    """A run's state and why. How its own record says it broke off stands; one that got to its end is as its attempt is
+    (`_attempts`). A crash reads `stopped`, as on the usage page; so does a run a limit cut short, though its status says
+    completed."""
+    if run.status == "recording":
+        return "running", None
     if run.status == "cancelled":
         return "stopped", _reason("user")
     if run.status == "interrupted":
@@ -277,14 +284,10 @@ def _ended(run, blocked: dict[int, str | None]) -> tuple[str, dict | None]:
             return "failed", _reason("broke_off", None, run.error_text)
         provider = _provider_problem(run.error_text)
         return "failed", _reason("provider" if provider else "error", provider, run.error_text)
-    if run.stop_reason:
+    state, reason = attempts.get(run.id, ("done", None))
+    if run.stop_reason and (state in ("done", "ended") or reason is not None and reason["code"] in ("limit", "blocked")):
         return "stopped", _reason("limit", run.stop_reason)
-    if run.id in blocked:
-        why = blocked[run.id]
-        if why is None:
-            return "ended", None
-        return "stopped", _reason("limit") if why == "task_budget_exhausted" else _reason("blocked", why)
-    return "done", None
+    return state, reason
 
 
 def _provider_problem(text: str | None) -> str | None:
@@ -300,52 +303,78 @@ def _provider_problem(text: str | None) -> str | None:
     return "payment" if _OUT_OF_QUOTA.search(stored) else None
 
 
-async def _blocked(db, since: datetime) -> dict[int, str | None]:
-    """The last run of each attempt of a job or goal that stopped short of its end -> why. One that waits for the user's
-    answer or look has done its part. Why is on the attempt's own last event (task_repository.finish): what the user did
-    later (resumed, revised or cancelled it) changes the task's row, never how this attempt ended. Before v0.1.68 the
-    event had no reason: the row still has the last attempt's while nothing was done since, and any other's is None,
-    ended without a word of how."""
-    ends = {attempt: payload for attempt, payload in (await db.execute(
-        select(TaskEvent.attempt_id, TaskEvent.payload).join(CompanionTask, CompanionTask.id == TaskEvent.task_id)
-        .where(CompanionTask.updated_at >= since, TaskEvent.kind == "state_changed").order_by(TaskEvent.sequence))).all()}
+async def _attempts(db, since: datetime) -> dict[int, tuple[str, dict | None]]:
+    """How each attempt at a task ended, by its last run; one that did its part isn't in it, and one that waits for the
+    user's answer or look has. The run ends first: then the answer is checked, which can fail, be stopped or be cut.
+
+    Read from the attempt's own events, written with every change of its status (task_repository): the first that ended it
+    says how. What came after (resumed, revised, cancelled, a restart's or a backup's pass) changes the task's row and the
+    attempt's status, never this. `ended`: nothing says how. That is an attempt a backup caught at work, or one from before
+    v0.1.68, whose event had no reason: the row still has the last attempt's while nothing was done since.
+    test_progress_page.ATTEMPTS has every case."""
+    ends, accepted = {}, set()
+    for attempt, kind, payload in (await db.execute(
+            select(TaskEvent.attempt_id, TaskEvent.kind, TaskEvent.payload)
+            .join(CompanionTask, CompanionTask.id == TaskEvent.task_id).where(CompanionTask.updated_at >= since, TaskEvent.kind.in_(
+                ("state_changed", "process_interrupted", "cancel_requested", "human_acceptance"))).order_by(TaskEvent.sequence))).all():
+        if kind == "human_acceptance":
+            accepted.add(attempt)
+        else:
+            ends.setdefault(attempt, (kind, payload))
     out = {}
     for attempt, last, phase, reason, status, run_ids in (await db.execute(
             select(TaskAttempt.id, CompanionTask.attempt_id == TaskAttempt.id, CompanionTask.phase, CompanionTask.pause_reason,
                    TaskAttempt.status, TaskAttempt.run_ids).join(TaskAttempt, TaskAttempt.task_id == CompanionTask.id)
             .where(CompanionTask.updated_at >= since))).all():
-        end = ends.get(attempt, {})
-        if not run_ids or end.get("phase", status) != "waiting_user" or status == "succeeded":      # accepted by the user
+        kind, end = ends.get(attempt, (None, {}))
+        if not run_ids or attempt in accepted or end.get("phase") == "succeeded":
             continue
-        untouched = last and phase == status == "waiting_user" and reason not in ("goal_changed", "goal_not_started")
-        why = end["reason"] if "reason" in end else reason if untouched else None
-        if why not in ANSWER_REASONS:
-            out[max(run_ids)] = why
+        if kind is None:
+            told = ("running" if status == "running" else "ended", None)
+        elif kind != "state_changed":
+            told = "stopped", _reason("interrupted" if kind == "process_interrupted" else "user")
+        elif end["phase"] == "failed":
+            told = "failed", _reason("error")
+        else:
+            untouched = last and phase == status == "waiting_user" and reason not in ("goal_changed", "goal_not_started")
+            why = end["reason"] if "reason" in end else reason if untouched else None
+            if why in ANSWER_REASONS:
+                continue
+            told = ("ended", None) if why is None else (
+                "stopped", _reason("limit") if why == "task_budget_exhausted" else _reason("blocked", why))
+        out[max(run_ids)] = told
     return out
 
 
-def _state(task: Task, blocked: dict[int, str | None]) -> tuple[str, dict | None]:
+def _cut_short(state: tuple[str, dict | None]) -> bool:
+    return state[1] is not None and state[1]["code"] == "interrupted"
+
+
+def _state(task: Task, attempts: dict[int, tuple[str, dict | None]]) -> tuple[str, dict | None]:
     if task.cards:
         return "waiting", None
-    if any(part.status == "recording" for part in task.parts):
+    each = {part.id: _ended(part, attempts) for part in task.parts}
+    if any(state == "running" for state, _ in each.values()):
         return "running", None
-    state, reason = _ended(task.run, blocked)
-    if state == "done" and any(sub.status == "interrupted" for sub in task.subs):
+    own = each[task.run.id]
+    if own[0] not in ("done", "ended"):
+        return own
+    if any(_cut_short(each[sub.id]) for sub in task.subs):
         return "stopped", _reason("interrupted")          # Arslan ended while a sub-session worked on it: no summary has it
-    if state == "done" and task.closing is not None:
-        return _ended(task.closing, blocked)
-    return state, reason
+    if task.closing is not None and (own[0] == "done" or each[task.closing.id][0] != "done"):
+        return each[task.closing.id]
+    return own
 
 
-def _row(task: Task, origin: str, blocked: dict[int, str | None]) -> dict:
+def _row(task: Task, origin: str, attempts: dict[int, tuple[str, dict | None]]) -> dict:
     """A task's row. Its title is still the text as asked: `_title` is slow, and only what is shown needs it."""
     run, money = task.run, Money()
-    state, reason = _state(task, blocked)
+    state, reason = _state(task, attempts)
     for part in task.parts:
         if part.status != "recording":
             money.add(_usd(part))
     active = state in ("waiting", "running")
-    crashed = reason is not None and reason["code"] == "interrupted"
+    crashed = _cut_short((state, reason))
     known = not (active or money.unknown or task.helpers.unknown)
     end = None if active or crashed else _end(task.parts)
     usd = round(money.usd + task.helpers.usd, 6)
@@ -409,14 +438,14 @@ async def listing(db, days: int, now: datetime | None = None) -> dict:
     links = await _links(db, await _sub_sessions(db, since), summaries)
     calls = (await db.execute(select(*_CALL).where(UsageLedger.ts >= since))).all()
     origins = await _origins(db, [run for run in runs if run.id not in links], summaries)
-    blocked = await _blocked(db, since)
+    attempts = await _attempts(db, since)
     held, loose = _cards(runs)
     names = await _first_words(db, {card.get("conversation_id") for cards in (loose, *held.values()) for card in cards})
-    return await asyncio.to_thread(_list, today, first, since, runs, links, summaries, calls, origins, blocked, held, loose, names)
+    return await asyncio.to_thread(_list, today, first, since, runs, links, summaries, calls, origins, attempts, held, loose, names)
 
 
 def _list(today: date, first: date, since: datetime, runs: list, links: dict[int, int], summaries: set[int], calls: list,
-          origins: dict[int, str], blocked: dict[int, str | None], held: dict[int, list[dict]], loose: list[dict],
+          origins: dict[int, str], attempts: dict[int, tuple[str, dict | None]], held: dict[int, list[dict]], loose: list[dict],
           names: dict[str, str | None]) -> dict:
     tasks: dict[int, Task] = {}
     holder: dict[int, Money] = {}            # each run -> where its helper calls count
@@ -450,7 +479,7 @@ def _list(today: date, first: date, since: datetime, runs: list, links: dict[int
               for n in range((today - first).days + 1)}
     waiting, rows, partial = [], [], 0.0
     for task in tasks.values():
-        row = _row(task, origins[task.run.id], blocked)
+        row = _row(task, origins[task.run.id], attempts)
         day = by_day.get(row["day"])
         if day is not None:
             day["tasks"] += 1
@@ -499,7 +528,7 @@ async def detail(db, run_id: int) -> dict | None:
     task.cards = [card for part in parts for card in held.get(part, [])]
     calls = (await db.execute(select(*_CALL).where(UsageLedger.run_id.in_(parts)))).all()
     origin = (await _origins(db, [run], summaries))[run_id]
-    blocked = await _blocked(db, run.created_at)
+    attempts = await _attempts(db, run.created_at)
     steps = await _steps(db, parts)
     events = (await db.execute(select(
         ApprovalEvent.run_id, ApprovalEvent.created_at, ApprovalEvent.kind, ApprovalEvent.target, ApprovalEvent.detail,
@@ -512,17 +541,17 @@ async def detail(db, run_id: int) -> dict | None:
     failed = {step.id: step for step in (await db.execute(select(RunStep).where(RunStep.id.in_(
         [step.id for part in (run, *task.summaries) for step in steps[part.id] if not step.ok])))).scalars()}
     memories = await _memories(db, parts)
-    return await asyncio.to_thread(_detail, task, origin, blocked, held, calls, steps, events, failed, memories)
+    return await asyncio.to_thread(_detail, task, origin, attempts, held, calls, steps, events, failed, memories)
 
 
-def _detail(task: Task, origin: str, blocked: dict[int, str | None], held: dict[int, list[dict]], calls: list,
+def _detail(task: Task, origin: str, attempts: dict[int, tuple[str, dict | None]], held: dict[int, list[dict]], calls: list,
             steps: dict[int, list[Step]], events: list, failed: dict[int, RunStep], memories: list[dict]) -> dict:
     run, parts = task.run, {part.id: part for part in task.parts}
     helpers = defaultdict(Money)
     for call in calls:
         helpers[call.run_id].add(_usd(call))
         task.helpers.add(_usd(call))
-    row = _row(task, origin, blocked)
+    row = _row(task, origin, attempts)
     asked: dict[int, list] = defaultdict(list)
     for event in events:
         asked[int(event.run_id.removeprefix("run:"))].append(event)
@@ -536,9 +565,9 @@ def _detail(task: Task, origin: str, blocked: dict[int, str | None], held: dict[
     moments += [_failure(group) for group in fails]
     for sub in task.subs:
         moments.append({"kind": "sub_session", "sub_session_id": sub.conversation_id, "title": _title(sub.asked),
-                        **_part(sub, held, helpers[sub.id], blocked),
+                        **_part(sub, held, helpers[sub.id], attempts),
                         **dict(zip(("steps", "failed_steps"), counts[sub.id] if _recorded(sub) else (None, None)))})
-    moments += [{"kind": "summary", **_part(part, held, helpers[part.id], blocked)} for part in task.summaries]
+    moments += [{"kind": "summary", **_part(part, held, helpers[part.id], attempts)} for part in task.summaries]
     moments += memories
     if row["ended_at"]:
         moments.append({"kind": "end", "at": row["ended_at"], "state": row["state"]})
@@ -574,9 +603,9 @@ def _sub_of(part) -> str | None:
     return part.conversation_id if part.conversation_id.startswith(sub_sessions.CHILD_PREFIX) else None
 
 
-def _part(part, held: dict, helpers: Money, blocked: dict[int, str | None]) -> dict:
+def _part(part, held: dict, helpers: Money, attempts: dict[int, tuple[str, dict | None]]) -> dict:
     """A folded run as its moment shows it: its own end and cost, its helper calls included."""
-    row = _row(Task(part, cards=held.get(part.id, []), helpers=helpers), "", blocked)
+    row = _row(Task(part, cards=held.get(part.id, []), helpers=helpers), "", attempts)
     return {"at": row["started_at"], "run_id": part.id, **{key: row[key] for key in (
         "state", "reason", "duration_ms", "usd", "cost")}}
 
@@ -617,6 +646,11 @@ class Step:
     not_started: bool | None
     error_type: str | None                                 # None: it has no `error` field, so no result was recorded for it
 
+    @property
+    def erased(self) -> bool:
+        """The user's erase leaves neither; a recorded call has one of them, though empty."""
+        return self.args_full is None and self.args_summary is None
+
 
 async def _steps(db, parts) -> dict[int, list[Step]]:
     out = {part: [] for part in parts}
@@ -639,7 +673,7 @@ def _withheld(run, steps: list[Step]) -> str | None:
         return None if run.status == "recording" else "not_kept"
     if any(step.args_full for step in steps):
         return None
-    return "not_available" if all(step.args_summary and step.error_type is None for step in steps) else "erased"
+    return "not_available" if all(step.args_summary is not None and step.error_type is None for step in steps) else "erased"
 
 
 def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) -> dict:
@@ -668,6 +702,8 @@ def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) 
             if command is None and grant is not None:
                 command, cut = _ledger(grant.detail), len(grant.detail) >= LEDGER_CUT
             text, hidden = _shown(command, withheld, limit)
+            if not text and hidden is None and not cut:
+                text, hidden = None, "erased" if step.erased else "not_available"
             items.append({"run_id": part.id, "at": run_process.utc(step.started_at), "tool": step.tool, "how": where,
                           "command": text, "cut": cut and hidden is None, "hidden": hidden,
                           "permission": {"by": grant.decided_by, "scope": grant.scope,
@@ -687,13 +723,13 @@ def _command(step: Step) -> tuple[str | None, int, bool]:
             text = command or next((args[key] for key in ("script", "skill_script", "code", "name")
                                     if isinstance(args.get(key), str)), "")
             return text or None, limit, len(text) > limit
-    return None, LEDGER_CUT, True
+    return None, LEDGER_CUT, not step.erased
 
 
 def _failures(steps: list[Step], stored: dict[int, RunStep], withheld: str | None) -> list[list[dict]]:
     """A run's steps that didn't work, the same tool failing for the same reason in a row as one group. One the user said
     no to, or never answered, is its card's moment only. `stored`: the failed steps as recorded. A text that isn't given
-    always says why; `not_available` where the tool gave none."""
+    always says why; `not_available` where the tool gave none. The step's view marks one it cut with "…"."""
     counted = [step for step in steps if not (step.ok and step.tool in run_process.JOB_TOOLS)]
     groups, last = [], None
     for step, after in zip(counted, [*counted[1:], None]):
@@ -706,9 +742,10 @@ def _failures(steps: list[Step], stored: dict[int, RunStep], withheld: str | Non
             continue
         why = ("sandbox" if entry["detail"].get("sandbox_denied") else "time_limit" if entry["detail"].get("time_limit")
                else "refused" if entry.get("refused") or kind == "refused" else "error")
-        text, hidden = _shown(entry["detail"].get("said") or error, withheld, TEXT_MAX)
+        said = entry["detail"].get("said") or error
+        text, hidden = _shown(_whole_words(said, said.endswith("…")), withheld, TEXT_MAX)
         one = {"when": step.started_at, "tool": step.tool, "why": why, "text": text or None,
-               "hidden": hidden or (None if text else "not_available"), "next": after and {"tool": after.tool, "ok": after.ok}}
+               "hidden": hidden or (None if text else "erased" if step.erased else "not_available"), "next": after and {"tool": after.tool, "ok": after.ok}}
         if last is not None and (last["tool"], last["why"]) == (step.tool, why):
             groups[-1].append(one)
         else:
@@ -727,10 +764,9 @@ def _card(event, part, *, withheld: str | None) -> dict:
     """An answered card. Its sentence isn't kept: what it was about is the ledger's text, or its target where that names a
     thing and not a rule."""
     named = not event.target.startswith(("rules:", "text:", "unsandboxed:", "*"))
-    text = event.detail or (event.target if named else "")
-    about, hidden = _shown(_ledger(text), withheld)
-    if text and not about and hidden is None:
-        hidden = "not_available"
+    about, hidden = _shown(_ledger(event.detail.strip() or (event.target if named else "")), withheld)
+    if not about and hidden is None:
+        about, hidden = None, "not_available" if event.target else "erased"      # a card always had a target; an erase takes it
     return {"kind": "card", "at": run_process.utc(event.created_at - timedelta(milliseconds=event.wait_ms or 0)),
             "answered_at": run_process.utc(event.created_at), "wait_ms": event.wait_ms, "card_kind": event.kind,
             "about": about, "hidden": hidden, "answer": event.decision, "scope": event.scope, "sub_session_id": _sub_of(part)}

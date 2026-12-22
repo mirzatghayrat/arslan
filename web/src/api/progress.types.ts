@@ -5,7 +5,7 @@ import type { RunChangesOut, StoredArtifact } from "./client.types";
 
 export type ProgressDays = 7 | 30;
 /** "ended": it isn't going any more, and how it ended isn't known: a job's attempt from before v0.1.68 that the user resumed, changed or
- *  cancelled afterwards. Never shown as done or as stopped. */
+ *  cancelled afterwards, or one that was at work when a backup was made that is in use now. Never shown as done or as stopped. */
 export type ProgressState = "waiting" | "running" | "done" | "stopped" | "failed" | "ended";
 
 /** Why a run stopped or failed: a code to translate, its detail (a limit's name, a provider problem), and the stored error text. */
