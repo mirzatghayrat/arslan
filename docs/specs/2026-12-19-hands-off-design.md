@@ -120,7 +120,7 @@ not independently checked.
 |---|---|---|---|
 | What it is | Tier table, advisor mode, auto-mode classifier | Keep the Mac and iOS shells, swap the agent core | Keep the kernel; remove limits; cards only for what can't be undone |
 | For | Already planned and partly measured | Inherits a brisk core | Smallest change that addresses the measured cause; uses what Arslan already has (checkpoints, Full access) |
-| Against | Adds layers on top of the limits that cause the slowness | The loop is not the cause (bench of 2026-12-14: parity with Claude Code at lower cost); the permissions, UI and phone would need rewiring; inherits OpenClaw's security record | Three permission decisions need the owner; some of the owner's earlier decisions are reversed |
+| Against | Adds layers on top of the limits that cause the slowness | The loop is not the cause (bench of 2026-12-14: parity with Claude Code at lower cost; corrected on 2026-12-22: that bench ran a cut-down Claude Code, so this is not known, see section 7 of the 2026-12-22 spec); the permissions, UI and phone would need rewiring; inherits OpenClaw's security record | Three permission decisions need the owner; some of the owner's earlier decisions are reversed |
 
 The owner picked C on 2026-12-19.
 
@@ -220,6 +220,9 @@ work); making browser tools resident (one `find_tools` call, 11 ms in the run).
    given by the owner; stage 2 is not called done without them.
 4. The bench of 2026-12-14 (six tasks against Claude Code) is rerun once after stage 2: pass rate not lower, cost
    not above 1.5 times the reference.
+   Corrected on 2026-12-22: that bench ran a cut-down Claude Code (3 tools, a 415-character prompt), so its
+   figures are not a reference. The comparison is made on the suite instead; see section 7 and 8.11 of
+   `docs/specs/2026-12-22-0167-results-0168-decisions.md`.
 
 ## 8. What this does not cover
 
@@ -469,6 +472,9 @@ Cost: W4 rises by one point for the eval set. The total is about 31.
   them, at the price of that second copy living until the retention limit. A card cannot close it (what a script
   deletes is not visible before it runs). This is the owner's trade-off; it goes on the owner's list for v0.1.68
   with the undo surfaces of W9, and is recorded here as a known limit until then.
+  Corrected on 2026-12-22: at v0.1.67 the undo sheet did not list them; it names them from the change recorded in
+  section 8.8 of `docs/specs/2026-12-22-0167-results-0168-decisions.md`. The owner's decision there: still no copy,
+  and the sheet says before the click what will not come back.
 
 - **MCP tools that may change or delete, in Full access (owner, 2026-12-19): asked once per server per
   conversation.** The owner's list of 2026-11-14 and the window's text said Full access runs these without asking;
