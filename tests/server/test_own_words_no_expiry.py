@@ -459,7 +459,7 @@ async def test_his_words_taken_as_the_same_as_arslans_note(store, card, says):
 
 
 async def test_words_that_say_the_same_leave_a_date_he_chose(store):
-    chosen, his = datetime.now(UTC) + timedelta(days=3), (await _asked(f"Remember that {X}")).actor("host")
+    chosen, his = datetime.now(UTC) + timedelta(days=3), (await _asked(f"Keep in mind that {X}")).actor("host")
     async with repository() as repo:
         entry_id = (await repo.create(MemoryWrite(content=OTHER, kind="experience", scope=GLOBAL, review_at=chosen), USER))["id"]
     async with repository() as repo:
