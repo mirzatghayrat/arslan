@@ -1,8 +1,8 @@
-"""The one rule for new files: an undo moves one to the Trash only while it is still exactly a version that write_file or
-edit_file left, made where nothing was or from the tool's own earlier version. Every other new file is listed and stays,
-and nobody can have it taken away. A saved file that also holds somebody else's words is named before the click. The
-rule needs no line of a command and no file number, so each case runs with the numbers and without. Every file here is
-made up."""
+"""The one rule for new files: an undo moves one to the Trash only while it is still exactly a version that write_file
+or edit_file left, made where nothing was or from the tool's own earlier version. Every other new file is listed and
+stays, and nobody can have it taken away. A saved file that also holds somebody else's words is named before the click.
+The rule needs no line of a command and no file number, so each case runs with the numbers and without. Every file here
+is made up."""
 import os
 import subprocess
 import time
@@ -180,7 +180,7 @@ async def test_a_file_saved_meanwhile_and_edited_by_the_tool_stays(top):  # noqa
     await _write(7, "first.txt", "the model's")
     _user(top / "d.csv", "nmae\nthe user's row\n")
     await _edit(7, "d.csv", "nmae", "name")
-    await _edit(7, "d.csv", "name", "NAME")                                   # not its own version the second time either
+    await _edit(7, "d.csv", "name", "NAME")                                # not its own version the second time either
     await _end(7)
     await _stays(7, top, "d.csv")
 
