@@ -381,6 +381,58 @@ def test_an_application_elsewhere(home):
         assert one(home / "work", asked).verdict == REFUSED
 
 
+PLACES = ("Caches", "Logs", "Developer/Xcode/DerivedData", "Developer/Xcode/iOS DeviceSupport", "Developer/CoreSimulator/Caches")
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_a_cache_folder_whose_name_ends_in_app_isnt_an_application_unless_it_holds_one(home, place):
+    """An app whose bundle id ends in `.app` has a cache folder of that name."""
+    cache = put(home / "Library" / place / "com.example.app" / "data" / "db").parent.parent
+    (cache / "Contents").mkdir()                                        # not enough by itself
+    for asked in (cache, cache / "data", cache / "data" / "db"):
+        assert one(home / "work", asked).verdict == CARD, asked
+    bundle = put(home / "Library" / place / "updates" / "Real.APP" / "Contents" / "Info.plist").parent.parent
+    for asked in (bundle, bundle / "Contents" / "Info.plist"):
+        item = one(home / "work", asked)
+        assert item.verdict == REFUSED and "application" in item.why
+
+
+@pytest.mark.parametrize("where", ["Downloads", "Caches", "Library/Developer/Xcode/Archives"])
+def test_anywhere_else_the_name_alone_refuses(home, where):
+    folder = put(home / where / "com.example.app" / "db").parent
+    assert "application" in one(home / "work", folder).why
+
+
+def test_a_file_or_a_link_of_such_a_name_in_a_cache_is_refused_by_its_name(home):
+    caches = home / "Library" / "Caches"
+    put(caches / "plain" / "db")
+    (caches / "link.app").symlink_to(caches / "plain")
+    for asked in (put(caches / "file.app"), caches / "link.app"):
+        assert "application" in one(home / "work", asked).why
+
+
+def test_the_look_for_a_bundle_follows_no_link(home):
+    cache = put(home / "Library" / "Caches" / "com.example.app" / "db").parent
+    put(home / "Applications" / "X.app" / "Contents" / "Info.plist")
+    (cache / "Contents").symlink_to(home / "Applications" / "X.app" / "Contents")
+    assert one(home / "work", cache).verdict == CARD
+    (cache / "Contents").unlink()
+    (cache / "Contents").mkdir()
+    (cache / "Contents" / "Info.plist").symlink_to("nowhere")
+    assert one(home / "work", cache).verdict == REFUSED
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every folder")
+@pytest.mark.parametrize("shut", [".", "Contents"])
+def test_a_folder_that_cant_be_read_counts_as_an_application(home, shut):
+    cache = put(home / "Library" / "Caches" / "com.example.app" / "Contents" / "db").parent.parent
+    (cache / shut).chmod(0)
+    try:
+        assert "application" in one(home / "work", cache).why
+    finally:
+        (cache / shut).chmod(0o700)
+
+
 def test_a_mount_point_or_another_device_than_its_folder(home, monkeypatch):
     """No second disk here: the item's device is what the look says it is."""
     path = put(home / "work" / "disk" / "x").parent

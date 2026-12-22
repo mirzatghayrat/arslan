@@ -65,6 +65,9 @@ _COMES_BACK = ("Caches", "Logs", "Developer/Xcode/DerivedData", "Developer/Xcode
 #: Under ~/Library, only what is inside one of these may move. (An archive doesn't come back.)
 _LIBRARY = (*_COMES_BACK, "Developer/Xcode/Archives")
 
+#: Where the Finder keeps how a folder's window looks. It writes one, a regular file, when the user opens the folder.
+_FINDERS = ".DS_Store"
+
 Ident = tuple[int, int]
 _NOWHERE: Ident = (-1, -1)              # stands for a folder that isn't there: no item is in it
 
@@ -86,9 +89,10 @@ class Judged:
 class Seen:
     """What there is of an item: what its line on the card says, and what is compared before it moves."""
     size: int                           # bytes, a folder's files added up; no link is followed
-    count: int                          # what a folder holds, at any depth
     newest: int                         # the newest date in it, its own included (ns)
     own: int                            # its own date (ns)
+    content: int = 0                    # stands for each thing in it, at any depth: where, which, its size and date
+    listing: int | None = None          # stands for the things directly in it; None: they weren't all read
     whole: bool = True                  # False: the time ran out first
     unread: bool = False                # part of it can't be read
 
@@ -198,7 +202,8 @@ class _Places:
             return "it is in the Library, outside the caches, logs and build products that may move"
         if ident[0] != os.lstat(path.parent).st_dev or os.path.ismount(path):
             return "it is another disk, or on another disk than its folder"
-        if not inside and any(part.casefold().endswith(".app") for part in path.parts):
+        if not inside and any(one.name.casefold().endswith(".app") and (
+                self.comes_back.isdisjoint(above[n:]) or _is_bundle(one)) for n, one in enumerate((path, *path.parents))):
             return "it is an application, or in one"
         if not inside and not is_folder and workspace_paths.is_never_copied_name(path.name):
             return "its name says it may hold secrets"
@@ -211,6 +216,20 @@ async def judged_in_time(paths: list, work: Path) -> list[Judged] | None:
         return await asyncio.wait_for(asyncio.to_thread(judge, paths, work), JUDGE_S)
     except TimeoutError:
         return None
+
+
+def _is_bundle(path: Path) -> bool:
+    """In `_COMES_BACK`, whether what is named `.app` is an application: an app whose bundle id ends so has a cache folder
+    of that name. Yes for what isn't a real folder and for one that can't be read; no link is followed."""
+    try:
+        if not stat.S_ISDIR(os.lstat(path).st_mode):
+            return True
+        if not stat.S_ISDIR(os.lstat(path / "Contents").st_mode):
+            return False
+        os.lstat(path / "Contents" / "Info.plist")
+    except OSError as exc:
+        return not isinstance(exc, FileNotFoundError)
+    return True
 
 
 def judge(paths: list, work: Path) -> list[Judged]:
@@ -289,24 +308,34 @@ def look(path: Path, until: float) -> Seen:
     """Measures an item, a folder up to `until` (time.monotonic). Raises OSError when it isn't there."""
     info = os.lstat(path)
     is_folder = stat.S_ISDIR(info.st_mode)
-    size, count, newest, whole, unread = 0 if is_folder else info.st_size, 0, info.st_mtime_ns, True, False
-    folders = [path] if is_folder else []
+    size, newest, content, whole, unread = 0 if is_folder else info.st_size, info.st_mtime_ns, 0, True, False
+    listing, direct = None, 0
+    folders = [str(path)] if is_folder else []
     while folders and whole:
+        folder = folders.pop()
         try:
-            with os.scandir(folders.pop()) as entries:
+            with os.scandir(folder) as entries:
                 for entry in entries:
                     if time.monotonic() > until:
                         whole = False
                         break
                     one = entry.stat(follow_symlinks=False)
-                    count, newest = count + 1, max(newest, one.st_mtime_ns)
-                    if not stat.S_ISDIR(one.st_mode):
+                    newest, below = max(newest, one.st_mtime_ns), stat.S_ISDIR(one.st_mode)
+                    if not below:
                         size += one.st_size
                     elif one.st_dev == info.st_dev:                   # another disk mounted in it stays where it is
                         folders.append(entry.path)
+                    if entry.name == _FINDERS and stat.S_ISREG(one.st_mode):
+                        continue
+                    # A folder's date isn't in it: the Finder's file changes that too, and all else that does is here.
+                    content ^= hash((entry.path, one.st_ino, None if below else (one.st_size, one.st_mtime_ns)))
+                    if folder == str(path):
+                        direct ^= hash((entry.name, one.st_ino))
+            if folder == str(path) and whole:
+                listing = direct
         except OSError:
             unread = True
-    return Seen(size, count, newest, info.st_mtime_ns, whole, unread)
+    return Seen(size, newest, info.st_mtime_ns, content, listing, whole, unread)
 
 
 def _moving(judged: list[Judged]) -> list[Judged]:
@@ -383,15 +412,18 @@ def approve(listed: Listed | None) -> None:
 
 def changed(was: Judged, seen: Seen, now: Judged, seen_now: Seen) -> bool:
     """Whether an item isn't what its card showed any more. The one comparison there is: the same item always; in a place
-    whose content comes back by itself (`_COMES_BACK`) that is enough for a folder; anywhere else its size, count and
-    dates too, or, where the time ran out before all of it was seen, its own date."""
+    whose content comes back by itself (`_COMES_BACK`) that is enough for a folder; anywhere else a file's size and date
+    too, and everything in a folder. Where the time ran out before all of a folder was seen, its own date, or that what
+    is directly in it is the same. Never the Finder's own file (`_FINDERS`): a look into the folder writes it."""
     if (now.path, now.ident, now.is_folder) != (was.path, was.ident, was.is_folder):
         return True
     if was.comes_back and now.comes_back:
         return False
     if not seen.whole:
-        return seen_now.own != seen.own
-    return seen_now != seen
+        return seen_now.own != seen.own and (seen.listing is None or seen_now.listing != seen.listing)
+    if not was.is_folder:
+        return seen_now != seen
+    return (seen_now.content, seen_now.whole, seen_now.unread) != (seen.content, seen.whole, seen.unread)
 
 
 # ── the move ─────────────────────────────────────────────────────────────────────────────────────────────────────────

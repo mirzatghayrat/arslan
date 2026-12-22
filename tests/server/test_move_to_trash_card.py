@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -275,6 +276,8 @@ def _dates_kept(path, change):
 
 CHANGES = {
     "a file that grew and kept its date": (False, lambda p: _dates_kept(p, lambda: grow(p))),
+    "a folder whose file grew and kept its date": (True, lambda p: _dates_kept(
+        p / "sub" / "in.txt", lambda: grow(p / "sub" / "in.txt"))),
     "a folder with one more empty old file, its own date kept": (True, lambda p: _dates_kept(
         p, lambda: os.utime(put(p / "empty", ""), (1, 1)))),
     "a file that grew": (False, grow),
@@ -302,6 +305,76 @@ async def test_what_changed_while_the_card_was_open_is_left_and_named_and_the_re
     assert ("isn't there" if what == "a file that is gone" else "as the card showed it") in why, why
 
 
+def _seen_in_the_finder(folder):
+    """What the Finder leaves in a folder that was opened: its file, and with it a new date of the folder."""
+    put(folder / ".DS_Store", "Bud1" * 1500)
+
+
+@pytest.mark.parametrize("before", ["there before", "new"])
+@pytest.mark.parametrize("place", ["outside", "inside"])
+async def test_looking_into_a_folder_in_the_finder_first_changes_nothing(top, home, place, before):  # noqa: F811
+    folder = (home / "Downloads" if place == "outside" else top) / "exports"
+    put(folder / "sub" / "deep" / "in.txt"), (folder / "empty").mkdir()
+    looked_at = [folder, folder / "sub", folder / "sub" / "deep", folder / "empty"]
+    if before == "there before":
+        for one in looked_at:
+            put(one / ".DS_Store", "Bud1")
+
+    def look():
+        for one in looked_at:
+            if before == "there before":                                    # written anew, as another file
+                (one / ".DS_Store").unlink()
+            _seen_in_the_finder(one)
+    out = await _ask(Window(first=look), folder, put(home / "Downloads" / "other.zip"))
+    assert results(out) == ["moved", "moved"]
+    assert (home / ".Trash" / "exports" / "sub" / "deep" / ".DS_Store").exists()              # it goes with its folder
+
+
+BESIDE_IT = {
+    "a new file too": lambda p: put(p / "sub" / "new.txt", ""),
+    "a file renamed": lambda p: (p / "sub" / "in.txt").rename(p / "sub" / "on.txt"),
+    "a file moved to another folder in it": lambda p: (p / "sub" / "in.txt").rename(p / "in.txt"),
+    "another file with the same size and date": lambda p: (
+        os.utime(put(p / "sub" / "n", "y" * 40), (1, 1)), os.replace(p / "sub" / "n", p / "sub" / "in.txt")),
+    "a link of that name": lambda p: ((p / "sub" / ".DS_Store").unlink(), (p / "sub" / ".DS_Store").symlink_to("in.txt")),
+    "a folder of that name": lambda p: ((p / "sub" / ".DS_Store").unlink(), (p / "sub" / ".DS_Store").mkdir()),
+    "another hidden file": lambda p: put(p / "sub" / ".notes", ""),
+    "a longer name": lambda p: put(p / "sub" / "x.DS_Store", ""),
+}
+
+
+@pytest.mark.parametrize("what", BESIDE_IT)
+async def test_only_that_file_is_left_out(top, home, what):  # noqa: F811
+    folder = home / "Downloads" / "exports"
+    os.utime(put(folder / "sub" / "in.txt", "x" * 40), (1, 1))
+    out = await _ask(Window(first=lambda: (_seen_in_the_finder(folder / "sub"), BESIDE_IT[what](folder))), folder)
+    assert results(out) == ["not moved"] and "as the card showed it" in out["items"][0]["why"]
+
+
+async def test_an_item_that_is_itself_such_a_file_stays_strict(top, home):  # noqa: F811
+    item = put(home / "Downloads" / ".DS_Store")
+    assert results(await _ask(Window(first=lambda: grow(item)), item)) == ["not moved"]
+
+
+async def test_where_the_walk_was_cut_short_only_that_file_explains_a_new_date(top, home, monkeypatch):  # noqa: F811
+    real, seen, more = move_to_trash.look, home / "Downloads" / "seen", home / "Downloads" / "more"
+
+    def cut_short(path, _until):
+        """The folder's own list, and no further: the time is out once a folder below it is read."""
+        with monkeypatch.context() as patch:
+            below = []
+            scan = os.scandir
+            patch.setattr(move_to_trash.os, "scandir", lambda folder: (below.append(folder), scan(folder))[1])
+            patch.setattr(move_to_trash, "time", types.SimpleNamespace(monotonic=lambda: len(below)))
+            return real(path, 1)
+    for one in (seen, more):
+        put(one / "sub" / "a"), put(one / "b")
+        assert not cut_short(one, 0).whole
+    monkeypatch.setattr(move_to_trash, "look", cut_short)
+    out = await _ask(Window(first=lambda: (_seen_in_the_finder(seen), _seen_in_the_finder(more), put(more / "c"))), seen, more)
+    assert results(out) == ["moved", "not moved"]
+
+
 async def test_what_has_come_under_a_refusal_meanwhile_is_left(top, home, monkeypatch):  # noqa: F811
     folder = home / "Downloads" / "app"
     put(folder / "x")
@@ -321,9 +394,16 @@ async def test_where_the_walk_was_cut_short_the_folder_itself_and_its_own_date_d
 
 def test_how_far_a_cut_short_walk_came_is_no_change():
     item = Judged("~/x", move_to_trash.CARD, "", Path("/x"), (1, 2), True)
-    shown, now = Seen(10, 3, newest=5, own=1, whole=False), Seen(20, 6, newest=9, own=1)
+    shown, now = Seen(10, newest=5, own=1, content=3, whole=False), Seen(20, newest=9, own=1, content=6)
     assert not move_to_trash.changed(item, shown, item, now)
-    assert move_to_trash.changed(item, shown, item, Seen(20, 6, newest=9, own=2))
+    assert move_to_trash.changed(item, shown, item, Seen(20, newest=9, own=2, content=6))
+
+
+@pytest.mark.parametrize("now", [{"whole": False}, {"unread": True}])
+def test_a_folder_seen_whole_then_has_to_be_seen_whole_again(now):
+    """What wasn't reached or can't be read any more could be new."""
+    item = Judged("~/x", move_to_trash.CARD, "", Path("/x"), (1, 2), True)
+    assert move_to_trash.changed(item, Seen(10, newest=5, own=1, content=3), item, Seen(10, newest=5, own=1, content=3, **now))
 
 
 async def test_a_walk_that_was_whole_and_cant_be_finished_again_leaves_the_folder(top, home, monkeypatch):  # noqa: F811
@@ -415,6 +495,12 @@ async def test_a_caches_folder_that_is_a_link_to_elsewhere_makes_nothing_there_l
     (home / "Library" / "Caches").symlink_to(home / "Documents")
     asked = Window(first=lambda: put(folder / "b"))
     assert results(await _ask(asked, folder)) == ["not moved"] and "changing" not in asked.frames[0]["items"][0]
+
+
+async def test_an_application_put_together_in_a_cache_while_the_card_was_open_is_left(top, home):  # noqa: F811
+    cache = put(home / "Library" / "Caches" / "com.example.app" / "db").parent
+    out = await _ask(Window(first=lambda: put(cache / "Contents" / "Info.plist")), cache)
+    assert results(out) == ["not moved"] and "application" in out["items"][0]["why"]
 
 
 @pytest.mark.parametrize("label, listing", [
@@ -616,7 +702,7 @@ def _made_up(count: int) -> Listed:
         path = Path.home() / name
         judged.append(Judged(name, move_to_trash.CARD, "", path, (1, n), is_folder, comes_back=not n))
         date = (1_780_000_000 + n * 86_400) * 10 ** 9
-        seen[path] = Seen(size, 3 * is_folder, date, date)
+        seen[path] = Seen(size, date, date)
     return Listed(judged, seen)
 
 
