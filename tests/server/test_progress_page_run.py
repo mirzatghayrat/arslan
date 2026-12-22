@@ -322,6 +322,19 @@ async def test_no_card_names_its_run_and_not_its_conversation(client):
     assert (full.conversation_id, full.run_id) == ("c", "run:7")
 
 
+async def test_a_failures_text_that_is_not_given_always_says_why(world):
+    root = await world.run()
+    key = "sk-ant-api03-" + "a1B2c3D4" * 5
+    for at, (tool, error) in enumerate((("web_fetch", "Not found"), ("write_file", f"bad key {key}"), ("edit_file", None)), 1):
+        await _step(world, root, at, tool, ok=False, result={"ok": False, **({"error": error} if error else {})}, error=error)
+
+    async def told():
+        return [(one["why"], one["text"], one["hidden"]) for one in _of(await _get(world, root), "failure")]
+    assert await told() == [("error", "Not found", None), ("error", None, "secret"), ("error", None, "not_available")]
+    await run_redact.redact_run(root)
+    assert await told() == [("error", None, "erased")] * 3
+
+
 @pytest.mark.skipif(not hasattr(run_process, "outcome"), reason="`blocked` comes with fix/erase-means-erased")
 async def test_a_step_an_erase_left_with_its_kind_alone_is_read_as_that_kind(world):
     """The user's no and a card nobody answered stay their card's moments when the error text is gone (`blocked`)."""

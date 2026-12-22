@@ -129,7 +129,8 @@ export type ProgressMoment =
     }
   | {
       kind: "failure"; at: string; tool: string; why: "error" | "sandbox" | "time_limit" | "refused"; count: number;
-      text: string | null; next: { tool: string; ok: boolean } | null;
+      /** null: `hidden` says why, always. */
+      text: string | null; hidden: ProgressHidden; next: { tool: string; ok: boolean } | null;
     }
   | (ProgressPart & { kind: "sub_session"; sub_session_id: string; title: string | null; steps: number | null; failed_steps: number | null })
   | (ProgressPart & { kind: "summary" })

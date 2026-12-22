@@ -527,7 +527,7 @@ def _detail(task: Task, origin: str, blocked: dict[int, str | None], held: dict[
     for event in events:
         asked[int(event.run_id.removeprefix("run:"))].append(event)
     counts = {part: run_process.counts([(step.tool, step.ok) for step in rows]) for part, rows in steps.items()}
-    fails = [group for part in (run, *task.summaries) for group in _failures(steps[part.id], failed)]
+    fails = [group for part in (run, *task.summaries) for group in _failures(steps[part.id], failed, _withheld(part, steps[part.id]))]
     made = artifact_store.artifacts_by_run(list(parts), per_run=None)
     undo, changed = _changed(task, {part.id: _files(part) for part in parts.values()}, steps)
 
@@ -690,9 +690,10 @@ def _command(step: Step) -> tuple[str | None, int, bool]:
     return None, LEDGER_CUT, True
 
 
-def _failures(steps: list[Step], stored: dict[int, RunStep]) -> list[list[dict]]:
+def _failures(steps: list[Step], stored: dict[int, RunStep], withheld: str | None) -> list[list[dict]]:
     """A run's steps that didn't work, the same tool failing for the same reason in a row as one group. One the user said
-    no to, or never answered, is its card's moment only. `stored`: the failed steps as recorded."""
+    no to, or never answered, is its card's moment only. `stored`: the failed steps as recorded. A text that isn't given
+    always says why; `not_available` where the tool gave none."""
     counted = [step for step in steps if not (step.ok and step.tool in run_process.JOB_TOOLS)]
     groups, last = [], None
     for step, after in zip(counted, [*counted[1:], None]):
@@ -705,8 +706,9 @@ def _failures(steps: list[Step], stored: dict[int, RunStep]) -> list[list[dict]]
             continue
         why = ("sandbox" if entry["detail"].get("sandbox_denied") else "time_limit" if entry["detail"].get("time_limit")
                else "refused" if entry.get("refused") or kind == "refused" else "error")
-        one = {"when": step.started_at, "tool": step.tool, "why": why, "text": _shown(entry["detail"].get("said") or error)[0],
-               "next": after and {"tool": after.tool, "ok": after.ok}}
+        text, hidden = _shown(entry["detail"].get("said") or error, withheld, TEXT_MAX)
+        one = {"when": step.started_at, "tool": step.tool, "why": why, "text": text or None,
+               "hidden": hidden or (None if text else "not_available"), "next": after and {"tool": after.tool, "ok": after.ok}}
         if last is not None and (last["tool"], last["why"]) == (step.tool, why):
             groups[-1].append(one)
         else:
@@ -718,7 +720,7 @@ def _failures(steps: list[Step], stored: dict[int, RunStep]) -> list[list[dict]]
 def _failure(group: list[dict]) -> dict:
     first, last = group[0], group[-1]
     return {"kind": "failure", "at": run_process.utc(first["when"]), "tool": first["tool"], "why": first["why"],
-            "count": len(group), "text": last["text"] and _line(last["text"], TEXT_MAX), "next": last["next"]}
+            "count": len(group), "text": last["text"], "hidden": last["hidden"], "next": last["next"]}
 
 
 def _card(event, part, *, withheld: str | None) -> dict:
