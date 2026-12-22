@@ -41,6 +41,7 @@ async def _run(run_id: int, folder: Path, command: str) -> None:
     """What run_command does: the save, the command, then the note of when it ran."""
     await checkpoints.ensure(run_id, [folder])
     started = time.time()
+    time.sleep(0.02)          # Linux stamps files by a clock some ms behind: these commands are over before it moves on
     subprocess.run(["/bin/sh", "-c", command], cwd=folder, check=True)
     await checkpoints.note_command(run_id, folder, started, time.time(), command)
 
