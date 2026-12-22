@@ -160,6 +160,8 @@ def erase_notice(notice: ArslanMessage) -> None:
     """The message about a background command's end keeps that it ended, and how."""
     from server.services import background_tasks
     record = json.loads(notice.background_end)
+    if not record.get("command"):               # erased before, or stored without it: that one says how it ended
+        return
     notice.display_content = f"Background command {record.get('id')} ended. {background_tasks.ERASED}"
     notice.content = _framed(notice.content, notice.display_content)
     notice.background_end = json.dumps({**record, "command": "", "log": None})

@@ -211,6 +211,7 @@ class Task:
     cursor: int = 0
     future: asyncio.Future | None = field(default=None, repr=False)
     ender: asyncio.Task | None = field(default=None, repr=False)
+    told: bool = False               # its end message is stored, and the turn it wakes has its place
     spawned: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
     @property
@@ -220,6 +221,10 @@ class Task:
             return ""
         one = " ".join(self.command.split())
         return terminal_exec._cleaned(one if len(one) <= 120 else one[:117] + "…", 200)
+
+    @property
+    def going(self) -> bool:
+        return self.state in ACTIVE or (self.ender is not None and not self.told)
 
     @property
     def wakes(self) -> bool:
@@ -422,6 +427,16 @@ def _ending(task: Task) -> None:
 
 async def _ended(task: Task) -> None:
     from server.services import run_redact, tool_outputs
+    try:
+        await _tell(task)
+    finally:
+        task.told = True
+    if task.run_id in tool_outputs.waiting():       # erased before that
+        await run_redact.resume()
+
+
+async def _tell(task: Task) -> None:
+    from server.services import run_redact, tool_outputs
     future = task.future
     task.ended = time.time()
     if future.cancelled():
@@ -437,8 +452,9 @@ async def _ended(task: Task) -> None:
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
     task.log.close()
-    if task.run_id in tool_outputs.waiting():       # erased while it ran: its log goes now, and its note says how it ended
-        await run_redact.resume({task.run_id})
+    if task.run_id in tool_outputs.waiting() and not run_redact.erased_going(task.run_id):
+        # erased while it ran: its log goes now, and its note says how it ended
+        forget(task.run_id.__eq__)
     _write_records()
     _prune(task.conversation_id)
     _changed(task.conversation_id)
@@ -466,17 +482,18 @@ def open_logs() -> set[Path]:
 
 
 def running_runs() -> set[int]:
-    """The runs with a background command still running."""
-    return {task.run_id for task in _tasks.values() if task.state in ACTIVE and task.run_id is not None}
+    """The runs with a background command still running, or whose end is being told."""
+    return {task.run_id for task in _tasks.values() if task.going and task.run_id is not None}
 
 
 def forget(gone: Callable[[int | None], bool]) -> None:
     """The details of the runs that are `gone` were erased: their ended commands leave the list, with what they printed.
-    One still running stays, so it can be seen and stopped, until it ends (`_ended`)."""
+    One still running stays, so it can be seen and stopped, and one whose end is being told until that is done (`_ended`)."""
     for task in [task for task in _tasks.values() if gone(task.run_id) and task.state not in ACTIVE]:
         task.erased, task.note, task.left_note, task.log.path = True, None, None, None
         task.log.discard()
-        del _tasks[task.id]
+        if not task.going:
+            del _tasks[task.id]
 
 
 def how_it_ended(task: Task) -> str:
@@ -578,8 +595,6 @@ async def _post(task: Task, note: str) -> None:
     message_id = await memory.add_message(task.conversation_id, "arslan", stored, display_content=shown,
                                           background_end=json.dumps(record))
     if task.erased and record["command"]:       # its run was erased while this was being stored
-        from server.services import run_redact
-        await run_redact.resume({task.run_id})
         shown, record = ended_note(task), ended_record(task)
     run_registry.make_emit(task.conversation_id)(protocol.message(message_id, shown, "arslan")
                                                  | {"background_task": task.id, "background_end": record})

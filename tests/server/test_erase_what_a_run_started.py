@@ -17,9 +17,9 @@ from arslan.models import LLMResponse
 from server.db import session as db_session
 from server.db.models import (ArslanMessage, CompanionTask, Judgment, Run, RunStep, ScheduledTask, ScheduledTaskRun, TaskAttempt,
                               TaskRevision)
-from server.orchestrator import run_trace, tool_loop, untrusted
+from server.orchestrator import memory, run_trace, tool_loop, untrusted
 from server.registry import task_tools
-from server.services import (approvals, background_jobs, background_tasks, execution_context, hands_service, judgment, permissions,
+from server.services import (approvals, background_jobs, background_tasks, checkpoints, execution_context, hands_service, judgment, permissions,
                              personal_context, phone_reads, proactive_detectors, run_reaper, run_recorder, run_redact, runtime_messages, scheduler,
                              sub_sessions, task_service, tool_outputs)
 from tests.server import test_erase_every_column as columns
@@ -429,6 +429,38 @@ async def test_a_run_that_begins_after_the_last_batch_loses_nothing(client, mode
     assert (await _rows(client, ArslanMessage, ArslanMessage.source == sub_sessions.BRIEF_SOURCE))[0].content == TOLD
     assert TOLD in str(hands_service.read_trace()) and tool_outputs.waiting() == set() and not run_redact.erased_going(late["run"].run_id)
     await _close(late["run"])
+
+
+@pytest.mark.parametrize("at", ["it is noted for undo", "its end is being stored", "its turn is being woken"])
+@pytest.mark.parametrize("how", ["one", "all"])
+async def test_a_command_whose_end_is_being_told_at_the_click_leaves_no_text(client, model, monkeypatch, how, at):
+    """It has ended, so it no longer runs; its words are in no message yet, or the turn it wakes has no place yet."""
+    where, name = {"it is noted for undo": (checkpoints, "note_command"), "its end is being stored": (memory, "add_message"),
+                   "its turn is being woken": (background_jobs, "start")}[at]
+    there, go, real = asyncio.Event(), asyncio.Event(), getattr(where, name)
+
+    async def held(*args, **kwargs):
+        there.set()
+        await go.wait()
+        return await real(*args, **kwargs)
+    run_id, _ = await _turn()
+    task = background_tasks.Task(id="b7", conversation_id="c", command=TOLD, cwd="/", run_id=run_id, unattended=False)
+    task.future = asyncio.get_running_loop().create_future()
+    with execution_context.bind_run(run_id):
+        background_tasks.to_background(task, moved=False)
+    task.log.write(TOLD.encode())
+    monkeypatch.setattr(where, name, held)
+    task.future.set_result({"exit_code": 0})
+    await there.wait()
+    got = (await client.post("/api/v1/runs/redact-all" if how == "all" else f"/api/v1/runs/{run_id}/redact")).json()
+    assert got["outputs"] == "later"
+    await run_redact.tidy()                                                            # the minute's try comes too early
+    go.set()
+    await task.ender
+    await _over()
+    await run_redact.tidy()
+    assert await _said(client) == [] and tool_outputs.waiting() == set() and background_tasks.get("b7") is None
+    assert list(tool_outputs.outputs_dir().iterdir()) == []
 
 
 async def test_a_command_that_ends_after_its_runs_batch_leaves_no_text(client, model, monkeypatch):
