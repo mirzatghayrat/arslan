@@ -66,22 +66,22 @@ def beta_table() -> str:
 
 
 TIMELINE = {
-    "en": dict(h="Every release, to scale", rel="release · height = commits since the previous tag (log scale)", pre="prerelease",
+    "en": dict(h="Every release, to scale", rel="release · height = commits since the previous tag (log scale)", pre="beta",
                tag="tag only, no public release", latest="latest", hint="Hover a line for its version, date and commit count; click to open the release.",
                commits="commits", months=["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]),
-    "zh": dict(h="每一次发版，按真实时间排开", rel="正式版 · 高度＝距上一个标签的提交数（对数刻度）", pre="预发布",
+    "zh": dict(h="每一次发版，按真实时间排开", rel="正式版 · 高度＝距上一个标签的提交数（对数刻度）", pre="测试版",
                tag="只有标签，没有公开 Release", latest="最新", hint="鼠标移到线上，看版本、日期和提交数；点击打开该版本的 Release。",
                commits="次提交", months=[f"{m} 月" for m in range(1, 13)]),
-    "de": dict(h="Jedes Release, maßstabsgetreu", rel="Release · Höhe = Commits seit dem vorigen Tag (logarithmisch)", pre="Vorabversion",
+    "de": dict(h="Jedes Release, maßstabsgetreu", rel="Release · Höhe = Commits seit dem vorigen Tag (logarithmisch)", pre="Beta",
                tag="nur Tag, kein öffentliches Release", latest="neueste", hint="Zeige auf eine Linie für Version, Datum und Commits; Klick öffnet das Release.",
                commits="Commits", months=["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]),
-    "ja": dict(h="すべてのリリースを実際の時間軸で", rel="リリース · 高さ＝前のタグからのコミット数（対数）", pre="プレリリース",
+    "ja": dict(h="すべてのリリースを実際の時間軸で", rel="リリース · 高さ＝前のタグからのコミット数（対数）", pre="ベータ版",
                tag="タグのみ（公開リリースなし）", latest="最新", hint="線にカーソルを合わせるとバージョン・日付・コミット数、クリックでリリースを開きます。",
                commits="コミット", months=[f"{m}月" for m in range(1, 13)]),
-    "es": dict(h="Cada versión, a escala", rel="versión · altura = commits desde la etiqueta anterior (escala logarítmica)", pre="prelanzamiento",
+    "es": dict(h="Cada versión, a escala", rel="versión · altura = commits desde la etiqueta anterior (escala logarítmica)", pre="beta",
                tag="solo etiqueta, sin publicación", latest="la más reciente", hint="Pasa el cursor por una línea para ver versión, fecha y commits; haz clic para abrir la versión.",
                commits="commits", months=["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]),
-    "tr": dict(h="Her sürüm, gerçek ölçekte", rel="sürüm · yükseklik = önceki etiketten bu yana commit sayısı (logaritmik)", pre="ön sürüm",
+    "tr": dict(h="Her sürüm, gerçek ölçekte", rel="sürüm · yükseklik = önceki etiketten bu yana commit sayısı (logaritmik)", pre="beta",
                tag="yalnızca etiket, yayımlanmış sürüm yok", latest="en son", hint="Sürüm, tarih ve commit sayısı için bir çizginin üzerine gelin; tıklayınca sürüm açılır.",
                commits="commit", months=["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"]),
 }
@@ -214,7 +214,7 @@ table{border-collapse:collapse;width:100%;min-width:620px;font-size:14px;line-he
 th,td{text-align:left;vertical-align:top;padding:12px 16px;border-bottom:1px solid var(--line)}
 thead th{font:600 11.5px var(--mono);letter-spacing:.06em;color:var(--mu);background:var(--s2);white-space:nowrap}
 tbody th{color:var(--tx);font-weight:600;min-width:96px}tbody tr:last-child>*{border-bottom:0}tbody tr:hover{background:rgba(255,255,255,.02)}
-#version-table{font-size:13.5px}#version-table td:nth-child(2),#version-table td:nth-child(3){font:12px/1.7 var(--mono);color:var(--mu);white-space:nowrap}
+#version-table{font-size:13.5px}#version-table td:nth-child(2),#version-table td:nth-child(3){font:12px/1.7 var(--mono);color:var(--mu);white-space:nowrap}#version-table td:nth-child(3){white-space:normal;min-width:110px}#version-table td:nth-child(4){min-width:280px}
 .grid2,.grid3{display:grid;gap:16px;margin:20px 0}.grid2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .card{background:linear-gradient(180deg,var(--s2),var(--s1));border:1px solid var(--line);border-radius:16px;padding:20px 22px}
 .card h3,.card h4{margin-top:0}.card p{font-size:14.5px}
@@ -239,7 +239,7 @@ summary{cursor:pointer;color:var(--tx);font-weight:600;line-height:1.6;list-styl
 summary::-webkit-details-marker{display:none}summary:before{content:"+";font:600 15px var(--mono);color:var(--work);width:14px;flex:none}
 details[open] summary:before{content:"–"}details>div{padding:8px 0 0 24px;font-size:15px}
 .qa-label{font:12px var(--mono);color:var(--dim);margin-right:8px}
-.tl{margin:22px 0 6px;padding:18px 18px 12px;border:1px solid var(--line);border-radius:14px;background:var(--s1)}.tl figcaption{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}.tl figcaption strong{font-size:16px;color:var(--tx)}.tl figcaption span{font:12px var(--mono);color:var(--dim)}.tl-wrap{overflow-x:auto;margin-top:10px}.tl-svg{display:block;width:100%;min-width:620px;height:auto}.tl .ax{stroke:var(--line2);stroke-width:1}.tl .mo{fill:var(--dim);font:11px var(--mono)}.tl .tg{fill:var(--mu);font:500 11px var(--mono)}.tl .tg.now{fill:var(--work)}.tl .tk{stroke:var(--tx2);stroke-width:3;stroke-linecap:round;transition:stroke .15s}.tl .tk.pre{stroke:var(--mu);stroke-width:2;stroke-dasharray:2 3}.tl .tk.tag{stroke:var(--dim);stroke-width:2;stroke-dasharray:1 4}.tl .tk.now{stroke:var(--work)}.tl .hit{fill:transparent}.tl a:hover .tk,.tl a:focus-visible .tk{stroke:var(--ask)}.tl-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 0 0;font-size:12px;color:var(--mu)}.tl-legend i{display:inline-block;width:3px;height:12px;border-radius:2px;background:var(--tx2);vertical-align:-2px;margin-right:7px}.tl-legend i.pre{background:none;border-left:2px dashed var(--mu);width:0}.tl-legend i.tag{background:none;border-left:2px dotted var(--dim);width:0}.tl-legend i.now{background:var(--work)}.tl-hint{margin:4px 0 0;font-size:12px;color:var(--dim)}
+.tl{margin:22px 0 6px;padding:18px 18px 12px;border:1px solid var(--line);border-radius:14px;background:var(--s1)}.tl figcaption{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}.tl figcaption strong{font-size:16px;color:var(--tx)}.tl figcaption span{font:12px var(--mono);color:var(--dim)}.tl-wrap{overflow-x:auto;margin-top:10px}.tl-svg{display:block;width:100%;min-width:620px;height:auto}.tl .ax{stroke:var(--line2);stroke-width:1}.tl .mo{fill:var(--dim);font:11px var(--mono)}.tl .tg{fill:var(--mu);font:500 11px var(--mono)}.tl .tg.now{fill:var(--work)}.tl .tk{stroke:var(--tx2);stroke-width:3;stroke-linecap:round;transition:stroke .15s}.tl .tk.pre{stroke:var(--mu);stroke-width:2;stroke-dasharray:2 3}.tl .tk.tag{stroke:var(--dim);stroke-width:2;stroke-dasharray:1 4}.tl .tk.now{stroke:var(--work)}.tl .hit{fill:transparent}.tl a:hover .tk,.tl a:focus-visible .tk{stroke:var(--ask)}.tl-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 0 0;font-size:12px;color:var(--mu)}.tl-legend i{display:inline-block;width:3px;height:12px;border-radius:2px;background:var(--tx2);vertical-align:-2px;margin-right:7px}.tl-legend i.pre{background:repeating-linear-gradient(var(--mu) 0 3px,transparent 3px 5px);width:2px;border-radius:0}.tl-legend i.tag{background:repeating-linear-gradient(var(--dim) 0 1px,transparent 1px 4px);width:2px;border-radius:0}.tl-legend i.now{background:var(--work)}.tl-hint{margin:4px 0 0;font-size:12px;color:var(--dim)}
 .search-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0}
 .search-row input{width:340px;max-width:100%;height:40px;border-radius:10px;border:1px solid var(--line2);background:var(--s1);color:var(--tx);padding:0 12px;font:14px var(--mono);outline:0}
 .search-row input:focus{border-color:rgba(59,158,255,.6);box-shadow:0 0 0 4px rgba(59,158,255,.12)}

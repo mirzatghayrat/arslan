@@ -24,7 +24,7 @@
 <path d="M786 697 H846" class="edge" marker-start="url(#a-arrow)" marker-end="url(#a-arrow)"/>
 <rect x="850" y="648" width="305" height="98" rx="9" class="box"/><text x="868" y="679" class="boxtext">Apple CloudKit</text><text x="868" y="705" class="small">同一 Apple ID / 私有密文邮箱</text><text x="868" y="729" class="small">异步投递；保留必要的路由元数据</text>
 <path d="M1155 697 H1180 V228 H1002 V206" class="edge dashed" marker-start="url(#a-arrow)" marker-end="url(#a-arrow)"/>
-<rect x="850" y="70" width="305" height="132" rx="9" class="planned"/><text x="868" y="102" class="boxtext">iPhone 客户端</text><text x="868" y="129" class="small">SwiftUI / CryptoKit · 发任务、审批、看结果</text><text x="868" y="156" class="small">已在 App Store；完整链路此处未验收</text><text x="868" y="183" class="small">独立移动端，通过 CloudKit 接入</text>
+<rect x="850" y="70" width="305" height="132" rx="9" class="planned"/><text x="868" y="102" class="boxtext">iPhone 客户端</text><text x="868" y="129" class="small">SwiftUI / CryptoKit · 发任务、审批、看结果</text><text x="868" y="156" class="small">已在 App Store 上架</text><text x="868" y="183" class="small">独立移动端，通过 CloudKit 接入</text>
 <text x="38" y="795" class="small">箭头表示主要调用或控制方向，响应原路返回。实线是本版的代码路径；虚线表示与单独的 iPhone 应用的连接。</text><text x="38" y="825" class="small">图为逻辑关系，不表示模块全都常驻、每轮都会调用，或所有真实场景均已完成验收。</text>
 </svg><p class="diagram-caption">图 1 · 当前架构。纯文本读法：工作台 ↔ 本地服务 → 统一 Agent 循环 ↔ 模型；执行循环 → 工具 → 系统／文件；状态落 SQLite 和磁盘。iPhone 通过 CloudKit 与 Mac Bridge 通信，不是直接连接 Mac 的公网 API。</p></div>
 <h3>为什么选这种分层</h3>
@@ -40,7 +40,7 @@
 <p>这些细节共同保证窗口、服务和数据库生命周期保持一致。只检查 HTTP health 返回成功，无法证明 WebSocket、附件、静态资源和原生 helper 都已可用；它们在发布验收中还需要分别检查。</p>
 <p class="evidence">启动细节：{{source:packaging/server_entry.py|冻结服务入口与端口策略}}；{{source:desktop/src-tauri/src/lib.rs|sidecar 握手与管道管理}}；{{source:server/ws/arslan.py|WebSocket 接入}}。</p>
 <h3>旧架构与新架构：保留复用，退役专家调度</h3>
-<div class="grid2"><div class="card"><span class="pill warn">历史</span><h3>多专家／Meta-Agent</h3><p>用户 → 前置 Router → 选择／创建 Spawn → 专家执行 → 汇总；专家提示词可进入留出评测和人工 Promote。产品需要用户理解专家身份、装备、名册和演进。</p></div><div class="card"><span class="pill">0.1.63 主路径</span><h3>One Arslan／统一循环</h3><p>用户 → 同一个 Agent loop → 按需加载 Skill 和调用工具 → 输出结果；普通事实在回答后提取。旧专家可转成 Skill，保留历史记录，由旧专家启动的任务在恢复时由 Arslan 接着做。专家路由不再是主执行路径，自 0.1.63 起，已没有回复能走到的专家时代代码、进化与整理机制以及研究审阅都已删除。</p></div></div>
+<div class="grid2"><div class="card"><span class="pill warn">历史</span><h3>多专家／Meta-Agent</h3><p>用户 → 前置 Router → 选择／创建 Spawn → 专家执行 → 汇总；专家提示词可进入留出评测和人工 Promote。产品需要用户理解专家身份、装备、名册和演进。</p></div><div class="card"><span class="pill">现在</span><h3>One Arslan／统一循环</h3><p>用户 → 同一个 Agent loop → 按需加载 Skill 和调用工具 → 输出结果；普通事实在回答后提取。旧专家可转成 Skill，保留历史记录，由旧专家启动的任务在恢复时由 Arslan 接着做。专家路由不再是主执行路径，自 0.1.63 起，已没有回复能走到的专家时代代码、进化与整理机制以及研究审阅都已删除。</p></div></div>
 <p class="note">“统一循环”不等于“一切串行”或“永远不委派”。模型可以把较大工作中相互独立的一部分交给子会话；它不等于早期那套有独立人格、装备、演进与路由的专家产品系统。</p>
 <p class="evidence">代码入口：{{source:desktop/src-tauri/src/lib.rs|桌面壳与 sidecar 生命周期}}；{{source:server/orchestrator/arslan.py|统一入口}}；{{source:server/orchestrator/tool_loop.py|执行循环}}；{{source:docs/companion/ADR-001-native-runtime.md|保留 Python 原生执行核心的决策}}；{{source:desktop/src-tauri/src/bridge.rs|Bridge 进程监督}}；{{source:server/ws/bridge.py|本地 Bridge 控制通道}}；{{source:docs/specs/mobile-bridge-protocol.md|跨设备协议}}。</p>
 </section>

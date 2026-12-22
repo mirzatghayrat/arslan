@@ -514,8 +514,8 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   <div class="p rv"><b>0</b><span>Arslan servers in the middle</span></div>
   <div class="p rv d1"><b>3</b><span>answers for every command</span></div>
   <div class="p rv d1"><b>30 min</b><span>to approve, Mac or iPhone (0.1.61+; 300 s before)</span></div>
-  <div class="p rv d2"><b>153</b><span>service modules, all open</span></div>
-  <div class="p rv d3"><b>911</b><span>test files guarding them</span></div>
+  <div class="p rv d2"><b>180</b><span>service modules, all open</span></div>
+  <div class="p rv d3"><b>1,104</b><span>test files guarding them</span></div>
 </div></div>
 
 <!-- 01 HOW -->
@@ -555,7 +555,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   </div>
   <div class="legend">
     <div class="card rv"><b style="color:var(--done)">RUN</b><p>Reading, listing, converting, building, fetching a page, changing files in your work folder — with no card, inside a sandbox that writes only to the work folder, its own temp folder and Arslan's tool cache, and reaches the internet through Arslan's proxy (it may also serve on a local port; see Honest limitations).</p></div>
-    <div class="card rv d1"><b style="color:var(--ask)">ASK</b><p>Acting outward in your name, or reaching past the work folder: pushing, publishing, mail, other apps, another machine, deleting outside the work folder. The card answers for this time only. A command Arslan can't read runs in the sandbox with no card, reaching only sites you approved.</p></div>
+    <div class="card rv d1"><b style="color:var(--ask)">ASK</b><p>Acting outward in your name, or reaching past the work folder: pushing, publishing, mail, other apps, another machine. The card answers for this time only. A command Arslan can't read runs in the sandbox with no card, reaching only well-known package sites, GitHub, sites you approved or named, and this Mac. A delete that reaches outside the work folder isn't run in any mode: Arslan names the paths for you to delete.</p></div>
     <div class="card rv d2"><b style="color:var(--stop)">FORBID</b><p>Never, in any mode, and with no card: wiping the disk or home folder, shutting down, keychain passwords, Arslan's own keys, sudo.</p></div>
   </div>
 </div></section>
@@ -565,7 +565,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
 <section class="sec" id="bg"><div class="wrap">
   <p class="eyebrow rv"><span class="n">03</span>While you talk</p>
   <h2 class="rv d1">The conversation stays free. <span class="g">The work keeps going.</span></h2>
-  <p class="lede rv d2">Long work moves into a background job and the turn ends. The Island in your notch shows what it's doing, asks when it needs you, and tells you when it's done.</p>
+  <p class="lede rv d2">Long work stays in the chat, or runs as a background job when you or the model choose that. The Island in your notch shows what it's doing, asks when it needs you, and tells you when it's done.</p>
   <div class="bg-grid">
     <div class="card lanes rv d1" aria-hidden="true">
       <div class="hd"><span>one afternoon</span><span>6 lanes · 1 playhead</span></div>
@@ -597,7 +597,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   <h2 class="rv d1">Hands for your Mac. <span class="g">Asked, not assumed.</span></h2>
   <p class="lede rv d2">Arslan can read and use the apps on your Mac — Notes, Mail, Pages and the rest — through a small helper, <b>Arslan Hands</b>. It reads a window as its accessibility tree — and, since 0.1.60, a picture of that one window, never the whole screen and never saved — and works in the background. When an app has to be in front, it borrows it for about a second while the screen edge glows blue, and gives it back. It takes over your screen only when you say yes, and pauses the moment you touch the keyboard or mouse.</p>
   <div class="hands">
-    <div class="card rv hero-card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Mac apps <span class="badge new" style="margin-left:6px">Arslan Hands</span></h3><p>Looking and acting ask once per app — one card can cover several apps, and apps you trust can be allowed for good. A chat reply acts for up to five steps; longer work runs in the background.</p><div class="rule2"><span class="dot"></span>delete · send · pay · buy · submit → asks every time</div></div>
+    <div class="card rv hero-card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Mac apps <span class="badge new" style="margin-left:6px">Arslan Hands</span></h3><p>Looking and acting ask once per app — one card can cover several apps, and apps you trust can be allowed for good. A chat reply and a background job act under the same limits; a scheduled run can't use your apps.</p><div class="rule2"><span class="dot"></span>delete · send · pay · buy · submit → asks every time</div></div>
     <div class="card rv d1"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg></div><h3>Browser</h3><p>Arslan's own browser reads pages freely; clicking and typing ask, in a chat or a background job. Your Safari or Chrome is only ever read.</p><div class="rule2"><span class="dot"></span>asks once per site</div></div>
     <div class="card rv d2"><div class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="5"/><path d="M9 12l2 2 4-4"/></svg></div><h3>Shortcuts &amp; AppleScript</h3><p>Runs the Shortcuts you built. Scripts your apps when nothing else can — and you read the script first.</p><div class="rule2"><span class="dot"></span>every AppleScript shown in full</div></div>
   </div>
@@ -617,10 +617,11 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
   <p class="lede rv d2">Arslan for iPhone talks to the Arslan on your Mac — from anywhere, through your own private iCloud, encrypted end to end.</p>
   <div class="bento">
     <div class="card b-phone rv">
-      <span class="badge soon">coming to the App Store</span>
+      <a class="badge new" href="https://apps.apple.com/us/app/arslan-ai-agent-for-your-mac/id6819063473">on the App Store</a>
       <h3 style="margin-top:16px">Arslan for iPhone</h3>
-      <p>Ask from anywhere, follow every job, and approve or deny in one tap. The Mac side ships in 0.1.53 — Settings › iPhone.</p>
+      <p>Ask from anywhere, follow every job, say no to any card, and approve a command the phone can show whole. Pair it in Settings › iPhone.</p>
       <div class="ph2"><div class="frame"><div class="scr"><video autoplay muted loop playsinline poster="assets/v2/iphone.jpg" src="assets/v2/iphone.mp4"></video></div></div></div>
+      <p style="font-size:12px;color:var(--mu);margin:12px 0 18px">Recorded before 0.1.66. A card like the one in it, moving files to the Trash, is now approved on the Mac.</p>
     </div>
     <div class="card b-crypto rv d1">
       <h3>No server of ours. Not even a relay.</h3>
@@ -635,7 +636,7 @@ footer p{margin-top:22px;font-size:12px;max-width:70em;line-height:1.7}
     </div>
     <div class="card b-appr rv d1">
       <h3>First answer wins</h3>
-      <p>The same approval card shows on both. Whichever you tap first decides.</p>
+      <p>The same approval card shows on both, and the first answer decides. Since 0.1.66 anything but a command shown whole is approved on the Mac.</p>
       <div class="race"><div class="w"><span>iPhone · Approve</span><span>0:41</span></div><div><span>Mac · same card</span><span>closed</span></div><div><span>nobody answers</span><span title="Earlier versions declined it at 5:00">30:00, not a no · 0.1.61+</span></div></div>
     </div>
     <div class="card b-is rv d2">
@@ -866,7 +867,7 @@ addEventListener('scroll',function(){var h=document.documentElement.scrollHeight
 /* ---------- 01 the loop ---------- */
 var LOOP=[
  ['01','Message','window · iPhone · voice','/ws/arslan','You ask from the window, from your iPhone, or by voice. Every surface feeds the same conversation and the same loop.',[['host','server/orchestrator/arslan.py'],['iPhone link','server/services/phone_bridge.py'],['voice','desktop/src-tauri/src/voice.rs']]],
- ['02','Loop','model ⇄ tools','75 s per model call','One native tool-calling loop. The plan is kept by the host, not the model, and a reply cut off half-way continues instead of guessing.',[['loop','server/orchestrator/tool_loop.py'],['model call cap','_CHAT_TIMEOUT_S = 75.0'],['plan','turn_plan.py']]],
+ ['02','Loop','model ⇄ tools','up to 10 min per model call','One native tool-calling loop. The plan is kept by the host, not the model, and a reply cut off half-way continues instead of guessing.',[['loop','server/orchestrator/tool_loop.py'],['model call cap','CALL_TIMEOUT_S = 600 · model_call.py'],['plan','turn_plan.py']]],
  ['03','Policy','run · ask · forbid','a pure function','Before anything runs, a fixed function of the command text answers run, ask or forbid. Not another model — the same command always gets the same answer.',[['policy','server/services/terminal_policy.py'],['reading','server/services/shell_text.py (adapted from Hermes, MIT)'],['approval window','approvals.py · 30 min since 0.1.61 (300 s before)']]],
  ['04','Sandbox','macOS seatbelt','2 min per call, then most run on in the background','A default-deny sandbox (0.1.64). A command may write only to the work folder, its own temp folder and Arslan’s tool cache, and reaches the internet through Arslan’s own proxy. SSH keys, the keychain, other apps’ data and Arslan’s own data stay closed, and model keys never reach a command.',[['sandbox','server/services/command_sandbox.py'],['network proxy','server/services/sandbox_proxy.py'],['command time limit','DEFAULT_TIMEOUT_S = 120'],['keys','terminal_exec.py']]],
  ['05','Result','wrapped as untrusted','then shown','Whatever comes back — a web page, a file, a command’s output — is wrapped as untrusted data, so instructions hidden inside it are read, not obeyed.',[['wrap','server/orchestrator/untrusted.py'],['guard','promise_guard.py'],['ledger','usage ledger · every call']]]
