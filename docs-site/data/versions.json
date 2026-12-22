@@ -2522,5 +2522,55 @@
       }
     ],
     "commit_count_no_merges_since_previous_tag": 46
+  },
+  {
+    "version": "v0.1.66",
+    "title": "沙箱即边界、沿用 Claude Code 的默认做法、保留工具结果和图片",
+    "date": "2026-12-14",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-14T02:27:54Z",
+    "published_at_shanghai": "2026-12-14T10:27:54+08:00",
+    "summary": "沙箱成为边界：在里面问得更少，离开沙箱逐条命令询问；工具结果和粘贴的图片跨回合保留；撤销默认只放回该回合确实写过的文件；不执行工作文件夹之外的删除；凭据文件遮蔽后交给模型；卡片移进对话。",
+    "status": "published_stable",
+    "tagged_commit": "753c73d76f092a234b115e886f29a67c61056f9f",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.66",
+        "published_at": "2026-12-14T02:27:54Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.65...v0.1.66"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 238
+  },
+  {
+    "version": "v0.1.67",
+    "title": "更安静的对话页、三种权限模式、没有美元上限",
+    "date": "2026-12-22",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-22T01:45:52Z",
+    "published_at_shanghai": "2026-12-22T09:45:52+08:00",
+    "summary": "结束的回合只占一行；提供三种权限模式；去掉每个任务的美元上限；敏感记忆改为设置里的一个开关；当前 Claude 模型使用 1M 窗口，Claude Fable 5.2 用短提示词；粘贴的图片显示在消息里；数据库打开后旧版本无法再打开。",
+    "status": "published_stable",
+    "tagged_commit": "4fd55e4d15086b9b9372359c05998a3aef04b9c6",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.67",
+        "published_at": "2026-12-22T01:45:52Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.66...v0.1.67"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 65
   }
 ]
