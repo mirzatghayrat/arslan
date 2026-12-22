@@ -9,22 +9,24 @@ is counted and costed once, so the totals equal the rows.
 - An unknown cost is None, never 0. What no task holds is `not_in_tasks`, so that everything adds up to the usage page.
 - A run writes its steps when it ends, so a running and a crashed run have none. A crashed run's `ended_at` is the next
   start's time (run_reaper), not the crash's: its end reads None here.
-- Texts are data on one line. A card's or a command's text is left out, and says why, when it looks like it holds a
-  secret or when the run's details were erased (`_shown`); a memory's only shows what the Memory page would.
+- Texts are data on one line. One that looks like it holds a secret is left out, and so is a card's or a command's once
+  the run's details were erased (`_shown`); a memory's only shows what the Memory page would.
+- The event loop only reads the rows; what is made of them is made in a thread, so an answer being streamed isn't held up.
 """
 from __future__ import annotations
 
 import asyncio
 import os
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import and_, func, or_, select
 
 from arslan.companion.content_policy import contains_secret_data
-from server.api.runs import _SAVING_TOOLS, _started, run_origins
+from server.api.runs import run_origins
 from server.api.usage import item_usd
 from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision, MemorySource
 from server.db.models import ApprovalEvent, ArslanMessage, Run, RunStep, UsageLedger
@@ -42,7 +44,10 @@ RANGES = (7, 30)
 #: The longest lists one answer carries; `rows_total`, `count`, `total` and `moments_total` say how many there are.
 ROWS_MAX, LIST_MAX = 1000, 200
 #: LEDGER_CUT: how much of a command the approval ledger keeps (permissions._record_in), and so how much is shown.
-TITLE_MAX, TEXT_MAX, LEDGER_CUT = 120, 300, 500
+#: CODE_CUT: how much of a script's code, as the replay's step list (run_process._kv).
+TITLE_MAX, TEXT_MAX, LEDGER_CUT, CODE_CUT = 120, 300, 500, 200
+#: How long after a sub-session's run ended a summary can still cover it.
+SUMMED_WITHIN = timedelta(days=7)
 
 _RUN = (Run.id, Run.conversation_id, Run.kind, Run.spawn_name, func.substr(Run.user_message, 1, 400).label("asked"),
         Run.created_at, Run.started_at, Run.ended_at, Run.total_ms, Run.status, Run.model, Run.provider, Run.tokens_in,
@@ -53,6 +58,22 @@ _RUN = (Run.id, Run.conversation_id, Run.kind, Run.spawn_name, func.substr(Run.u
 
 def _line(text: str | None, limit: int) -> str:
     return one_line(clean_text(text), limit)
+
+
+def _shown(text: str | None, erased: bool = False, limit: int = LEDGER_CUT) -> tuple[str | None, str | None]:
+    """A text on one line, or None and why: `erased` with the run's details, or `secret`, for one that looks like it
+    holds one (what the tool loop refuses to run or record)."""
+    if erased:
+        return None, "erased"
+    if not text:
+        return None, None
+    if contains_secret_data(text):
+        return None, "secret"
+    return _line(shown_words(text), limit), None
+
+
+def _title(text: str | None) -> str | None:
+    return _shown(text, limit=TITLE_MAX)[0]
 
 
 # -- money --------------------------------------------------------------------------------------------------------
@@ -93,7 +114,7 @@ class Task:
     run: object
     subs: list = field(default_factory=list)
     summaries: list = field(default_factory=list)
-    closing: object = None                                  # the last summary of its own sub-sessions: how it ended
+    closing: object = None                                  # the last summary in its own conversation: how it ended
     cards: list[dict] = field(default_factory=list)
     helpers: Money = field(default_factory=Money)
 
@@ -101,86 +122,92 @@ class Task:
     def parts(self) -> list:
         return [self.run, *self.subs, *self.summaries]
 
-    def add(self, run, links: dict[int, int], summaries: set[int]) -> None:
+    def add(self, run, summaries: set[int]) -> None:
         if run.id not in summaries:
             self.subs.append(run)
             return
         self.summaries.append(run)
-        if links[run.id] == self.run.id:
+        if run.conversation_id == self.run.conversation_id:
             self.closing = run
 
 
-def _is_sub(conversation_id: str, context) -> bool:
-    """A sub-session's conversation, deleted ones too (their row says `deleted`, their id still says what they were)."""
-    return conversation_id.startswith(sub_sessions.CHILD_PREFIX) or (
-        context is not None and context.kind == sub_sessions.SUB)
+async def _sub_sessions(db, since: datetime) -> dict:
+    """The sub-sessions whose work a task from `since` on can hold: id -> its row. By the id, which stays when one is
+    deleted, or kept as a conversation of its own after its parent was deleted. The list and a task's detail both ask
+    here, so they tie the same runs."""
+    at_work = select(Run.conversation_id).where(Run.conversation_id.startswith(sub_sessions.CHILD_PREFIX),
+                                                or_(Run.ended_at.is_(None), Run.ended_at >= since - SUMMED_WITHIN))
+    return {row.id: row for row in (await db.execute(
+        select(ConversationContext.id, ConversationContext.parent_id, ConversationContext.created_at).where(
+            ConversationContext.id.in_(at_work)))).all()}
 
 
-def _is_side(conversation_id: str, context) -> bool:
-    return phone_ids.kind_of(conversation_id, context.kind if context else None) == sub_sessions.SIDE
+def _going_then(rows: list):
+    """The runs that were going when one of these sub-sessions began."""
+    began = [row.created_at for row in rows]
+    return and_(Run.started_at <= max(began), or_(Run.ended_at.is_(None), Run.ended_at >= min(began)))
 
 
-async def _named(db, where) -> dict[str, tuple[int, str]]:
-    """The sub-sessions the steps of these runs started: sub-session -> (run, its conversation). The step's result names
-    it; that text goes with the run's details (run_redact), and then the times decide (`_starters`)."""
+async def _named(db, subs: dict) -> dict[str, tuple[int, str]]:
+    """The sub-sessions the steps of runs name as started: sub-session -> (run, its conversation). The step's result has
+    it; that text goes with the run's details (run_redact), and then the times decide (`_tie`)."""
+    under = [row for row in subs.values() if row.parent_id]
+    alone = [row for row in subs.values() if not row.parent_id]       # deleted or kept: only a step names its parent
+    where = [and_(Run.conversation_id.in_({row.parent_id for row in under}), _going_then(under))] if under else []
+    where += [_going_then(alone)] if alone else []
     found = {}
     for run_id, conversation_id, detail in (await db.execute(
             select(RunStep.run_id, Run.conversation_id, RunStep.detail).join(Run, Run.id == RunStep.run_id).where(
-                where, RunStep.kind == "tool_call", RunStep.ref["tool"].as_string() == "start_sub_session"))).all():
+                or_(*where), RunStep.kind == "tool_call", RunStep.ref["tool"].as_string() == "start_sub_session"))).all():
         started = run_process._result(detail or {}).get("sub_session_id")
         if isinstance(started, str):
             found[started] = (run_id, conversation_id)
     return found
 
 
-async def _links(db, contexts: dict, summaries: set[int]) -> dict[int, int]:
-    """For these sub-sessions' conversations (id -> its ConversationContext or None): each run that is part of another
-    task -> the run it is part of. A sub-session's first run, the one it was started for, belongs to the run whose step
-    started it, or, with no such record, to the run of its parent conversation that was going at the time. A summary
-    turn: `_sums_up`. A run that can't be tied stays out, and is a task of its own."""
-    subs = {cid: context for cid, context in contexts.items() if _is_sub(cid, context)}
+async def _links(db, subs: dict, summaries: set[int]) -> dict[int, int]:
+    """Each run that is part of another task -> the run it is part of (`_tie`)."""
     if not subs:
         return {}
-    parents = {context.parent_id for context in subs.values() if context is not None and context.parent_id}
-    looked = Run.conversation_id.in_(parents)
-    orphans = [context.created_at for context in subs.values() if context is not None and not context.parent_id]
-    if orphans:        # a deleted sub-session's row no longer names its parent: only a step can
-        looked = or_(looked, and_(Run.created_at >= min(orphans) - timedelta(days=1), Run.created_at <= max(orphans)))
-    named = await _named(db, looked)
+    named = await _named(db, subs)
+    parents = {row.parent_id for row in subs.values() if row.parent_id} | {conversation for _, conversation in named.values()}
     runs = (await db.execute(select(Run.id, Run.conversation_id, Run.started_at, Run.ended_at, Run.status).where(
-        Run.conversation_id.in_(parents | set(subs)), Run.kind.in_(USER_RUN_KINDS)).order_by(Run.id))).all()
-    by_conversation = defaultdict(list)
+        or_(Run.conversation_id.in_(subs), and_(Run.conversation_id.in_(parents), or_(
+            Run.ended_at.is_(None), Run.ended_at >= min(row.created_at for row in subs.values())))),
+        Run.kind.in_(USER_RUN_KINDS)).order_by(Run.id))).all()
+    return await asyncio.to_thread(_tie, subs, named, runs, summaries)
+
+
+def _tie(subs: dict, named: dict, runs: list, summaries: set[int]) -> dict[int, int]:
+    """A sub-session's first run, the one it was started for, belongs to the run whose step started it, or, with no such
+    record, to the run of its parent conversation that was going at the time, when only one was. A summary turn belongs
+    to the task whose sub-sessions it surely sums up. What it covers isn't stored, but it follows: it takes every report
+    there is when it starts (sub_sessions._summarise), so it covers the runs that ended in its conversation's
+    sub-sessions since the summary before it. A restart loses the reports, so a run it cut has none. Only when all of
+    those are one task's is it tied. A run that can't be tied stays out, and is a task of its own."""
+    by_conversation, below = defaultdict(list), defaultdict(list)
     for run in runs:
         by_conversation[run.conversation_id].append(run)
-    links, starter, parent_of = {}, {}, {}
-    for cid, context in subs.items():
-        if cid in named:
-            starter[cid], parent_of[cid] = named[cid]
-        elif context is not None and context.parent_id:
-            going = [run for run in by_conversation[context.parent_id] if run.started_at <= context.created_at
-                     and (run.ended_at is None or run.ended_at >= context.created_at)]
-            if going:
-                starter[cid], parent_of[cid] = going[-1].id, context.parent_id
-        if cid in starter and by_conversation[cid]:
-            links[by_conversation[cid][0].id] = starter[cid]
-    return links | _sums_up(summaries, by_conversation, starter, parent_of)
-
-
-def _sums_up(summaries: set[int], by_conversation, starter: dict[str, int], parent_of: dict[str, str]) -> dict[int, int]:
-    """Each summary turn that surely sums up one run's sub-sessions -> that run. What a summary covers isn't stored, but
-    it follows: it takes every report there is when it starts (sub_sessions._summarise), so it covers the sub-sessions of
-    its conversation that ended since the summary before it. Only when one run started all of those is it tied."""
-    links = {}
-    for parent in set(parent_of.values()):
-        since = datetime.min
-        for run in by_conversation[parent]:
-            if run.id not in summaries:
-                continue
-            covered = {starter[cid] for cid, above in parent_of.items() if above == parent and any(
-                r.ended_at is not None and since < r.ended_at <= run.started_at for r in by_conversation[cid])}
-            if len(covered) == 1:
-                links[run.id] = covered.pop()
-            since = run.started_at
+    links: dict[int, int] = {}
+    for cid, row in subs.items():
+        starter, parent = named.get(cid, (None, row.parent_id))
+        below[parent].append(cid)
+        if starter is None and parent is not None:
+            going = [run.id for run in by_conversation[parent] if run.started_at <= row.created_at
+                     and (run.ended_at is None or run.ended_at >= row.created_at)]
+            starter = going[0] if len(going) == 1 else None
+        if starter is not None and by_conversation[cid]:
+            links[by_conversation[cid][0].id] = starter
+    before: dict[str, datetime] = {}
+    for run in runs:                         # in id order: what a summary covers is tied before it
+        if run.id not in summaries:
+            continue
+        since = max(before.get(run.conversation_id, datetime.min), run.started_at - SUMMED_WITHIN)
+        covered = {_above(done.id, links)[-1] for cid in below[run.conversation_id] for done in by_conversation[cid]
+                   if done.ended_at is not None and since < done.ended_at <= run.started_at and done.status != "interrupted"}
+        if len(covered) == 1:
+            links[run.id] = covered.pop()
+        before[run.conversation_id] = run.started_at
     return links
 
 
@@ -188,6 +215,10 @@ async def _summary_runs(db) -> set[int]:
     return {run_id for (run_ids,) in (await db.execute(
         select(TaskAttempt.run_ids).join(CompanionTask, CompanionTask.id == TaskAttempt.task_id).where(
             CompanionTask.id.startswith(sub_sessions.SUMMARY_JOB, autoescape=True)))).all() for run_id in run_ids or ()}
+
+
+def _is_side(conversation_id: str) -> bool:
+    return conversation_id.startswith(phone_ids.SIDE_PREFIX)
 
 
 def _above(run_id: int, links: dict[int, int]) -> list[int]:
@@ -198,10 +229,11 @@ def _above(run_id: int, links: dict[int, int]) -> list[int]:
     return chain
 
 
-def _cards(runs, contexts: dict) -> tuple[dict[int, list[dict]], list[dict]]:
+def _cards(runs) -> tuple[dict[int, list[dict]], list[dict]]:
     """The open cards by the run that waits on each, and those no single run can be named for. A card names only the
-    conversation it is shown in: a sub-session's is its parent's, marked with the sub-session; a job's is marked
-    `background`; any other is the conversation's own turn, one at a time."""
+    conversation it is shown in: a sub-session's is its parent's, with the sub-session in `dedupe`
+    (`approvals.SubSessionAsker`); a job's is marked `background`; any other is the conversation's own turn, one at a
+    time."""
     recording = defaultdict(list)
     for run in runs:
         if run.status == "recording":
@@ -209,36 +241,22 @@ def _cards(runs, contexts: dict) -> tuple[dict[int, list[dict]], list[dict]]:
     jobs = {job.run_id for job in background_jobs.active() if job.run_id is not None}
     held, loose = defaultdict(list), []
     for card in approvals.all_pending():
-        frame, conversation = card.get("frame") or {}, card.get("conversation_id")
-        sub = _asking_sub(frame, conversation, contexts) if frame.get("sub_session") else None
-        going = recording[sub or conversation]
+        frame = card.get("frame") or {}
+        sub = str(frame.get("dedupe")).split(":")[1] if frame.get("sub_session") else None
+        going = recording[sub or card.get("conversation_id")]
         if len(going) > 1:
             going = [run_id for run_id in going if (run_id in jobs) == bool(frame.get("background"))]
-        card = {**card, "sub_session_id": sub}
-        if len(going) == 1 and (sub or not frame.get("sub_session")):
-            held[going[0]].append(card)
-        else:
-            loose.append(card)
+        (held[going[0]] if len(going) == 1 else loose).append({**card, "sub_session_id": sub})
     return held, loose
-
-
-def _asking_sub(frame: dict, conversation: str, contexts: dict) -> str | None:
-    """The sub-session a card shown in its parent is for: `approvals.SubSessionAsker` puts it in `dedupe`; a card without
-    that key is the one sub-session there that waits, if only one does."""
-    kind, _, rest = str(frame.get("dedupe") or "").partition(":")
-    if kind == "sub" and rest:
-        return rest.partition(":")[0]
-    waiting = [cid for cid in sub_sessions._waiting if (context := contexts.get(cid)) and context.parent_id == conversation]
-    return waiting[0] if len(waiting) == 1 else None
 
 
 # -- how a task ended --------------------------------------------------------------------------------------------
 
 def _reason(code: str, detail: str | None = None, text: str | None = None) -> dict:
-    return {"code": code, "detail": detail, "text": _line(text, TEXT_MAX) or None}
+    return {"code": code, "detail": detail, "text": _shown(text, limit=TEXT_MAX)[0]}
 
 
-def _ended(run, blocked: dict[int, str]) -> tuple[str, dict | None]:
+def _ended(run, blocked: dict[int, str | None]) -> tuple[str, dict | None]:
     """An ended run's state and why. A crash reads `stopped`, as on the usage page; so does a run a limit cut short,
     though its status says completed."""
     if run.status == "cancelled":
@@ -252,7 +270,8 @@ def _ended(run, blocked: dict[int, str]) -> tuple[str, dict | None]:
         return "failed", _reason("provider" if provider else "error", provider, run.error_text)
     if run.stop_reason:
         return "stopped", _reason("limit", run.stop_reason)
-    if (why := blocked.get(run.id)) is not None:
+    if run.id in blocked:
+        why = blocked[run.id]
         return "stopped", _reason("limit") if why == "task_budget_exhausted" else _reason("blocked", why)
     return "done", None
 
@@ -270,20 +289,23 @@ def _provider_problem(text: str | None) -> str | None:
     return "payment" if _OUT_OF_QUOTA.search(stored) else None
 
 
-async def _blocked(db, since: datetime) -> dict[int, str]:
-    """The last run of each job or goal that stopped short of its end -> its stored reason. One that waits for the user's
-    answer or look has done its part."""
+async def _blocked(db, since: datetime) -> dict[int, str | None]:
+    """The last run of each attempt of a job or goal that stopped short of its end -> its stored reason. One that waits
+    for the user's answer or look has done its part. The reason stored is the last attempt's: an earlier one, which the
+    user resumed, stopped short too, and why is not known any more."""
     out = {}
-    for reason, run_ids in (await db.execute(
-            select(CompanionTask.pause_reason, TaskAttempt.run_ids).join(TaskAttempt, TaskAttempt.task_id == CompanionTask.id)
-            .where(CompanionTask.phase == "waiting_user", CompanionTask.pause_reason.is_not(None),
-                   CompanionTask.updated_at >= since).order_by(TaskAttempt.task_id, TaskAttempt.number))).all():
-        if run_ids and reason not in ANSWER_REASONS:
+    for last, phase, reason, status, run_ids in (await db.execute(
+            select(CompanionTask.attempt_id == TaskAttempt.id, CompanionTask.phase, CompanionTask.pause_reason, TaskAttempt.status,
+                   TaskAttempt.run_ids).join(TaskAttempt, TaskAttempt.task_id == CompanionTask.id)
+            .where(CompanionTask.updated_at >= since))).all():
+        if run_ids and not last and status == "waiting_user":
+            out[max(run_ids)] = None
+        elif run_ids and last and phase == "waiting_user" and reason and reason not in ANSWER_REASONS:
             out[max(run_ids)] = reason
     return out
 
 
-def _state(task: Task, blocked: dict[int, str]) -> tuple[str, dict | None]:
+def _state(task: Task, blocked: dict[int, str | None]) -> tuple[str, dict | None]:
     if task.cards:
         return "waiting", None
     if any(part.status == "recording" for part in task.parts):
@@ -296,7 +318,8 @@ def _state(task: Task, blocked: dict[int, str]) -> tuple[str, dict | None]:
     return state, reason
 
 
-def _row(task: Task, origin: str, blocked: dict[int, str]) -> dict:
+def _row(task: Task, origin: str, blocked: dict[int, str | None]) -> dict:
+    """A task's row. Its title is still the text as asked: `_title` is slow, and only what is shown needs it."""
     run, money = task.run, Money()
     state, reason = _state(task, blocked)
     for part in task.parts:
@@ -307,7 +330,7 @@ def _row(task: Task, origin: str, blocked: dict[int, str]) -> dict:
     known = not (active or money.unknown or task.helpers.unknown)
     end = None if active or crashed else _end(task.parts)
     usd = round(money.usd + task.helpers.usd, 6)
-    return {"run_id": run.id, "conversation_id": run.conversation_id, "title": _line(run.asked, TITLE_MAX), "state": state,
+    return {"run_id": run.id, "conversation_id": run.conversation_id, "title": run.asked, "state": state,
             "crashed": crashed, "reason": reason, "origin": origin, "day": _local_day(run.created_at).isoformat(),
             "started_at": run_process.utc(run.started_at), "ended_at": run_process.utc(end),
             "duration_ms": _ms(run.started_at, end) if end else None,
@@ -315,8 +338,8 @@ def _row(task: Task, origin: str, blocked: dict[int, str]) -> dict:
             "cost": "running" if active else "known" if known else "unknown", "sub_sessions": len(task.subs)}
 
 
-async def _origins(db, tasks: list[Task], summaries: set[int]) -> dict[int, str]:
-    out = await run_origins(db, [task.run for task in tasks])
+async def _origins(db, runs: list, summaries: set[int]) -> dict[int, str]:
+    out = await run_origins(db, runs)
     working = {job.run_id for job in background_jobs.active()}      # a job says it is one when its result is posted
     return {run_id: "summary" if run_id in summaries else "job" if origin == "chat" and run_id in working else origin
             for run_id, origin in out.items()}
@@ -336,19 +359,11 @@ def _ms(start: datetime, moment: datetime) -> int:
 _STATES = ("done", "stopped", "failed", "running", "waiting")
 
 
-async def _under(db) -> dict:
-    """Every conversation that lies under another, or did: id -> its row."""
-    return {row.id: row for row in (await db.execute(
-        select(ConversationContext.id, ConversationContext.kind, ConversationContext.parent_id,
-               ConversationContext.created_at).where(ConversationContext.kind.in_((*sub_sessions.UNDER, sub_sessions.DELETED)))
-    )).all()}
-
-
 async def _first_words(db, conversations: set[str]) -> dict[str, str]:
-    """What a conversation opens with, as the sidebar names it."""
+    """What each conversation opens with, as the sidebar names it."""
     first = select(func.min(ArslanMessage.id)).where(ArslanMessage.role == "user", ArslanMessage.conversation_id.in_(
         conversations)).group_by(ArslanMessage.conversation_id)
-    return {cid: _line(text, TITLE_MAX) for cid, text in (await db.execute(select(
+    return {cid: _title(text) for cid, text in (await db.execute(select(
         ArslanMessage.conversation_id, ArslanMessage.content).where(ArslanMessage.id.in_(first)))).all()} if conversations else {}
 
 
@@ -371,39 +386,49 @@ async def listing(db, days: int, now: datetime | None = None) -> dict:
     since = _utc(first)
     runs = (await db.execute(select(*_RUN).where(Run.kind.in_(USER_RUN_KINDS), or_(
         Run.created_at >= since, Run.status == "recording")).order_by(Run.id))).all()
-    under, summaries = await _under(db), await _summary_runs(db)
-    seen = {run.conversation_id for run in runs} | {
-        cid for cid, row in under.items() if row.created_at >= since - timedelta(days=1)}
-    links = await _links(db, {cid: under.get(cid) for cid in seen}, summaries)
-    held, loose = _cards(runs, under)
+    summaries = await _summary_runs(db)
+    links = await _links(db, await _sub_sessions(db, since), summaries)
+    calls = (await db.execute(select(*_CALL).where(UsageLedger.ts >= since))).all()
+    origins = await _origins(db, [run for run in runs if run.id not in links], summaries)
+    blocked = await _blocked(db, since)
+    held, loose = _cards(runs)
+    names = await _first_words(db, {card.get("conversation_id") for cards in (loose, *held.values()) for card in cards})
+    return await asyncio.to_thread(_list, today, first, since, runs, links, summaries, calls, origins, blocked, held, loose, names)
 
+
+def _list(today: date, first: date, since: datetime, runs: list, links: dict[int, int], summaries: set[int], calls: list,
+          origins: dict[int, str], blocked: dict[int, str | None], held: dict[int, list[dict]], loose: list[dict],
+          names: dict[str, str | None]) -> dict:
     tasks: dict[int, Task] = {}
-    holder: dict[int, int] = {}              # each run -> the task it is counted in
-    side, rest, side_runs = Money(), Money(), set()
+    holder: dict[int, Money] = {}            # each run -> where its helper calls count
+    side, rest, side_runs = Money(), Money(), 0
     for run in runs:                         # in id order: a task's own run comes before what works for it
-        root = _above(run.id, links)[-1]
-        if _is_side(run.conversation_id, under.get(run.conversation_id)):
-            side_runs.add(run.id)
+        root, here = _above(run.id, links)[-1], run.created_at >= since
+        if _is_side(run.conversation_id):
+            side_runs += 1
             side.add(_usd(run))
-        elif root == run.id and (run.created_at >= since or run.id in held):
-            tasks[run.id] = Task(run)
-        elif root in tasks:
-            tasks[root].add(run, links, summaries)
-        else:                                # its task is from before these days
-            if run.created_at >= since:
-                rest.add(_usd(run))
-            loose += held.pop(run.id, [])
+            holder[run.id] = side
             continue
-        if run.id not in side_runs:
-            holder[run.id] = root
+        if root == run.id and (_local_day(run.created_at) >= first or run.id in held):
+            tasks[root] = Task(run)
+        elif root in tasks:
+            tasks[root].add(run, summaries)
+        else:                                # its task is from before these days
+            loose += held.pop(run.id, [])
+            root = None
+        if root is not None:
             tasks[root].cards += held.get(run.id, [])
-    for call in (await db.execute(select(*_CALL).where(UsageLedger.ts >= since))).all():
-        of_side = call.run_id in side_runs or call.run_id is None and _is_side(call.conversation_id or "", None)
-        (tasks[holder[call.run_id]].helpers if call.run_id in holder else side if of_side else rest).add(_usd(call))
+        # A task from before these days that still waits is shown, but only counted on its own day.
+        counted = root is not None and _local_day(tasks[root].run.created_at) >= first
+        holder[run.id] = tasks[root].helpers if counted else rest
+        if here and not counted:
+            rest.add(_usd(run))
+    for call in calls:
+        of_side = call.run_id is None and _is_side(call.conversation_id or "")
+        holder.get(call.run_id, side if of_side else rest).add(_usd(call))
 
-    origins, blocked = await _origins(db, list(tasks.values()), summaries), await _blocked(db, since)
     by_day = {(first + timedelta(days=n)).isoformat(): {"tasks": 0, **dict.fromkeys(_STATES, 0), "usd": 0.0, "cost_unknown": 0}
-              for n in range(days)}
+              for n in range((today - first).days + 1)}
     waiting, rows, partial = [], [], 0.0
     for task in tasks.values():
         row = _row(task, origins[task.run.id], blocked)
@@ -416,35 +441,22 @@ async def listing(db, days: int, now: datetime | None = None) -> dict:
             partial += row["usd_known"] if row["usd"] is None else 0.0
         if task.cards:
             cards = sorted(task.cards, key=lambda card: card["opened_at"])
-            waiting.append((cards[0], {"run_id": row["run_id"], "title": row["title"], "more": len(cards) - 1,
+            waiting.append((cards[0], {"run_id": row["run_id"], "title": _title(row["title"]), "more": len(cards) - 1,
                                        "day": row["day"] if day is not None else None}))
         else:
             rows.append(row)
-    names = await _first_words(db, {card["conversation_id"] for card in loose if card.get("conversation_id")})
     waiting += [(card, {"run_id": None, "title": names.get(card.get("conversation_id")), "more": 0, "day": None})
                 for card in loose]
     totals = {key: sum(day[key] for day in by_day.values()) for key in ("tasks", *_STATES, "usd", "cost_unknown")}
-    return {"days": days, "from": first.isoformat(), "today": today.isoformat(),
+    return {"days": len(by_day), "from": first.isoformat(), "today": today.isoformat(),
             "waiting": [_waiting(card, **what) for card, what in sorted(waiting, key=lambda one: one[0]["opened_at"])],
             "totals": {**totals, "usd": round(totals["usd"], 6), "usd_partial": round(partial, 6), "not_in_tasks": rest.out()},
             "by_day": [{"day": day, **one, "usd": round(one["usd"], 6)} for day, one in by_day.items()],
-            "rows": rows[::-1][:ROWS_MAX], "rows_total": len(rows),
-            "left_out": {"side_chats": {"runs": len(side_runs), **side.out()}}}
+            "rows": [{**row, "title": _title(row["title"])} for row in rows[::-1][:ROWS_MAX]], "rows_total": len(rows),
+            "left_out": {"side_chats": {"runs": side_runs, **side.out()}}}
 
 
 # -- one task -----------------------------------------------------------------------------------------------------
-
-def _shown(text: str | None, erased: bool = False) -> tuple[str | None, str | None]:
-    """A card's or a command's text on one line, or None and why: `erased` with the run's details, or `secret`, for one
-    that looks like it holds one (what the tool loop refuses to run or record)."""
-    if erased:
-        return None, "erased"
-    if not text:
-        return None, None
-    if contains_secret_data(text):
-        return None, "secret"
-    return _line(shown_words(text), LEDGER_CUT), None
-
 
 def _capped(items: list, count: int | None = None) -> dict:
     return {"count": len(items) if count is None else count, "items": items[:LIST_MAX]}
@@ -455,69 +467,82 @@ async def detail(db, run_id: int) -> dict | None:
     run = (await db.execute(select(*_RUN).where(Run.id == run_id, Run.kind.in_(USER_RUN_KINDS)))).first()
     if run is None:
         return None
-    under, summaries = await _under(db), await _summary_runs(db)
-    family = {run.conversation_id}
-    for _ in range(sub_sessions.MAX_DEPTH - 1):
-        family |= {cid for cid, row in under.items() if row.parent_id in family}
-    # A deleted one names no parent any more: those of the week after the run started, and only a step ties them.
-    family |= {cid for cid, row in under.items() if row.parent_id is None and _is_sub(cid, row)
-               and run.started_at <= row.created_at <= run.started_at + timedelta(days=7)}
-    links = await _links(db, {cid: under.get(cid) for cid in family}, summaries)
-    folded = [other for other in links if other != run_id and run_id in _above(other, links)]
+    summaries = await _summary_runs(db)
+    links = await _links(db, await _sub_sessions(db, run.started_at), summaries)
+    folded = {other for other in links if other != run_id and run_id in _above(other, links)}
     others = (await db.execute(select(*_RUN).where(or_(Run.id.in_(folded), Run.status == "recording"),
                                                    Run.kind.in_(USER_RUN_KINDS)).order_by(Run.id))).all()
-    task, held = Task(run), _cards([run, *(other for other in others if other.id != run_id)], under)[0]
+    task, held = Task(run), _cards([run, *(other for other in others if other.id != run_id)])[0]
     for other in others:
         if other.id in folded:
-            task.add(other, links, summaries)
+            task.add(other, summaries)
     parts = {part.id: part for part in task.parts}
     task.cards = [card for part in parts for card in held.get(part, [])]
-    calls = defaultdict(Money)
-    for call in (await db.execute(select(*_CALL).where(UsageLedger.run_id.in_(parts)))).all():
-        calls[call.run_id].add(_usd(call))
-        task.helpers.add(_usd(call))
+    calls = (await db.execute(select(*_CALL).where(UsageLedger.run_id.in_(parts)))).all()
+    origin = (await _origins(db, [run], summaries))[run_id]
     blocked = await _blocked(db, run.created_at)
-    row = _row(task, (await _origins(db, [task], summaries))[run_id], blocked)
-
     steps = await _steps(db, parts)
-    events = (await db.execute(select(ApprovalEvent).where(
+    events = (await db.execute(select(
+        ApprovalEvent.run_id, ApprovalEvent.created_at, ApprovalEvent.kind, ApprovalEvent.target, ApprovalEvent.detail,
+        ApprovalEvent.decided_by, ApprovalEvent.decision, ApprovalEvent.scope, ApprovalEvent.wait_ms).where(
         ApprovalEvent.conversation_id.in_({part.conversation_id for part in parts.values()}),
-        ApprovalEvent.run_id.in_([f"run:{part}" for part in parts])).order_by(ApprovalEvent.id))).scalars().all()
+        ApprovalEvent.run_id.in_([f"run:{part}" for part in parts])).order_by(ApprovalEvent.id))).all()
+    # Of the steps' stored texts only the failed ones' are read: a long run holds thousands of results.
+    failed = {step.id: step for step in (await db.execute(select(RunStep).where(RunStep.id.in_(
+        [step.id for part in (run, *task.summaries) for step in steps[part.id] if not step.ok])))).scalars()}
+    memories = await _memories(db, parts)
+    return await asyncio.to_thread(_detail, task, origin, blocked, held, calls, steps, events, failed, memories)
+
+
+def _detail(task: Task, origin: str, blocked: dict[int, str | None], held: dict[int, list[dict]], calls: list,
+            steps: dict[int, list[Step]], events: list, failed: dict[int, RunStep], memories: list[dict]) -> dict:
+    run, parts = task.run, {part.id: part for part in task.parts}
+    helpers = defaultdict(Money)
+    for call in calls:
+        helpers[call.run_id].add(_usd(call))
+        task.helpers.add(_usd(call))
+    row = _row(task, origin, blocked)
     asked: dict[int, list] = defaultdict(list)
     for event in events:
         asked[int(event.run_id.removeprefix("run:"))].append(event)
     counts = {part: run_process.counts([(step.tool, step.ok) for step in rows]) for part, rows in steps.items()}
-    fails = await _failures(db, [run_id, *(part.id for part in task.summaries)])
-    made = await asyncio.to_thread(artifact_store.artifacts_by_run, list(parts), per_run=None)
-    files = await asyncio.to_thread(lambda: {part.id: _files(part) for part in parts.values()})
-    undo, changed = _changed(task, files, steps)
+    fails = [group for part in (run, *task.summaries) for group in _failures(steps[part.id], failed)]
+    made = artifact_store.artifacts_by_run(list(parts), per_run=None)
+    undo, changed = _changed(task, {part.id: _files(part) for part in parts.values()}, steps)
 
     moments = [_card(event, parts[part], erased=_erased(steps[part])) for part, rows in asked.items() for event in rows
                if event.decided_by in ASKED]
     moments += [_failure(group) for group in fails]
     for sub in task.subs:
-        moments.append({"kind": "sub_session", "sub_session_id": sub.conversation_id, "title": _line(sub.asked, TITLE_MAX),
-                        **_part(sub, held, calls[sub.id], blocked),
+        moments.append({"kind": "sub_session", "sub_session_id": sub.conversation_id, "title": _title(sub.asked),
+                        **_part(sub, held, helpers[sub.id], blocked),
                         **dict(zip(("steps", "failed_steps"), counts[sub.id] if _recorded(sub) else (None, None)))})
-    moments += [{"kind": "summary", **_part(part, held, calls[part.id], blocked)} for part in task.summaries]
-    moments += await _memories(db, parts)
-    moments = [{"kind": "start", "at": run_process.utc(run.started_at)}, *sorted(moments, key=lambda one: one["at"])]
+    moments += [{"kind": "summary", **_part(part, held, helpers[part.id], blocked)} for part in task.summaries]
+    moments += memories
     if row["ended_at"]:
         moments.append({"kind": "end", "at": row["ended_at"], "state": row["state"]})
+    # Without the Z a whole second sorts before its fractions.
+    moments = [{"kind": "start", "at": run_process.utc(run.started_at)},
+               *sorted(moments, key=lambda one: one["at"].removesuffix("Z"))]
     items = [item for part in parts for item in made.get(part, [])]
     recorded = _recorded(run)
-    return {**row, "time": _time(row, run, asked, fails),
+    return {**row, "title": _title(run.asked), "time": _time(row, run, asked, fails),
             "made": {"total": len(items), "items": items[:LIST_MAX]},
             "changed": {**changed, "outside": _outside(parts, steps, asked)}, "undo": undo,
-            "moments": moments if len(moments) <= LIST_MAX else [*moments[:LIST_MAX - 1], moments[-1]],
-            "moments_total": len(moments),
-            "steps": {"recorded": recorded, "total": counts[run_id][0] if recorded else None,
-                      "failed": counts[run_id][1] if recorded else None},
+            "moments": _first_moments(moments), "moments_total": len(moments),
+            "steps": {"recorded": recorded, "total": counts[run.id][0] if recorded else None,
+                      "failed": counts[run.id][1] if recorded else None},
             "usage": [{"run_id": part.id, "sub_session_id": _sub_of(part), "model": part.model, "provider": part.provider,
                        "input_tokens": part.input_total, "output_tokens": part.tokens_out,
                        "estimated": bool(part.tokens_estimated), "usd": _usd(part)}
                       for part in parts.values()][:LIST_MAX],
             "usd_helpers": task.helpers.out()}
+
+
+def _first_moments(moments: list[dict]) -> list[dict]:
+    """The first LIST_MAX, the end among them."""
+    left_out = [moment for moment in moments[LIST_MAX:] if moment["kind"] == "end"]
+    return moments[:LIST_MAX - len(left_out)] + left_out
 
 
 def _recorded(run) -> bool:
@@ -528,7 +553,7 @@ def _sub_of(part) -> str | None:
     return part.conversation_id if part.conversation_id.startswith(sub_sessions.CHILD_PREFIX) else None
 
 
-def _part(part, held: dict, helpers: Money, blocked: dict[int, str]) -> dict:
+def _part(part, held: dict, helpers: Money, blocked: dict[int, str | None]) -> dict:
     """A folded run as its moment shows it: its own end and cost, its helper calls included."""
     row = _row(Task(part, cards=held.get(part.id, []), helpers=helpers), "", blocked)
     return {"at": row["started_at"], "run_id": part.id, **{key: row[key] for key in (
@@ -560,6 +585,7 @@ def _time(row: dict, run, asked: dict[int, list], fails: list[list[dict]]) -> di
 @dataclass
 class Step:
     """What this page reads of a recorded call, of its text only the arguments."""
+    id: int
     tool: str
     ok: bool
     ref: dict
@@ -567,31 +593,24 @@ class Step:
     ended_at: datetime | None
     args_full: str | None
     args_summary: str | None
-    call: int | None
     not_started: bool | None
-
-    @property
-    def cut(self) -> bool:
-        """Stopped before it had a result: its arguments were never kept (run_recorder._cut_step)."""
-        return self.call is None and (self.not_started is not None or "ran_in" in self.ref)
 
 
 async def _steps(db, parts) -> dict[int, list[Step]]:
     out = {part: [] for part in parts}
-    for run_id, ref, *rest in (await db.execute(select(
-            RunStep.run_id, RunStep.ref, RunStep.started_at, RunStep.ended_at, RunStep.detail["args_full"].as_string(),
-            RunStep.detail["args_summary"].as_string(), RunStep.detail["call"].as_integer(),
+    for run_id, step_id, ref, *rest in (await db.execute(select(
+            RunStep.run_id, RunStep.id, RunStep.ref, RunStep.started_at, RunStep.ended_at,
+            RunStep.detail["args_full"].as_string(), RunStep.detail["args_summary"].as_string(),
             RunStep.detail["not_started"].as_boolean()).where(RunStep.run_id.in_(parts), RunStep.kind == "tool_call")
             .order_by(RunStep.run_id, RunStep.seq))).all():
         ref = ref or {}
-        out[run_id].append(Step(ref.get("tool") or "", bool(ref.get("ok")), ref, *rest))
+        out[run_id].append(Step(step_id, ref.get("tool") or "", bool(ref.get("ok")), ref, *rest))
     return out
 
 
 def _erased(steps: list[Step]) -> bool:
-    """The run's details are gone (run_redact, by the user or after the retention time): no call has its arguments."""
-    kept = [step for step in steps if not step.cut]
-    return bool(kept) and not any(step.args_full for step in kept)
+    """The run's details are gone (run_redact, by the user or after the retention time): no step has its arguments."""
+    return bool(steps) and not any(step.args_full for step in steps)
 
 
 def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) -> dict:
@@ -602,6 +621,9 @@ def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) 
     for part in parts.values():
         unknown = unknown or not _recorded(part)
         erased, before = _erased(steps[part.id]), datetime.min
+        yes = [event for event in asked[part.id] if event.decision == "allow"
+               and event.kind in ("outside", "command", "shortcut", "app_risky")]
+        when = [event.created_at for event in yes]
         for step in steps[part.id]:
             after, before = before, step.ended_at or before
             if step.tool not in COMMAND_TOOLS or step.not_started or step.ref.get("refused"):
@@ -610,14 +632,13 @@ def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) 
             unknown = unknown or where is None
             if where not in ("allowed", "sandbox_off"):
                 continue
-            command, cut = _command(step)
+            command, limit, cut = _command(step)
             # Its own yes is the last one between the call before it and its end: a run's commands go one at a time.
-            grant = next((event for event in reversed(asked[part.id]) if where == "allowed" and step.ended_at is not None
-                          and event.decision == "allow" and after < event.created_at <= step.ended_at
-                          and event.kind in ("outside", "command", "shortcut", "app_risky")), None)
+            last = bisect_right(when, step.ended_at) - 1 if where == "allowed" and step.ended_at is not None else -1
+            grant = yes[last] if last >= 0 and when[last] > after else None
             if command is None and grant is not None:
                 command, cut = grant.detail, len(grant.detail) >= LEDGER_CUT
-            text, hidden = _shown(command, erased)
+            text, hidden = _shown(command, erased, limit)
             items.append({"run_id": part.id, "at": run_process.utc(step.started_at), "tool": step.tool, "how": where,
                           "command": text, "cut": cut and hidden is None, "hidden": hidden,
                           "permission": {"by": grant.decided_by, "scope": grant.scope,
@@ -626,47 +647,41 @@ def _outside(parts: dict, steps: dict[int, list[Step]], asked: dict[int, list]) 
     return {**_capped(items), "count": None if unknown else len(items), "sandbox_off": off or (None if unknown else False)}
 
 
-def _command(step: Step) -> tuple[str | None, bool]:
-    """What a step ran, and whether that is only its start. Arguments cut in the middle are never read."""
+def _command(step: Step) -> tuple[str | None, int, bool]:
+    """What a step ran, how much of it is shown, and whether that is only its start. Arguments cut in the middle are never
+    read."""
     for stored in (step.args_full, step.args_summary):
         args = run_process._load(stored)
         if isinstance(args, dict):
-            text = run_process._shell(args) or next((args[key] for key in ("script", "skill_script", "code", "name")
-                                                     if isinstance(args.get(key), str)), "")
-            return text or None, len(text) > LEDGER_CUT
-    return None, True
+            command = run_process._shell(args)
+            limit = LEDGER_CUT if command else CODE_CUT
+            text = command or next((args[key] for key in ("script", "skill_script", "code", "name")
+                                    if isinstance(args.get(key), str)), "")
+            return text or None, limit, len(text) > limit
+    return None, LEDGER_CUT, True
 
 
-async def _failures(db, run_ids: list[int]) -> list[list[dict]]:
-    """The steps that didn't work, the same tool failing for the same reason in a row as one group. One the user said no
-    to, or never answered, is its card's moment only."""
-    steps = defaultdict(list)
-    for step in (await db.execute(select(RunStep).where(RunStep.run_id.in_(run_ids), RunStep.kind == "tool_call")
-                                  .order_by(RunStep.run_id, RunStep.seq))).scalars():
-        steps[step.run_id].append(step)
-    groups = []
-    for rows in steps.values():
-        last = None
-        for step in rows:
-            for entry in run_process.entries([step], raw=False):
-                if entry["kind"] != "tool":
-                    continue
-                if groups and groups[-1][-1]["next"] is None and last is groups[-1][-1]:
-                    last["next"] = {"tool": entry["tool"], "ok": entry["ok"]}
-                error = entry["detail"].get("error") or ""
-                kind = _blocked_kind({"ok": entry["ok"], "error": error})
-                if entry["ok"] or kind in ("declined", "unanswered") or step.started_at is None:
-                    last = None
-                    continue
-                why = ("sandbox" if entry["detail"].get("sandbox_denied") else "time_limit" if entry["detail"].get("time_limit")
-                       else "refused" if entry.get("refused") or kind == "refused" else "error")
-                one = {"when": step.started_at, "tool": entry["tool"], "why": why, "next": None,
-                       "text": _shown(entry["detail"].get("said") or error)[0]}
-                if last is not None and (last["tool"], last["why"]) == (one["tool"], why):
-                    groups[-1].append(one)
-                else:
-                    groups.append([one])
-                last = one
+def _failures(steps: list[Step], stored: dict[int, RunStep]) -> list[list[dict]]:
+    """A run's steps that didn't work, the same tool failing for the same reason in a row as one group. One the user said
+    no to, or never answered, is its card's moment only. `stored`: the failed steps as recorded."""
+    counted = [step for step in steps if not (step.ok and step.tool in run_process.JOB_TOOLS)]
+    groups, last = [], None
+    for step, after in zip(counted, [*counted[1:], None]):
+        entry = None if step.ok else run_process.entries([stored[step.id]], raw=False)[-1]
+        error = entry["detail"].get("error") or "" if entry else ""
+        kind = _blocked_kind({"ok": step.ok, "error": error})
+        if entry is None or kind in ("declined", "unanswered") or step.started_at is None:
+            last = None
+            continue
+        why = ("sandbox" if entry["detail"].get("sandbox_denied") else "time_limit" if entry["detail"].get("time_limit")
+               else "refused" if entry.get("refused") or kind == "refused" else "error")
+        one = {"when": step.started_at, "tool": step.tool, "why": why, "text": _shown(entry["detail"].get("said") or error)[0],
+               "next": after and {"tool": after.tool, "ok": after.ok}}
+        if last is not None and (last["tool"], last["why"]) == (step.tool, why):
+            groups[-1].append(one)
+        else:
+            groups.append([one])
+        last = one
     return groups
 
 
@@ -687,8 +702,9 @@ def _card(event, part, *, erased: bool) -> dict:
 
 
 async def _memories(db, parts) -> list[dict]:
-    """What these runs wrote to memory, with the note's first line where the Memory page shows it: not a deleted one's,
-    nor a credential's. One only seen again isn't a write."""
+    """What these runs wrote to memory, each note once, at the last write, with its first line where the Memory page
+    shows it: not a deleted one's, nor a credential's, nor one changed since, whose words the run didn't write. One only
+    seen again isn't a write."""
     ref = MemorySource.source_ref
     out = {}
     for source, entry, content in (await db.execute(
@@ -696,10 +712,11 @@ async def _memories(db, parts) -> list[dict]:
             .join(MemoryRevision, MemoryRevision.id == MemoryEntry.current_revision_id)
             .where(ref["run_id"].as_integer().in_(parts), MemoryEntry.owner_id == "local")
             .order_by(MemorySource.created_at, MemorySource.id))).all():
-        if source.source_ref.get("merged") or entry.id in out:
+        if source.source_ref.get("merged"):
             continue
         hidden = ("deleted" if entry.status == "deleted" else
-                  "secret" if entry.sensitivity == "secret" or content is None or contains_secret_data(content) else None)
+                  "secret" if entry.sensitivity == "secret" or content is None or contains_secret_data(content) else
+                  "changed" if source.revision_id != entry.current_revision_id else None)
         note = None if hidden else next((line for line in content.splitlines() if line.strip()), "")
         out[entry.id] = {"kind": "memory", "at": run_process.utc(source.created_at), "entry_id": entry.id,
                          "note": note and _line(note, 200), "hidden": hidden, "sensitive": entry.sensitivity != "normal",
@@ -710,27 +727,49 @@ async def _memories(db, parts) -> list[dict]:
 # -- its files ----------------------------------------------------------------------------------------------------
 
 def _files(part) -> dict:
-    """What a run's own checkpoint says (file reads: off the event loop)."""
+    """What a run's own checkpoint says (file reads: off the event loop). `sure`: no file without a copy can have been
+    deleted without being listed."""
     if part.status == "recording":
-        return {"state": "running", "paths": [], "undone": False, "no_copy": [], "summary": {}}
-    not_before = _started(part)
+        return {"state": "running", "paths": [], "undone": False, "no_copy": [], "sure": True, "summary": {}}
+    not_before = checkpoints.not_before(part)
     state, found = checkpoints.state(part.id, not_before)
-    out = {"state": state, "paths": [], "undone": found.get("undone", False), "no_copy": [],
+    out = {"state": state, "paths": [], "undone": found.get("undone", False), "no_copy": [], "sure": True,
            "summary": checkpoints.summary(part.id, not_before)}
-    if state in ("kept", "none"):
-        out["no_copy"] = [{"run_id": part.id, "folder": entry["path"], "path": rel}
-                          for entry in (checkpoints.manifest(part.id) or {}).get("roots") or ()
-                          for rel in entry.get("not_saved") or ()]
-        copies: dict[str, Path | None] = {}
-        for path in found.get("paths") or ():
-            item = {"run_id": part.id, **path}
-            if path["kind"] == "deleted":
-                if path["folder"] not in copies:
-                    copies[path["folder"]] = checkpoints.clone_of(part.id, Path(path["folder"]))
-                clone = copies[path["folder"]]
-                item["copy"] = None if clone is None else os.path.lexists(clone / path["path"])
-            out["paths"].append(item)
+    if state not in ("kept", "none"):
+        return out
+    for entry in (checkpoints.manifest(part.id) or {}).get("roots") or ():
+        if entry.get("skipped"):
+            continue
+        here, gone = {"run_id": part.id, "folder": entry["path"]}, entry.get("gone") or []
+        out["no_copy"] += [{**here, "path": rel} for rel in entry.get("not_saved") or () if rel not in gone]
+        out["paths"] += [{**here, "path": rel, "kind": "deleted", "copy": False} for rel in gone]
+        # Files with no copy that only have another name now.
+        out["paths"] += [{**here, "path": one["path"], "kind": "made", "from": one["from"], "renamed": one["renamed"]}
+                         for one in entry.get("held") or ()]
+        out["sure"] = out["sure"] and not (entry.get("unsure") if "gone" in entry else _may_have_lost(entry))
+    copies: dict[str, Path | None] = {}
+    for path in found.get("paths") or ():
+        item = {"run_id": part.id, **path}
+        if path["kind"] == "deleted":
+            if path["folder"] not in copies:
+                copies[path["folder"]] = checkpoints.clone_of(part.id, Path(path["folder"]))
+            clone = copies[path["folder"]]
+            item["copy"] = None if clone is None else os.path.lexists(clone / path["path"])
+        out["paths"].append(item)
     return out
+
+
+def _may_have_lost(entry: dict) -> bool:
+    """A record from before `gone` never looked for deleted files that have no copy. One that isn't on the disk now as it
+    was may have been the turn's to delete, or someone else's later: it can't be told."""
+    for rel in set(entry.get("unsaved") or ()) - set(entry.get("not_saved") or ()):
+        try:
+            now = os.lstat(Path(entry["path"]) / rel)
+        except OSError:
+            return True
+        if [now.st_size, now.st_mtime_ns] != entry["unsaved"][rel]:
+            return True
+    return False
 
 
 def _changed(task: Task, files: dict[int, dict], steps: dict[int, list[Step]]) -> tuple[list[dict], dict]:
@@ -738,11 +777,11 @@ def _changed(task: Task, files: dict[int, dict], steps: dict[int, list[Step]]) -
     undo, paths, no_copy, complete = [], defaultdict(list), [], True
     for part in task.parts:
         one = files[part.id]
-        saved = [step.started_at for step in steps[part.id] if step.tool in _SAVING_TOOLS and step.ok and step.started_at]
+        saved = [step.started_at for step in steps[part.id] if step.tool in checkpoints.SAVING_TOOLS and step.ok and step.started_at]
         if one["state"] == "missing":        # as GET /runs/{id}/changes: only a call that ran saves the folder
             one["state"] = "interrupted" if part.status == "interrupted" else "expired" if saved else "none"
         summary = one["summary"]
-        complete = complete and one["state"] in ("kept", "none") and not summary.get("skipped")
+        complete = complete and one["state"] in ("kept", "none") and one["sure"] and not summary.get("skipped")
         for path in one["paths"]:
             paths[path["kind"]].append(path)
         no_copy += one["no_copy"]

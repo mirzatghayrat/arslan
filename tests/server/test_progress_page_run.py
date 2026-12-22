@@ -4,13 +4,15 @@ ran outside the sandbox and its moments, from what the run stored, with nothing 
 today (a secret in a command, a deleted memory, an erased detail)."""
 import json
 import os
+import subprocess
+import time
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, select
 
 from server import config
-from server.db.companion_models import MemoryEntry, MemoryRevision, MemorySource
+from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision, MemorySource
 from server.db.models import ApprovalEvent, Run, RunStep
 from server.services import artifact_store, checkpoints, progress_page, run_redact
 from server.services.run_process import utc
@@ -79,6 +81,26 @@ async def test_the_same_row_as_the_list_whatever_is_folded_in(world, monkeypatch
     assert found["changed"]["outside"] == {"count": None, "items": [], "sandbox_off": None}
 
 
+async def test_list_and_detail_hold_the_same_runs_when_a_sub_session_is_deleted(world):
+    """The summary covers both turns' work, one of whose sub-sessions is gone: it stays a row of its own on both."""
+    one = await world.run(minutes=1)
+    await world.sub("sub-1", "c", 0, minutes=4, started_by=one)
+    two = await world.run(start=2, minutes=1)
+    await world.sub("sub-2", "c", 2, minutes=2, started_by=two)
+    summary = await world.summary("c", 5)
+    async with world.maker() as db:
+        gone = await db.get(ConversationContext, "sub-1")
+        gone.kind, gone.parent_id = "deleted", None
+        await db.commit()
+    rows, held = (await world.list())["rows"], []
+    assert [row["run_id"] for row in rows] == [summary, two, one]
+    for row in rows:
+        found = await _get(world, row["run_id"])
+        assert {key: found[key] for key in row} == row
+        held += [use["run_id"] for use in found["usage"]]
+    assert sorted(held) == [one, one + 1, two, two + 1, summary]
+
+
 async def test_the_bar_says_what_waited_and_what_failed(world):
     root = await world.run(minutes=2)
     sub = await world.sub("sub-1", "c", 0, started_by=root)
@@ -97,14 +119,17 @@ async def test_failures_in_a_row_are_one_moment_and_a_refused_card_is_not_one(wo
     root = await world.run()
     for at in (1, 3):
         await _step(world, root, at, "web_extract", ok=False, result={"error": f"no answer {at}"})
+    await _step(world, root, 4, "background_status")                       # no step anywhere it is counted or listed
     await _step(world, root, 5, "web_search")
+    await _step(world, root, 6, ok=False, result={"error": "exit code 1"})
     await _step(world, root, 7, ok=False, result={"error": "stopped"}, sandbox_denied=True)
     await _step(world, root, 9, ok=False, result={"error": "user declined this command"}, not_started=True)
     found = await _get(world, root)
     assert [(m["at"], m["tool"], m["why"], m["count"], m["text"], m["next"]) for m in _of(found, "failure")] == [
         (utc(_at(1)), "web_extract", "error", 2, "no answer 3", {"tool": "web_search", "ok": True}),
+        (utc(_at(6)), "run_command", "error", 1, "exit code 1", {"tool": "run_command", "ok": False}),
         (utc(_at(7)), "run_command", "sandbox", 1, "stopped", {"tool": "run_command", "ok": False})]
-    assert found["steps"] == {"recorded": True, "total": 5, "failed": 4}
+    assert found["steps"] == {"recorded": True, "total": 6, "failed": 5}
 
 
 async def test_a_crashed_run_shows_what_is_known_and_no_more(world):
@@ -141,25 +166,34 @@ async def test_a_command_with_the_sandbox_off_counts_though_the_ledger_has_nothi
     assert await _outside(world, root) == (2, True, [("sandbox_off", "echo 2", None), ("sandbox_off", "print(1)", None)])
 
 
-async def test_the_mark_a_real_recording_leaves_is_the_one_read(world, monkeypatch):
+async def _recorded(world, monkeypatch, *calls, cut=False) -> int:
+    """A real recording of these calls (tool, args, where it ran); `cut`: stopped inside the last one."""
     from arslan.llm import usage_sink
     from server.db import session as db_session
     from server.orchestrator import run_trace
+    from server.services.card_purpose import args_summary
     from server.services.run_recorder import RunRecorder
     monkeypatch.setattr(db_session, "AsyncSessionLocal", world.maker)
     recorder = await RunRecorder.start(conversation_id="c", spawn_name="Arslan", user_message="x", kind="host")
     emit = recorder.tee(lambda event: None)
     with usage_sink.collecting(), run_trace.collecting():
-        for command, where in (("ls", "sandbox"), ("whoami", "sandbox_off"), ("rm x", None)):
+        for n, (tool, args, where) in enumerate(calls, 1):
             with run_trace.handling_call():
-                emit({"type": "tool_call", "tool": "run_command", "args_summary": "{}"})
+                emit({"type": "tool_call", "tool": tool, "args_summary": args_summary(args)})
                 if where:
                     run_trace.note_ran(where)
-                emit({"type": "tool_result", "tool": "run_command", "ok": bool(where), "summary": ""})
-                run_trace.record(tool="run_command", args={"command": command}, result={"ok": bool(where)}, ok=bool(where),
-                                 error=None, ms=1)
-        await recorder.finalize(summary_message_id=None, full_output="done")
-    assert await _outside(world, recorder.run_id) == (1, True, [("sandbox_off", "whoami", None)])
+                if cut and n == len(calls):
+                    break
+                emit({"type": "tool_result", "tool": tool, "ok": bool(where), "summary": ""})
+                run_trace.record(tool=tool, args=args, result={"ok": bool(where)}, ok=bool(where), error=None, ms=1)
+        await recorder.finalize(summary_message_id=None, full_output="done", **({"status_override": "cancelled"} if cut else {}))
+    return recorder.run_id
+
+
+async def test_the_mark_a_real_recording_leaves_is_the_one_read(world, monkeypatch):
+    run_id = await _recorded(world, monkeypatch, ("run_command", {"command": "ls"}, "sandbox"),
+                             ("run_command", {"command": "whoami"}, "sandbox_off"), ("run_command", {"command": "rm x"}, None))
+    assert await _outside(world, run_id) == (1, True, [("sandbox_off", "whoami", None)])
 
 
 async def test_an_allowed_command_counts_only_when_it_ran_with_its_own_permission(world):
@@ -212,6 +246,34 @@ async def test_erased_details_take_the_text_of_commands_and_cards_and_leave_the_
     assert (_of(found, "card")[0]["about"], _of(found, "card")[0]["hidden"]) == (None, "erased")
 
 
+@pytest.mark.parametrize("tool,args,where", [
+    ("run_command", {"command": "deploy --customer 'Invented name'"}, "allowed"), ("mac_app_action", {"text": "Invented name"}, None)])
+async def test_a_step_that_was_cut_is_shown_until_the_run_is_erased(world, monkeypatch, tool, args, where):
+    """Its only record is the call's summary: that is what an erase takes away, and only an erase."""
+    from server.services import run_process
+    run_id = await _recorded(world, monkeypatch, (tool, args, where), cut=True)
+    now = datetime.utcnow()
+    await world.add(ApprovalEvent(created_at=now, conversation_id="c", run_id=f"run:{run_id}", kind="outside", target="*",
+                                  detail="Invented name", mode="ask", decided_by="user", decision="allow", scope="once", wait_ms=5))
+    async with world.maker() as db:
+        step = (await db.execute(select(RunStep).where(RunStep.run_id == run_id))).scalars().one()
+        assert step.detail["args_full"] == step.detail["args_summary"] == json.dumps(args)
+        assert run_process.entries([step], raw=True)[0]["raw"]["args"] == json.dumps(args)
+    found = await _get(world, run_id)
+    assert (_of(found, "card")[0]["about"], _of(found, "card")[0]["hidden"]) == ("Invented name", None)
+    assert [item["command"] for item in found["changed"]["outside"]["items"]] == ([args["command"]] if where else [])
+    await run_redact.redact_run(run_id)
+    found = await _get(world, run_id)
+    assert "Invented" not in json.dumps(found)
+    assert [one["hidden"] for one in (*_of(found, "card"), *found["changed"]["outside"]["items"])] == ["erased"] * (2 if where else 1)
+
+
+async def test_a_secret_in_a_step_that_was_cut_is_never_given(world, monkeypatch):
+    run_id = await _recorded(world, monkeypatch, ("run_command", {"command": SECRET}, "allowed"), cut=True)
+    found = await _get(world, run_id)
+    assert "sk-ant" not in json.dumps(found) and found["changed"]["outside"]["items"][0]["hidden"] == "secret"
+
+
 async def test_a_secret_in_a_command_a_card_or_an_error_is_never_given(world, monkeypatch):
     from arslan.companion.content_policy import contains_secret_data
     assert contains_secret_data(SECRET)
@@ -236,6 +298,13 @@ async def test_a_long_command_says_it_was_cut_and_cut_arguments_are_not_read(wor
     items = (await _get(world, root))["changed"]["outside"]["items"]
     assert [(item["command"] and (item["command"][:6], len(item["command"])), item["cut"], item["hidden"]) for item in items] == [
         (("echo x", 500), True, None), (None, True, None), (("echo z", 500), True, None)]
+
+
+async def test_a_scripts_code_is_cut_where_the_replay_cuts_it(world):
+    root = await world.run()
+    await _step(world, root, 1, "run_python", args={"code": "x = 1\n" * 90}, ran_in="sandbox_off")
+    item = (await _get(world, root))["changed"]["outside"]["items"][0]
+    assert (item["command"][:11], len(item["command"]), item["cut"]) == ("x = 1 x = 1", 200, True)
 
 
 async def test_a_card_about_a_rule_shows_no_rule_name(world):
@@ -271,6 +340,50 @@ async def test_a_note_shows_as_the_memory_page_shows_it(world):
         ("plain", "Likes light laptops", None, False, False), ("health", "Sees a doctor", None, True, True),
         ("gone", None, "deleted", False, False), ("key", None, "secret", True, False)]
     assert "Old words" not in json.dumps(found)
+
+
+async def test_a_note_changed_since_shows_no_words_the_run_did_not_write(world):
+    root = await world.run()
+    await _note(world, root, "edited", "Likes tea", at=1)
+    await _note(world, root, "own", "Likes coffee", at=2)
+    await _note(world, root, "kept", "Has a dog", at=3, sensitivity="secret")
+    async with world.maker() as db:
+        for name, by in (("edited", None), ("own", root)):
+            db.add(MemoryRevision(id=f"r2-{name}", entry_id=name, version=2, content="Moved to Lisbon", change_reason="edited"))
+            await db.flush()
+            (await db.get(MemoryEntry, name)).current_revision_id = f"r2-{name}"
+            db.add(MemorySource(id=f"s2-{name}", entry_id=name, revision_id=f"r2-{name}", source_kind="model",
+                                source_ref={"run_id": by}, created_at=_at(20)))
+        (await db.get(MemoryEntry, "kept")).owner_id = "local"
+        db.add(MemoryEntry(id="theirs", kind="preference", scope_kind="global", status="active", current_revision_id="r-t",
+                           sensitivity="normal", use_policy="cloud_allowed", owner_id="someone"))
+        db.add(MemoryRevision(id="r-t", entry_id="theirs", version=1, content="Not this owner's", change_reason="new"))
+        await db.flush()
+        db.add(MemorySource(id="s-t", entry_id="theirs", revision_id="r-t", source_kind="model", source_ref={"run_id": root}, created_at=_at(4)))
+        await db.commit()
+    assert [(m["entry_id"], m["note"], m["hidden"], m["at"]) for m in _of(await _get(world, root), "memory")] == [
+        ("edited", None, "changed", utc(_at(1))), ("kept", None, "secret", utc(_at(3))), ("own", "Moved to Lisbon", None, utc(_at(20)))]
+
+
+async def test_a_title_that_holds_a_secret_is_not_given_for_the_task_or_its_sub_session(world):
+    asked = "use sk-ant-" + "api03-" + "A1b2C3d4E5f6G7h8J9k0" * 3
+    root = await world.run(minutes=5, user_message=asked)
+    await world.sub("sub-1", "c", 1, started_by=root, user_message=asked)
+    found = await _get(world, root)
+    assert "sk-ant" not in json.dumps(found) and found["title"] is None and _of(found, "sub_session")[0]["title"] is None
+
+
+async def test_moments_are_in_the_order_of_their_times(world, monkeypatch):
+    """A note is judged after the answer, and a time with a fraction comes after the whole second."""
+    root = await world.run(minutes=1)
+    await _asked(world, root, 5.5, wait_ms=0)
+    await _asked(world, root, 5, wait_ms=0, detail="first")
+    await _note(world, root, "late", "Likes tea", at=75)
+    moments = (await _get(world, root))["moments"]
+    assert [(m["kind"], m.get("about")) for m in moments] == [
+        ("start", None), ("card", "first"), ("card", "brew install jq"), ("end", None), ("memory", None)]
+    monkeypatch.setattr(progress_page, "LIST_MAX", 3)
+    assert [m["kind"] for m in (await _get(world, root))["moments"]] == ["start", "card", "end"]
 
 
 # -- files and undo -----------------------------------------------------------------------------------------------
@@ -328,6 +441,98 @@ async def test_a_file_that_could_not_be_copied_is_its_own_list(world, work):
     path.write_text(json.dumps(data))
     assert (await _get(world, root))["changed"]["no_copy"] == {
         "count": 1, "items": [{"run_id": root, "folder": str(work), "path": "film.mov"}]}
+
+
+NEVER = {".env": "INVENTED=1\n", "server.key": "INVENTED=2\n", "pkg/.env": "INVENTED=3\n", "pkg/a.md": "a\n"}
+
+
+async def _commanded(world, work, command) -> int:
+    """A turn that ran one real command in a folder with files that are never copied, because of their names."""
+    for rel, text in NEVER.items():
+        (work / rel).parent.mkdir(exist_ok=True)
+        (work / rel).write_text(text)
+    root = await world.run(at=datetime.utcnow() - timedelta(minutes=1))
+    await checkpoints.ensure(root, [work])
+    began = time.time()
+    subprocess.run(command, shell=True, cwd=work, check=True)
+    await checkpoints.note_command(root, work, began, time.time(), command)
+    await checkpoints.finish(root)
+    return root
+
+
+def _rewrite(run_id, **fields) -> None:
+    """The record's folder, with these fields as fix/undo-new-and-renamed writes them."""
+    path = checkpoints.root_dir() / str(run_id) / "manifest.json"
+    data = json.loads(path.read_text())
+    data["roots"][0] |= fields
+    path.write_text(json.dumps(data))
+
+
+def _as_before(run_id) -> None:
+    """The record as versions up to 0.1.67 wrote it: what was deleted with no copy is named nowhere."""
+    path = checkpoints.root_dir() / str(run_id) / "manifest.json"
+    data = json.loads(path.read_text())
+    entry = data["roots"][0]
+    gone = entry.pop("gone", [])
+    entry["not_saved"] = [rel for rel in entry["not_saved"] if rel not in gone]
+    for key in ("held", "unsure", "replaces", "unknown"):
+        entry.pop(key, None)
+    path.write_text(json.dumps(data))
+
+
+def _kinds(found) -> dict:
+    changed = found["changed"]
+    return {"complete": changed["complete"], **{
+        kind: (changed[kind]["count"], [(item["path"], *((item["copy"],) if "copy" in item else ())) for item in changed[kind]["items"]])
+        for kind in ("created", "edited", "deleted", "no_copy")}}
+
+
+@pytest.mark.parametrize("command,complete,deleted,no_copy", [
+    ("rm .env server.key", False, (None, []), (None, [])),
+    ("rm -r pkg", False, (1, [("pkg/a.md", True)]), (None, [])),
+    ("echo B=2 >> .env", True, (0, []), (1, [(".env",)])),
+    ("echo x > new.md", True, (0, []), (0, [])),
+])
+async def test_a_record_that_cannot_tell_whether_a_file_with_no_copy_was_deleted_says_so(world, work, command, complete, deleted, no_copy):
+    """Files never copied because of their name, in a record from before `gone`: a count of none is not known."""
+    root = await _commanded(world, work, command)
+    _as_before(root)
+    found = _kinds(await _get(world, root))
+    assert (found["complete"], found["deleted"], found["no_copy"]) == (complete, deleted, no_copy)
+
+
+async def test_a_file_with_no_copy_that_changed_after_the_turn_leaves_it_unknown(world, work):
+    """Written again by someone: whether the turn had deleted the first one can't be told."""
+    root = await _commanded(world, work, "echo x > new.md")
+    _as_before(root)
+    (work / ".env").write_text("SOMETHING=else and longer\n")
+    assert _kinds(await _get(world, root))["deleted"] == (None, [])
+
+
+async def test_a_record_that_names_what_was_deleted_with_no_copy_lists_it_there_once(world, work):
+    root = await _commanded(world, work, "rm .env server.key lost.md && rm -r pkg")
+    new = {"unsure": [], "held": [], "replaces": []}
+    _rewrite(root, **new, not_saved=[".env", "film.mov", "pkg/.env", "server.key"], gone=[".env", "pkg/.env", "server.key"])
+    found = await _get(world, root)
+    assert _kinds(found) == {"complete": True, "created": (0, []), "edited": (0, []), "no_copy": (1, [("film.mov",)]), "deleted": (5, [
+        (".env", False), ("pkg/.env", False), ("server.key", False), ("lost.md", True), ("pkg/a.md", True)])}
+    assert found["changed"]["deleted"]["items"][0] == {
+        "run_id": root, "folder": str(work), "path": ".env", "kind": "deleted", "copy": False}
+    _rewrite(root, unsure=["pkg/.env"], not_saved=[], gone=[])
+    assert (await _get(world, root))["changed"]["complete"] is False
+
+
+async def test_a_file_with_no_copy_that_only_has_another_name_is_a_created_one(world, work):
+    root = await _commanded(world, work, "mv .env settings.txt && mv pkg pkg2")
+    data = json.loads((checkpoints.root_dir() / str(root) / "manifest.json").read_text())["roots"][0]
+    finished = {rel: one for rel, one in data["finished"].items() if rel in ("pkg/a.md", "pkg2/a.md")}
+    _rewrite(root, finished=finished, not_saved=[], gone=[], unsure=[], held=[
+        {"path": "settings.txt", "from": ".env", "renamed": True}, {"path": "pkg2/", "from": "pkg", "renamed": False}])
+    found = (await _get(world, root))["changed"]
+    assert (found["complete"], found["created"]["count"], found["no_copy"]["count"]) == (True, 3, 0)
+    assert [item for item in found["created"]["items"] if "from" in item] == [
+        {"run_id": root, "folder": str(work), "path": "settings.txt", "kind": "made", "from": ".env", "renamed": True},
+        {"run_id": root, "folder": str(work), "path": "pkg2/", "kind": "made", "from": "pkg", "renamed": False}]
 
 
 @pytest.mark.parametrize("age,since", [(timedelta(days=8), True), (timedelta(hours=1), False)])

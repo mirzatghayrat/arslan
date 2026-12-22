@@ -208,9 +208,10 @@ def of_run(run_id: int | None):
         _bound_run.reset(token)
 
 
-def _run_for(explicit) -> int | None:
-    """The run a judgment belongs to: the caller's own id (a job's), else the one `of_run` bound, else the run being
-    executed. Only ints count; none of them is the model's."""
+def run_for(explicit=None) -> int | None:
+    """The run a judgment belongs to, or another helper call's `usage_ledger` row (the progress page adds those to the
+    run's own cost): the caller's own id (a job's), else the one `of_run` bound, else the run being executed. None where
+    no run is certain. Only ints count; none of them is the model's."""
     from server.services import execution_context
     for run_id in (explicit, _bound_run.get(), execution_context.current_run_id()):
         if type(run_id) is int:
@@ -218,20 +219,14 @@ def _run_for(explicit) -> int | None:
     return None
 
 
-def run_in_hand() -> int | None:
-    """The run a helper call is made for, for its `usage_ledger` row (the progress page adds those to the run's own
-    cost). None where no run is certain: the row then says none."""
-    return _run_for(None)
-
-
 async def judge(point_name: str, state: dict, *, ref: str | None = None,
                 conversation_id: str | None = None, run_id: int | None = None) -> Verdict | None:
     """Ask, record, answer. None = no answer (off, cap, timeout, error): the caller falls back. A point marked
-    `redact` is recorded as digests of its fields (and `ref`), never the fields. The row names its run (`_run_for`)."""
+    `redact` is recorded as digests of its fields (and `ref`), never the fields. The row names its run (`run_for`)."""
     point = REGISTRY.get(point_name)
     if point is None or point.mode == "off":
         return None
-    run = _run_for(run_id)
+    run = run_for(run_id)
     small = minimal_state(point, state)
     kept = {key: "sha256:" + hashlib.sha256(str(value).encode()).hexdigest()[:16]
             for key, value in small.items()} if point.redact else small

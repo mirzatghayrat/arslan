@@ -53,12 +53,12 @@ class World:
 
     async def sub(self, name, parent, start, minutes=1, *, started_by=None, usd=0.01, **kw) -> int:
         """A sub-session and its first run. `started_by`: the run whose step names it."""
-        at = datetime(2026, 12, 22, 8) + timedelta(minutes=start)
+        at = kw.get("at") or datetime(2026, 12, 22, 8) + timedelta(minutes=start)
         await self.add(ConversationContext(id=name, kind="sub", parent_id=parent, created_at=at))
         if started_by is not None:
             await self.add(RunStep(run_id=started_by, seq=start, kind="tool_call", ref={"tool": "start_sub_session", "ok": True},
                                    detail={"args_full": "{}", "result_raw": json.dumps({"ok": True, "sub_session_id": name})}))
-        return await self.run(name, start, minutes, usd=usd, user_message="Find prices", **kw)
+        return await self.run(name, start, minutes, usd=usd, **{"user_message": "Find prices", **kw})
 
     async def summary(self, conversation, start, minutes=1, *, usd=0.02, **kw) -> int:
         run_id = await self.run(conversation, start, minutes, usd=usd, user_message="Sum up", **kw)
@@ -133,12 +133,13 @@ async def test_a_deleted_sub_session_stays_in_its_task_and_one_nothing_names_is_
     root = await world.run()
     await world.sub("sub-1", None, 1, started_by=root)                    # a tombstone: no parent any more
     alone = await world.sub("sub-9", None, 2)
+    await world.summary("c", 4)
     async with world.maker() as db:
         for name in ("sub-1", "sub-9"):
             (await db.get(ConversationContext, name)).kind = "deleted"
         await db.commit()
     found = await world.list()
-    assert _brief(found["rows"]) == [(alone, "done", 0.01, 0), (root, "done", 0.11, 1)]
+    assert _brief(found["rows"]) == [(alone, "done", 0.01, 0), (root, "done", 0.13, 1)]
     await _adds_up(world, found)
 
 
@@ -172,6 +173,83 @@ async def test_a_summary_of_two_tasks_is_a_row_of_its_own(world):
     assert _brief(found["rows"]) == [(summary, "done", 0.02, 0), (two, "done", 0.11, 1), (one, "done", 0.11, 1)]
     assert [row["origin"] for row in found["rows"]] == ["summary", "chat", "chat"]
     await _adds_up(world, found)
+
+
+FAILED = {"status": "failed", "error_kind": "X", "error_text": "boom"}
+
+
+async def test_later_work_in_an_old_sub_session_and_its_summary_are_no_part_of_the_old_task(world):
+    old = datetime(2026, 12, 17, 9)
+    root = await world.run(at=old)
+    await world.sub("sub-1", "c", 0, minutes=3, started_by=root, at=old)
+    await world.summary("c", 0, at=old + timedelta(minutes=5))
+    typed = await world.run("sub-1", 0, 5, usd=0.05)                      # the user wrote there today
+    await world.summary("c", 6, usd=0.04, **FAILED)
+    found = await world.list()
+    assert _brief(found["rows"]) == [(typed, "done", 0.09, 0), (root, "done", 0.13, 1)]
+    await _adds_up(world, found)
+
+
+async def test_the_last_summary_in_the_tasks_own_conversation_is_its_outcome(world):
+    """The first summary started another sub-session, so the next one is part of that summary's work; and a summary written
+    inside a sub-session is never the task's last word."""
+    root = await world.run(minutes=1)
+    first = await world.sub("sub-1", "c", 0, minutes=2, started_by=root)
+    await world.sub("sub-2", "sub-1", 0, started_by=first)
+    await world.summary("sub-1", 1, **FAILED)
+    again = await world.summary("c", 3)
+    assert _brief((await world.list())["rows"]) == [(root, "done", 0.16, 2)]
+    await world.sub("sub-3", "c", 3, minutes=2, started_by=again)
+    await world.summary("c", 6, **FAILED)
+    assert _brief((await world.list())["rows"]) == [(root, "failed", 0.19, 3)]
+
+
+async def test_a_parent_is_never_guessed_with_two_runs_going_and_the_sub_session_still_counts(world):
+    chat = await world.run(minutes=5)
+    job = await world.run(start=1, minutes=30)
+    alone = await world.sub("sub-1", "c", 2)                              # either could have started it
+    await world.sub("sub-2", "c", 3, started_by=job)
+    both = await world.summary("c", 40)                                   # it covers the untied one too
+    found = await world.list()
+    assert _brief(found["rows"]) == [(both, "done", 0.02, 0), (alone, "done", 0.01, 0), (job, "done", 0.11, 1), (chat, "done", 0.1, 0)]
+    await world.sub("sub-3", "c", 50, started_by=None)                    # nothing was going at all
+    assert (await world.list())["totals"]["tasks"] == 5
+
+
+async def test_a_sub_session_kept_when_its_parent_was_deleted_stays_in_its_task(world):
+    root = await world.run()
+    await world.sub("sub-1", "c", 0, started_by=root)
+    async with world.maker() as db:
+        kept = await db.get(ConversationContext, "sub-1")
+        kept.kind, kept.parent_id = "chat", None
+        await db.commit()
+    typed = await world.run("sub-1", 9)
+    assert _brief((await world.list())["rows"]) == [(typed, "done", 0.1, 0), (root, "done", 0.11, 1)]
+
+
+async def test_a_summary_covers_what_ended_in_the_week_before_it_and_a_restart_cut_gave_it_no_report(world):
+    """A report a restart lost is never summed up, so the old sub-session doesn't make a later summary one of two tasks."""
+    old = datetime(2026, 12, 10, 9)
+    lost = await world.run(at=old)
+    await world.sub("sub-1", "c", 0, started_by=lost, at=old)
+    root = await world.run(minutes=1)
+    await world.sub("sub-2", "c", 0, minutes=2, started_by=root)
+    other = await world.run(start=1, minutes=1)
+    await world.sub("sub-3", "c", 1, started_by=other, status="interrupted")
+    await world.summary("c", 5)
+    rows = {row["run_id"]: row["usd"] for row in (await world.list(30))["rows"]}
+    assert rows == {lost: 0.11, root: 0.13, other: 0.11}
+
+
+async def test_a_summary_is_tied_the_same_whichever_days_are_asked_for(world):
+    """What it covers ended before the seven days began: it still sums up two tasks."""
+    before = datetime(2026, 12, 15, 23, 50)
+    one, two = await world.run(at=before), await world.run(at=before + timedelta(minutes=2))
+    await world.sub("sub-1", "c", 0, started_by=one, at=before)
+    await world.sub("sub-2", "c", 0, minutes=9, started_by=two, at=before + timedelta(minutes=2))
+    summary = await world.summary("c", 0, at=datetime(2026, 12, 16, 0, 2))
+    assert [row["run_id"] for row in (await world.list(7))["rows"]] == [summary]
+    assert summary in {row["run_id"] for row in (await world.list(30))["rows"]}
 
 
 # -- money --------------------------------------------------------------------------------------------------------
@@ -221,9 +299,6 @@ async def test_a_summary_just_after_midnight_goes_where_its_task_went(world):
     before = datetime(2026, 12, 15, 23, 50)
     root = await world.run(at=before)
     await world.sub("sub-1", "c", 0, started_by=root, at=before)
-    async with world.maker() as db:
-        (await db.get(ConversationContext, "sub-1")).created_at = before
-        await db.commit()
     await world.summary("c", 0, at=datetime(2026, 12, 16, 0, 1))
     found = await world.list()
     assert found["rows"] == [] and found["totals"]["not_in_tasks"] == {"usd": 0.02, "calls": 1, "unknown": 0}
@@ -245,6 +320,38 @@ async def test_a_run_belongs_to_the_owners_day_across_the_clock_change(world, lo
         "2026-10-28": 1, "2026-10-29": 0, "2026-10-30": 0, "2026-10-31": 1, "2026-11-01": 2, "2026-11-02": 2, "2026-11-03": 0}
     assert [row["day"] for row in found["rows"]] == [
         "2026-11-02", "2026-11-02", "2026-11-01", "2026-11-01", "2026-10-31", "2026-10-28"]
+
+
+async def test_a_run_just_before_a_midnight_that_does_not_exist_is_the_day_befores(world, local_time):
+    """Havana puts its clocks forward at midnight, so 8 March starts at 01:00: `_utc` names a moment of 7 March."""
+    local_time("America/Havana")
+    world.now = datetime(2026, 3, 14, 17)
+    await world.run(at=datetime(2026, 3, 8, 4, 30))                       # 23:30 on 7 March there
+    found = await world.list()
+    assert (found["from"], found["rows"], found["totals"]["tasks"]) == ("2026-03-08", [], 0)
+    await _adds_up(world, found)
+
+
+async def test_a_waiting_task_from_before_these_days_is_shown_and_its_money_stays_outside(world, monkeypatch):
+    root = await world.run(at=datetime(2026, 12, 15, 23, 50), status="recording")
+    await world.sub("sub-1", "c", 0, usd=0.5, started_by=root, at=datetime(2026, 12, 15, 23, 55))
+    await world.sub("sub-2", "c", 0, usd=0.03, started_by=root, at=datetime(2026, 12, 22, 8))
+    await world.call(0.005, run_id=root)
+    _card(monkeypatch, {"conversation_id": "c", "frame": {"title": "Run it?"}})
+    found = await world.list()
+    assert [(one["run_id"], one["title"], one["day"]) for one in found["waiting"]] == [(root, "Compare laptops", None)]
+    assert found["totals"]["not_in_tasks"] == {"usd": 0.035, "calls": 2, "unknown": 0}
+    assert (found["totals"]["waiting"], found["totals"]["tasks"]) == (0, 0)
+    await _adds_up(world, found)
+
+
+async def test_a_card_of_a_sub_session_whose_task_is_from_before_these_days_is_still_shown(world, monkeypatch):
+    before = datetime(2026, 12, 15, 23, 50)
+    root = await world.run(at=before)
+    await world.sub("sub-1", "c", 0, started_by=root, at=before, status="recording")
+    _card(monkeypatch, {"conversation_id": "c", "frame": {"title": "Run it?", "sub_session": True, "dedupe": "sub:sub-1:k"}})
+    found = await world.list()
+    assert [(one["run_id"], one["sub_session_id"], one["ask"]) for one in found["waiting"]] == [(None, "sub-1", "Run it?")]
 
 
 # -- how it stands ------------------------------------------------------------------------------------------------
@@ -288,6 +395,40 @@ async def test_a_task_whose_sub_session_was_cut_by_a_restart_is_cut_unless_a_sum
     await world.summary("c", 9)
     row = (await world.list())["rows"][0]
     assert (row["state"], row["crashed"], row["ended_at"]) == ("done", False, "2026-12-22T08:10:00Z")
+
+
+def _task(name, phase, reason, *attempts) -> list:
+    return [CompanionTask(id=name, conversation_id="c", attempt_id=f"{name}-{len(attempts)}", budget={}, phase=phase, pause_reason=reason),
+            *(TaskAttempt(id=f"{name}-{n}", task_id=name, number=n, spec_revision=1, status=status, run_ids=runs)
+              for n, (status, runs) in enumerate(attempts, 1))]
+
+
+async def test_a_job_that_stopped_short_says_its_own_reason_and_an_earlier_attempt_none(world):
+    runs = [await world.run(start=n) for n in range(9)]
+    await world.add(*_task("job-1", "waiting_user", "tool_result_uncertain", ("waiting_user", runs[:1]), ("waiting_user", [runs[2], runs[1]])),
+                    *_task("job-2", "waiting_user", "task_budget_exhausted", ("waiting_user", [runs[3]])),
+                    *_task("job-3", "waiting_user", "task_input_required", ("waiting_user", [runs[4]])),
+                    *_task("job-4", "succeeded", None, ("waiting_user", [runs[5]]), ("succeeded", [runs[6]])),
+                    *_task("job-5", "waiting_user", "task_no_progress", ("waiting_user", [])),
+                    *_task("job-6", "waiting_user", "task_no_progress", ("cancelled", [runs[8]]), ("waiting_user", [])))
+    rows = {row["run_id"]: (row["state"], row["reason"] and (row["reason"]["code"], row["reason"]["detail"]))
+            for row in (await world.list())["rows"]}
+    assert [rows[run] for run in runs] == [
+        ("stopped", ("blocked", None)), ("done", None), ("stopped", ("blocked", "tool_result_uncertain")),
+        ("stopped", ("limit", None)), ("done", None), ("stopped", ("blocked", None)), ("done", None), ("done", None),
+        ("done", None)]
+
+
+async def test_a_title_or_a_reason_that_holds_a_secret_is_not_given(world, monkeypatch):
+    key = "sk-ant-" + "api03-" + "A1b2C3d4E5f6G7h8J9k0" * 3
+    root = await world.run(user_message=f"use {key}", status="failed", error_kind="X", error_text=f"401 for {key}")
+    waits = await world.run("d", 5, status="recording", user_message=f"use {key}")
+    await world.add(ArslanMessage(conversation_id="e", role="user", content=f"use {key}"))
+    _card(monkeypatch, {"conversation_id": "d", "frame": {"title": "Run it?"}}, {"conversation_id": "e", "frame": {"title": "Run it?"}})
+    found = await world.list()
+    assert "sk-ant" not in json.dumps(found) and [one["run_id"] for one in found["waiting"]] == [waits, None]
+    row = found["rows"][0]
+    assert (row["run_id"], row["title"], row["reason"]) == (root, None, {"code": "error", "detail": None, "text": None})
 
 
 async def test_the_next_start_is_never_the_end_of_a_task_that_failed(world):

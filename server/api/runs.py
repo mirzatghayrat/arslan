@@ -494,10 +494,6 @@ class _FilesFailed(Exception):
         self.files = files
 
 
-def _started(run: Run) -> float:
-    return run.started_at.replace(tzinfo=timezone.utc).timestamp() - 1
-
-
 @router.get("/runs/{run_id}/checkpoint")
 async def run_checkpoint(run_id: int, full: bool = Query(False), db: AsyncSession = Depends(get_session)) -> dict:
     """0.1.63 S3: whether this run's file changes can be undone, and what an undo covers and does not;
@@ -508,11 +504,7 @@ async def run_checkpoint(run_id: int, full: bool = Query(False), db: AsyncSessio
     if run is None:
         raise HTTPException(404, detail={"code": "run_not_found"})
     # v0.1.66: `full`, every path the undo puts back named (the box's "and N more").
-    return {**checkpoints.summary(run_id, _started(run), full), **await turn_undo.preview(run_id)}
-
-
-#: INB7-c3: the tools whose first call in a run saves its folder (checkpoints: write_file, edit_file, run_command).
-_SAVING_TOOLS = ("write_file", "edit_file", "run_command")
+    return {**checkpoints.summary(run_id, checkpoints.not_before(run), full), **await turn_undo.preview(run_id)}
 
 
 @router.get("/runs/{run_id}/changes")
@@ -534,11 +526,11 @@ async def run_changes(run_id: int, db: AsyncSession = Depends(get_session)) -> d
     base = {"undone": False, "paths": [], "conversation_id": run.conversation_id}
     if run.status == "recording":
         return {"state": "running", **base}
-    state, found = await asyncio.to_thread(checkpoints.state, run_id, _started(run))
+    state, found = await asyncio.to_thread(checkpoints.state, run_id, checkpoints.not_before(run))
     if state == "missing":
         tools = (await db.execute(select(RunStep.ref).where(RunStep.run_id == run_id, RunStep.kind == "tool_call"))).scalars()
         # Only a call that ran saves the folder: a failed write_file or edit_file, or a refused command, never does.
-        state = "expired" if any(isinstance(ref, dict) and ref.get("tool") in _SAVING_TOOLS and ref.get("ok") for ref in tools) else "none"
+        state = "expired" if any(isinstance(ref, dict) and ref.get("tool") in checkpoints.SAVING_TOOLS and ref.get("ok") for ref in tools) else "none"
     if state == "kept":
         return {"state": "kept", "undone": found["undone"], "paths": found["paths"], "conversation_id": run.conversation_id,
                 "legacy": found.get("legacy", False)}                 # v0.1.66: the list is everything (RunInspector)
@@ -559,7 +551,7 @@ async def conversation_changes(conversation_id: str, db: AsyncSession = Depends(
     if not runs and (await db.execute(select(ArslanMessage.id).where(
             ArslanMessage.conversation_id == conversation_id).limit(1))).first() is None:
         raise HTTPException(404, detail={"code": "conversation_not_found"})
-    wanted = [(run.id, _started(run), run.started_at) for run in runs]
+    wanted = [(run.id, checkpoints.not_before(run), run.started_at) for run in runs]
 
     def read() -> list[dict]:                 # file reads, one manifest per run: off the event loop (②Main)
         turns = []
@@ -590,7 +582,7 @@ async def conversation_change_diff(conversation_id: str, run_id: int, folder: st
         raise HTTPException(404, detail={"code": "not_listed"})
     readable = await file_reader.roots()
     try:
-        return {"reason": None, **await asyncio.to_thread(checkpoints.diff, run_id, _started(run), folder, path,
+        return {"reason": None, **await asyncio.to_thread(checkpoints.diff, run_id, checkpoints.not_before(run), folder, path,
                                                           readable)}
     except checkpoints.NoDiff as exc:
         if exc.code == "not_listed":
@@ -691,7 +683,7 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
     if run is None:
         raise HTTPException(404, detail={"code": "run_not_found"})
     files = body.what in ("files", "both")
-    if files and not checkpoints.summary(run_id, _started(run))["exists"]:
+    if files and not checkpoints.summary(run_id, checkpoints.not_before(run))["exists"]:
         raise HTTPException(404, detail={"code": "none"})
     try:
         keep = [(one.folder, one.path) for one in body.keep]

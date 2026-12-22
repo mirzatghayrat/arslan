@@ -995,6 +995,15 @@ def changes(run_id: int, not_before: float) -> dict | None:
     return {"paths": out, "undone": bool(data.get("restored_at")), "legacy": legacy}
 
 
+#: INB7-c3: the tools whose first call in a run saves its folder.
+SAVING_TOOLS = ("write_file", "edit_file", "run_command")
+
+
+def not_before(run) -> float:
+    """A run's start, as `summary`, `changes` and `state` take it: a copy made before it is an earlier run's."""
+    return run.started_at.replace(tzinfo=timezone.utc).timestamp() - 1
+
+
 def state(run_id: int, not_before: float) -> tuple[str, dict]:
     """How this ended run's copies stand (GET /runs/{id}/changes names each word), with `changes` when they can be listed;
     `missing` when it has none, or an earlier run's. File reads: off the event loop."""
