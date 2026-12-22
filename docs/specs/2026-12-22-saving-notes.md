@@ -101,10 +101,11 @@ removes what it taught.
   answer, nothing is saved, the mark does not move, and the receipt counts it.
 - **The owner's No is kept.** Putting an earlier text back, or deleting a note, refuses that text, and the message
   it came from is left out of what the call is shown. "Discard all" on old proposals goes through the same path.
-  A deleted text was refused for everyone, his own typing included. By his answer (section 8) his saying it
-  again lifts the refusal, and only that: a message of his that asks to have it remembered, or his own entry on
-  the Memory page. A mention in passing does not, so that a delete is not undone by a stray sentence; and words
-  that reached Arslan before the delete never bring the note back, in any conversation.
+  A deleted text was refused for everyone, his own typing included. By his answers (section 8) his saying it
+  again lifts the refusal: a message of his that asks to have it remembered, his own entry on the Memory page,
+  and also the same thing said in passing in a new message. Words that reached Arslan before the delete never
+  bring the note back, in any conversation. Until this cut is built, the merged fix holds: after a delete, the
+  same words in passing are not learned.
 - **Inside a turn the model's tools save one thing: what the owner asked to have remembered or changed**, as today
   by the match with his words. On the model's own initiative they save nothing and create no proposal. The answer
   says whether the write took effect only for reasons that do not depend on notes the model may not see: saved;
@@ -198,8 +199,13 @@ Proposals that exist at the upgrade are not deleted: they stay under one folded 
 4. He had accepted the store when it was described as keeping the value on this Mac and off the phone. That
    description was wrong (section 5). Told what it does protect, the note and what Arslan carries into other
    conversations, he accepted again.
-5. A note he deleted is saved again when he says the same thing again himself. The design session's reading of
-   "himself", told to him: an explicit request or the Memory page, not a mention in passing (section 3).
+5. A note he deleted is saved again when he says the same thing again himself. Asked whether that needs an
+   explicit request, he answered that a mention in passing counts too (section 3).
+6. In the same answer he asked for memory to be designed as a whole: what holds within a conversation, what is
+   kept about him for good, the practised way a recurring task is done, and a pass between conversations that
+   tidies and learns, so that Arslan picks up small details of his taste and of how he wants things delivered,
+   knows from a few words which kind of task is meant, and says so in a clause when it is not sure. That is a
+   design of its own and will change sections 6 and 9 here; sections 2 to 5 are its base.
 
 ## 9. Cuts
 
