@@ -19,7 +19,7 @@ vi.mock("../api/client", async (importOriginal) => ({
       error_text: null, system_prompt: "s", injected_kb: null } }) }, request,
 }));
 
-import ActivityView from "../components/ActivityView";
+import PreviousProgress from "../components/PreviousProgress";
 import { useActivityStore } from "../stores/activityStore";
 
 const T0 = 1_790_000_000;
@@ -80,7 +80,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("the run's Hands calls in 「诊断」", () => {
   it("are the calls with its id, a late one included, never another run's by time; an older one with no id falls back to its window", async () => {
-    render(<ActivityView waiting={{ count: 0, conversations: [], projects: [], scheduled: [], loaded: true }} />);
+    render(<PreviousProgress waiting={{ count: 0, conversations: [], projects: [], scheduled: [], loaded: true }} />);
     await openDiag();
     const rows = await within(panel()).findAllByTestId("diag-hands-row");
     expect(rows.map((r) => r.getAttribute("data-target"))).toEqual(["own id, late", "no id, inside"]);
@@ -91,7 +91,7 @@ describe("the run's Hands calls in 「诊断」", () => {
 
 describe("the run's judgments in 「诊断」", () => {
   it("are the ones with its id, a late one included, never another run's by time; one with no id falls back to its window", async () => {
-    render(<ActivityView waiting={{ count: 0, conversations: [], projects: [], scheduled: [], loaded: true }} />);
+    render(<PreviousProgress waiting={{ count: 0, conversations: [], projects: [], scheduled: [], loaded: true }} />);
     await openDiag();
     const rows = await within(panel()).findAllByTestId("diag-judgment");
     expect(rows.map((r) => r.getAttribute("data-id"))).toEqual(["5", "1", "2"]);
@@ -111,7 +111,7 @@ describe("what each section looked through when it found nothing (#634 review)",
     request.mockImplementation((path: string) => path.startsWith("/hands/trace")
       ? held.then(() => ({ entries: [] }))                             // the inspector's read waits
       : Promise.resolve(path.startsWith("/judgments") ? { items: [] } : { items: [], entries: [] }));
-    render(<ActivityView waiting={{ count: 0, conversations: [], projects: [], scheduled: [], loaded: true }} />);
+    render(<PreviousProgress waiting={{ count: 0, conversations: [], projects: [], scheduled: [], loaded: true }} />);
     await openDiag();
     await within(panel()).findByTestId("diag-facts");
     expect(within(panel()).queryByTestId("diag-hands")).toBeNull();
@@ -126,7 +126,7 @@ describe("a running run (#634 review, Y5 and Y7)", () => {
   it("has a window to now, and its calls and judgments are read again once it stops", async () => {
     listRuns.mockResolvedValue([{ ...run(11), status: "recording", total_ms: null }]);
     runProcess.mockResolvedValue({ ...PROCESS, status: "recording", ended_at: null });
-    render(<ActivityView waiting={{ count: 0, conversations: [], projects: [], scheduled: [], loaded: true }} />);
+    render(<PreviousProgress waiting={{ count: 0, conversations: [], projects: [], scheduled: [], loaded: true }} />);
     await openDiag();
     const rows = await within(panel()).findAllByTestId("diag-hands-row");
     // Y7: while it runs, a call with no id after where it would end is still inside its window (to now).
@@ -144,7 +144,7 @@ describe("a running run (#634 review, Y5 and Y7)", () => {
 
 describe("they are read only once 「诊断」 opens", () => {
   it("does not read the trace or the ledger for a pick alone", async () => {
-    render(<ActivityView waiting={{ count: 0, conversations: [], projects: [], scheduled: [], loaded: true }} />);
+    render(<PreviousProgress waiting={{ count: 0, conversations: [], projects: [], scheduled: [], loaded: true }} />);
     await screen.findByTestId("activity-run-11");
     const trace = reads("/hands/trace"), ledger = reads("/judgments");   // none since INB7-c4c dropped the page's cards
     fireEvent.click(await screen.findByTestId("activity-run-11"));

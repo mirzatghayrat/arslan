@@ -19,7 +19,7 @@ vi.mock("../components/kit", async (importOriginal) => ({ ...(await importOrigin
 vi.mock("../components/MessageBody", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../components/MessageBody")>()), triggerDownload }));
 
-import ActivityView from "../components/ActivityView";
+import PreviousProgress from "../components/PreviousProgress";
 import { useActivityStore } from "../stores/activityStore";
 
 const T0 = 1_790_000_000;
@@ -69,7 +69,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("the 「诊断」 tab", () => {
   it("shows the run's facts: run, model, tokens in and out, cost and duration, and no score (v0.1.67)", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     await waitFor(() => expect(panel()).toHaveTextContent("#11"));
     expect(getRun).toHaveBeenCalledWith(11);
@@ -84,7 +84,7 @@ describe("the 「诊断」 tab", () => {
 
   it("says when the tokens are an estimate", async () => {
     getRun.mockResolvedValue(detail({ tokens_estimated: true, tokens_in: null, tokens_out: null, status: "recorded" }));
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     await waitFor(() => expect(within(panel()).getByTestId("diag-facts")).toHaveTextContent("≈ 21k"));
     expect(within(panel()).getByTestId("diag-facts")).not.toHaveTextContent("Not scored");
@@ -92,7 +92,7 @@ describe("the 「诊断」 tab", () => {
 
   it("lists the problems: the run's own error and each failed step, and counts them on the tab", async () => {
     getRun.mockResolvedValue(detail({ status: "failed", error_kind: "timeout", error_text: "the model took too long" }));
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     const problems = await within(panel()).findAllByTestId("diag-problem");
     expect(problems.map((p) => p.textContent)).toEqual([expect.stringContaining("the model took too long"),
@@ -102,13 +102,13 @@ describe("the 「诊断」 tab", () => {
 
   it("says when nothing went wrong", async () => {
     runProcess.mockResolvedValue({ ...PROCESS, entries: [PROCESS.entries[0]] });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     await waitFor(() => expect(panel()).toHaveTextContent("Nothing went wrong"));
   });
 
   it("clears the run's debug details after asking, and reads the run again", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     fireEvent.click(await within(panel()).findByRole("button", { name: "Clear this run's debug details" }));
     await waitFor(() => expect(redactRun).toHaveBeenCalledWith(11));
@@ -118,7 +118,7 @@ describe("the 「诊断」 tab", () => {
 
   it("does not clear when the question is declined", async () => {
     confirmSheet.mockResolvedValue(false);
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     fireEvent.click(await within(panel()).findByRole("button", { name: "Clear this run's debug details" }));
     await waitFor(() => expect(confirmSheet).toHaveBeenCalled());
@@ -126,14 +126,14 @@ describe("the 「诊断」 tab", () => {
   });
 
   it("exports the run as Markdown, as the drawer does", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     fireEvent.click(await within(panel()).findByRole("button", { name: "Export md" }));
     expect(triggerDownload).toHaveBeenCalledWith("run-11.md", expect.stringContaining("Run 11"), "text/markdown;charset=utf-8");
   });
 
   it("has what the old drawer offered, now that it is gone: clear and export (the user, 2026-11-02)", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     await waitFor(() => expect(within(panel()).getByTestId("diag-facts")).toHaveTextContent("#11"));
     expect(within(panel()).getByRole("button", { name: "Export md" })).toBeTruthy();
@@ -147,7 +147,7 @@ describe("the review of PR 631", () => {
   it("reads the steps again after a clear, so the cleared details are gone from the replay too (2)", async () => {
     runProcess.mockResolvedValue({ ...PROCESS, entries: [{ ...PROCESS.entries[0], raw: { args: "SECRET ARGS", result: "r" },
       detail: { view: "file", path: "notes.md" } }] });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     const reads = runProcess.mock.calls.length;
     runProcess.mockResolvedValue({ ...PROCESS, entries: [{ ...PROCESS.entries[0], detail: { view: "file", path: "notes.md" } }] });
@@ -160,7 +160,7 @@ describe("the review of PR 631", () => {
 
   it("can't be cleared twice while its question is open", async () => {
     confirmSheet.mockReturnValue(new Promise(() => {}));
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     const clear = await within(panel()).findByRole("button", { name: "Clear this run's debug details" });
     fireEvent.click(clear);
@@ -168,7 +168,7 @@ describe("the review of PR 631", () => {
   });
 
   it("reads the run's record only once 「诊断」 is opened", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByTestId("activity-run-11"));
     await within(inspector()).findByRole("tab", { name: /Diagnosis/ });
     expect(getRun).not.toHaveBeenCalled();
@@ -181,7 +181,7 @@ describe("the review of PR 631", () => {
     runProcess.mockResolvedValue({ ...PROCESS, status: "recording", entries: [] });
     getRun.mockResolvedValue(detail({ tokens_estimated: true, status: "recording" }));
     useActivityStore.setState({ range: "7d" });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
     await waitFor(() => expect(within(panel()).getByTestId("diag-facts")).toHaveTextContent("≈ 21k"));
     const reads = getRun.mock.calls.length;

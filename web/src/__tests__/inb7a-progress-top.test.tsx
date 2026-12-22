@@ -12,7 +12,7 @@ import i18n, { SUPPORTED_LANGUAGES } from "../i18n";
 const { getUsageSummary, listRuns, request } = vi.hoisted(() => ({ getUsageSummary: vi.fn(), listRuns: vi.fn(), request: vi.fn() }));
 vi.mock("../api/client", () => ({ api: { getUsageSummary, listRuns, runCounts: () => new Promise(() => {}), listScheduledTasks: () => new Promise(() => {}) }, request }));
 
-import ActivityView from "../components/ActivityView";
+import PreviousProgress from "../components/PreviousProgress";
 import Sidebar from "../components/Sidebar";
 import UsageCard from "../components/UsageCard";
 import { useWaiting, type WaitingView } from "../hooks/useWaiting";
@@ -125,7 +125,7 @@ describe("「要你做」 leads the row", () => {
   });
 
   it("is the app's count, handed to the Progress page", async () => {
-    render(<ActivityView waiting={waiting({ count: 2, conversations: ["c1"], projects: [], scheduled: [4] })} />);
+    render(<PreviousProgress waiting={waiting({ count: 2, conversations: ["c1"], projects: [], scheduled: [4] })} />);
     const needs = await screen.findByTestId("usage-needs");
     expect(within(needs).getByText("2")).toBeTruthy();
     expect(needs).toHaveTextContent("1 conversation · 1 scheduled task");

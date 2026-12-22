@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import i18n from "../../i18n";
 import LiveActivity from "../../components/LiveActivity";
 import ProcessList from "../../components/reply/ProcessList";
+import ReplyFooter from "../../components/reply/ReplyFooter";
 import StepPill from "../../components/reply/StepPill";
 import { StepSlotContext } from "../../components/reply/stepSlot";
 import type { ToolStep } from "../../api/client.types";
@@ -34,6 +35,9 @@ const LIST: ProcessEntry[] = [
   cmd("stat -f %z 季度报告.pdf ~/Shared/季度报告.pdf", "ok", { why: "核对两边的文件大小一样" }),
 ];
 
+const LONG_REPLY = "季度报告已经导出成 PDF，也复制到了共享文件夹。两边的文件大小一样。";
+const LONG_OK = Array.from({ length: 12 }, (_, i) => cmd(`wc -l 第${i + 1}章.md`, "ok"));
+
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return <section className="flex flex-col gap-2" data-shot={title}>
     <div className="text-[11px] font-semibold tracking-wider text-subtle-foreground">{title}</div>
@@ -61,13 +65,20 @@ export default function ReplyAreaGallery() {
         <Card title="B pill: one failed"><div><StepPill summary={{ steps: 5, failed: 1, ms: 41000 }} tools={failedTools} open={false} onToggle={() => {}} /></div></Card>
         <Card title="B pill: sandbox stopped"><div><StepPill summary={{ steps: 5, failed: 1, sandboxed: 1, ms: 41000 }}
           tools={[{ tool: "list_dir", failed: false, sandbox: false }, { tool: "run_command", failed: false, sandbox: true }]} open={false} onToggle={() => {}} /></div></Card>
-        <Card title="B pill: every icon kind">
-          <div className="flex flex-wrap gap-2">{[["list_dir", "read_file", "write_file"], ["run_command", "run_python", "web_search"],
-            ["desktop_click", "remember", "update_plan"], ["find_capability", "mcp_1_x", "unknown_tool"]].map((group) => (
-              <StepPill key={group[0]} summary={{ steps: 3, failed: 0, ms: 9000 }} tools={group.map((tool) => ({ tool, failed: false, sandbox: false }))}
-                open={false} onToggle={() => {}} />))}</div>
-        </Card>
         <Card title="C opened list"><ProcessList live={LIST} runId={null} /></Card>
+        <Card title="D the row under a reply; a click opens a long list in its box"><div className="group/reply">
+          <p className="mb-2 text-[14px]">{LONG_REPLY}</p>
+          <ReplyFooter latest text={LONG_REPLY} process={{ runId: null, entries: [...LIST, ...LIST.slice(0, 6)],
+            summary: { steps: 13, failed: 3, sandboxed: 1, ms: 48000, tools: failedTools, usage: { tokens_in: 1200, tokens_out: 300, tokens_total: 1500,
+              estimated: false, usd: 0.01, models: [{ model: "sample-model", provider: "sample" }] } } }} />
+        </div></Card>
+        <Card title="E a long list that failed at its last step, in a conversation that scrolls">
+          <div className="h-[420px] overflow-y-auto" data-testid="gallery-scroll">
+            {[0, 1, 2].map((i) => <p key={i} className="mb-4 text-[14px]">{LONG_REPLY}</p>)}
+            <ReplyFooter latest text={LONG_REPLY} process={{ runId: null, entries: [...LONG_OK, LIST[2]],
+              summary: { steps: 13, failed: 1, ms: 48000, tools: failedTools, usage: null } }} />
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <p key={i} className="mt-4 text-[14px]">{LONG_REPLY}</p>)}
+          </div></Card>
       </div>
     </div>
   );

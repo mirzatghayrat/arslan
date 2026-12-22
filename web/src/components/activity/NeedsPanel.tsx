@@ -71,7 +71,7 @@ export default function NeedsPanel({ waiting, threads = [], projects = [], onOpe
 /** The scheduled tasks' names, read when the tasks that wait change (the page holds no list of them), keyed on their sorted ids so
  *  one that starts to wait is named too (#633 review, 1) and the same tasks in another order read nothing. A failed read leaves
  *  them unnamed. */
-function useTaskNames(waitingIds: string): Record<number, string> {
+export function useTaskNames(waitingIds: string): Record<number, string> {
   const [names, setNames] = useState<Record<number, string>>({});
   useEffect(() => {
     if (!waitingIds) return;

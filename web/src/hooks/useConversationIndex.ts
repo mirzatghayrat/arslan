@@ -14,17 +14,17 @@ export function useConversationIndex(intervalMs = 8000, section: string | null =
   const [meta, setMeta] = useState<Record<string, ConversationMeta>>({});
   const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
   const [polls, setPolls] = useState(0);
-  const busy = useRef(false);
   useEffect(() => {
     let cancelled = false;
+    let busy = false;      // this run's own: React's strict mode runs the effect twice, and the first run's request is dropped
     const load = async () => {
-      if (busy.current || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
-      busy.current = true;
+      if (busy || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+      busy = true;
       try {
         const next = await api.listConversations();
         if (!cancelled && Array.isArray(next)) { setRows(next); setMeta(metaFrom(next)); setPolls((n) => n + 1); }
       } catch { /* offline or booting: keep the last good list */ }
-      finally { busy.current = false; }
+      finally { busy = false; }
     };
     void load();
     const timer = setInterval(load, intervalMs);
