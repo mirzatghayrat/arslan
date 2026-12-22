@@ -969,6 +969,7 @@ class RunCommandExecutor:
         async def start():
             # L6 review: what a foreground call leaves holding its output stops at this call's limit
             held = terminal_exec.HELD_LIMIT_S.set(limit)
+            switch = terminal_exec.SANDBOX_SWITCHED_OFF.set(not sandboxed)
             try:
                 return await terminal_exec.run(command, cwd=cwd, timeout_s=life,
                                                  offline=terminal_exec.OFFLINE.get() or read_only,
@@ -984,6 +985,7 @@ class RunCommandExecutor:
                                                  open_once=None if read_only else terminal_exec.OPEN_ONCE.get(),  # SBX-5b
                                                  read_only=read_only)
             finally:
+                terminal_exec.SANDBOX_SWITCHED_OFF.reset(switch)
                 terminal_exec.HELD_LIMIT_S.reset(held)
         try:
             # #1193: the recorded folders go to the profile as they are, never resolved again (until it has started)
