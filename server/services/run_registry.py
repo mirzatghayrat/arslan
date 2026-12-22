@@ -134,7 +134,7 @@ def journal_snapshots(conversation_id: str) -> list[tuple[int, list[dict]]]:
         # on every reconnect for the whole of round 2+.
         if getattr(recorder, "_finalized", False):
             continue
-        events = [{**ev, "age_ms": int((now - ts).total_seconds() * 1000)} for (ts, ev) in recorder._events]
+        events = [{**ev, "age_ms": max(0, int((now - ts).total_seconds() * 1000))} for (ts, ev) in recorder._events]
         # 0.1.59: an answered run is in history too. A host run stays registered after its
         # stream_end through the post-answer work (lesson, task review) until finalize; replaying
         # it there showed the answer twice — and when the hidden window's socket dropped again

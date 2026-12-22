@@ -521,16 +521,18 @@ function makeActions(set: SetState, get: GetState) {
       // Every incoming frame proves the server is alive: refresh the watchdog
       // baseline and un-stall. stream_end/error additionally clear the activity
       // flags below, ending the turn entirely. 0.1.59: the server's "working" beat
-      // (every 15 s of a turn) is alive but not a step — it never resets lastStepAt.
+      // (every 15 s of a turn) is alive but not a step — it never resets lastStepAt. Nor does a background job's card or
+      // progress: it isn't this turn's.
       const now = Date.now();
       // When it happened, on this window's clock. What a reload or a reconnect brings back (the running turn's frames, its
       // cards) says how long ago that was; an age, not a time, so a clock that differs from the Mac's changes nothing.
       const at = now - ((frame as { age_ms?: number }).age_ms ?? 0);
       // The replay lists a card by proposing it again: it is no longer at stake (see _beginReplay).
       if (_replay && REPLAYED.has(frame.type)) _replay.stale.delete((frame as { call_id?: string }).call_id ?? "");
-      set(frame.type === "working" || frame.type === "queued"
+      set(frame.type === "working" || frame.type === "queued" || frame.type === "job_update"
+        || (frame as { background?: boolean }).background
         ? { lastFrameAt: now, stalled: false }
-        : { lastFrameAt: now, lastStepAt: at, stalled: false });
+        : { lastFrameAt: now, lastStepAt: Math.max(state.lastStepAt ?? 0, at), stalled: false });   // an old card is no step back
       // Clear thinking on the first frame that signals Arslan is responding with
       // real content or a card. Otherwise thinking persists and clears in
       // stream_chunk (first real token) or on card frames below.
@@ -599,8 +601,8 @@ function makeActions(set: SetState, get: GetState) {
           if (state.streaming) _voiceStop();
           set({
             items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null,
-            streaming: false, streamingText: "", streamingDrafts: [], thinking: false, workStartedAt: null, queued: false,
-            inserted: false, streamSource: null,
+            streaming: false, streamingText: "", streamingDrafts: [], thinking: false, workStartedAt: null, lastStepAt: null,
+            queued: false, inserted: false, streamSource: null,
           });
           _beginReplay(get, set);
           break;

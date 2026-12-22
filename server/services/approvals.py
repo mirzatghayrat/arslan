@@ -287,8 +287,8 @@ class Pending:
 
     def aged_frame(self) -> dict:
         """The card for a window that gets it after it opened, with how long it has waited (as a replayed run's events,
-        `run_registry.journal_snapshots`)."""
-        return {**self.frame, "age_ms": int((time.time() - self.opened_at) * 1000)}
+        `run_registry.journal_snapshots`). By the wait's own clock, which a step of the system clock doesn't move."""
+        return {**self.frame, "age_ms": int((TIMEOUT_S - remaining(self)) * 1000)}
 
 
 _pending: dict[str, Pending] = {}

@@ -76,7 +76,7 @@ def test_a_card_handed_to_another_window_keeps_its_age(app_client, shell):
         window.receive_json(), again.receive_json()
         window.send_json({"type": "user_message", "content": "check the repo"})
         card = _collect_until(window, "propose_run_command")[-1]
-        approvals._pending[card["call_id"]].opened_at -= 60
+        approvals._pending[card["call_id"]].deadline -= 60
         window.close()
         handed = _collect_until(again, "propose_run_command")[-1]
         assert handed["call_id"] == card["call_id"] and 60_000 <= handed["age_ms"] < 90_000

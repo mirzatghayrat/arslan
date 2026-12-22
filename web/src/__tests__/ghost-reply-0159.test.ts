@@ -84,4 +84,17 @@ describe("a window that reloads mid-turn counts from when things began (the serv
     frame({ type: "stream_end", message_id: 15, run_id: 14 });
     expect(messages().at(-1)!.elapsedMs).toBe(65_000);
   });
+
+  it("the quiet spell counts from the turn's last step, not from an older card or a background job's news", () => {
+    const now = 5_000_000;
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    history(false);
+    frame({ type: "run_in_progress", run_id: 14, age_ms: 5_000 });
+    frame({ type: "stream_start", source: "arslan", run_id: 14, age_ms: 5_000 });
+    frame({ type: "propose_schedule", call_id: "old-1", name: "n", when: "daily", prompt: "p", age_ms: 600_000 });
+    expect(state().lastStepAt).toBe(now - 5_000);
+    frame({ type: "job_update", job_id: "j", goal: "g", phase: "working", step: "", outcome: null, detail: "", criteria: [] });
+    frame({ type: "propose_run_command", call_id: "job-1", command: "ls", background: true });
+    expect(state().lastStepAt).toBe(now - 5_000);
+  });
 });
