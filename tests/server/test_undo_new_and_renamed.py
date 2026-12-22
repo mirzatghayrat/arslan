@@ -321,6 +321,34 @@ async def test_a_file_the_user_changed_after_the_turn_gives_way_only_once_it_is_
     assert not (top / "notes.md").exists() and out["again"] == ["notes.md"]
 
 
+async def test_a_repository_changed_since_keeps_the_turn_open(top):
+    """It goes back whole, so the turn's change to it can still be undone once it is as the turn left it again."""
+    head = top / ".git" / "HEAD"
+    head.parent.mkdir()
+    head.write_text("ref: refs/heads/main\n")
+    await _turn(19, top, "echo ref: refs/heads/other > .git/HEAD")
+    boxes = [(str(top), ".git")]
+    aside = head.rename(top.parent / "HEAD-aside")
+    head.write_text("ref: refs/heads/mine\n")
+    [out] = (await checkpoints.restore_files(19, add=boxes))["runs"]
+    assert out["git"] == "kept" and head.read_text() == "ref: refs/heads/mine\n"
+    assert checkpoints.summary(19, 0.0)["restored_at"] is None
+    aside.replace(head)
+    await checkpoints.restore_files(19, add=boxes)
+    assert head.read_text() == "ref: refs/heads/main\n" and checkpoints.summary(19, 0.0)["restored_at"]
+
+
+async def test_a_move_whose_saved_copy_is_damaged_keeps_the_turn_open(top):
+    """Neither half goes back, and the other one's text is still only in the saved copy."""
+    for name in "ab":
+        (top / f"{name}.md").write_text(name.upper())
+    await _turn(19, top, "mv a.md b.md")
+    (checkpoints._run_dir(19) / checkpoints.manifest(19)["roots"][0]["clone"] / "a.md").write_text("damaged")
+    [out] = (await checkpoints.restore_files(19))["runs"]
+    assert out["kept_whole"][0]["copy_changed"] == ["a.md"] and (top / "b.md").read_text() == "A"
+    assert checkpoints.summary(19, 0.0)["restored_at"] is None
+
+
 async def test_the_sheet_follows_the_later_turns_one_by_one(top, tmp_path):
     """Three turns after it: a file tool's edit on what a command left, then a deletion. The path isn't there now, and
     the command's text goes to the Trash. In the middle one's own sheet it is this turn's; in the first's, a later's."""

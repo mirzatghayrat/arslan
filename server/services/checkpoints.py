@@ -1809,12 +1809,13 @@ def _restore_run(run_id: int, data: dict, keep: list[tuple[str, str]] | None = N
             entry["stuck"] = sorted({*entry.get("stuck", ()), *stuck})
             out["again"].extend(rel for rel in stuck if rel in out["user_changed"][changed:])
             more |= bool(set(out["left"][had:]) - closed) or bool(stuck)
+    more |= out["git"] == "kept"
     done |= set(out["restored"]) | set(out["trashed"]) | ({".git"} if out["git"] in ("restored", "trashed") else set())
     data["restored_paths"], data["restore"] = sorted(done), out
     # A try with failures can be tried again for what failed (⓪Plan's review); a whole one cannot. v0.1.66 (audit P2):
     # one that left paths (unticked) stays undoable for them, path by path, each still checked
     # against how the run left it; it is undone (`restored_at`) once nothing is left but new files no undo takes away,
-    # and no saved file is `stuck`.
+    # and no saved file is `stuck`, the repository included.
     # #1186 review: a `.git` that couldn't be put back is a failure too, so the run stays undoable for it
     failed = out["failed"] or out["git"] == "failed"
     data["restore_failed_at" if failed else "partly_restored_at" if more else "restored_at"] = time.time()
