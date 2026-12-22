@@ -103,7 +103,7 @@ SANDBOX_OSA_COMPILE_HINT = (
     "script may fail to compile here. A real typo prints the same error.")
 
 
-# v0.1.67: SwiftPM in the command sandbox. It reads `Package.swift` in a sandbox of its own, which can't start in this
+# v0.1.68: SwiftPM in the command sandbox. It reads `Package.swift` in a sandbox of its own, which can't start in this
 # one, and its default build system (swift-build) stops at the first property list or product it makes. With both
 # options below build, test and run pass (probed on macOS 27.2.1, Swift 6.4). Only SwiftPM's own lines are matched, on
 # either stream and at any exit code: `swift build 2>&1 | tail` exits 0.

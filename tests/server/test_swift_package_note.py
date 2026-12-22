@@ -1,4 +1,4 @@
-"""v0.1.67: a Swift package's build that the command sandbox stopped tells the model which options build it here.
+"""v0.1.68: a Swift package's build that the command sandbox stopped tells the model which options build it here.
 
 SwiftPM's lines below are what `swift build` and `swift test` printed under the real sandbox (macOS 27.2.1, Swift 6.4),
 with the paths and the compiler's arguments shortened.

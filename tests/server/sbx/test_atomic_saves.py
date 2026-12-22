@@ -1,4 +1,4 @@
-"""v0.1.67: a program that saves a file atomically through Apple's Foundation saves inside the commands sandbox.
+"""v0.1.68: a program that saves a file atomically through Apple's Foundation saves inside the commands sandbox.
 
 Foundation makes the new version in `TemporaryItems` in the per-user temp folder, which a command can't write, and
 gives up there (error 513) while it can see that folder. `command_sandbox.commands_profile` keeps the folder out of its

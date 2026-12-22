@@ -153,7 +153,7 @@ def _shared_caches_read_only(ws: Path | None = None) -> str:
 
 
 def temporary_items_closed() -> str:
-    """v0.1.67: the per-user temp folder's `TemporaryItems` out of sight, after every allow (`_temporary_items`); no rule
+    """v0.1.68: the per-user temp folder's `TemporaryItems` out of sight, after every allow (`_temporary_items`); no rule
     on Linux, where macOS's `confstr` name (65537) is unknown."""
     try:
         folder = os.confstr(65537)
@@ -215,7 +215,7 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     from tests.server.test_hr1_run_later import RUN_LATER_TEXT, home_text, startup_text
     later = (RUN_LATER_TEXT + (home_text() + startup_text()).replace(os.path.realpath(home), "<H>")).splitlines()
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
-    # #1162: the Trash, last; #1188, #1190: the temp roots before it; v0.1.67: `TemporaryItems` before them
+    # #1162: the Trash, last; #1188, #1190: the temp roots before it; v0.1.68: `TemporaryItems` before them
     last = temporary_items_closed() + trash_closed(_own_cache(desk / "ws"))
     assert text.endswith(last)                              # then what is checked below
     shown = shown[:-len(last.splitlines())]
@@ -233,7 +233,7 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
 
 
 def test_temporary_items_deny_stays_after_the_open_once_and_allowed_allows(home, monkeypatch):
-    """v0.1.67: the `TemporaryItems` deny is after every allow (last match wins), so neither an `open_once`
+    """v0.1.68: the `TemporaryItems` deny is after every allow (last match wins), so neither an `open_once`
     reopen nor an allowed root can leave it open. Each opening adds a read allow; the deny still follows it.
     (The two mutations that moved or dropped the rule under these kwargs had no test before.)"""
     items = temporary_items_closed().strip()
