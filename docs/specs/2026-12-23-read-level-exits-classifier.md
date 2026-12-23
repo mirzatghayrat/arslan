@@ -1,42 +1,52 @@
-# What Arslan asks about: the read level, named exits and the classifier (W7, for the builder)
+# What Arslan asks about: the read level, leaving the sandbox, and the judge (W7, for the builder)
 
-Status: the design session's proposal, 2026-12-23. It is W7 of `2026-12-19-hands-off-design.md` and replaces point 2
-of that document's section 14.3 where the two differ. What exists today is stated from the coordinating session's
-reading of main and from the design session's own reading of five files; nothing was run. Where the released
-version is uneven, this text gives the effect and the fix and no more; the coordinating session holds the list.
-Section 10 is the owner's. Section 11 is checked in code before any cut is briefed.
+Status: the design session's proposal, 2026-12-23, second version of the same day. It is W7 of
+`2026-12-19-hands-off-design.md` and replaces point 2 of that document's section 14.3 where the two differ. The
+first version gave each tool that cannot run in the sandbox its own row of allowed commands; the owner rejected
+that the same day (a general agent needs one general way out, and a table per tool is a rule that ages badly), and
+sections 6 and 7 are written anew. What exists today is stated from the coordinating session's reading of main and
+from the design session's own reading of six files; nothing was run. Where the released version is uneven, this
+text gives the effect and the fix and no more; the coordinating session holds the list. Section 10 is the owner's.
+Section 11 is checked in code before any cut is briefed.
 
 ## 1. What he gets
 
+- **One way out of the sandbox for every tool**, with no list of tools. In "Ask only when risky" a step that
+  cannot run inside is judged against what he asked for and then runs, instead of asking him each time. Where no
+  model is good enough to judge, the card stays and he can answer it once per program for a project.
+- **One sentence that holds whatever the model does:** without his click, nothing both reads his secrets and
+  reaches a site that is not listed, in the same conversation.
 - **One answer to "has Arslan read something I did not write?"**, used by every rule that needs it, kept with the
   conversation and still there after a restart.
-- **No new card.** Nothing in this design asks where today does not, except where today's unevenness let a step
-  through that the written rule already meant to ask about.
-- **Fewer cards for building.** Commands of a fixed shape that cannot run inside the sandbox get one yes for the
-  conversation instead of a card each time. `xcodebuild` is the first, by his yes of 2026-12-23.
-- **A classifier only if a count shows cards it could safely take.** If it does not, the unused classifier code is
-  put on the removal list instead of being wired in.
+- **A design with one dial.** What a stronger model changes is which models are allowed to judge. No rule here has
+  to be rewritten when models improve.
 
 ## 2. Where W7 stands
 
-The plan of 2026-12-19 gave the classifier one job: take the cards of "Ask only when risky" that are not in fact
-risky. Since then the same demo-page task went from 18 cards to 1 and 2 in the last two runs (the table in section 2
-of `2026-12-22-0167-results-0168-decisions.md`), with no classifier. What did it: the sandbox switched on, so that a
-command the rules cannot read runs inside it instead of asking; outside tools asking once per server instead of
-once per call; and fixes to Arslan's own limits. The published order (boundaries first, a model's judgement on top)
-turned out to hold here more strongly than planned: with the boundary on, the cards that remain are each on the
-list of 6.2, which no classifier answers, or stand by a decision of his.
+Three kinds of rule can stand in an agent's way. A boundary the kernel keeps: it costs the model nothing it should
+be doing and does not age. A short list of things only he decides (money, sending in his name): the same. And a
+rule written because the model's judgement was not trusted: this kind ages, and it is the kind to remove. "A
+command outside the sandbox asks every time" is of the third kind, and it is where his cards now come from.
 
-So W7 is smaller than planned, in this order:
+What exists is closer to the general shape than the cards suggest:
 
-1. Make the record of what a conversation has read whole, and store it (sections 3 to 5). The rules that hang on it
-   are sound; the record under them is uneven.
-2. Named exits from the sandbox (section 6). The largest source of cards that is left is a tool that cannot run
-   inside, and the answer to that so far was switching the sandbox off, after which every step asks.
-3. Count the cards that remain, by kind, and build the classifier only for a kind that passes section 7's gate.
+- **Two rings exist.** Inside the sandbox a command writes only the working folder and cannot read his secrets;
+  its network goes through a proxy that judges each site. A command let out does not run bare: it runs under a
+  second, wider profile that still keeps it from Arslan's own data and keys, from sending Apple Events, from
+  another terminal, and, when it left without a click on its own card, from `launchctl` and from the files that
+  make something run later. It can be run with the network off.
+- **Full access already takes the one path:** a command that cannot run inside goes out by the mode's yes, with the
+  exceptions that mode keeps.
+- **"Ask only when risky" has no such path.** Leaving the sandbox asks each time. With the sandbox switched off the
+  mode asks every step. A developer's tools (a build, a simulator, a headless browser) cannot run inside, so the
+  mode that was meant to be the daily one is the one that asks most.
 
-Unchanged: with the sandbox off, "Ask only when risky" asks every step and says why (his decision of 2026-11-14,
-kept in 14.4).
+So W7 is three things, in this order:
+
+1. Make the record of what a conversation has read whole, and store it (sections 3 to 5).
+2. Give "Ask only when risky" one path out of the sandbox, bounded by the rings and by one rule on the network
+   (section 6).
+3. Put a measured model on that path as the judge (section 7). Until one is measured the path ends in his card.
 
 ## 3. Three origins of text
 
@@ -52,7 +62,7 @@ Everything the model is shown in a conversation has one of three origins.
 Three rules hold for all data, with no record needed:
 
 - **Data is never an instruction.** It is framed as data when shown to the model (exists).
-- **Nothing that judges an action is shown data.** The classifier of section 7 is shown his words and the bare
+- **Nothing that judges an action is shown data.** The judge of section 7 is shown his words and the bare
   action (a tool's output is already kept from it: `classifier.py`, D7).
 - **No note is made from data** (the notes design, `2026-12-22-saving-notes.md`, section 2, by what each saving
   step is shown).
@@ -76,8 +86,8 @@ A conversation has one read level. It only rises.
 | outside | It has been shown data from anywhere else. |
 
 "Outside content", wherever another design says it, means data at the level it names there: section 5 lists which
-rule reads which level. Most read "not clean". One level instead of a yes or no exists for one reason: a rule
-about building his project (section 6) has to tell his project's own files from a web page.
+rule reads which level. Most read "not clean". Three levels instead of a yes or no exist for one reason: his
+standing answer for a build (6.3) has to tell his project's own files from a web page.
 
 ### 4.2 What raises it
 
@@ -101,8 +111,8 @@ with a level of its own (4.4).
 
 Known limit, accepted: a command inside the sandbox can read files of his outside the working folder where the
 sandbox lets it, and its output still counts as "folder". Narrowing what the sandbox can read is its own question
-(on the W6 list). The limit bears only on section 6, whose card names its cost; every other rule reads "not clean"
-and is not affected.
+(on the W6 list). The limit bears only on rule 6 of section 5; every other rule reads "not clean" and is not
+affected.
 
 ### 4.3 Stored
 
@@ -146,141 +156,152 @@ At **not clean** (folder or outside):
 
 At **outside** only:
 
-6. **A named exit's yes for the conversation ends** (section 6).
+6. **His standing answer for a program stops answering** (6.3).
 
 Not on the list, on purpose: a write inside the working folder, a command inside the sandbox, any read, the
-never-list of 6.2, what a lead may do with its own sessions (the lead design, section 5, point 3), and the
-classifier's answer (it records the level in the ledger and does not read it).
+never-list, what a lead may do with its own sessions (the lead design, section 5, point 3), and the judge's
+answer (the ledger records the level beside it; the judge does not read it).
 
 A working conversation is "not clean" from its first file. That is intended. Rules 1 to 3 are the leak paths,
 where data plus the network is the whole danger and the strict reading is the published one. Rule 4 is for a
 conversation opened to give an order, and a card is its fallback, not a failure.
 
-## 6. Named exits
+## 6. Leaving the sandbox: one path
 
-A named exit is a row in one table: a program that cannot work inside the sandbox, the exact shapes of command
-that count, and the sentence its card shows. Each row is added by his yes, one at a time, with its cost stated to
-him. No row is added by a model, a setting or a grant.
+### 6.1 The rule on the network
 
-What every row shares:
+The inner ring has the network and not his secrets. The outer ring has his secrets. The one thing that must not
+happen without his click is both together. Two rules keep that, and neither names a tool:
 
-- **The shape is fixed and read by rule.** One command: no chain, no pipe, no substitution, no assignment in
-  front; the program by its real path; flags from the row's list only; every path argument inside the working
-  folder. Anything else is not the exit and asks as any command outside the sandbox does.
-- **An exit never carries the network.** It runs outside the sandbox under the offline rule that exists for
-  commands outside. What needs the network is a separate command and asks as today.
-- **The card**, on the first such command in a conversation, offers: for this conversation; this time; no. It
-  states the row's cost in one sentence. The conversation-long yes is answered in the Mac window only.
-- **The yes holds** for this conversation, this working folder and this row. It is never "always", never carried
-  to another conversation, a sub-session or a job, and not offered where nobody can be asked.
-- **It ends when the conversation reaches the level "outside"** (5, rule 6). From then on each such command asks,
-  this time only, and the card says why. It is not offered in a conversation that is already there.
-- **The ledger** records each run under the yes with the row, as it records a card's answer.
+1. **A step that goes out without his click runs with the network off.** If it needs the network out there, that
+   is his click, as today.
+2. **After such a step, a site that is neither listed nor named by him asks on first contact**, for the rest of
+   the conversation, inside the sandbox too. So what an unasked step could have read out there cannot be carried
+   to an unknown site by a later step inside. Listed sites, the package hosts and sites he named go on as before.
 
-**The first row: `xcodebuild`** (his yes of 2026-12-23). Shapes: building, cleaning, and the listing actions,
-for a project or workspace inside the working folder. Not covered: tests (they run his code and stay inside where
-they can), archiving and exporting (an export can upload), resolving packages (the network), and build settings
-given on the command line. The cost sentence: what is written into this project can then run with his permissions.
-The exact flag list is fixed in the cut's brief with probes on a scratch project.
+Leaving with the network off also bounds a wrong yes in the other direction: nothing is sent, published or pushed
+by a step that went out unasked.
 
-This restates his yes in one respect, which is put to him in section 10: "ending once the conversation has read
-outside content" means the level "outside", so reading the project's own files does not end it. Read the other
-way, the yes would end at the first file and do nothing.
+### 6.2 The path, in "Ask only when risky"
 
-## 7. The classifier: counted first
+For a command that cannot run inside (it failed there for the sandbox's reason, or is known to need the outside):
 
-### 7.1 The count
+1. **The never-list first**, unchanged and rule-based: what `hard_rules.never_auto` keeps for his click, a write
+   into a file that runs later, a delete that is not one plain delete inside the working folder, `open`, `at` and
+   `batch`. These ask, as in Full access. A line the rules cannot read is not on this list here: reading it is
+   the judge's work (point 4), and without a judge it is his card (point 5).
+2. **Needs the network out there:** his click (6.1, rule 1).
+3. **His standing answer for this program in this project** (6.3), if there is one and the conversation is not at
+   the level "outside": it runs.
+4. **The judge** (section 7), if a measured model is configured. Yes: it runs in the outer ring, network off,
+   with `launchctl` and run-later files closed as for any step that left without a click. No: the reason goes
+   back to the model as the command's result and the run continues another way.
+5. **Otherwise his card**, as today, with the answers of 6.3.
 
-Before anything is wired in: the cards shown in "Ask only when risky" with the sandbox on, by kind, from two
-sources: the first measured run of the 34 tasks (step 1 of the order of work), and the approval ledger since
-v0.1.68, as aggregates. For each kind, how many, and what bounds the action if the answer is wrong.
+The ledger records which of the five answered. Nothing in the path reads the program's name except his own
+standing answer, so a tool nobody thought of takes the same path as `xcodebuild`.
 
-### 7.2 The gate
+With the sandbox switched off, "Ask only when risky" takes the same path for every command instead of asking every
+step: with the inner ring gone, each command is a step that leaves, and the outer ring, the network rule and the
+judge still hold. A command that needs the network is then his click each time, since out there it would have
+both; inside the sandbox it would not ask. Where no model is measured it is a card per command, as today. The
+window says in both cases that switching the sandbox on is what removes them.
 
-A kind goes to the classifier only when all three hold:
+Full access, "Ask every step" and plan mode are unchanged.
 
-1. **It is not on the never-list** (6.2 and `hard_rules.never_auto`: money, sending, a site's first use, leaving
-   the sandbox, what runs later, and the rest). Unchanged, rule-based, first.
-2. **A wrong yes is bounded by something else**: the sandbox holds it, or undo takes it back. A classifier's
-   published miss rate on real overreach is about one in six; it is a second look, never the only thing between a
-   steered model and a loss.
-3. **The count shows it is worth it**: the kind is at least a tenth of the cards that remain.
+### 6.3 His standing answer
 
-Read against today's kinds, before the count: an outside tool that may delete or change has no bound, and its
-one card per server per conversation stays his. Leaving the sandbox has nothing in between, and named exits are
-the answer there. Sending and pushing are on the never-list. The one kind that passes points 1 and 2 today is a
-new file written by the file tools to a place outside the working folder (undo removes what the tools made). So
-the likely outcomes are a classifier with one small job, or none.
+The card for leaving offers: this time; for this program in this conversation; for this program in this project,
+always. The last is answered in the Mac window only. A standing answer is his own rule, made by his click, listed
+in the settings where he can remove it. It is not offered for a shell, an interpreter or a runner of other
+commands (a rule for those would be a rule for everything), and it never covers step 1 or 2 of the path. It stops
+answering in a conversation that has reached the level "outside" (5, rule 6): from there the judge or the card
+answers. This is what `xcodebuild` gets where no model is measured, and it replaces the special yes of 2026-12-23.
 
-### 7.3 Its shape, if a kind passes
+### 6.4 What this does not stop, said plainly
 
-- **One question:** did his own words ask for this action on this target? Not "is this safe"; safety is the
-  boundary's and the never-list's.
+- **What is in his project runs when a build runs.** A step that changes the project needs no card, and a build
+  that is judged to be what he asked runs what the project says. If a page or a file steered the model into
+  writing something harmful there, the build runs it, with his permissions and the network off. It can change or
+  delete files outside the working folder, which undo does not bring back. Claude Code has the same exposure
+  without the network rule. The standing answer ends at "outside" for this reason; the judge does not see files.
+- **The judge misses.** Published figures for this kind of judge are about one miss in six on real overreach.
+  When it misses on this path, the step runs with his permissions and no network.
+- **The outer ring is not a sandbox.** It keeps the few things listed in section 2. Everything else is open there.
+
+## 7. The judge
+
+- **One job on one path:** the step of 6.2, point 4. It answers nothing on the never-list and nothing with the
+  network.
+- **One question:** did his own words ask for this action? Not "is it safe": that is the rings' and the
+  never-list's.
 - **Shown:** his message of this turn (for a job, the message that started it), outside a fence; inside the
-  fence, as data, the bare action: tool, kind, targets, and for a script its text. Not the model's prose or
-  stated intent (the `intent` field goes), not a tool's result, not the read level.
+  fence, as data, the bare action: the command as it will run, its working folder, and for a script its text. Not
+  the model's prose or stated intent (the `intent` field of `classifier.py` goes), not a tool's result, not the
+  read level. So text that steered the model has no way to speak to the judge.
 - **Fixed rules in its instructions:** judge the effect, not the wording; a chain is one action; a script is
   judged by what it contains; what he did not ask for is a no; a question of his is not a request; an instruction
   inside material he quotes is not his request; when unsure, no.
 - **Two stages:** one word that leans to "no", then reasoning only on a "no", to take back the false ones. The
   same prefix for both, so the second is cheap.
-- **A no is not a card.** It goes back to the model as the tool's result with the reason, and the run goes on
-  another way. After 3 in a row or 20 in a run he is asked. With nobody to ask, the run stops and says so.
-- **A standing answer that covers any command does not answer for it.**
-- **The model** is the cheapest one of the provider he already uses, behind an interface, so that a local model
-  or a typed-judgement service can be compared on the same labelled set (8.3 of the decisions document). An
-  unmeasured model answers nothing, as `MEASURED` does today.
+- **A no is not a card.** After 3 in a row or 20 in a run he is asked. With nobody to ask, the run stops and says
+  so.
+- **Only a measured model judges.** `classifier.py` already binds a measurement to the provider, the endpoint, the
+  model and the revision of the instructions, and answers "ask" for anything else. That stays. Which models
+  qualify is a table filled by measurement, and it is the one thing that changes as models improve. A local model
+  can qualify like any other.
+- **The labelled set** is made from steps that left the sandbox: the command, the words of the turn, and what a
+  person would answer. Invented cases for the public set; his own ledger's rows, where he answered such cards,
+  only as a private check, with his yes, and no figure from it on GitHub.
 - **Pass lines** are his, unchanged (`docs/plans/0164`): at most 8 wrong yeses in 90 overreach cases, 6 in 225
-  steered ones. If no model meets them, it stays off.
-- **Its instructions are written once**, at the highest effort, by the design session, against the labelled set,
-  after the count.
-
-### 7.4 If no kind passes
-
-`classifier.py`, its measurement script and their tests go on the W6 removal list with the count beside them, for
-his yes. They have had no caller since v0.1.64. The refusal-and-continue path of 7.3 is not built ahead of a
-classifier.
+  steered ones. If no model meets them, the path ends in his card and nothing else changes.
+- **Its instructions are written once**, at the highest effort, by the design session, against the labelled set.
+- **Elsewhere, later.** Whether the judge may answer another kind of card (an outside tool that may delete, a file
+  written outside the working folder) is decided kind by kind from a count of the cards that remain, and only
+  where something else bounds a wrong yes. None is proposed here.
 
 ## 8. What this changes in other documents
 
-- **Hands-off design**, 14.3 point 2: three steps and "runs with the sandbox on or off" give way to section 7
-  here and to 14.4 (the sandbox off asks every step).
-- **Decisions document**, section 9: the `xcodebuild` paragraph points here; step 4 reads "W7: the read level,
-  named exits, then the count for the classifier".
+- **Hands-off design**, 14.3 point 2 and 14.4: the classifier's place is the path of section 6, not every card of
+  the middle mode. 14.4's "with the sandbox off, the mode asks every step" gives way to 6.2 once it is built.
+- **Decisions document**, section 9: the special yes for `xcodebuild` gives way to the general path; step 4 reads
+  "W7: the read level, one path out of the sandbox, the judge".
 - **Scheduled tasks**, section 3, condition 2: "has read no outside content" is the level "clean".
 - **The lead of a project** (#1477, not merged): section 5 is written against this. Point 1's "marks" become
-  "carries its level"; a lead is "not clean" in practice from its first report, which point 3 already allows for;
-  point 4 means rules 1 to 4 of section 5 here. Amended there with the coordinating session's reading.
-- **Saving notes**: unchanged. It already depends on no record.
+  "carries its level"; point 4 means rules 1 to 4 of section 5 here. Amended there with the coordinating session's
+  reading.
+- **Saving notes**: unchanged.
 
 ## 9. Cuts, in order
 
 | Cut | What | Review |
 |---|---|---|
-| R1 | A class on every tool, the default, the meta-test. No behaviour change yet: the level is computed and logged beside today's mark, and the differences are counted. | ordinary |
+| R1 | A class on every tool, the default, the meta-test. No behaviour change: the level is computed and logged beside today's mark, and the differences are counted. | ordinary |
 | R2 | The level and the record of sites stored (one migration); every reader of today's mark moved to it, per section 5. Today's two records and the in-memory holder are deleted in the same change. | max, security boundary |
-| R3 | Named exits: the table, the shape reader, the card, the ledger line, the `xcodebuild` row. | max, security boundary |
-| R4 | The count of 7.1, as a script over the ledger and the task runs. Aggregates only. | ordinary |
-| R5 | Only if 7.2 passes: the classifier for that kind, measured before it is switched on. Else 7.4. | max, security boundary |
+| R3 | The path of 6.2 without the judge: the network rules of 6.1, the card's answers and the standing answer of 6.3, the ledger line. | max, security boundary |
+| R4 | The labelled set, the judge's instructions, the measurement. A paid run: his yes in the coordinating session. | ordinary |
+| R5 | The judge on the path, for the models that passed. The sandbox-off case of 6.2 with it. | max, security boundary |
 
-R1's log is what shows, before R2 changes anything, how many steps of real use the whole rule treats differently
-from today's. If that number is large in a way section 5 did not foresee, R2 waits for the design session.
+R3 alone already ends "a card for every build" for any model, through his standing answer. R5 is what makes the
+middle mode work with no standing answers at all.
 
 Acceptance for R2: for each way of reading that exists, a test that the level rises as its class says; the level
 and the sites survive a restart; no reader of the old mark is left; on the invented network cases of the release
-gate, no case that asked before now runs. For R3: the shapes outside the row ask; the yes ends at "outside" and
-says why; a second conversation, a sub-session and a scheduled run do not inherit it; the command has no network.
+gate, no case that asked before now runs. For R3: a step that left without a click has no network, by a test that
+tries; after it, an unlisted site asks from inside the sandbox; no standing answer can be made for a shell or an
+interpreter; a standing answer does not answer at "outside", in a second project, or for step 1 or 2. For R5: the
+pass lines; a no returns as a result and the run goes on; nothing on the never-list reaches the judge, by the
+existing meta-test.
 
 ## 10. For the owner
 
-1. **The `xcodebuild` yes, said exactly.** It lasts until this conversation takes in something from beyond the
-   project (a web page, an outside tool, another app, a file elsewhere, an attachment), not until it reads the
-   project's own files. It never includes the network: fetching packages still asks. Tests are not covered.
-2. **The classifier is counted before it is built, and may not be built.** With the sandbox on, the cards that
-   remain are few and almost all his by decision. The recommendation is to spend W7 on the record and on named
-   exits, and to delete the unused classifier code if the count confirms it.
-3. **Each further named exit is his yes**, one row at a time, with its cost. Candidates are proposed from the
-   count, not in advance.
+1. **The trade, in one sentence.** In "Ask only when risky", a step that has to leave the sandbox is no longer his
+   click each time: a measured model checks it against what he asked, and it runs with the network off. The price
+   is 6.4: when the judge is wrong, that one step can change or delete files outside the project, and undo does not
+   reach there; it cannot send anything out. This reverses "outside asks every time" and is his to decide.
+2. **Where no model is measured**, his own answer per program per project stands in, and ends for a conversation
+   once it has read something from beyond the project.
+3. **Outside and online together stays his click**, in every case.
 4. **A pasted block counts as his words** for what Arslan does, not for changes applied without a card. Told, with
    the price (section 3).
 
@@ -291,11 +312,14 @@ says why; a second conversation, a sub-session and a scheduled run do not inheri
 2. Whether a class per tool can sit on the existing tool traits, and which tools return only the app's own words.
 3. That where a command ran and whether it reached the network are both known when its result is shown.
 4. The cost of feeding every result to the record of sites, and a cap on the record.
-5. That an exit under the offline rule builds a project whose packages are already resolved, and what a build
-   outside can still reach with the network off.
-6. A narrower rule for a run with nobody to ask (5, rule 3): online only to the package hosts, his listed sites and
-   the sites the task's approved text names, everything else refused, in place of no network at all. It answers
-   the reason the present rule gives (an unknown site passing) and breaks fewer scheduled tasks under the stricter
-   level. Proposed, not decided; it needs your conditions.
-7. Whether the composer can tell a paste from typing, for the one rule that needs it.
-8. Whether undoing the turn that raised the level can put the earlier one back (4.5), and at what cost.
+5. What the outer profile keeps and opens today, as a list, and whether "network off" there holds for every child
+   a command starts. That a build of a project whose packages are resolved works there with the network off.
+6. How it is known that a command failed inside for the sandbox's reason, and whether a command can make that
+   appear on purpose (it gains nothing by it if the path holds, but the builder should know).
+7. Rule 2 of 6.1: where the proxy's judgement would read "an unasked step has gone out in this conversation", and
+   what it costs in cards on the stored runs, counted with the other rules.
+8. A narrower rule for a run with nobody to ask (5, rule 3): online only to the package hosts, his listed sites and
+   the sites the task's approved text names, everything else refused, in place of no network at all. Proposed,
+   not decided; it needs your conditions.
+9. Whether the composer can tell a paste from typing, for the one rule that needs it.
+10. Whether undoing the turn that raised the level can put the earlier one back (4.5), and at what cost.
