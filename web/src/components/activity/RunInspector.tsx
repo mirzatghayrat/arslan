@@ -11,7 +11,7 @@ import type { UiRun } from "../../types";
 import { useActivityStore } from "../../stores/activityStore";
 import { isolate } from "../CapabilitySwitches";
 import { GroupHeading, groupOf, LegacyNote, startsGroup, TieChip } from "../changes/ChangeTie";
-import { confirmSheet } from "../kit";
+import { EraseStatus, useEraseRun } from "../eraseRun";
 import { triggerDownload } from "../MessageBody";
 import { buildRunMarkdown } from "../RunReplay";
 import { getHandsTrace, handsOpIcon, type HandsTraceEntry } from "../../lib/handsTrace";
@@ -270,8 +270,8 @@ function RunDiagnosis({ detail, usd, problems, hands, judgments, sidelightsLoade
   hands: { entry: HandsTraceEntry; byTime: boolean }[]; judgments: { row: JudgmentRow; byTime: boolean }[]; sidelightsLoaded: boolean;
 }) {
   const { t } = useTranslation();
-  const [clearing, setClearing] = useState(false);
   const { run, failed } = detail;
+  const erasing = useEraseRun(run?.id ?? -1, onCleared);
   if (!run) return <p className="mt-2 text-xs text-muted-foreground">{t(failed ? "activityPage.changesFailed" : "activityPage.changesLoading")}</p>;
   const tokens = run.tokensEstimated || (run.tokensIn == null && run.tokensOut == null)
     ? `≈ ${fmtTok(run.taskTokens)}` : `${run.tokensIn != null ? fmtTok(run.tokensIn) : "—"} / ${run.tokensOut != null ? fmtTok(run.tokensOut) : "—"}`;
@@ -282,15 +282,6 @@ function RunDiagnosis({ detail, usd, problems, hands, judgments, sidelightsLoade
     ["activityPage.diagCost", usd != null ? fmtUsd(usd) : "—"],
     ["activityPage.diagDuration", run.totalMs != null ? fmtMs(run.totalMs) : "—"],
   ];
-  // Held from the click, so a second click while the question is open does not ask again (⓪Plan's review of PR 631, 3).
-  const clear = async () => {
-    setClearing(true);
-    try {
-      if (!(await confirmSheet({ title: t("confirm.runTitle"), body: t("confirm.runBody"), action: t("confirm.clear") }))) return;
-      await api.redactRun(run.id);
-      onCleared();
-    } finally { setClearing(false); }
-  };
   return (
     <div className="mt-2 space-y-3 text-[12px]">
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1" data-testid="diag-facts">
@@ -349,12 +340,13 @@ function RunDiagnosis({ detail, usd, problems, hands, judgments, sidelightsLoade
         })}</ul>
       </div>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => void clear()} disabled={clearing}
-          className="rounded-md border border-border px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-foreground/5">
-          {clearing ? t("replay.clearing") : t("replay.clear_btn")}</button>
+        <button type="button" onClick={() => void erasing.erase()} disabled={erasing.busy}
+          className="rounded-md border border-border px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-foreground/5 disabled:opacity-60">
+          {erasing.label}</button>
         <button type="button" onClick={() => triggerDownload(`run-${run.id}.md`, buildRunMarkdown(run, t), "text/markdown;charset=utf-8")}
           className="rounded-md border border-border px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-foreground/5">
           {t("replay.export_md")}</button>
+        <EraseStatus outcome={erasing.outcome} erasing={erasing.erasing} />
       </div>
     </div>
   );

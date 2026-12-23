@@ -1110,7 +1110,6 @@
     "injected": "注入知识",
     "injected_sources": "注入知识来源",
     "cleared": "调试详情已清除",
-    "clearing": "清除中…",
     "clear_btn": "清除此 run 调试详情",
     "export_md": "导出 md",
     "export_json": "导出 json",

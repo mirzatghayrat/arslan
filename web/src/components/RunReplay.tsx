@@ -6,7 +6,8 @@ import type { UiRun } from "../types";
 import ArtifactDownloads from "./ArtifactDownloads";
 import ToolPictures from "./reply/ToolPictures";
 import { triggerDownload } from "./MessageBody";
-import { Notice, confirmSheet } from "./kit";
+import { Notice } from "./kit";
+import { EraseStatus, useEraseRun } from "./eraseRun";
 import { fetchProcess, waitedMs } from "./reply/ProcessList";
 import { fmtDuration } from "../lib/process";
 
@@ -76,7 +77,6 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
   const [run, setRun] = useState<UiRun | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openSteps, setOpenSteps] = useState<Set<number>>(new Set());
-  const [clearing, setClearing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelledRef = useRef(false);
   // v0.1.66 reply area (owner, 2026-12-13): the time the turn waited for the user's click lives here, not in the
@@ -125,19 +125,7 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, pollMs]);
 
-  async function handleClearThisRun() {
-    // 0.1.55: the kit's sheet, not window.confirm (irreversible: the details are redacted).
-    if (!(await confirmSheet({ title: t("confirm.runTitle"), body: t("confirm.runBody"), action: t("confirm.clear") }))) {
-      return;
-    }
-    setClearing(true);
-    try {
-      await api.redactRun(runId);
-      await load();
-    } finally {
-      setClearing(false);
-    }
-  }
+  const erasing = useEraseRun(runId, () => void load());
 
   if (error) return <div className="run-replay"><Notice tone="error" testId="run-replay-error">{error}</Notice></div>;
   if (!run) return <div className="run-replay run-replay--loading">…</div>;
@@ -419,7 +407,9 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
               )}
             </>
           ) : (
-            <p className="run-replay__cleared">{t("replay.cleared")}</p>
+            // Never "cleared" while an erase says that some is left.
+            <p className="run-replay__cleared">
+              {!erasing.outcome || erasing.outcome === "erased" ? t("replay.cleared") : t(`eraseRun.${erasing.outcome}`)}</p>
           )}
         </details>
 
@@ -427,10 +417,10 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
           <button
             type="button"
             className="run-replay__clear-btn"
-            onClick={handleClearThisRun}
-            disabled={clearing}
+            onClick={() => void erasing.erase()}
+            disabled={erasing.busy}
           >
-            {clearing ? t("replay.clearing") : t("replay.clear_btn")}
+            {erasing.label}
           </button>
           <button
             type="button"
@@ -446,6 +436,7 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
           >
             {t("replay.export_json")}
           </button>
+          <EraseStatus outcome={erasing.outcome} erasing={erasing.erasing} />
         </div>
       </section>
     </div>
