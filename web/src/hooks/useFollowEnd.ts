@@ -7,18 +7,19 @@ const idOf = (card: HTMLElement) => card.dataset.waitingCard ?? "";
 
 /**
  * A conversation that stays at its end while the user is there (`OrchestratorChat`). Three rules:
- * - Only the user lets go of the end, by scrolling up. The browser also moves the view up when something at the end gets shorter,
- *   and tells it after something else has grown (WebKit): a move up counts as the user's while the height stayed as it was, or
- *   right after a wheel or a key of theirs. Being back near the end takes hold of it again.
+ * - Only the user lets go of the end: by scrolling up at all, or by stopping far from it. The browser also moves the view up when
+ *   something at the end gets shorter, and tells it after something else has grown (WebKit): a move counts as the user's while the
+ *   height stayed as it was, or right after a wheel or a key of theirs that goes up. Coming down near the end takes hold of it again.
  * - What the user opens in a message doesn't move the view. `follow` is called when a message comes; between messages only the
  *   parts marked `data-live` and those with a card that waits are followed as they grow.
  * - A new card that is taller than the view is shown from its top: what it asks comes before its buttons, and from there the user
- *   scrolls. Once for each card.
+ *   scrolls. Once for each card. Somebody who has let go but is still near the end sees a new card too.
  */
 export function useFollowEnd() {
   const list = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const last = useRef({ top: 0, height: 0 });          // where the view was, by our own scroll or the last event
+  const near = useRef(true);                           // the user let go, but hadn't gone far when a card came
   const seen = useRef(new Set<string>());
   const held = useRef<string | null>(null);            // the card whose top is shown: the end is let go of until it is answered
   const handAt = useRef(-Infinity), clickAt = useRef(-Infinity);
@@ -33,11 +34,15 @@ export function useFollowEnd() {
       following.current = true;
       held.current = null;
     }
-    if (!following.current) return;
+    if (near.current && fresh.length) following.current = true;
+    if (!following.current) {
+      if (el.scrollHeight - el.scrollTop - el.clientHeight >= NEAR_END) near.current = false;
+      return;
+    }
     const tall = fresh.find((card) => card.offsetHeight > el.clientHeight);
     if (tall) {
       el.scrollTop += tall.getBoundingClientRect().top - el.getBoundingClientRect().top;
-      following.current = false;
+      following.current = near.current = false;
       held.current = idOf(tall);
     } else el.scrollTop = el.scrollHeight;
     last.current = { top: el.scrollTop, height: el.scrollHeight };
@@ -49,9 +54,11 @@ export function useFollowEnd() {
     const { top, height } = last.current, moved = el.scrollTop - top;
     last.current = { top: el.scrollTop, height: el.scrollHeight };
     if (Math.abs(moved) < 1) return;                   // our own scroll, told a frame late
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END) following.current = true;
-    else if (moved < 0 && (el.scrollHeight === height || performance.now() - handAt.current < HAND_MS)) following.current = false;
-    else return;
+    const fromEnd = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (fromEnd < 2 || (moved > 0 && fromEnd < NEAR_END)) following.current = true;
+    else if (el.scrollHeight === height || performance.now() - handAt.current < HAND_MS) following.current = false;
+    else return;                                       // the browser's own move: it also keeps what is read in place
+    near.current = fromEnd - Math.max(0, el.scrollHeight - height) < NEAR_END;       // from the end the user knew
     held.current = null;
   }, []);
 

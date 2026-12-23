@@ -51,7 +51,7 @@ async function shown(at: number) {
   await act(async () => { useArslanStore.setState({ thinking: true, workStartedAt: Date.now(), lastFrameAt: Date.now() }); });
   grew();
   scrollTo(list, 1500);                             // where a browser stops
-  if (at !== 1500) scrollTo(list, at);
+  if (at !== 1500) { scrollTo(list, at - 50); scrollTo(list, at); }      // up, and down again to near the end
   return { list, unmount };
 }
 
@@ -130,6 +130,43 @@ describe('the conversation follows what is new at its end', () => {
     expect(list.scrollTop).toBe(1300);
   });
 
+  it('lets go when the user goes up a little, however fast the reply grows', async () => {
+    const { list } = await shown(1500);
+    scrollTo(list, 1490);
+    grew();
+    expect(list.scrollTop).toBe(1490);
+    scrollTo(list, 1495);                             // down again near the end
+    grew();
+    expect(list.scrollTop).toBe(2000);
+  });
+
+  it('shows a new card to somebody who went up a little, not to somebody the reply has left behind', async () => {
+    const { list } = await shown(1500);
+    fireEvent.wheel(list, { deltaY: -10 });
+    card('c1', 300, 400);
+    tall(list, 2341);                                 // the card grew before the move was told
+    scrollTo(list, 1478);
+    grew();
+    expect(list.scrollTop).toBe(2341);
+    scrollTo(list, 1841);
+    scrollTo(list, 1831);
+    tall(list, 2600);
+    grew();
+    card('c2', 300, 400);
+    grew();
+    expect(list.scrollTop).toBe(1831);
+  });
+
+  it('lets go of somebody who reads down through what they opened and stops far from the end', async () => {
+    const { list } = await shown(1500);
+    tall(list, 3500);
+    grew(list.firstElementChild!);
+    scrollTo(list, 1500);
+    scrollTo(list, 1800);
+    grew();
+    expect(list.scrollTop).toBe(1800);
+  });
+
   it('takes no key in a text box and no turn downwards for a move up', async () => {
     const { list } = await shown(1500);
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowUp' });
@@ -162,9 +199,18 @@ describe('the conversation follows what is new at its end', () => {
     scrollTo(list, 1850);
     grew();
     expect(list.scrollTop).toBe(1850);
-    scrollTo(list, 1890);                             // the user reads on to its buttons: never back to its top
+    card('c2', 200, 900);                             // another one takes nobody away from the first
+    tall(list, 2600);
     grew();
-    expect(list.scrollTop).toBe(2400);
+    expect(list.scrollTop).toBe(1850);
+    card('c3', 300, -300);                            // nor one above it, though the browser moves the view by its height
+    tall(list, 2900);
+    scrollTo(list, 2150);
+    grew();
+    expect(list.scrollTop).toBe(2150);
+    scrollTo(list, 2300);                             // the user reads on to its buttons: never back to its top
+    grew();
+    expect(list.scrollTop).toBe(2900);
   });
 
   it('follows again once that card is answered, though the user never scrolled', async () => {
@@ -173,6 +219,7 @@ describe('the conversation follows what is new at its end', () => {
     tall(list, 3000);
     grew();
     expect(list.scrollTop).toBe(1850);
+    scrollTo(list, 1850);                             // our own scroll, told
     el.remove();
     grew();
     expect(list.scrollTop).toBe(3000);
