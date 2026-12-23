@@ -61,7 +61,7 @@ export default function WorkspaceWriteCard({ callId, workspace, action, path, ba
       // "In this conversation" covers any file in the folder, not the one shown (the grant's target is the folder).
       options={<ScopeChoice options={options} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
         conversationLabel={t("wswrite.anyFile")} subSession={subSession} testId="wswrite-scope" />}
-      extra={<DeclineNote testId="wswrite-note" disabled={busy}
+      note={<DeclineNote testId="wswrite-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(callId, note) : onCancel(callId))} />}
       expiresAt={expiresAt} queue={queue} busy={busy} onOpenContext={onOpenContext}
       allowDisabled={scopeToSend(options, scope, alwaysLabel) === undefined}

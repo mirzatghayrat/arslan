@@ -1270,8 +1270,6 @@
     "hideCommand": "コマンドを隠す",
     "touchesMore": "ほか {{count}} 件",
     "step": {
-      "confirm": "確認",
-      "cancel": "キャンセル",
       "do": {
         "delete": "今回だけ削除",
         "send": "送信",
@@ -1288,7 +1286,6 @@
         "upload": "アップロード先：",
         "other": "対象："
       },
-      "notePlaceholder": "いいえ — 代わりにどうするか Arslan に伝える…",
       "fromJob": "バックグラウンド作業",
       "waiting_one": "{{count}} 件のステップが確認を待っています",
       "waiting_other": "{{count}} 件のステップが確認を待っています",

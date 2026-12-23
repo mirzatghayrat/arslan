@@ -6,7 +6,7 @@ import { CardTile } from "./CardTile";
 import { CARD_MS, Countdown, TimeLeft } from "./Countdown";
 import { useAnswerGuard, useAnswerHeld } from "./guard";
 import { SURFACE, useAnswerKeys, useLayer } from "./layers";
-import { useCardLook } from "./cardLook";
+import { ChosenScopeContext, useCardLook } from "./cardLook";
 import { useShownWhole } from "./shownWhole";
 
 export interface AskQueuePosition { index: number; total: number; onPrev?: () => void; onNext?: () => void }
@@ -56,6 +56,10 @@ export interface AskCardProps {
   /** What the card is about, on its tile, and exact values to check, each with its name. In the window's conversation only. */
   icon?: LucideIcon;
   facts?: [name: string, value: ReactNode][];
+  /** What a yes lets happen, in the card's own words, under the title. In the conversation only. */
+  lede?: ReactNode;
+  /** The yes's words for a choice, where "Allow once" would not say what happens. In the conversation only. */
+  yesLabels?: Record<string, string>;
   /** Folded detail: a CodeBox, a path, a fingerprint, a form. */
   detail?: ReactNode;
   /** Context lines: which job, the scope of the grant, what still asks. */
@@ -79,6 +83,8 @@ export interface AskCardProps {
   onOpenContext?: () => void;
   /** Extra actions beside the two answers. */
   extra?: ReactNode;
+  /** The No that says what to do instead (`DeclineNote`): in the conversation it stands in the answers' row. */
+  note?: ReactNode;
   /** Answers to ⌘⏎ / esc while it is the top surface. Off when shown as a preview. */
   keys?: boolean;
   testId?: string;
@@ -136,10 +142,8 @@ export function AskCard(p: AskCardProps) {
     const text = titleRef.current?.textContent?.trim();
     if (step && text) look.noteTitle?.(text);
   });
-  // D3/D5: a card that offers "how long" rows answers "确认" / "取消"; one with none keeps its buttons named for the action.
-  const rowsRef = useRef<HTMLDivElement>(null);
-  const [hasRows, setHasRows] = useState(false);
-  useLayoutEffect(() => { setHasRows(!!rowsRef.current?.querySelector('[role="radiogroup"]')); });
+  // A card that offers "how long" says the chosen answer on its yes; one that offers none keeps its button named for the action.
+  const [chosen, setChosen] = useState<string | null>(null);
   // The owner's rule: what is not fully on screen can be looked at, never allowed. A key aimed at a card that is not wholly in
   // view brings it into view (a move: the answer guard holds it again) and answers nothing.
   const inView = () => { if (!look.inView || look.inView()) return true; look.reveal?.(); return false; };
@@ -178,10 +182,11 @@ export function AskCard(p: AskCardProps) {
           p.wholeFirst ? "" : "card-unfold"} ${p.className ?? ""}`}>
         <div className="flex items-start gap-3.5">
           <CardTile icon={p.icon ?? Shield} />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex min-h-9 min-w-0 flex-1 flex-col justify-center gap-0.5">
             <h3 ref={titleRef} id={titleId} className="text-[15px] font-semibold leading-[21px] [overflow-wrap:anywhere]">{p.title}</h3>
+            {p.lede ? <p data-testid="ask-lede" className="m-0 text-muted-foreground [overflow-wrap:anywhere]">{p.lede}</p> : null}
             {riskText ? <span data-testid={p.riskRow ? "ask-risk-row" : "ask-risk"} data-level={p.riskRow?.level}
-              className={irreversible ? "font-medium text-danger" : "text-muted-foreground"}>{riskText}</span> : null}
+              className={irreversible ? "font-medium text-danger" : p.riskRow ? "text-muted-foreground" : "font-medium"}>{riskText}</span> : null}
             {p.said ? <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="text-muted-foreground [overflow-wrap:anywhere]">
               <span data-testid="ask-said-label" className="font-medium">{t("kit.arslanSays")}</span>{p.said}</p> : null}
           </div>
@@ -211,22 +216,26 @@ export function AskCard(p: AskCardProps) {
             {p.context.map((c, i) => (<li key={i}>{c.text}</li>))}
           </ul>
         )}
-        {irreversible && !p.irreversibleRows ? null : <div ref={rowsRef} className="empty:hidden">{p.options}</div>}
+        {irreversible && !p.irreversibleRows ? null
+          : <ChosenScopeContext.Provider value={setChosen}><div className="empty:hidden">{p.options}</div></ChosenScopeContext.Provider>}
         {/* No, then yes. On an act that cannot be taken back No is the solid one and the yes is red words. */}
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {p.note}
+          <span aria-hidden="true" className="flex-1 @max-[26rem]:hidden" />
           <Button tone={safeDefault ? "primary" : "outline"} size="card" kbd={hints ? "esc" : undefined} disabled={p.busy}
             aria-disabled={held || undefined} onClick={() => { if (!guarded()) p.onDecline(); }} data-testid={p.declineTestId ?? "ask-decline"}>
-            {hasRows && !irreversible ? t("kit.step.cancel") : p.declineLabel ?? t("kit.decline")}
+            {p.declineLabel ?? t("kit.decline")}
           </Button>
           {p.actions?.map((a, i) => (
             <Button key={i} tone={a.destructive ? "outlineDanger" : "outline"} size="card" disabled={p.busy || p.allowDisabled}
               aria-disabled={held || undefined}
               onClick={() => { if (!guarded()) a.onClick(); }} data-testid={a.testId}>{a.label}</Button>
           ))}
-          <Button tone={p.destructive || irreversible ? "outlineDanger" : safeDefault ? "outline" : "primary"} size="card"
+          {/* In a narrow card the yes has a row of its own: its words change with the choice, and the card must not grow for them. */}
+          <Button className="@max-[26rem]:basis-full" tone={p.destructive || irreversible ? "outlineDanger" : safeDefault ? "outline" : "primary"} size="card"
             kbd={allowKey && hints ? "⌘⏎" : undefined} disabled={p.busy || p.allowDisabled} aria-disabled={held || undefined}
             onClick={allow} data-testid={p.allowTestId ?? "ask-allow"}>
-            {hasRows && !irreversible ? t("kit.step.confirm") : p.allowLabel ?? t("kit.allow")}
+            {chosen ? p.yesLabels?.[chosen] ?? t(`cards.yes.${chosen}`) : p.allowLabel ?? t("kit.allow")}
           </Button>
         </div>
         {p.extra}
@@ -329,7 +338,7 @@ export function AskCard(p: AskCardProps) {
           </Button>
         )}
       </div>
-      {p.extra}
+      {p.extra}{p.note}
       {p.onOpenContext && (
         <button type="button" onClick={p.onOpenContext}
           className="mx-auto inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground">

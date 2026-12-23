@@ -35,7 +35,7 @@ describe("the ask slot", () => {
     expect(send).toHaveBeenCalledWith({ type: "confirm_run_command", call_id: "c1" });
     // the next one moves up; its risk line is read from the script
     expect(screen.getByTestId("action-card")).toBeInTheDocument();
-    expect(screen.getByTestId("ask-risk")).toHaveTextContent("kit.riskLine");
+    expect(screen.getByTestId("ask-risk")).toHaveTextContent("cards.script.will");
     act(() => { vi.advanceTimersByTime(500); });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(send).toHaveBeenLastCalledWith({ type: "cancel_action", call_id: "a1" });

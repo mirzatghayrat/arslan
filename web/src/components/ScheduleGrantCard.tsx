@@ -87,9 +87,11 @@ export default function ScheduleGrantCard({ callId, name, when, prompt, backgrou
                 { icon: lineIcon(Eye), text: <span data-testid="schedule-unattended">{t("schedgrant.unattended")}</span> }]}
       // "In this conversation" lets it create ANY scheduled task here without asking (the grant's target is every schedule).
       options={<ScopeChoice options={options} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
-        conversationLabel={t("schedgrant.anyTask")} subSession={subSession} testId="schedule-choice" />}
-      extra={<DeclineNote testId="schedule-note" disabled={busy}
+        conversationLabel={t("schedgrant.anyTask")} subSession={subSession} onceLine={t("cards.schedule.onceLine")} testId="schedule-choice" />}
+      note={<DeclineNote testId="schedule-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(callId, note) : onCancel(callId))} />}
+      // "Allow once" would read as one run of the task.
+      yesLabels={{ once: t("cards.schedule.yes"), conversation: t("cards.schedule.yesChat"), subSession: t("cards.schedule.yesSub") }}
       expiresAt={expiresAt} queue={queue} busy={busy} onOpenContext={onOpenContext}
       allowDisabled={scopeToSend(options, scope, alwaysLabel) === undefined}
       allowLabel={t("schedgrant.allow")} declineLabel={t("schedgrant.deny")}

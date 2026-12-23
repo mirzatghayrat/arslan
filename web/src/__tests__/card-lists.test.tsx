@@ -184,6 +184,7 @@ describe("a window's card and a job's card of the same kind", () => {
     frame(RULE("w1"));
     frame(RULE("j1", { background: true }));
     settle();
+    for (const i of [0, 1]) fireEvent.click(within(at(i)).getByTestId("runcmd-note-open"));
     fireEvent.change(within(at(1)).getByTestId("runcmd-note-input"), { target: { value: "draft on the job's" } });
     const input = () => within(at(0)).getByTestId("runcmd-note-input");
     expect(["spellcheck", "autocorrect", "autocapitalize"].map((a) => input().getAttribute(a))).toEqual(["false", "off", "off"]);  // #1253: typed text reaches the model as typed

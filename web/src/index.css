@@ -1125,6 +1125,19 @@ button:disabled {
     linear-gradient(145deg, #66666e, #3a3a40);
   box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.28), inset 0 0 5px rgba(255, 255, 255, 0.2), 0 1px 3px rgba(0, 0, 0, 0.2);
 }
+/* How long a yes lasts: equal buttons; the chosen one is pressed in, not raised. */
+.scope-pick {
+  display: flex; flex: 1; align-items: center; justify-content: center; min-height: 36px; padding: 6px 10px; border-radius: 10px;
+  border: 1px solid var(--border); color: var(--muted-foreground); text-align: center; font-size: 13px; line-height: 18px;
+  transition: background-color 120ms, color 120ms;
+}
+.scope-pick:hover { color: var(--foreground); }
+[data-selected] > .scope-pick {
+  border-color: transparent; background: #ececec; color: var(--foreground); font-weight: 600;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.13), inset 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+}
+.dark [data-selected] > .scope-pick { background: #121212; box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.6), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16); }
+input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outline-offset: 2px; }
 .shadow-card { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px -8px rgba(0, 0, 0, 0.1); }
 @keyframes card-unfold {
   from { opacity: 0; clip-path: inset(0 -24px 60% -24px round 16px); }

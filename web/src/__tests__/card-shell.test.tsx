@@ -10,6 +10,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 import { AskCard } from "../components/kit";
+import ActionApprovalCard from "../components/ActionApprovalCard";
 import RunCommandCard from "../components/RunCommandCard";
 import ScheduleGrantCard from "../components/ScheduleGrantCard";
 import WorkspaceWriteCard from "../components/WorkspaceWriteCard";
@@ -115,4 +116,51 @@ it("the cards' words exist in all six languages, with the same names in braces",
     ? [`${at}${k} ${(v.match(/\{\{\w+\}\}/g) ?? []).sort().join(",")}`] : flat(v as object, `${at}${k}.`));
   expect(Object.keys(cardMessages).sort()).toEqual(["de", "en", "es", "fr", "ja", "zh"]);
   for (const table of Object.values(cardMessages)) expect(flat(table)).toEqual(flat(cardMessages.en));
+});
+
+describe("how long a yes lasts", () => {
+  const ask = (props: object = {}) => step(<ActionApprovalCard kind="browser_site" target="example.com" detail="" permKind="site" options={["task", "conversation", "always"]}
+    alwaysLabel="example.com and its subdomains" onConfirm={noop} onCancel={noop} {...props} />);
+
+  it("the row keeps the height of its longest line, so choosing moves nothing, and only the chosen line can be read", () => {
+    ask();
+    const lines = Array.from(screen.getByTestId("action-scope-line").parentElement!.children);
+    expect(lines).toHaveLength(3);
+    for (const l of lines) expect(l).toHaveClass("[grid-area:1/1]");
+    expect(lines.map((l) => [l.classList.contains("invisible"), l.getAttribute("aria-hidden")])).toEqual([[false, null], [true, "true"], [true, "true"]]);
+  });
+
+  it("a new scheduled task's yes says it is created, never that something is allowed once", () => {
+    step(<ScheduleGrantCard callId="s" name="Digest" when="every: 86400" options={["once", "conversation"]} onConfirm={noop} onCancel={noop} />);
+    expect(screen.getByTestId("schedule-allow")).toHaveTextContent("cards.schedule.yes");
+    expect(screen.getByTestId("schedule-choice-line")).toHaveTextContent("cards.schedule.onceLine");
+    fireEvent.click(screen.getByTestId("schedule-choice-conversation"));
+    expect(screen.getByTestId("schedule-allow")).toHaveTextContent("cards.schedule.yesChat");
+  });
+
+  it("a card with one choice draws none, and its button keeps the name of the act", () => {
+    ask({ options: ["once"] });
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    expect(screen.getByTestId("action-allow")).toHaveTextContent("hands.allow");
+  });
+});
+
+describe("a script card", () => {
+  const script = (detail: string) => step(<ActionApprovalCard kind="mac_script" target="Notes" detail={detail} permKind="opaque" options={["once"]} onConfirm={noop} onCancel={noop} />);
+  const tinted = () => Array.from(screen.getByTestId("ask-code").querySelectorAll("[data-tint]"), (l) => l.textContent);
+
+  it("names every line that does something, tints exactly those, and folds none of them away", () => {
+    script(["tell app", "a", "b", "c", "d", "e", "f", "delete x", "send y", "end"].join("\n"));
+    expect(screen.getByTestId("ask-risk").textContent).toMatch(/"what\\":\\"kit\.risk\.delete\\",\\"lines\\":\\"8.*kit\.risk\.send\\",\\"lines\\":\\"9/);
+    expect(tinted()).toEqual(["8delete x", "9send y"]);
+  });
+
+  it("says that part of it can't be read, in the same place and weight, whatever else was found", () => {
+    script('delete x\nrun script "y"');
+    expect(screen.getByTestId("ask-risk").textContent).toMatch(/cards\.script\.will.*cards\.script\.also/);
+    cleanup();
+    script('run script "y"');
+    expect(screen.getByTestId("ask-risk")).toHaveTextContent("kit.riskUnknown");
+    expect(tinted()).toEqual([]);
+  });
 });

@@ -1,4 +1,5 @@
 import { Hand, ListChecks, LockKeyhole, Code2 } from "lucide-react";
+import CardGallery from "./CardGallery";
 import { AskCard, Button, CodeBox, ConfirmSheet, Dialog, Notice, ProposalRow, Tag } from "../../components/kit";
 import RunCommandCard from "../../components/RunCommandCard";
 import ActionApprovalCard from "../../components/ActionApprovalCard";
@@ -15,6 +16,7 @@ const deletes = (target: string) => ({ purpose: { key: "delete", params: { count
  * Not reachable in a production build (main.tsx gates it on import.meta.env.DEV).
  */
 export default function KitGallery() {
+  if (location.hash.includes("&asks")) return <CardGallery />;
   const noop = () => {};
   const icon = "h-[15px] w-[15px] shrink-0";
   // v0.1.66, the effect line (/#kit-gallery&effect, on its own for screenshots): the card to leave the sandbox as the

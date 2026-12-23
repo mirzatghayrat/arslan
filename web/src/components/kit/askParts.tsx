@@ -1,10 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { appleScriptRisk } from "../../lib/scriptRisk";
-import { ArrowUp, Pencil } from "lucide-react";
 import { useAnswerGuard } from "./guard";
-import { cardDrafts, useCardLook } from "./cardLook";
+import { ChosenScopeContext, cardDrafts, useCardLook } from "./cardLook";
 import { isolate } from "../../lib/outsideText";
 import { VERBATIM } from "../ComposerInput";
 
@@ -23,11 +22,23 @@ export function scriptRiskLine(code: string, t: TFunction): string | null {
   });
 }
 
+/** The same in the conversation: every effect with its own lines, and, whatever else was found, that part of the script can't be
+ *  read. An unmarked line is never said to be harmless. */
+export function scriptSentences(code: string, t: TFunction): string | null {
+  const r = appleScriptRisk(code);
+  if (!r) return null;
+  const at = r.effects.map((e) => t("cards.script.at", {
+    what: t(`kit.risk.${e}`), lines: r.found.filter((f) => f.effect === e).map((f) => f.line).join(", ") }));
+  return [at.length ? t("cards.script.will", { what: at.join(t("kit.riskJoin")) }) : "",
+          r.unknown ? t(at.length ? "cards.script.also" : "kit.riskUnknown") : ""].filter(Boolean).join(t("cards.stop")) + t("cards.end");
+}
+
 /** Fingerprints of another machine, for a person to compare against the machine itself. */
 export function Fingerprints({ label, list, testId }: { label: string; list: string[]; testId: string }) {
+  const step = useCardLook().look === "step";
   if (!list.length) return null;
   return (
-    <div data-testid={testId} className="flex flex-col gap-1 rounded-[10px] bg-surface-raised px-3 py-2.5">
+    <div data-testid={testId} className={`flex flex-col gap-1 ${step ? "" : "rounded-[10px] bg-surface-raised px-3 py-2.5"}`}>
       <span className="text-[12px] text-muted-foreground">{label}</span>
       {list.map((fp) => <code key={fp} className="break-all font-mono text-[11.5px] text-foreground">{fp}</code>)}
     </div>
@@ -100,7 +111,7 @@ export function offeredScopes(options: string[] | undefined, permKind?: string):
  *  yes will send (`scopeToSend`), so a value the card does not show ticks its default. One choice
  *  (or none) needs no picker, so nothing is drawn — except Always, which is drawn even alone: it
  *  is only ever sent by being picked where the person can see it. */
-export function ScopeChoice({ options, value, onChange, alwaysLabel, conversationLabel, conversationServer, stillAsks, subSession, testId = "ask-scope" }: {
+export function ScopeChoice({ options, value, onChange, alwaysLabel, conversationLabel, conversationServer, stillAsks, subSession, onceLine, testId = "ask-scope" }: {
   options: string[] | undefined; value: string; onChange: (v: string) => void; alwaysLabel?: string;
   /** What "In this conversation" covers when that is more than the request on the card (every command of its kind, any
    *  scheduled task, any file in the folder): said on the choice, as "Always" says its literal scope. */
@@ -110,7 +121,9 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
   /** That server's tool the yes doesn't cover, said on the same line. */
   stillAsks?: string;
   /** SUB3: a sub-session's card, shown in the conversation that started it: the grant is the sub-session's, not this one's. */
-  subSession?: boolean; testId?: string;
+  subSession?: boolean;
+  /** In the conversation: what this time only means on this card, when "asks again next time" doesn't say it. */
+  onceLine?: string; testId?: string;
 }) {
   const { t } = useTranslation();
   const name = useId();
@@ -143,19 +156,37 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
   useEffect(() => {
     if (draftId && ticked) cardDrafts.set(draftId, { ...cardDrafts.get(draftId), scope: ticked });
   }, [draftId, ticked]);
+  // Before the paint, so the row, its line and the card's yes change in one frame.
+  const noteChosen = useContext(ChosenScopeContext);
+  const chosenKey = ticked === "conversation" && subSession ? "subSession" : ticked ?? null;
+  useLayoutEffect(() => { noteChosen?.(rows ? chosenKey : null); return () => noteChosen?.(null); }, [noteChosen, rows, chosenKey]);
   if (!rows) return null;
   if (look.look === "step") {
-    // 0.1.66-final D3/D4 (board "卡 2"): one full-width row per choice; a click only selects it, nothing runs before "确认".
+    // v0.1.68: one row of equal buttons, and under it, always, what the chosen one covers in full. A click only chooses.
+    // Every line lies in the same place, so the card is as tall as the longest needs and no choice moves the answers.
+    const line = (o: string) => (o === "once" ? onceLine ?? t("cards.scope.onceLine") : words(o) + t("cards.end"));
+    const extra = (o: string) => (o === "conversation" && conversationServer
+      ? ` ${t("kit.scope.serverToolsCovers", { server: isolate(conversationServer) })}${stillAsks
+        ? ` ${t("kit.scope.serverToolsStillAsks", { tool: isolate(stillAsks) })}` : ""}` : "");
+    const short = (o: string) => t(`cards.scope.${o === "conversation" && subSession ? "subSession" : o}`);
     return (
-      <div role="radiogroup" aria-label={t("kit.scope.label")} data-testid={testId} className="flex flex-col">
-        {shown.map((o) => (
-          <label key={o} data-selected={ticked === o ? "true" : undefined}
-            className={`flex min-h-10 cursor-pointer items-center gap-2.5 rounded-[9px] px-2 py-1 text-[14px] hover:bg-surface-raised ${ticked === o ? "bg-surface-raised" : ""}`}>
-            <input type="radio" name={name} value={o} checked={ticked === o} onChange={() => { if (!guarded()) onChange(o); }}
-              data-testid={`${testId}-${o}`} className="accent-foreground" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{words(o)}{covers(o)}</span>
-          </label>
-        ))}
+      <div className="flex flex-col gap-2">
+        <div role="radiogroup" aria-label={t("kit.scope.label")} data-testid={testId} className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-1.5">
+          {shown.map((o) => (
+            <label key={o} data-selected={ticked === o ? "true" : undefined} className="relative flex cursor-pointer">
+              <input type="radio" name={name} value={o} checked={ticked === o} onChange={() => { if (!guarded()) onChange(o); }}
+                data-testid={`${testId}-${o}`} aria-label={`${short(o)}. ${line(o)}${extra(o)}`} className="sr-only" />
+              <span className="scope-pick">{short(o)}</span>
+            </label>
+          ))}
+        </div>
+        <div className="grid text-muted-foreground">
+          {shown.map((o) => (
+            <p key={o} data-testid={ticked === o ? `${testId}-line` : undefined} aria-hidden={ticked === o ? undefined : true}
+              className={`m-0 [grid-area:1/1] [overflow-wrap:anywhere] ${ticked === o ? "" : "invisible"}`}>
+              {line(o)}{extra(o) ? <span data-testid={ticked === o ? `${testId}-covers` : undefined}>{extra(o)}</span> : null}</p>
+          ))}
+        </div>
       </div>
     );
   }
@@ -218,9 +249,10 @@ export function DeclineNote({ onDeclineWithNote, disabled = false, testId = "ask
   const guarded = useAnswerGuard();                           // a note sent right after its card came up in a queue is not for it
   const look = useCardLook();
   const draftId = look.look === "step" ? look.callId : undefined;
-  const [open, setOpen] = useState(false);
-  // A card drawn again elsewhere keeps what was typed (cardDrafts).
+  // A card drawn again elsewhere keeps what was typed (cardDrafts), and shows it.
   const [note, setNoteState] = useState(() => (draftId ? cardDrafts.get(draftId)?.note ?? "" : ""));
+  const [open, setOpen] = useState(!!note);
+  const clicked = useRef(false);                               // the line takes the focus when it was opened, never by coming up
   const setNote = (text: string) => {
     setNoteState(text);
     if (draftId) cardDrafts.set(draftId, { ...cardDrafts.get(draftId), note: text });
@@ -231,6 +263,7 @@ export function DeclineNote({ onDeclineWithNote, disabled = false, testId = "ask
     if (wasOpen.current && !open) link.current?.focus();    // back where the user was
     wasOpen.current = open;
   }, [open]);
+  // In the conversation the link stands in the answers' row, on the left; opened, the line takes a row of its own above them.
   const step = look.look === "step";
   const send = () => { if (!disabled && !guarded()) onDeclineWithNote(note.trim()); };
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
@@ -243,44 +276,22 @@ export function DeclineNote({ onDeclineWithNote, disabled = false, testId = "ask
       if (!e.repeat) send();      // a held ⏎ says No once; its repeats are cancelled too, or the form would submit on each
     }
   };
-  if (step) {
-    // 0.1.66-final D3/D4: the window's conversation shows the line at once (pencil, placeholder, send arrow). ⏎ in it says No with
-    // the note, exactly as the opened line does elsewhere; esc leaves the field (it is never the card's esc). It takes no focus by
-    // itself: the card's focus stays where it starts (D7: on "取消").
-    const onStepKey = (e: KeyboardEvent<HTMLElement>) => {
-      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); (e.target as HTMLElement).blur?.(); }
-      else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) send(); }
-    };
-    return (
-      <form data-testid={testId} onKeyDown={onStepKey} onSubmit={(e) => { e.preventDefault(); send(); }}
-        className="mb-1.5 flex h-9 items-center gap-2.5 rounded-[9px] border border-border bg-surface-raised pl-3 pr-2">
-        <Pencil size={13} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-        <input {...VERBATIM} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500}
-          aria-label={t("kit.step.notePlaceholder")} placeholder={t("kit.step.notePlaceholder")} data-testid={`${testId}-input`}
-          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground" />
-        <button type="submit" disabled={disabled} data-testid={`${testId}-send`} aria-label={t("kit.noteSend")}
-          className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-surface disabled:opacity-40">
-          <ArrowUp size={11} aria-hidden="true" className="text-muted-foreground" />
-        </button>
-      </form>
-    );
-  }
   if (!open) {
     return (
-      <button ref={link} type="button" data-testid={`${testId}-open`} onClick={() => setOpen(true)}
-        className="mx-auto text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-        {t("kit.noteLink")}
+      <button ref={link} type="button" data-testid={`${testId}-open`} onClick={() => { clicked.current = true; setOpen(true); }}
+        className={step ? "min-h-9 text-left text-muted-foreground hover:text-foreground"
+          : "mx-auto text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"}>
+        {t(step ? "cards.else" : "kit.noteLink")}
       </button>
     );
   }
   return (
-    <form data-testid={testId} className="flex gap-2" onKeyDown={onKey} onSubmit={(e) => { e.preventDefault(); send(); }}>
-      <input autoFocus {...VERBATIM} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500}
+    <form data-testid={testId} className={`flex gap-2 ${step ? "basis-full" : ""}`} onKeyDown={onKey} onSubmit={(e) => { e.preventDefault(); send(); }}>
+      <input autoFocus={clicked.current} {...VERBATIM} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500}
         aria-label={t("kit.notePlaceholder")} placeholder={t("kit.notePlaceholder")} data-testid={`${testId}-input`}
-        className="min-w-0 flex-1 rounded-lg border border-border bg-surface-raised px-2.5 py-1.5 text-[13px]" />
+        className={`min-w-0 flex-1 border border-border px-2.5 py-1.5 text-[13px] ${step ? "h-9 rounded-[10px] bg-surface" : "rounded-lg bg-surface-raised"}`} />
       <button type="submit" disabled={disabled} data-testid={`${testId}-send`}
-        className="rounded-lg border border-border px-3 text-[13px] disabled:opacity-40">
+        className={`border border-border px-3 text-[13px] disabled:opacity-40 ${step ? "h-9 rounded-[10px] font-semibold hover:bg-fill" : "rounded-lg"}`}>
         {t("kit.noteSend")}
       </button>
     </form>

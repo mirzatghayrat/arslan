@@ -202,7 +202,7 @@ export function FoldedCardRow({ record }: { record: CardRecord }) {
     <div data-testid="card-folded" data-outcome={record.outcome} data-call={record.callId}
       className="flex min-h-[38px] items-center gap-3 px-1 text-[14px]">
       <span className="min-w-0 flex-1 truncate">{record.title ?? ""}</span>
-      <span data-testid="card-folded-result" className={`whitespace-nowrap text-[12.5px] ${record.outcome === "approved" ? "text-muted-foreground" : "text-ask"}`}>
+      <span data-testid="card-folded-result" className={`whitespace-nowrap text-[12.5px] text-muted-foreground`}>
         {result}</span>
     </div>
   );
@@ -260,7 +260,7 @@ export function WaitingJump({ callIds, placement }: { callIds: string[]; placeme
     .find((el) => el.dataset.waitingCard === callIds[0])?.scrollIntoView({ block: "center", behavior: "smooth" });
   return (
     <button type="button" data-testid="cards-waiting-jump" onClick={toOldest}
-      className="mx-auto flex min-h-8 items-center gap-2 rounded-full bg-ask-soft px-3.5 text-[13px] text-ask">
+      className="mx-auto flex min-h-8 items-center gap-2 rounded-full bg-info-soft px-3.5 text-[13px] text-info-strong">
       <ArrowDown size={12} aria-hidden="true" />{t("kit.step.waiting", { count: shown.length })}
     </button>
   );

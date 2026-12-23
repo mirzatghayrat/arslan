@@ -31,7 +31,7 @@ describe("card v2 in the chat", () => {
     render(<AskSlot send={send} />);
     frame({ ...RULE, expires_at: Date.now() / 1000 + 1800 });
     settle();
-    fireEvent.click(screen.getByLabelText('kit.step.scope.always:{"label":"deletes files"}'));
+    fireEvent.click(screen.getByLabelText('kit.step.scope.always:{"label":"deletes files"}', { exact: false }));
     fireEvent.keyDown(window, { key: "Enter", metaKey: true });
     expect(send.mock.calls).toStrictEqual([[{ type: "confirm_run_command", call_id: "c1", scope: "always" }]]);
   });
@@ -52,6 +52,7 @@ describe("card v2 in the chat", () => {
     render(<AskSlot send={send} />);
     frame({ type: "propose_schedule", call_id: "s1", name: "digest", when: "every: 86400", options: ["once", "conversation"] });
     settle();
+    fireEvent.click(screen.getByTestId("schedule-note-open"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "weekly is enough" } });
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", metaKey: true });
     expect(send.mock.calls.at(-1)).toStrictEqual([{ type: "cancel_schedule", call_id: "s1", note: "weekly is enough" }]);
@@ -289,7 +290,10 @@ describe("a choice never carries from one ask to another", () => {
     frame({ ...RULE, call_id: "c1" });
     frame({ ...RULE, call_id: "c2" });
     settle();
+    fireEvent.click(at(0).getByTestId("runcmd-note-open"));
     fireEvent.change(at(0).getByTestId("runcmd-note-input"), { target: { value: "for the first one" } });
+    expect(at(1).queryByTestId("runcmd-note-input")).toBeNull();
+    fireEvent.click(at(1).getByTestId("runcmd-note-open"));
     expect(at(1).getByTestId("runcmd-note-input")).toHaveValue("");
   });
 
@@ -336,7 +340,7 @@ describe("each card is given its frame's fields by the slot", () => {
     render(<AskSlot send={send} />);
     frame(make);
     settle();
-    fireEvent.click(screen.getByLabelText(`kit.step.scope.always:{"label":"${label}"}`));
+    fireEvent.click(screen.getByLabelText(`kit.step.scope.always:{"label":"${label}"}`, { exact: false }));
     fireEvent.click(screen.getByTestId(allow));
     expect(send.mock.calls).toStrictEqual([[{ type, call_id: "k", scope: "always" }]]);
     expect(screen.queryByTestId("ask-slot")).toBeNull();                      // answered: it leaves
@@ -347,6 +351,7 @@ describe("each card is given its frame's fields by the slot", () => {
     render(<AskSlot send={send} />);
     frame(make);
     settle();
+    fireEvent.click(screen.getByTestId(`${note}-open`));
     fireEvent.change(screen.getByTestId(`${note}-input`), { target: { value: "use the other one" } });
     fireEvent.click(screen.getByTestId(`${note}-send`));
     expect(send.mock.calls.at(-1)).toStrictEqual([{ type: cancel, call_id: "k", note: "use the other one" }]);
@@ -461,7 +466,7 @@ describe("an answer given in the chat is never in flight", () => {
     for (let answered = 0; answered < cards.length; answered++) {
       const [, allow, note] = cards.find(([card]) => at(0).queryByTestId(card))!;
       expect(at(0).getByTestId(allow)).toBeEnabled();
-      expect(at(0).getByTestId(`${note}-send`)).toBeEnabled();
+      expect(at(0).getByTestId(`${note}-open`)).toBeEnabled();
       fireEvent.click(at(0).getByTestId(allow));
       settle();                                                          // the next card answers once the guard has run out
     }
@@ -483,7 +488,8 @@ describe("after the note answers a card", () => {
       render(<><AskSlot send={send} /><input id={id} data-testid="composer" /></>);
       frame({ ...RULE });
       settle();
-      screen.getByTestId("runcmd-note-input").focus();
+      fireEvent.click(screen.getByTestId("runcmd-note-open"));
+      expect(screen.getByTestId("runcmd-note-input")).toHaveFocus();
       fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "use git rm" } });
       answer();
       expect(send.mock.calls).toStrictEqual([[{ type: "cancel_run_command", call_id: "c1", note: "use git rm" }]]);
@@ -512,6 +518,7 @@ describe("after the note answers a card", () => {
     render(<AskSlot send={send} />);
     frame({ ...RULE });
     settle();
+    fireEvent.click(screen.getByTestId("runcmd-note-open"));
     fireEvent.change(screen.getByTestId("runcmd-note-input"), { target: { value: "no" } });
     fireEvent.click(screen.getByTestId("runcmd-note-send"));
     expect(send).toHaveBeenCalledWith({ type: "cancel_run_command", call_id: "c1", note: "no" });

@@ -137,11 +137,12 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
     ...(others.length !== 1 && (others.length > 1 || !actions.includes("delete")) ? [{ key: "other", items: actions.includes("delete") && !deleted.length ? [] : rest }] : []),
   ].filter((l) => l.items.length);
   const riskText = risk.keys.map(k => t(`runcmd.risk.${k.key}`, k.params)).join(t(step ? "cards.stop" : "kit.riskJoin")) + (step ? t("cards.end") : "");
+  // In the conversation a background job is the card's tag and the other machine leads its risk line, so neither is said twice.
   const context = [
-    ...(background ? [{ icon: lineIcon(Terminal), text: <span data-testid="runcmd-background">{t("jobs.askingBadge")}</span> }] : []),
+    ...(background && !step ? [{ icon: lineIcon(Terminal), text: <span data-testid="runcmd-background">{t("jobs.askingBadge")}</span> }] : []),
     ...(sandbox ? [{ icon: lineIcon(ShieldAlert), text: <span data-testid="runcmd-sandbox-note">
       {t("runcmd.sandboxOutsideNote")}</span> }] : []),
-    ...(isRemote ? [{ icon: lineIcon(Globe2), text: <span data-testid="runcmd-remote-note">{t("runcmd.remoteWarning")}</span> }] : []),
+    ...(isRemote && !step ? [{ icon: lineIcon(Globe2), text: <span data-testid="runcmd-remote-note">{t("runcmd.remoteWarning")}</span> }] : []),
   ];
   return (
     <AskCard testId="runcmd-card" icon={isRemote ? Server : Terminal} attrs={isRemote ? { "data-remote": "true" } : undefined}
@@ -178,7 +179,7 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
       options={v2 ? <ScopeChoice options={offered} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
         conversationLabel={permKind === "command" ? alwaysLabel : undefined} subSession={subSession} testId="runcmd-scope" />
         : null}
-      extra={v2 ? <DeclineNote testId="runcmd-note" disabled={busy}
+      note={v2 ? <DeclineNote testId="runcmd-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(callId, note) : onCancel(callId))} /> : undefined}
       destructive={RED_KINDS.has(permKind ?? "")}
       expiresAt={expiresAt} queue={queue} busy={busy} onOpenContext={onOpenContext}

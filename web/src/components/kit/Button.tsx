@@ -33,7 +33,7 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 /** The one button of the surface kit (0.1.55): sentence case, system font, no uppercase mono. */
 export function Button({ tone = "secondary", size = "md", kbd, grow, className = "", children, style, ...rest }: Props) {
-  const sizing = size === "sm" ? "h-[26px] px-2.5 text-[12px] rounded-lg" : size === "card" ? "h-9 px-3.5 text-[13px] rounded-[10px] @max-[26rem]:flex-1" : "h-10 px-4 text-[14px] rounded-[10px]";
+  const sizing = size === "sm" ? "h-[26px] px-2.5 text-[12px] rounded-lg" : size === "card" ? "min-h-9 px-3.5 text-[13px] rounded-[10px] @max-[26rem]:flex-1 @max-[26rem]:whitespace-normal" : "h-10 px-4 text-[14px] rounded-[10px]";
   return (
     <button type="button" {...rest}
       style={grow ? { flex: grow, ...style } : style}

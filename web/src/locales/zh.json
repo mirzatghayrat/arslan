@@ -1270,8 +1270,6 @@
     "hideCommand": "收起命令",
     "touchesMore": "还有 {{count}} 个",
     "step": {
-      "confirm": "确认",
-      "cancel": "取消",
       "do": {
         "delete": "删除这一次",
         "send": "发送",
@@ -1288,7 +1286,6 @@
         "upload": "会传到：",
         "other": "会作用于："
       },
-      "notePlaceholder": "不行，告诉 Arslan 该怎么做…",
       "fromJob": "后台作业",
       "waiting_one": "有 {{count}} 步在等你确认",
       "waiting_other": "有 {{count}} 步在等你确认",
