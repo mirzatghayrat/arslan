@@ -799,6 +799,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                                                    source=message_source(data),
                                                    from_side_chat=_from_side_chat(data),
                                                    said_at=data.get("_said_at"),
+                                                   came_in=protocol.came_in(data),
                                                    confirm_command=confirm_command,
                                                    confirm_workspace_write=confirm_workspace_write,
                                                    confirm_schedule=confirm_schedule),

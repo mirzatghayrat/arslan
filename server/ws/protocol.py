@@ -4,6 +4,13 @@ from __future__ import annotations
 from typing import Any
 
 
+def came_in(frame: dict[str, Any]) -> str | None:
+    """How the user's message came in (`ArslanMessage.came_in`), as the client that sent this `user_message` says. Only
+    the exact known values are taken; anything else, or nothing, is not known."""
+    said = frame.get("came_in")
+    return said if said in ("typed", "pasted", "spoken") else None
+
+
 def stream_start(message_id: int, run_id: int | None = None) -> dict[str, Any]:
     # run_id (S3-M1): only on recorded runs — the cancel target for POST /runs/{id}/cancel.
     # Key omitted when unset so unrecorded streams stay byte-identical.

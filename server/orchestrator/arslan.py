@@ -298,6 +298,7 @@ async def handle_user_message(
     source: str | None = None,
     from_side_chat: str | None = None,
     said_at: datetime | None = None,
+    came_in: str | None = None,
 ) -> None:
     """Process one user turn end-to-end, emitting event dicts for the transport layer.
     `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone.
@@ -306,9 +307,11 @@ async def handle_user_message(
     never the user's (`net_policy._named`), and framed (`untrusted.brought_back`), so every later turn reading it
     starts marked, as for a sub-session's brief; its own answer starts marked, recording them as outside content's,
     and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`).
-    `said_at`: when the user sent it (`memory.add_message`)."""
+    `said_at`: when the user sent it (`memory.add_message`). `came_in`: how (`ArslanMessage.came_in`); not known when it
+    is stored as `side_chats.BACK_SOURCE`, whose text isn't the user's."""
     from server.services import side_chats
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
+    came_in = None if back else came_in
     # 1. persist the user turn. D4: its pictures are saved with the conversation first, and the model's copy names
     #    where (`persisted_user_text`); the window's copy names the files only. Never base64 in the Text column.
     saved = await asyncio.to_thread(pasted_images.save, conversation_id, images) if images else []
@@ -320,7 +323,7 @@ async def handle_user_message(
                                                      **({"display_content": stored_text}
                                                         if framed or context_text != stored_text else {}),
                                                      source=side_chats.BACK_SOURCE if back else source,
-                                                     said_at=said_at)
+                                                     said_at=said_at, came_in=came_in)
     except BaseException:
         # Never stored (the conversation was deleted meanwhile): nothing names them. A cancel can also arrive after the
         # row was committed; then the message names them and they stay.
@@ -335,7 +338,7 @@ async def handle_user_message(
         emit(protocol.message(source_message_id, stored_text, "user") | {"source": "phone"})
     from server.services.task_context import source_message
     source_message(source_message_id)
-    if not images and await _goal_command(conversation_id, user_message, emit, source=source):
+    if not images and await _goal_command(conversation_id, user_message, emit, source=source, came_in=came_in):
         return
     from server.services import personal_context, task_context
     active_context = personal_context.current()
@@ -374,7 +377,8 @@ async def handle_user_message(
                       run_id=reply["run"], notice=not back)
 
 
-async def _goal_command(conversation_id: str, user_message: str, emit: EventSink, *, source: str | None) -> bool:
+async def _goal_command(conversation_id: str, user_message: str, emit: EventSink, *, source: str | None,
+                        came_in: str | None) -> bool:
     """L7-3: `/goal`, parsed here and nowhere else (never in `_handle_answer`, so a scheduled prompt or a resumed
     instruction stays plain text), before any model call, and only with the `goal_mode` setting on (the one place
     it is read). The reply is one host line, as the turn's run. False: not a `/goal` command, the turn goes on."""
@@ -389,7 +393,7 @@ async def _goal_command(conversation_id: str, user_message: str, emit: EventSink
 
     async def body(run_emit):
         # L7-5h: the window shows "drafting the checks" with a Cancel (the run's own stop) while the draft is asked.
-        line = await goal_command.handle(conversation_id, rest, source=source,
+        line = await goal_command.handle(conversation_id, rest, source=source, came_in=came_in,
                                          drafting=lambda: run_emit({"type": "goal_drafting"}))
         run_emit({"type": "stream_chunk", "content": line})
         run_emit({"type": "stream_end", "message_id": await memory.add_message(conversation_id, "arslan", line)})
