@@ -13,6 +13,7 @@ one does (#761's review).
 import json
 import types
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 import pytest
@@ -26,6 +27,7 @@ from server.services import (
     approvals,
     command_sandbox,
     permission_store,
+    move_to_trash,
     permissions,
     task_service,
 )
@@ -102,6 +104,19 @@ def _plan(env):
     async def plan(_conversation_id):
         return "plan"
     env.monkeypatch.setattr(permissions, "_chosen", plan)
+
+
+def _every_step(env):
+    async def ask(_conversation_id):
+        return "ask"
+    env.monkeypatch.setattr(permissions, "_chosen", ask)
+
+
+def _every_step_of_a_file_that_is_there(env):
+    """The delete gate asks only about what would move. Nothing here does: the executor is a stand-in."""
+    _every_step(env)
+    env.monkeypatch.setattr(move_to_trash, "judge", lambda _paths, _work, _for_card=False: [
+        move_to_trash.Judged("a.md", move_to_trash.INSIDE, path=Path(__file__))])
 
 
 def _plan_command(env):
@@ -217,7 +232,7 @@ def _ssh_unreachable(env):
 
 BUDGET = Gate("budget", _spent, BudgetExceeded, before_frame=True)
 CREDENTIALS = Gate("credentials", _secret,
-                   "Credentials cannot be passed as ordinary tool arguments. Use an approved connection.",
+                   "This step did not run: its arguments hold what looks like a value in a field named like a password",
                    before_frame=True)
 UNAVAILABLE = Gate("unavailable", _not_live, "is not available to you; you may escalate a need instead")
 COMMON = [BUDGET, CREDENTIALS, UNAVAILABLE]
@@ -244,6 +259,9 @@ CHAINS = {
              "available on this channel"),
         WRITE_DECLINED]),
     "edit_file": ({"path": "a.md"}, [*COMMON, PLAN, WRITE_DECLINED]),
+    "move_to_trash": ({"paths": ["a.md"], "why": "x"}, [
+        *COMMON, PLAN,
+        Gate("every step asks", _every_step_of_a_file_that_is_there, "Nothing was moved. ")]),
     "schedule_task": ({"name": "n", "when": "every: 3600", "prompt": "p"}, [
         *COMMON, PLAN,
         Gate("no schedule card", _no_schedule_card, "scheduling needs your permission, which is not available on "
@@ -385,11 +403,11 @@ async def test_a_former_eval_id_gets_the_live_gates(monkeypatch):
     assert approved.cards == ["write"] and approved.ran == ["write_file"], outcome
 
 
-@pytest.mark.parametrize("gate,recorded_args,counted", [(CREDENTIALS, {}, 1), (UNAVAILABLE, {"q": 1}, 1)])
+@pytest.mark.parametrize("gate,recorded_args,counted", [(CREDENTIALS, {}, 0), (UNAVAILABLE, {"q": 1}, 1)])
 async def test_what_a_refusal_records(gate, recorded_args, counted, monkeypatch):
-    """A credentials refusal records no arguments, in the trace and in the call's own text. The rest record the call
-    as it came. Each counts against an MCP tool's streak. (The helpers' scope refusal, which recorded none and didn't
-    count, went with the helpers in v0.1.64 SUB6.)"""
+    """A credentials refusal records no arguments, in the trace and in the call's own text, and says it never ran, so
+    it isn't a failure of the MCP server. The rest record the call as it came and count against its streak. (The
+    helpers' scope refusal, which recorded none and didn't count, went with the helpers in v0.1.64 SUB6.)"""
     env = _Env("mcp_1__lookup", {"q": 1}, monkeypatch)
     gate.trip(env)
     await _outcome(env)

@@ -39,7 +39,7 @@ const sidebarProps = (over: Partial<React.ComponentProps<typeof Sidebar>> = {}):
   threads: [], activeThreadId: "", onSelectThread: vi.fn(), onAddThread: vi.fn(), activeSection: "arslan", onChangeSection: vi.fn(),
   onArchiveThread: vi.fn(), onUnarchiveThread: vi.fn(), onDeleteThread: vi.fn(), backendStatus: "online", ...over,
 });
-const NAMES: Record<string, string> = { en: "Progress", zh: "进展", ja: "進捗", de: "Fortschritt", es: "Progreso", fr: "Avancement" };
+const NAMES: Record<string, string> = { en: "Progress", zh: "进度", ja: "進捗", de: "Fortschritt", es: "Progreso", fr: "Avancement" };
 const OLD_NAMES: Record<string, string[]> = { en: ["Activity"], zh: ["活动", "动态"], ja: ["アクティビティ"], de: ["Aktivität"],
   es: ["Actividad"], fr: ["Activité"] };
 

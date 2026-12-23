@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import delete, func, select, text
 
@@ -222,10 +223,30 @@ async def _commit_take_back(run_id: int, bound: int) -> dict:
     return out
 
 
+async def _keep_digests(db, turn: _Turn) -> None:
+    """What the undone messages said, as keyed digests, never the words. Sent again after a memory from this conversation
+    was deleted, the same words must not bring it back, and the messages that would tell them are gone
+    (turn_facts._around_the_deletes). An undo alone stops nothing: a digest counts up to the newest delete only."""
+    from sqlalchemy.dialects.sqlite import insert
+
+    from server.db.models import MemorySuppression
+    from server.services.memory_history import sent_before_a_delete
+    from server.services.memory_repository import MemoryRepository
+    from server.services.turn_facts import words_key
+    for content, at, late in (await db.execute(select(
+            ArslanMessage.content, ArslanMessage.timestamp, sent_before_a_delete()).where(
+            ArslanMessage.id.in_(turn.users)))).all():
+        await db.execute(insert(MemorySuppression).values(
+            source_kind="undone_words", source_id=await MemoryRepository(db).digest(words_key(content)),
+            entry_id=turn.conversation_id, cutoff_at=datetime.min if late or at is None else at,
+            created_at=datetime.utcnow()).on_conflict_do_nothing())
+
+
 async def _take_back(db, turn: _Turn) -> dict:
     from server.services.memory_repository import MemoryRepository
     cid = turn.conversation_id
     facts = await MemoryRepository(db).forget_turns(cid, set(turn.users), turn.runs)
+    await _keep_digests(db, turn)
     first_at = await db.scalar(select(ArslanMessage.timestamp).where(ArslanMessage.id == turn.first))
     await db.execute(delete(ConversationEvent).where(
         ConversationEvent.conversation_id == cid, ConversationEvent.kind == "memory",

@@ -85,7 +85,9 @@ export default function DotMark({ mark, size = 22, className = "", testId }: {
     }
     const sight = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((seen) => {
       m.seen = seen[seen.length - 1]!.isIntersecting;
-      if (m.seen) wake();
+      if (!m.seen) return;
+      paint(m, performance.now() / 1000);         // one that doesn't move, first shown while hidden, has no picture yet
+      wake();
     });
     sight?.observe(canvas);
     paint(m, performance.now() / 1000);

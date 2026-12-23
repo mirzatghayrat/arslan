@@ -33,7 +33,7 @@ describe("a reloaded plan card", () => {
     render(<ProcessList runId={9} live={[]} />);
     expect(await screen.findByTestId("plan-stopped")).toHaveTextContent("process.stoppedNoChange");
     expect(screen.getByTestId("plan-unfinished")).toBeTruthy();
-    expect(document.querySelector(".animate-spin")).toBeNull();
+    expect(screen.queryByTestId("plan-dots")).toBeNull();
   });
 
   it("shows no stopped line for a run that finished", async () => {

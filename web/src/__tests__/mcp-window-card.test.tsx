@@ -29,6 +29,9 @@ function show(frame: object) {
   return send;
 }
 const rows = () => (screen.queryAllByRole("radio") as HTMLInputElement[]).map((r) => [r.value, r.checked]);
+/** A choice as it is read out: its short name and all it covers. */
+const spoken = (scope: string) => screen.getByTestId(`action-scope-${scope}`).getAttribute("aria-label");
+const line = () => screen.getByTestId("action-scope-line");
 const sent = (send: ReturnType<typeof vi.fn>) => send.mock.calls.map(([f]) => f);
 const MODES = [["ask", ["once", "conversation"]], ["ask_risky", ["once", "conversation"]], ["full_access", ["conversation", "once"]]] as const;
 
@@ -43,11 +46,14 @@ describe.each(MODES)("an MCP server's tool that may delete, in %s", (mode, order
       expect(card).toHaveTextContent(tool === "marked" ? "The server says it may change or delete things"
         : "The server doesn’t say whether it changes or deletes things");
       expect(rows()).toEqual(order.map((o, i) => [o, i === 0]));
-      expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent(
-        "Don't ask again in this conversation for \u2068files\u2069’s tools like this");
-      expect(screen.getByTestId("action-scope-covers")).toHaveTextContent(
-        "Covers every \u2068files\u2069 tool not marked harmless, with any arguments, used yet or not.");
-      expect(screen.getByTestId("action-scope-once").parentElement).toHaveTextContent("Just this once");
+      const covers = ["Don't ask again in this conversation for \u2068files\u2069’s tools like this",
+        "Covers every \u2068files\u2069 tool not marked harmless, with any arguments, used yet or not."];
+      for (const words of covers) expect(spoken("conversation")).toContain(words);
+      expect(spoken("once")).toBe("Just once. Asks again next time.");
+      // What the chosen one covers is on the card, and the red button says which it is.
+      if (order[0] === "conversation") for (const words of covers) expect(line()).toHaveTextContent(words);
+      else expect(line()).toHaveTextContent("Asks again next time.");
+      expect(screen.getByTestId("action-allow")).toHaveTextContent(order[0] === "once" ? "Allow once" : "Allow in this chat");
       fireEvent.click(screen.getByTestId("action-allow"));
       expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: order[0] }]);
     });
@@ -77,8 +83,7 @@ describe.each(MODES)("an MCP server's tool that may delete, in %s", (mode, order
       show(FRAMES[`${mode}-marked`]);
       for (const key of ["serverTools", "serverToolsCovers"]) {
         expect(i18n.exists(`kit.scope.${key}`, { lng: lang, fallbackLng: false } as never)).toBe(true);
-        expect(screen.getByTestId("action-scope-conversation").parentElement, lang).toHaveTextContent(
-          String(i18n.t(`kit.scope.${key}`, { server: "\u2068files\u2069" })));
+        expect(spoken("conversation"), lang).toContain(String(i18n.t(`kit.scope.${key}`, { server: "\u2068files\u2069" })));
       }
       cleanup();
       useArslanStore.setState(initialArslanState(), true);
@@ -124,17 +129,18 @@ describe("the choice the server starts a card on (`preselect`)", () => {
   it("a frame from before both fields is as it was: this time, and what the yes covers is said", () => {
     show({ ...FRAMES["ask-marked"], server_name: undefined });
     expect(rows()).toEqual([["once", true], ["conversation", false]]);
-    expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent("any of this server’s tools that may delete");
+    expect(spoken("conversation")).toContain("any of this server’s tools that may delete");
     expect(screen.queryByTestId("action-scope-covers")).toBeNull();
   });
   it("a sub-session's card says it is the sub-session's", () => {
     show({ ...frame, sub_session: true });
-    expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent("Don't ask again in this sub-session for");
-    expect(screen.getByTestId("action-scope")).not.toHaveTextContent(/conversation/);
+    expect(line()).toHaveTextContent("Don't ask again in this sub-session for");
+    expect(spoken("conversation")).not.toMatch(/conversation|this chat/);
+    expect(screen.getByTestId("action-allow")).toHaveTextContent("Allow in this sub-session");
   });
   it("a server's name can't change the words around it", () => {
     show({ ...frame, server_name: "{{server}} $t(kit.allow) <b>\u202Ex" });
-    const words = screen.getByTestId("action-scope-conversation").parentElement!;
+    const words = line();
     expect(words).toHaveTextContent("Don't ask again in this conversation for \u2068{{server}} $t(kit.allow) <b>x\u2069’s tools like this");
     expect(words.querySelector("b")).toBeNull();
   });
@@ -215,6 +221,32 @@ function draw(times = 1, each = () => {}) {
     for (const cb of frames.splice(0)) cb(now);
   }
 }
+
+describe("a script whose sentence names lines", () => {
+  const script = (detail: string) => ({ type: "propose_action", kind: "mac_script", perm_kind: "opaque", target: "Notes", detail, title: "t", options: ["once"] });
+  afterEach(() => { vi.unstubAllGlobals(); delete (Element.prototype as Partial<Element>).scrollIntoView; });
+  const allow = () => fireEvent.click(screen.getByTestId("action-allow"));
+
+  it("taller than the window, a yes waits until all of it has been on screen", () => {
+    place(768 - 1200 - 100, 1200);
+    const send = show(script(`${"set x to 1\n".repeat(38)}delete y\nend`));
+    draw(10);
+    allow();
+    expect(moved).toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    draw(10);
+    allow();
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+  });
+
+  it("one that names none is answered as before", () => {
+    place(768 - 1200 - 100, 1200);
+    const send = show(script("set x to 1\nend"));
+    draw(10);
+    allow();
+    expect(sent(send)).toHaveLength(1);
+  });
+});
 
 describe("a code card taller than the window", () => {
   const frame = FRAMES["ask_risky-code"];
@@ -360,7 +392,7 @@ describe("an ordinary MCP tool's card is as it was", () => {
     const send = show(FRAMES[`${mode}-ordinary`]);
     expect(screen.getByTestId("action-card").dataset.irreversible).toBeUndefined();
     expect(rows()).toEqual([["once", false], ["conversation", true]]);
-    expect(screen.getByTestId("action-scope-conversation").parentElement).toHaveTextContent("any use of this tool, with any arguments");
+    expect(line()).toHaveTextContent("any use of this tool, with any arguments");
     fireEvent.click(screen.getByTestId("action-allow"));
     expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "conversation" }]);
   });

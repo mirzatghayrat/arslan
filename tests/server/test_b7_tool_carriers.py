@@ -28,6 +28,7 @@ NO_STORED_TEXT = {
     # Files and commands on disk.
     "attach_file": "disk", "edit_file": "disk", "list_dir": "disk", "read_file": "disk", "search_files": "disk",
     "write_file": "disk", "run_command": "disk", "run_python": "disk", "render_chart": "disk", "verify": "disk",
+    "move_to_trash": "disk",
     # Other machines.
     "ssh_probe": "remote", "ssh_run": "remote", "scan_local_network": "remote", "enroll_node": "remote",
     "list_nodes": "remote",

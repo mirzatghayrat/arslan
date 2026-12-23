@@ -164,6 +164,19 @@ final class FrameMapperTests: XCTestCase {
         XCTAssertFalse(with.joined().contains("Summarise my inbox"), "the task's text never reaches the phone")
     }
 
+    /// The delete tool's card lists paths for the Mac window only: the phone gets its sentence and can't approve it.
+    func testTheDeleteCardsListStaysOnTheMac() throws {
+        let frame: [String: Any] = ["type": "propose_action", "call_id": "t1", "kind": "trash", "perm_kind": "trash", "detail": "",
+                                    "target": "Move 1 item (2 KB) to the Trash?", "title": "Move 1 item (2 KB) to the Trash?",
+                                    "phone_can_approve": false, "options": ["once"],
+                                    "items": [["size": "2 KB", "date": "2026-01-01", "path": "~/Documents/s3cret.txt"]]]
+        let sent = FrameMapper(conversationID: "c1").phoneMessages(for: frame, now: t0)
+        XCTAssertEqual(sent.first?.body["action"] as? String, "Move 1 item (2 KB) to the Trash?")
+        XCTAssertEqual(sent.first?.body["phone_can_approve"] as? Bool, false)
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: sent.map(\.body)), as: UTF8.self)
+        XCTAssertFalse(text.contains("s3cret"))
+    }
+
     func testV2CardsUseTheirTitleRiskAndExpiry() throws {
         let m = FrameMapper(conversationID: "c1")
         let at = 1_790_987_400.75                        // the Mac sends Unix seconds as a float

@@ -1114,6 +1114,38 @@ button:disabled {
 }
 
 /* 0.1.55: the one slot for asking cards (AskQueue) — above the composer, centred. */
+/* v0.1.68: an asking card in the conversation. The tile is one pane of dark grey frosted glass drawn with gradients alone.
+   The card opens in place: its full height is there from the first frame (only opacity and clip move, so what is around it
+   and the seen-whole count stay put), and it is done well inside the 500 ms that hold every answer (kit/guard.ts). */
+.card-tile {
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; color: #fff;
+  background:
+    radial-gradient(circle at 20% 6%, rgba(255, 255, 255, 0.46), transparent 46%),
+    radial-gradient(circle at 88% 98%, rgba(255, 255, 255, 0.24), transparent 42%),
+    linear-gradient(145deg, #66666e, #3a3a40);
+  box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.28), inset 0 0 5px rgba(255, 255, 255, 0.2), 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+/* How long a yes lasts: equal buttons; the chosen one is pressed in, not raised. */
+.scope-pick {
+  display: flex; flex: 1; align-items: center; justify-content: center; min-height: 36px; padding: 6px 10px; border-radius: 10px;
+  border: 1px solid var(--border); color: var(--muted-foreground); text-align: center; font-size: 13px; line-height: 18px;
+  transition: background-color 120ms, color 120ms;
+}
+.scope-pick:hover { color: var(--foreground); }
+[data-selected] > .scope-pick {
+  border-color: transparent; background: #ececec; color: var(--foreground); font-weight: 600;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.13), inset 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+}
+.dark [data-selected] > .scope-pick { background: #121212; box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.6), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16); }
+input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outline-offset: 2px; }
+.shadow-card { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px -8px rgba(0, 0, 0, 0.1); }
+@keyframes card-unfold {
+  from { opacity: 0; clip-path: inset(0 -24px 60% -24px round 16px); }
+  to { opacity: 1; clip-path: inset(-24px -24px -40px -24px round 16px); }
+}
+.card-unfold { animation: card-unfold 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { .card-unfold { animation: none; } }
+
 .ask-slot {
   position: absolute;
   bottom: 5rem;
@@ -2383,22 +2415,9 @@ button:disabled {
   color: var(--danger);
 }
 
-/* MatrixSpinner — dot-ring loader for agent-waiting moments. Each dot pulses on a
-   staggered delay (set inline per dot) so the bright point chases around the ring. */
 @keyframes fade-in {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes matrix-dot-pulse {
-  0%, 100% { opacity: 1; }
-  50%      { opacity: 0.18; }
-}
-.matrix-spinner__dot {
-  animation: matrix-dot-pulse 1s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .matrix-spinner__dot { animation: none; opacity: 0.5; }
 }
 
 /* Shiny text — a moving highlight swept across the glyphs (à la reactbits shiny-text),

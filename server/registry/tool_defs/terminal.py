@@ -19,8 +19,8 @@ TERMINAL = (
              "Commands run in a sandbox: they read files and use the network, but write only in "
              "the working folder, $TMPDIR, /tmp, /var/tmp and its cache, and can't read "
              "~/.ssh, the keychain or Arslan's data. If the sandbox stops a command, find another way or "
-             "use outside_sandbox. In the working folder a delete or install runs with no card; such a "
-             "delete is permanent. A few things (sudo, wiping disks, reading passwords) are never run — ask "
+             "use outside_sandbox. In the working folder an install runs with no card. To delete, use "
+             "move_to_trash if you have it: rm is permanent. A few things (sudo, wiping disks, reading passwords) are never run — ask "
              "the user to do those. A long output is cut and the whole of it is saved: read a saved tool output with "
              "read_file (offset, limit), not cat. "
              # L6 (#1266): Claude Code's background commands

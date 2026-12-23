@@ -14,6 +14,8 @@ export interface ScriptRisk {
   lines: number[];
   /** The words that matched, as written in the script. */
   words: string[];
+  /** Which line does what, in the order of the script: one entry for each effect on a line. */
+  found: { line: number; effect: ScriptEffect; word: string }[];
   /** The script uses something this reader cannot see through (run script, raw events, JavaScript). */
   unknown: boolean;
 }
@@ -65,7 +67,9 @@ export function appleScriptRisk(code: string): ScriptRisk | null {
   const effects: ScriptEffect[] = [];
   const lines: number[] = [];
   const words: string[] = [];
+  const found: ScriptRisk["found"] = [];
   bare.split("\n").forEach((line, n) => {
+    const here: { at: number; effect: ScriptEffect; word: string }[] = [];
     for (const { effect, re } of RULES) {
       const m = line.match(re);
       if (!m) continue;
@@ -73,8 +77,10 @@ export function appleScriptRisk(code: string): ScriptRisk | null {
       if (!lines.includes(n + 1)) lines.push(n + 1);
       const word = m[0].split(/\s+/).slice(0, effect === "modify" ? 2 : 3).join(" ");
       if (!words.includes(word)) words.push(word);
+      here.push({ at: m.index ?? 0, effect, word });
     }
+    for (const { effect, word } of here.sort((a, b) => a.at - b.at)) found.push({ line: n + 1, effect, word });
   });
   const unknown = OPAQUE.test(bare);
-  return effects.length || unknown ? { effects, lines, words, unknown } : null;
+  return effects.length || unknown ? { effects, lines, words, found, unknown } : null;
 }

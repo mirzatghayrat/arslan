@@ -514,9 +514,14 @@ def _held(out: dict) -> list[str]:
 async def test_an_edited_secret_then_deleted_is_not_copied(ws, tmp_path):  # noqa: F811
     top = ws.resolve()
     (top / "dist").mkdir()
-    (top / "dist" / ".env").write_text(OLD)
-    await _write(12, top / "dist" / ".env")
-    await _run(12, top, "rm dist/.env && echo made > made.txt")
+    path = top / "dist" / ".env"
+    path.write_text(OLD)
+    # Kept open, so that neither file's number is free: Linux gives a deleted file's number to the next new one, and
+    # made.txt would count as the .env under another name (left too, but named for that).
+    with path.open():
+        await _write(12, path)
+        with path.open():
+            await _run(12, top, "rm dist/.env && echo made > made.txt")
     await checkpoints.finish(12)
     [out] = (await checkpoints.restore_files(12))["runs"]
     assert _stored(12) == [] and not (top / "dist" / ".env").exists() and out["failed"] == []

@@ -96,6 +96,17 @@ FILES = (
          },
          offered=lambda offer: offer.workspace, gate=tool_gates.workspace_write,
          traits=Traits(effect="local_write", parallel=False, outside=False, saves=True)),
+    # Spec 8.9. Where run_command isn't run (the heartbeat: nobody to ask, and not a schedule's own fire), neither is this;
+    # a sub-session isn't offered it (`sub_sessions.TOOLS`).
+    Tool("move_to_trash",
+         "Delete files or folders: moves them to the Mac's Trash. Use it, not rm. Outside the working folder it asks the "
+         "user once per call: list all. Up to 200 exact paths, no patterns. Don't delete what it leaves another way.",
+         {"type": "object", "properties": {
+             "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1},
+             "why": {"type": "string", "description": "One sentence for the user."}},
+             "required": ["paths", "why"], "additionalProperties": False},
+         offered=lambda offer: offer.workspace and (offer.fire or not offer.nobody_to_ask), gate=tool_gates.trash,
+         traits=Traits(effect="local_write", parallel=False, outside=False, saves=False)),
 )
 
 # 0.1.63 D1: a file the user asked for reaches them, not just its Mac path. Offered with the read

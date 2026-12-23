@@ -191,6 +191,9 @@ class MemoryEntry(Base):
     review_at = Column(DateTime, nullable=True)
     expires_at = Column(DateTime, nullable=True)
     superseded_by = Column(String(36), ForeignKey("memory_entries.id"), nullable=True)
+    # 0112: the version this note had when that upgrade step put it back in use. The mark holds while `version` is still
+    # that one, so an edit, a replacement or a pause ends it. Written by that step; cleared by the user's "Keep all" only.
+    brought_back = Column(Integer, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
@@ -261,7 +264,10 @@ class MemoryMigrationReport(Base):
 
 
 class MemorySuppression(Base):
-    """Deleted source may remain in history but must not seed memory again."""
+    """Deleted source may remain in history but must not seed memory again. Three kinds are no source of an entry:
+    `sent_before` (memory_history.mark_sent_before), `stored_by_a_delete` (sent_since_every_delete: `source_id` is the
+    newest message there was) and `undone_words` (turn_undo: `source_id` is a keyed digest of an
+    undone message's words, `entry_id` its conversation, `cutoff_at` when it was said)."""
     __tablename__ = "memory_suppressions"
     source_kind = Column(String(30), primary_key=True)
     source_id = Column(String(100), primary_key=True)

@@ -179,6 +179,7 @@ describe("one gesture answers one card", () => {
     frame(cmd("safe-one", "echo harmless"));
     frame(cmd("danger-two", "rm -rf ~/Documents"));
     advance(ANSWER_GUARD_MS);                                        // safe-one came up where none was
+    fireEvent.click(oldest().getByTestId("runcmd-note-open"));
     fireEvent.change(oldest().getByTestId("runcmd-note-input"), { target: { value: "no thanks" } });
     fireEvent.click(oldest().getByTestId("runcmd-note-send"));
     expect(screen.getByTestId("composer")).toHaveFocus();
@@ -470,6 +471,7 @@ describe("the note's Say no goes through the guard like every other door (G3)", 
     advance(5_000);
     frame(cmd("b", "ls b"));                                         // b appears: held for 500 ms
     const b = () => within(document.querySelectorAll<HTMLElement>("[data-waiting-card]")[1]);
+    fireEvent.click(b().getByTestId("runcmd-note-open"));
     fireEvent.change(b().getByTestId("runcmd-note-input"), { target: { value: "no thanks" } });
     fireEvent.click(b().getByTestId("runcmd-note-send"));
     fireEvent.keyDown(b().getByTestId("runcmd-note-input"), { key: "Enter" });

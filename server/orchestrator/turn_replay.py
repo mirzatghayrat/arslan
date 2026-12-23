@@ -221,8 +221,8 @@ async def current(history, now: dict | None) -> list[dict]:
 # ── storing a turn ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _has_credential(message: dict) -> bool:
-    """The K2 credential screen over what a turn would store: call arguments (the ones tool_loop._admit refused stay
-    in the model's message) and results."""
+    """The K2 credential screen over what a turn would store: call arguments (the ones tool_loop._start_call refused
+    stay in the model's message) and results."""
     from arslan.companion.content_policy import contains_credential, contains_credential_data
     if message.get("role") == "tool":
         return contains_credential(str(message.get("content") or ""))

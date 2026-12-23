@@ -5,6 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
@@ -452,6 +453,30 @@ class RunStep(Base):
     started_at = Column(DateTime, nullable=True)
     ended_at = Column(DateTime, nullable=True)
     duration_ms = Column(Integer, nullable=True)
+
+
+class TrashedItem(Base):
+    """One item the delete tool moved to the Mac's Trash (`services/move_to_trash.py`), written right before its
+    move, so a crash at any moment leaves none there that nobody knows of. A table of its own because the run's saved copy goes after 7 days, and its steps
+    are cut and written only at its end. A detail of the run, with the user's own paths in it: erasing the run's details
+    (`run_redact`) and deleting its conversation delete the rows."""
+
+    __tablename__ = "trashed_items"
+
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Integer, ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    path = Column(Text, nullable=False)          # where it was
+    trash_path = Column(Text, nullable=False)    # where it goes: whether it is there is looked up, never stored
+    inode = Column(String(20), nullable=False)   # which item it is, to know it there again; text: 64 bits, unsigned
+    is_folder = Column(Boolean, nullable=False, default=False)
+    # Set by the move (`move_to_trash._take`), once it is done. True: right after the rename the item at `trash_path` was
+    # the one that was judged. False: it is being moved now; or Arslan ended before it could say; or a rename happened,
+    # but something else was there by then (another process swapped it), and nothing was moved back. Which of them, the
+    # look-up by `inode` in both places tells (`_in_trash`). A move that didn't happen deletes its row.
+    confirmed = Column(Boolean, nullable=False)
+    copy = Column(String(10), nullable=False)    # what undo's saved copy held of it then: whole | older | part | none
+    size = Column(BigInteger, nullable=True)     # its bytes when it moved; None: they weren't counted to the end
+    moved_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class Collection(Base):
