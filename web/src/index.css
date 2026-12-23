@@ -2584,6 +2584,11 @@ button:disabled {
 .md-math-display { display: block; margin: 0.85em 0; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; overflow-y: hidden; }
 .md-math-display .katex-display { margin: 0; }
 
+/* The permission mode's name beside its icon (modes/PermissionModePill): it opens and folds away without a jump. */
+.mode-name { display: grid; min-width: 0; grid-template-columns: 1fr; transition: grid-template-columns 200ms cubic-bezier(.25, .9, .25, 1), opacity 160ms; }
+.mode-name[data-named="false"] { grid-template-columns: 0fr; opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .mode-name { transition: none; } }
+
 /* File icons (kit/fileIconArt): one picture for each ground. */
 .file-icon__dark, .dark .file-icon__light { display: none; }
 .dark .file-icon__dark { display: block; }

@@ -17,14 +17,44 @@ const HOVER_CLOSE_MS = 300;
 const TIP_GAP = 6;
 const TIP_MARGIN = 8;
 const MENU_WIDTH = 320;
+/** How long the name stays written after a change he made himself, and after one he did not make (or on arriving). */
+const NAME_AFTER_PICK_MS = 1200;
+const NAME_AFTER_CHANGE_MS = 3500;
+
+/** With `quiet`, whether the mode's name is written beside its icon now. It is when the mode is not the one chosen (`keep`), and
+ *  for a moment after the name changes, whoever changed it. While the menu is open nothing comes or goes: a change of width
+ *  could wrap the row, and the menu with its rows would move under a press. */
+function useNameShown({ quiet, keep, name, mode, open }: { quiet: boolean; keep: boolean; name: string; mode: PermissionMode; open: boolean }) {
+  const [recent, setRecent] = useState(true);
+  const said = useRef<string | null>(null);
+  const picked = useRef<PermissionMode | null>(null);
+  const wait = useRef(NAME_AFTER_CHANGE_MS);
+  useEffect(() => {
+    if (!quiet || open) return;
+    if (said.current !== name) {
+      said.current = name;
+      wait.current = picked.current === mode ? NAME_AFTER_PICK_MS : NAME_AFTER_CHANGE_MS;
+      picked.current = null;
+      setRecent(true);
+    }
+    const timer = setTimeout(() => setRecent(false), wait.current);
+    return () => clearTimeout(timer);
+  }, [quiet, open, name, mode]);
+  const now = !quiet || keep || recent;
+  const [atOpen, setAtOpen] = useState(now);
+  if (!open && atOpen !== now) setAtOpen(now);
+  return { shown: open ? atOpen : now, picking: (m: PermissionMode) => { picked.current = m; } };
+}
 
 /**
  * S5a: the conversation's permission mode, by the composer (both composers). The menu picks one of the three for this
  * conversation from its next step; the label is what applies, "(for now)" while the server asks every step though
  * nobody chose that (the strip above says why).
  * Until the server answers it shows the default, dimmed, never the last conversation's mode.
+ * `quiet` (a conversation under way; owner, 2026-12-23): the icon alone, its name in the tooltip and for a screen reader, and
+ * written out when useNameShown says so.
  */
-export default function PermissionModePill({ pm, bare }: { pm: PermissionModeControl; bare?: boolean }) {
+export default function PermissionModePill({ pm, bare, quiet = false }: { pm: PermissionModeControl; bare?: boolean; quiet?: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   // The rows are fixed when the menu opens: an answer that arrives while it is open must not move another mode (Full
@@ -92,6 +122,7 @@ export default function PermissionModePill({ pm, bare }: { pm: PermissionModeCon
   // Its line sits under the rows and moves them too (the menu hangs from its bottom).
   const [wasNarrowed, setWasNarrowed] = useState(narrowed);
   if (wasNarrowed !== narrowed) { setWasNarrowed(narrowed); setOpen(false); }
+  const { shown: named, picking } = useNameShown({ quiet, keep: forNow || narrowed, name: label, mode: chosen, open });
   // In the composer's shared label the mode has no border or fill of its own (the label draws them).
   const pillClass = `flex ${bare ? "min-h-[28px]" : "min-h-[44px] rounded-full border border-border bg-background/40"} min-w-0 max-w-full items-center gap-1.5 rounded-full px-2.5 text-[11px] text-muted-foreground${state ? "" : " opacity-60"}`;
 
@@ -113,9 +144,10 @@ export default function PermissionModePill({ pm, bare }: { pm: PermissionModeCon
     <span className="relative flex min-w-0 max-w-full items-center gap-1.5">
       <button ref={anchorRef} type="button" onClick={() => { setRows(listedModes(chosen, unread)); setOpen((v) => !v); }} aria-haspopup="menu" aria-expanded={open}
         aria-label={t("modes.pillAria", { label })} title={label} data-testid="permission-mode-pill"
-        className={`${pillClass} ${bare ? "hover:text-foreground" : "hover:border-primary/40"}`}>
+        className={`${pillClass} ${named ? "" : "!gap-0 !px-[7px]"} transition-[padding,gap] duration-200 motion-reduce:transition-none ${bare ? "hover:text-foreground" : "hover:border-primary/40"}`}>
         <ModeIcon className={`h-3.5 w-3.5 shrink-0 ${tone}`} aria-hidden />
-        <span className="truncate">{label}</span><ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-60" />
+        <span className="mode-name" data-named={named}><span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+          <span className="truncate">{label}</span><ChevronDown className="h-2.5 w-2.5 shrink-0 opacity-60" /></span></span>
       </button>
       {saveFailed && <span role="alert" className="text-[10px] text-danger">{t("modes.saveFailed")}</span>}
       {open && <div ref={floatingRef} role="menu" onKeyDown={onMenuKey} data-placement={placement.openBelow ? "below" : "above"}
@@ -133,7 +165,7 @@ export default function PermissionModePill({ pm, bare }: { pm: PermissionModeCon
               <button type="button" role="menuitemradio" aria-checked={m.mode === chosen}
                 aria-labelledby={m.mode === chosen ? `${ids}-name ${ids}-current` : `${ids}-name`}
                 aria-describedby={`${ids}-line`}
-                onClick={() => { setOpen(false); if (m.mode !== chosen && m.mode !== "ask") void pm.pick(m.mode); }}
+                onClick={() => { setOpen(false); if (m.mode !== chosen && m.mode !== "ask") { picking(m.mode); void pm.pick(m.mode); } }}
                 className="absolute inset-0 min-h-[44px] w-full rounded-lg hover:bg-fill focus:bg-fill focus:outline-none" />
               <m.icon className={`pointer-events-none relative mt-0.5 h-3.5 w-3.5 shrink-0 ${m.tone || "text-muted-foreground"}`} aria-hidden />
               <span className="pointer-events-none relative flex min-w-0 flex-1 items-start gap-1">

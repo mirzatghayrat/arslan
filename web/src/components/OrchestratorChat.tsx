@@ -1080,7 +1080,7 @@ export default function OrchestratorChat({
                   {/* 0.1.58 §6: the model picker sits under EVERY composer, not only the empty one. */}
                   <ConversationModelChip bare conversationId={conversationId ?? 'main'} configs={providerConfigs ?? []}
                     llmProviders={llmProviders ?? []} onSetDefault={(id) => onSelectModel?.(id)} onManage={onOpenSettings}
-                    mode={<PermissionModePill bare pm={permissionMode} />} />
+                    mode={<PermissionModePill bare quiet pm={permissionMode} />} />
                   <BackgroundProcesses conversationId={conversationId ?? 'main'} />
                 </div>
                 {/* Right-side action group: composer-row is space-between, so stop
