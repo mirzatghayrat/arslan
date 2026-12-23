@@ -181,7 +181,8 @@ Where the thing cannot be opened under these conditions, Arslan gives the answer
    measurement.
 
 A real build of an Xcode project inside the sandbox is measured in the same round, on a scratch project, because
-it is the tool he will use next. What it is refused is listed and judged under 6.1 like any other cause. If it cannot run inside, it keeps its card until the recount of 6.6.
+it is the tool he will use next. What it is refused is listed and judged under 6.1 like any other cause. If it
+cannot run inside, it keeps its card until the recount of 6.6.
 
 ### 6.3 No card that cannot help
 
