@@ -179,9 +179,10 @@ Not opened: a local port for a command that runs with the network off. A command
 reaches local ports (his decision on #1104), and that is enough.
 
 A real build of an Xcode project inside the sandbox is measured in the same round, on a scratch project, because
-it is the tool he will use next. So is a program that needs the GPU, a local model server for one: where such a
-server is started outside, every check of it follows it out. What each is refused is listed and judged under 6.1
-like any other cause. What cannot run inside keeps its card until the recount of 6.6.
+it is the tool he will use next. So is a local model server: where such a server is started outside, what checks
+it tends to follow it out. The probe asks what stops it inside, with the GPU as one candidate and a cache or a
+lock written outside the working folder as another. What each is refused is listed and judged under 6.1 like any
+other cause. What cannot run inside keeps its card until the recount of 6.6.
 
 ### 6.3 No card that cannot help
 
@@ -246,7 +247,7 @@ Order: N1, P1 and P2, the measurements of P3, cuts 1 to 3 of the notes design, R
 | R1 | After cuts 1 to 3 of the notes design. The declaration on every tool, the default, the meta-test; the record and the list of sites stored (one migration); every reader of today's mark moved to it or removed, per section 5; today's two records and the in-memory holder deleted in the same change. | max, security boundary |
 | P1 | What is running, as Arslan's own answer; the note to a command that tries a lister inside (6.2, point 1). | max: it reads other processes |
 | P2 | No card where leaving cannot help (6.3). | ordinary |
-| P3 | The measurement of a headless browser, of an Xcode build and of a program that needs the GPU, inside; then the opening or the built-in browser, by its result (6.2, point 2). | max if anything is opened |
+| P3 | The measurement of a headless browser, of an Xcode build and of a local model server, inside; then the opening or the built-in browser, by its result (6.2, point 2). | max if anything is opened |
 | C1 | The recount (6.6), as a script over the ledger and the task runs, by cause and by number of conversations, since a few conversations can hold most of the cards. Aggregates only, his data, not on GitHub. | ordinary |
 
 Acceptance for R1: for each way of reading that exists, a test that the record is set; the record and the sites
