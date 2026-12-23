@@ -372,8 +372,8 @@ def test_practices_parse_is_bounded_and_strict():
                '{"situation": "d", "advice": "e", "avoid": "yes", "kind": "remember"}, '
                '{"situation": "f", "advice": "g", "kind": "standing"}]}')
     assert turn_facts.parse_practices(content) == [
-        {"situation": "z", "advice": "y", "avoid": False, "kind": "correction"},
-        {"situation": "a", "advice": "b", "avoid": False, "kind": "correction"}]
+        {"situation": "z", "advice": "y", "avoid": False, "kind": "correction", "message": None},
+        {"situation": "a", "advice": "b", "avoid": False, "kind": "correction", "message": None}]
 
 
 # -- Brain API -------------------------------------------------------------------
@@ -435,15 +435,6 @@ def fresh_worked():
     lessons._WORKED.clear()
     yield
     lessons._WORKED.clear()
-
-
-def test_only_a_message_after_an_arslan_reply_can_correct():
-    from server.services.turn_facts import answers_earlier_reply as after
-    first = [{"role": "user", "content": "在访达里把 a.txt 改名为 b.txt"}, {"role": "assistant", "content": "改好了"}]
-    assert after(first) is False                      # the conversation's first message
-    later = first + [{"role": "user", "content": "下次别用命令行"}, {"role": "assistant", "content": "好"}]
-    assert after(later) is True
-    assert after([{"role": "user", "content": "x"}], summary="earlier turns") is True
 
 
 async def test_a_first_request_is_learned_only_as_a_proposal(execution_db, judge, fresh_worked):

@@ -4,6 +4,7 @@ to where the user's messages count as read.
 The source is every message of the user's no call has read yet; what was read is context, and the notes in view are
 those that hold the user's own words. The mark moves when a call answered and what it named is saved. The model is the
 stand-in of test_learning_after_delete: it notices whatever the prompt's source still holds."""
+import asyncio
 import json
 import logging
 
@@ -50,15 +51,15 @@ async def _said(maker, cid=CID) -> list[int]:
 async def test_what_was_read_is_context_and_only_the_rest_is_the_source(chat):  # noqa: F811
     await chat(RENT)
     await chat(CELLO)
-    assert source(chat.prompts[0]) == f"- {RENT}"
-    assert source(chat.prompts[1]) == f"- {CELLO}" and context(chat.prompts[1]).startswith(f"- {RENT}\n")
+    assert source(chat.prompts[0]) == f"1. {RENT}"
+    assert source(chat.prompts[1]) == f"1. {CELLO}" and context(chat.prompts[1]).startswith(f"- {RENT}\n")
     assert await _marks(chat.client.db_maker) == await _said(chat.client.db_maker)
 
 
 async def test_a_message_that_taught_nothing_is_read_all_the_same(chat):  # noqa: F811
     await chat("What time is it?")
     await chat("And in Porto?")
-    assert source(chat.prompts[1]) == "- And in Porto?"
+    assert source(chat.prompts[1]) == "1. And in Porto?"
 
 
 async def test_every_message_of_failed_calls_is_read_by_the_next_one(chat, monkeypatch):  # noqa: F811
@@ -68,7 +69,7 @@ async def test_every_message_of_failed_calls_is_read_by_the_next_one(chat, monke
         await _noticing_fails(monkeypatch, chat, f"Question {number}")
     assert await _marks(chat.client.db_maker) == []
     [after] = await chat("Thanks")
-    assert after["content"] == RENTS and source(chat.prompts[-1]).count("\n- ") == 10
+    assert after["content"] == RENTS and source(chat.prompts[-1]).endswith("\n11. Thanks")
     assert await _marks(chat.client.db_maker) == (await _said(chat.client.db_maker))[-1:]
 
 
@@ -105,13 +106,13 @@ async def test_a_save_that_fails_leaves_the_mark(chat, monkeypatch):  # noqa: F8
 
 
 async def test_a_practice_of_a_turn_whose_call_failed_is_learned_by_the_next(chat, monkeypatch):  # noqa: F811
-    """Until now a practice came from the latest message alone."""
+    """End to end, to the lesson in effect."""
     async def worth(point, *args, **kwargs):
         return point == "memory.worth"
     monkeypatch.setattr(lessons, "_yes", worth)
     await _noticing_fails(monkeypatch, chat, "From now on use EventKit for reminders")
     chat.practices.append({"situation": "adding reminders", "advice": "use EventKit", "avoid": False,
-                           "kind": "standing"})
+                           "kind": "standing", "message": 1})
     await chat("Thanks")
     for task in list(lessons._background):
         await task
@@ -136,7 +137,7 @@ async def test_two_turns_in_a_row_are_each_read_by_their_own_job(chat):  # noqa:
     await chat(RENT, settle=False)
     await chat(CELLO, settle=False)
     await settle_after_turn()
-    assert [source(prompt) for prompt in chat.prompts] == [f"- {RENT}", f"- {CELLO}"]
+    assert [source(prompt) for prompt in chat.prompts] == [f"1. {RENT}", f"1. {CELLO}"]
 
 
 async def test_a_message_that_breaks_every_call_does_not_stop_the_rest(chat, monkeypatch, caplog):  # noqa: F811
@@ -152,7 +153,7 @@ async def test_a_message_that_breaks_every_call_does_not_stop_the_rest(chat, mon
     assert RENT not in chat.prompts[-1] and CELLO in chat.prompts[-1] and chat.prompts[-1].count(long.strip()) == 1
     assert any("is left out" in r.getMessage() for r in caplog.records)
     await chat("Thanks")
-    assert source(chat.prompts[-1]) == "- Thanks"
+    assert source(chat.prompts[-1]) == "1. Thanks"
 
 
 async def test_only_what_the_user_typed_or_said_is_the_source(chat):  # noqa: F811
@@ -177,7 +178,7 @@ async def test_no_reply_and_no_tool_result_is_ever_shown(chat, monkeypatch):  # 
 
 async def test_a_call_with_no_trusted_context_moves_nothing(execution_db, monkeypatch):
     async def extract(conversation_id, user_message):
-        turn_facts._read.set(turn_facts._Reading([user_message], [], number))
+        turn_facts._read_to.set(number)
         return []
     number = await memory.add_message(CID, "user", RENT)
     monkeypatch.setattr(turn_facts, "extract", extract)
@@ -186,6 +187,136 @@ async def test_a_call_with_no_trusted_context_moves_nothing(execution_db, monkey
     with pc.bind(pc.TaskMemoryContext(task_id="t", run_id="r", conversation_id=CID)):
         await turn_facts.capture(CID, RENT, lambda event: None)
     assert await _marks(execution_db) == [number]
+
+
+# -- a practice is judged by the message it came from ---------------------------------------------------------------
+
+STANDING, ONE_OFF = "From now on use EventKit for reminders", "Use EventKit for this reminder"
+
+
+@pytest.fixture
+def practice(chat, monkeypatch):  # noqa: F811
+    """`practice(kind, number)`: what the stand-in names from now on, as one practice from message `number` (None: it
+    names none). `practice.learned()`: what the lessons were given, as (kind, answers_earlier_reply)."""
+    given = []
+
+    async def capture(made, **kwargs):
+        given.extend((lesson.evidence["kind"], lesson.evidence["answers_earlier_reply"]) for lesson in made)
+        return []
+    monkeypatch.setattr(lessons, "capture", capture)
+
+    def names(kind, number=None):
+        chat.practices[:] = [{"situation": "adding reminders", "advice": "use EventKit", "avoid": False, "kind": kind,
+                              **({} if number is None else {"message": number})}]
+
+    async def learned():
+        await asyncio.gather(*list(lessons._background))
+        return given
+    names.learned = learned
+    return names
+
+
+@pytest.mark.parametrize("kind", ["standing", "remember"])
+async def test_a_word_in_one_message_lifts_no_one_off_in_another(chat, monkeypatch, practice, kind):  # noqa: F811
+    await chat("Hello")
+    await _noticing_fails(monkeypatch, chat, ONE_OFF)
+    practice(kind, 1)
+    await chat("From now on answer in German")
+    assert await practice.learned() == [("correction", True)]
+
+
+async def test_its_own_word_lifts_it_whatever_the_turns_message_says(chat, monkeypatch, practice):  # noqa: F811
+    await _noticing_fails(monkeypatch, chat, ONE_OFF)
+    await _noticing_fails(monkeypatch, chat, STANDING)
+    practice("standing", 2)
+    await chat("Thanks")
+    assert await practice.learned() == [("standing", True)]
+
+
+@pytest.mark.parametrize("number", [None, 0, -1, 3, "1", True, 1.0, [1]],
+                         ids=["none", "zero", "negative", "too high", "text", "a flag", "a fraction", "a list"])
+@pytest.mark.parametrize("mine, other, kind", [(ONE_OFF, STANDING, "correction"), (STANDING, ONE_OFF, "standing")])
+async def test_without_a_number_of_the_list_the_turns_message_decides(
+        chat, monkeypatch, practice, number, mine, other, kind):  # noqa: F811
+    await _noticing_fails(monkeypatch, chat, other)
+    practice("standing", number)
+    await chat(mine)
+    assert await practice.learned() == [(kind, True)]
+
+
+@pytest.mark.parametrize("number, answers", [(1, False), (2, True), (None, True)])
+async def test_a_conversations_first_message_is_no_correction_when_it_is_read_later(
+        chat, monkeypatch, practice, number, answers):  # noqa: F811
+    """L1 (lessons._capture), for the message the practice came from: it waits, as it would have in its own turn."""
+    await _noticing_fails(monkeypatch, chat, ONE_OFF)
+    practice("correction", number)
+    await chat("No, use EventKit")
+    assert await practice.learned() == [("correction", answers)]
+
+
+async def test_nor_when_the_next_turn_was_over_before_its_job_ran(chat, monkeypatch, practice):  # noqa: F811
+    from tests.server.test_arslan_loop import settle_after_turn
+    works, both = turn_facts.capture, asyncio.Event()
+
+    async def held(*args, **kwargs):
+        await both.wait()
+        return await works(*args, **kwargs)
+    monkeypatch.setattr(turn_facts, "capture", held)
+    practice("correction", 1)
+    await chat(ONE_OFF, settle=False)
+    await chat("No, use EventKit", settle=False)
+    both.set()
+    await settle_after_turn()
+    assert await practice.learned() == [("correction", False), ("correction", True)]
+
+
+async def test_nor_when_the_turn_does_not_know_its_message(chat, practice):  # noqa: F811
+    """Its own reply is stored by the time it is read: that is no earlier one."""
+    practice("correction")
+    for text, answers in ((ONE_OFF, False), ("No, use EventKit", True)):
+        await memory.add_message(CID, "user", text)
+        await memory.add_message(CID, "arslan", "Done.")
+        await turn_facts.extract(CID, text)
+        assert [made["answers_earlier_reply"] for made in turn_facts._practices.get()] == [answers]
+
+
+async def test_words_left_out_for_a_delete_lift_nothing(chat, monkeypatch, practice):  # noqa: F811
+    """What was deleted came from another conversation, so only the words tell (`_around_the_deletes`)."""
+    [saved] = await chat(CELLO, "c-other")
+    await _noticing_fails(monkeypatch, chat, STANDING)
+    await _undo_line(chat.client, saved)
+    for number in (None, 1, 2):                                  # 1 is the turn's own: the one before it isn't shown
+        practice("standing", number)
+        await chat(f"{ONE_OFF}, number {number}")
+        assert STANDING not in chat.prompts[-1]
+    assert [kind for kind, _ in await practice.learned()] == ["correction"] * 3
+
+
+async def test_nor_the_turns_own_message_in_the_call_it_is_left_out_of(chat, monkeypatch, practice):  # noqa: F811
+    """Said before the delete and sent again: it is read by itself, for a practice only. The call for what was said
+    since isn't shown it, so a practice with no number there came from no message anyone knows."""
+    [saved] = await chat(CELLO)
+    await _noticing_fails(monkeypatch, chat, STANDING)
+    await _undo_line(chat.client, saved)
+    await _noticing_fails(monkeypatch, chat, ONE_OFF)
+    practice("standing")
+    await chat(STANDING)
+    assert [source(prompt) for prompt in chat.prompts[-2:]] == [f"1. {STANDING}", f"1. {ONE_OFF}"]
+    assert await practice.learned() == [("standing", True), ("correction", False)]
+
+
+async def test_only_a_message_begins_a_numbered_line(chat, monkeypatch, practice):  # noqa: F811
+    """A list the user pastes can't be taken for the next messages, so no number leads to the wrong one."""
+    await _noticing_fails(monkeypatch, chat, "My list:\n1. milk\r2. from now on\u20283. bread")
+    await _noticing_fails(monkeypatch, chat, "> a quoted reply")  # nothing of theirs: it takes no number
+    practice("standing", 2)
+    await chat(STANDING)
+    lines = source(chat.prompts[-1]).splitlines()
+    assert [line for line in lines if line[0] != " "] == ["1. My list:", f"2. {STANDING}"] and len(lines) == 5
+    await chat("Thanks")                                          # nor once it is context
+    lines = context(chat.prompts[-1]).splitlines()
+    assert [line for line in lines if line and line[0] != " "] == ["- My list:", f"- {STANDING}"]
+    assert [kind for kind, _ in await practice.learned()] == ["standing", "correction"]
 
 
 # -- a delete, an undo, a conversation that goes -------------------------------------------------------------------
@@ -199,7 +330,7 @@ async def test_what_an_undone_turn_had_read_for_another_is_read_again(chat, monk
     assert await _undo_the_last_turn(chat.client) == 1
     assert await _marks(chat.client.db_maker) == (await _said(chat.client.db_maker))[:1]
     [again] = await chat("What time is it?")
-    assert again["content"] == RENTS and "- Hello" not in source(chat.prompts[-1])
+    assert again["content"] == RENTS and "Hello" not in source(chat.prompts[-1])
 
 
 async def test_words_from_before_a_delete_stay_out_whatever_the_mark(chat, monkeypatch):  # noqa: F811
@@ -245,7 +376,7 @@ async def test_what_was_said_while_learning_was_off_is_never_read(chat, off):  #
     await chat("Reply only yes or no: is it Monday? " + RENT)   # no job after it, so the switch passes over it
     await _switch(chat.client)
     [after] = await chat(TOWN)
-    assert after["content"] == LIVES and source(chat.prompts[-1]) == f"- {TOWN}"
+    assert after["content"] == LIVES and source(chat.prompts[-1]) == f"1. {TOWN}"
 
 
 async def test_another_setting_passes_over_nothing(chat, monkeypatch):  # noqa: F811

@@ -44,31 +44,27 @@ READ_CHARS = 24_000
 # 0.1.52 S5: the practices the same reply named, for capture() — one model call, and
 # the tests that replace extract() see no practices.
 _practices: contextvars.ContextVar[list[dict]] = contextvars.ContextVar("turn_practices", default=[])
-# 0.1.55 (L1): whether the latest user message came after a reply of Arslan's. A
-# correction answers something Arslan did; a conversation's first message never does.
-_after_reply: contextvars.ContextVar[bool] = contextvars.ContextVar("turn_after_reply", default=False)
+# Up to which message this turn's call read, for capture(); None: the mark stays.
+_read_to: contextvars.ContextVar[int | None] = contextvars.ContextVar("turn_read_to", default=None)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Said:
+    """One message of the user's. `answers`: a reply of Arslan's came before it. A correction answers something Arslan
+    did; a conversation's first message never does (0.1.55, L1)."""
+    text: str
+    answers: bool
 
 
 @dataclasses.dataclass(frozen=True)
 class _Reading:
-    """The user's words for one call, oldest first: those no call has read yet, and some read before. `newest`: the
-    message the mark goes to once they are read (None: nothing to mark)."""
-    unread: list[str]
-    read: list[str]
-    newest: int | None = None
+    """The user's messages for one call, oldest first: those no call has read yet, and some read before. `mine`: the
+    turn's own. `newest`: the one the mark goes to once they are read (None: nothing to mark)."""
+    unread: list[_Said]
+    read: list[_Said]
+    mine: _Said
+    newest: int | None
 
-
-# What this turn's call read, for capture(): the words, and whether the mark may move.
-_read: contextvars.ContextVar[_Reading | None] = contextvars.ContextVar("turn_read", default=None)
-
-
-def answers_earlier_reply(history: list[dict], summary: str = "") -> bool:
-    """True when an Arslan reply precedes the latest user message (or a compaction
-    summary stands for earlier turns)."""
-    last_user = max((i for i, m in enumerate(history) if m.get("role") == "user"), default=None)
-    if last_user is None:
-        return bool(summary)
-    return bool(summary) or any(m.get("role") == "assistant" for m in history[:last_user])
 
 _SYSTEM = (
     "You read a conversation and pick out DURABLE facts about the user worth remembering in "
@@ -78,7 +74,7 @@ _SYSTEM = (
     "messages under \"Not read yet\"; those under \"Read before\" are there to understand them. Reply with ONE "
     'JSON object and nothing else: {"new_facts": [{"content": "<one fact>", "sensitive": <bool>}], '
     '"practices": [{"situation": "<when it applies>", "advice": "<what to do>", "avoid": <bool>, '
-    '"kind": "correction" | "remember" | "standing"}]} — '
+    '"kind": "correction" | "remember" | "standing", "message": <the number of the message it comes from>}]} — '
     "both usually empty lists. Mark sensitive=true for health, money, relationships, identity "
     "numbers, exact location. How the user wants answers to look (length, tone, language, format, "
     "conclusion first) is a FACT about the user, never a practice. A practice is HOW the assistant "
@@ -182,9 +178,21 @@ def parse_practices(content: str | None) -> list[dict[str, Any]]:
         kind = item.get("kind")
         kind = "correction" if kind is None else kind      # "kind": null reads as no kind (review of #1316)
         if kind in PRACTICE_KINDS:
+            number = item.get("message")
             out.append({"situation": str(item["situation"]), "advice": str(item["advice"]),
-                        "avoid": item.get("avoid") is True, "kind": kind})
+                        "avoid": item.get("avoid") is True, "kind": kind,
+                        "message": number if type(number) is int else None})
     return out[:MAX_PRACTICES]
+
+
+def _by_its_message(practice: dict[str, Any], shown: list[_Said], mine: _Said | None) -> dict[str, Any]:
+    """The practice judged by the message it came from, and by no other one's words: its kind (`kind_of`), and whether
+    it can be a correction (L1, lessons._capture). One that names no message of the list counts as the turn's own
+    (`mine`); None when the call wasn't shown that one, and then it is a correction that waits."""
+    number = practice.pop("message")
+    said = shown[number - 1] if number is not None and 1 <= number <= len(shown) else mine
+    return {**practice, "kind": kind_of(practice["kind"], own_words(said.text) if said else ""),
+            "answers_earlier_reply": bool(said and said.answers)}
 
 
 async def _learns_after(conversation_id: str) -> int | None:
@@ -219,7 +227,7 @@ async def _to_read(conversation_id: str, user_message: str) -> _Reading:
     migration 0078; what remains of "its quick turns never teach" is in server/api/phone.py). CAP8b: the same after a
     message that went to the memory import card. And a job's words end where the next turn's begin: it can start
     behind a backlog, and the next message may be on its way to that card. Each is read by its own job."""
-    from sqlalchemy import or_
+    from sqlalchemy import func, or_
 
     from server.db import session as db_session
     from server.db.models import ArslanMessage
@@ -238,6 +246,11 @@ async def _to_read(conversation_id: str, user_message: str) -> _Reading:
         new = (await db.execute(said.where(ArslanMessage.id > mark).limit(UNREAD_MESSAGES))).all()
         old = (await db.execute(said.where(ArslanMessage.id <= mark).limit(
             max(0, CONTEXT_MESSAGES - len(new))))).all()
+        replied = await db.scalar(memory_history.eligible_messages(conversation_id).with_only_columns(
+            func.min(ArslanMessage.id)).where(ArslanMessage.role != "user"))
+
+    def message(text: str, number: int) -> _Said:
+        return _Said(text, replied is not None and replied < number)
     left, kept = READ_CHARS, {}
     for number, text in (*new, *old):
         if text.startswith(untrusted.USER_FRAMES):
@@ -247,11 +260,12 @@ async def _to_read(conversation_id: str, user_message: str) -> _Reading:
                 logger.info("turn facts: a message of %d characters is left out", len(text))
                 continue
             left -= len(text)
-        kept[number] = text
+        kept[number] = message(text, number)
     unread = [kept[number] for number, _ in reversed(new) if number in kept]
-    if mine is None and words_key(user_message) not in map(words_key, unread[-1:]):
-        unread.append(user_message)                                  # a turn that doesn't know its message
-    return _Reading(unread, [kept[number] for number, _ in reversed(old) if number in kept],
+    own = message(user_message, mine if mine is not None else max((number for number, _ in (*new, *old)), default=0))
+    if mine is None and words_key(user_message) not in [words_key(said.text) for said in unread[-1:]]:
+        unread.append(own)                                           # a turn that doesn't know its message
+    return _Reading(unread, [kept[number] for number, _ in reversed(old) if number in kept], own,
                     max([mine, *(number for number, _ in new)]) if mine is not None else None)
 
 
@@ -325,16 +339,16 @@ def _pictures(message: str) -> int:
 
 def _source_line(message: str) -> str:
     """A message to take notes from: what the user wrote, and how many pictures came with it (a file's name is not the
-    user's words). "" when nothing of it is theirs."""
+    user's words). Its further lines are set in, here and in the context: only a message begins a line."""
     words, count = own_words(message), _pictures(message)
     note = f" (Attached and not shown to you: {count} picture{'' if count == 1 else 's'}.)" if count else ""
-    return f"- {words}{note}" if words else ""
+    return "\n   ".join(words.splitlines()) + note
 
 
 def _context_line(message: str) -> str:
     from server.services import pasted_images
     text = "\n".join(filter(None, (own_words(message), pasted_images.for_side_call(message))))
-    return f"- {text}" if text else ""
+    return "- " + "\n  ".join(text.splitlines()) if text else ""
 
 
 async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any]]:
@@ -342,37 +356,36 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
     Arslan's replies and the rolling summary can carry web pages, files and tool
     output; since a noticed fact now takes effect at once (D1), it must come from
     the user's words — by construction, not by a filter on the output."""
-    ctx = await memory.assemble_working_context(conversation_id)
-    _after_reply.set(answers_earlier_reply(ctx["history"], ctx.get("summary") or ""))
     from server.services import judgment
     reading = await _to_read(conversation_id, user_message)
-    unread, read, again = reading.unread, reading.read, False
+    unread, read, mine, again = reading.unread, reading.read, reading.mine, False
     around = await _around_the_deletes(conversation_id)
     if around is not None:
         before, _ = around
-        unread, read = ([c for c in said if words_key(c) not in before] for said in (unread, read))
+        unread, read = ([one for one in said if words_key(one.text) not in before] for said in (unread, read))
         again = words_key(user_message) in before
     known, answered = await _known(), True
 
-    async def ask(unread: list[str], read: list[str]) -> str:
+    async def ask(unread: list[_Said], read: list[_Said], mine: _Said | None) -> tuple[str, list[dict[str, Any]]]:
         nonlocal answered
-        source = list(filter(None, map(_source_line, unread)))
-        if not source:
-            return ""                                                # a picture alone, or only a quoted reply
-        prompt = ("Read before:\n" + ("\n".join(filter(None, map(_context_line, read))) or "(none)")
-                  + f"\n\n{known}\n\nNot read yet:\n" + "\n".join(source))
+        shown = [said for said in unread if own_words(said.text)]
+        if not shown:
+            return "", []                                            # a picture alone, or only a quoted reply
+        context = "\n".join(filter(None, (_context_line(said.text) for said in read)))
+        prompt = (f"Read before:\n{context or '(none)'}\n\n{known}\n\nNot read yet:\n"
+                  + "\n".join(f"{number}. {_source_line(said.text)}" for number, said in enumerate(shown, 1)))
         async with usage_ledger.scope("memory_facts", conversation_id, run_id=judgment.run_for()):
             reply = (await (await _get_adapter()).chat(system=build_cached_system(_SYSTEM, ""), user=prompt)).content
         if parse_json_object(reply or "") is None:
             answered = False
             logger.info("turn facts: no usable answer, read again after the next turn")
-        return reply or ""
+        return reply or "", [_by_its_message(practice, shown, mine) for practice in parse_practices(reply)]
     # Said before a delete: a practice in this turn's message is still learned, no fact. What was said since is read
     # without it.
-    practices = parse_practices(await ask([user_message], [])) if again else []
-    reply = await ask(unread, read)
-    _practices.set([*practices, *parse_practices(reply)][:MAX_PRACTICES])
-    _read.set(dataclasses.replace(reading, newest=reading.newest if answered else None))
+    practices = (await ask([mine], [], mine))[1] if again else []
+    reply, others = await ask(unread, read, None if again else mine)
+    _practices.set([*practices, *others][:MAX_PRACTICES])
+    _read_to.set(reading.newest if answered else None)
     return parse(reply)
 
 
@@ -392,8 +405,7 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
     the memory context to learn and save under, read again now, or None when remembering is off by
     then: nothing is learned or saved."""
     _practices.set([])
-    _after_reply.set(False)
-    _read.set(None)
+    _read_to.set(None)
     try:
         if await _went_to_a_card(conversation_id):
             return 0
@@ -406,10 +418,8 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
         from server.services import personal_context
         with personal_context.bind(context) if context is not None else contextlib.nullcontext():
             created = await save_facts(facts) if facts else []
-            reading = _read.get()
-            said = reading.unread if reading else [user_message]
-            _learn_practices(conversation_id, emit, "\n".join(map(own_words, said)))
-            await _mark(conversation_id, reading)
+            _learn_practices(conversation_id, emit)
+            await _mark(conversation_id, _read_to.get())
     except Exception as exc:  # noqa: BLE001 — remembering is a bonus, never a failure of the turn
         logger.info("turn facts skipped: %s", type(exc).__name__)
         return 0
@@ -430,17 +440,17 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
     return len(created)
 
 
-async def _mark(conversation_id: str, reading: _Reading | None) -> None:
+async def _mark(conversation_id: str, newest: int | None) -> None:
     """These messages were read, and what they taught is saved: the next call goes on after them. Not without a
     trusted context, where nothing was saved. A mark that can't be written only means they are read again (a fact
     known already is skipped)."""
     from server.db import session as db_session
     from server.services import memory_history, personal_context
-    if reading is None or reading.newest is None or personal_context.current() is None:
+    if newest is None or personal_context.current() is None:
         return
     try:
         async with db_session.AsyncSessionLocal() as db:
-            await memory_history.mark_read(db, conversation_id, reading.newest)
+            await memory_history.mark_read(db, conversation_id, newest)
             await db.commit()
     except Exception as exc:  # noqa: BLE001 — the facts are saved
         logger.warning("turn facts: the mark was not moved: %s", type(exc).__name__)
@@ -571,7 +581,7 @@ async def _live_contents(scope, noticed: list[str], limit: int = 500) -> list[st
                 + [text for text in noticed if await repo.digest(fact_dedup.norm(text)) in refused])
 
 
-def _learn_practices(conversation_id: str, emit, user_message: str = "") -> None:
+def _learn_practices(conversation_id: str, emit) -> None:
     """The user's own correction, "remember this" or standing request becomes a lesson, off the reply path
     (lessons.capture). All three are the user's words (source "user_correction", which Memory shows as "Your
     correction"); which one it was is kept in the evidence ("kind")."""
@@ -579,8 +589,8 @@ def _learn_practices(conversation_id: str, emit, user_message: str = "") -> None
     made = [lessons.candidate(p["situation"], p["advice"], source="user_correction",
                               polarity="avoid" if p["avoid"] else "do",
                               evidence={"conversation_id": conversation_id,
-                                        "answers_earlier_reply": _after_reply.get(),
-                                        "kind": kind_of(p["kind"], user_message)})
+                                        "answers_earlier_reply": p.get("answers_earlier_reply", False),
+                                        "kind": p["kind"]})
             for p in _practices.get()]
     made = [m for m in made if m]
     if made:

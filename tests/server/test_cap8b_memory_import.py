@@ -817,7 +817,7 @@ async def test_a_message_no_call_has_read_is_read_after_it_was_summarized(memory
     monkeypatch.setattr(turn_memory, "assemble_working_context", after_a_summary)
     with pc.bind(_ctx(source_message_id=mine)):
         await turn_facts.extract(CID, "My own message")
-    assert post_turn.prompts[0].endswith("Not read yet:\n- A message summarized away unread\n- My own message")
+    assert post_turn.prompts[0].endswith("Not read yet:\n1. A message summarized away unread\n2. My own message")
 
 
 async def test_a_message_that_had_nothing_to_list_still_teaches(memory, post_turn, monkeypatch):

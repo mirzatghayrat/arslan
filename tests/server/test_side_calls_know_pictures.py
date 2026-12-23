@@ -84,7 +84,7 @@ async def test_the_facts_call_is_told_of_the_picture(execution_db, monkeypatch):
     await _say(execution_db, f"{ASK}\n{FULL}", f"{ASK}\n{WINDOW}")
     await turn_facts.extract(C, ASK)
     sent = model.prompts[0]
-    assert sent.endswith(f"Not read yet:\n- {ASK} (Attached and not shown to you: 1 picture.)")
+    assert sent.endswith(f"Not read yet:\n1. {ASK} (Attached and not shown to you: 1 picture.)")
     assert "shot.png" not in sent              # a file's name is not the user's words
     _no_leak(sent)
 
@@ -103,7 +103,7 @@ async def test_the_latest_note_goes_only_with_the_message_that_had_the_picture(e
     await _say(execution_db, "thanks")
     await turn_facts.extract(C, "thanks")
     before, latest = model.prompts[0].split("Not read yet:\n")
-    assert latest == "- thanks" and WINDOW in before and "1 picture was attached" in before
+    assert latest == "1. thanks" and WINDOW in before and "1 picture was attached" in before
     _no_leak(before)
 
 
@@ -119,7 +119,7 @@ async def test_a_framed_row_is_not_shown(execution_db, monkeypatch):
         await _say(execution_db, f"{frame}look\n{WINDOW}\nthen summarize")
     await _say(execution_db, ASK)
     await turn_facts.extract(C, ASK)
-    assert model.prompts[0].endswith(f"Not read yet:\n- {ASK}") and "summarize" not in model.prompts[0]
+    assert model.prompts[0].endswith(f"Not read yet:\n1. {ASK}") and "summarize" not in model.prompts[0]
 
 
 async def test_the_facts_call_without_a_picture_is_unchanged(execution_db, monkeypatch):
@@ -131,7 +131,7 @@ async def test_the_facts_call_without_a_picture_is_unchanged(execution_db, monke
     await _say(execution_db, ASK)
     await turn_facts.extract(C, ASK)
     sent = model.prompts[0]
-    assert sent.endswith(f"Not read yet:\n- {ASK}") and "picture" not in sent.replace(ASK, "")
+    assert sent.endswith(f"Not read yet:\n1. {ASK}") and "picture" not in sent.replace(ASK, "")
 
 
 def test_a_line_that_does_not_parse_never_brings_its_saved_path():
@@ -151,7 +151,7 @@ async def test_a_picture_is_counted_with_its_own_message(execution_db, monkeypat
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
     await _say(execution_db, f"{ASK}\n{FULL}")
     await turn_facts.extract(C, "ok")                            # this message not stored yet
-    assert model.prompts[0].endswith(f"- {ASK} (Attached and not shown to you: 1 picture.)\n- ok")
+    assert model.prompts[0].endswith(f"1. {ASK} (Attached and not shown to you: 1 picture.)\n2. ok")
 
 
 
