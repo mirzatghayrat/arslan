@@ -340,9 +340,6 @@ async def test_a_correction_in_the_users_words_becomes_a_lesson(execution_db, mo
     async def adapter():
         return Adapter()
 
-    async def working(cid):
-        return {"history": []}
-
     async def facts_text(**k):
         return ""
 
@@ -350,7 +347,6 @@ async def test_a_correction_in_the_users_words_becomes_a_lesson(execution_db, mo
         captured.append((made, kw))
         return []
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
-    monkeypatch.setattr(turn_facts.memory, "assemble_working_context", working)
     monkeypatch.setattr(turn_facts.memory, "facts_text", facts_text)
     monkeypatch.setattr(lessons, "capture", fake_capture)
     pending = []
@@ -490,9 +486,8 @@ async def test_turn_facts_marks_a_first_message(execution_db, monkeypatch):
     async def adapter():
         return Adapter()
 
-    async def working(cid):
-        return {"history": [{"role": "user", "content": "在访达里把 a 改名为 b"},
-                            {"role": "assistant", "content": "已改名"}]}
+    for role, content in (("user", "在访达里把 a 改名为 b"), ("arslan", "已改名")):  # its own reply is stored by then
+        await turn_facts.memory.add_message(CID, role, content)
 
     async def facts_text(**k):
         return ""
@@ -501,7 +496,6 @@ async def test_turn_facts_marks_a_first_message(execution_db, monkeypatch):
         captured.append(made)
         return []
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
-    monkeypatch.setattr(turn_facts.memory, "assemble_working_context", working)
     monkeypatch.setattr(turn_facts.memory, "facts_text", facts_text)
     monkeypatch.setattr(lessons, "capture", fake_capture)
     pending = []
