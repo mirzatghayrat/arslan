@@ -1579,10 +1579,7 @@ button:disabled {
   padding: 0.625rem 0.75rem 0.5rem;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
-.composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--primary) 60%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring) 30%, transparent);
-}
+.composer-box:focus-within { border-color: color-mix(in srgb, var(--foreground) 45%, transparent); }
 .composer-box--drop {
   border-color: var(--primary);
   border-style: dashed;
@@ -2583,6 +2580,22 @@ button:disabled {
 .task-list-item:has(> .md-check:checked) { color: var(--color-muted-foreground); text-decoration: line-through; }
 .md-math-display { display: block; margin: 0.85em 0; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; overflow-y: hidden; }
 .md-math-display .katex-display { margin: 0; }
+
+/* The side panel's tabs (workbench/WorkbenchTabs): the chosen one's word opens while one ground slides under it. */
+.wb-ground {
+  position: absolute; left: 0; top: 0; height: 100%; border-radius: 8px; background: var(--color-fill); opacity: 0; pointer-events: none;
+  transition: transform 260ms cubic-bezier(.25, .9, .25, 1), width 260ms cubic-bezier(.25, .9, .25, 1), opacity 160ms;
+}
+.wb-word { display: block; width: 0; overflow: hidden; transition: width 260ms cubic-bezier(.25, .9, .25, 1); }
+.wb-word > span { display: block; width: max-content; padding: 0 3px 0 7px; white-space: nowrap; opacity: 0; transition: opacity 160ms; }
+[data-on="true"] > .wb-word > span { opacity: 1; transition-delay: 60ms; }
+@keyframes wb-in { from { opacity: 0; transform: translateX(var(--wb-from)); } }
+.wb-in[data-from="right"] { --wb-from: 18px; animation: wb-in 220ms cubic-bezier(.2, .8, .2, 1); }
+.wb-in[data-from="left"] { --wb-from: -18px; animation: wb-in 220ms cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .wb-ground, .wb-word, .wb-word > span { transition: none; }
+  .wb-in[data-from] { animation: none; }
+}
 
 /* File icons (kit/fileIconArt): one picture for each ground. */
 .file-icon__dark, .dark .file-icon__light { display: none; }

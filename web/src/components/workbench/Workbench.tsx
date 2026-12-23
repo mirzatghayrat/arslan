@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, Folder, Globe, LayoutList, Maximize2, Minimize2, MoreHorizontal, Plus, X, type LucideIcon } from "lucide-react";
+import { Maximize2, Minimize2, MoreHorizontal, Plus, X } from "lucide-react";
 import { api } from "../../api/client";
 import { filesApi, type ConversationFile } from "../../api/files";
 import { backgroundJobsApi } from "../../api/tasks";
@@ -9,10 +9,11 @@ import { useDividerDrag } from "../../hooks/useDividerDrag";
 import { OPEN_ARTIFACT, validArtifact } from "../../lib/workDock";
 import { useArslanStore } from "../../stores/arslanStore";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { MAX_WIDTH, MIN_WIDTH, READER_WIDTH, isSideTab, useWorkbench, type FixedTab, type SideTab } from "../../stores/workbenchStore";
+import { MAX_WIDTH, MIN_WIDTH, READER_WIDTH, isSideTab, useWorkbench } from "../../stores/workbenchStore";
 import { toast } from "../kit";
 import SideChatTab from "./SideChatTab";
 import { sideName } from "./SideChatsList";
+import WorkbenchTabs, { TABS } from "./WorkbenchTabs";
 import WorkDock from "../WorkDock";
 import FilesTab from "./FilesTab";
 import OverviewTab, { type OverviewModels } from "./OverviewTab";
@@ -20,11 +21,6 @@ import ProgressTab, { type Job } from "./ProgressTab";
 import DiffReader from "./DiffReader";
 import Reader from "./Reader";
 
-// WB1 (user, 2026-10-30): a fixed row, always shown, drawn as icons with a tooltip (WB1-2: four words
-// plus side chats overflow the row). Later tabs come from "+" (SIDE, SUB).
-const TABS: FixedTab[] = ["overview", "files", "progress", "browser"];
-const LABEL: Record<FixedTab, string> = { overview: "workbench.overview", files: "workbench.folder", progress: "workbench.progress", browser: "workbench.browser" };
-const ICON: Record<FixedTab, LucideIcon> = { overview: LayoutList, files: Folder, progress: Activity, browser: Globe };
 const EMPTY: never[] = [];
 const iconButton = "rounded-md p-1.5 text-muted-foreground hover:bg-foreground/5 disabled:opacity-40";
 const REFRESH_MS = 10_000;
@@ -94,6 +90,11 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
   const openSides = useWorkbench((s) => s.openSides[conversationId] ?? EMPTY);
   const shownTab = isSideTab(tab) && !openSides.includes(tab) ? "overview" : tab;
   const sideChat = isSideTab(shownTab) ? sides.find((c) => c.conversation_id === shownTab) : undefined;
+  // Which way the last change went along the row; kept in state so a render in between does not turn it round.
+  const place = isSideTab(shownTab) ? TABS.length + openSides.indexOf(shownTab) : TABS.indexOf(shownTab);
+  const [last, setLast] = useState({ tab: shownTab, place, from: "" });
+  if (last.tab !== shownTab) setLast({ tab: shownTab, place, from: place > last.place ? "right" : "left" });
+  const from = last.from || undefined;
   const [starting, setStarting] = useState(false);
   useEffect(() => {
     if (!open || temporary) return;
@@ -176,11 +177,10 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
     : reader ? Math.max(width, READER_WIDTH) : width;
   const maxWidth = maxWorkbenchWidth(containerWidth);
   const clampedWidth = clampWorkbenchWidth(shownWidth, containerWidth);
-  const selected = (k: string) => shownTab === k && !reader;
   return (
     <aside ref={asideRef} aria-label={t("workbench.toggle")} data-testid="workbench"
       style={{ width: clampedWidth, maxWidth: containerWidth > 0 ? maxWidth : "60vw" }}
-      className="relative z-20 flex h-full min-w-0 shrink-0 flex-col border-l border-border bg-sidebar">
+      className="relative z-20 flex h-full min-w-0 shrink-0 flex-col border-l border-border bg-background">
       {/* WB1: the panel's 1 px border is the line; this 8 px strip is only the hit area. Hover darkens the
           line a little; only a keyboard focus shows a ring, so a mouse drag never leaves it lit. */}
       <div role="separator" aria-orientation="vertical" tabIndex={0} aria-label={t("dock.resize")}
@@ -193,32 +193,10 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
           }
         }}
         {...drag} />
-      <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-        <div role="tablist" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
-          <span className="inline-flex shrink-0 rounded-lg bg-fill p-0.5 text-[12.5px]">
-            {TABS.map((k) => { const Icon = ICON[k]; return <button key={k} type="button" role="tab" aria-selected={selected(k)}
-              data-testid={`workbench-tab-${k}`} aria-label={t(LABEL[k])} title={t(LABEL[k])} onClick={() => show(k)}
-              className={`relative inline-flex items-center rounded-md px-2.5 py-1 ${selected(k) ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-              <Icon size={15} aria-hidden />
-              {k === "progress" && jobs.length > 0 && <span data-testid="workbench-progress-count"
-                className="absolute -right-0.5 -top-0.5 min-w-3.5 rounded-full bg-info px-1 text-[9px] font-semibold leading-3.5 text-white">{jobs.length}</span>}</button>; })}
-          </span>
-          {/* SIDE-2: side chats after the fixed tabs, as words (WB1-2), each closable; closing keeps the side chat. */}
-          {openSides.length > 0 && <span className="inline-flex shrink-0 rounded-lg bg-fill p-0.5 text-[12px]">
-            {openSides.map((id: SideTab) => {
-              const n = sides.findIndex((c) => c.conversation_id === id) + 1;
-              const label = sideName(t, n > 0 ? n : sides.length + 1);
-              return <span key={id} className={`group/tab inline-flex items-center rounded-md ${selected(id) ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-                <button type="button" role="tab" aria-selected={selected(id)} data-testid={`workbench-side-tab-${id}`}
-                  onClick={() => useWorkbench.getState().openSide(conversationId, id)} className="whitespace-nowrap py-1 pl-2.5 pr-1">{label}</button>
-                <button type="button" aria-label={t("sideChat.closeTab")} title={t("sideChat.closeTab")} data-testid={`workbench-side-close-${id}`}
-                  onClick={() => useWorkbench.getState().closeSide(conversationId, id)}
-                  className={`mr-1 rounded p-0.5 text-subtle-foreground hover:text-foreground ${selected(id) ? "" : "opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100"}`}>
-                  <X size={11} /></button>
-              </span>;
-            })}
-          </span>}
-        </div>
+      <header className="flex items-center justify-between gap-2 px-2.5 py-2">
+        <WorkbenchTabs chosen={reader ? null : shownTab} onShow={show} running={jobs.length}
+          sides={openSides.map((id) => { const n = sides.findIndex((c) => c.conversation_id === id) + 1; return { id, label: sideName(t, n > 0 ? n : sides.length + 1) }; })}
+          onSide={(id) => useWorkbench.getState().openSide(conversationId, id)} onCloseSide={(id) => useWorkbench.getState().closeSide(conversationId, id)} />
         <span className="flex shrink-0 items-center">
           {!temporary && <button type="button" aria-label={t("sideChat.new")} title={t("sideChat.new")} data-testid="workbench-new-side"
             disabled={starting} onClick={startBlank} className={iconButton}><Plus size={16} /></button>}
@@ -229,7 +207,8 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
         </span>
       </header>
       <div className="relative min-h-0 flex-1">
-        <div hidden={!!reader} className="h-full">
+        {/* The page arrives from the side its tab is on. The browser's does not move: the page in it is placed by measuring. */}
+        <div key={shownTab} hidden={!!reader} className={`h-full ${shownTab === "browser" ? "" : "wb-in"}`} data-from={from}>
           {shownTab === "overview" && <OverviewTab conversationId={conversationId} files={files} home={home.path} models={models}
             onOpenCapabilities={onOpenCapabilities} onOpenSettings={onOpenSettings} />}
           {shownTab === "files" && <FilesTab home={home.path} touched={touched} />}
@@ -238,7 +217,7 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
           {sideChat && <SideChatTab key={sideChat.conversation_id} chat={sideChat} />}
         </div>
         {/* keyed per file: a new file starts from "reading…", never from the last file's view */}
-        {reader && <div className="absolute inset-0 bg-sidebar">{reader.kind === "diff" || reader.kind === "repo-diff"
+        {reader && <div className="absolute inset-0 bg-background">{reader.kind === "diff" || reader.kind === "repo-diff"
           ? <DiffReader key={`${reader.kind === "diff" ? reader.runId : "repo"}/${reader.folder}/${reader.path}`}
             conversationId={reader.conversationId} runId={reader.kind === "diff" ? reader.runId : undefined}
             folder={reader.folder} path={reader.path} onBack={closeReader} />
