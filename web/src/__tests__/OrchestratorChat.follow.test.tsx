@@ -51,7 +51,7 @@ async function shown(at: number) {
   await act(async () => { useArslanStore.setState({ thinking: true, workStartedAt: Date.now(), lastFrameAt: Date.now() }); });
   grew();
   scrollTo(list, 1500);                             // where a browser stops
-  if (at !== 1500) { scrollTo(list, at - 50); scrollTo(list, at); }      // up, and down again to near the end
+  if (at !== 1500) { scrollTo(list, 1300); scrollTo(list, at); }        // up, and down again to near the end
   return { list, unmount };
 }
 
@@ -132,23 +132,69 @@ describe('the conversation follows what is new at its end', () => {
 
   it('lets go when the user goes up a little, however fast the reply grows', async () => {
     const { list } = await shown(1500);
+    fireEvent.wheel(list, { deltaY: -10 });
     scrollTo(list, 1490);
+    fireEvent.wheel(list, { deltaY: -10 });
+    scrollTo(list, 1480);
     grew();
-    expect(list.scrollTop).toBe(1490);
+    expect(list.scrollTop).toBe(1480);
     scrollTo(list, 1495);                             // down again near the end
+    grew();
+    expect(list.scrollTop).toBe(2000);
+  });
+
+  it('keeps following when the browser moves the view a little by itself, as it does when the box below grows', async () => {
+    const { list } = await shown(1500);
+    scrollTo(list, 1480);
+    grew();
+    expect(list.scrollTop).toBe(2000);
+  });
+
+  it('takes a wheel that hardly moves for no wish to go up, nor one that comes long after another', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      const { list } = await shown(1500);
+      fireEvent.wheel(list, { deltaY: -15 });
+      vi.advanceTimersByTime(1000);
+      fireEvent.wheel(list, { deltaY: -15 });
+      scrollTo(list, 1470);
+      grew();
+      expect(list.scrollTop).toBe(2000);
+      scrollTo(list, 1500);
+      vi.advanceTimersByTime(1000);
+      fireEvent.wheel(list, { deltaY: -15 });
+      fireEvent.wheel(list, { deltaY: 5 });
+      fireEvent.wheel(list, { deltaY: -10 });
+      scrollTo(list, 1480);
+      grew();
+      expect(list.scrollTop).toBe(2000);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('follows again when the user went up a little to read a card, and it is answered', async () => {
+    const { list } = await shown(1500);
+    const el = card('c1', 300, 400);
+    grew();
+    scrollTo(list, 1500);
+    fireEvent.wheel(list, { deltaY: -30 });
+    scrollTo(list, 1470);
+    grew();
+    expect(list.scrollTop).toBe(1470);
+    el.remove();
     grew();
     expect(list.scrollTop).toBe(2000);
   });
 
   it('shows a new card to somebody who went up a little, not to somebody the reply has left behind', async () => {
     const { list } = await shown(1500);
-    fireEvent.wheel(list, { deltaY: -10 });
+    fireEvent.wheel(list, { deltaY: -30 });
     card('c1', 300, 400);
     tall(list, 2341);                                 // the card grew before the move was told
     scrollTo(list, 1478);
     grew();
     expect(list.scrollTop).toBe(2341);
     scrollTo(list, 1841);
+    fireEvent.wheel(list, { deltaY: -30 });
     scrollTo(list, 1831);
     tall(list, 2600);
     grew();
