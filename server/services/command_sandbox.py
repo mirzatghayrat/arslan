@@ -64,10 +64,12 @@ _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's
 #: sandbox-runtime (Claude Code's sandbox) grants it in its base list.
 _MEMBERSHIP_SERVICE = '(global-name "com.apple.system.opendirectoryd.membership")'
 #: v0.1.69, for the outside floor with the network off only (measured on macOS 27.2). libinfo tells who an account is:
-#: without it a signed `git commit`, ssh-keygen, getpwuid and node's os.userInfo() fail. It resolves no host name
-#: (tested). sysmond tells which processes run: without it pgrep and pkill fail. A request to it is a kind, flags and
-#: the columns wanted, the answer a table, and it serves only programs with Apple's own entitlement for it. Neither
-#: fetches or starts anything.
+#: without it a signed `git commit`, ssh-keygen, getpwuid and node's os.userInfo() fail. With it no host name gets an
+#: address (tested); that no question leaves the Mac rests on which services are closed and wasn't captured. sysmond
+#: tells which processes run: without it pgrep and pkill fail. So a command here sees every process's command line,
+#: other users' included, and one can hold a key; with the network off, what it reads can only go into a file. A
+#: request to it is a kind, flags and the columns wanted, the answer a table, and it serves only programs with Apple's
+#: own entitlement for it. Neither is there to fetch or start anything.
 _ACCOUNT_AND_PROCESS_LOOKUPS = ('(global-name "com.apple.system.opendirectoryd.libinfo")',
                                 '(global-name "com.apple.sysmond")')
 _available: bool | None = None

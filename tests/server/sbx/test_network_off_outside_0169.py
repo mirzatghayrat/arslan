@@ -55,8 +55,8 @@ def test_with_the_network_off_the_floor_is_an_allow_list(tmp_path, how):
     assert "(deny network*)" in lines and "(deny appleevent-send)" in lines
 
 
-def test_its_services_and_devices_are_the_sandboxes_own_lists(tmp_path, monkeypatch):
-    """One list each: a service or a device taken from the sandbox's is gone from this floor too."""
+def test_what_leaves_or_joins_the_sandboxes_lists_does_so_here_too(tmp_path, monkeypatch):
+    """One list each, of services and of devices, for both. This floor has the two of `LOOKUPS` besides."""
     monkeypatch.setitem(sandbox_profile.SYSTEM_MACH_SERVICES, "com.zz.added", (NetworkMode.NONE,))
     monkeypatch.setitem(sandbox_profile.SYSTEM_MACH_SERVICES, "com.zz.online", (NetworkMode.PROXY,))
     monkeypatch.setattr(sandbox_profile, "written_devices", lambda **kw: ['(literal "/dev/zz")'])
