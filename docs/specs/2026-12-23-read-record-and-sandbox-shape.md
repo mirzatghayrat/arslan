@@ -181,8 +181,7 @@ Where the thing cannot be opened under these conditions, Arslan gives the answer
    measurement.
 
 A real build of an Xcode project inside the sandbox is measured in the same round, on a scratch project, because
-it is the tool he will use next and no stored run tells what stops it. What it is refused is listed and judged
-under 6.1 like any other cause. If it cannot run inside, it keeps its card until the recount of 6.6.
+it is the tool he will use next. What it is refused is listed and judged under 6.1 like any other cause. If it cannot run inside, it keeps its card until the recount of 6.6.
 
 ### 6.3 No card that cannot help
 
@@ -200,13 +199,19 @@ names. Its cost is one more step where leaving was really needed.
 Rule 2 of section 5 rests on the rule "network off" for a command outside the sandbox. A safety change of the
 coordinating session comes ahead of everything else in v0.1.69; this section is written out after it has merged.
 
-### 6.5 A card that stays can be answered
+### 6.5 A card for leaving can be answered
 
-He answers a card he cannot read by feel, and such a card protects nothing. A card that stays says first, in
-plain words written by the app and not by the model, what happens on a yes, and then whether it can be taken back.
-Where it cannot, the card rests on "no" and no shortcut answers yes. A kind of card for which the app cannot write
-that sentence is one that should not be asked: it is taken through 6.1, or refused with a reason. The look is the
-interface session's; this is the rule it keeps.
+A card that can't be read is answered by feel, and protects nothing. A card for leaving the sandbox says first, in
+plain words written by the app and not by the model, what happens on a yes, and then whether it can be taken back;
+the model's reason follows under its own heading, as today. Where it cannot be taken back, the card rests on "no"
+and no shortcut answers yes. Where the app cannot read the step, it says exactly that ("this script could not be
+read whole"), which is a true sentence for a card. A kind of card for which the app can write no such sentence
+should not be asked: it is taken through 6.1, or the step goes back to the model with the reason, so that it
+writes the step in a form that can be read. That never ends what he asked for. The look is the interface
+session's; this is the rule it keeps.
+
+Cards for a command inside the sandbox lead with the model's reason, by his calibration of 2026-11-07. This
+section does not change that; whether the same rule should hold there is a later question for him.
 
 ### 6.6 What remains
 
