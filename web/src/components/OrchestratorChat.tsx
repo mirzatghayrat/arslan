@@ -393,31 +393,49 @@ export default function OrchestratorChat({
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
+  const lastTopRef = useRef(0);
+  const shownCardRef = useRef<HTMLElement | null>(null);
 
-  // When user scrolls up, release the stick. When they scroll back near the bottom, re-engage.
+  // When user scrolls up, release the stick. When they scroll back near the bottom, re-engage. Far from the bottom without a move up
+  // is something that grew after our own scroll, whose event comes a frame late: that is no reason to let go.
   const handleScrollContainerScroll = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) stickToBottomRef.current = true;
+    else if (el.scrollTop < lastTopRef.current) stickToBottomRef.current = false;
+    lastTopRef.current = el.scrollTop;
   };
 
-  // Scroll container to bottom instantly (reliable during streaming).
+  // Scroll container to bottom instantly (reliable during streaming). A card that waits and is taller than the view is shown from its
+  // top, once: what it asks comes before its buttons, and from there the user scrolls.
   const scrollToBottom = () => {
     const el = scrollContainerRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const card = el.querySelector<HTMLElement>('[data-waiting-card]');
+    if (card && card !== shownCardRef.current && card.offsetHeight > el.clientHeight) {
+      shownCardRef.current = card;
+      el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      stickToBottomRef.current = false;
+    } else el.scrollTop = el.scrollHeight;
+    lastTopRef.current = el.scrollTop;
   };
 
-  // Observe the size of the scroll container's content so streaming tokens trigger scroll.
+  // Observe the size of everything in the scroll container, also what comes later: a reply streams, and a card comes up, at its end.
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
     const ro = new ResizeObserver(() => {
       if (stickToBottomRef.current) scrollToBottom();
     });
-    // Observe the first child (the inner content wrapper) if present, else the container itself.
-    const target = el.firstElementChild ?? el;
-    ro.observe(target);
-    return () => ro.disconnect();
+    for (const child of el.children) ro.observe(child);
+    const mo = new MutationObserver((changes) => {
+      for (const change of changes) {
+        for (const node of change.removedNodes) if (node instanceof Element) ro.unobserve(node);
+        for (const node of change.addedNodes) if (node instanceof Element) ro.observe(node);
+      }
+    });
+    mo.observe(el, { childList: true });
+    return () => { ro.disconnect(); mo.disconnect(); };
   }, []);
 
   // When chatHistory gains a new user message (just sent), force stick to bottom.
@@ -1023,7 +1041,8 @@ export default function OrchestratorChat({
             {/* LiveActivity carries its own motion (✳ pulse + per-step spinner) — the old
                 bouncing-dots trio beside it was redundant noise (user-flagged). */}
             {/* 0.1.58 §1: no box — the steps sit where the reply will be. */}
-            <div className="py-1">
+            {/* All the width there is: a card in it (`kit/AskCard`) takes its own from here, never the other way round. */}
+            <div className="min-w-0 flex-1 py-1">
               {stalled ? (
                 /* HX-4/A1: >90s without any runtime frame — everything goes still.
                    Static muted marker, no spinner/pulse/scramble. */
