@@ -5,8 +5,8 @@ the others unchanged" check can't be judged from the file alone), so turn 3's `/
 ran.
 
 The rule, decided by the command alone (goal_command.handle):
-- acting on a goal, never a takeover: `/goal resume` and `/goal start` (each may name the goal's id), `/goal note`
-  (the running goal), and Accept result (by the goal's own id);
+- acting on a goal, never a takeover: `/goal resume` and `/goal start` (each may name the goal's id), and `/goal note`
+  (the running goal);
 - a new request: `/goal <objective>` takes over from a goal that waits; the earlier goal keeps its row, state, stop
   reason, checkpoints and card, and the reply says where it stopped and the exact command back to it;
 - a plain chat message is a new request that sets no goal: it runs as a turn and changes no goal;

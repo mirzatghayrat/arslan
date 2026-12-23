@@ -232,7 +232,7 @@ def test_failed_artifact_links_are_not_revealed_as_downloads():
     proposed = "[Missing](/api/v1/runs/999/artifacts/run_999_missing.pdf)"
     report = {"artifacts": [{"status": "failed", "code": "artifact_scope_denied"}]}
     rendered = task_validation.failure_output(proposed, report, "zh")
-    assert "/api/" not in rendered and "文件未验证" in rendered and "尚未验收" in rendered
+    assert "/api/" not in rendered and "文件未验证" in rendered and "尚未验证" in rendered
 
 
 async def test_missing_deterministic_backend_remains_resumable_not_accepted(execution_db):
