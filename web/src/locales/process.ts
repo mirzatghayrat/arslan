@@ -420,7 +420,7 @@ export const processMessages = {
       "time": "用时",
       "unknown": "—",
       "inputWhy": "输入是每次调用加起来的：每次调用都会重新发送对话和工具说明。",
-      "openActivity": "在「进展」里看这一轮",
+      "openActivity": "在「进度」里看这一轮",
       "viewProcess": "查看全过程",
       "ra_sec": "{{s}} 秒",
       "ra_min": "{{m}} 分",
