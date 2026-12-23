@@ -28,15 +28,14 @@ export default function FileCard({ file }: { file: StoredArtifact }) {
   }
   const item = "block w-full rounded px-2 py-1.5 text-left text-[12px] hover:bg-foreground/5";
   return (
-    <div className="flex w-[272px] max-w-full items-center gap-2.5 rounded-xl border border-border bg-background px-2.5 py-2" data-testid="file-card">
+    <div className="-ml-2 flex max-w-full items-center gap-1 rounded-xl py-2 pl-2 pr-1.5 hover:bg-foreground/[0.04]" data-testid="file-card">
       <button type="button" onClick={() => openReader({ kind: "artifact", file })} className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
         data-testid={`file-card-open-${name}`}>
-        <FileIcon name={name} size={15} />
+        <FileIcon name={name} size={26} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-semibold">{name}</span>
-          <span className="block truncate text-[11px] text-subtle-foreground">{folder ? `${folder} · ` : ""}{Math.max(1, Math.ceil(file.bytes / 1024))} KB</span>
+          <span className="block max-w-[260px] truncate text-[13px] font-medium leading-[18px]">{name}</span>
+          <span className="block max-w-[260px] truncate text-[12px] text-muted-foreground">{folder ? `${folder} · ` : ""}{Math.max(1, Math.ceil(file.bytes / 1024))} KB</span>
         </span>
-        <span className="shrink-0 rounded-md bg-fill px-2 py-0.5 text-[11.5px] text-muted-foreground">{t("workbench.preview")}</span>
       </button>
       <span className="relative">
         <button ref={anchorRef} type="button" aria-label={t("workbench.more")} aria-haspopup="menu" aria-expanded={menu}
