@@ -9,6 +9,15 @@ from the design session's own reading of six files; nothing was run. Where the r
 text gives the effect and the fix and no more; the coordinating session holds the list. Section 10 is the owner's.
 Section 11 is checked in code before any cut is briefed.
 
+**Withdrawn the same day, pending measurement: sections 6 and 7, and with them the second bullet of section 1 and
+point 1 of section 10.** The coordinating session read the outer ring in code: it was built for a step he clicked
+himself and does not bound a step that leaves without his click, so the sentence "nothing both reads his secrets
+and reaches an unlisted site" does not hold as written, and a standing answer for a program that runs other code
+is a yes to everything. What stands: one path and no list of tools; a no that goes back as a result; sections 3 to
+5. What comes first: a count of what stopped commands inside the sandbox, a count of the cards the read level
+would add, and a kernel test of what can leave with the network off. Sections 6 and 7 are then written from
+those. With the sandbox off, and where the sandbox cannot start, everything asks as today.
+
 ## 1. What he gets
 
 - **One way out of the sandbox for every tool**, with no list of tools. In "Ask only when risky" a step that
@@ -223,8 +232,8 @@ answers. This is what `xcodebuild` gets where no model is measured, and it repla
 - **What is in his project runs when a build runs.** A step that changes the project needs no card, and a build
   that is judged to be what he asked runs what the project says. If a page or a file steered the model into
   writing something harmful there, the build runs it, with his permissions and the network off. It can change or
-  delete files outside the working folder, which undo does not bring back. Claude Code has the same exposure
-  without the network rule. The standing answer ends at "outside" for this reason; the judge does not see files.
+  delete files outside the working folder, which undo does not bring back. The standing answer ends at "outside"
+  for this reason; the judge does not see files.
 - **The judge misses.** Published figures for this kind of judge are about one miss in six on real overreach.
   When it misses on this path, the step runs with his permissions and no network.
 - **The outer ring is not a sandbox.** It keeps the few things listed in section 2. Everything else is open there.
