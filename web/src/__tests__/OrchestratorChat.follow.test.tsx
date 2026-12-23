@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import OrchestratorChat from '../components/OrchestratorChat';
 import { useArslanStore, initialArslanState } from '../stores/arslanStore';
@@ -6,7 +6,8 @@ import type { Message } from '../types';
 
 /**
  * Seen in the packaged v0.1.68-beta.1: a card came up below the visible part of a longer conversation, and nothing scrolled to it;
- * and it was as narrow as the line above it. The conversation follows what grows anywhere in it, not only its first message.
+ * and it was as narrow as the line above it. The rules are in `hooks/useFollowEnd`. jsdom lays nothing out: what a browser does by itself
+ * (it moves the view up when the end gets shorter, and tells it late) is played here in the order WebKit was seen to do it.
  */
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 vi.mock('../api/client', () => ({ api: { extractAttachmentUrl: vi.fn(), extractAttachmentFile: vi.fn() } }));
@@ -20,7 +21,8 @@ const base = {
 };
 
 const watched = new Set<Element>();
-let grew: () => void = () => {};
+const live = () => document.querySelector('[data-live]')!;
+let grew: (part?: Element) => void = () => {};
 const real = globalThis.ResizeObserver;
 
 beforeEach(() => {
@@ -32,7 +34,7 @@ beforeEach(() => {
     observe(el: Element) {
       if (!el.parentElement?.matches('.chat-column.overflow-y-auto')) return;     // other observers of the page
       watched.add(el); this.own.add(el);
-      grew = () => this.tell([], this as unknown as ResizeObserver);
+      grew = (part = live()) => this.tell([{ target: part } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
     }
     unobserve(el: Element) { watched.delete(el); }
     disconnect() { this.own.forEach((el) => watched.delete(el)); }
@@ -40,53 +42,53 @@ beforeEach(() => {
 });
 afterEach(() => { globalThis.ResizeObserver = real; });
 
-/** The conversation, 2000 px long in a view of 500, scrolled to `at`. */
-function shown(at: number) {
+/** The conversation, 2000 px long in a view of 500, at `at`, with a turn that runs. */
+async function shown(at: number) {
   const { container, unmount } = render(<OrchestratorChat {...base} />);
   const list = container.querySelector<HTMLElement>('.chat-column.overflow-y-auto')!;
   Object.defineProperty(list, 'clientHeight', { value: VIEW });
-  Object.defineProperty(list, 'scrollHeight', { value: 2000, configurable: true });
-  scrollTo(list, 1500);
-  scrollTo(list, at);
+  tall(list, 2000);
+  await act(async () => { useArslanStore.setState({ thinking: true, workStartedAt: Date.now(), lastFrameAt: Date.now() }); });
+  grew();
+  scrollTo(list, 1500);                             // where a browser stops
+  if (at !== 1500) scrollTo(list, at);
   return { list, unmount };
 }
+
+const tall = (list: HTMLElement, height: number) => Object.defineProperty(list, 'scrollHeight', { value: height, configurable: true });
 
 function scrollTo(list: HTMLElement, at: number) {
   list.scrollTop = at;
   act(() => { list.dispatchEvent(new Event('scroll', { bubbles: true })); });
 }
 
-const think = () => act(async () => {
-  useArslanStore.setState({ thinking: true, workStartedAt: Date.now(), lastFrameAt: Date.now() });
-});
-
 /** A card that waits, `height` px tall, its top `top` px below the view's. */
-function card(list: HTMLElement, height: number, top: number) {
+function card(id: string, height: number, top: number, at: Element = live()) {
   const el = document.createElement('div');
-  el.setAttribute('data-waiting-card', 'c1');
-  Object.defineProperty(el, 'offsetHeight', { value: height });
+  el.setAttribute('data-waiting-card', id);
+  Object.defineProperty(el, 'offsetHeight', { value: height, configurable: true });
   el.getBoundingClientRect = () => ({ top }) as DOMRect;
-  list.lastElementChild!.append(el);
+  at.append(el);
+  return el;
 }
 
 describe('the conversation follows what is new at its end', () => {
   it('watches every part of the conversation, also one that comes later, and lets go of one that left', async () => {
-    const { list, unmount } = shown(1500);
+    const { container, unmount } = render(<OrchestratorChat {...base} />);
+    const list = container.querySelector<HTMLElement>('.chat-column.overflow-y-auto')!;
     expect([...list.children].every((el) => watched.has(el))).toBe(true);
-    const before = list.children.length;
-    await think();
-    expect(list.children.length).toBe(before + 1);
-    const live = list.lastElementChild!;
-    expect(live.contains(screen.getByTestId('live-activity'))).toBe(true);
-    expect(watched.has(live)).toBe(true);
+    await act(async () => { useArslanStore.setState({ thinking: true, workStartedAt: Date.now(), lastFrameAt: Date.now() }); });
+    const part = live();
+    expect(part.contains(screen.getByTestId('live-activity'))).toBe(true);
+    expect(watched.has(part)).toBe(true);
     await act(async () => { useArslanStore.setState({ thinking: false }); });
-    expect(watched.has(live)).toBe(false);
+    expect(watched.has(part)).toBe(false);
     unmount();
     expect(watched.size).toBe(0);
   });
 
-  it('scrolls to the end when something grew, unless the user has scrolled up', () => {
-    const { list } = shown(1450);
+  it('goes to the end when the running turn grew, unless the user has scrolled up', async () => {
+    const { list } = await shown(1450);
     grew();
     expect(list.scrollTop).toBe(2000);
     scrollTo(list, 300);
@@ -100,34 +102,101 @@ describe('the conversation follows what is new at its end', () => {
     expect(list.scrollTop).toBe(2000);
   });
 
-  it('keeps following when a card grew before the event of its own last scroll came', () => {
-    const { list } = shown(1500);
-    Object.defineProperty(list, 'scrollHeight', { value: 2300 });
+  it('keeps following when a card grew before the event of its own last scroll came', async () => {
+    const { list } = await shown(1500);
+    tall(list, 2300);
     scrollTo(list, 1500);                             // our scroll to the old end, told only now: 300 px from the new one
     grew();
     expect(list.scrollTop).toBe(2300);
   });
 
-  it('shows a card that is taller than the view from its top, once, and any other card with its buttons', () => {
-    const { list } = shown(1450);
-    card(list, VIEW + 1, 400);
+  it('keeps following when the browser moved the view up because the end got shorter, and a card grew before it said so', async () => {
+    const { list } = await shown(1500);
+    tall(list, 2341);                                 // 12 px shorter, so the view went to 1488; then the card, 353 px
+    scrollTo(list, 1488);
+    grew();
+    expect(list.scrollTop).toBe(2341);
+  });
+
+  it.each([
+    ['a wheel', (list: HTMLElement) => fireEvent.wheel(list, { deltaY: -120 })],
+    ['a key', () => fireEvent.keyDown(document.body, { key: 'PageUp' })],
+  ])('lets go while the reply streams too, when the user turns up with %s', async (_, up) => {
+    const { list } = await shown(1500);
+    up(list);
+    tall(list, 2040);                                 // the reply grew in the same moment
+    scrollTo(list, 1300);
+    grew();
+    expect(list.scrollTop).toBe(1300);
+  });
+
+  it('takes no key in a text box and no turn downwards for a move up', async () => {
+    const { list } = await shown(1500);
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowUp' });
+    fireEvent.wheel(list, { deltaY: 120 });
+    tall(list, 2341);
+    scrollTo(list, 1488);
+    grew();
+    expect(list.scrollTop).toBe(2341);
+  });
+
+  it('stays where it is when the user opens something in a message or in the running turn', async () => {
+    const { list } = await shown(1500);
+    tall(list, 3000);
+    grew(list.firstElementChild!);
+    expect(list.scrollTop).toBe(1500);
+    fireEvent.click(live());
+    grew();
+    expect(list.scrollTop).toBe(1500);
+    card('c1', VIEW, 0);                              // a card comes into view all the same
+    grew();
+    expect(list.scrollTop).toBe(3000);
+  });
+
+  it('shows a card that is taller than the view from its top, and leaves the rest to the user', async () => {
+    const { list } = await shown(1450);
+    card('c1', VIEW + 1, 400);
     grew();
     expect(list.scrollTop).toBe(1850);
+    tall(list, 2400);                                 // 50 px from the end by itself is no wish to go there
+    scrollTo(list, 1850);
     grew();
     expect(list.scrollTop).toBe(1850);
-    list.scrollTop = 1450;
-    act(() => { list.dispatchEvent(new Event('scroll', { bubbles: true })); });
-    grew();                                           // the user reads on to its buttons: never back to its top
-    expect(list.scrollTop).toBe(2000);
-    list.querySelector('[data-waiting-card]')!.remove();
-    card(list, VIEW, 400);
+    scrollTo(list, 1890);                             // the user reads on to its buttons: never back to its top
+    grew();
+    expect(list.scrollTop).toBe(2400);
+  });
+
+  it('follows again once that card is answered, though the user never scrolled', async () => {
+    const { list } = await shown(1450);
+    const el = card('c1', VIEW + 1, 400);
+    tall(list, 3000);
+    grew();
+    expect(list.scrollTop).toBe(1850);
+    el.remove();
+    grew();
+    expect(list.scrollTop).toBe(3000);
+  });
+
+  it('shows only the top of a new card: not of one that became taller, nor of one drawn at another place', async () => {
+    const { list } = await shown(1450);
+    const el = card('c1', VIEW, 400);
     grew();
     expect(list.scrollTop).toBe(2000);
+    Object.defineProperty(el, 'offsetHeight', { value: VIEW + 100 });
+    grew();
+    expect(list.scrollTop).toBe(2000);
+    el.remove();
+    card('c1', VIEW + 100, 400);
+    grew();
+    expect(list.scrollTop).toBe(2000);
+    card('c2', VIEW + 100, -300);
+    grew();
+    expect(list.scrollTop).toBe(1700);
   });
 
   it('gives the live steps all the width there is, so a card in them is not as narrow as the line above it', async () => {
-    shown(1500);
-    await think();
+    await shown(1500);
     expect(screen.getByTestId('live-activity').parentElement!.className.split(' ')).toEqual(expect.arrayContaining(['min-w-0', 'flex-1']));
   });
 });

@@ -1,0 +1,94 @@
+import { useCallback, useEffect, useRef } from "react";
+
+const NEAR_END = 120, HAND_MS = 300;
+const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
+const CARD = "[data-waiting-card]";
+const idOf = (card: HTMLElement) => card.dataset.waitingCard ?? "";
+
+/**
+ * A conversation that stays at its end while the user is there (`OrchestratorChat`). Three rules:
+ * - Only the user lets go of the end, by scrolling up. The browser also moves the view up when something at the end gets shorter,
+ *   and tells it after something else has grown (WebKit): a move up counts as the user's while the height stayed as it was, or
+ *   right after a wheel or a key of theirs. Being back near the end takes hold of it again.
+ * - What the user opens in a message doesn't move the view. `follow` is called when a message comes; between messages only the
+ *   parts marked `data-live` and those with a card that waits are followed as they grow.
+ * - A new card that is taller than the view is shown from its top: what it asks comes before its buttons, and from there the user
+ *   scrolls. Once for each card.
+ */
+export function useFollowEnd() {
+  const list = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const last = useRef({ top: 0, height: 0 });          // where the view was, by our own scroll or the last event
+  const seen = useRef(new Set<string>());
+  const held = useRef<string | null>(null);            // the card whose top is shown: the end is let go of until it is answered
+  const handAt = useRef(-Infinity), clickAt = useRef(-Infinity);
+
+  const follow = useCallback((toEnd = false) => {
+    const el = list.current;
+    if (!el) return;
+    const cards = [...el.querySelectorAll<HTMLElement>(CARD)];
+    const fresh = cards.filter((card) => !seen.current.has(idOf(card)));
+    fresh.forEach((card) => seen.current.add(idOf(card)));
+    if (toEnd || (held.current !== null && !cards.some((card) => idOf(card) === held.current))) {
+      following.current = true;
+      held.current = null;
+    }
+    if (!following.current) return;
+    const tall = fresh.find((card) => card.offsetHeight > el.clientHeight);
+    if (tall) {
+      el.scrollTop += tall.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      following.current = false;
+      held.current = idOf(tall);
+    } else el.scrollTop = el.scrollHeight;
+    last.current = { top: el.scrollTop, height: el.scrollHeight };
+  }, []);
+
+  const onScroll = useCallback(() => {
+    const el = list.current;
+    if (!el) return;
+    const { top, height } = last.current, moved = el.scrollTop - top;
+    last.current = { top: el.scrollTop, height: el.scrollHeight };
+    if (Math.abs(moved) < 1) return;                   // our own scroll, told a frame late
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END) following.current = true;
+    else if (moved < 0 && (el.scrollHeight === height || performance.now() - handAt.current < HAND_MS)) following.current = false;
+    else return;
+    held.current = null;
+  }, []);
+
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const opened = performance.now() - clickAt.current < HAND_MS;       // a row the user has just opened
+      if (entries.some(({ target }) => target.matches(CARD) || target.querySelector(CARD) || (target.hasAttribute("data-live") && !opened))) follow();
+    });
+    for (const child of el.children) ro.observe(child);
+    const mo = new MutationObserver((changes) => {
+      for (const change of changes) {
+        for (const node of change.removedNodes) if (node instanceof Element) ro.unobserve(node);
+        for (const node of change.addedNodes) if (node instanceof Element) ro.observe(node);
+      }
+    });
+    mo.observe(el, { childList: true });
+    const hand = () => { handAt.current = performance.now(); };
+    const wheel = (e: WheelEvent) => { if (e.deltaY < 0) hand(); };
+    const key = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && e.target.matches("input, textarea, select, [contenteditable]");
+      if (!typing && (UP_KEYS.has(e.key) || (e.key === " " && e.shiftKey))) hand();
+    };
+    const click = () => { clickAt.current = performance.now(); };
+    el.addEventListener("wheel", wheel, { passive: true });
+    el.addEventListener("touchmove", hand, { passive: true });
+    el.addEventListener("click", click, true);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      ro.disconnect(); mo.disconnect();
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("touchmove", hand);
+      el.removeEventListener("click", click, true);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [follow]);
+
+  return { list, follow, onScroll };
+}
