@@ -42,9 +42,9 @@ const run = (command: string, extra: Partial<ProcessEntry> = {}, detail: Record<
 });
 
 describe("the running block (New-4)", () => {
-  it("a turn just started is the top row alone: the dot matrix, a title, the time", () => {
+  it("a turn just started is the top row alone: the dot mark, a title, the time", () => {
     render(<LiveActivity steps={[]} startedAt={Date.now()} />);
-    expect(screen.getByTestId("live-dots").querySelectorAll("i")).toHaveLength(9);
+    expect(screen.getByTestId("live-dots")).toHaveAttribute("data-mark", "think");
     expect(screen.getByTestId("live-title")).toHaveTextContent("working.thinking");
     expect(screen.queryByTestId("live-window")).toBeNull();
     expect(screen.queryAllByTestId("live-line")).toHaveLength(0);
@@ -56,6 +56,17 @@ describe("the running block (New-4)", () => {
     expect(screen.getByTestId("live-title")).toHaveTextContent("ui.stepRunning");
     expect(screen.getByTestId("live-title").querySelector(".ra-sweep")).not.toBeNull();     // the light sweep
     expect(screen.getByTestId("live-time")).toHaveTextContent('process.ra_stepOf:{"n":3,"time":"process.ra_sec:{\\"s\\":14}"}');
+  });
+
+  it.each([["read_file", "look"], ["list_dir", "look"], ["write_file", "write"], ["run_command", "run"], ["web_search", "web"],
+    ["update_plan", "plan"], ["a_tool_nobody_knows", "think"]])("the dots show the kind of the tool in use: %s is %s", (tool, mark) => {
+    render(<LiveActivity steps={[...done(1), step(tool, "running")]} startedAt={Date.now()} />);
+    expect(screen.getByTestId("live-dots")).toHaveAttribute("data-mark", mark);
+  });
+
+  it("between two steps the dots think, whatever the last tool was", () => {
+    render(<LiveActivity steps={[step("run_command", "ok")]} startedAt={Date.now()} />);
+    expect(screen.getByTestId("live-dots")).toHaveAttribute("data-mark", "think");
   });
 
   it("titles a running command by Arslan's own reason, as the mock does; without one, by the step's words", () => {
@@ -98,7 +109,7 @@ describe("the running block (New-4)", () => {
   it("with reduced motion nothing moves and the title is plain text", () => {
     reduceMotion(true);
     render(<LiveActivity steps={[...done(4), step("run_command", "running")]} startedAt={Date.now()} />);
-    expect(screen.getByTestId("live-dots")).toHaveClass("ra-dots--still");
+    expect(screen.getByTestId("live-dots")).toHaveAttribute("data-still", "true");
     expect(screen.getByTestId("live-title").querySelector(".ra-sweep")).toBeNull();
     expect(screen.getByTestId("live-window").querySelector(".ra-roll")).toBeNull();
   });
@@ -138,13 +149,15 @@ describe("the running block (New-4)", () => {
 describe("the running block while a card waits (合 1)", () => {
   const steps = [...done(4), step("run_command", "running", { call: 41 })];
 
-  it("the waiting row replaces the top row: the clock, 等你确认, how long it has waited", () => {
+  it("the waiting row replaces the top row: the still waiting mark, 等你确认, how long it has waited", () => {
     render(<LiveActivity steps={steps} startedAt={Date.now() - 30_000} waitingSince={Date.now() - 12_000} />);
     expect(screen.getByTestId("live-activity")).toHaveAttribute("data-state", "waiting");
     expect(screen.getByTestId("live-title")).toHaveTextContent("process.ra_waiting");
     expect(screen.getByTestId("live-time")).toHaveTextContent('process.ra_waited:{"time":"process.ra_sec:{\\"s\\":12}"}');
     expect(screen.getByTestId("live-time")).toHaveClass("text-ask");
     expect(screen.queryByTestId("live-dots")).toBeNull();
+    expect(screen.getByTestId("live-wait")).toHaveAttribute("data-mark", "wait");
+    expect(screen.getByTestId("live-wait")).toHaveClass("text-ask");
   });
 
   it("keeps the latest two steps on the rail and folds the rest as 前面 N 步, which opens", () => {

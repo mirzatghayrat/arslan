@@ -231,7 +231,8 @@ describe("the changes lists' pieces", () => {
       expect(text).toContain("while this turn ran");
       expect(text).not.toMatch(/Arslan|wrote|this turn changed|by this turn/i);
     }
-    expect(w.certainH).toBe("Certainly written by this turn");
+    // These lists hold files a command changed too, so neither says who wrote them.
+    for (const text of [w.certainH, p.undoGroup_certain]) expect(text).not.toMatch(/certain|wrote|written/i);
   });
 
   it("sorts every reason into its group; an old run's paths count as before", () => {
@@ -245,11 +246,14 @@ describe("the changes lists' pieces", () => {
     expect(paths.map((_, i) => startsGroup(paths, i))).toEqual([true, false, true, false]);
     expect(startsGroup([{}], 0)).toBe(false);
     render(<ul><li><TieChip by="named" /><TieChip by="changed" /><TieChip /></li>
-      <GroupHeading group="certain" /><GroupHeading group="changed" /></ul>);
+      <GroupHeading group="certain" /><GroupHeading group="changed" /><GroupHeading group="new" /></ul>);
     expect(screen.getAllByTestId("change-by").map((chip) => chip.textContent))
       .toEqual(["workbench.by_named", "workbench.by_changed"]);
     expect(screen.getByTestId("changes-group-certain").textContent).toBe("workbench.certainH");
     expect(screen.getByTestId("changes-group-changed").textContent).toContain("workbench.changedNote");
+    // A new file an undo leaves has no box in the sheet, so nothing here says to tick one.
+    expect(screen.getByTestId("changes-group-new").textContent).toBe("workbench.newHworkbench.newNote");
+    expect(startsGroup([{ by: "changed", group: "changed" }, { by: "changed", group: "new" }], 1)).toBe(true);
     cleanup();
     render(<LegacyNote />);
     expect(screen.getByTestId("changes-legacy").textContent).toBe("workbench.legacyNote");
@@ -260,13 +264,13 @@ describe("the changes lists' pieces", () => {
     const w = (workbenchMessages as Record<string, Record<string, string>>)[lang];
     for (const key of ["undoLegacy", "undoReplacedTrash", "undoPartly", "undoInTrash", "undoUnconfirmed", "undoNoTrash",
       "undoRepository", "undoMove",
-      "undoUnsorted", "undoGroup_certain", "undoGroup_changed", "undoChangedNote", "undoShowAll", "undoMore", "undoDoneTrash",
+      "undoUnsorted", "undoGroup_certain", "undoGroup_changed", "undoChangedNote", "undoShowAll", "undoMore", "undoDoneTrash_one", "undoDoneTrash_other",
       "undoTree_other"]) {
       expect(p[key]).toBeTruthy();
     }
     expect(p.undoGroup_changed).toContain("{{count}}");
     expect(p.undoTree_other).toContain("{{count}}");
-    for (const key of ["by_wrote", "by_named", "by_changed", "certainH", "changedH", "changedNote", "legacyNote"]) {
+    for (const key of ["by_wrote", "by_named", "by_changed", "certainH", "changedH", "changedNote", "newH", "newNote", "legacyNote"]) {
       expect(w[key]).toBeTruthy();
     }
     for (const gone of ["by_unknown", "by_made_here", "by_sent", "notTiedH", "includedH"]) expect(w[gone]).toBeUndefined();

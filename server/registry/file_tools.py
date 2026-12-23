@@ -273,17 +273,20 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok
         # 200 bytes of it (cut on a character boundary).
         stem = path.name.encode("utf-8")[:200].decode("utf-8", errors="ignore")
         tmp = f".{stem}.{secrets.token_hex(4)}.tmp"
+        # #1317 review: `text` comes as bytes when it keeps a file's own encoding; else as UTF-8, as before.
+        content = text if isinstance(text, bytes) else text.encode("utf-8")
         workspace_paths.check_root(pin)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o666, dir_fd=folder)
         try:
-            # #1317 review: `text` comes as bytes when it keeps a file's own encoding; else as UTF-8, as before.
             with os.fdopen(fd, "wb") as f:
-                f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+                f.write(content)
                 f.flush()
                 if keep is not None:
                     os.fchmod(f.fileno(), keep)
                 os.fsync(f.fileno())
+                st = os.fstat(f.fileno())
             workspace_paths.check_root(pin)
+            before = checkpoints.replacing(run_id := execution_context.current_run_id(), path.name, folder)
             workspace_paths.replace_in(folder, tmp, path.name)
         except BaseException:
             try:
@@ -291,6 +294,7 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok
             except OSError:
                 pass
             raise
+        checkpoints.left(run_id, st, content, before)    # undo knows this version by the open file, not a later look
     finally:
         os.close(folder)
 
@@ -312,6 +316,10 @@ def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1) -> bytes:
         # the text edit_file writes back.
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PathEscape(f"not a file: {path.name}")
+        # A `.env` whose own name was asked for is read here and shown masked; one the asked name hid is refused.
+        if workspace_paths.goes_by(path, workspace_paths.is_secret_name, fd) \
+                and not workspace_paths.is_env_name(path.name):
+            raise SecretFile(f"refusing to touch a credential-shaped file: {path.name}")
         workspace_paths.blocking(fd)
         with os.fdopen(fd, "rb", closefd=False) as f:
             return f.read(limit)

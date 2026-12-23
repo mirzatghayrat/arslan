@@ -47,12 +47,17 @@ class _Model:
         return LLMResponse(usage={}, content="done", tool_calls=[])
 
 
+@pytest.fixture(autouse=True)
+def _data(tmp_path, monkeypatch):
+    """Its own folder: a conversation another file deleted leaves its mark in the shared one."""
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+
+
 @pytest.fixture
 async def model(client, tmp_path, monkeypatch):
     async def reached(job, text):
         return False
     scripted = _Model()
-    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: scripted)
     monkeypatch.setattr(background_jobs, "_goal_not_reached", reached)
     monkeypatch.setattr(sub_sessions, "POLL_SECONDS", 0.01)

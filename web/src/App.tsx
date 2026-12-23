@@ -38,6 +38,7 @@ import { companionApi, type Project } from './api/companion';
 import { useActivityStore } from './stores/activityStore';
 import { OPEN_ACTIVITY_RUN_EVENT } from './components/reply/ReplyFooter';
 import { TURN_UNDONE_EVENT, showUndone, type TurnUndoneDetail } from './components/reply/UndoTurnSheet';
+import { UndoResultHost } from './components/reply/UndoResult';
 import FirstRunWizard from './components/FirstRunWizard';
 import UpdatePill from './components/UpdatePill';
 import Workbench from './components/workbench/Workbench';
@@ -862,6 +863,7 @@ export default function App() {
       {/* 0.1.55 surface kit: the one toast stack and the one confirm sheet. */}
       <ToastHost />
       <ConfirmHost />
+      <UndoResultHost />
       <SubDeleteDialog target={subDelete} onClose={() => setSubDelete(null)} onDeleted={(id, choice) => {
         setSubDelete(null);
         removeThreads(choice === 'delete' ? [id, ...descendants(id, buildForest(threads.map((th) => th.id), conversationIndex.meta))] : [id]);

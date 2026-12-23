@@ -97,14 +97,15 @@ describe("the head", () => {
 
 describe("what it changed", () => {
   it("opens a count's list, marks what merely changed, and says at least when not all is known", () => {
-    show(task({ changed: { ...task().changed, complete: false, edited: { count: 2, items: [change("a/list.csv", { by: "changed" }), change("b.md", { by: "wrote" })] },
+    show(task({ changed: { ...task().changed, complete: false, edited: { count: 3, items: [change("a/list.csv", { by: "changed" }), change("b.md", { by: "wrote" }), change("c.md", { by: "changed", group: "new" })] },
       deleted: { count: 1, items: [{ ...change("old.txt"), copy: false }] }, no_copy: { count: 1, items: [{ run_id: 5, folder: "/work", path: "old.txt" }] } } }));
     const edited = screen.getByTestId("progress-count-edited");
-    expect(edited).toHaveTextContent("Files changed at least 2");
+    expect(edited).toHaveTextContent("Files changed at least 3");
     fireEvent.click(edited);
     const rows = within(screen.getByTestId("progress-count-list")).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("changed while it ran");
     expect(rows[1]).not.toHaveTextContent("changed while it ran");
+    expect(rows[2]).toHaveTextContent("changed while it ran");
     fireEvent.click(screen.getByTestId("progress-count-deleted"));
     expect(screen.getByTestId("progress-count-list")).toHaveTextContent("old.txtno copy");
     expect(document.body).toHaveTextContent("1 file was changed or deleted and no copy could be made. Undo cannot bring it back.");

@@ -23,6 +23,7 @@ it doesn't matter in which order things end, nor what they started after the cli
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -57,8 +58,10 @@ _CODE = re.compile(r"(?=.{1,40}$)(?:[a-z]+(?:[._][a-z]+)*|[A-Z]+(?:_[A-Z]+)*)")
 _going: set[int] = set()
 _erased: set[int] = set()                       # and every run erased since the start
 
-#: No run has this number: its mark says that the search index still has to be merged after "all".
+#: No run has this number: its mark says that the search index still has to be merged, after "all" or after messages were
+#: deleted (`messages_go`).
 _INDEX = 0
+_deletes = 0                                    # how often messages were deleted since the start
 
 #: In place of a goal, a criterion or a brief that no person typed.
 ERASED = "Erased with the run's details."
@@ -330,6 +333,18 @@ def _busy() -> set[int]:
     return _going | background_tasks.running_runs() | background_jobs.live_runs()
 
 
+@contextlib.contextmanager
+def messages_go():
+    """Around the commit that deletes messages: the search index keeps pieces of their words until it is merged, which
+    `tidy` does within the next minutes. The delete waits for nothing."""
+    from server.services import tool_outputs
+    global _deletes
+    tool_outputs.wait({_INDEX})                 # before it: a quit right after the commit leaves the mark
+    yield
+    _deletes += 1                               # a merge that is going on may have begun without it (`_redact`)
+    tool_outputs.wait({_INDEX})                 # and one that has just ended took the mark
+
+
 async def resume(runs: set[int] | None = None) -> None:
     """Finish the erases that had to wait: these runs', or every one marked that waits for nothing any more. One that fails
     stays marked."""
@@ -344,12 +359,15 @@ async def resume(runs: set[int] | None = None) -> None:
 
 
 async def _redact(runs: set[int]) -> tuple[str, dict]:
+    deletes = _deletes
     waits = _busy()                             # what goes now and ends before this is through keeps its mark: its texts may stay
     async with db_session.AsyncSessionLocal() as db:
         below, numbers = await started(db, runs)
         await _commit_erase(db, runs | below)
         if not await db_session.drop_index_pieces(db):          # first: a quit in it leaves the mark
             waits = runs | below
+        if deletes != _deletes:                 # messages went meanwhile: merged once more
+            waits = waits | {_INDEX}
         outputs = _erase_files(runs | below, waits)
         await db_session.drop_old_pages(db)
     return outputs, numbers

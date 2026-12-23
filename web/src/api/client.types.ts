@@ -92,19 +92,46 @@ export interface ContextParts {
 
 import type { ChangeBy } from "../components/changes/ChangeTie";
 
+/** One path the undo sheet lists. */
+export interface ListedChange {
+  folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy;
+  /** A change of several paths (a move, the repository): one tick, back whole or not at all. */
+  unit?: string; unit_kind?: "repository" | "move" | "unsorted";
+  /** A large folder made during the turn (a fresh clone), one row: `path` is `dir/`, `count` its new files. */
+  count?: number;
+}
+
 /** 0.1.58 §1: GET /runs/{id}/process. */
 /** 0.1.63 S3: what undoing a turn covers (GET /runs/{id}/checkpoint); S3b adds the conversation. */
 export interface RunCheckpoint {
   exists: boolean;
   changed?: number;
   created?: number;
-  skipped?: { path: string; reason: string }[];
+  /** Whether any of the turn's folders was saved; without one there are no files to undo. Older servers omit it. */
+  saved?: boolean;
+  /** `wrote`: the turn may have written into it, as far as its record tells. */
+  skipped?: { path: string; reason: string; wrote?: boolean }[];
   excluded?: string[];
   later?: number[];
   /** #1258: how many of `later` ran in another conversation (a scheduled task's included). */
   later_elsewhere?: number;
   running?: boolean;
   restored_at?: number | null;
+  /** When the saved copy goes (UTC, no zone: lib/localeFormatting reads it so). */
+  expires_at?: string;
+  /** What the undo can't bring back, by why, names only, cut and counted as `listed` is. `secret`: secret-shaped files
+   *  that changed or were deleted (never copied); `maybe`: the record can't tell whether they did; `other`: couldn't be
+   *  read or copied; `unreadable`: couldn't be read when the folder was saved. `gone`: deleted, or else changed; absent
+   *  when the record doesn't tell. */
+  unsaved?: Record<"secret" | "maybe" | "other" | "unreadable", { folder: string; path: string; gone?: boolean }[]>;
+  unsaved_counts?: Record<"secret" | "maybe" | "other" | "unreadable", number>;
+  /** What else the sheet names, cut and counted as `listed` is. Files with no saved copy that have another name now,
+   *  `from` the old one, which an undo leaves: `renamed`, unchanged, and `maybe`, changed too. `over`: saved files that
+   *  not only Arslan's own tools changed; the older version goes back and this one to the Trash (`later`: a later
+   *  run's; `waits`: only once it is ticked, or `tick`, the path of the box that does it, so not counted). */
+  kept?: Record<"renamed" | "maybe" | "over",
+    { folder: string; path: string; from: string | null; later?: boolean; waits?: boolean; tick?: string }[]>;
+  kept_counts?: Record<"renamed" | "maybe" | "over", number>;
   conversation: boolean;
   /** Why the conversation can't be undone: none | job | not_own_turn | already | summarised | running | finishing. */
   reason: string | null;
@@ -114,18 +141,15 @@ export interface RunCheckpoint {
   later_turns?: number;
   facts?: number;
   /** D1 (2026-12-12): `changed`/`created` count what "Undo this turn" puts back by default: what the turn certainly
-   *  wrote. `listed` names the paths by group (at most 200 rows of each; `counts` has the totals), each row one tick, a
+   *  changed. `listed` names the paths by group (at most 200 rows of each; `counts` has the totals), each row one tick, a
    *  move or `.git` one row with its `unit`, a large new folder one row (`dir/`, `count`). `legacy`: recorded before
-   *  v0.1.66 (no list, undo takes all). */
+   *  v0.1.66 (no list, undo takes all). `new`: new files that aren't as Arslan's file tools left them; they can't be
+   *  ticked, the server refuses them too. Older servers list them under `changed`. */
   legacy?: boolean;
   /** v0.1.66: an earlier undo of this turn left some paths; the counts and lists are what's still undoable. */
   partly?: boolean;
-  listed?: Record<"certain" | "changed", { folder: string; path: string; kind: "made" | "edited" | "deleted"; by: ChangeBy;
-    /** A change of several paths (a move, the repository): one tick, back whole or not at all. */
-    unit?: string; unit_kind?: "repository" | "move" | "unsorted";
-    /** A large folder made during the turn (a fresh clone), one row: `path` is `dir/`, `count` its new files. */
-    count?: number }[]>;
-  counts?: Record<"certain" | "changed", number>;
+  listed?: Record<"certain" | "changed", ListedChange[]> & { new?: ListedChange[] };
+  counts?: Record<"certain" | "changed", number> & { new?: number };
 }
 
 /** POST /runs/{id}/checkpoint/restore {what: "conversation" | "both"}: `history` is the conversation now. */
@@ -141,7 +165,19 @@ export interface TurnUndone {
 export interface UndoneRun { run_id: number; trash?: Record<string, string>; left?: string[]; failed?: string[];
   /** a version that couldn't come back: its place in the Trash */
   in_trash?: Record<string, string>; unconfirmed?: Record<string, string>; no_trash?: string[];
-  git?: string | null }
+  git?: string | null;
+  restored?: string[]; trashed?: string[];
+  /** left as they are: changed since the run; not in the saved copy; one change that goes back whole or not at all */
+  user_changed?: string[]; not_saved?: string[];
+  /** those of `not_saved` that the turn deleted */
+  gone?: string[];
+  /** left, because it is (`renamed`) or may be the only copy of `from`, which wasn't saved */
+  held?: { path: string; from: string; renamed: boolean }[];
+  /** those of `user_changed` whose version from before the run is still saved: another undo can bring it back */
+  again?: string[];
+  /** a version in the Trash (by its name there) that may be the only copy of a file that wasn't saved */
+  only_copy?: Record<string, string | null>;
+  kept_whole?: { paths: string[]; changed_since: string[]; copy_changed: string[] }[] }
 
 /** INB7-c3: GET /runs/{id}/changes. `state`: running (not ended), finishing (ended, not recorded yet), kept (`paths` an undo can
  *  still take back), none (nothing to list), expired (its copy is gone), not_saved (no folder could be saved) or interrupted (ended

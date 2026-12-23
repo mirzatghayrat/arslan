@@ -56,6 +56,9 @@ export default function ReplyAreaGallery() {
       <div className="mx-auto flex max-w-2xl flex-col gap-7">
         <Card title="A3 just started"><LiveActivity steps={[]} startedAt={now - 1000} /></Card>
         <Card title="A1-2 running, 2 lines"><LiveActivity steps={[...FIVE.slice(0, 2), s("search_files", { query: "2026-12" }, "running")]} startedAt={now - 8000} /></Card>
+        <Card title="A1-3 a mark for each kind of work">
+          {(["read_file", "web_search", "run_command", "write_file", "desktop_click", "recall", "update_plan"] as const).map((tool) =>
+            <LiveActivity key={tool} steps={[s(tool, {}, "running")]} startedAt={now - 5000} />)}</Card>
         <Card title="A2 running, overflow fade"><LiveActivity steps={[...FIVE, s("run_command", { command: "wc -l 上周摘要.md" }, "error", 1000),
           s("run_command", { command: "cp a ~/Shared" }, "error", 1000, { sandboxDenied: true }), s("read_file", { path: "上周摘要.md" }, "running")]} startedAt={now - 41000} /></Card>
         <Card title="合1 waiting for a card">
