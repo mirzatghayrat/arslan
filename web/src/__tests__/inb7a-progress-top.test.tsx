@@ -63,7 +63,7 @@ describe("the page is called Progress", () => {
     const onChangeSection = vi.fn();
     render(<Sidebar {...sidebarProps({ onChangeSection })} />);
     expect(document.getElementById("nav-btn-activity-footer")).toBeNull();
-    const entry = document.getElementById("nav-btn-progress-footer")!;
+    const entry = document.getElementById("nav-btn-progress-deck")!;
     expect(entry).toHaveTextContent("Progress");
     fireEvent.click(entry);
     expect(onChangeSection).toHaveBeenCalledWith("progress");

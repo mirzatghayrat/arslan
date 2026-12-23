@@ -2584,6 +2584,27 @@ button:disabled {
 .md-math-display { display: block; margin: 0.85em 0; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; overflow-y: hidden; }
 .md-math-display .katex-display { margin: 0; }
 
+/* The rail (components/rail): the icons at the window's left edge, and the list that floats out of them. */
+.rail-icon { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; overflow: visible; transition: transform 160ms cubic-bezier(.2, .8, .2, 1); }
+.rail-button:hover .rail-icon { transform: scale(1.1); }
+.rail-button:active .rail-icon { transform: scale(.94); }
+.rail-dots circle { fill: var(--info-strong); stroke: none; transform: scale(0); transform-box: fill-box; transform-origin: center; transition: transform 320ms cubic-bezier(.3, 1.5, .4, 1); }
+.rail-dots circle:nth-child(2) { transition-delay: 70ms; }
+.rail-dots circle:nth-child(3) { transition-delay: 140ms; }
+.rail-icon[data-waiting] .rail-dots circle { transform: none; }
+.rail-sheet { opacity: 0; transform: scaleY(0); transform-box: fill-box; transform-origin: bottom; transition: transform 360ms cubic-bezier(.3, 1.5, .4, 1), opacity 160ms; }
+.rail-sheet path { fill: var(--info-strong); stroke: none; }
+.rail-front { opacity: 0; transition: opacity 160ms; }
+.rail-icon[data-waiting] .rail-sheet { opacity: 1; transform: none; }
+.rail-icon[data-waiting] .rail-front { opacity: 1; }
+.rail-here { transition: transform 260ms cubic-bezier(.3, 1.25, .4, 1), opacity 160ms; }
+.rail-tip { position: absolute; left: 44px; top: 50%; z-index: 1; max-width: 260px; pointer-events: none; white-space: nowrap; border-radius: 8px; padding: 6px 9px; font-size: 12px; line-height: 1; background: var(--foreground); color: var(--background); opacity: 0; transform: translate(-4px, -50%); transition: opacity 110ms, transform 110ms; }
+.rail-button:hover .rail-tip { opacity: 1; transform: translate(0, -50%); transition-delay: 350ms; }
+.rail-button:focus-visible .rail-tip { opacity: 1; transform: translate(0, -50%); }
+.rail-panel { visibility: hidden; opacity: 0; transform: translateX(-14px) scale(.985); transform-origin: 0 20%; transition: opacity 140ms, transform 200ms cubic-bezier(.2, .8, .2, 1), visibility 0s 200ms; }
+.rail-panel[data-open="true"] { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+@media (prefers-reduced-motion: reduce) { .rail-icon, .rail-dots circle, .rail-sheet, .rail-front, .rail-here, .rail-tip, .rail-panel { transition: none; } }
+
 /* File icons (kit/fileIconArt): one picture for each ground. */
 .file-icon__dark, .dark .file-icon__light { display: none; }
 .dark .file-icon__dark { display: block; }

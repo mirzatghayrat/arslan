@@ -3,6 +3,7 @@ import { AskCard, Button, CodeBox, ConfirmSheet, Dialog, Notice, ProposalRow, Ta
 import RunCommandCard from "../../components/RunCommandCard";
 import ActionApprovalCard from "../../components/ActionApprovalCard";
 import WorkspaceWriteCard from "../../components/WorkspaceWriteCard";
+import RailGallery from "./RailGallery";
 
 /** The server's reading of a one-target delete (card_purpose.summarize), as a frame carries it. */
 const deletes = (target: string) => ({ purpose: { key: "delete", params: { count: 1 } }, touches: [target.split(" ").pop() ?? ""],
@@ -17,6 +18,8 @@ const deletes = (target: string) => ({ purpose: { key: "delete", params: { count
 export default function KitGallery() {
   const noop = () => {};
   const icon = "h-[15px] w-[15px] shrink-0";
+  // The rail with sample conversations and projects (/#kit-gallery&rail; add `&quiet` for one where nothing waits).
+  if (location.hash.includes("rail")) return <RailGallery />;
   // v0.1.66, the effect line (/#kit-gallery&effect, on its own for screenshots): the card to leave the sandbox as the
   // server sends it (readings from tests/fixtures/card_purpose_vectors.json): a reason that disagrees with the command,
   // a plain one, and an unread command.

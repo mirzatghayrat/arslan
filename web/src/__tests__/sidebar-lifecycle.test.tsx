@@ -25,11 +25,12 @@ describe("Sidebar a11y (M7-#5)", () => {
     expect(screen.queryByLabelText("sidebar.new_chat")).toBeNull();
   });
 
-  it("has no Conversations entry: the conversation rows are the way back", () => {
-    // It only switched to the last open conversation, which the highlighted row already does.
-    render(<Sidebar {...baseProps} />);
-    expect(document.getElementById("nav-btn-conversations-deck")).toBeNull();
-    expect(screen.queryByText("workspace.conversations")).toBeNull();
+  it("Conversations goes back to the open conversation from another page, and brings the list out", () => {
+    const onChangeSection = vi.fn();
+    render(<Sidebar {...baseProps} activeSection="progress" onChangeSection={onChangeSection} />);
+    fireEvent.click(document.getElementById("nav-btn-conversations-deck")!);
+    expect(onChangeSection).toHaveBeenCalledWith("arslan");
+    expect(screen.getByTestId("rail-panel").dataset.open).toBe("true");
   });
 });
 
@@ -104,32 +105,15 @@ describe("Sidebar window chrome strip", () => {
   });
 });
 
-describe("Sidebar selected-row marker", () => {
-  // Batch two: the selected row used `border-l-2 border-primary` on a
-  // `rounded-lg` element. A border follows the corner radius, so the indicator
-  // rendered as a crescent rather than a line. The replacement is a straight
-  // bar drawn over the row; these assertions pin BOTH halves, because either
-  // one alone is satisfied by the old markup.
-  it("marks the active row with a straight bar, not a rounded border", () => {
-    render(<Sidebar {...baseProps} threads={[{ id: "t1", title: "one" }]}
-                   activeSection="arslan" activeThreadId="t1" />);
-    const row = document.getElementById("active-thread-btn-t1")!;
-    expect(row).toBeTruthy();
-    // (a) the bar exists and has no corner radius of its own
-    const bar = row.querySelector("span[aria-hidden]");
-    expect(bar).toBeTruthy();
-    expect(bar!.className).not.toMatch(/rounded/);
-    // (b) the coloured left border is gone — this is the half that regresses
-    // if someone "simplifies" the marker back into a border
-    expect(row.className).not.toMatch(/border-primary/);
-  });
-
-  it("keeps the row's left inset identical when unselected", () => {
-    // Otherwise selecting a row shifts its text by 2px, which reads as a jump.
-    render(<Sidebar {...baseProps} threads={[{ id: "t1", title: "one" }]}
-                   activeSection="ledger" activeThreadId="t1" />);
-    const row = document.getElementById("active-thread-btn-t1")!;
-    expect(row.className).toMatch(/border-l-2/);
-    expect(row.querySelector("span[aria-hidden]")).toBeNull();
+describe("the open conversation's row", () => {
+  it("is filled, with no coloured bar or border (design language, 2026-12-22), and its text does not move", () => {
+    const row = () => document.getElementById("active-thread-btn-t1")!;
+    const { rerender } = render(<Sidebar {...baseProps} threads={[{ id: "t1", title: "one" }]} activeSection="arslan" activeThreadId="t1" />);
+    expect(row().className).toContain("bg-fill");
+    expect(row().className).not.toMatch(/primary|border/);
+    const inset = row().className.match(/\bpx-\S+/)![0];
+    rerender(<Sidebar {...baseProps} threads={[{ id: "t1", title: "one" }]} activeSection="progress" activeThreadId="t1" />);
+    expect(row().className).not.toContain("bg-fill");
+    expect(row().className).toContain(inset);
   });
 });

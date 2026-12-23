@@ -40,7 +40,7 @@ describe("actual sidebar service status in six languages", () => {
     expect(String(i18n.t('modes.reasonSandboxOff'))).toContain(SANDBOX[language]);
   });
   // 0.1.50 (user ruling): a permanent "Online" said nothing. Online shows no status
-  // at all; offline and connecting show on the Progress row (Activity until v0.1.64), in every language.
+  // at all; offline and connecting show in words at the rail's foot, in every language.
   it.each(SUPPORTED_LANGUAGES)("shows the connection only when it is not fine, in %s", async language => {
     await i18n.changeLanguage(language);
     const view = render(<Sidebar {...props} />);
@@ -48,16 +48,15 @@ describe("actual sidebar service status in six languages", () => {
     expect(screen.queryByText(labels[language][0])).toBeNull();
     view.rerender(<Sidebar {...props} backendStatus="offline" />);
     expect(screen.getByText(labels[language][1])).toBeVisible();
-    expect(screen.getByTestId("backend-status").closest("button")?.id).toBe("nav-btn-progress-footer");
+    expect(screen.getByRole("status")).toBe(screen.getByTestId("backend-status"));
     view.rerender(<Sidebar {...props} backendStatus="checking" />);
     expect(screen.getByText(labels[language][2])).toBeVisible();
   });
 
-  it("puts Progress last in the footer, where the service line used to be", () => {
+  it("has every page on the rail, in the agreed order, with Settings at its foot", () => {
     render(<Sidebar {...props} />);
-    const footer = document.querySelector("footer")!;
-    const buttons = Array.from(footer.querySelectorAll("button")).map(b => b.id);
-    expect(buttons).toEqual(["nav-btn-settings-footer", "nav-btn-progress-footer"]);
+    expect(Array.from(document.querySelectorAll("[data-rail-button]")).map(b => b.id)).toEqual(["nav-btn-conversations-deck", "nav-btn-projects-deck",
+      "nav-btn-scheduled-deck", "nav-btn-progress-deck", "nav-btn-brain-deck", "nav-btn-capabilities-deck", "nav-btn-settings-footer"]);
   });
 
   // 0.1.42: the composer invites doing work, and no longer describes Arslan
