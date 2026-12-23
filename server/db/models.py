@@ -93,7 +93,8 @@ class ArslanMessage(Base):
     source = Column(String(20), nullable=True)
     # 0114: how a message of the user's came in, as its client reported it (ws/protocol.came_in): "typed", "pasted" or
     # "spoken". NULL: not known (older rows, clients that don't say, text that isn't the user's), and every reader
-    # treats that as pasted.
+    # treats that as pasted. It is about the text he sent, never about a file or picture sent with it, whose text
+    # `content` holds too.
     came_in = Column(String(10), nullable=True)
     # T1 (0108): on an answer, what its turn's tool calls returned, as the model was shown it (turn_tools.results,
     # JSON, capped per result and per turn). The history replays it while the conversation fits; compaction drops it
