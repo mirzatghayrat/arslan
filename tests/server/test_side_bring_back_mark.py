@@ -284,14 +284,14 @@ async def test_a_summary_folding_it_in_stays_marked(execution_db, monkeypatch):
     assert summary and summary.startswith(untrusted.SUMMARY_FROM_OUTSIDE)
 
 
-async def test_the_same_quote_typed_is_noticed_as_ever(execution_db, monkeypatch):
-    """The control: without the field the quote is the user's words, and fact-noticing reads it."""
+async def test_the_same_quote_typed_leaves_only_the_users_own_words_to_notice(execution_db, monkeypatch):
+    """The control: without the field fact-noticing reads the message, and leaves out the lines that quote a reply."""
     await _memory_on(execution_db)
     _real_loop(monkeypatch)
     prompts = _noticing(monkeypatch)
     with personal_context.bind(await task_context.load(PARENT)):
-        await _turn(PARENT, QUOTE)
-    assert any(HOST in p for p in prompts)
+        await _turn(PARENT, f"{QUOTE}\n\nI rent an allotment")
+    assert any("I rent an allotment" in p for p in prompts) and not any(HOST in p for p in prompts)
 
 
 # -- the socket: the client contract, steering and a waiting card ------------------------------------------------

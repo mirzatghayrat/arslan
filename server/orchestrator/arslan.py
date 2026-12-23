@@ -297,6 +297,7 @@ async def handle_user_message(
     confirm_command=None, confirm_workspace_write=None, confirm_schedule=None,
     source: str | None = None,
     from_side_chat: str | None = None,
+    said_at: datetime | None = None,
 ) -> None:
     """Process one user turn end-to-end, emitting event dicts for the transport layer.
     `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone.
@@ -304,7 +305,8 @@ async def handle_user_message(
     content (`side_chats.brought_back`), the message is stored as `side_chats.BACK_SOURCE`, so the hosts it names are
     never the user's (`net_policy._named`), and framed (`untrusted.brought_back`), so every later turn reading it
     starts marked, as for a sub-session's brief; its own answer starts marked, recording them as outside content's,
-    and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`)."""
+    and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`).
+    `said_at`: when the user sent it (`memory.add_message`)."""
     from server.services import side_chats
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
     # 1. persist the user turn. D4: its pictures are saved with the conversation first, and the model's copy names
@@ -317,7 +319,8 @@ async def handle_user_message(
         source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,
                                                      **({"display_content": stored_text}
                                                         if framed or context_text != stored_text else {}),
-                                                     source=side_chats.BACK_SOURCE if back else source)
+                                                     source=side_chats.BACK_SOURCE if back else source,
+                                                     said_at=said_at)
     except BaseException:
         # Never stored (the conversation was deleted meanwhile): nothing names them. A cancel can also arrive after the
         # row was committed; then the message names them and they stay.

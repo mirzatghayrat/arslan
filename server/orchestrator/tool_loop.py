@@ -286,7 +286,7 @@ async def _commit_steers(pending: list, conversation_id: str) -> None:
         steer = pending.pop(0)
         try:
             message_id = await memory.add_message(conversation_id, "user", steer.content, source=steer.source,
-                                                  run_id=run_id)
+                                                  run_id=run_id, said_at=steer.frame.get("_said_at"))
         except asyncio.CancelledError:
             steer.settle()
             raise
