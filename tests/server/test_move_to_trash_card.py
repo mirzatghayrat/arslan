@@ -64,10 +64,11 @@ class Window:
         return [item["path"] for item in frame["items"]]
 
 
-async def _ask(asker, *paths, run_id=None, conversation=CONV, why="They are old.") -> dict:
+async def _ask(asker, *paths, run_id=None, conversation=CONV, why="They are old.",
+               emit=lambda _event: None) -> dict:
     async def tools():
         return [{"key": "move_to_trash", "description": "x"}]
-    turn = ToolTurn(resolve_tools=tools, emit=lambda e: None, tool_timeout_s=60, tool_trace=[], convo=[],
+    turn = ToolTurn(resolve_tools=tools, emit=emit, tool_timeout_s=60, tool_trace=[], convo=[],
                     conversation_id=conversation)
     with execution_context.bind_run(run_id or await _run(conversation_id=conversation)), permissions.asking_with(asker):
         return await tool_loop._run_tool("move_to_trash", {"paths": [str(p) for p in paths], "why": why}, "", turn)
@@ -140,6 +141,19 @@ async def test_plan_mode_refuses_it_with_no_card(top, home, monkeypatch):  # noq
     window = Window()
     out = await _ask(window, "notes.md")
     assert out["code"] == "plan_mode" and window.frames == [] and (top / "notes.md").exists()
+
+
+async def test_a_path_that_holds_a_secret_is_refused_before_the_card_and_shown_nowhere(top, home):  # noqa: F811
+    """The one check before any call's line; a secret file's name is no secret."""
+    key = "sk-ant-" + "api03-" + "A1b2C3d4E5f6G7h8J9k0" * 3
+    old, asked, lines = put(home / "Downloads" / f"{key}.txt"), Window(), []
+    out = await _ask(asked, "notes.md", old, emit=lines.append)
+    assert out["code"] == "credentials_not_tool_data" and key not in str((out, lines, asked.frames))
+    assert old.exists() and (top / "notes.md").exists() and not asked.frames and await _rows() == []
+    env = put(top / ".env")
+    assert (await _ask(Window(), env, emit=lines.append))["ok"]
+    (line,) = [one for one in lines if one["type"] == "tool_call"]
+    assert str(env) in line["args_summary"] and line["target"] == ".env"
 
 
 async def test_with_nothing_that_may_move_there_is_no_card(top, home):  # noqa: F811
