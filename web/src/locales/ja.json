@@ -1110,7 +1110,6 @@
     "injected": "注入知識",
     "injected_sources": "注入知識ソース",
     "cleared": "デバッグ詳細を消去済み",
-    "clearing": "消去中…",
     "clear_btn": "このrunのデバッグ詳細を消去",
     "export_md": "md出力",
     "export_json": "json出力",

@@ -1110,7 +1110,6 @@
     "injected": "Injected knowledge",
     "injected_sources": "Injected knowledge sources",
     "cleared": "Debug details cleared",
-    "clearing": "Clearing…",
     "clear_btn": "Clear this run's debug details",
     "export_md": "Export md",
     "export_json": "Export json",
