@@ -4,7 +4,6 @@ import { Check, ChevronDown, ChevronRight, Clock, Smartphone, X } from "lucide-r
 import { api } from "../../api/client";
 import type { RunProcessOut } from "../../api/client.types";
 import MarkdownLink from "../MarkdownLink";
-import MatrixSpinner from "../MatrixSpinner";
 import { familyOf, fmtDuration, group, leftRunning, neverRanWords, setMcpLabels, stepWords, type ProcessEntry, type ProcessItem, type StepDetail } from "../../lib/process";
 import { planView } from "../../lib/plan";
 import PlanCard from "./PlanCard";
@@ -209,10 +208,13 @@ export function StepDetailView({ detail, raw }: { detail?: StepDetail; raw?: Pro
 }
 
 /** Claude Code's mark: a quiet dot when the step worked; a red ✕ when it didn't (never colour alone, #1093 review),
- * named for a screen reader; the spinner while it runs. */
+ * named for a screen reader; an open ring while it runs, as on the rail (the moving mark is the turn's own). */
 export function Mark({ status, refused }: { status: ProcessEntry["status"] | "say"; refused?: string }) {
   const { t } = useTranslation();
-  if (status === "running") return <MatrixSpinner size={12} className="shrink-0 text-primary-text" />;
+  if (status === "running") {
+    return <span className="mx-px h-2 w-2 shrink-0 rounded-full border-[1.5px] border-muted-foreground" data-mark="running"
+      role="img" aria-label={t("process.working")} />;
+  }
   if (status === "error") {
     return <span className="w-2.5 shrink-0 text-center text-[11px] font-semibold leading-none text-danger" data-mark="error"
       role="img" aria-label={t(refused ? neverRanWords(refused).tag : "process.stepFailed")}>✕</span>;

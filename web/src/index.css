@@ -2383,22 +2383,9 @@ button:disabled {
   color: var(--danger);
 }
 
-/* MatrixSpinner — dot-ring loader for agent-waiting moments. Each dot pulses on a
-   staggered delay (set inline per dot) so the bright point chases around the ring. */
 @keyframes fade-in {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes matrix-dot-pulse {
-  0%, 100% { opacity: 1; }
-  50%      { opacity: 0.18; }
-}
-.matrix-spinner__dot {
-  animation: matrix-dot-pulse 1s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .matrix-spinner__dot { animation: none; opacity: 0.5; }
 }
 
 /* Shiny text — a moving highlight swept across the glyphs (à la reactbits shiny-text),

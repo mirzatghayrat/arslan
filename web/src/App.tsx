@@ -56,6 +56,7 @@ import { useConversationIndex } from './hooks/useConversationIndex';
 import { useNotificationRoutes } from './hooks/useNotificationRoutes';
 import ConversationStage from './components/conversation/ConversationStage';
 import ScheduledPage from './components/scheduled/ScheduledPage';
+import DotMark from './components/kit/DotMark';
 import { useWaiting } from './hooks/useWaiting';
 import { useScheduledAttention } from './hooks/useScheduledAttention';
 
@@ -719,8 +720,8 @@ export default function App() {
               {/* 0.1.58 §3, WB1: one workbench (Working folder / Progress / Browser) — a "后台 N" mark while a job runs here opens Progress. */}
               {activeSection === 'arslan' && runningJobs > 0 && (
                 <button type="button" data-testid="workbench-bg" onClick={() => workbench.show('progress')}
-                  className="flex items-center gap-1.5 rounded-full bg-info/10 px-2.5 py-1 text-[11.5px] font-semibold text-info">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-info" aria-hidden />{t('workbench.bg', { count: runningJobs })}
+                  className="flex items-center gap-1.5 rounded-full bg-fill px-2.5 py-1 text-[11.5px] font-semibold text-foreground">
+                  <DotMark mark="think" size={14} />{t('workbench.bg', { count: runningJobs })}
                 </button>
               )}
               {activeSection === 'arslan' && (

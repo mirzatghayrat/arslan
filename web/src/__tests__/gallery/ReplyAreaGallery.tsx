@@ -1,6 +1,9 @@
 import { useEffect, type ReactNode } from "react";
 import i18n from "../../i18n";
 import LiveActivity from "../../components/LiveActivity";
+import JobMark from "../../components/JobMark";
+import SubStatusIcon from "../../components/SubStatusIcon";
+import DotMark from "../../components/kit/DotMark";
 import FileCard from "../../components/reply/FileCard";
 import FileIcon from "../../components/workbench/FileIcon";
 import ProcessList from "../../components/reply/ProcessList";
@@ -59,6 +62,18 @@ export default function ReplyAreaGallery() {
         <Card title="A1-3 a mark for each kind of work">
           {(["read_file", "web_search", "run_command", "write_file", "desktop_click", "recall", "update_plan"] as const).map((tool) =>
             <LiveActivity key={tool} steps={[s(tool, {}, "running")]} startedAt={now - 5000} />)}</Card>
+        {([["running", null], ["waiting for a card", now - 12000]] as const).map(([name, since]) =>
+          <Card key={name} title={`P plan, ${name}`}><LiveActivity startedAt={now - 9000} waitingSince={since} steps={[
+            s("update_plan", {}, "ok", 10, { plan: [{ text: "看完三份周报", status: "done" }, { text: "查一下上周的数字", status: "in_progress" }, { text: "写成一页", status: "pending" }] }),
+            s("web_search", { query: "2026-12" }, "running")]} /></Card>)}
+        <Card title="M small marks">
+          <div className="flex items-start gap-2 text-[12.5px]"><JobMark phase="working" className="mt-0.5" />整理上个月的发票</div>
+          <div className="flex items-start gap-2 text-[12.5px]"><JobMark phase="queued" className="mt-0.5" />排队：核对两份名单</div>
+          {(["running", "waiting", "done", "stopped"] as const).map((status) =>
+            <div key={status} className="flex items-center gap-2 text-[13px]"><SubStatusIcon status={status} />{status}</div>)}
+          <div><span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-fill px-2 py-[3px] text-[10px]">
+            <DotMark mark="run" size={14} className="text-foreground" /><b>2</b></span></div>
+        </Card>
         <Card title="A2 running, overflow fade"><LiveActivity steps={[...FIVE, s("run_command", { command: "wc -l 上周摘要.md" }, "error", 1000),
           s("run_command", { command: "cp a ~/Shared" }, "error", 1000, { sandboxDenied: true }), s("read_file", { path: "上周摘要.md" }, "running")]} startedAt={now - 41000} /></Card>
         <Card title="合1 waiting for a card">
