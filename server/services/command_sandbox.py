@@ -67,9 +67,9 @@ _MEMBERSHIP_SERVICE = '(global-name "com.apple.system.opendirectoryd.membership"
 #: without it a signed `git commit`, ssh-keygen, getpwuid and node's os.userInfo() fail. With it no host name gets an
 #: address (tested); that no question leaves the Mac rests on which services are closed and wasn't captured. sysmond
 #: tells which processes run: without it pgrep and pkill fail. So a command here sees every process's command line,
-#: other users' included, and one can hold a key; with the network off, what it reads can only go into a file. A
-#: request to it is a kind, flags and the columns wanted, the answer a table, and it serves only programs with Apple's
-#: own entitlement for it. Neither is there to fetch or start anything.
+#: other users' included, and one can hold a key; with the network off, what it reads can only go into a file or
+#: into its output, which the model reads. A request to it is a kind, flags and the columns wanted, the answer a table,
+#: and it serves only programs with Apple's own entitlement for it. Neither is there to fetch or start anything.
 _ACCOUNT_AND_PROCESS_LOOKUPS = ('(global-name "com.apple.system.opendirectoryd.libinfo")',
                                 '(global-name "com.apple.sysmond")')
 _available: bool | None = None
