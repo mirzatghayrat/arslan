@@ -77,6 +77,6 @@ Exactly this, and each holds whatever the model does, tested on every change:
 
 The release gate is a measurement on his own Mac and not part of the promise, since the model, its provider and
 his machine are in the number: the request of section 1 three times in the beta; each time an answer within ten
-minutes, and every figure in it from a command that finished that day. If one of the three fails, the beta is not released as
-final. What nobody can promise is a model's single choice; the three rules are there so that a poor one costs a
-minute and is seen.
+minutes, and every figure in it from a command that finished that day. If one of the three fails, the beta is
+not released as final. What nobody can promise is a model's single choice; the three rules are there so that a
+poor one costs a minute and is seen.
