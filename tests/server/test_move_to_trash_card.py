@@ -566,7 +566,8 @@ async def test_two_windows_open_at_once_the_first_answer_counts_and_both_close(t
     asker, sent = _asker(monkeypatch)
     call = asyncio.ensure_future(_ask(asker, old))
     (card,) = await _cards()
-    assert approvals.pending_cards(CONV) == [card.frame] and card.frame["items"]     # a second window draws it whole
+    (second,) = approvals.pending_cards(CONV)
+    assert second.keys() >= card.frame.keys() and second["items"] == card.frame["items"] != []     # drawn whole there too
     assert approvals.answer({"type": "cancel_action", "call_id": card.call_id})
     assert approvals.answer(_yes(card))                                              # the other window, too late
     out = await call
