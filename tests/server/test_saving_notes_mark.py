@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import func, select, update
 
 from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
+from arslan.context_budget import estimate_tokens
 from arslan.models import LLMResponse
 from server.db.models import ArslanMessage, ConversationContext, Lesson, MemoryRead
 from server.orchestrator import memory, tool_loop
@@ -189,6 +190,48 @@ async def test_the_messages_past_the_bound_are_counted_in_the_log(chat, monkeypa
         with caplog.at_level(logging.INFO, logger=turn_facts.logger.name):
             await chat(text)
         assert [r.getMessage() for r in caplog.records if "before the newest" in r.getMessage()] == logged
+
+
+@pytest.mark.parametrize("words, size", [("some plain words ", 400), ("\u6211", 100)], ids=["English", "Chinese"])
+async def test_the_context_costs_what_the_history_gave_it(chat, monkeypatch, words, size):  # noqa: F811
+    """In estimated tokens, not in characters, and only for what was read before: what must be read is never cut."""
+    monkeypatch.setattr(memory, "_token_budget", lambda: 280)      # about 100 a message
+    said = [(f"{number}: " + words * size)[:size] for number in range(8)]
+    for text in said[:5]:
+        await chat(text)
+    await chat(said[5])
+    # its own, one before it, and the start of the one before that, beside the replies
+    assert said[5] in chat.prompts[-1] and said[4] in context(chat.prompts[-1])
+    assert "3: " in context(chat.prompts[-1]) and said[3] not in chat.prompts[-1] and "2: " not in chat.prompts[-1]
+    assert estimate_tokens(chat.prompts[-1]) < 300
+    for text in said[6:]:
+        await _noticing_fails(monkeypatch, chat, text)
+    long = "word " * 400
+    await chat(long)
+    assert all(text in source(chat.prompts[-1]) for text in (*said[6:], long.strip()))
+    assert context(chat.prompts[-1]).startswith("(none)")
+
+
+async def test_the_context_is_seven_messages_at_most_beside_the_turns_own(chat):  # noqa: F811
+    for number in range(10):
+        await chat(f"Question {number}")
+    assert context(chat.prompts[-1]).split("\n")[:8] == [*(f"- Question {number}" for number in range(2, 9)), ""]
+
+
+async def test_a_message_too_short_to_count_is_context_too(chat):  # noqa: F811
+    for text in ("Hi", "No", "ok"):                                # no tokens at all by the estimate
+        await chat(text)
+    assert context(chat.prompts[-1]).startswith("- Hi\n- No\n")
+
+
+async def test_words_deleted_since_do_not_come_back_cut_short(chat, monkeypatch):  # noqa: F811
+    """The copy that is cut to fit has other words than the message: what is left out goes first."""
+    monkeypatch.setattr(memory, "_token_budget", lambda: 100)
+    [saved] = await chat(f"{RENT} " + "and more words " * 40, "c-other")
+    await chat(f"{RENT} " + "and more words " * 40)
+    await _undo_line(chat.client, saved)
+    await chat("Thanks")
+    assert "allotment" not in chat.prompts[-1]
 
 
 async def test_only_what_the_user_typed_or_said_is_the_source(chat):  # noqa: F811

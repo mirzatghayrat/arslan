@@ -236,6 +236,10 @@ One store for lessons and experience notes instead of two goes on the W6 list.
   said "everything after the mark"; with that, one message that makes every call fail would stop the conversation
   from teaching. How many fell out, for either reason, is logged now and becomes a reason in the receipt in cut 5.
   Everything said before the upgrade counts as read.
+- **Bounds on the context.** Messages read before fill up to 8 in all, and cost no more than v0.1.68 spent on them:
+  in estimated tokens, the user's part of the history a request carries within its budget, less the messages not
+  read yet. The oldest one that fits is cut. A bound in characters cost up to 2.8 times as much on long messages in
+  Chinese.
 - **Bounds on one answer.** Five facts and two practices for each unread message the call was shown, not for the
   whole answer: the mark moves past all of them, so what one answer may not hold would never be learned. How many
   were dropped above that is logged, without a word of them. Section 3's two facts and one practice a turn come with

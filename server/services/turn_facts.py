@@ -25,6 +25,7 @@ import re
 from types import SimpleNamespace
 from typing import Any
 
+from arslan.context_budget import clip, estimate_tokens
 from arslan.llm.cached_system import build_cached_system
 from server.orchestrator import memory, untrusted
 from server.orchestrator.json_protocol import parse_json_object
@@ -40,7 +41,8 @@ MAX_PRACTICES = 2
 # is older goes unread for good: a message that makes every call fail must not stop the conversation from teaching.
 UNREAD_MESSAGES = 20
 CONTEXT_MESSAGES = 8
-# The most characters of them, the turn's own message aside: one that would pass it is left out.
+# The most characters of the unread ones, the turn's own aside: one that would pass it is left out. Those read before
+# have a bound of their own (`_as_the_history_gives`).
 READ_CHARS = 24_000
 # 0.1.52 S5: the practices the same reply named, for capture() — one model call, and
 # the tests that replace extract() see no practices.
@@ -266,7 +268,7 @@ async def _to_read(conversation_id: str, user_message: str) -> _Reading:
     for number, text in (*new, *old):
         if text.startswith(untrusted.USER_FRAMES):
             continue                                                 # framed before `source` said so
-        if number != mine:
+        if number > mark and number != mine:
             if len(text) > left:
                 logger.info("turn facts: a message of %d characters is left out", len(text))
                 continue
@@ -362,6 +364,23 @@ def _context_line(message: str) -> str:
     return "- " + "\n  ".join(text.splitlines()) if text else ""
 
 
+async def _as_the_history_gives(conversation_id: str, reading: _Reading, read: list[_Said]) -> list[_Said]:
+    """Of the messages read before, what fits where they stood until v0.1.68: the history a request carries within its
+    budget (`memory.assemble_working_context`), newest first, beside the replies. The user's part of it, less the
+    messages not read yet, is what these may cost; the oldest one that fits is cut."""
+    history = (await memory.assemble_working_context(conversation_id))["history"]
+    room = (sum(estimate_tokens(m["content"]) for m in history if m["role"] == "user")
+            - sum(estimate_tokens(said.text) for said in reading.unread))
+    fits = []
+    for said in reversed(read):
+        text = said.text if estimate_tokens(said.text) <= room else clip(said.text, room)
+        if not text:
+            break
+        fits.append(dataclasses.replace(said, text=text))
+        room -= estimate_tokens(text)
+    return fits[::-1]
+
+
 async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any]]:
     """0.1.52: reads ONLY the user's own messages (and the facts already known).
     Arslan's replies and the rolling summary can carry web pages, files and tool
@@ -375,6 +394,7 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
         before, _ = around
         unread, read = ([one for one in said if words_key(one.text) not in before] for said in (unread, read))
         again = words_key(user_message) in before
+    read = await _as_the_history_gives(conversation_id, reading, read)     # cut only now: a cut copy has other words
     known, answered = await _known(), True
 
     async def ask(unread: list[_Said], read: list[_Said], mine: _Said | None) -> tuple[list[dict], list[dict]]:
