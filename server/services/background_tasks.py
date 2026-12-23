@@ -204,7 +204,7 @@ class Task:
     life_s: int | None = None        # from the background start or the move; None: no limit
     group: int | None = None
     mode: str | None = None          # its sandbox, as terminal_exec reports it
-    note: str | None = None          # HR-1's git note on its result (`git_told`): in the end note
+    note: str | None = None          # HR-1's git note or the network-off one (`fixed_told`): in the end note
     left_note: str | None = None     # #1275: what its command left holding its output or running (`left_told`)
     erased: bool = False             # its run's details were erased: nothing it says names its command or its output
     group_started: float | None = None
@@ -447,7 +447,7 @@ async def _tell(task: Task) -> None:
     else:
         result = future.result() or {}
         task.exit_code = result.get("exit_code")
-        task.note = git_told(result)     # #1267 review 10: HR-1's git note, told as beside a foreground command
+        task.note = fixed_told(result)   # #1267 review 10: HR-1's git note, told as beside a foreground command
         task.left_note = left_told(result, logged=task.log.path is not None)
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
@@ -518,6 +518,14 @@ def git_told(result: dict) -> str | None:
     note = result.get("note") or ""
     return next((told for told in (command_sandbox.git_note(git_config=True), command_sandbox.git_note())
                  if told in note), None)
+
+
+def fixed_told(result: dict) -> str | None:
+    """`git_told`, or v0.1.69's note that the command ran with the network off, a fixed text too."""
+    from server.services import terminal_exec
+    note = result.get("note") or ""
+    return git_told(result) or next((told for told in (terminal_exec.NETWORK_OFF_ASK_NOTE,
+                                                       terminal_exec.NETWORK_OFF_NOTE) if told in note), None)
 
 
 #: #1275: a background task ends with its process group; a process it started that left the group (a session of its

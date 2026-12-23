@@ -49,6 +49,10 @@ UNREAD: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unread",
 # clicked: this command runs outside the workspace sandbox.
 OUTSIDE_SANDBOX: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_outside_sandbox", default=False)
 
+# v0.1.69: set by the tool loop only, for one call whose network is off because the turn read outside content, where
+# the user can be asked for it (not while a run wraps up, nor with nobody to ask): a failure may say so (`explain`).
+ASK_NETWORK: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_ask_network", default=False)
+
 # S2a-1 piece 4 (U11): set by the tool loop only, for one call whose Apple Events or Shortcuts card
 # the user approved and whose command is one plain call (task_service.unwrapped_once): no wrapper.
 UNWRAPPED: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unwrapped", default=False)
@@ -802,6 +806,37 @@ def _went_offline(result: dict) -> bool:
         f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
 
 
+#: v0.1.69: how tools print that a macOS service or another app couldn't be reached, as measured on the outside floor
+#: with the network off (URLSession, simctl, diskutil, hdiutil, defaults, ssh-keygen, osascript, caffeinate, mount_*).
+_SERVICE_FAILED = re.compile(
+    r"NSURLErrorDomain|CoreSimulatorService|DiskArbitration|Connection (?:refused|invalid)|"
+    r"(?:failed|unable|couldn.t|could not) (?:to )?connect\b|connect to host|No user exists for uid|"
+    r"^Error: Domain .* not found|^hdiutil: \w+ failed|Can.t get application|Failed to create \w+ assertion|"
+    r"^mount_\w+: |Unable to find application|\bLSOpen\w+|\bkLS\w+Err\b", re.I | re.M)
+_SOCKET_CALL = re.compile(r"\b(?:socket|connect|bind)\b", re.I)
+#: v0.1.69: what the model reads then. It says how the command ran, which is known, and never that this is why it
+#: failed. The second form where the user can be asked for the network (`ASK_NETWORK`).
+NETWORK_OFF_NOTE = ("This command ran with the network off, so it could reach neither the network nor other apps' "
+                    "services.")
+NETWORK_OFF_ASK_NOTE = (NETWORK_OFF_NOTE[:-1] + "; if it needs them, run it again with network: true and a why, "
+                        "which shows the user a card.")
+
+
+def _network_off_note() -> str:
+    return NETWORK_OFF_ASK_NOTE if ASK_NETWORK.get() else NETWORK_OFF_NOTE
+
+
+def _network_off_showed(result: dict) -> bool:
+    """v0.1.69: a command outside the sandbox failed with the network off, and its output reads as a network call, a
+    macOS service or launchctl refused. An `Operation not permitted` alone (a file, a nested sandbox) doesn't."""
+    if result.get("sandbox") != "outside" or not result.get("offline") or result.get("ok"):
+        return False
+    from server.services import command_sandbox
+    text = f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"
+    return (_went_offline(result) or bool(_SERVICE_FAILED.search(text)) or _launchctl_eperm(result)
+            or command_sandbox.refused_outside(result) and bool(_SOCKET_CALL.search(text)))
+
+
 def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out: bool, command: str,
             hold: bool = False, git_config: bool = False, net_refused: tuple[str, ...] = (),
             no_launchctl: bool = False, read_only: bool = False, temp: str | None = None,
@@ -896,6 +931,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             from server.orchestrator import run_trace
             run_trace.note_denial("eperm")
         result["note"] = command_sandbox.git_note(git_config=offer)
+    elif _network_off_showed(result):       # v0.1.69: before the floor's own note, which names files
+        result["note"] = _network_off_note()
     elif (mode == "outside" and not result["ok"] and command_sandbox.refused_outside(result)
           and not (no_launchctl and _launchctl_eperm(result, only=True))
           and not (no_launchctl and command_sandbox.floor_terminal_refused(result, only=True))):
@@ -903,7 +940,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
                           "Arslan Hands' folder"
                           + (", nor, without the user's click on its own card, change files that make something run "
                              "later (git hooks and config, editor tasks, agent and package settings)" if hold else "")
-                          + ". Tell the user what you needed.")
+                          + ". Tell the user what you needed."
+                          + (f" {_network_off_note()}" if result.get("offline") else ""))    # v0.1.69: or this
     elif mode == "unavailable":
         result["sandbox_note"] = "ran without the sandbox: it is not available on this system"
     if mode == "outside" and no_launchctl and command_sandbox.floor_terminal_refused(result):   # #1079 review

@@ -32,14 +32,17 @@ LINES = [f"(deny {OPS} {TTYS} {BSD})", f"(allow file-read-metadata {TTYS} {BSD})
 
 
 def _terminal_lines(text: str) -> list[str]:
-    return [line.strip() for line in text.splitlines() if TTYS in line or BSD in line]
+    """The rules on terminals. v0.1.69: not the offline floor's rule on every other device, which names them only to
+    leave them out."""
+    return [line.strip() for line in text.splitlines() if (TTYS in line or BSD in line)
+            and '(subpath "/dev") (require-not' not in line]
 
 
-def _floor(how: str, folder: Path) -> str:
+def _floor(how: str, folder: Path, *, offline: bool = True) -> str:
     """The outside floor for a run let out by `how`."""
-    return {"clicked": lambda: command_sandbox.minimal_profile(offline=True),
-            "full access, no click": lambda: command_sandbox.minimal_profile(offline=True, no_launchctl=True),
-            "a stored grant, no click": lambda: command_sandbox.minimal_profile(offline=True, run_later_in=folder),
+    return {"clicked": lambda: command_sandbox.minimal_profile(offline=offline),
+            "full access, no click": lambda: command_sandbox.minimal_profile(offline=offline, no_launchctl=True),
+            "a stored grant, no click": lambda: command_sandbox.minimal_profile(offline=offline, run_later_in=folder),
             }[how]()
 
 
@@ -139,10 +142,14 @@ def test_with_no_form_compiled_the_floor_has_no_issue_line(tmp_path, monkeypatch
 
 
 def test_it_comes_with_the_launchctl_deny(tmp_path):
-    """The same condition as launchctl's (the user's "same rule"): wherever one is in the floor, so is the other."""
+    """The same condition as launchctl's (the user's "same rule"): online, wherever one is in the floor, so is the
+    other. v0.1.69: with the network off launchctl never starts, the clicked run included; its terminals stay open."""
+    launchctl = '(deny process-exec (literal "/bin/launchctl")'
     for how in ("clicked", "full access, no click", "a stored grant, no click"):
-        text = _floor(how, tmp_path)
-        assert ('(deny process-exec (literal "/bin/launchctl")' in text) == bool(_terminal_lines(text)), how
+        online = _floor(how, tmp_path, offline=False)
+        assert (launchctl in online) == bool(_terminal_lines(online)) == (how != "clicked"), how
+        offline = _floor(how, tmp_path)
+        assert launchctl in offline and _terminal_lines(offline) == _terminal_lines(online), how
 
 
 # ── the kernel (macOS with seatbelt only) ───────────────────────────────────────────────────────────────────────

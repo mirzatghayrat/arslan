@@ -45,8 +45,8 @@ from pathlib import Path
 
 from server.services import root_pin, run_later
 from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash,
-                                             default_deny_profile, file_or_folder, literal, path_of, real as _real,
-                                             regex, subpath)
+                                             default_deny_profile, file_or_folder, literal, mach_services, path_of,
+                                             real as _real, regex, subpath, written_devices)
 
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's setting
@@ -752,12 +752,13 @@ def _inside(path: Path, folders: list[Path]) -> bool:
 #: v0.1.66 (the launchd gap): the system's launchctl, by its real path. launchd's disabled-services database (`launchctl
 #: disable`/`enable`, and an override `unload -w` writes) is changed by launchd for its caller, so no file rule sees it,
 #: and launchd lets a sandboxed caller do it (measured on macOS 27.2.1: `disable gui/UID/<label>` succeeded from the
-#: commands profile). So the commands profile, and the outside floor where it holds the run-later files, never start
-#: it: a link to it is judged by its real path. `LAUNCHCTL_ANY` adds every other executable named launchctl, in any letter case (#1052
-#: review: Xcode's simulator runtimes ship their own; on 27.2.1 none of them changed launchd's state even unsandboxed,
-#: and a copy under another name is killed by code signing, both measured on 27.2.1 only, not on macOS 11-12). Not
-#: covered: another program that talks to launchd itself through libxpc (an interpreter the system ships can), which
-#: no exec rule sees; it is open, assumed reachable (the user's decision, 2026-12-01).
+#: commands profile). So the commands profile, and the outside floor where it holds the run-later files or the network
+#: is off (v0.1.69), never start it: a link to it is judged by its real path. `LAUNCHCTL_ANY` adds every other
+#: executable named launchctl, in any letter case (#1052 review: Xcode's simulator runtimes ship their own; on 27.2.1
+#: none of them changed launchd's state even unsandboxed, and a copy under another name is killed by code signing,
+#: both measured on 27.2.1 only, not on macOS 11-12). Not covered: another program that talks to launchd itself
+#: through libxpc (an interpreter the system ships can), which no exec rule sees; it is open, assumed reachable (the
+#: user's decision, 2026-12-01).
 LAUNCHCTL = "/bin/launchctl"
 #: Any letter case (#1052 round 2): APFS is case-insensitive, and SBPL's regex has no `(?i)` (measured on 27.2.1: with
 #: it, the rule refused nothing, not even the lower-case name), so each letter is a class.
@@ -1195,6 +1196,31 @@ def _pin_all(names, *, extra=()) -> list[root_pin.Pin]:
 _TERMINAL_OPS = "file-read* file-read-data file-write* file-write-data file-ioctl file-revoke"
 
 
+#: v0.1.69: what a command outside the sandbox may still do with the network off, by operation: files, its own
+#: processes, signals, memory shared with other processes, reading preferences and ptys. Everything not named is
+#: refused, so what a later macOS adds is refused too. No new operation names: a profile naming one an older macOS
+#: doesn't know wouldn't start.
+_OFFLINE_OPERATIONS = ("file-read* file-write* file-map-executable file-link file-revoke file-ioctl",
+                       "process* signal sysctl-read",
+                       "ipc-posix* ipc-sysv* pseudo-tty user-preference-read")
+
+
+def _network_off(rules: Profile) -> None:
+    """v0.1.69: the start of the outside floor with the network off, an allow list on `(deny default)`. Refusing the
+    command's own sockets wasn't enough: work it handed to something outside its profile kept the network. So it also
+    can't look up a macOS service but the ones a command in the sandbox may (`mach_services`, `_MEMBERSHIP_SERVICE`:
+    none of them fetches or starts anything), open an app or a file in one, start a launchd job, mount a disk or a
+    network share, reach hardware, or write or set a device but its own descriptors and terminals (`written_devices`).
+
+    Files stay as on the online floor. So this doesn't hold what another program does later with a file it wrote (a
+    synced folder, a mounted share, a file that runs later): SECURITY.md says so."""
+    for operations in _OFFLINE_OPERATIONS:
+        rules.allow(operations)
+    rules.deny("file-write* file-write-data file-ioctl file-revoke",
+               f"(require-all {subpath('/dev')} (require-not (require-any {' '.join(written_devices())})))")
+    rules.allow("mach-lookup", *mach_services(NetworkMode.NONE), _MEMBERSHIP_SERVICE)
+
+
 def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_folder: Path | None = None,
                     run_later_in: Path | None = None, closed: list[Path] = (), no_launchctl: bool = False,
                     temp: Path | None = None) -> str:
@@ -1228,8 +1254,14 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     runs it with no profile); a terminal server's socket (tmux, screen, wezterm's or kitty's control socket).
 
     #1190: the per-user temp folder's roots are closed out here too (`close_private`): another run's folder, verify's
-    areas and the server's own temp. `temp`, the command's run folder (its TMPDIR), stays its own."""
-    rules = Profile("allow")
+    areas and the server's own temp. `temp`, the command's run folder (its TMPDIR), stays its own.
+
+    v0.1.69: `offline` holds the network itself, not only the command's sockets: the floor is then an allow list
+    (`_network_off`), and launchctl never starts, the user's click on this command's card or not, since a job it
+    starts has the network. The online floor is unchanged."""
+    rules = Profile("deny" if offline else "allow")
+    if offline:
+        _network_off(rules)
     rules.deny("appleevent-send")
     if offline:
         rules.deny("network*")
@@ -1252,8 +1284,9 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
         rules.deny("file-write*", *run_later.home_filters(Path.home()))   # LaunchAgents and login items
         if hold.at_targets:                 # #813 review 10: the held names at a link's real path
             rules.deny("file-write*", *hold.at_targets)
-    if hold is not None or no_launchctl:    # v0.1.66: a yes that wasn't the user's click on this card (`LAUNCHCTL`)
+    if hold is not None or no_launchctl or offline:     # no click on this card (`LAUNCHCTL`), or v0.1.69: offline
         rules.deny("process-exec", *_no_launchctl())
+    if hold is not None or no_launchctl:
         ttys = TTY_DEVICES[2]               # 2026-12-02: nor another terminal; a pty it opens is its own
         rules.deny(_TERMINAL_OPS, ttys, BSD_PTYS)
         rules.allow("file-read-metadata", ttys, BSD_PTYS)

@@ -86,12 +86,21 @@ def test_outside_floor(T, A, monkeypatch):
     held = _shown(_held(T, "home", "home/.agents"), T)
     assert _shown(command_sandbox.minimal_profile(offline=True, copies=[A / "copy.txt"]), T) == f"""\
 (version 1)
-(allow default)
+(deny default)
+(allow file-read* file-write* file-map-executable file-link file-revoke file-ioctl)
+(allow process* signal sysctl-read)
+(allow ipc-posix* ipc-sysv* pseudo-tty user-preference-read)
+(deny file-write* file-write-data file-ioctl file-revoke (require-all (subpath "/dev") (require-not (require-any \
+(literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx") (literal "/dev/stdout") \
+(literal "/dev/stderr") (subpath "/dev/fd") (regex #"^/dev/ttys[0-9]+$")))))
+(allow mach-lookup (global-name "com.apple.FSEvents") (global-name "com.apple.bsd.dirhelper") \
+(global-name "com.apple.system.opendirectoryd.membership"))
 (deny appleevent-send)
 (deny network*)
 (deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
+(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))
 (deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}
 (allow file-read* (literal "<T>/copy.txt"))

@@ -145,22 +145,26 @@ async def test_a_git_refusal_in_a_background_command_is_told_in_its_end_note(
         command_sandbox.GIT_REFUSED_IN.discard(CONV)
 
 
-@pytest.mark.parametrize("said", ["git", "git_config", "git_and_more", "held_output", "sandbox", "none"])
+@pytest.mark.parametrize("said", ["git", "git_config", "git_and_more", "held_output", "sandbox", "none",
+                                  "network_off", "network_off_ask"])
 async def test_only_the_git_note_of_a_background_result_reaches_its_end_note(wired, said):  # noqa: F811
     """Review 11: the end note carries HR-1's git note (fixed text) and nothing else of the result's note: #1252's
-    held-output note is written for a call that returns, and the sandbox's notes can name files or hosts unframed."""
+    held-output note is written for a call that returns, and the sandbox's notes can name files or hosts unframed.
+    v0.1.69: nor but the note that it ran with the network off, fixed text too."""
     from server.services import terminal_exec
     git, offer = command_sandbox.git_note(), command_sandbox.git_note(git_config=True)
     note = {"git": git, "git_config": offer, "git_and_more": f"{git} {terminal_exec.HELD_OUTPUT_NOTE}",
             "held_output": terminal_exec.HELD_OUTPUT_NOTE,
             "sandbox": "The sandbox refused `zz-a-file-named-by-the-command`. Run it again with outside_sandbox.",
-            "none": None}[said]
+            "none": None, "network_off": terminal_exec.NETWORK_OFF_NOTE,
+            "network_off_ask": f"zz-a-file-named {terminal_exec.NETWORK_OFF_ASK_NOTE}"}[said]
     task = background_tasks.begin("true", conversation_id=CONV, cwd=wired["ws"], run_id=None, unattended=False,
                                   background=True)
     task.future = asyncio.get_running_loop().create_future()
     task.future.set_result({"exit_code": 0, "ok": True, "note": note})
     await background_tasks._ended(task)
-    expected = {"git": git, "git_config": offer, "git_and_more": git}.get(said)
+    expected = {"git": git, "git_config": offer, "git_and_more": git, "network_off": terminal_exec.NETWORK_OFF_NOTE,
+                "network_off_ask": terminal_exec.NETWORK_OFF_ASK_NOTE}.get(said)
     assert task.note == expected
     posted = wired["posted"][0][1]
     assert posted == background_tasks.ended_note(task)
