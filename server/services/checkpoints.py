@@ -839,7 +839,8 @@ def _known(data: dict) -> _Known:
 def _origin(entry: dict, rel: str, st: os.stat_result, known: _Known) -> dict | None:
     """The file that wasn't saved and is at `rel` now, by its number, which a rename keeps: {path, from, renamed}.
     `renamed` when it is that file unchanged and its old name is free: it only has another name. None for any other
-    file."""
+    file. It trusts the number: the Mac's APFS never gives one out again, but Linux can give a deleted file's to the
+    next new one, which is then left and named as the old file."""
     root, path = Path(entry["path"]), str(Path(entry["path"]) / rel)
     unchanged = known.unchanged.get(_identity(st))
     source = unchanged or known.files.get((st.st_dev, st.st_ino))
