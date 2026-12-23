@@ -61,6 +61,23 @@ describe("the shell", () => {
       "runcmd.risk.rule.unreadable-complex", "runcmd.risk.network"].join("cards.stop") + "cards.end");
     expect(screen.getByTestId("runcmd-fingerprints")).toHaveTextContent("SHA256:x");
   });
+
+  it("a warning stands in full text colour and weight, apart from a plain fact, which is grey", () => {
+    const run = (more: object) => step(<RunCommandCard callId="c" pretty="ls" summary={serverSummary("ls")} options={["once"]} onConfirm={noop} onCancel={noop} {...more} />);
+    const row = () => screen.getByTestId("ask-risk-row");
+    run({});
+    expect(row()).toHaveAttribute("data-level", "info");
+    expect(row()).toHaveClass("text-muted-foreground");
+    expect(row()).not.toHaveClass("font-medium");
+    // Another machine, outside the sandbox, over the network.
+    for (const more of [{ remoteHost: "deploy@web-1" }, { sandbox: "outside", permKind: "outside" }, { network: true }]) {
+      cleanup();
+      run(more);
+      expect(row(), JSON.stringify(more)).toHaveAttribute("data-level", "warn");
+      expect(row()).toHaveClass("font-medium", "text-foreground");
+      expect(row()).not.toHaveClass("text-muted-foreground");
+    }
+  });
 });
 
 describe("a write card", () => {

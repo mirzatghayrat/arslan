@@ -186,7 +186,7 @@ export function AskCard(p: AskCardProps) {
             <h3 ref={titleRef} id={titleId} className="text-[15px] font-semibold leading-[21px] [overflow-wrap:anywhere]">{p.title}</h3>
             {p.lede ? <p data-testid="ask-lede" className="m-0 text-muted-foreground [overflow-wrap:anywhere]">{p.lede}</p> : null}
             {riskText ? <span data-testid={p.riskRow ? "ask-risk-row" : "ask-risk"} data-level={p.riskRow?.level}
-              className={irreversible ? "font-medium text-danger" : p.riskRow ? "text-muted-foreground" : "font-medium"}>{riskText}</span> : null}
+              className={irreversible ? "font-medium text-danger" : p.riskRow?.level === "info" ? "text-muted-foreground" : "font-medium text-foreground"}>{riskText}</span> : null}
             {p.said ? <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="text-muted-foreground [overflow-wrap:anywhere]">
               <span data-testid="ask-said-label" className="font-medium">{t("kit.arslanSays")}</span>{p.said}</p> : null}
           </div>
