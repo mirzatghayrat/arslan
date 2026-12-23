@@ -167,33 +167,32 @@ Where the thing cannot be opened under these conditions, Arslan gives the answer
    the full command, passed through the redactor since a command can carry a key; for everything else, the name,
    the process number, CPU and memory, and which local ports it listens on, as far as the server can read them
    without new rights (measured in the brief). A process chooses its own name, so the answer is data and sets the
-   record. A command that tries the usual listers inside is told to use it.
-2. **A server this conversation started on this Mac: held.** A command inside that runs online already reaches
-   local ports (his decision on #1104), so nothing is narrowed there. What has no local port is a command that
-   runs with the network off. Whether that is what sent commands out is counted again (did the attempt inside run
-   online or offline, and how many asked to leave without trying inside). If it is opened, it is this and no more:
-   a command that runs offline reaches a port of its own conversation; only a listener that was started inside the
-   sandbox counts, since one let out by a click would be a way out; and the ports are a list taken when the
-   command starts, so a port freed later and taken by another program is a named remainder.
-3. **A picture of a page.** A headless browser inside the sandbox if it can be made to run under 6.1, which is
-   measured first. If it cannot, the built-in browser takes this job for a local page and a file of the working
-   folder, and the model is told so; that is the browser question already on the W6 list, decided here by the
-   measurement.
+   record. A command inside that asks what is running, by whatever program, is told to use it: the note names
+   what was wanted, not a list of programs. Some system reports come back shorter inside without an error, which
+   is worse than a refusal because the model cannot know; that is looked at in the same cut.
+2. **A picture of a page.** A headless browser inside the sandbox if it can be made to
+   run under 6.1, which is measured first. If it cannot, the built-in browser takes this job for a local page and a
+   file of the working folder, and the model is told so; that is the browser question already on the W6 list,
+   decided here by the measurement.
+
+Not opened: a local port for a command that runs with the network off. A command inside that runs online already
+reaches local ports (his decision on #1104), and that is enough.
 
 A real build of an Xcode project inside the sandbox is measured in the same round, on a scratch project, because
-it is the tool he will use next. What it is refused is listed and judged under 6.1 like any other cause. If it
-cannot run inside, it keeps its card until the recount of 6.6.
+it is the tool he will use next. So is a program that needs the GPU, a local model server for one: where such a
+server is started outside, every check of it follows it out. What each is refused is listed and judged under 6.1
+like any other cause. What cannot run inside keeps its card until the recount of 6.6.
 
 ### 6.3 No card that cannot help
 
 Before the card for leaving is shown, one check: would the outer profile refuse the same thing? If so there is no
 card. The command's result says what was refused and what works instead. A yes that buys nothing is the most
-expensive card there is. For the listers that were counted this is known ahead, and the brief confirms how by a
-test; for other refusals it cannot be told in general, and their card stays.
+expensive card there is. The test is known before any card: a program file that carries the setuid bit is refused by
+both profiles, and the same file without the bit runs. For other refusals it cannot be told in general, and their
+card stays.
 
-Proposed, decided after the recount: a request to leave that has neither a failed attempt inside nor a reason
-Arslan can see beforehand goes back to the model as a result ("try it inside first"), with no card and no tool
-names. Its cost is one more step where leaving was really needed.
+Considered and dropped: sending a request to leave back to the model with "try it inside first" when nothing had
+failed inside. A model is mostly right when it asks at once, and a forced step would cost more than it saves.
 
 ### 6.4 Network off
 
@@ -239,7 +238,7 @@ the model as a result instead of a card, only a measured model answers, and the 
 
 ## 8. Cuts
 
-Order: N1, P1 and P2, the measurements of P4, cuts 1 to 3 of the notes design, R1, C1. P3 by the recount.
+Order: N1, P1 and P2, the measurements of P3, cuts 1 to 3 of the notes design, R1, C1.
 
 | Cut | What | Review |
 |---|---|---|
@@ -247,16 +246,13 @@ Order: N1, P1 and P2, the measurements of P4, cuts 1 to 3 of the notes design, R
 | R1 | After cuts 1 to 3 of the notes design. The declaration on every tool, the default, the meta-test; the record and the list of sites stored (one migration); every reader of today's mark moved to it or removed, per section 5; today's two records and the in-memory holder deleted in the same change. | max, security boundary |
 | P1 | What is running, as Arslan's own answer; the note to a command that tries a lister inside (6.2, point 1). | max: it reads other processes |
 | P2 | No card where leaving cannot help (6.3). | ordinary |
-| P3 | Held until the recount: a port of the same conversation for a command that runs offline (6.2, point 2). | max, security boundary |
-| P4 | The measurement of a headless browser and of an Xcode build inside; then the opening or the built-in browser, by its result (6.2, point 3). | max if anything is opened |
-| C1 | The recount (6.6), as a script over the ledger and the task runs. Aggregates only, his data, not on GitHub. | ordinary |
+| P3 | The measurement of a headless browser, of an Xcode build and of a program that needs the GPU, inside; then the opening or the built-in browser, by its result (6.2, point 2). | max if anything is opened |
+| C1 | The recount (6.6), as a script over the ledger and the task runs, by cause and by number of conversations, since a few conversations can hold most of the cards. Aggregates only, his data, not on GitHub. | ordinary |
 
 Acceptance for R1: for each way of reading that exists, a test that the record is set; the record and the sites
 survive a restart; no reader of the old mark is left; on the invented network cases of the release gate, no case
 that asked before now runs. For P1: no argument or environment of a process the conversation did not start is ever
-in the answer, by a test that plants one. For P3, if built: a port of another program, one of another conversation
-and one whose listener was let out by a click are refused. For every opening: its measurement, before and after, in
-the PR.
+in the answer, by a test that plants one. For every opening: its measurement, before and after, in the PR.
 
 ## 9. For the owner
 
