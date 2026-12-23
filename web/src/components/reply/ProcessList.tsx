@@ -245,9 +245,8 @@ export function CardMark({ record }: { record: CardRecord }) {
     : record.outcome === "declined" ? (phone ? t("kit.step.declinedByPhone") : t("kit.step.declined"))
     : t("kit.step.expired");
   const Icon = phone ? Smartphone : record.outcome === "approved" ? Check : record.outcome === "declined" ? X : Clock;
-  const tone = record.outcome === "approved" ? "text-muted-foreground" : "text-ask";
   return <span role="img" aria-label={words} title={words} data-testid="card-mark" data-outcome={record.outcome} data-call={record.callId}
-    className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] ${tone}`}>
+    className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-muted-foreground`}>
     <Icon className="h-2.5 w-2.5" aria-hidden /></span>;
 }
 

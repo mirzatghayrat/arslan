@@ -1270,8 +1270,6 @@
     "hideCommand": "Befehl ausblenden",
     "touchesMore": "und {{count}} weitere",
     "step": {
-      "confirm": "Bestätigen",
-      "cancel": "Abbrechen",
       "do": {
         "delete": "Dieses Mal löschen",
         "send": "Senden",
@@ -1288,7 +1286,6 @@
         "upload": "Wird hochgeladen nach: ",
         "other": "Betrifft: "
       },
-      "notePlaceholder": "Nein — sag Arslan, was es stattdessen tun soll…",
       "fromJob": "Hintergrundjob",
       "waiting_one": "{{count}} Schritt wartet auf dich",
       "waiting_other": "{{count}} Schritte warten auf dich",

@@ -1270,8 +1270,6 @@
     "hideCommand": "Hide command",
     "touchesMore": "and {{count}} more",
     "step": {
-      "confirm": "Confirm",
-      "cancel": "Cancel",
       "do": {
         "delete": "Delete this once",
         "send": "Send",
@@ -1288,7 +1286,6 @@
         "upload": "Will upload to: ",
         "other": "Will act on: "
       },
-      "notePlaceholder": "No — tell Arslan what to do instead…",
       "fromJob": "Background job",
       "waiting_one": "{{count}} step is waiting for you",
       "waiting_other": "{{count}} steps are waiting for you",
