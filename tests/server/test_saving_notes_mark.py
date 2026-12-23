@@ -234,6 +234,19 @@ async def test_words_deleted_since_do_not_come_back_cut_short(chat, monkeypatch)
     assert "allotment" not in chat.prompts[-1]
 
 
+async def test_the_mark_goes_to_the_message_that_steered_the_turn(chat, monkeypatch):  # noqa: F811
+    works = turn_facts.capture
+
+    async def steered(*args, **kwargs):
+        async with chat.client.db_maker() as db:
+            run = await db.scalar(select(func.max(ArslanMessage.run_id)))
+        await memory.add_message(CID, "user", CELLO, run_id=run)
+        return await works(*args, **kwargs)
+    monkeypatch.setattr(turn_facts, "capture", steered)
+    assert {fact["content"] for fact in await chat(RENT)} == {RENTS, PLAYS}
+    assert await _marks(chat.client.db_maker) == (await _said(chat.client.db_maker))[-1:]
+
+
 async def test_only_what_the_user_typed_or_said_is_the_source(chat):  # noqa: F811
     """An allow-list of `source`: a sub-session's brief is written by Arslan and stored as the user's message."""
     for text, origin in ((RENT, sub_sessions.BRIEF_SOURCE), (CELLO, side_chats.BACK_SOURCE),
@@ -491,6 +504,35 @@ async def test_what_is_given_up_is_counted_in_the_log(chat, monkeypatch, caplog)
         await _switch(chat.client)                                 # nothing said since
     assert [r.getMessage() for r in caplog.records if "never read" in r.getMessage()] == [
         "memory reads: 3 messages are never read, learning is or was off"]
+
+
+async def test_an_off_turn_passes_over_nothing_of_the_next_one(chat, monkeypatch):  # noqa: F811
+    """Its job can run after the switch and after the next message."""
+    from tests.server.test_arslan_loop import settle_after_turn
+    works, both = turn_facts.pass_over, asyncio.Event()
+
+    async def held(*args):
+        await both.wait()
+        await works(*args)
+    monkeypatch.setattr(turn_facts, "pass_over", held)
+    await _switch(chat.client, no_learning=True)
+    await chat(RENT, settle=False)
+    await _switch(chat.client)
+    await chat(CELLO, settle=False)
+    both.set()
+    await settle_after_turn()
+    assert source(chat.prompts[-1]) == f"1. {CELLO}" and await _live(chat.client.db_maker) == [PLAYS]
+
+
+async def test_switching_off_one_conversation_passes_over_nothing_in_another(chat, monkeypatch):  # noqa: F811
+    await _noticing_fails(monkeypatch, chat, RENT)
+    async with chat.client.db_maker() as db:
+        await memory_history.pass_over(db, "c-other")
+        await memory_history.mark_read(db, "c-other", (await _said(chat.client.db_maker))[-1])
+        await db.commit()
+    assert await _marks(chat.client.db_maker) == []
+    [after] = await chat("Thanks")
+    assert after["content"] == RENTS
 
 
 async def test_another_setting_passes_over_nothing(chat, monkeypatch):  # noqa: F811

@@ -74,6 +74,25 @@ async def test_words_the_user_asked_to_keep_are_theirs_and_arslans_wording_of_th
     asked = await _asked(TEXT)
     assert await _origin(await _create(asked)) == "owner"
     assert await _origin(await _create(asked, "The user likes oat milk best")) == "arslan"
+    written = await _create(HOST, "Drinks coffee")
+    assert await _origin(await _revise(written, TEXT + " in it", await _asked(TEXT + " in it"))) == "owner"
+
+
+async def test_a_yes_to_other_punctuation_keeps_whose_the_words_are(execution_db):
+    typed = await _create(USER)
+    proposed = await _revise(typed, "prefers  oat milk.", HOST)
+    assert proposed["proposal_id"] and await _origin(await _accept(proposed)) == "owner"
+    written = await _create(HOST, "Drinks coffee")
+    proposed = await _revise(written, "Drinks coffee!", dataclasses.replace(NOTICED, auto_activate_noticed=False))
+    assert proposed["proposal_id"] and await _origin(await _accept(proposed)) == "arslan"
+
+
+async def test_a_note_brought_back_by_the_users_own_entry_is_theirs(execution_db):
+    made = await _create(HOST)
+    async with repository() as repo:
+        await repo.set_status(made["id"], 1, "paused", USER)
+    again = await _create(USER)
+    assert (again["id"], again["status"]) == (made["id"], "active") and await _origin(again) == "owner"
 
 
 async def test_a_yes_makes_nobodys_words_the_users(execution_db):
@@ -81,6 +100,9 @@ async def test_a_yes_makes_nobodys_words_the_users(execution_db):
     typed = await _create(USER, "Drinks coffee")
     proposed = await _revise(typed, "Drinks coffee, says a page", HOST)
     assert await _origin(await _accept(proposed)) == "arslan"
+    june = "The salary is due in June"
+    proposed = await _revise(await _create(HOST, "Drinks tea"), june, await _asked(june))
+    assert proposed["proposal_id"] and await _origin(await _accept(proposed)) == "owner"
     noticed = await _create(NOTICED, "The salary is due in May")
     assert noticed["status"] == "proposed" and await _origin(await _accept(noticed)) == "owner"
 
@@ -233,6 +255,24 @@ async def test_an_archive_of_this_version_brings_the_origins_along(execution_db,
     backup.create(tmp_path, tmp_path / "new.zip", db_path=tmp_path / "execution.db")
     backup.restore(tmp_path / "new.zip", tmp_path / "restored")
     assert _origins(tmp_path / "restored" / "arslan.db") == {TEXT: "owner", "Drinks coffee": "arslan"}
+
+
+@pytest.mark.parametrize("kind, author, confirmed, origin", [
+    ("legacy", "user", "legacy_manual", "owner"), ("legacy", "arslan", "legacy_manual", None),
+    ("user_message", "arslan", "explicit_user_request", "owner"), ("user_message", "arslan", "legacy_manual", None),
+])
+async def test_the_upgrade_asks_who_brought_the_words_and_what_was_confirmed(
+        tmp_path, kind, author, confirmed, origin):
+    path = _unpack(tmp_path / "profile")
+    with closing(sqlite3.connect(path)) as db:
+        [(entry, revision)] = db.execute("SELECT e.id, r.id FROM memory_entries e JOIN memory_revisions r "
+                                         "ON r.id = e.current_revision_id WHERE r.content = 'Typed in the form'")
+        db.execute("UPDATE memory_sources SET source_kind = ?, author = ? WHERE revision_id = ?",
+                   (kind, author, revision))
+        db.execute("UPDATE memory_entries SET confirmation_kind = ? WHERE id = ?", (confirmed, entry))
+        db.commit()
+    await _boot(path)
+    assert _origins(path) == {**OF_V67, "Typed in the form": origin}
 
 
 async def test_what_was_said_where_learning_is_off_at_the_upgrade_is_passed_over(tmp_path):
