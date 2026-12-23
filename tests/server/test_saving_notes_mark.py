@@ -224,6 +224,15 @@ async def test_a_message_too_short_to_count_is_context_too(chat):  # noqa: F811
     assert context(chat.prompts[-1]).startswith("- Hi\n- No\n")
 
 
+async def test_the_bound_on_what_is_unread_is_not_the_contexts(chat, monkeypatch, caplog):  # noqa: F811
+    monkeypatch.setattr(turn_facts, "READ_CHARS", 5)
+    await chat("A long question")
+    with caplog.at_level(logging.INFO, logger=turn_facts.logger.name):
+        await chat("Thanks")
+    assert context(chat.prompts[-1]).startswith("- A long question\n")
+    assert not any("is left out" in r.getMessage() for r in caplog.records)      # it was read
+
+
 async def test_words_deleted_since_do_not_come_back_cut_short(chat, monkeypatch):  # noqa: F811
     """The copy that is cut to fit has other words than the message: what is left out goes first."""
     monkeypatch.setattr(memory, "_token_budget", lambda: 100)
