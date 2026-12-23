@@ -3,7 +3,9 @@ takes literal paths, no patterns and no shell, and has one outcome for each: the
 
 - `judge` says for each item whether it is inside the work folder (moved with no card: the Trash and, where a copy was
   saved, undo bring it back), needs the user's card, or is refused. It asks by identity (device and inode of the item
-  and of every folder above it), never by spelling.
+  and of every folder above it), never by spelling. Inside, it goes without a card exactly where a command in the sandbox
+  could have done the same: what the sandbox keeps in place because other programs run it later
+  (`command_sandbox.KeptFromCommands`) needs the card too.
 - `run` moves the inside ones, one at a time, by the mover undo uses (`delete_to_trash.into_trash`): from the folder held
   open, only the very item that was judged, never over an item in the Trash, never to another disk. Finder's "Put Back"
   doesn't know these items, so each result names both places.
@@ -14,11 +16,14 @@ The card isn't built yet: until it is, an item that needs it isn't moved. Arslan
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import dataclasses
 import errno
+import functools
 import logging
 import os
 import stat
+import sys
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -35,6 +40,10 @@ logger = logging.getLogger(__name__)
 MAX_ITEMS = 200
 #: No new item is started after this long; the tool call itself ends at TIMEOUT_S.
 STOP_AFTER_S, TIMEOUT_S = 90, 120
+#: What has not moved by then is answered as not known, before the call would end with no word of what did move.
+ANSWER_AFTER_S = 110
+#: Judging a list takes this long at most: a disk that doesn't answer must not hold the call.
+JUDGE_S = 20
 
 INSIDE, CARD, REFUSED = "inside", "card", "refused"
 
@@ -57,7 +66,7 @@ class Judged:
     path: Path | None = None            # the entry itself, its folder resolved, as the disk spells it
     ident: Ident | None = None          # its device and inode, which the move holds it to
     is_folder: bool = False
-    rel: str = ""                       # inside: below the work folder
+    rel: str = ""                       # below the work folder, for an item in it; one that needs the card has it too
     within: Path | None = None          # the listed folder it goes with, so it isn't moved on its own
 
 
@@ -82,12 +91,26 @@ def _entry_ident(path) -> Ident | None:
     return info.st_dev, info.st_ino
 
 
+def _mounts() -> list[tuple[Path, bool]]:
+    """Where each disk is mounted, and whether it is this Mac's own (not a network share), as the system remembers them:
+    no disk is asked, so one that doesn't answer holds nothing up."""
+    if sys.platform != "darwin":
+        return []
+    libc = ctypes.CDLL(None)
+    size, nowait, local = 2168, 2, 0x1000                  # struct statfs with 64-bit inodes; MNT_NOWAIT; MNT_LOCAL
+    buf = ctypes.create_string_buffer((libc.getfsstat(None, 0, nowait) + 8) * size)
+    found = [buf.raw[n * size:(n + 1) * size] for n in range(libc.getfsstat(buf, len(buf), nowait))]
+    return [(Path(os.fsdecode(one[88:1112].split(b"\0", 1)[0])), bool(int.from_bytes(one[64:68], "little") & local))
+            for one in found]
+
+
 class _Places:
     """The folders an item is judged against, read once for a list."""
 
     def __init__(self, work: Path) -> None:
         from server.services import command_sandbox
         home = Path.home()
+        self.kept_from_commands = functools.cache(lambda: command_sandbox.KeptFromCommands(work))
         self.work = _ident(work) or _NOWHERE
         self.above_work = [_ident(folder) for folder in (work, *work.parents)]
         self.library = _ident(home / "Library") or _NOWHERE
@@ -108,6 +131,13 @@ class _Places:
                     self.kept.setdefault(found, label)
                     for above in _idents(path.parents):
                         self.holds.setdefault(above, label)
+        # A disk goes along with the folder it is mounted in. Only the folders above it are looked at, never the disk
+        # itself, and none on a network share, which may not answer.
+        mounts = _mounts()
+        shares = {where for where, own in mounts if not own}
+        for where, _ in mounts:
+            for above in _idents(one for one in where.parents if shares.isdisjoint((one, *one.parents))):
+                self.holds.setdefault(above, "another disk: eject that disk, or leave this folder out")
 
     def refusal(self, path: Path, ident: Ident, is_folder: bool, above: list[Ident | None], inside: bool) -> str | None:
         """Why the entry `path` never moves, with no card either; None when it may. `above`: its folders, from its own
@@ -143,6 +173,14 @@ class _Places:
         return None
 
 
+async def judged_in_time(paths: list, work: Path) -> list[Judged] | None:
+    """`judge` off the event loop; None when it takes longer than `JUDGE_S` (the answer is then `NO_ANSWER`)."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(judge, paths, work), JUDGE_S)
+    except TimeoutError:
+        return None
+
+
 def judge(paths: list, work: Path) -> list[Judged]:
     """What may happen to each of `paths` (as the model gave them, relative to `work`), in their order. Reads the disk:
     never on the event loop."""
@@ -153,8 +191,9 @@ def judge(paths: list, work: Path) -> list[Judged]:
 
 
 def _judge(asked, work: Path, places: _Places) -> Judged:
-    if not isinstance(asked, str) or not asked.strip() or "\0" in asked:
-        return Judged(str(asked), REFUSED, "it isn't a path")
+    text = str(asked).encode("utf-8", "replace").decode()             # half a character pair is no text: no name, no record
+    if text != asked or not text.strip() or "\0" in text:
+        return Judged(text, REFUSED, "it isn't a path")
     path = workspace_paths._home_expanded(asked)
     if path.name in ("", ".."):
         return Judged(asked, REFUSED, "it names no item of its own")
@@ -183,7 +222,8 @@ def _judge(asked, work: Path, places: _Places) -> Judged:
     if why is not None:
         return Judged(asked, REFUSED, why, path, ident, is_folder)
     rel = "/".join(path.parts[len(path.parts) - 1 - above.index(places.work):]) if inside else ""
-    return Judged(asked, INSIDE if inside else CARD, "", path, ident, is_folder, rel)
+    free = inside and not places.kept_from_commands().has(path, ident, above, is_folder)
+    return Judged(asked, INSIDE if free else CARD, "", path, ident, is_folder, rel)
 
 
 def _said(exc: OSError) -> str:
@@ -199,10 +239,11 @@ def _own_name(path: Path) -> str:
 
 
 def _with_its_folder(item: Judged, before: list[Judged], everything: list[Judged]) -> Judged:
-    """An item listed twice, or below another listed folder that may move, goes with that one."""
-    if item.verdict == REFUSED:
+    """An item listed twice, or below another listed folder that may move, goes with that one. So does one that is refused
+    by itself: its own reason stands only where that folder stays."""
+    if item.ident is None:
         return item
-    folders = {one.path for one in everything if one.verdict == item.verdict and one.is_folder}
+    folders = {one.path for one in everything if one.verdict == INSIDE and one.is_folder}
     top = next((folder for folder in reversed(item.path.parents) if folder in folders), None)
     if top is None and any(one.path == item.path for one in before):
         top = item.path
@@ -211,9 +252,15 @@ def _with_its_folder(item: Judged, before: list[Judged], everything: list[Judged
 
 # ── the move ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-NEEDS_CARD = ("outside the working folder (or with a whole home folder or disk as the working folder) a delete needs the "
-              "user's yes on a card, and that card isn't there yet; tell the user its path, so they can delete it "
+NEEDS_CARD = ("outside the working folder (or with a whole home folder or disk as the working folder), and for what other "
+              "programs run or load as settings (a repository's .git, editor and agent settings, git hooks), a delete needs "
+              "the user's yes on a card, and that card isn't there yet; tell the user its path, so they can delete it "
               "themselves")
+NO_ANSWER = {"ok": False, "code": "no_answer",
+             "error": f"Nothing was moved: a folder or disk these paths are on didn't answer within {JUDGE_S} seconds. Try "
+                      "fewer items, or tell the user which disk it is."}
+LATE = ("the move hadn't finished when the call's time ran out: it may still go to the Trash. Look whether it is still "
+        "there before you say anything about it")
 NOT_BY_OTHER_MEANS = "Don't delete the rest with rm, mv or a script: tell the user which items are left, and why."
 MOVED_NOTE = ("Tell the user how many items went to the Trash and where they were. Emptying the Trash frees the space "
               "and is their step.")
@@ -224,7 +271,9 @@ async def run(paths: list[str], work: Path) -> dict:
     per item, never one for the list."""
     run_id = execution_context.current_run_id()
     started = time.monotonic()
-    judged = await asyncio.to_thread(judge, paths, work)
+    judged = await judged_in_time(paths, work)
+    if judged is None:
+        return dict(NO_ANSWER)
     moving = [item for item in judged if item.verdict == INSIDE and item.within is None]
     if moving:
         await checkpoints.ensure(run_id, [work])
@@ -233,17 +282,16 @@ async def run(paths: list[str], work: Path) -> dict:
         if time.monotonic() - started > STOP_AFTER_S:
             done[item.path] = {"result": "not tried", "why": "the call ran out of time"}
             continue
-        # shielded: a call that is stopped here still settles the row of the item it was moving
-        done[item.path] = await asyncio.shield(asyncio.ensure_future(_take(run_id, work, item)))
+        # a task of its own: a call that is stopped, or answers before it, still settles the row of the item it was moving
+        move = asyncio.ensure_future(_take(run_id, work, item))
+        ended, _ = await asyncio.wait({move}, timeout=started + ANSWER_AFTER_S - time.monotonic())
+        done[item.path] = move.result() if ended else {"result": "unconfirmed", "why": LATE}
     items = []
     for item in judged:
-        if item.within is not None and item.within in done:
-            result = done[item.within]
-            if result["result"] == "moved":
-                result = {"result": f"went with {_shown(item.within)}"}
-        elif item.verdict == INSIDE:
-            result = done[item.path]
-        else:
+        result = done.get(item.within or item.path)
+        if item.within is not None and result and result["result"] == "moved":
+            result = {"result": f"went with {_shown(item.within)}"}
+        elif result is None or (item.verdict == REFUSED and result["result"] != "unconfirmed"):
             result = {"result": "not moved", "why": item.why or NEEDS_CARD}
         items.append({"path": _shown(item.path) if item.path else item.asked, **result})
     count = sum(one["result"] == "moved" for one in done.values())
@@ -296,8 +344,9 @@ async def _take(run_id: int | None, work: Path, item: Judged) -> dict:
     if not confirmed:
         out["why"] = "something was moved, but what is there now isn't the item that was checked"
     if copy != "whole":
-        out["undo"] = ("brings back only part of it; the rest is in the Trash" if copy == "part"
-                       else "can't bring it back; it is in the Trash")
+        out["undo"] = {"part": "brings back only part of it; the rest is in the Trash",
+                       "older": "brings back an earlier version of it; the newest is in the Trash",
+                       "none": "can't bring it back; it is in the Trash"}[copy]
     return out
 
 

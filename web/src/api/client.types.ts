@@ -164,9 +164,9 @@ export interface TurnUndone {
 }
 
 /** One item the delete tool moved to the Trash, by its whole path. `in_trash`: whether it is there now. `undo`: how much of it
- *  the saved copy brings back. */
+ *  the saved copy brings back; "older": an earlier version of it, and the newest is in the Trash. */
 export interface TrashedItem { path: string; trash: string; is_folder: boolean; at: string;
-  in_trash: "there" | "gone" | "unknown"; undo: "whole" | "part" | "none" }
+  in_trash: "there" | "gone" | "unknown"; undo: "whole" | "older" | "part" | "none" }
 
 /** v0.1.66: one run an undo put back. `trash`: every version it moved to the Trash, by its name there. */
 export interface UndoneRun { run_id: number; trash?: Record<string, string>; left?: string[]; failed?: string[];

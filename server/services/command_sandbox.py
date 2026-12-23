@@ -40,12 +40,13 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from server.services import root_pin, run_later
 from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash,
-                                             default_deny_profile, file_or_folder, literal, real as _real, regex,
-                                             subpath)
+                                             default_deny_profile, file_or_folder, literal, path_of, real as _real,
+                                             regex, subpath)
 
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's setting
@@ -403,6 +404,7 @@ class RunLaterHold:
     #: #813 review 10: filters to deny `file-write*` over, the held names at the real path of each held name and held
     #: folder name the walk found as a link (`run_later.link_filters`)
     at_targets: tuple[str, ...] = ()
+    links: tuple[tuple[Path, Path], ...] = ()       # those links themselves, as `HeldWalk.links`
 
     @property
     def aliased(self) -> bool:
@@ -443,7 +445,44 @@ def run_later_folders(folders, *, roots=(), closed=(), walk_roots=()) -> RunLate
                      "name in this run, so a new one (a .git, a first .vscode) can't be made, and dependency folders "
                      "get no exemption")
         by_name = (*by_name, *run_later.folder_filters(folders, roots=roots, aliased=True))
-    return RunLaterHold(kept, by_name, walk.complete, walk.aliases, walk.link_filters)
+    return RunLaterHold(kept, by_name, walk.complete, walk.aliases, walk.link_filters, walk.links)
+
+
+class KeptFromCommands:
+    """What a sandboxed command in the work folder `work` can't move away because other programs run it or load it later,
+    for a tool that moves things itself (`move_to_trash`): it asks first exactly there, and goes without asking where a
+    command could have done the same. No list of its own: the names, folders and paths are the ones `commands_profile`
+    denies, looked up by identity instead of by the kernel's filters. Held equal to the kernel by
+    tests/server/sbx/test_move_to_trash_kernel.py. Where they can't be told, no command starts there, and all is kept."""
+
+    def __init__(self, work: Path) -> None:
+        self.work, self.known = work, True
+        try:
+            self.hold = run_later_folders([work])
+            denied = [*run_later.home_filters(Path.home()), *chain(*run_later.home_startup_filters(Path.home())),
+                      *chain(*run_later.kernel_filters([work])[len(run_later.FAMILIES):])]
+            self.itself = set(map(_identity, held_ancestors([work], [], kept=self.hold.kept)))
+            self.and_below = set()
+            for path, below in filter(None, map(path_of, denied)):
+                (self.and_below if below else self.itself).add(_identity(Path(path)))
+            self.and_below.discard(None)                        # what isn't there
+        except (OSError, run_later.TooManyLinks):
+            self.known = False
+
+    def has(self, path: Path, ident: tuple[int, int], above, is_folder: bool) -> bool:
+        """Whether the entry `path` (as the disk spells it; `ident`, and `above`, its folders' identities) is kept."""
+        from server.services import workspace_paths
+        if not self.known or ident in self.itself or not self.and_below.isdisjoint((ident, *above)):
+            return True
+        if (run_later.matches(path, self.work, aliased=self.hold.aliased)
+                or workspace_paths._through_links(path, self.hold.links, self.work, self.hold.aliased)):
+            return True
+        if self.hold.complete or not is_folder or run_later.in_dependency(path, self.work):
+            return False
+        # The work folder is too large to map: the kernel then holds the names wherever they are, and this folder is
+        # looked through by itself.
+        walk = run_later.held_folders([path], roots=[self.work])
+        return bool(walk.folders) or not walk.complete
 
 
 def _identity(path: Path) -> tuple[int, int] | None:

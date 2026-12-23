@@ -8,6 +8,7 @@ import pytest
 
 from server.services import command_sandbox, delete_to_trash, move_to_trash, workspace_paths
 from server.services.move_to_trash import CARD, INSIDE, REFUSED
+from tests.server.test_movers_once_1161 import images  # noqa: F401 — scratch disk images
 
 TOPS = ("Desktop", "Documents", "Downloads", "Library", "Pictures", "Movies", "Music", "Public")
 SYSTEM = "made-up-system"
@@ -84,6 +85,117 @@ def test_what_goes_with_a_listed_folder_isnt_moved_twice(home):
     put(work / "b.txt")
     folder, child, twice, other = move_to_trash.judge(["sub", "sub/deep/a.txt", str(work / "sub"), "b.txt"], work)
     assert [i.within for i in (folder, child, twice, other)] == [None, work / "sub", work / "sub", None]
+
+
+def test_what_would_need_the_card_or_be_refused_by_itself_goes_with_a_folder_that_moves(home, monkeypatch):
+    work = home / "work"
+    put(work / "sub" / ".npmrc")
+    put(work / "sub" / "x")
+    monkeypatch.setattr(delete_to_trash, "renames_excl", lambda fd: os.fstat(fd).st_ino != os.stat(work / "sub").st_ino)
+    folder, asks, refused, gone = move_to_trash.judge(["sub", "sub/.npmrc", "sub/x", "sub/gone"], work)
+    assert [i.within for i in (folder, asks, refused, gone)] == [None, work / "sub", work / "sub", None]
+    assert refused.verdict == REFUSED and gone.verdict == REFUSED
+
+
+# ── what other programs run later (the names are `run_later`'s; the kernel's side: sbx/test_move_to_trash_kernel.py) ─────
+
+@pytest.mark.parametrize("name", [".git/hooks/pre-commit", ".GIT/config", ".vscode/tasks.json", ".claude/settings.json",
+                                  ".codex/config.toml", ".gemini/settings.json", ".cursor/mcp.json", ".husky/pre-push"])
+def test_an_item_that_is_or_is_in_or_holds_what_other_programs_run_later_needs_the_card(home, name):
+    work = home / "work"
+    put(work / "repo" / name)
+    put(work / "repo" / "src" / "a.py")
+    asks = [one(work, path) for path in (f"repo/{name}", f"repo/{Path(name).parts[0]}", "repo")]
+    assert [(item.verdict, item.rel) for item in asks] == [
+        (CARD, f"repo/{name}"), (CARD, f"repo/{Path(name).parts[0]}"), (CARD, "repo")]
+    assert one(work, "repo/src").verdict == one(work, "repo/src/a.py").verdict == INSIDE
+
+
+def test_the_hooks_folder_a_repository_names_and_what_a_held_link_leads_to_need_the_card(home):
+    work = home / "work"
+    put(work / ".git" / "config", "[core]\n\thooksPath = tools/run\n")
+    put(work / "tools" / "run" / "pre-commit")
+    put(work / "tools" / "other")
+    put(work / "shared" / "tasks.json")
+    (work / "repo").mkdir()
+    (work / "repo" / ".vscode").symlink_to(work / "shared")
+    for asked in ("tools", "tools/run", "tools/run/pre-commit", "shared", "shared/tasks.json"):
+        assert one(work, asked).verdict == CARD, asked
+    assert one(work, "tools/other").verdict == INSIDE
+
+
+def test_a_dependency_folder_goes_with_whatever_its_packages_ship(home):
+    work = home / "work"
+    put(work / "node_modules" / "dep" / ".vscode" / "tasks.json")
+    put(work / "node_modules" / "dep" / ".git" / "hooks" / "x")
+    for asked in ("node_modules", "node_modules/dep", "node_modules/dep/.git"):
+        assert one(work, asked).verdict == INSIDE, asked
+
+
+def test_a_work_folder_in_a_hooks_folder_needs_the_card_for_all_of_it(home):
+    put(home / "repo" / ".husky" / "scripts" / "a.sh")
+    assert one(home / "repo" / ".husky" / "scripts", "a.sh").verdict == CARD
+
+
+def test_in_a_folder_too_large_to_map_a_folder_is_looked_through_by_itself(home, monkeypatch):
+    from server.services import run_later
+    work = home / "work"
+    put(work / "plain" / "a.txt")
+    put(work / "group" / "repo" / ".git" / "HEAD")
+    for n in range(20):
+        put(work / "many" / f"{n}.txt")
+    put(work / "node_modules" / "dep" / ".git" / "HEAD")
+    monkeypatch.setattr(run_later, "WALK_ENTRIES", 10)
+    assert [one(work, asked).verdict for asked in ("plain", "group", "many", "many/1.txt", "node_modules")] == [
+        INSIDE, CARD, CARD, INSIDE, INSIDE]                                     # `many` can't be seen whole: asked
+
+
+def test_where_it_cant_be_told_what_runs_later_everything_needs_the_card(home, monkeypatch):
+    from server.services import run_later
+
+    def unreadable(folder):
+        raise PermissionError(13, "Permission denied")
+    put(home / "work" / "a.txt")
+    monkeypatch.setattr(run_later, "hooks_path", unreadable)
+    assert one(home / "work", "a.txt").verdict == CARD
+
+
+# ── another disk mounted in it ────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_folder_that_holds_a_mounted_disk_is_refused_and_the_disk_itself_isnt_looked_at(home, monkeypatch):
+    work = home / "work"
+    mounted = work / "sub" / "deep" / "disk"
+    mounted.mkdir(parents=True)
+    put(work / "sub" / "other" / "a.txt")
+    share = home / "Downloads" / "share"
+    put(share / "in" / "a.txt")
+    monkeypatch.setattr(move_to_trash, "_mounts", lambda: [(mounted, True), (share, False), (share / "in", True)])
+    items = move_to_trash.judge(["sub", "sub/deep", "sub/other", str(home / "Downloads")], work)
+    assert [item.verdict for item in items] == [REFUSED, REFUSED, INSIDE, REFUSED]
+    assert all("another disk" in item.why and "eject" in item.why and "leave this folder out" in item.why for item in items[:2])
+    looked, real = [], os.stat
+    monkeypatch.setattr(os, "stat", lambda path, *args, **kw: looked.append(str(path)) or real(path, *args, **kw))
+    move_to_trash._Places(work)
+    assert str(mounted.parent) in looked and not {str(mounted), str(share), str(share / "in")} & set(looked)
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil is macOS-only")
+def test_a_real_disk_mounted_in_a_folder(home, images):  # noqa: F811
+    disk = images("HFS+", "MOUNTED")                       # at <tmp>/mnt/MOUNTED
+    work = disk.parent.parent
+    assert (disk, True) in move_to_trash._mounts()
+    item = one(work, disk.parent)
+    assert item.verdict == REFUSED and "eject that disk" in item.why
+    put(work / "beside" / "a.txt")
+    assert one(work, "beside").verdict != REFUSED
+
+
+@pytest.mark.parametrize("asked", ["a\ud83d.txt", "\udc80", "x/\udfff/y"])
+def test_half_a_character_pair_is_no_path_and_the_answer_can_be_written_down(home, asked):
+    item = one(home / "work", asked)
+    assert (item.verdict, item.why) == (REFUSED, "it isn't a path")
+    item.asked.encode()
 
 
 def test_a_secret_named_file_in_the_work_folder_goes_and_a_credential_store_there_doesnt(home, monkeypatch):
@@ -318,3 +430,10 @@ def test_one_list_gets_an_answer_for_each_item_in_its_order(home):
     put(home / "Downloads" / "b.txt")
     got = move_to_trash.judge(["a.txt", str(home / "Downloads" / "b.txt"), "gone", str(home)], home / "work")
     assert [i.verdict for i in got] == [INSIDE, CARD, REFUSED, REFUSED]
+
+
+def test_the_calls_line_can_be_sent_with_half_a_character_pair_in_a_path():
+    from server.services import card_purpose, desktop_status
+    args = {"paths": ["a\ud800b", "ü.txt"]}
+    assert card_purpose.args_summary(args) == '{"paths": ["a?b", "ü.txt"]}'
+    assert desktop_status.step_target("move_to_trash", args) == "a?b · ü.txt"

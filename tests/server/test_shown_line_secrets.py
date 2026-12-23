@@ -388,3 +388,13 @@ def test_every_other_value_passes_as_given():
     args = {"command": "curl https://ferry.test/a?b=c", "note": "x" * 10}
     assert tool_review.shown_args("run_command", args) is args
     assert card_purpose.args_summary(args) == json.dumps(args)
+
+
+async def test_a_path_that_looks_like_a_secret_is_told_what_works_for_a_delete(execution_db, monkeypatch):
+    """A path can't be reworded and a placeholder names no file: name its folder, or leave it to the user."""
+    args = {"paths": ["notes.txt", f"keys/{SECRET}"], "why": "They are old."}
+    _, _, sent, _ = await _turn(monkeypatch, execution_db, "move_to_trash", args, tools=("move_to_trash",))
+    results = [part for part in sent[1]["messages"][-1]["content"] if part["type"] == "tool_result"]
+    told = _said(results[1])
+    assert REFUSED in told and "Name the folder it is in" in told and "the user to delete it" in told
+    assert "placeholder" not in told

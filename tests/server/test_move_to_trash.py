@@ -5,6 +5,7 @@ import asyncio
 import os
 import shutil
 import sqlite3
+import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -31,6 +32,7 @@ from server.services import (
     sub_sessions,
 )
 from tests.server.test_file_tools import ws  # noqa: F401 — the workspace fixture
+from tests.server.test_movers_once_1161 import images  # noqa: F401 — scratch disk images
 
 SECRET = "MODE=made-up\n"
 TOOL = next(tool for tool in tool_defs.TOOLS if tool.name == "move_to_trash")
@@ -217,6 +219,76 @@ async def test_over_two_hundred_nothing_moves(top, home):
     assert out["ok"] is False and "at most 200" in out["error"] and "folder" in out["error"]
     assert not list((home / ".Trash").iterdir())
     assert (await _call(await _run(), *names[1:]))["moved"] == 200
+
+
+async def test_a_refused_item_says_it_went_with_its_folder_only_when_that_moved(top, home, monkeypatch):
+    refuses = move_to_trash._Places.refusal
+    monkeypatch.setattr(move_to_trash._Places, "refusal", lambda self, path, *args: (
+        "made up" if path.name == "code.py" else refuses(self, path, *args)))
+    real = delete_to_trash.into_trash
+
+    def busy(*args, **kw):
+        raise OSError(16, "Resource busy")
+    monkeypatch.setattr(delete_to_trash, "into_trash", busy)
+    out = await _call(await _run(), "sub", "sub/code.py")
+    assert [(i["result"], i.get("why")) for i in out["items"]] == [("not moved", "Resource busy"), ("not moved", "made up")]
+    monkeypatch.setattr(delete_to_trash, "into_trash", real)
+    out = await _call(await _run(), "sub", "sub/code.py")
+    assert [i["result"] for i in out["items"]] == ["moved", f"went with {top.resolve() / 'sub'}"] and out["ok"]
+    assert (home / ".Trash" / "sub" / "code.py").exists()
+
+
+async def test_what_other_programs_run_later_stays_without_the_card_and_the_rest_goes(top, home):
+    (top / ".git" / "hooks").mkdir(parents=True)
+    out = await _call(await _run(), ".git", "notes.md")
+    assert [i["result"] for i in out["items"]] == ["not moved", "moved"] and (top / ".git" / "hooks").is_dir()
+    assert "other programs run" in out["items"][0]["why"] and "card" in out["items"][0]["why"]
+
+
+async def test_a_folder_that_doesnt_answer_gets_a_plain_answer_in_time(top, monkeypatch):
+    monkeypatch.setattr(move_to_trash, "JUDGE_S", 0.05)
+    monkeypatch.setattr(move_to_trash, "_Places", lambda work: time.sleep(0.5))
+    started = time.monotonic()
+    out = await _call(await _run(), "notes.md")
+    assert time.monotonic() - started < 0.4
+    assert out["ok"] is False and "didn't answer" in out["error"] and (top / "notes.md").exists()
+
+
+async def test_when_the_time_runs_out_in_a_move_the_answer_still_says_what_moved(top, home, monkeypatch):
+    real = delete_to_trash.into_trash
+
+    def slow(folder, name, *args, **kw):
+        if name == "sub":
+            time.sleep(0.6)
+        return real(folder, name, *args, **kw)
+    monkeypatch.setattr(delete_to_trash, "into_trash", slow)
+    monkeypatch.setattr(move_to_trash, "STOP_AFTER_S", 0.3)
+    monkeypatch.setattr(move_to_trash, "ANSWER_AFTER_S", 0.4)
+    run_id = await _run()
+    await checkpoints.ensure(run_id, [top])
+    (top / "last.txt").write_text("x")
+    out = await _call(run_id, "notes.md", "sub", "last.txt")
+    assert [i["result"] for i in out["items"]] == ["moved", "unconfirmed", "not tried"] and out["moved"] == 1
+    assert "may still go to the Trash" in out["items"][1]["why"]
+    await asyncio.sleep(0.8)                                             # it ends on its own, and its row with it
+    assert [(Path(row.path).name, row.confirmed) for row in await _rows()] == [("notes.md", True), ("sub", True)]
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil is macOS-only")
+@pytest.mark.parametrize("fs, trashes", [("ExFAT", True), ("HFS+", False)])
+async def test_on_a_disk_with_no_trash_to_use_nothing_moves_and_nothing_says_it_did(images, fs, trashes):  # noqa: F811
+    """A disk whose rename could replace an item, and one with no Trash: the item stays and no answer names a place in one."""
+    disk = images(fs, "NOTRASH")
+    (disk / "work").mkdir()
+    (disk / "work" / "a.txt").write_text("x")
+    if trashes:
+        (disk / ".Trashes").mkdir()
+    with execution_context.bind_run(await _run()):
+        out = await move_to_trash.run(["a.txt"], disk / "work")
+    (item,) = out["items"]
+    assert item["result"] == "not moved" and "trash" not in item and out["moved"] == 0 and "undo" not in item
+    assert (disk / "work" / "a.txt").exists() and await _rows() == []
 
 
 async def test_past_its_time_the_rest_isnt_tried(top, home, monkeypatch):
@@ -439,8 +511,24 @@ async def test_a_folder_undo_brings_back_only_in_part(top, home):
     assert (top / "app" / "main.js").exists() and not (top / "app" / "node_modules").exists()
 
 
-async def test_a_repository_comes_back_only_on_the_users_tick(top, home):
+async def test_a_file_changed_since_it_was_saved_comes_back_as_an_earlier_version(top, home):
+    """Undo has the version from the turn's start; the newest is in the Trash, and nothing calls the old one whole."""
+    run_id = await _run()
+    await checkpoints.ensure(run_id, [top])
+    (top / "notes.md").write_text("the newest")
+    (top / "sub" / "code.py").write_text("the newest")
+    out = await _call(run_id, "notes.md", "sub")
+    assert ["earlier version" in item["undo"] and "newest is in the Trash" in item["undo"] for item in out["items"]] == [True] * 2
+    await _ended(run_id)
+    done = await _undo(run_id)
+    assert [row["undo"] for row in done["to_trash"]] == ["older", "older"]
+    assert (top / "notes.md").read_text().startswith("hello world")
+    assert (home / ".Trash" / "notes.md").read_text() == "the newest"
+
+
+async def test_a_repository_comes_back_only_on_the_users_tick(top, home, monkeypatch):
     """As for every other way a `.git` goes: it goes back whole, so it is always the user's own tick."""
+    monkeypatch.setattr(command_sandbox.KeptFromCommands, "has", lambda *args: False)      # its card isn't there yet
     (top / ".git" / "refs" / "heads" / "build").mkdir(parents=True)
     (top / ".git" / "HEAD").write_text("ref: refs/heads/main")
     (top / ".git" / "refs" / "heads" / "build" / "x").write_text("a branch in a folder named build")

@@ -810,20 +810,28 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
 
 async def copy_of(run_id: int | None, root: Path, rel: str, is_folder: bool) -> str:
     """How much of the item at `rel`, about to be moved to the Trash, the run's saved copy holds, so that undo can bring
-    it back: "whole", "part" or "none". What the run itself made has no copy."""
+    it back: "whole", "older" (all of it, some of it changed since it was saved), "part" or "none". What the run itself
+    made has no copy."""
     def look() -> str:
         data = manifest(run_id) if run_id is not None and int(run_id) in _live else None
         entry = _entry(data, root) if data is not None else None
         if entry is None or entry["skipped"] is not None or not os.path.lexists(
                 there := _run_dir(run_id) / entry["clone"] / rel):
             return "none"
+
+        def changed(saved: Path, now: os.stat_result) -> bool:
+            was = os.lstat(saved)                      # a copy keeps its file's date (`_clone_file`)
+            return (was.st_size, was.st_mtime_ns) != (now.st_size, now.st_mtime_ns)
         if not is_folder:
-            return "whole"
+            return "older" if changed(there, os.lstat(root / rel)) else "whole"
         without: list[str] = []            # links, sockets, folders left out and what can't be read: not in the copy
         left_out: set[str] = set()
-        same = all(os.path.lexists(there / one) for one, _, _ in _walk(
-            root / rel, _protected(), left_out, without, git=_in_git(rel), unreadable=without))
-        return "whole" if same and not without and not left_out else "part"
+        older = False
+        for one, _, now in _walk(root / rel, _protected(), left_out, without, git=_in_git(rel), unreadable=without):
+            if not os.path.lexists(there / one):
+                return "part"
+            older = older or changed(there / one, now)
+        return "part" if without or left_out else "older" if older else "whole"
     try:
         return await asyncio.to_thread(look)
     except Exception:  # noqa: BLE001 — never stops the move; said as what is certain

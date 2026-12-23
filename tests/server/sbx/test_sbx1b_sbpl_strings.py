@@ -134,3 +134,10 @@ def test_an_mcp_grant_on_a_cjk_folder_is_readable(tmp_path, monkeypatch):
     text = capability_sandbox.profile(root=tmp_path / "root", folders=[str(grant)], network=False, read=[])
     assert _run(text, "/usr/bin/head", "-c", "2", str(grant / "in.txt")).stdout == "hi"
     assert _run(text, "/usr/bin/head", "-c", "2", str(outside / "in.txt")).returncode != 0
+
+
+@pytest.mark.parametrize("path", ["/a/b", '/quo"te/back\\slash', "/line\nbreak/\x7f", "/\\x41", "/caf\u00e9 (x)"])
+def test_the_path_of_a_rule_reads_back_as_it_was_written(path):
+    from server.services.sandbox_profile import literal, path_of, regex, subpath
+    assert path_of(literal(path)) == (path, False) and path_of(subpath(path)) == (path, True)
+    assert path_of(regex("^/a$")) is None and path_of(f"(require-not {literal(path)})") is None

@@ -291,6 +291,11 @@ def _exempted(parts: tuple[str, ...], root) -> bool:
     return (root is None or exempts([root])) and any(part.casefold() in _FOLDED_DEPENDENCIES for part in parts[:-1])
 
 
+def in_dependency(path, root) -> bool:
+    """`path` is a dependency folder that `root` exempts, or inside one."""
+    return _exempted((*_parts(path), ""), root)
+
+
 def family(path, root=None, *, aliased: bool = False) -> str | None:
     """The family of the first name `path` matches at any depth, or None. None inside a dependency folder too, unless
     `root` is given and its own path has one (`exempts`): the same rule as the kernel's for that root, which HR-2

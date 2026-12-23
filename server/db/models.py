@@ -5,6 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
@@ -473,7 +474,8 @@ class TrashedItem(Base):
     # but something else was there by then (another process swapped it), and nothing was moved back. Which of them, the
     # look-up by `inode` in both places tells (`_in_trash`). A move that didn't happen deletes its row.
     confirmed = Column(Boolean, nullable=False)
-    copy = Column(String(10), nullable=False)    # what undo's saved copy held of it then: whole | part | none
+    copy = Column(String(10), nullable=False)    # what undo's saved copy held of it then: whole | older | part | none
+    size = Column(BigInteger, nullable=True)     # its bytes when it moved; None: they weren't counted to the end
     moved_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 

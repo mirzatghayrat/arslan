@@ -16,7 +16,7 @@ def upgrade_sync(connection) -> None:
         "id INTEGER NOT NULL PRIMARY KEY, "
         "run_id INTEGER NOT NULL, "
         "path TEXT NOT NULL, trash_path TEXT NOT NULL, inode VARCHAR(20) NOT NULL, is_folder BOOLEAN NOT NULL, "
-        "confirmed BOOLEAN NOT NULL, copy VARCHAR(10) NOT NULL, moved_at DATETIME NOT NULL, "
+        "confirmed BOOLEAN NOT NULL, copy VARCHAR(10) NOT NULL, size BIGINT, moved_at DATETIME NOT NULL, "
         "FOREIGN KEY(run_id) REFERENCES runs (id) ON DELETE CASCADE)")
     connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_trashed_items_run_id ON trashed_items (run_id)")
 

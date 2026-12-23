@@ -74,8 +74,8 @@ describe("before the click", () => {
 
   it("names what the delete tool put in the Trash and undo can't bring back whole, and nothing else it moved", () => {
     const moved = (path: string, over = {}) => ({ path, trash: `/t/${path}`, is_folder: false, at: "", in_trash: "there" as const, undo: "none" as const, ...over });
-    open({ ...BOX, to_trash: [moved("/w/.env"), moved("/w/app", { undo: "part" }), moved("/w/a.md", { undo: "whole" }), moved("/w/emptied", { in_trash: "gone" })] });
-    expect(text("undo-to-trash")).toBe('process.undoToTrash:{"names":"/w/.env, /w/app","count":2}');
+    open({ ...BOX, to_trash: [moved("/w/.env"), moved("/w/app", { undo: "part" }), moved("/w/notes.md", { undo: "older" }), moved("/w/a.md", { undo: "whole" }), moved("/w/emptied", { in_trash: "gone" })] });
+    expect(text("undo-to-trash")).toBe('process.undoToTrash:{"names":"/w/.env, /w/app, /w/notes.md","count":3}');
     cleanup();
     open({ ...BOX, to_trash: [moved("/w/a.md", { undo: "whole" })] });
     expect(screen.queryByTestId("undo-to-trash")).toBeNull();

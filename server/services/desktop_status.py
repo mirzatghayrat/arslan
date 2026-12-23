@@ -81,7 +81,7 @@ def _plain(text: str) -> str:
 def _clip(text, limit: int) -> str | None:
     if not isinstance(text, str):
         return None
-    one_line = " ".join(_plain(text).split())
+    one_line = " ".join(_plain(text).split()).encode("utf-8", "replace").decode()     # no half of a character pair
     return (one_line[: limit - 1] + "…" if len(one_line) > limit else one_line) or None
 
 
