@@ -30,18 +30,15 @@ kind ("a command outside the sandbox asks every time") with something cleverer. 
 from somewhere else: the boundary has the wrong shape in a few places.
 
 - **Most cards for leaving the sandbox have a handful of causes**, and none of them is a secret or a personal
-  file: asking what is running on the Mac; a headless browser; reaching a server the conversation itself started
-  on this Mac; and compiling Swift, which was opened inside in v0.1.67. A tool's own cache or build folder caused
-  none. Writes to his own folders were rare.
+  file: asking what is running on the Mac; a headless browser; the network from a command or a script; and
+  compiling Swift, which was opened inside in v0.1.67.
 - **Published figures say people answer yes to nearly every approval card.** A card that is always answered yes
   protects nothing and costs minutes.
 - **For one cause the yes bought nothing:** the command failed outside as well, because the outer profile refuses
   the same thing.
 - **The stricter record of what was read adds next to no cards** on his runs, under any of the rules that read it.
-- **The rule "network off" for a command outside is checked again at the kernel,** in a safety change of its own
-  ahead of the rest (6.4).
-- **The stored runs gave no case for the special `xcodebuild` yes of 2026-12-23.** It answered a probe, not use.
-  It is not built (section 9).
+- **The rule "network off" for a command outside** gets a safety change of its own ahead of the rest (6.4).
+- **The special `xcodebuild` yes of 2026-12-23 answered a probe, not use.** It is not built (section 9).
 
 So W7 is two things: the record (sections 3 to 5), and the shape of the sandbox (section 6).
 
@@ -109,7 +106,7 @@ conversation is clean.
 ## 5. What the record changes: the whole list
 
 Every rule that reads the record is here. A reader found in code that is not here is either added to this list by
-the design session or removed (section 10, point 1). In a conversation that is not clean:
+the design session or removed (section 10, point 1, is the list). In a conversation that is not clean:
 
 1. **A site or address that data named asks a card on first contact** in this conversation, and a bare address
    counts as named. Exists (the proxy's judgement). The fix: every result that sets the record feeds the list of
@@ -123,6 +120,20 @@ the design session or removed (section 10, point 1). In a conversation that is n
 
 Not on the list, on purpose: a write inside the working folder, a command inside the sandbox, any read, the list
 of 6.2 in the hands-off design, and what a lead may do with its own sessions (the lead design, section 5, point 3).
+
+Readers that exist today and go, each with the change that replaces it:
+
+- **Memory.** Whether a lesson, a note of Arslan's own or an "about you" entry takes effect at once or waits for
+  his OK reads the mark today. With a record that stays, all of these would wait for good in any conversation that
+  has opened a file. The notes design removes these readers (its cuts 1 to 3), so the stored record is built
+  after them and never before.
+- **The line on the skill card.** Goes with learning without a click (8.3 of the decisions document).
+- **How a stored turn's tool results are framed.** Always as data, whatever the record says.
+- **The unused classifier.** Section 7.
+
+A side chat that starts from a conversation that is not clean starts not clean: that is rule 5. Two hand-overs
+start as clean by a fixed value today; that is right only while the text handed over is his own, and the brief
+checks both.
 
 A working conversation is not clean from its first file. That is intended, and the count over his runs is why it
 can be: rules 1 to 3 are the leak paths, where data plus the network is the whole danger, and they hardly ever
@@ -141,22 +152,29 @@ Something is opened inside only when all of this holds:
   a tool.
 - **It gives no reach to what the wall keeps:** his secrets, his personal files, another program's files or
   state, a way to hand work to something that runs outside the wall, or the files that make something run later.
-- **Measured before and after** on a scratch Mac account: what the opening lets a hostile command do that it
-  could not do before, and that the tools it is for now work. The measurement is in the cut's brief.
+- **Measured before and after** with a scratch HOME, data folder and TMPDIR, as in the other probes: what the
+  opening lets a hostile command do that it could not do before, and that the tools it is for now work. The
+  measurement is in the cut's brief.
 - **One at a time,** each its own change with a review at the highest effort, since each moves the boundary.
 
 Where the thing cannot be opened under these conditions, Arslan gives the answer itself (6.2) or the card stays
-(6.5). What was measured and refused before stays refused: openings in the per-user temporary folder for a build.
+(6.6). What was measured and refused before stays refused: openings in the per-user temporary folder for a build.
 
 ### 6.2 The first openings, from the count
 
 1. **What is running on this Mac.** Not by letting a process lister out: it can show other programs' arguments
    and environment, which hold keys. Arslan answers itself, as a tool: for processes this conversation started,
-   the full command; for everything else, the name, the process number, CPU and memory, and which local ports it
-   listens on. A command that tries the usual listers inside is told to use it.
-2. **A server this conversation started on this Mac.** A command inside may reach a local port that a process of
-   the same conversation is listening on. Other local ports stay closed: another program's local service often
-   trusts whoever reaches it.
+   the full command, passed through the redactor since a command can carry a key; for everything else, the name,
+   the process number, CPU and memory, and which local ports it listens on, as far as the server can read them
+   without new rights (measured in the brief). A process chooses its own name, so the answer is data and sets the
+   record. A command that tries the usual listers inside is told to use it.
+2. **A server this conversation started on this Mac: held.** A command inside that runs online already reaches
+   local ports (his decision on #1104), so nothing is narrowed there. What has no local port is a command that
+   runs with the network off. Whether that is what sent commands out is counted again (did the attempt inside run
+   online or offline, and how many asked to leave without trying inside). If it is opened, it is this and no more:
+   a command that runs offline reaches a port of its own conversation; only a listener that was started inside the
+   sandbox counts, since one let out by a click would be a way out; and the ports are a list taken when the
+   command starts, so a port freed later and taken by another program is a named remainder.
 3. **A picture of a page.** A headless browser inside the sandbox if it can be made to run under 6.1, which is
    measured first. If it cannot, the built-in browser takes this job for a local page and a file of the working
    folder, and the model is told so; that is the browser question already on the W6 list, decided here by the
@@ -164,21 +182,33 @@ Where the thing cannot be opened under these conditions, Arslan gives the answer
 
 A real build of an Xcode project inside the sandbox is measured in the same round, on a scratch project, because
 it is the tool he will use next and no stored run tells what stops it. What it is refused is listed and judged
-under 6.1 like any other cause. If it cannot run inside, it keeps its card until the recount of 6.5.
+under 6.1 like any other cause. If it cannot run inside, it keeps its card until the recount of 6.6.
 
 ### 6.3 No card that cannot help
 
 Before the card for leaving is shown, one check: would the outer profile refuse the same thing? If so there is no
 card. The command's result says what was refused and what works instead. A yes that buys nothing is the most
-expensive card there is.
+expensive card there is. For the listers that were counted this is known ahead, and the brief confirms how by a
+test; for other refusals it cannot be told in general, and their card stays.
 
-### 6.4 "Network off" made whole
+Proposed, decided after the recount: a request to leave that has neither a failed attempt inside nor a reason
+Arslan can see beforehand goes back to the model as a result ("try it inside first"), with no card and no tool
+names. Its cost is one more step where leaving was really needed.
 
-Rule 2 of section 5 rests on "network off" meaning that for a command outside the sandbox. It is checked at the
-kernel, route by route, in a safety change ahead of everything else in v0.1.69. The coordinating session holds the
-detail, and this section is written out after that change has merged.
+### 6.4 Network off
 
-### 6.5 What remains
+Rule 2 of section 5 rests on the rule "network off" for a command outside the sandbox. A safety change of the
+coordinating session comes ahead of everything else in v0.1.69; this section is written out after it has merged.
+
+### 6.5 A card that stays can be answered
+
+He answers a card he cannot read by feel, and such a card protects nothing. A card that stays says first, in
+plain words written by the app and not by the model, what happens on a yes, and then whether it can be taken back.
+Where it cannot, the card rests on "no" and no shortcut answers yes. A kind of card for which the app cannot write
+that sentence is one that should not be asked: it is taken through 6.1, or refused with a reason. The look is the
+interface session's; this is the rule it keeps.
+
+### 6.6 What remains
 
 After 6.2 to 6.4 the card for leaving stays as it is, in the modes that ask it, and so does everything about the
 sandbox being switched off (the middle mode asks every step and says why) or unable to start (everything asks).
@@ -186,8 +216,7 @@ Then the cards are counted again, by cause, over real use and the first measured
 single cause leads is taken through 6.1. Only if what remains is many causes with no pattern does the question of
 a general way out come back, with these facts on the table:
 
-- the outer profile as it is does not bound a step he did not click; a ring for such a step would close his keys
-  and other programs' data to reading, his personal folders to writing, and handing work to other programs;
+- a step he did not click would need a ring of its own, designed then;
 - a judge can say whether a step is what he asked for, never that it is harmless (`make` says nothing about what
   runs), so only the ring bounds a wrong yes;
 - a standing answer for a program that runs other code is a yes to everything.
@@ -196,48 +225,56 @@ a general way out come back, with these facts on the table:
 
 Not built in this round. With the first openings in, too few cards for leaving remain, in too many small kinds,
 for a model's judgement to pay for its cost and its misses. `classifier.py` and its measurement script stay as
-they are, unused, until the recount of 6.5. Then either a kind of card is found that a judge could take with a
+they are, unused, until the recount of 6.6. Then either a kind of card is found that a judge could take with a
 ring to bound it, and it is designed from that count, or the unused code goes on the W6 removal list for his yes.
 What was settled for that day, so it is not worked out twice: it answers one question (did his own words ask for
 this action), it is shown his words and the bare action and never data or the model's prose, a no goes back to
 the model as a result instead of a card, only a measured model answers, and the pass lines are his.
 
-## 8. Cuts, in order
+## 8. Cuts
+
+Order: N1, P1 and P2, the measurements of P4, cuts 1 to 3 of the notes design, R1, C1. P3 by the recount.
 
 | Cut | What | Review |
 |---|---|---|
-| N1 | "Network off" made whole for a command outside the sandbox (6.4). | max, security boundary |
-| R1 | The declaration on every tool, the default, the meta-test; the record and the list of sites stored (one migration); every reader of today's mark moved to it, per section 5; today's two records and the in-memory holder deleted in the same change. | max, security boundary |
+| N1 | A safety change of the coordinating session, described after it has merged (6.4). | max, security boundary |
+| R1 | After cuts 1 to 3 of the notes design. The declaration on every tool, the default, the meta-test; the record and the list of sites stored (one migration); every reader of today's mark moved to it or removed, per section 5; today's two records and the in-memory holder deleted in the same change. | max, security boundary |
 | P1 | What is running, as Arslan's own answer; the note to a command that tries a lister inside (6.2, point 1). | max: it reads other processes |
 | P2 | No card where leaving cannot help (6.3). | ordinary |
-| P3 | A local port of the same conversation, inside (6.2, point 2), after its measurement. | max, security boundary |
+| P3 | Held until the recount: a port of the same conversation for a command that runs offline (6.2, point 2). | max, security boundary |
 | P4 | The measurement of a headless browser and of an Xcode build inside; then the opening or the built-in browser, by its result (6.2, point 3). | max if anything is opened |
-| C1 | The recount (6.5), as a script over the ledger and the task runs. Aggregates only, his data, not on GitHub. | ordinary |
+| C1 | The recount (6.6), as a script over the ledger and the task runs. Aggregates only, his data, not on GitHub. | ordinary |
 
 Acceptance for R1: for each way of reading that exists, a test that the record is set; the record and the sites
 survive a restart; no reader of the old mark is left; on the invented network cases of the release gate, no case
 that asked before now runs. For P1: no argument or environment of a process the conversation did not start is ever
-in the answer, by a test that plants one. For P3: a port of another program, and one of another conversation, are
-refused from inside. For every opening: its measurement, before and after, in the PR.
+in the answer, by a test that plants one. For P3, if built: a port of another program, one of another conversation
+and one whose listener was let out by a click are refused. For every opening: its measurement, before and after, in
+the PR.
 
 ## 9. For the owner
 
-1. **The special yes for `xcodebuild` is not built.** He rejected rules made for one tool, and the stored runs
-   gave no case for it. A real Xcode build is measured inside the sandbox instead (6.2), and what stops it is fixed
+1. **The special yes for `xcodebuild` is not built.** He rejected rules made for one tool, and it answered a
+   probe, not use. A real Xcode build is measured inside the sandbox instead (6.2), and what stops it is fixed
    in the wall where that is safe.
 2. **"A command outside the sandbox asks every time" stands.** Nothing here reverses a decision of his. The cards
    go down because fewer commands have to leave.
 3. **A pasted block counts as his words** for what Arslan does, not for changes applied without a card. Told, with
    the price (section 3).
 
-## 10. To check in code (the coordinating session)
+## 10. Checked in code (the coordinating session, 2026-12-23)
 
-1. Every reader of today's mark and of the stricter record, by file, so that section 5 is whole. For each: which
-   rule of section 5 it is, or that it goes.
-2. Whether the declaration can sit on the existing tool traits, and which tools return only the app's own words.
-3. For P1: what the server process may read about other processes without new rights, and whether the listening
-   ports can be had the same way.
-4. For P3: how "a process of the same conversation is listening on this port" is known to the proxy at the moment
-   a command connects, and what happens to the port after that process ends.
-5. For 6.3: whether "the outer profile would refuse this too" can be told before the card from the refusal inside.
-6. Whether the composer can tell a paste from typing, for the one rule that needs it.
+1. **Readers of today's mark**, by file: the proxy's judgement (`net_policy.py`) for rule 1; the command gate for
+   rules 2 and 3; for handing on, the schedule and task tools, the scheduler, background jobs and tasks,
+   sub-sessions, the task service, the goal command, the phone's reads and the proactive service; the framing of
+   a stored turn's results; memory (lessons, the memory tools, `companion/memory.py`); the skill card. Section 5
+   names each as a rule or as going.
+2. **The declaration sits on the tool traits that exist**: a tool that leaves the trait out already fails at
+   import, and the trait turns into "returns only the app's own words". Candidates: `remember`, `memory_note`,
+   `update_plan`, `ask_user_choice`; `memory_note` needs a check per result, since it can answer with stored
+   entries. Outside tools have no traits and always set the record.
+3. **What is running**: the server already lists processes without a lister (number, parent, short name). CPU,
+   memory and ports for his own processes are to be measured the same way.
+4. **Which conversation a process belongs to** is known today, also after it detaches.
+5. **A paste**: the composer sees one and sends no mark. It needs one field; where the field is missing (the
+   phone, voice) the message counts as pasted.
