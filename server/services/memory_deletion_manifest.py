@@ -17,6 +17,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from server.db.models import (MemoryDeletion, MemoryStoreState, MemoryEntry, MemoryRevision,
                               MemorySource, MemoryProposal)
 from server.services.memory_migration import MemoryLegacyMap
+from server.services.memory_restore import stored_rows
 
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ENTRIES = 10_000
@@ -110,7 +111,7 @@ def export_sync(connection) -> bytes:
 def reconcile_staged_sync(connection, payload: bytes) -> dict:
     """Only a quarantined staged restore; caller must commit before installing it."""
     value = decode(payload)
-    state = connection.execute(select(MemoryStoreState.__table__).where(MemoryStoreState.id == 1)).mappings().one_or_none()
+    state = connection.execute(stored_rows(connection, MemoryStoreState).where(MemoryStoreState.id == 1)).mappings().one_or_none()
     if state is None or value["instance_id"] != state["instance_id"]:
         raise ValueError("deletion_manifest_store_mismatch")
     if value["deletion_epoch"] < state["deletion_epoch"]:
@@ -124,7 +125,7 @@ def reconcile_staged_sync(connection, payload: bytes) -> dict:
     import hashlib
     import hmac
     from arslan.companion.content_policy import normalized_memory
-    candidates = connection.execute(select(MemoryEntry.__table__).where(MemoryEntry.status != "deleted")).mappings().all()
+    candidates = connection.execute(stored_rows(connection, MemoryEntry).where(MemoryEntry.status != "deleted")).mappings().all()
     matched = []
     for entry in candidates:
         contents = connection.execute(select(MemoryRevision.content).where(MemoryRevision.entry_id == entry["id"])).scalars()

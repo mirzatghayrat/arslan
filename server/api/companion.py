@@ -376,13 +376,21 @@ async def update_conversation_context(conversation_id: str, body: ConversationSe
 
 @router.get("/memory/entries")
 async def list_memory(scope_kind: str | None = None, scope_id: str | None = None,
-                      include_deleted: bool = False, limit: int = Query(200, ge=1, le=500),
+                      include_deleted: bool = False, brought_back: bool = False, limit: int = Query(200, ge=1, le=500),
                       offset: int = Query(0, ge=0), repo=Depends(_repository, scope="function")):
+    """`brought_back`: only the notes the v0.1.68 upgrade put back in use (0112) and nothing has changed since."""
     try:
         scope = MemoryScope(kind=scope_kind, id=scope_id) if scope_kind else None
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "invalid_memory_scope"}) from exc
-    return await repo.list_entries(scope=scope, include_deleted=include_deleted, limit=limit, offset=offset)
+    return await repo.list_entries(scope=scope, include_deleted=include_deleted, limit=limit, offset=offset,
+                                   brought_back=brought_back)
+
+
+@router.post("/memory/brought-back/keep")
+async def keep_brought_back(repo=Depends(_repository, scope="function")):
+    """"Keep all": the page no longer sets them apart. The notes stay as they are."""
+    return await repo.keep_brought_back()
 
 
 @router.get("/memory/stats")
@@ -455,6 +463,23 @@ async def delete_memory(entry_id: str, expected_version: int = Query(..., ge=1),
     # I5: how many entries the user was told go (the Memory row's `copies`); a caller naming none deletes one entry
     # only, or is refused, so the chat line's Undo never takes a copy it didn't make.
     return await repo.delete_entry(entry_id, expected_version, USER, expected_copies=expected_copies)
+
+
+class ShownMemory(Contract):
+    """A row of the Memory page as the user saw it."""
+    id: Annotated[str, Field(min_length=1, max_length=100)]
+    expected_version: Annotated[int, Field(gt=0, strict=True)]
+    expected_copies: Annotated[int, Field(gt=0, strict=True)] = 1
+
+
+class ShownMemories(Contract):
+    entries: Annotated[list[ShownMemory], Field(min_length=1, max_length=500)]
+
+
+@router.post("/memory/entries/delete")
+async def delete_memories(body: ShownMemories, repo=Depends(_repository, scope="function")):
+    """Each as DELETE takes one. Answers the ids that are gone and those `left`: changed or kept since the page showed them, or unknown."""
+    return await repo.delete_entries([(row.id, row.expected_version, row.expected_copies) for row in body.entries], USER)
 
 
 @router.get("/memory/entries/{entry_id}/history")

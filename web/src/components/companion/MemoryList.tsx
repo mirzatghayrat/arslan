@@ -8,6 +8,7 @@ import { announceProactiveChange } from "../../api/proactive";
 import { loadPendingMemory, type PendingMemoryItem } from "../../lib/pendingMemory";
 import { openSection } from "../../lib/sections";
 import { Button, Notice, ProposalRow, Tag, confirmSheet } from "../kit";
+import BroughtBack from "./BroughtBack";
 import CompanionDialog, { buttonClass, primaryClass } from "./CompanionDialog";
 import MemoryEditor from "./MemoryEditor";
 import StyleReferenceView from "./StyleReferenceView";
@@ -264,6 +265,10 @@ export interface MemoryListProps {
 export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMaterials }: MemoryListProps) {
   const { t, i18n } = useTranslation();
   const [entries, setEntries] = useState<MemoryEntry[]>([]);
+  // v0.1.68: the user's notes the upgrade put back in use, apart until he deletes or keeps them. `taken`: deleted as far
+  // as the page shows (BroughtBack).
+  const [back, setBack] = useState<MemoryEntry[]>([]);
+  const [taken, setTaken] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [pending, setPending] = useState<PendingMemoryItem[]>([]);
   const [stats, setStats] = useState<MemoryStats | null>(null);
@@ -285,12 +290,13 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
     const request = ++generation.current;
     setLoading(true); setError(null);
     try {
-      const [memories, projectRows, waiting, earlier, learned, numbers] = await Promise.all([companionApi.memories(), companionApi.projects(),
+      const [memories, returned, projectRows, waiting, earlier, learned, numbers] = await Promise.all([companionApi.memories(),
+        companionApi.broughtBack().catch(() => [] as MemoryEntry[]), companionApi.projects(),
         loadPendingMemory().catch(() => [] as PendingMemoryItem[]), companionApi.noticedEarlier().catch(() => ({ count: 0 })),
         lessonsApi.list().catch(() => [] as Lesson[]), companionApi.memoryStats().catch(() => null)]);
       if (request === generation.current) {
         setNoticed(earlier.count); setPractices(learned); setStats(numbers);
-        setEntries(memories); setProjects(projectRows); setPending(waiting);
+        setEntries(memories); setBack(returned); setProjects(projectRows); setPending(waiting);
         setMoreEntries(memories.length === 100);
         offset.current = memories.length;
       }
@@ -358,7 +364,8 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
   const inScope = (entry: MemoryEntry) => scope === "all" || (scope === "global" ? entry.scope.kind === "global"
     : entry.scope.kind === "project" && entry.scope.id === scope.slice("project:".length));
   const matches = (entry: MemoryEntry) => inScope(entry) && (entry.content ?? "").toLocaleLowerCase().includes(needle);
-  const live = useMemo(() => entries.filter(entry => LIVE.has(entry.status)).sort(byRecentUse), [entries]);
+  const apart = useMemo(() => new Set(back.map(entry => entry.id)), [back]);
+  const live = useMemo(() => entries.filter(entry => LIVE.has(entry.status) && !apart.has(entry.id)).sort(byRecentUse), [entries, apart]);
   const visible = live.filter(matches);
   const other = entries.filter(entry => !LIVE.has(entry.status) && entry.status !== "proposed" && matches(entry));
   const shown = showAll || needle ? visible : visible.slice(0, FIRST_ROWS);
@@ -393,12 +400,14 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
         {LIVE.has(entry.status) && <button className={actionClass} disabled={busy || loading}
           onClick={() => void change(() => entry.status === "active" ? pause(entry) : companionApi.setMemoryStatus(entry, "active"))}>{t(entry.status === "active" ? "companion.pause" : "companion.resume")}</button>}
         <button className={actionClass} disabled={busy || loading} onClick={() => setDialog({ kind: "history", entry })}>{t("companion.history")}</button>
-        <button className={`${actionClass} !text-destructive`} disabled={busy || loading} onClick={() => void remove(entry)}>{t("companion.remove")}</button>
+        {/* Not in the batch: its line promises 10 seconds to undo a delete, and only "Delete all" gives them. */}
+        {!apart.has(entry.id) && <button className={`${actionClass} !text-destructive`} disabled={busy || loading} onClick={() => void remove(entry)}>{t("companion.remove")}</button>}
       </HoverActions>
     </div>;
   };
 
-  const coreRows = (key: "about_you" | "notes") => entries.filter(entry => inViewOf(entry) === key && entry.status === "active");
+  const coreRows = (key: "about_you" | "notes") => entries.filter(entry => inViewOf(entry) === key && entry.status === "active"
+    && !(taken && apart.has(entry.id)));
   const coreCard = (set: (typeof CORE_SETS)[number]) => {
     const rows = coreRows(set.key);
     const budget = stats?.core[set.key];
@@ -479,17 +488,26 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           })}
         </section>}
 
+        <BroughtBack rows={back} row={entryRow} disabled={busy || loading} onTaken={setTaken}
+          onKeep={() => void change(() => companionApi.keepBroughtBack())}
+          onDeleted={async deleted => {
+            const stays = (entry: MemoryEntry) => !deleted.includes(entry.id);
+            setBack(rows => rows.filter(stays)); setEntries(rows => rows.filter(stays));
+            await reload();
+          }} />
+
         <section data-testid="in-view" className="flex flex-col gap-1.5">
           <h2 className="px-1 text-[12px] font-semibold text-muted-foreground">{t("memoryPage.inView")}</h2>
           <div className="flex flex-col gap-3 sm:flex-row">{CORE_SETS.map(coreCard)}</div>
         </section>
 
-        <Block testId="memory-about" title={t("memoryPage.aboutYou")}
+        {/* Nothing but the batch above: no empty block that says nothing is remembered. */}
+        {(live.length > 0 || !back.length) && <Block testId="memory-about" title={t("memoryPage.aboutYou")}
           aside={visible.length > FIRST_ROWS && !needle && <button className="hover:text-foreground" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>
             {showAll ? t("memoryPage.showFewer") : `${t("memoryPage.showAll", { count: visible.length })} ›`}</button>}>
           {shown.map(entryRow)}
           {!loading && !error && !visible.length && <p className="px-4 py-8 text-center text-[13px] text-subtle-foreground">{t(live.length ? "memoryPage.noMatches" : "memoryPage.empty")}</p>}
-        </Block>
+        </Block>}
         {moreEntries && (showAll || needle) && <div className="flex flex-col items-start gap-2 px-1"><p className="text-xs text-muted-foreground">{t("companion.loadedSearch")}</p>
           <Button size="sm" disabled={loading || busy} onClick={() => void loadMore()}>{t("companion.loadMore")}</Button></div>}
         {other.length > 0 && <div className="flex flex-col gap-1.5">
