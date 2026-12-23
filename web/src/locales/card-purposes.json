@@ -94,6 +94,7 @@
    "netAlways": "{{host}} and its subdomains, in every conversation, until you take it back in Settings",
    "trash": "Move {{count}} items ({{size}}) to the Trash?",
    "trashOne": "Move 1 item ({{size}}) to the Trash?",
+   "trashRunsLater": "Holds settings that other programs run. {{ask}}",
    "trashAtLeast": "at least {{size}}",
    "trashNow": "{{size}} now"
   }
@@ -192,6 +193,7 @@
    "netAlways": "{{host}} 及其子域名，在所有对话里，直到你在设置中撤回",
    "trash": "把 {{count}} 项（{{size}}）移到废纸篓？",
    "trashOne": "把 1 项（{{size}}）移到废纸篓？",
+   "trashRunsLater": "里面有别的程序会执行的设置。{{ask}}",
    "trashAtLeast": "至少 {{size}}",
    "trashNow": "现在 {{size}}"
   }
@@ -290,6 +292,7 @@
    "netAlways": "{{host}} とそのサブドメイン（すべての会話で、設定で取り消すまで）",
    "trash": "{{count}} 項目（{{size}}）をゴミ箱に入れますか？",
    "trashOne": "1 項目（{{size}}）をゴミ箱に入れますか？",
+   "trashRunsLater": "ほかのプログラムが実行する設定が含まれています。{{ask}}",
    "trashAtLeast": "{{size}} 以上",
    "trashNow": "現在 {{size}}"
   }
@@ -388,6 +391,7 @@
    "netAlways": "{{host}} y sus subdominios, en todas las conversaciones, hasta que lo retires en Ajustes",
    "trash": "¿Mover {{count}} elementos ({{size}}) a la Papelera?",
    "trashOne": "¿Mover 1 elemento ({{size}}) a la Papelera?",
+   "trashRunsLater": "Contiene ajustes que otros programas ejecutan. {{ask}}",
    "trashAtLeast": "al menos {{size}}",
    "trashNow": "{{size}} ahora"
   }
@@ -486,6 +490,7 @@
    "netAlways": "{{host}} und seine Subdomains, in jedem Gespräch, bis du es in den Einstellungen zurücknimmst",
    "trash": "{{count}} Objekte ({{size}}) in den Papierkorb legen?",
    "trashOne": "1 Objekt ({{size}}) in den Papierkorb legen?",
+   "trashRunsLater": "Enthält Einstellungen, die andere Programme ausführen. {{ask}}",
    "trashAtLeast": "mindestens {{size}}",
    "trashNow": "jetzt {{size}}"
   }
@@ -584,6 +589,7 @@
    "netAlways": "{{host}} et ses sous-domaines, dans toutes les conversations, jusqu’à ce que tu le retires dans les Paramètres",
    "trash": "Mettre {{count}} éléments ({{size}}) à la corbeille ?",
    "trashOne": "Mettre 1 élément ({{size}}) à la corbeille ?",
+   "trashRunsLater": "Contient des réglages que d’autres programmes exécutent. {{ask}}",
    "trashAtLeast": "au moins {{size}}",
    "trashNow": "{{size}} maintenant"
   }

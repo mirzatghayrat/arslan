@@ -358,6 +358,32 @@
    "said": "They are old and you asked for space."
   }
  },
+ "en-git": {
+  "type": "propose_action",
+  "call_id": "k",
+  "kind": "trash",
+  "target": "Holds settings that other programs run. Move 1 item (4.2 MB) to the Trash?",
+  "detail": "",
+  "items": [
+   {
+    "size": "4.2 MB",
+    "date": "2026-05-28",
+    "path": "~/project/.git"
+   }
+  ],
+  "title": "Holds settings that other programs run. Move 1 item (4.2 MB) to the Trash?",
+  "options": [
+   "once"
+  ],
+  "always_label": "",
+  "perm_kind": "trash",
+  "dedupe": "k",
+  "expires_at": 1800001800,
+  "why": "They are old and you asked for space.",
+  "phone": {
+   "said": "They are old and you asked for space."
+  }
+ },
  "zh-3": {
   "type": "propose_action",
   "call_id": "k",
@@ -705,6 +731,32 @@
    }
   ],
   "title": "把 60 项（3.6 GB）移到废纸篓？",
+  "options": [
+   "once"
+  ],
+  "always_label": "",
+  "perm_kind": "trash",
+  "dedupe": "k",
+  "expires_at": 1800001800,
+  "why": "都是旧的，你说要腾点空间。",
+  "phone": {
+   "said": "都是旧的，你说要腾点空间。"
+  }
+ },
+ "zh-git": {
+  "type": "propose_action",
+  "call_id": "k",
+  "kind": "trash",
+  "target": "里面有别的程序会执行的设置。把 1 项（4.2 MB）移到废纸篓？",
+  "detail": "",
+  "items": [
+   {
+    "size": "4.2 MB",
+    "date": "2026-05-28",
+    "path": "~/project/.git"
+   }
+  ],
+  "title": "里面有别的程序会执行的设置。把 1 项（4.2 MB）移到废纸篓？",
   "options": [
    "once"
   ],

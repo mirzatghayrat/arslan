@@ -156,6 +156,14 @@ async def test_a_path_that_holds_a_secret_is_refused_before_the_card_and_shown_n
     assert str(env) in line["args_summary"] and line["target"] == ".env"
 
 
+async def test_half_a_character_pair_in_a_path_leaves_that_item_and_the_call_goes_on(top, home):  # noqa: F811
+    old, window, lines = put(home / "Downloads" / "old.zip"), Window(), []
+    out = await _ask(window, "a\ud800b", old, emit=lines.append)
+    assert results(out) == ["not moved", "moved"] and "isn't a path" in out["items"][0]["why"]
+    assert window.shown == ["~/Downloads/old.zip"]
+    json.dumps([out, window.frames, lines], ensure_ascii=False).encode()          # as a window and the database get it
+
+
 async def test_with_nothing_that_may_move_there_is_no_card(top, home):  # noqa: F811
     window = Window()
     out = await _ask(window, home / "Documents", "gone.txt")
@@ -180,6 +188,153 @@ async def test_undo_still_brings_back_what_a_card_moved_from_the_work_folder(top
     await _ended(run_id)
     await _undo(run_id)
     assert (top / "notes.md").exists() and not old.exists()
+
+
+# ── what other programs run later, in the work folder ─────────────────────────────────────────────────────────────────
+
+RUNS = {"en": "Holds settings that other programs run.", "zh": "里面有别的程序会执行的设置。"}
+
+
+@pytest.mark.parametrize("mode", ["ask", "ask_risky", "full_access"])
+async def test_what_other_programs_run_later_asks_in_every_mode_and_every_time(top, home, monkeypatch, mode):  # noqa: F811
+    """This tool's own card: for this call only, and its first words say why it asks though the item is in the folder."""
+    _mode(monkeypatch, mode)
+    for n in range(2):
+        put(top / "repo" / ".git" / "hooks" / "pre-commit")
+        window = Window()
+        out = await _ask(window, "repo", "repo/.git/hooks", put(top / f"{n}.txt"))
+        (frame,) = window.frames
+        assert frame["title"] == f"{RUNS['en']} Move 2 items (1 KB) to the Trash?" and frame["options"] == ["once"]
+        assert window.shown == [str(top.resolve() / "repo"), str(top.resolve() / f"{n}.txt")]
+        assert results(out) == ["moved", f"went with {top.resolve() / 'repo'}", "moved"]
+    assert trash(home) == ["0.txt", "1.txt", "repo", "repo 2"]
+
+
+async def test_only_such_an_item_brings_that_sentence_and_a_no_leaves_everything(top, home):  # noqa: F811
+    old, window = put(home / "Downloads" / "old.zip"), Window(False)
+    put(top / ".vscode" / "tasks.json")
+    await _ask(window, old, "notes.md")
+    assert not window.frames[0]["title"].startswith(RUNS["en"])
+    asked = Window(False)
+    await _ask(asked, ".vscode", "notes.md")
+    assert asked.frames[0]["title"].startswith(RUNS["en"]) and trash(home) == []
+
+
+async def test_a_file_that_goes_with_its_folder_brings_no_card_of_its_own(top, home):  # noqa: F811
+    """As for a command: it can move the folder, and not that file."""
+    put(top / "app" / ".npmrc")
+    window = Window()
+    assert results(await _ask(window, "app", "app/.npmrc")) == ["moved", f"went with {top.resolve() / 'app'}"]
+    assert window.frames == []
+    put(top / "app" / ".npmrc")
+    await _ask(window, "app/.npmrc")
+    assert len(window.frames) == 1
+
+
+async def test_a_schedule_leaves_it_and_moves_the_rest(top, home, monkeypatch):  # noqa: F811
+    put(home / "Arslan" / "repo" / ".git" / "HEAD")
+    out = await _in_a_schedule(home, monkeypatch, "repo", "repo/.git/HEAD")
+    assert results(out) == ["moved", "not moved", "moved"] and (home / "Arslan" / "repo" / ".git").is_dir()
+    assert "other programs run" in out["items"][1]["why"]
+
+
+async def test_a_repository_that_moved_on_a_yes_comes_back_only_on_the_users_tick(top, home):  # noqa: F811
+    put(top / ".git" / "refs" / "heads" / "build" / "x", "a branch in a folder named build")
+    put(top / ".git" / "HEAD", "ref: refs/heads/main")
+    run_id = await _run()
+    assert "undo" not in (await _ask(Window(), ".git", run_id=run_id))["items"][0]
+    await _ended(run_id)
+    async with db_session.AsyncSessionLocal() as db:
+        from server.api import runs as runs_api
+        box = await runs_api.run_checkpoint(run_id, False, db)
+    assert box["listed"]["certain"] == [] and [row["path"] for row in box["listed"]["changed"]] == [".git"]
+    await checkpoints.restore_files(run_id, add=[(str(top), ".git")])
+    assert (top / ".git" / "refs" / "heads" / "build" / "x").exists()
+
+
+async def test_a_folder_that_came_to_hold_it_while_the_card_was_open_is_left(top, home, monkeypatch):  # noqa: F811
+    """Also where its content couldn't be compared: the card had not said so."""
+    monkeypatch.setattr(move_to_trash, "LOOK_S", -1)
+    monkeypatch.setattr(move_to_trash, "changed", lambda was, seen, now, seen_now, real=move_to_trash.changed: real(
+        was, seen, now, seen))
+    folder = put(top / "app" / "in" / "a.txt").parent
+    out = await _ask(Window(first=lambda: put(folder / ".git" / "HEAD")), "app", put(home / "Downloads" / "old.zip"))
+    assert results(out) == ["not moved", "moved"] and "isn't as the card showed it" in out["items"][0]["why"]
+
+
+async def test_the_card_is_about_the_folder_it_was_judged_for_whatever_is_chosen_since(top, home, monkeypatch):  # noqa: F811
+    other = home / "Documents" / "other"
+    put(other / "notes.md", "another one")
+    old, run_id = put(home / "Downloads" / "old.zip"), await _run()
+
+    def switch():
+        async def chosen():
+            return other
+        monkeypatch.setattr(command_gate, "run_folder", chosen)
+    out = await _ask(Window(first=switch), "notes.md", old, run_id=run_id)
+    assert results(out) == ["moved", "moved"] and "undo" not in out["items"][0]
+    assert [root["path"] for root in checkpoints.manifest(run_id)["roots"]] == [str(top.resolve())]
+    await _ended(run_id)
+    await _undo(run_id)
+    assert (top / "notes.md").exists() and (other / "notes.md").read_text() == "another one"
+
+
+# ── a disk that doesn't answer, another disk, and how much ───────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("stuck", ["judge", "look_at"])
+async def test_a_disk_that_doesnt_answer_opens_no_card_and_says_so(top, home, monkeypatch, stuck):  # noqa: F811
+    monkeypatch.setattr(move_to_trash, "JUDGE_S", 0.05)
+    monkeypatch.setattr(move_to_trash, stuck, lambda *args, real=getattr(move_to_trash, stuck): (
+        time.sleep(0.3), real(*args))[1])
+    window, started = Window(), time.monotonic()
+    out = await _ask(window, put(home / "Downloads" / "old.zip"))
+    assert out["code"] == "no_answer" and "didn't answer" in out["error"] and window.frames == [] and trash(home) == []
+    assert time.monotonic() - started < 5
+
+
+async def test_one_that_stops_answering_after_the_yes_is_left_and_never_moves_later(top, home, monkeypatch):  # noqa: F811
+    real = move_to_trash._again
+
+    def stuck(item, *args):
+        time.sleep(0.5 * (item.path.name == "b.zip"))
+        return real(item, *args)
+    monkeypatch.setattr(move_to_trash, "_again", stuck)
+    monkeypatch.setattr(move_to_trash, "STOP_AFTER_S", 0.3)
+    monkeypatch.setattr(move_to_trash, "ANSWER_AFTER_S", 0.4)
+    out = await _ask(Window(), *(put(home / "Downloads" / name) for name in ("a.zip", "b.zip", "c.zip")))
+    assert results(out) == ["moved", "not moved", "not tried"] and "didn't answer in time" in out["items"][1]["why"]
+    await asyncio.sleep(0.7)
+    assert trash(home) == ["a.zip"]
+
+
+def test_a_walk_that_meets_another_disk_isnt_the_whole_size(home, monkeypatch):  # noqa: F811
+    folder, real = put(home / "Downloads" / "big" / "sub" / "a.bin", "a" * 5000).parent.parent, os.lstat
+    put(folder / "b.bin", "b" * 100)
+    assert move_to_trash.look(folder, time.monotonic() + 5).whole
+
+    def elsewhere(path, **kw):
+        found = real(path, **kw)
+        if path != folder:
+            return found
+        return types.SimpleNamespace(**{name: getattr(found, name) for name in ("st_mode", "st_size", "st_mtime_ns")},
+                                     st_dev=found.st_dev + 1)
+    monkeypatch.setattr(os, "lstat", elsewhere)
+    seen = move_to_trash.look(folder, time.monotonic() + 5)
+    assert (seen.size, seen.whole) == (100, False)
+
+
+async def test_each_record_and_the_note_say_how_much_with_a_card_and_without(top, home, monkeypatch):  # noqa: F811
+    old = put(home / "Downloads" / "old.zip", "z" * 3_000_000)
+    put(top / "folder" / "a.bin", "a" * 2_000_000)
+    first, second, third = await _run(), await _run(), await _run()
+    out = await _ask(Window(), old, run_id=first)
+    assert "how much that was (3.0 MB)" in out["note"] and [row.size for row in await _rows(first)] == [3_000_000]
+    out = await _ask(Window(), "folder", "notes.md", run_id=second)
+    assert "(2.0 MB)" in out["note"] and out["items"][0]["size"] == "2.0 MB"
+    assert [row.size for row in await _rows(second)] == [2_000_000, os.stat(home / ".Trash" / "notes.md").st_size]
+    monkeypatch.setattr(move_to_trash, "LOOK_S", -1)
+    out = await _ask(Window(), put(top / "folder" / "a.bin").parent, run_id=third)
+    assert "(at least 0 KB)" in out["note"] and [row.size for row in await _rows(third)] == [None]
 
 
 # ── what is shown ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -543,7 +698,7 @@ async def test_a_yes_covers_its_own_call_once(top, home):  # noqa: F811
 
 async def test_a_yes_whose_call_never_ran_moves_nothing_later(top, home):  # noqa: F811
     old = put(home / "Downloads" / "old.zip")
-    move_to_trash.approve(move_to_trash.look_at(move_to_trash.judge([str(old)], top)))
+    move_to_trash.approve(move_to_trash.look_at(move_to_trash.judge([str(old)], top, True), top))
     assert results(await _ask(None, old)) == ["not moved"] and old.exists()       # the next call's gate takes it back
 
 
@@ -707,18 +862,19 @@ async def test_erasing_the_runs_details_leaves_no_path_of_the_card_anywhere(top,
 
 # ── the web's pictures and tests are of the server's own frames ──────────────────────────────────────────────────────
 
-def _made_up(count: int) -> Listed:
-    """Made-up items, no disk: the first is a cache."""
+def _made_up(count: int, rel: str = "") -> Listed:
+    """Made-up items, no disk: the first is a cache. `rel`: one item in the work folder that other programs run."""
     names = [("Library/Caches/com.example.browser", True, 2_310_000_000), ("Downloads/Installer 4.2.dmg", False, 912_400_000),
              ("Documents/Old exports", True, 178_200_000)]
     names += [(f"Downloads/Scans/2025/scan {n:03}.pdf", False, 1_000_000 + 70_000 * n) for n in range(count - 3)]
+    names = [(f"project/{rel}", True, 4_200_000)] if rel else names
     judged, seen = [], {}
     for n, (name, is_folder, size) in enumerate(names):
         path = Path.home() / name
-        judged.append(Judged(name, move_to_trash.CARD, "", path, (1, n), is_folder, comes_back=not n))
+        judged.append(Judged(name, move_to_trash.CARD, "", path, (1, n), is_folder, rel, comes_back=not n and not rel))
         date = (1_780_000_000 + n * 86_400) * 10 ** 9
         seen[path] = Seen(size, date, date)
-    return Listed(judged, seen)
+    return Listed(judged, seen, Path.home() / "project")
 
 
 async def test_the_webs_fixture_is_what_the_server_sends(top, monkeypatch):  # noqa: F811
@@ -726,14 +882,14 @@ async def test_the_webs_fixture_is_what_the_server_sends(top, monkeypatch):  # n
     time.tzset()
     built = {}
     for lang in ("en", "zh"):
-        for count in (3, 60):
+        for count, rel in ((3, ""), (60, ""), (1, ".git")):
             window = Window(False)
             with permissions.asking_with(window):
-                await permissions.decide(move_to_trash.request(_made_up(count), "They are old and you asked for space."
+                await permissions.decide(move_to_trash.request(_made_up(count, rel), "They are old and you asked for space."
                                                                if lang == "en" else "都是旧的，你说要腾点空间。", lang),
                                          permissions.Context(CONV))
             (frame,) = window.frames
-            built[f"{lang}-{count}"] = {**frame, "call_id": "k", "dedupe": "k", "expires_at": 1_800_001_800}
+            built[f"{lang}-{rel[1:] or count}"] = {**frame, "call_id": "k", "dedupe": "k", "expires_at": 1_800_001_800}
     if os.environ.get("WRITE_FRAMES"):
         FRAMES.write_text(json.dumps(built, ensure_ascii=False, indent=1) + "\n")
     assert json.loads(FRAMES.read_text()) == built

@@ -372,9 +372,9 @@ async def file_arguments_then_app_data(tool_key, args, turn: ToolTurn) -> dict |
 
 
 async def trash(tool_key, args, turn: ToolTurn) -> dict | None:
-    """move_to_trash: one card for the whole call when an item lies outside the work folder, or where every step asks. It
-    lists every item that would move, the inside ones too, and only its yes moves them (`move_to_trash.approve`); a no
-    moves nothing. No card where all of it is inside: it stays in the Trash, and undo brings back what was saved. With
+    """move_to_trash: one card for the whole call when an item lies outside the work folder or is what other programs run
+    later (`move_to_trash.judge`), or where every step asks. It lists every item that would move, the inside ones too, and
+    only its yes moves them (`move_to_trash.approve`); a no moves nothing. No card where all of it is inside: it stays in the Trash, and undo brings back what was saved. With
     nobody to ask, what is inside still goes. The mode is read with the save checked, so the windows hear that undo is off
     first."""
     from server.orchestrator import command_gate
@@ -384,11 +384,15 @@ async def trash(tool_key, args, turn: ToolTurn) -> dict | None:
     paths, work = args.get("paths"), await command_gate.run_folder()
     if work is None or not isinstance(paths, list) or not 0 < len(paths) <= move_to_trash.MAX_ITEMS:
         return None                                                              # the executor says what is wrong
-    judged = await asyncio.to_thread(move_to_trash.judge, paths, work)
+    judged = await move_to_trash.in_time(move_to_trash.judge, paths, work, True)
+    if judged is None:
+        return dict(move_to_trash.NO_ANSWER)
     asked = (move_to_trash.CARD, move_to_trash.INSIDE) if mode.mode == "ask" else (move_to_trash.CARD,)
-    if not any(item.verdict in asked for item in judged):
+    if not any(item.verdict in asked and item.within is None for item in judged):
         return None
-    listed = await asyncio.to_thread(move_to_trash.look_at, judged)
+    listed = await move_to_trash.in_time(move_to_trash.look_at, judged, work)
+    if listed is None:
+        return dict(move_to_trash.NO_ANSWER)
     if not listed.seen:
         return None
     req = move_to_trash.request(listed, str(args.get("why") or "").strip(), await card_purpose.language())

@@ -115,7 +115,7 @@ def _every_step(env):
 def _every_step_of_a_file_that_is_there(env):
     """The delete gate asks only about what would move. Nothing here does: the executor is a stand-in."""
     _every_step(env)
-    env.monkeypatch.setattr(move_to_trash, "judge", lambda _paths, _work: [
+    env.monkeypatch.setattr(move_to_trash, "judge", lambda _paths, _work, _for_card=False: [
         move_to_trash.Judged("a.md", move_to_trash.INSIDE, path=Path(__file__))])
 
 

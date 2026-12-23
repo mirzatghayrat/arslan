@@ -82,6 +82,14 @@ describe.each(["en", "zh"] as const)("in %s", (lang) => {
   });
 });
 
+it.each([["en-git", "Holds settings that other programs run. Move 1 item (4.2 MB) to the Trash?"],
+  ["zh-git", "里面有别的程序会执行的设置。把 1 项（4.2 MB）移到废纸篓？"]] as const)(
+  "%s: what other programs run is the first thing its title says", (key, title) => {
+    show(FRAMES[key]);
+    expect(screen.getByTestId("action-title")).toHaveTextContent(title);
+    expect(screen.getByTestId("action-card").dataset.risky).toBe("false");
+  });
+
 it("a yes is sent for this time only, a no with its note", () => {
   const send = show(FRAMES["en-3"]);
   draw();

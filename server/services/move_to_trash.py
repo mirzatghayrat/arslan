@@ -102,6 +102,7 @@ class Listed:
     """A call's list with what its card shows of each item that would move."""
     judged: list[Judged]
     seen: dict[Path, Seen]
+    work: Path                          # the work folder it was judged for
 
 
 def _ident(path) -> Ident | None:
@@ -210,10 +211,10 @@ class _Places:
         return None
 
 
-async def judged_in_time(paths: list, work: Path) -> list[Judged] | None:
-    """`judge` off the event loop; None when it takes longer than `JUDGE_S` (the answer is then `NO_ANSWER`)."""
+async def in_time(read, *args):
+    """`judge` or `look_at`, off the event loop; None when it takes longer than `JUDGE_S` (the answer is then `NO_ANSWER`)."""
     try:
-        return await asyncio.wait_for(asyncio.to_thread(judge, paths, work), JUDGE_S)
+        return await asyncio.wait_for(asyncio.to_thread(read, *args), JUDGE_S)
     except TimeoutError:
         return None
 
@@ -232,13 +233,15 @@ def _is_bundle(path: Path) -> bool:
     return True
 
 
-def judge(paths: list, work: Path) -> list[Judged]:
-    """What may happen to each of `paths` (as the model gave them, relative to `work`), in their order. Reads the disk:
-    never on the event loop."""
+def judge(paths: list, work: Path, for_card: bool = False) -> list[Judged]:
+    """What may happen to each of `paths` (as the model gave them, relative to `work`), in their order. `for_card`: a card
+    is about to ask, so what needs it may move too, with what is listed inside it. Reads the disk: never on the event
+    loop."""
     work = Path(os.path.realpath(work))
     places = _Places(work)
     found = [_judge(asked, work, places) for asked in paths]
-    return [_with_its_folder(item, found[:n], found) for n, item in enumerate(found)]
+    folders = {one.path for one in found if one.is_folder and (one.verdict == INSIDE or for_card and one.verdict == CARD)}
+    return [_with_its_folder(item, found[:n], folders) for n, item in enumerate(found)]
 
 
 def _judge(asked, work: Path, places: _Places) -> Judged:
@@ -290,12 +293,11 @@ def _own_name(path: Path) -> str:
     return real if real and workspace_paths._folded([real]) == workspace_paths._folded([path.name]) else path.name
 
 
-def _with_its_folder(item: Judged, before: list[Judged], everything: list[Judged]) -> Judged:
+def _with_its_folder(item: Judged, before: list[Judged], folders: set[Path]) -> Judged:
     """An item listed twice, or below another listed folder that may move, goes with that one. So does one that is refused
     by itself: its own reason stands only where that folder stays."""
     if item.ident is None:
         return item
-    folders = {one.path for one in everything if one.verdict == INSIDE and one.is_folder}
     top = next((folder for folder in reversed(item.path.parents) if folder in folders), None)
     if top is None and any(one.path == item.path for one in before):
         top = item.path
@@ -323,8 +325,10 @@ def look(path: Path, until: float) -> Seen:
                     newest, below = max(newest, one.st_mtime_ns), stat.S_ISDIR(one.st_mode)
                     if not below:
                         size += one.st_size
-                    elif one.st_dev == info.st_dev:                   # another disk mounted in it stays where it is
+                    elif one.st_dev == info.st_dev:
                         folders.append(entry.path)
+                    else:                                  # a disk mounted in it since it was judged: not all is counted
+                        whole = False
                     if entry.name == _FINDERS and stat.S_ISREG(one.st_mode):
                         continue
                     # A folder's date isn't in it: the Finder's file changes that too, and all else that does is here.
@@ -342,8 +346,9 @@ def _moving(judged: list[Judged]) -> list[Judged]:
     return [item for item in judged if item.verdict != REFUSED and item.within is None]
 
 
-def look_at(judged: list[Judged]) -> Listed:
-    """The list with what its card shows, in `LOOK_S` for all of it. An item that is gone by now isn't on the card."""
+def look_at(judged: list[Judged], work: Path) -> Listed:
+    """The list, judged for the work folder `work`, with what its card shows, in `LOOK_S` for all of it. An item that is
+    gone by now isn't on the card."""
     moving, seen, start = _moving(judged), {}, time.monotonic()
     for n, item in enumerate(moving):
         now = time.monotonic()
@@ -351,7 +356,7 @@ def look_at(judged: list[Judged]) -> Listed:
             seen[item.path] = look(item.path, now + (start + LOOK_S - now) / (len(moving) - n))     # each its share
         except OSError as exc:
             judged = [dataclasses.replace(one, verdict=REFUSED, why=_said(exc)) if one is item else one for one in judged]
-    return Listed(judged, seen)
+    return Listed(judged, seen, work)
 
 
 def size_text(size: int, lang: str = "en") -> str:
@@ -391,14 +396,22 @@ def request(listed: Listed, why: str, lang: str):
               "date": datetime.fromtimestamp(seen.newest / 10 ** 9).strftime("%Y-%m-%d"), "path": _path_shown(item.path),
               **({"changing": True} if item.comes_back else {}), **({"unread": True} if seen.unread else {})}
              for item in _moving(listed.judged) if (seen := listed.seen[item.path])]
-    size, whole = sum(s.size for s in listed.seen.values()), all(s.whole and not s.unread for s in listed.seen.values())
+    size, whole = _sum(listed.seen.values())
+    runs_later = any(item.verdict == CARD and item.rel for item in _moving(listed.judged))
 
     def title(lang: str) -> str:
-        return card_purpose.heading("trash" if len(items) > 1 else "trashOne", lang, count=len(items),
-                                    size=_size_shown(size, whole, lang))
+        ask = card_purpose.heading("trash" if len(items) > 1 else "trashOne", lang, count=len(items),
+                                   size=_size_shown(size, whole, lang))
+        return card_purpose.heading("trashRunsLater", lang, ask=ask) if runs_later else ask
     frame = protocol.propose_action(uuid.uuid4().hex, "trash", title(lang), "")
     return permissions.Request(kind="trash", target=title(lang), title=title(lang), model_title=title("en"), why=why,
                                once_only=True, frame={**frame, "items": items})
+
+
+def _sum(seen: Iterable[Seen]) -> tuple[int, bool]:
+    """How much it is together, and whether that is all of it."""
+    seen = list(seen)
+    return sum(one.size for one in seen), all(one.whole and not one.unread for one in seen)
 
 
 #: This call's list, from its card's yes to its executor. The gate takes back the last call's before it does anything else.
@@ -415,7 +428,7 @@ def changed(was: Judged, seen: Seen, now: Judged, seen_now: Seen) -> bool:
     whose content comes back by itself (`_COMES_BACK`) that is enough for a folder; anywhere else a file's size and date
     too, and everything in a folder. Where the time ran out before all of a folder was seen, its own date, or that what
     is directly in it is the same. Never the Finder's own file (`_FINDERS`): a look into the folder writes it."""
-    if (now.path, now.ident, now.is_folder) != (was.path, was.ident, was.is_folder):
+    if (now.path, now.ident, now.is_folder, now.verdict) != (was.path, was.ident, was.is_folder, was.verdict):
         return True
     if was.comes_back and now.comes_back:
         return False
@@ -438,9 +451,10 @@ NO_ANSWER = {"ok": False, "code": "no_answer",
                       "fewer items, or tell the user which disk it is."}
 LATE = ("the move hadn't finished when the call's time ran out: it may still go to the Trash. Look whether it is still "
         "there before you say anything about it")
+SLOW = "the folder or disk it is on didn't answer in time"
 NOT_BY_OTHER_MEANS = "Don't delete the rest with rm, mv or a script: tell the user which items are left, and why."
-MOVED_NOTE = ("Tell the user how many items went to the Trash and where they were. Emptying the Trash frees the space "
-              "and is their step.")
+MOVED_NOTE = ("Tell the user how many items went to the Trash, how much that was ({size}) and where they were. Emptying the "
+              "Trash frees the space and is their step.")
 
 
 async def run(paths: list[str], work: Path) -> dict:
@@ -449,28 +463,35 @@ async def run(paths: list[str], work: Path) -> dict:
     run_id = execution_context.current_run_id()
     started = time.monotonic()
     listed = _YES.get()
-    judged = listed.judged if listed else await judged_in_time(paths, work)
+    judged = listed.judged if listed else await in_time(judge, paths, work)
     if judged is None:
         return dict(NO_ANSWER)
+    work = listed.work if listed else work                # the folder the card was about, whatever is chosen by now
     moving = _moving(judged)
-    if any(item.verdict == INSIDE for item in moving):
+    if any(item.rel for item in moving):
         await checkpoints.ensure(run_id, [work])
     done: dict[Path, dict] = {}
+    went: list[Seen] = []
     for item in moving:
         if time.monotonic() - started > STOP_AFTER_S:
             done[item.path] = {"result": "not tried", "why": "the call ran out of time"}
             continue
         shown = listed.seen[item.path] if listed else None
-        why, now = await asyncio.to_thread(_again, item, shown, work, started, len(moving))
+        try:
+            why, now = await asyncio.wait_for(asyncio.to_thread(_again, item, shown, work, started, len(moving)),
+                                              started + ANSWER_AFTER_S - time.monotonic())
+        except TimeoutError:
+            why, now = SLOW, None
         if why:
             done[item.path] = {"result": "not moved", "why": why}
             continue
         # a task of its own: a call that is stopped, or answers before it, still settles the row of the item it was moving
-        move = asyncio.ensure_future(_take(run_id, work, item))
+        move = asyncio.ensure_future(_take(run_id, work, item, now))
         ended, _ = await asyncio.wait({move}, timeout=started + ANSWER_AFTER_S - time.monotonic())
         done[item.path] = move.result() if ended else {"result": "unconfirmed", "why": LATE}
-        if shown and done[item.path]["result"] == "moved":
+        if done[item.path]["result"] == "moved":
             done[item.path] |= _went(shown, now)
+            went.append(now)
     items = []
     for item in judged:
         result = done.get(item.within or item.path)
@@ -481,7 +502,8 @@ async def run(paths: list[str], work: Path) -> dict:
         items.append({"path": _shown(item.path) if item.path else item.asked, **result})
     count = sum(one["result"] == "moved" for one in done.values())
     left = sum(item["result"] in ("not moved", "not tried", "unconfirmed") for item in items)
-    note = " ".join(([MOVED_NOTE] if count else []) + ([NOT_BY_OTHER_MEANS] if left else []))
+    note = " ".join(([MOVED_NOTE.format(size=_size_shown(*_sum(went), "en"))] if count else [])
+                    + ([NOT_BY_OTHER_MEANS] if left else []))
     return {"ok": not left, **({"error": f"{left} of {len(items)} items did not go to the Trash as asked"} if left else {}),
             "moved": count, "items": items, "note": note}
 
@@ -499,36 +521,37 @@ def _again(item: Judged, shown: Seen | None, work: Path, started: float, count: 
     (now,) = judge([str(item.path)], work)
     if now.verdict == REFUSED:
         return now.why, None
-    if shown is None:                     # no card: `into_trash` holds the move to the very item that was judged
-        return ("" if now.verdict == INSIDE else NEEDS_CARD), None
-    compared = shown.whole and not item.comes_back
+    if shown is None and now.verdict != INSIDE:
+        return NEEDS_CARD, None
+    compared = shown is not None and shown.whole and not item.comes_back
     try:
         seen = look(item.path, started + STOP_AFTER_S if compared else time.monotonic() + LOOK_S / count)
     except OSError as exc:
         return _said(exc), None
-    return (CHANGED if changed(item, shown, now, seen) else ""), seen
+    # no card: `into_trash` holds the move to the very item that was judged
+    return (CHANGED if shown is not None and changed(item, shown, now, seen) else ""), seen
 
 
-def _went(shown: Seen, now: Seen) -> dict:
-    """The size that really moved, and in words when it is more than double what the card showed."""
+def _went(shown: Seen | None, now: Seen) -> dict:
+    """The size that really moved, and in words when it is more than double what a card showed."""
     size = _size_shown(now.size, now.whole and not now.unread, "en")
-    if not shown.whole or now.size <= 2 * shown.size:
+    if shown is None or not shown.whole or now.size <= 2 * shown.size:
         return {"size": size}
     return {"size": size, "grew": f"the card showed {size_text(shown.size)}: more than double that went to the Trash. "
                                   "Tell the user"}
 
 
-async def _take(run_id: int | None, work: Path, item: Judged) -> dict:
+async def _take(run_id: int | None, work: Path, item: Judged, now: Seen) -> dict:
     """One item to the Trash. Its row is written first, with the place it is about to take, and confirmed by the move: a
     crash at any moment leaves none in the Trash that nobody knows of. A move that didn't happen takes its row away."""
-    inside = item.verdict == INSIDE
+    inside = bool(item.rel)
     copy = await checkpoints.copy_of(run_id, work, item.rel, item.is_folder) if inside else "none"
     row, confirmed = None, True
     try:
         folder = await asyncio.to_thread(delete_to_trash.trash_folder, item.path)
         for name in delete_to_trash.numbered(item.path.name):
             try:
-                row = await _planned(row, run_id, item, folder / name, copy)
+                row = await _planned(row, run_id, item, folder / name, copy, now)
             except Exception:  # noqa: BLE001 — whatever the reason: nothing goes to the Trash without its row
                 logger.warning("move_to_trash: a row couldn't be written", exc_info=True)
                 return {"result": "not moved", "why": "Arslan couldn't write down where it would go, so it was left"}
@@ -572,7 +595,8 @@ def _move(item: Judged, name: str) -> Path:
 
 # ── the record ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-async def _planned(row: int | None, run_id: int | None, item: Judged, place: Path, copy: str) -> int:
+async def _planned(row: int | None, run_id: int | None, item: Judged, place: Path, copy: str,
+                   now: Seen) -> int:
     """The row of an item about to move to `place`: a new one, or `row` with its new place. Raises when it can't be
     written, also for a run that is over and erased, or whose conversation was deleted: nothing of it is written any more.
     (One erased while it goes on may still move items; their rows go when it ends, `run_redact.ended`.)"""
@@ -589,7 +613,8 @@ async def _planned(row: int | None, run_id: int | None, item: Judged, place: Pat
             raise LookupError("its run isn't there any more")
         conversation = run.conversation_id
         new = TrashedItem(run_id=run_id, path=str(item.path), trash_path=str(place), inode=str(item.ident[1]),
-                          is_folder=item.is_folder, confirmed=False, copy=copy)
+                          is_folder=item.is_folder, confirmed=False, copy=copy,
+                          size=now.size if now.whole and not now.unread else None)
         db.add(new)
         await db.flush()        # takes the write lock: an erase or a delete is over by now, or will find the row
         if sub_sessions.is_deleted(conversation, None) or (
