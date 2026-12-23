@@ -587,10 +587,13 @@ async def _start_call(tool_key, args, emit, tool_trace, convo, mcp_fail_counts=N
     from arslan.companion.content_policy import secret_kind
     kind = secret_kind(args)
     if kind is not None:
+        # a path can't be reworded, and a placeholder names no file
+        way_on = ("Nothing was moved. Name the folder it is in instead, if all of that may go, or tell the user to delete "
+                  "it themselves." if tool_key == "move_to_trash" else
+                  "If it isn't a real secret, reword it, or write a placeholder such as $TOKEN in its place. "
+                  f"{tool_execute.NO_SECRETS}")
         result = {"ok": False, "external": False, "executed": False, "code": "credentials_not_tool_data",
-                  "error": f"This step did not run: its arguments hold what looks like {kind}. If it isn't a real "
-                           "secret, reword it, or write a placeholder such as $TOKEN in its place. "
-                           f"{tool_execute.NO_SECRETS}"}
+                  "error": f"This step did not run: its arguments hold what looks like {kind}. {way_on}"}
         safe_call = json.dumps({"tool": tool_key, "args": {}}, ensure_ascii=False)
         return _record_tool_result(tool_key, {}, result, emit, tool_trace, safe_call, convo,
                                    mcp_fail_counts=mcp_fail_counts)

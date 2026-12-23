@@ -371,6 +371,48 @@ async def file_arguments_then_app_data(tool_key, args, turn: ToolTurn) -> dict |
     return refused if refused is not None else await app_data(tool_key, args, turn)
 
 
+async def trash(tool_key, args, turn: ToolTurn) -> dict | None:
+    """move_to_trash: one card for the whole call when an item lies outside the work folder or is what other programs run
+    later (`move_to_trash.judge`), or where every step asks. It lists every item that would move, the inside ones too, and
+    only its yes moves them (`move_to_trash.approve`); a no moves nothing. No card where all of it is inside: it stays in the Trash, and undo brings back what was saved. With
+    nobody to ask, what is inside still goes. The mode is read with the save checked, so the windows hear that undo is off
+    first."""
+    from server.orchestrator import command_gate
+    from server.services import background_jobs, card_purpose, move_to_trash, permissions
+    move_to_trash.approve(None)
+    mode = await permissions.mode_for(turn.conversation_id, check_save=True)
+    paths, work = args.get("paths"), await command_gate.run_folder()
+    if work is None or not isinstance(paths, list) or not 0 < len(paths) <= move_to_trash.MAX_ITEMS:
+        return None                                                              # the executor says what is wrong
+    judged = await move_to_trash.in_time(move_to_trash.judge, paths, work, True)
+    if judged is None:
+        return dict(move_to_trash.NO_ANSWER)
+    asked = (move_to_trash.CARD, move_to_trash.INSIDE) if mode.mode == "ask" else (move_to_trash.CARD,)
+    if not any(item.verdict in asked and item.within is None for item in judged):
+        return None
+    listed = await move_to_trash.in_time(move_to_trash.look_at, judged, work)
+    if listed is None:
+        return dict(move_to_trash.NO_ANSWER)
+    if not listed.seen:
+        return None
+    req = move_to_trash.request(listed, str(args.get("why") or "").strip(), await card_purpose.language())
+    if permissions.current_asker() is not None:
+        size = sum(len(item["path"]) for item in req.frame["items"])
+        if size > move_to_trash.CARD_MAX:
+            return {"ok": False, "code": "too_long_to_show",
+                    "error": f"Nothing was moved: the paths are {size} characters, more than one card can show the user "
+                             f"({move_to_trash.CARD_MAX}). Ask with fewer items in each call, or name the folder they are in."}
+    decision = await permissions.decide(req, permissions.Context(turn.conversation_id,
+                                                                 job_id=background_jobs._inside_job.get()))
+    if decision.allowed and decision.by == "user":
+        move_to_trash.approve(listed)
+        return None
+    if decision.by == "policy" and mode.mode != "ask":
+        return None                                                              # the executor moves what is inside
+    return {"ok": False, "code": "not_moved",
+            "error": f"Nothing was moved. {_declined('The user said no.', 'this delete')} {move_to_trash.NOT_BY_OTHER_MEANS}"}
+
+
 async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
     """write_file and edit_file: SBX-5b's app-data card for another app's private data first (it doesn't stand in for
     the folder's card: both are asked); then the run-later card for a file that runs later (HR-2a), which stands in

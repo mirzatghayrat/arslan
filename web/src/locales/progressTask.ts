@@ -46,6 +46,7 @@ const TEXTS: Record<string, Six> = {
   copyYes: ["undo has a copy", "撤回有副本", "取り消し用のコピーあり", "deshacer tiene copia", "Kopie zum Rückgängigmachen da", "copie gardée pour annuler"],
   copyNo: ["no copy", "没有副本", "コピーなし", "sin copia", "keine Kopie", "aucune copie"],
   copyUnknown: ["not known whether there is a copy", "不知道有没有副本", "コピーの有無は不明", "no se sabe si hay copia", "unbekannt, ob es eine Kopie gibt", "copie : inconnu"],
+  leftTrash: ["no longer in the Trash", "已不在废纸篓里", "もうゴミ箱にはありません", "ya no está en la Papelera", "nicht mehr im Papierkorb", "n’est plus dans la corbeille"],
   itemUndone: ["undone", "已撤回", "取り消し済み", "deshecho", "rückgängig gemacht", "annulé"],
   listCut: ["{{n}} of {{total}} are listed.", "共 {{total}} 个，这里列出 {{n}} 个。", "{{total}} 件中 {{n}} 件を表示。", "Se muestran {{n}} de {{total}}.", "{{n}} von {{total}} sind aufgeführt.", "{{n}} sur {{total}} sont affichés."],
   cmdCut: ["only its start was kept", "只留下了开头", "先頭のみ保存", "solo se guardó el principio", "nur der Anfang wurde gespeichert", "seul le début a été gardé"],

@@ -13,6 +13,7 @@ one does (#761's review).
 import json
 import types
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 import pytest
@@ -26,6 +27,7 @@ from server.services import (
     approvals,
     command_sandbox,
     permission_store,
+    move_to_trash,
     permissions,
     task_service,
 )
@@ -102,6 +104,19 @@ def _plan(env):
     async def plan(_conversation_id):
         return "plan"
     env.monkeypatch.setattr(permissions, "_chosen", plan)
+
+
+def _every_step(env):
+    async def ask(_conversation_id):
+        return "ask"
+    env.monkeypatch.setattr(permissions, "_chosen", ask)
+
+
+def _every_step_of_a_file_that_is_there(env):
+    """The delete gate asks only about what would move. Nothing here does: the executor is a stand-in."""
+    _every_step(env)
+    env.monkeypatch.setattr(move_to_trash, "judge", lambda _paths, _work, _for_card=False: [
+        move_to_trash.Judged("a.md", move_to_trash.INSIDE, path=Path(__file__))])
 
 
 def _plan_command(env):
@@ -244,6 +259,9 @@ CHAINS = {
              "available on this channel"),
         WRITE_DECLINED]),
     "edit_file": ({"path": "a.md"}, [*COMMON, PLAN, WRITE_DECLINED]),
+    "move_to_trash": ({"paths": ["a.md"], "why": "x"}, [
+        *COMMON, PLAN,
+        Gate("every step asks", _every_step_of_a_file_that_is_there, "Nothing was moved. ")]),
     "schedule_task": ({"name": "n", "when": "every: 3600", "prompt": "p"}, [
         *COMMON, PLAN,
         Gate("no schedule card", _no_schedule_card, "scheduling needs your permission, which is not available on "

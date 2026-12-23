@@ -13,7 +13,7 @@ from sqlalchemy import event, select, update
 
 from server import config
 from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision, MemorySource
-from server.db.models import ApprovalEvent, Run, RunStep
+from server.db.models import ApprovalEvent, Run, RunStep, TrashedItem
 from server.services import artifact_store, checkpoints, progress_page, run_process, run_redact
 from server.services.run_process import utc
 from tests.server.test_progress_page import World, _card, local_time, world  # noqa: F401  (fixtures)
@@ -591,6 +591,24 @@ async def test_the_files_by_kind_and_whether_undo_holds_a_deleted_one(world, wor
                               "skipped": []}]
     kept = datetime.fromisoformat(found["undo"][0]["kept_until"].removesuffix("Z")) - now
     assert abs(kept.total_seconds() - checkpoints.KEEP_S) < 60
+
+
+async def test_what_the_delete_tool_moved_by_its_own_rows_and_not_known_once_they_are_gone(world, work, tmp_path):
+    trash = tmp_path / "trash"
+    trash.mkdir()
+    (trash / "old").mkdir()
+    root = await world.run(at=datetime.utcnow() - timedelta(minutes=1))
+    assert (await _get(world, root))["changed"]["trashed"] == {"count": 0, "items": []}
+    await world.add(RunStep(run_id=root, seq=0, kind="tool_call", ref={"tool": "move_to_trash", "ok": True}, detail={
+        "args_full": "{}", "result_raw": "{}"}))
+    await world.add(*[TrashedItem(run_id=root, path=str(work / name), trash_path=str(trash / name), is_folder=name == "old",
+                                  inode=str(os.lstat(trash / "old").st_ino), confirmed=True, copy="none")
+                      for name in ("old", "emptied.txt")])
+    assert (await _get(world, root))["changed"]["trashed"] == {"count": 2, "items": [
+        {"run_id": root, "path": f"{work}/old/", "in_trash": "there"},
+        {"run_id": root, "path": f"{work}/emptied.txt", "in_trash": "gone"}]}
+    await run_redact.redact_run(root)
+    assert (await _get(world, root))["changed"]["trashed"] == {"count": None, "items": []}
 
 
 async def test_a_folder_undo_left_out_is_named_and_adds_no_files(world, work, tmp_path, monkeypatch):

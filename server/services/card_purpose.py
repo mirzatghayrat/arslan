@@ -833,8 +833,9 @@ def args_summary(args, limit: int = 200) -> str:
     arguments the credential screen doesn't recognise (a url's userinfo) show as typed, as before v0.1.66. A call with
     a secret the screen does recognise is refused before its line is made (`tool_loop._start_call`, the one place that
     makes it), and a write to a credential file comes here without its text (`tool_review.shown_args`). Follow-up: over
-    every value of a record, it never names a host the command doesn't contact, and credentials in it are hidden."""
-    return json.dumps(args, ensure_ascii=False)[:limit]
+    every value of a record, it never names a host the command doesn't contact, and credentials in it are hidden.
+    Half a character pair, which no window's frame can carry, is a question mark."""
+    return json.dumps(args, ensure_ascii=False)[:limit].encode("utf-8", "replace").decode()
 
 
 def shown_label_name(text, limit: int) -> str:
