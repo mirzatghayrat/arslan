@@ -1,6 +1,6 @@
 # Generated capability inventory
 
-Desktop configuration version: `0.1.67`.
+Desktop configuration version: `0.1.68-beta.1`.
 
 Generated in the release PR; between two releases it may not match the code.
 
@@ -21,6 +21,7 @@ credentials, proves external availability, nor guarantees live task success.
 | file_operations | `read_file` | safe | registered | [server/registry/file_tools.py](../server/registry/file_tools.py) |
 | file_operations | `search_files` | safe | registered | [server/registry/file_tools.py](../server/registry/file_tools.py) |
 | file_operations | `write_file` | orchestrator | registered | [server/registry/file_tools.py](../server/registry/file_tools.py) |
+| file_operations | `move_to_trash` | orchestrator | registered | [server/registry/file_tools.py](../server/registry/file_tools.py) |
 | charting | `render_chart` | safe | wired | [server/registry/executors.py](../server/registry/executors.py) |
 | code_sandbox | `run_python` | safe | wired | [server/registry/executors.py](../server/registry/executors.py) |
 | code_sandbox | `read_skill` | safe | wired | [server/registry/executors.py](../server/registry/executors.py) |
@@ -119,14 +120,14 @@ trust decisions; see THIRD_PARTY_NOTICES.md and docs/RELIABILITY.md.
 
 | Source | SHA-256 |
 | --- | --- |
-| `server/registry/executors.py` | `586cf34d103471e6a31560e6ab70e3cbfcd74a2323d14fe76c48053fc6733873` |
-| `server/registry/file_tools.py` | `86cd2250e7704c8461f0fa65829db7ac429449de2806a059b6952f8f0c3e7a55` |
-| `server/registry/hands_tools.py` | `304e5a26be249a37a9389eb7430e49816a0ba49e493333947f6b0fbb64b0644e` |
+| `server/registry/executors.py` | `93da37b962115e2230a4f83674c95f6b7c467ca84e548e21d63aba4946d2a1ac` |
+| `server/registry/file_tools.py` | `cb4f4036d6ccd87a0b69706cfdc79bf1bce3ccf0f4cc37ec9c64b9fe39ba9ec6` |
+| `server/registry/hands_tools.py` | `add2103ff94a2bcfb8fd1aadf0d91333a562ff0892a56d8d7d997ff8c2b4f673` |
 | `server/registry/lan_tools.py` | `34778593e80f8276d545f4ab569803a208a290d5fe4e8d52402f7a876b6f63b1` |
 | `server/registry/memory_executors.py` | `28d7d62543e613f3c8b3bb3e298b8ebef0e4a1a58039ddc3a73cb3aaab96b737` |
 | `server/registry/schedule_tools.py` | `cfb8f9cf239682ad8e9da2c6963c81a59c7d02fe1566d2d53f2e17af86070736` |
-| `server/registry/seed_catalog.py` | `421465c6a3f78c85ddfde827a0ee4de31d99e2e99207d855135f3521c3c25923` |
+| `server/registry/seed_catalog.py` | `7b5cc45a0bf1512ee90fdbb9882bea79d1f1f973096b888e9ade08955982d901` |
 | `server/registry/ssh_tools.py` | `a31f56ef47fb8559e0595ab7e0365a3582f3e5b417071bee9b4c072cebd9ce5a` |
-| `server/registry/task_tools.py` | `4fd11320166357862ae11db47fba7ea23f7ebd38986537ef25612841b8a977bf` |
+| `server/registry/task_tools.py` | `e9fd3bfa7b3a944e368e25aa2f288d7be7f0d90d88fddef63fbf05963fd60ef2` |
 | `server/resources/browser_runtime/package-lock.json` | `6b772b55920dfd4e4aa81b55e6721d7ffb80dc0ea59579d86906fb1f6a9b8de1` |
 | `server/services/capability_fitness.py` | `5251e4b3644d359fab91b8f3bf4d9ec6cea8dce3ebe6695217755deda959202a` |
