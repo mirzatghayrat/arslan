@@ -1,10 +1,11 @@
 # Scheduled tasks: changing one, the "/" input, and the bin (for the builder)
 
 Status: the design session's proposal, 2026-12-23, with the owner's decisions of that day marked as his. It is new
-function for after v0.1.68, which keeps only the read fields for the page (`upcoming`, `recent`, `refused`) and the
-one-time task. The coordinating session's conditions are folded in and marked. What exists today is stated from its
-reading of main and was not run by the design session; a brief with probes comes before each cut. Section 3 is
-built after the outside-content marks of W7 are closed, and a card is asked until then.
+function for after v0.1.68. The read fields for the page (`upcoming`, `recent`, `refused`) and the one-time task,
+once planned for v0.1.68, come with v0.1.69 (the cut of 2026-12-23). The coordinating session's conditions are
+folded in and marked. What exists today is stated from its reading of main and was not run by the design session; a
+brief with probes comes before each cut. Section 3 is built after the outside-content marks of W7 are closed, and a
+card is asked until then.
 
 ## 1. What he gets
 
