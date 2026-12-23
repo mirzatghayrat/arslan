@@ -413,8 +413,8 @@ def _after_turn_later(conversation_id: str, user_message: str, emit: EventSink, 
     Its own task, detached from the finished turn (`task_service.detached_context`: no turn
     checkpoint, its own budget; the model calls keep their ledger scopes `memory_facts` and
     `memory`), referenced until done. One conversation's jobs run in turn, so a job sees what the
-    one before it saved. A job still pending when the process exits is lost: only that turn's
-    facts, and the next compaction covers its history (K2 card, accepted risk). Deleting the
+    one before it saved. A job still pending when the process exits is lost: the next turn's job reads
+    its message (`turn_facts`), and the next compaction covers its history (K2 card). Deleting the
     conversation does not stop a pending job's facts either: memories outlive a conversation by
     design; its summary is not written back (memory.maybe_compact). What it judges belongs to the turn's run
     (`run_id`, v0.1.64: judgments.run_id); the turn's run is over by then, so the id is bound for the job."""
