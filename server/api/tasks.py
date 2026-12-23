@@ -1,16 +1,14 @@
-"""Authenticated task inspection, manual acceptance and recovery controls."""
+"""Authenticated task inspection and revision."""
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field
 from sqlalchemy import select
 
-from arslan.companion.content_policy import contains_credential
-from arslan.companion.contracts import Contract, ResourceRef, TaskSpec
+from arslan.companion.contracts import Contract, TaskSpec
 from server.auth import require_auth
 from server.db.models import CompanionTask, TaskAction, TaskAttempt
-from server.services import task_service
-from server.services.task_repository import TaskError, identity, repository
+from server.services.task_repository import TaskError, repository
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -30,10 +28,6 @@ async def task_repository():
 
 class Version(Contract):
     expected_version: Annotated[int, Field(ge=1, strict=True)]
-
-
-class Cancellation(Contract):
-    expected_version: Annotated[int, Field(ge=1, strict=True)] | None = None
 
 
 class Revision(Version):
@@ -87,42 +81,3 @@ async def task_detail(task_id: str, repo=Depends(task_repository)):
 async def task_events(task_id: str, after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500),
                       repo=Depends(task_repository)):
     return await repo.events(task_id, after, limit)
-
-
-# DELETE-BY: v0.1.68 — cancel, accept and reconcile below: their window (Task status) went in v0.1.67, nothing calls them.
-@router.post("/tasks/{task_id}/cancel")
-async def cancel_task(task_id: str, body: Cancellation):
-    try:
-        return await task_service.cancel(task_id, body.expected_version)
-    except TaskError as exc:
-        raise api_error(exc) from exc
-
-
-@router.post("/tasks/{task_id}/accept")
-async def accept_task(task_id: str, body: Version, repo=Depends(task_repository)):
-    return await repo.accept_review(task_id, body.expected_version)
-
-
-class Reconciliation(Version):
-    applied: bool
-    note: Annotated[str, Field(min_length=10, max_length=2000)]
-
-
-@router.post("/tasks/{task_id}/actions/{action_id}/reconcile")
-async def reconcile_action(task_id: str, action_id: str, body: Reconciliation, repo=Depends(task_repository)):
-    # This is explicit human review over authenticated REST, not a model tool.
-    # The explanatory note becomes a durable review document referenced by the
-    # journal. We do not claim that it is automated third-party verification.
-    if contains_credential(body.note):
-        raise HTTPException(422, detail={"code": "credentials_not_review_data"})
-    row = await repo.get(task_id)
-    if row.phase in {"running", "verifying"}:
-        raise TaskError("task_still_running")
-    review_id = f"human-review:{identity()}"
-    proof = ResourceRef(id=review_id, kind="document", revision=1,
-                        locator=f"/api/v1/tasks/{row.id}/events?after={row.sequence}")
-    await repo._advance(row, "human_action_review", payload={
-        "review_id": review_id, "reviewer": "local", "note": body.note, "applied": body.applied})
-    await repo.reconcile_action(task_id, action_id, expected_version=body.expected_version,
-                               applied=body.applied, evidence=(proof,))
-    return await repo.present(row)

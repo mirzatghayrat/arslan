@@ -57,8 +57,7 @@ async def handle(conversation_id: str, rest: str, *, source: str | None = None, 
     verb, tail = verb.lower(), tail.strip()
     # L7-5h (the user, 11-17; a change to Q0). One rule, decided by the command alone:
     # - acting on a goal: status, start, resume and clear (each may end with a goal's id, as its card's buttons and the
-    #   reply after a takeover do), pause and note (the running goal), edit (the latest), and Accept result (the card's
-    #   REST call, by the goal's own id). These never take over.
+    #   reply after a takeover do), pause and note (the running goal), and edit (the latest). These never take over.
     # - a new request: `/goal <objective>` (or `/goal from <job>`). It takes over from the conversation's goal when that
     #   one is waiting (not started, or stopped for the user: review, paused, stuck, out of budget, interrupted); the
     #   earlier goal keeps its row, state, stop reason and card, and the reply says how to get back to it. While a goal

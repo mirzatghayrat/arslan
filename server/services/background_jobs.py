@@ -222,8 +222,7 @@ def outcome_of(phase: str, results: dict, reason: str | None, *, glances: set | 
     """The one word the user sees. Only a task the validator marked succeeded is done, or (INB9-a) one whose only gap
     is a 👀: the task is waiting for nothing but the user's review, its answer was delivered, and the model's own
     criteria hold at least one check that is not a glance, every one of them passed. `answer-delivered` is not one of
-    them: a job whose criteria are all glances (the model turned every check into "look at it yourself") stays partial.
-    Its row stays `waiting_user`, so accepting the review (`task_repository.accept_review`) still closes it."""
+    them: a job whose criteria are all glances (the model turned every check into "look at it yourself") stays partial."""
     if phase == "succeeded":
         return "done"
     if phase == "cancelled":

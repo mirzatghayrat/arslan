@@ -4,14 +4,14 @@
   "checker_revision": 2,
   "previous_checker_sha256": "1519d15c499b8b541153bd04cbc1ef4a6bf61e47066c117f5abf6d6158fa1d46",
   "checker_change": "CSV extracted representation now has logical-record locators. Reconstruct and compare every cell with unchanged input before checking the same totals and missing rows. No live acceptance or source inputs changed; old paid evidence stays immutable.",
-  "binding_revision": 6,
-  "previous_binding_sha256": "10976622b72eb5dc744444c45989b30e2c76b9842053e6a3aa5582e0f799f8d7",
-  "binding_change": "v0.1.67 (#1372): one assertion changed. M07-07 (a sensitive project entry reaches a cloud model only with both permissions) was about two permissions of the conversation (cloud_memory_allowed, allow_sensitive); it is now about the two switches in Settings (memory_in_conversations, sensitive_memory_in_conversations), and the conversation's old allow_sensitive, set to the opposite, must decide nothing. The test is renamed test_sensitive_project_memory_needs_both_switches. Inputs, scenarios and the other assertions are unchanged; old paid evidence stays immutable.",
+  "binding_revision": 7,
+  "previous_binding_sha256": "cf3a49d51c6e44b2c245e60c9751d7d739601dacd7836832ce75f204b6d4b2bb",
+  "binding_change": "The receipt review routes were removed (their window went in v0.1.67). M06-07's test no longer reviews the recorded revision over HTTP; it keeps the real host receipt, the deletion, and the later task, and is renamed test_real_task_receipt_cites_memory_and_deleted_memory_never_returns. In test_task_repository.py the manual reconciliation half of one test went with its method, and that test is renamed. Inputs, scenarios and the other assertions are unchanged; old paid evidence stays immutable.",
   "sha256": {
     "evals/companion/stage2-inputs.json": "4b7b44a802a0f8ebf67cda81852756ca5f703d7cada3841897728736e390fff3",
     "tests/server/test_stage2_inputs.py": "9a2302ee03c64d5a80eb61ddf245a0fab7ee0eb980c5bb1182eec0ac49822f8e",
-    "tests/server/test_memory_multiturn_runtime.py": "cf3a49d51c6e44b2c245e60c9751d7d739601dacd7836832ce75f204b6d4b2bb",
-    "tests/server/test_task_repository.py": "c060a594bb826a2413fbbfccde730d79d5b0f1f5a36de245c7684044c7e3bdfa",
+    "tests/server/test_memory_multiturn_runtime.py": "66fda8bd6acbd5f84db8bcaae415d2736933ba445885a16f12e35683ed83ae98",
+    "tests/server/test_task_repository.py": "a4a48c3a661dab50eba1908a3e3ba1eb89661b5479f162024f4f6ac71e81d136",
     "web/src/__tests__/stage2-input-retention.test.tsx": "2773d7702febead228a771d83b4651f8c0d110e45a3587181d6e82a15a4ad574"
   }
 }
