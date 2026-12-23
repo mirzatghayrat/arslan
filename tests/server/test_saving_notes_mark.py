@@ -280,16 +280,16 @@ async def test_nor_when_the_turn_does_not_know_its_message(chat, practice):  # n
         assert [made["answers_earlier_reply"] for made in turn_facts._practices.get()] == [answers]
 
 
-async def test_words_left_out_for_a_delete_lift_nothing(chat, monkeypatch, practice):  # noqa: F811
+@pytest.mark.parametrize("number", [None, 1, 2])            # 1 is the turn's own: the one before it isn't shown
+async def test_words_left_out_for_a_delete_lift_nothing(chat, monkeypatch, practice, number):  # noqa: F811
     """What was deleted came from another conversation, so only the words tell (`_around_the_deletes`)."""
     [saved] = await chat(CELLO, "c-other")
     await _noticing_fails(monkeypatch, chat, STANDING)
     await _undo_line(chat.client, saved)
-    for number in (None, 1, 2):                                  # 1 is the turn's own: the one before it isn't shown
-        practice("standing", number)
-        await chat(f"{ONE_OFF}, number {number}")
-        assert STANDING not in chat.prompts[-1]
-    assert [kind for kind, _ in await practice.learned()] == ["correction"] * 3
+    practice("standing", number)
+    await chat(ONE_OFF)
+    assert source(chat.prompts[-1]) == f"1. {ONE_OFF}"
+    assert [kind for kind, _ in await practice.learned()] == ["correction"]
 
 
 async def test_nor_the_turns_own_message_in_the_call_it_is_left_out_of(chat, monkeypatch, practice):  # noqa: F811
