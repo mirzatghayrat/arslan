@@ -24,6 +24,7 @@ def test_saved_copy_is_private_local_and_pruned(tmp_path):
     week_ago = time.time() - 8 * 86400
     os.utime(old, (week_ago, week_ago))
     path = tool_outputs.save("full text", label="web/search ../x")
+    tool_outputs.prune(set())
     assert path.parent == (tmp_path / "data" / "tool_outputs").resolve()
     assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.read_text() == "full text"
     assert "/" not in path.name.replace(path.suffix, "") and ".." not in path.name

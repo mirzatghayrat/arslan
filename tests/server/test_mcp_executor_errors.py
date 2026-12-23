@@ -77,7 +77,7 @@ async def test_exception_path_persists_and_enriches(maker, monkeypatch):
 
     stored = await _last_error(maker)
     assert stored is not None
-    assert "call_tool fetch:" in stored and "connection refused" in stored
+    assert stored.endswith("call_tool fetch: failed (RuntimeError)")     # the server's own words stay with the call
     assert stored[:4].isdigit() and "T" in stored[:20]   # timestamped (ISO, UTC)
 
 
@@ -94,19 +94,7 @@ async def test_iserror_path_persists_and_enriches(maker, monkeypatch):
     assert "external" not in res
 
     stored = await _last_error(maker)
-    assert stored is not None and "Failed to fetch robots.txt" in stored
-
-
-async def test_stored_error_truncated_to_500(maker, monkeypatch):
-    from server.mcp import session
-    big = "x" * 2000
-    async def fake_call(server, name, args): return _CallResult([_Text(big)], isError=True)
-    monkeypatch.setattr(session.manager, "call_tool", fake_call)
-
-    await _execute()
-    stored = await _last_error(maker)
-    # prefix (timestamp + "call_tool fetch: ") + at most 500 chars of error body
-    assert stored is not None and len(stored) < 600
+    assert stored.endswith("call_tool fetch: the tool answered with an error")
 
 
 async def test_success_clears_last_error(maker, monkeypatch):

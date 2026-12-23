@@ -6,6 +6,7 @@ import { filesApi } from "../../api/files";
 import { ApiError, api } from "../../api/client";
 import type { RunCheckpoint } from "../../api/client.types";
 import UndoTurnSheet from "../reply/UndoTurnSheet";
+import { afterUndoResult } from "../reply/UndoResult";
 import { GroupHeading, groupOf, LegacyNote, startsGroup, TieChip } from "../changes/ChangeTie";
 import { toast } from "../kit";
 import { listMcpServers, reconnectMcpServer } from "../../api/mcp";
@@ -277,8 +278,8 @@ export default function OverviewTab({ conversationId, files, home, models, onOpe
           setUndo(null);
           // Back to the Undo button that opened the sheet (Cancel); once the list shows the turn undone, that
           // button is gone, so the section's heading, not the page.
-          void loadChanges().then(() => requestAnimationFrame(() =>
-            (opener.current?.isConnected ? opener.current : heading.current)?.focus()));
+          void loadChanges().then(() => afterUndoResult(() => requestAnimationFrame(() =>
+            (opener.current?.isConnected ? opener.current : heading.current)?.focus())));
         }} />}
       </section>}
 

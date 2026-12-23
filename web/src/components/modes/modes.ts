@@ -1,17 +1,21 @@
+import { Hand, List, ShieldCheck, Zap, type LucideIcon } from "lucide-react";
 import type { AskReason, ChoosableMode, FallbackReason, PermissionMode } from "../../api/permissionMode";
 
-type ModeInfo<M extends PermissionMode = PermissionMode> = { mode: M; name: string; line: string; dot: string };
+/** `icon` tells the modes apart without colour; `tone` is a text colour, or "" for the colour of the text beside it. */
+type ModeInfo<M extends PermissionMode = PermissionMode> =
+  { mode: M; name: string; line: string; icon: LucideIcon; tone: string };
 
-/** The modes a person can choose, in order, each with its dot and i18n keys. The pill, the strip and Settings read this
- *  one table. */
+/** The modes a person can choose, in order, each with its icon and i18n keys. The pill, the strip and Settings read this
+ *  one table. Only Full access has a colour of its own (owner, 2026-12-22); the notice that the sandbox is off beside it
+ *  has the same one (ModeStrip), so the more serious state never looks the weaker. */
 export const MODES: ModeInfo<ChoosableMode>[] = [
-  { mode: "plan", name: "modes.plan", line: "modes.planLine", dot: "bg-subtle-foreground" },
-  { mode: "ask_risky", name: "modes.askRisky", line: "modes.askRiskyLine", dot: "bg-success" },
-  { mode: "full_access", name: "modes.fullAccess", line: "modes.fullAccessLine", dot: "bg-warning" },
+  { mode: "plan", name: "modes.plan", line: "modes.planLine", icon: List, tone: "" },
+  { mode: "ask_risky", name: "modes.askRisky", line: "modes.askRiskyLine", icon: ShieldCheck, tone: "" },
+  { mode: "full_access", name: "modes.fullAccess", line: "modes.fullAccessLine", icon: Zap, tone: "text-danger" },
 ];
 
 /** "Ask every step": the server's strict mode. Not a choice since v0.1.67, but still one that can apply. */
-export const ASK: ModeInfo<"ask"> = { mode: "ask", name: "modes.ask", line: "modes.askLine", dot: "bg-primary" };
+export const ASK: ModeInfo<"ask"> = { mode: "ask", name: "modes.ask", line: "modes.askLine", icon: Hand, tone: "" };
 
 export const modeInfo = (mode: PermissionMode): ModeInfo => MODES.find((m) => m.mode === mode) ?? ASK;
 

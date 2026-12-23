@@ -12,7 +12,7 @@ const { getUsageSummary, listRuns, runCounts, runProcess, request } = vi.hoisted
 vi.mock("../api/client", () => ({ api: { getUsageSummary, listRuns, runCounts, runProcess, runChanges: () => new Promise(() => {}), getRun: () => new Promise(() => {}) }, request }));
 
 import { PROACTIVE_CHANGED } from "../api/proactive";
-import ActivityView from "../components/ActivityView";
+import PreviousProgress from "../components/PreviousProgress";
 import { useActivityStore } from "../stores/activityStore";
 
 const HOUR = 3600;
@@ -49,7 +49,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers(); });
 
 describe("the list shows the page's range", () => {
   it("asks for the range's runs, and for a picked slice only", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await screen.findByTestId("activity-run-3");
     expect(listCalls()[0].since).toBeGreaterThanOrEqual(NOW - 24 * HOUR - 5);
     expect(listCalls()[0].since).toBeLessThanOrEqual(NOW - 24 * HOUR + 60);
@@ -59,14 +59,14 @@ describe("the list shows the page's range", () => {
 
   it("over 7 days asks for the week", async () => {
     useActivityStore.setState({ range: "7d" });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await screen.findByTestId("activity-run-3");
     expect(Math.abs(listCalls()[0].since - (NOW - 7 * 24 * HOUR))).toBeLessThan(60);
   });
 
   it("says when nothing ran in the range", async () => {
     listRuns.mockResolvedValue([]);
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     expect(await screen.findByTestId("activity-empty")).toHaveTextContent("Nothing ran in this range.");
   });
 });
@@ -75,7 +75,7 @@ describe("each chip lists its runs, counted by the server in the same range", ()
   it("shows the four chips with their counts, read for the list's range and model", async () => {
     runCounts.mockResolvedValue({ waiting: 2, failed: 5, scheduled: 0, phone: 7 });
     useActivityStore.setState({ filter: { model: "deepseek-v4-flash" } });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await waitFor(() => expect(chip(/Failed/)).toHaveTextContent("5"));
     expect([chip(/Needs you/), chip(/Scheduled/), chip(/iPhone/)].map((b) => b.textContent)).toEqual(["Needs you2", "Scheduled0", "iPhone7"]);
     const [scope] = runCounts.mock.calls[0];
@@ -84,7 +84,7 @@ describe("each chip lists its runs, counted by the server in the same range", ()
   });
 
   it("asks the server for the chip's runs, and a second click clears it", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await screen.findByTestId("activity-run-3");
     const cases = [[/Needs you/, { outcome: "waiting" }], [/Failed/, { outcome: "failed" }], [/Scheduled/, { origin: "scheduled" }],
       [/iPhone/, { origin: "phone" }]] as const;
@@ -103,7 +103,7 @@ describe("each chip lists its runs, counted by the server in the same range", ()
   it("pages back with the chip still on", async () => {
     listRuns.mockImplementation((o: { limit?: number; beforeId?: number }) => Promise.resolve(o.limit === 200 ? RUNS
       : o.beforeId ? [] : Array.from({ length: 20 }, (_, i) => run(100 - i, "failed", "chat"))));
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await within(await screen.findByTestId("activity-chips")).findByRole("button", { name: /Failed/ }));
     const box = await screen.findByTestId("activity-runs-box");
     Object.defineProperty(box, "scrollHeight", { value: 1000, configurable: true });
@@ -114,7 +114,7 @@ describe("each chip lists its runs, counted by the server in the same range", ()
   });
 
   it("dims the bars on the axis that the chip leaves out", async () => {
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await screen.findByTestId("axis-run-1");
     fireEvent.click(chip(/iPhone/));
     expect([1, 2, 3, 4, 5].map((id) => screen.getByTestId(`axis-run-${id}`).style.opacity)).toEqual(["1", "0.28", "0.28", "0.28", "0.28"]);
@@ -126,7 +126,7 @@ describe("each chip lists its runs, counted by the server in the same range", ()
 describe("the review of PR 627", () => {
   it("names each chip with its count, and says what 「要你做」 lists here (5, 2)", async () => {
     runCounts.mockResolvedValue({ waiting: 2, failed: 5, scheduled: 0, phone: 7 });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await waitFor(() => expect(within(chips()).getByRole("button", { name: "Failed, 5" })).toBeTruthy());
     expect(within(chips()).getByRole("button", { name: "Needs you, 2" }).getAttribute("title"))
       .toBe("Runs waiting for your answer in their conversation");
@@ -134,7 +134,7 @@ describe("the review of PR 627", () => {
 
   it("reads the counts with a fresh start each time, and page 1 again when they change (4)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await screen.findByTestId("activity-run-3");
     await waitFor(() => expect(runCounts).toHaveBeenCalled());
     const firstSince = runCounts.mock.calls[0][0].since;
@@ -149,7 +149,7 @@ describe("the review of PR 627", () => {
   it("leaves the list alone when the counts change after the reader paged further back", async () => {
     listRuns.mockImplementation((o: { limit?: number; beforeId?: number }) => Promise.resolve(o.limit === 200 ? RUNS
       : o.beforeId ? [run(50, "recorded", "chat")] : Array.from({ length: 20 }, (_, i) => run(100 - i, "recorded", "chat"))));
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     const box = await screen.findByTestId("activity-runs-box");
     await waitFor(() => expect(runCounts).toHaveBeenCalled());
     Object.defineProperty(box, "scrollHeight", { value: 1000, configurable: true });
@@ -171,7 +171,7 @@ describe("the review of PR 627", () => {
     const page1 = Array.from({ length: 20 }, (_, i) => run(100 - i, "recorded", "chat"));
     listRuns.mockImplementation((o: { limit?: number; beforeId?: number }) => (o.limit === 200 ? Promise.resolve(RUNS)
       : o.beforeId ? new Promise((resolve) => { late = resolve; }) : Promise.resolve(page1)));
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     const box = await screen.findByTestId("activity-runs-box");
     await waitFor(() => expect(runCounts).toHaveBeenCalled());
     Object.defineProperty(box, "scrollHeight", { value: 1000, configurable: true });
@@ -190,7 +190,7 @@ describe("the review of PR 627", () => {
 
   it("clearing the slice keeps the chip on (7)", async () => {
     useActivityStore.setState({ filter: { since: T0 + 2 * HOUR, until: T0 + 3 * HOUR, chip: "failed" } });
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     fireEvent.click(await screen.findByLabelText("Clear filter"));
     expect(useActivityStore.getState().filter.chip).toBe("failed");
     await waitFor(() => expect(listCalls().at(-1)).toMatchObject({ outcome: "failed", until: undefined }));
@@ -206,7 +206,7 @@ describe("the chips speak every language", () => {
       }
     }
     await i18n.changeLanguage("zh");
-    render(<ActivityView waiting={waiting()} />);
+    render(<PreviousProgress waiting={waiting()} />);
     await waitFor(() => expect(chips()).toHaveTextContent("要你做"));
     for (const word of ["失败", "定时", "手机"]) expect(chips()).toHaveTextContent(word);
   });

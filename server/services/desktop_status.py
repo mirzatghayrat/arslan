@@ -119,6 +119,15 @@ def push(kind: str, *, conversation_id: str | None = None, outcome: str | None =
         return event
 
 
+def forget_jobs(conversation_id: str | None) -> None:
+    """A run here was erased: its jobs' titles, which can be a tool's text, leave the island's list."""
+    with _lock:
+        for event in _events:
+            told = _details.get(event["id"])
+            if told and told["work"] == "job" and event["conversation_id"] == conversation_id:
+                told["title"] = None
+
+
 @contextmanager
 def working(conversation_id: str | None = None, *, title: str | None = None,
             kind: str = "turn", job_id: str | None = None) -> Iterator[None]:

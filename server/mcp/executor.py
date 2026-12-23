@@ -34,7 +34,6 @@ from server.services.approvals import TIMEOUT_S as CARD_S
 
 logger = logging.getLogger(__name__)
 
-_STORED_ERROR_CAP = 500   # chars of upstream error text kept in mcp_servers.last_error
 _SUMMARY_CAP = 6000       # chars of a tool's text handed to the model
 
 #: The whole call, its send included (Task 7 review M-2). mcp 1.28.1 bounds only the wait for the
@@ -250,14 +249,14 @@ class MCPProxyExecutor:
         return read_only(self.annotations) or (not may_destroy(srv, self.external_name, self.annotations)
                                                and manual_tier(srv, self.external_name) == "safe")
 
-    async def _fail(self, err_text: str, prefix: str, server: dict) -> dict:
+    async def _fail(self, err_text: str, prefix: str, server: dict, *, kind: str) -> dict:
+        """`kind`: what the server's settings say of it, in Arslan's words. What the tool said stays with the call, so
+        that erasing its run's details takes it."""
         from server.mcp.supervisor import mask_for
 
         err_text = mask_for(server, err_text)[:_SUMMARY_CAP]     # never raises; masked, then cut
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        await _persist_last_error(
-            self.server_id,
-            f"{stamp} call_tool {self.external_name}: {err_text[:_STORED_ERROR_CAP]}")
+        await _persist_last_error(self.server_id, f"{stamp} call_tool {self.external_name}: {kind}")
         # 条件1: the upstream error body is EXTERNAL content. tool_loop's
         # _record_tool_result serializes the WHOLE result dict and wrap_external's it
         # unless external is False — the "error" field gets the exact same framing as
@@ -429,7 +428,8 @@ class MCPProxyExecutor:
             return not_ready_result(srv, state="starting")
         except TimeoutError as exc:
             if not bound.expired():                        # raised inside the call: an ordinary failure
-                return await self._fail(f"MCP tool '{self.external_name}' failed: {exc}", prefix, server)
+                return await self._fail(f"MCP tool '{self.external_name}' failed: {exc}", prefix, server,
+                                        kind=f"failed ({type(exc).__name__})")
             # Stuck past the SDK's own timeout (a send that never went out): the session that hung
             # is replaced — the fresh start first, then the drop (every verb's order: the generation
             # has moved before the drop wakes anyone), and only while it is still the cached one (a
@@ -443,7 +443,8 @@ class MCPProxyExecutor:
                 _CLOSING.add(closing)
                 closing.add_done_callback(_CLOSING.discard)
             return await self._fail(
-                f"MCP tool '{self.external_name}' timed out after {CALL_BOUND_S:g} s", prefix, server)
+                f"MCP tool '{self.external_name}' timed out after {CALL_BOUND_S:g} s", prefix, server,
+                kind=f"timed out after {CALL_BOUND_S:g} s")
         except Exception as exc:  # noqa: BLE001
             if is_dropped_error(exc):
                 # A death: the manager already told the supervisor, which restarts it. A drop the
@@ -465,8 +466,10 @@ class MCPProxyExecutor:
                     "call ran is unknown.")}
             if isinstance(exc, McpError) and exc.error.code == httpx.codes.REQUEST_TIMEOUT:
                 return await self._fail(
-                    f"MCP tool '{self.external_name}' timed out after {CALL_TIMEOUT_S:g} s", prefix, server)
-            return await self._fail(f"MCP tool '{self.external_name}' failed: {exc}", prefix, server)
+                    f"MCP tool '{self.external_name}' timed out after {CALL_TIMEOUT_S:g} s", prefix, server,
+                    kind=f"timed out after {CALL_TIMEOUT_S:g} s")
+            return await self._fail(f"MCP tool '{self.external_name}' failed: {exc}", prefix, server,
+                                    kind=f"failed ({type(exc).__name__})")
         supervisor.note_ok(self.server_id)
         content = getattr(result, "content", None)
         seen = await pictures.read(content)       # an error's too: often a screenshot of what went wrong
@@ -475,7 +478,8 @@ class MCPProxyExecutor:
             seen["picture_from"] = {"server": clean_name(srv.label, 80) or f"MCP {srv.id}",
                                     "tool": clean_name(self.external_name, 80) or "tool"}
         if getattr(result, "isError", False):
-            return {**await self._fail(_summarize_content(content, cap=None), prefix, server), **seen}
+            return {**await self._fail(_summarize_content(content, cap=None), prefix, server,
+                                       kind="the tool answered with an error"), **seen}
         text = _summarize_content(content)
         if text == _NO_TEXT and seen:             # the window shows this line
             text = f"({pictures.returned(content)}, no text)"

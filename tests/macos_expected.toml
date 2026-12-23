@@ -19,6 +19,14 @@ markers = 3
 cases = 114
 xfail = 0
 
+# v0.1.68: an atomic save (a temporary file put in place of the old one) from a sandboxed command, online, offline, in a
+# sub-session and for git's own config (4 cases), in plan mode's temp folder, with the save folder out of sight, and with
+# only the saved file in the turn's changes. Counted by the macOS job of PR 1461 (run 51049517241).
+["server/sbx/test_atomic_saves.py"]
+markers = 4
+cases = 7
+xfail = 0
+
 # v0.1.66-beta.4 D3: a sandboxed command writes /tmp and /var/tmp, so a here-document works from a folder it can't write;
 # plan mode's read-only profile keeps /tmp closed and reports the here-document as failed. Seatbelt is macOS-only.
 ["server/sbx/test_cmdenv_seatbelt.py"]
@@ -596,6 +604,11 @@ markers = 2
 cases = 2
 xfail = 0
 
+["server/test_pip_older_python_0168.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # v0.1.66 #1224 (#1152): a command whose work folder holds the page preview's folder writes into main's (/tmp) and is
 # refused by the sandbox in the server's temp area (2 cases).
 ["server/test_preview_folder_1224.py"]
@@ -759,6 +772,12 @@ xfail = 0
 ["server/test_trash_closed_1162.py"]
 markers = 2
 cases = 10
+xfail = 0
+
+# v0.1.68: the name the disk has for a file is read on macOS only.
+["server/test_undo_no_secret_copy.py"]
+markers = 1
+cases = 1
 xfail = 0
 
 # v0.1.66 (#1104, the user's decision 2026-12-04): an unread command reaches a local service on 127.0.0.1 and

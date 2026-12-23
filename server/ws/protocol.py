@@ -33,12 +33,13 @@ def ping(ts: int) -> dict[str, Any]:
     return {"type": "ping", "ts": ts}
 
 
-def run_in_progress(run_id: int) -> dict[str, Any]:
+def run_in_progress(run_id: int, age_ms: int) -> dict[str, Any]:
     """S3-M2 reattach: announces an in-flight run to a (re)connecting socket.
     The frames that follow are that run's journal REPLAY, after which the live
     stream continues on the same socket — the client flips straight back into
-    streaming state with run_id as its cancel handle."""
-    return {"type": "run_in_progress", "run_id": run_id}
+    streaming state with run_id as its cancel handle. `age_ms`: how long ago the
+    run began, so the window's timer goes on instead of starting again."""
+    return {"type": "run_in_progress", "run_id": run_id, "age_ms": age_ms}
 
 
 def stream_start_src(source: str, spawn_id: int | None = None,

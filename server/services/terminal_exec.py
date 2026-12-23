@@ -87,6 +87,8 @@ PYCACHE_APART: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_p
 GIT_CONFIG_ENV = {"GIT_TEMPLATE_DIR": ""}
 
 SHELL = ("/bin/bash", "-p")
+#: v0.1.68: first on a sandboxed command's PYTHONPATH where PIP_USE_DEPRECATED is set (`_run`); only `pip` is in it.
+SANDBOX_PYTHON = Path(__file__).resolve().parent.parent / "resources" / "sandbox_python"
 DEFAULT_TIMEOUT_S = 120
 MIN_TIMEOUT_S = 5
 MAX_TIMEOUT_S = 3600        # run_command's: the model's to set, never past what the run has left (`executors._command_seconds`)
@@ -469,6 +471,9 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             # profile closes unless the user's setting opens it; its own bundled certifi then, as pip did before
             # truststore. Only where unset, and a command's own assignment wins.
             env.setdefault("PIP_USE_DEPRECATED", "legacy-certs")
+            # v0.1.68: a pip older than 24.2 refuses that value and ends every command with exit 3; the `pip` in this
+            # folder, imported first, takes the value back for one that doesn't know it.
+            env.setdefault("PYTHONPATH", str(SANDBOX_PYTHON))
         # Off the event loop: a large work folder's walk takes a while (#813 review 11: about a second for 1,000 links
         # at held names). Past the link cap no profile is built and the command doesn't start.
         try:

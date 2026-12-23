@@ -408,7 +408,7 @@ export default function AdvancedSection({
               </p>
               {!terminalSandboxEnabled && (
                 <p data-testid="settings-terminal-sandbox-off-note" role="note"
-                  className="text-[12px] leading-snug text-warning mt-1 max-w-xl">
+                  className="text-[12px] leading-snug text-danger mt-1 max-w-xl">
                   {t('settings.terminalSandboxOffNote')}
                 </p>
               )}

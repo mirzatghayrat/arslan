@@ -103,10 +103,10 @@ function ModelUsage({ summary }: { summary: ProcessSummary }) {
 
 /**
  * The one row under an Arslan reply (0.1.58 §1, decision 1): what it did ("✓ 6 步 · 48 秒",
- * opening the steps below), which model, copy, and ⋯ — in the place the "…" was, nothing
+ * opening the steps below), copy, ⋯, and which model — in the place the "…" was, nothing
  * above the answer. The latest reply shows it all; earlier ones show copy and ⋯ on hover.
  * #1361: a practice the turn learned is one short line under this row (`learned`: its messages, in order); the pill
- * leaves no room for it beside the model name in the 720px column.
+ * leaves little room for it beside the model name in the 720px column.
  */
 export default memo(function ReplyFooter({ text, process, latest, onReplay, learned }: {
   text: string; process: ReplyProcess; latest: boolean; onReplay?: (runId: number) => void; learned?: Message[];
@@ -144,8 +144,6 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
         {summary.steps > 0 && (
           <StepPill summary={summary} tools={summary.tools ?? toolsOf(process.entries)} plan={planProgress} open={open} onToggle={() => setOpen(!open)} />
         )}
-        <span className="flex-1" />
-        <ModelUsage summary={summary} />
         <span className={`flex items-center gap-0.5 transition-opacity ${quiet}`}>
           <CopyButton text={text} className={iconBtn} />
           <span className="relative">
@@ -154,7 +152,7 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
               <MoreHorizontal className="h-3.5 w-3.5" aria-hidden />
             </button>
             {menu && <div ref={floatingRef} role="menu"
-              className={`absolute right-0 z-30 min-w-44 rounded-md border border-border bg-background p-1 shadow-md ${menuUp ? "bottom-full mb-1" : "top-full mt-1"}`}>
+              className={`absolute left-0 z-30 min-w-44 rounded-md border border-border bg-background p-1 shadow-md ${menuUp ? "bottom-full mb-1" : "top-full mt-1"}`}>
               {runId && onReplay && <button type="button" role="menuitem" className={item} data-testid="reply-replay"
                 onClick={() => { setMenu(false); onReplay(runId); }}>{t("process.viewProcess")}</button>}
               {runId && <button type="button" role="menuitem" className={item}
@@ -170,12 +168,14 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
             </div>}
           </span>
         </span>
+        <span className="flex-1" />
+        <ModelUsage summary={summary} />
       </div>
       {!!learned?.length && <div className="mt-1 flex flex-col items-start gap-0.5" data-testid="reply-learned">
         {learned.map((m) => m.learned && <LearnedLine key={m.id} id={m.learned.id} text={m.text} status={m.learned.status}
           notInEffect={m.learned.notInEffect} />)}
       </div>}
-      {open && <ProcessList runId={runId} live={process.entries} onReplay={onReplay} />}
+      {open && <ProcessList runId={runId} live={process.entries} onReplay={onReplay} boxed />}
       {undo && runId && <UndoTurnSheet runId={runId} info={undo} onClose={() => setUndo(null)} />}
     </div>
   );

@@ -1915,7 +1915,7 @@ async def _readable(raw: str):
         path = Path(text).expanduser().resolve()
         closed = [*command_sandbox.closed_to_reads(), *command_sandbox.unread_secrets()]
         try:
-            refused = workspace_paths.is_secret_name(path.name) or is_trash(path) or \
+            refused = workspace_paths.goes_by(path, workspace_paths.is_secret_name) or is_trash(path) or \
                 any(workspace_paths._within(path, c) for c in closed if not unreachable_trash(c))
         except workspace_paths.PathEscape:
             refused = True                  # can't be told apart from a closed folder: refused, with the one answer

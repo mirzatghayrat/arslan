@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import asdict, replace
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from arslan import execution_checkpoint
 from arslan.companion.action_policy import ACCOUNT_ACTION_EFFECTS
@@ -1695,6 +1695,16 @@ async def resume_entry(task_id, expected_version, conversation_id, instruction, 
         return await _launch(value, emit, body, progress=progress, context=ctx)
 
 
+async def _asked_in(conversation_id: str, instruction: str) -> int | None:
+    """The stored message a task's instruction was typed in: its words, then the pictures' names, if it had any."""
+    from server.services.pasted_images import PICTURE_LINE
+    async with db_session.AsyncSessionLocal() as db:
+        return await db.scalar(select(func.max(ArslanMessage.id)).where(
+            ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user", or_(
+                ArslanMessage.content == instruction,
+                ArslanMessage.content.startswith(f"{instruction}\n{PICTURE_LINE}", autoescape=True))))
+
+
 async def resume_turn(task_id: str, expected_version: int, conversation_id: str, emit,
                       *, confirm_command=None, confirm_workspace_write=None, confirm_schedule=None):
     from server.orchestrator import arslan, untrusted
@@ -1704,7 +1714,8 @@ async def resume_turn(task_id: str, expected_version: int, conversation_id: str,
     spec = TaskSpec.model_validate(value["spec"])
     # Retrieval can use the original task text without recreating its old
     # explicit-save authority. load() above intentionally received no user text.
-    ctx = replace(ctx, query=spec.instruction)
+    ctx = replace(ctx, query=spec.instruction,
+                  asked_message_id=await _asked_in(conversation_id, spec.instruction))
     # Reference-only recovery: never treat a prior model's output as fresh user
     # authority. Already-completed writes are also fenced in the action journal.
     extra = ("The user explicitly resumed this same task. Continue from its saved progress. "

@@ -35,7 +35,7 @@ from dataclasses import dataclass, field, replace
 
 from server.db import session as db_session
 from server.db.models import PermissionRule
-from server.services import approvals, permission_store
+from server.services import approvals, permission_store, run_redact
 
 logger = logging.getLogger(__name__)
 
@@ -1242,11 +1242,12 @@ async def _record_in(db, req: Request, ctx: Context, mode: str, decision: Decisi
     extra = {k: v for k, v in (_extra(req.extra) or {}).items() if k != ALWAYS_KEY}
     if always:
         extra[ALWAYS_KEY] = always
+    run_id = str(ctx.run_id) if ctx.run_id is not None else None
+    texts = {"target": req.target[:_TARGET_MAX], "detail": req.detail[:500], "extra": extra or None}
+    if run_id is not None and run_id.startswith("run:") and run_redact.erased_going(int(run_id.removeprefix("run:"))):
+        texts = permission_store.NO_TEXTS                   # the user erased this run's details, and it goes on
     await permission_store.record(
-        db, conversation_id=ctx.conversation_id, job_id=ctx.job_id,
-        run_id=str(ctx.run_id) if ctx.run_id is not None else None,
-        kind=req.kind, target=req.target[:_TARGET_MAX], detail=req.detail[:500],
-        extra=extra or None,
+        db, conversation_id=ctx.conversation_id, job_id=ctx.job_id, run_id=run_id, kind=req.kind, **texts,
         mode=mode, decided_by="away" if away else decision.by,
         decision=("allow" if decision.allowed else "expired" if decision.by == "expired" else "deny"),
         scope=decision.scope, rule_id=rule_id, grant_id=grant_id, wait_ms=wait_ms)

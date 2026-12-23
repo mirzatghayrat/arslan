@@ -6,7 +6,7 @@ def _patch_common(monkeypatch, arslan_mod):
         return {"summary": "", "history": [{"role": "user", "content": "hi"}]}
     async def fake_facts(**kwargs):
         return ""
-    async def fake_add(cid, role, content):
+    async def fake_add(cid, role, content, **_):
         return 1
     monkeypatch.setattr(arslan_mod.memory, "assemble_working_context", fake_assemble)
     monkeypatch.setattr(arslan_mod.memory, "facts_text", fake_facts)

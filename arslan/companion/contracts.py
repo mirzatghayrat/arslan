@@ -219,7 +219,21 @@ class ContextReceipt(Contract):
     run_id: Identifier
     memory_mode: Literal["normal", "disabled", "temporary"]
     used: tuple[ResourceRef, ...] = ()
-    filter_reasons: tuple[Literal["scope", "permission", "deleted", "inactive", "sensitive", "irrelevant", "budget"], ...] = ()
+    filter_reasons: tuple[Literal["scope", "permission", "deleted", "inactive", "sensitive", "irrelevant", "budget",
+                                  # v0.1.68: why no entry matched: the request holds no term to compare by, or no entry
+                                  # outside the always-in-view sets shares one with it.
+                                  "no_terms", "no_shared_term",
+                                  # Entries were left out because their review date has passed (`past_review`).
+                                  "past_review"], ...] = ()
+    # Of the entries the permission filter let through: how many there were (the always-in-view ones included, a withheld
+    # one never), how many of the others matched the request, and how many of those were chosen.
+    # None: nothing was looked up.
+    eligible: NonnegativeInt | None = None
+    matched: NonnegativeInt | None = None
+    chosen: NonnegativeInt | None = None
+    # Entries the same filter would let through but for their review date, and that match the request or are marked to
+    # be always in view. None of the three counts above holds them.
+    past_review: NonnegativeInt | None = None
     estimated_tokens: NonnegativeInt = 0
     cloud_use: Literal["not_sent", "approved"] = "not_sent"
     local_only_used: bool = False

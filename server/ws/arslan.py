@@ -464,7 +464,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
         socket_gone["yes"] = True
         if pending is not None and pending.private:
             pending.private = False
-            emit(pending.frame)          # a window already re-attached gets it at once
+            emit(pending.aged_frame())   # a window already re-attached gets it at once
 
     async def _receive() -> dict:
         data = await inbox.get()
@@ -516,7 +516,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
         try:
             if joined and broadcast and pending.private:
                 pending.private = False            # a phone turn's ask: everyone must see the card
-                (emit if mac_only is None else run_registry.make_emit(conversation_id, skip=mac_only))(pending.frame)
+                (emit if mac_only is None else run_registry.make_emit(conversation_id, skip=mac_only))(pending.aged_frame())
             elif not broadcast and not on_screen:
                 if socket_gone["yes"]:
                     _window_gone(pending)
@@ -527,7 +527,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                         # overtakes its own step. Only once the drainer runs (before it, nothing live is queued).
                         if drainer is not None and not drainer.done():
                             await _sent_so_far()
-                        await ws.send_json(pending.frame)
+                        await ws.send_json(pending.aged_frame())
                     except Exception:  # noqa: BLE001 — closed under us; the card is answered elsewhere
                         _window_gone(pending)
             # What is left of the card's own time: a card this ask joined expires when it said it
@@ -567,7 +567,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                                        typed=typed.done(), stopped=stopped)
             if after == "share":
                 pending.private = False
-                emit(pending.frame)
+                emit(pending.aged_frame())
             elif after == "close":
                 try:
                     await ws.send_json(protocol.card_resolved(pending.call_id,
@@ -666,10 +666,10 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
         # frames arriving meanwhile buffer in `queue` (drainer not started yet)
         # so they follow the replay in order.
         for run_id, events in snapshots:
-            await ws.send_json(protocol.run_in_progress(run_id))
+            await ws.send_json(protocol.run_in_progress(run_id, age_ms=events[0]["age_ms"] if events else 0))
             for ev in events:
                 try:
-                    await ws.send_json(_to_frame(ev))
+                    await ws.send_json({**_to_frame(ev), "age_ms": ev["age_ms"]})
                 except Exception:  # noqa: BLE001 — client gone mid-replay; receive loop sees it
                     break
 

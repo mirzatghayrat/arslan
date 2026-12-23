@@ -1,10 +1,13 @@
 import { useEffect, type ReactNode } from "react";
 import i18n from "../../i18n";
 import LiveActivity from "../../components/LiveActivity";
+import FileCard from "../../components/reply/FileCard";
+import FileIcon from "../../components/workbench/FileIcon";
 import ProcessList from "../../components/reply/ProcessList";
+import ReplyFooter from "../../components/reply/ReplyFooter";
 import StepPill from "../../components/reply/StepPill";
 import { StepSlotContext } from "../../components/reply/stepSlot";
-import type { ToolStep } from "../../api/client.types";
+import type { StoredArtifact, ToolStep } from "../../api/client.types";
 import type { ProcessEntry } from "../../lib/process";
 
 /**
@@ -34,6 +37,9 @@ const LIST: ProcessEntry[] = [
   cmd("stat -f %z 季度报告.pdf ~/Shared/季度报告.pdf", "ok", { why: "核对两边的文件大小一样" }),
 ];
 
+const LONG_REPLY = "季度报告已经导出成 PDF，也复制到了共享文件夹。两边的文件大小一样。";
+const LONG_OK = Array.from({ length: 12 }, (_, i) => cmd(`wc -l 第${i + 1}章.md`, "ok"));
+
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return <section className="flex flex-col gap-2" data-shot={title}>
     <div className="text-[11px] font-semibold tracking-wider text-subtle-foreground">{title}</div>
@@ -50,6 +56,9 @@ export default function ReplyAreaGallery() {
       <div className="mx-auto flex max-w-2xl flex-col gap-7">
         <Card title="A3 just started"><LiveActivity steps={[]} startedAt={now - 1000} /></Card>
         <Card title="A1-2 running, 2 lines"><LiveActivity steps={[...FIVE.slice(0, 2), s("search_files", { query: "2026-12" }, "running")]} startedAt={now - 8000} /></Card>
+        <Card title="A1-3 a mark for each kind of work">
+          {(["read_file", "web_search", "run_command", "write_file", "desktop_click", "recall", "update_plan"] as const).map((tool) =>
+            <LiveActivity key={tool} steps={[s(tool, {}, "running")]} startedAt={now - 5000} />)}</Card>
         <Card title="A2 running, overflow fade"><LiveActivity steps={[...FIVE, s("run_command", { command: "wc -l 上周摘要.md" }, "error", 1000),
           s("run_command", { command: "cp a ~/Shared" }, "error", 1000, { sandboxDenied: true }), s("read_file", { path: "上周摘要.md" }, "running")]} startedAt={now - 41000} /></Card>
         <Card title="合1 waiting for a card">
@@ -61,13 +70,28 @@ export default function ReplyAreaGallery() {
         <Card title="B pill: one failed"><div><StepPill summary={{ steps: 5, failed: 1, ms: 41000 }} tools={failedTools} open={false} onToggle={() => {}} /></div></Card>
         <Card title="B pill: sandbox stopped"><div><StepPill summary={{ steps: 5, failed: 1, sandboxed: 1, ms: 41000 }}
           tools={[{ tool: "list_dir", failed: false, sandbox: false }, { tool: "run_command", failed: false, sandbox: true }]} open={false} onToggle={() => {}} /></div></Card>
-        <Card title="B pill: every icon kind">
-          <div className="flex flex-wrap gap-2">{[["list_dir", "read_file", "write_file"], ["run_command", "run_python", "web_search"],
-            ["desktop_click", "remember", "update_plan"], ["find_capability", "mcp_1_x", "unknown_tool"]].map((group) => (
-              <StepPill key={group[0]} summary={{ steps: 3, failed: 0, ms: 9000 }} tools={group.map((tool) => ({ tool, failed: false, sandbox: false }))}
-                open={false} onToggle={() => {}} />))}</div>
-        </Card>
         <Card title="C opened list"><ProcessList live={LIST} runId={null} /></Card>
+        <Card title="D the row under a reply; a click opens a long list in its box"><div className="group/reply">
+          <p className="mb-2 text-[14px]">{LONG_REPLY}</p>
+          <ReplyFooter latest text={LONG_REPLY} process={{ runId: null, entries: [...LIST, ...LIST.slice(0, 6)],
+            summary: { steps: 13, failed: 3, sandboxed: 1, ms: 48000, tools: failedTools, usage: { tokens_in: 1200, tokens_out: 300, tokens_total: 1500,
+              estimated: false, usd: 0.01, models: [{ model: "sample-model", provider: "sample" }] } } }} />
+        </div></Card>
+        <Card title="E a long list that failed at its last step, in a conversation that scrolls">
+          <div className="h-[420px] overflow-y-auto" data-testid="gallery-scroll">
+            {[0, 1, 2].map((i) => <p key={i} className="mb-4 text-[14px]">{LONG_REPLY}</p>)}
+            <ReplyFooter latest text={LONG_REPLY} process={{ runId: null, entries: [...LONG_OK, LIST[2]],
+              summary: { steps: 13, failed: 1, ms: 48000, tools: failedTools, usage: null } }} />
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <p key={i} className="mt-4 text-[14px]">{LONG_REPLY}</p>)}
+          </div></Card>
+        <Card title="files made in a reply"><div className="flex flex-wrap gap-2">
+          {["reports/March sales.html", "reports/Prices.xlsx", "Notes.md"].map((title, i) =>
+            <FileCard key={title} file={{ run_id: 1, filename: `${i}`, title, bytes: 18000 * (i + 1) } as StoredArtifact} />)}</div></Card>
+        <Card title="file icons">{[44, 26, 15, 13].map((size) => <div key={size} className="flex flex-wrap items-center gap-3">
+          {["a.html", "a.csv", "a.docx", "a.pdf", "a.md", "a.txt", "a.png", "a.pptx", "a.py", "a.mp3", "a.mp4", "a.zip", "a.psd", "Makefile"].map((name) =>
+            <FileIcon key={name} name={name} size={size} />)}<FileIcon name="Reports" folder size={size} /></div>)}</Card>
+        {location.hash.includes("&many") && <Card title="three hundred files">{Array.from({ length: 300 }, (_, i) =>
+          <div key={i} className="flex items-center gap-2 py-1 text-[13px]"><FileIcon name={["a.html", "a.csv", "a.pdf", "a.md", "a.png", "a.py"][i % 6]!} size={13} />{i}</div>)}</Card>}
       </div>
     </div>
   );

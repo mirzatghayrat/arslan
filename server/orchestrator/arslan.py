@@ -1234,15 +1234,17 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
     # display_content keeps the reply alone. No block for an empty reply: readers fall back to
     # `content` when display_content is empty, and would show it.
     tools_block = turn_tools.block(result.get("tool_trace"), outside=result.get("external_seen") is True) if full else ""
+    from server.services import execution_context
+    run_id = execution_context.current_run_id()     # from the first: a stop right after this commit leaves the row tied
     if tools_block:
         # T1: and what the calls returned, which the next turns' history replays while it fits (turn_tools.results).
         msg_id = await memory.add_message(
-            conversation_id, "arslan", f"{full}\n\n{tools_block}", display_content=full,
+            conversation_id, "arslan", f"{full}\n\n{tools_block}", display_content=full, run_id=run_id,
             tool_results=turn_tools.results(result.get("tool_trace"), outside=result.get("external_seen") is True),
             native_turn=result.get("native_turn"))     # T1b: the same turn as the model saw it (turn_replay)
     else:
         native = result.get("native_turn") if full else None
-        msg_id = await memory.add_message(conversation_id, "arslan", full,
+        msg_id = await memory.add_message(conversation_id, "arslan", full, run_id=run_id,
                                           **({"native_turn": native} if native else {}))
     # S3-M3 Task 5 seam choice: the answer turn's usage rides the stream_end the body
     # ALREADY emits (one frame shape for dispatch + answer, no extra answer_usage frame).

@@ -15,11 +15,14 @@ event loops is exactly the cross-loop hazard this suite already battles for
 sqlite (hence NullPool on the engine, per test_run_command_confirm_flow.py).
 """
 
+import asyncio
+from datetime import datetime, timedelta
+
 import pytest
 
 import server.orchestrator.arslan as arslan_mod
 import server.ws.arslan as ws_arslan_mod
-from server.services import run_registry, turn_journal
+from server.services import approvals, run_recorder, run_registry, turn_journal
 from tests.server.conftest import build_ws_client
 from tests.server.test_run_command_confirm_flow import _collect_until
 
@@ -154,6 +157,37 @@ def test_reattach_replays_in_flight_answer_turn(app_client):
         assert replay[0]["type"] == "stream_start"          # the missing preamble
         assert replay[1] == {"type": "stream_chunk", "content": "searching "}
         assert replay[2]["type"] == "tool_call" and replay[2]["tool"] == "web_search"
+
+
+def test_a_replayed_frame_says_how_long_ago_it_happened(app_client):
+    """A window that reloads counts the turn, its step and its card from when they began, by the server's word: an age,
+    not a time, so a window whose clock is off counts right too."""
+    conv = "ages-conv"
+
+    async def _seed():
+        now = datetime.utcnow()
+        recorder = run_recorder.RunRecorder(77, now)
+        recorder._events = [(now - timedelta(seconds=40), {"type": "stream_start", "run_id": 77}),
+                            (now - timedelta(seconds=30), {"type": "tool_call", "tool": "run_command"}),
+                            (now - timedelta(seconds=20), {"type": "tool_result", "tool": "run_command", "ok": True}),
+                            (now + timedelta(hours=1), {"type": "note", "text": "before the clock was set back"})]
+        run_registry.register(77, conv, asyncio.create_task(asyncio.sleep(30)), recorder=recorder)
+        card = approvals.open_card(conv, {"type": "propose_schedule", "call_id": "aged", "name": "n", "when": "daily"})
+        card.deadline -= 10
+        card.opened_at += 3600                      # the Mac's clock was set since: the card's age is the wait's own
+        return card
+
+    card = app_client.portal.call(_seed)
+    try:
+        with app_client.websocket_connect(f"/ws/arslan/{conv}") as ws:
+            assert ws.receive_json()["type"] == "history"
+            got = {f["type"]: f["age_ms"] for f in (ws.receive_json() for _ in range(6))}
+    finally:
+        app_client.portal.call(approvals.close_card, card)
+        run_registry.cancel(77)
+        run_registry.unregister(77, conv)
+    assert {kind: ms // 10_000 * 10 for kind, ms in got.items()} == {
+        "run_in_progress": 40, "stream_start": 40, "tool_call": 30, "tool_result": 20, "note": 0, "propose_schedule": 10}
 
 
 def test_no_active_turn_no_replay(app_client, monkeypatch):

@@ -368,6 +368,10 @@ def note_turn(conversation_id: str | None, trace: list[dict]) -> None:
             _WORKED.pop(next(iter(_WORKED)))
 
 
+def forget_turn(conversation_id: str | None) -> None:
+    _WORKED.pop(conversation_id, None)
+
+
 async def _contradicts_what_worked(text: str, conversation_id: str | None) -> bool:
     """A correction that goes against the route that worked in the same turn is not
     taken on trust (the 0.1.53 real-Mac case: the rename worked with mv, and "do it in

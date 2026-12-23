@@ -135,19 +135,19 @@ async def _writes_over_something(tool_key: str, args: dict) -> bool:
 
 async def _over_a_file_undo_skips(tool_key: str, args: dict) -> bool:
     """#1113 (max review of #1322, P3): whether the write lands over an existing file a checkpoint never copies, so undo
-    can't put it back: one named like a secret (`.env`, `.env.*`, a key name: `checkpoints` skips `is_secret_name`),
-    by the name it lands on or the name it was asked by. A path the tool refuses to resolve is the tool's to refuse (no);
+    can't put it back: one that may hold a secret by its name (`workspace_paths.NEVER_COPIED_FOR_UNDO`), the name it
+    lands on or the name it was asked by. A path the tool refuses to resolve is the tool's to refuse (no);
     one whose existence it can't read counts as yes."""
     from server.registry import file_tools
     from server.services import root_pin
-    from server.services.workspace_paths import is_secret_name
+    from server.services.workspace_paths import goes_by, is_never_copied_name
     asked = str(args.get("path") or "")
     _root, _walk, pin, path, err = await file_tools._pinned(args, for_write=True,
                                                             make_parents=tool_key == "write_file")
     try:
         if err is not None or path is None:
             return False
-        if not (is_secret_name(path.name) or is_secret_name(Path(asked).name)):
+        if not (goes_by(path, is_never_copied_name) or is_never_copied_name(Path(asked).name)):
             return False
         os.lstat(path)
         return True

@@ -539,3 +539,11 @@ def _search_files_walks_without_ripgrep(monkeypatch):
     search's result doesn't depend on the runner; a test of the ripgrep path sets `_rg_binary` itself."""
     from server.registry import file_tools
     monkeypatch.setattr(file_tools, "_rg_binary", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_run_erased_while_going():
+    """Which runs were erased before they ended is kept in memory by their ids, and each test's database hands out the same."""
+    from server.services import run_redact
+    run_redact._going.clear()
+    run_redact._erased.clear()
