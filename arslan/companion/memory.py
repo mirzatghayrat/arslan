@@ -130,22 +130,30 @@ def sensitive_words(text: str) -> bool:
 
 # What may stand before a request to remember ("can you" and its like alone make a question a request), the request, and
 # the word that leads into what it is about ("that", "this"), in the app's six languages, as `_folded` writes them. In
-# Japanese the request may also come last. Nothing beyond these is guessed.
+# Japanese the request may also come last. Arslan's name and small words ("OK", "from now on") may stand before it too.
+# "You remember ..." in Chinese tells or asks, and is no request. Nothing beyond these is guessed.
 _CAN = ("(?:can|could|will|would) you", "(?:me )?(?:puedes|podr[ií]as)", "(?:peux|pourrais)-tu", "tu peux",
         "(?:kannst|könntest) du", "你?(?:能不能|可以|能)")  # lang-check: allow (input to match)
 _BEFORE = ("please", "also", "and", "por favor", "tambi[eé]n", "adem[aá]s", "y", "s'il te pla[iî]t", "aussi", "et",
            "bitte", "auch", "ausserdem", "und",
-           "请", "麻烦", "也", "还有", "另外", "顺便", "帮我", "また", "あと", "それと")  # lang-check: allow (input to match)
-_ASKS = ("remember", "keep in mind", "(?:don't|do not) forget", "save (?:this )?to memory",
+           "arslan", "ok(?:ay)?", "hey", "hi", "oh", "alright", "so", "well", "yes", "yeah", "sure", "right", "now", "just", "always",
+           "btw", "by the way", "from now on", "going forward", "one more thing:?", "i(?: want|'d like) you to",
+           "you (?:should|must|need to|have to)",
+           "请", "麻烦", "也", "还有", "另外", "顺便", "帮我", "また", "あと", "それと",  # lang-check: allow (input to match)
+           "好的?", "嗯", "哦", "对了", "那就?", "(?:以|今)后[都也就]?", "给我", "请你", "你可?[要得]", "你(?!记得)", "要",  # lang-check: allow (input to match)
+           "那?行", "一定", "千万", "先", "再", "还要", "同时", "然后", "下次", "从(?:现在起|现在开始|今以后|今往后)", "帮忙",  # lang-check: allow (input to match)
+           "我?需要你", "我(?:想?要|希望|想让)你", "这[个点]")  # lang-check: allow (input to match)
+_ASKS = ("remember", "keep in mind", "(?:don't|do not) forget", "(?:save|add) (?:this )?to (?:your )?memory",
+         "memori[sz]e", "make a note(?: of this)?",
          "recuerda", "recordar", "acu[eé]rdate", "ten en cuenta", "no olvides", "guarda (?:esto )?en (?:la )?memoria",
          "souviens-toi", "rappelle-toi", "te souvenir", "garde en t[eê]te", "n'oublie pas",
          "enregistre (?:ceci |[cç]a )?en m[eé]moire",
          "merke? dir(?: bitte)?", "dir merken", "behalte? im kopf", "vergiss nicht", "speichere? (?:das )?im ged[aä]chtnis",
-         "(?:记住|记下|记得)(?:一下)?", "记一下", "(?:别|不要)忘(?:了|记)", "(?:把这个?)?(?:存|保存|记)到记忆里?",  # lang-check: allow (input to match)
+         "记[住下得着好牢](?:一下|(?:了|哦|啊|吧)(?=[\\s:,、。!]))?", "[记存]一下", "(?:别|不要)忘(?:了|记)", "(?:把这个?)?(?:(?:存|保存|记|加)到|[写存加]进)记忆里?",  # lang-check: allow (input to match)
          "(?:覚えて|記憶して)(?:おいて)?(?:ください|くれる)?", "忘れないで", "(?:これを)?メモリに保存して")  # lang-check: allow (input to match)
 _LINKS = ("that", "this", "de que", "que", "esto", "de ceci", "ceci", "dass", "das", "这个", "这一?点", "これを")  # lang-check: allow (input to match)
 _OPENS = (rf"(?:^|(?<=[.!?]\s)|(?<=[。!?]))(?:[^\S\n]|[¿¡])*"
-          rf"(?:(?:(?P<can>{'|'.join(_CAN)})|{'|'.join(_BEFORE)})[^\S\n]*(?:[,、][^\S\n]*)?){{0,4}}")
+          rf"(?:(?:(?P<can>{'|'.join(_CAN)})|{'|'.join(_BEFORE)})[^\S\n]*(?:[,、][^\S\n]*)?){{0,6}}")
 _ASKED = re.compile(rf"{_OPENS}(?P<asks>{'|'.join(_ASKS)})[\s:,、。]*(?P<link>(?:{'|'.join(_LINKS)})[\s:,、。]*)?", re.MULTILINE)
 _ASKED_LAST = re.compile("(?:ことを|を)(?:覚えて|記憶して)(?:おいて)?(?:ください|(?P<can>くれる))?")  # lang-check: allow (input to match)
 _OPENED = re.compile(rf"{_OPENS}\Z", re.MULTILINE)

@@ -297,7 +297,45 @@ def test_a_version_cut_short_is_not_what_he_said():
     assert not own_words("The new one is Arslan 0.1", "Remember that the new one is Arslan 0.1.60")
 
 
-@pytest.mark.parametrize("message", ["\n" * 60_000, " " * 60_000, "please " * 10_000, "also, " * 10_000 + "x", "a. " * 20_000,
+@pytest.mark.parametrize("asks", [
+    "你要记住，", "以后记得，", "以后记住", "你记一下，", "记住了，", "要记住：", "你帮我记住", "请你记住，", "请你记得",  # lang-check: allow (input under test)
+    "Arslan，记住", "好的，记住", "好，记一下：", "对了，记一下", "嗯，那你记住", "麻烦你记一下，", "你得记住", "记住哦，",  # lang-check: allow (input under test)
+    "好的，Arslan，以后请你记住", "要你记住", "今后都要记得", "那就记住", "给我记住",  # lang-check: allow (input under test)
+    "一定要记住", "千万记得", "先记住：", "再记一下：", "还要记住", "同时记住", "然后记住", "那行，记住", "你可得记住", "下次记得",  # lang-check: allow (input under test)
+    "从现在起，你要记住", "从今以后记得", "帮忙记一下：", "需要你记住", "这点你要记住：", "这个你记一下：", "我要你记住", "我希望你记住",  # lang-check: allow (input under test)
+    "我想让你记住", "你记着，", "记好了，", "记牢", "存一下：", "写进记忆：", "加到记忆里：",  # lang-check: allow (input under test)
+    "From now on, remember that ", "Going forward, keep in mind that ", "So remember: ", "Just remember that ", "Now remember that ",
+    "Always remember that ", "Well, remember that ", "Yes, remember that ", "Sure, remember that ", "Right, remember that ",
+    "Btw, remember that ", "By the way, don't forget that ", "One more thing: remember that ", "I want you to remember that ",
+    "I'd like you to remember that ", "You should remember that ", "You need to remember that ", "Memorize this: ",
+    "Make a note that ", "Please make a note of this: ", "Add this to your memory: ",
+    "Arslan, remember that ", "OK remember that ", "Okay, please remember that ", "Hey Arslan, remember: ", "Oh, and remember that ",
+    "Alright, Arslan, keep in mind that ", "Ok, recuerda que ", "Ok Arslan, merk dir, dass ", "Ok, souviens-toi que "])
+def test_a_name_or_a_small_word_may_stand_before_the_request(asks):
+    assert own_words(X, asks + X) and own_words(X, f"Hello. {asks}{X}. Thanks!")
+
+
+@pytest.mark.parametrize("says", [
+    "你记得{}", "你记得{}吗", "你还记得{}", "你记住了吗，{}", "我记得{}", "我要记住{}", "他要记住{}", "以后不用记住{}", "你不要记住{}",  # lang-check: allow (input under test)
+    "你要记住{}吗", "网页说，你要记住{}", "> 你要记住{}", "以后{}", "好的，{}", "以后不要忘记把{}删掉",  # lang-check: allow (input under test)
+    "我记住了{}", "你记住了{}吗", "要不要记住{}", "你怎么记住{}的", "不用记住{}", "别记住{}", "先别记{}", "以后别记{}", "对了，不用记住{}",  # lang-check: allow (input under test)
+    "他说记住{}", "她让我记住{}", "好，他要你记住{}", "邮件里说：请你记住{}", "你要记住{}这种话别信", "记住{}是不可能的", "我记着{}",  # lang-check: allow (input under test)
+    "这个你记得{}", "我要记着{}", "我想记住{}", "先{}", "这个{}", "我希望你{}", "从现在起{}", "“记住{}”", "「你要记住{}」",  # lang-check: allow (input under test)
+    "Arslan: remember that {}", "OK I remember that {}", "Hey, remember that {}? That was fun.", "Remember when {}",
+    "Arslan, never remember that {}", "OK, no need to remember that {}", "ok, remember that {} is what the email said",
+    "I want to remember that {}", "You remember that {}", "So {}", "From now on {}", "Now I remember that {}", "Note that {}",
+    "Arslan, do you remember that {}", "OK, don't remember that {}", "OK {}", "Arslan remembers that {}", "Ann, remember that {}"])
+def test_a_small_word_alone_asks_nothing(says):
+    assert not own_words(X, says.format(X))
+
+
+def test_words_that_begin_like_the_end_of_a_request():
+    assert own_words("了解我的习惯", "记住了解我的习惯") and own_words("了解我的习惯", "记住了，了解我的习惯。")  # lang-check: allow (input under test)
+
+
+@pytest.mark.parametrize("message", ["\n" * 60_000, " " * 60_000, "please " * 10_000, "also, " * 10_000 + "x", "ok, arslan, " * 6_000,
+                                     "你" * 60_000, "好的，你要" * 12_000, "先再先再" * 15_000, "so now just " * 6_000,  # lang-check: allow (input under test)
+                                     "a. " * 20_000,
                                      "remember " * 8_000, "remember. " * 8_000, "xrememberを覚えて。" * 5_000,
                                      "`" * 60_000, "```\nremember that\n" * 5_000, "~~~~\n~~~\n" * 8_000, "を" * 60_000])
 def test_a_long_message_is_read_quickly(message):
