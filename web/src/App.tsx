@@ -25,6 +25,7 @@ import { useWebSocket } from './hooks/useWebSocket';
 import { useBackendStatus } from './hooks/useBackendStatus';
 import Sidebar from './components/Sidebar';
 import OrchestratorChat from './components/OrchestratorChat';
+import { cameInField } from './lib/cameIn';
 import { composerDrafts, discardComposerDraft } from './lib/composerDrafts';
 import SettingsScreen from './components/SettingsScreen';
 import Capabilities from './components/Capabilities';
@@ -300,6 +301,7 @@ export default function App() {
       ...(attached?.images?.length ? { images: attached.images } : {}),
       // SIDE-2 follow-up (PR 952): a quote brought back from this side chat is in it.
       ...sideChatField(opts),
+      ...cameInField(opts?.cameIn),
     });
   }, [wsSend]);
 

@@ -1,3 +1,5 @@
+import type { CameIn } from "./cameIn";
+
 /** SIDE-2: text as a Markdown quote, one "> " per line. */
 export function asQuote(text: string): string {
   return text.trim().split("\n").map((line) => (line ? `> ${line}` : ">")).join("\n");
@@ -61,7 +63,7 @@ export function takeBroughtBack(key: string, content: string): string | null {
 const lastNamed = new Map<string, { content: string; sideId: string }>();
 
 /** How a main-conversation send is made (App's `user_message` frame). */
-export type SendOpts = { fromClarify?: boolean; fromSideChat?: string };
+export type SendOpts = { fromClarify?: boolean; fromSideChat?: string; cameIn?: CameIn };
 
 /** The frame's field for a send that holds a brought-back quote; none for any other send. */
 export function sideChatField(opts?: SendOpts): { from_side_chat?: string } {

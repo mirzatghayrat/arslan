@@ -29,7 +29,7 @@ class FakeSocket {
   close() {}
 }
 let sockets: FakeSocket[];
-let sent: { type: string; sent_at?: string }[];
+let sent: { type: string; sent_at?: string; came_in?: string }[];
 let titles: string[];
 const realSocket = globalThis.WebSocket;
 
@@ -126,6 +126,17 @@ describe('a sent message', () => {
     const at = sent.find((f) => f.type === 'user_message')!.sent_at!;
     expect(at).toMatch(/Z$/);
     expect(Math.abs(Date.now() - Date.parse(at))).toBeLessThan(5000);
+  });
+
+  it('says how it came in when the composer knows, and has no such field otherwise', async () => {
+    for (const inputType of ['insertText', undefined]) {
+      const box = document.querySelector('textarea')!;
+      fireEvent.input(box, { target: { value: 'hello' }, inputType });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await settled();
+    }
+    const frames = sent.filter((f) => f.type === 'user_message');
+    expect(frames.map((f) => ('came_in' in f ? f.came_in : 'no field'))).toEqual(['typed', 'no field']);
   });
 });
 
