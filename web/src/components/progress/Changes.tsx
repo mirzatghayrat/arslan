@@ -54,11 +54,11 @@ export default function Changes({ run, w, onUndo }: { run: ProgressRunDetail; w:
 function Files({ name, changed, w }: { name: Exclude<Name, "outside">; changed: Changed; w: Words }) {
   if (name === "trashed") return null;
   if (name === "created") return changed.created.items.map((item, i) => <File key={i} path={item.path} folder={item.folder} notes={[
-    groupOf(item) === "changed" && w("whileRan"), item.from && w(item.renamed ? "wasNamed" : "onlyCopy", { name: item.from }), item.undone && w("itemUndone")]} />);
+    groupOf(item) !== "certain" && w("whileRan"), item.from && w(item.renamed ? "wasNamed" : "onlyCopy", { name: item.from }), item.undone && w("itemUndone")]} />);
   if (name === "edited") return changed.edited.items.map((item, i) => <File key={i} path={item.path} folder={item.folder} notes={[
-    groupOf(item) === "changed" && w("whileRan"), item.undone && w("itemUndone")]} />);
+    groupOf(item) !== "certain" && w("whileRan"), item.undone && w("itemUndone")]} />);
   return changed.deleted.items.map((item, i) => <File key={i} path={item.path} folder={item.folder} strong={item.copy === false} notes={[
-    w(item.copy === null ? "copyUnknown" : item.copy ? "copyYes" : "copyNo"), groupOf(item) === "changed" && w("whileRan"), item.undone && w("itemUndone")]} />);
+    w(item.copy === null ? "copyUnknown" : item.copy ? "copyYes" : "copyNo"), groupOf(item) !== "certain" && w("whileRan"), item.undone && w("itemUndone")]} />);
 }
 
 function File({ path, folder, notes, strong }: { path: string; folder: string; notes: (string | false | undefined)[]; strong?: boolean }) {

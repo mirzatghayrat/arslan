@@ -359,12 +359,13 @@ def test_b_only_a_write_undo_cant_put_back_is_marked_on_the_window_frame():
     ("write_file", {"path": ".env", "content": "DEBUG=false\n"}),
     ("edit_file", {"path": ".env", "old_string": "DEBUG=true", "new_string": "DEBUG=false"}),
     ("write_file", {"path": ".env.local", "content": "DEBUG=false\n"}),
+    ("write_file", {"path": "credentials", "content": "DEBUG=false\n"}),
 ])
 async def test_with_undo_a_write_over_a_file_undo_skips_asks_a_card_the_mode_cant_answer(monkeypatch, tmp_path,
                                                                                         chosen, tool, args):
-    """Checkpoints never copy `.env` (`is_secret_name`), so undo can't put it back: the card no mode answers."""
+    """Checkpoints never copy `.env` or `credentials` (`NEVER_COPIED_FOR_UNDO`), so undo can't put it back: the card no mode answers."""
     await _set(CONV, chosen)
-    for name in (".env", ".env.local"):
+    for name in (".env", ".env.local", "credentials"):
         (tmp_path / "work" / name).write_text("DEBUG=true\n")
     checkpoints._reset_for_tests()
     with execution_context.bind_run(_RUN):

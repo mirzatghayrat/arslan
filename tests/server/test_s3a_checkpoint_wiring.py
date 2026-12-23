@@ -136,6 +136,7 @@ async def test_the_window_is_the_process_not_the_wait_for_a_card(ws, monkeypatch
     from server.orchestrator import run_trace
     monkeypatch.setattr(checkpoints, "WINDOW_SLACK_S", 0.05)
     (ws / "data.json").write_text("v1")
+    (ws / "out.json").write_text("before")
 
     async def run(command, *, cwd, **kw):
         time.sleep(0.12)
@@ -189,6 +190,7 @@ async def test_a_stopped_command_still_records_its_window(ws, monkeypatch):  # n
 
     from server.orchestrator import run_trace
     started = asyncio.Event()
+    (ws / "partial.bin").write_text("before")
 
     async def run(command, *, cwd, **kw):
         (ws / "partial.bin").write_bytes(b"half a download")
