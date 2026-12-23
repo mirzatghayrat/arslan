@@ -101,7 +101,10 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
   // (Object.hasOwn needs WebKit 15.4; the app still runs on macOS 11.)
   const known = Object.prototype.hasOwnProperty.call(ICONS, kind);
   const Icon = known ? ICONS[kind] : CircleQuestionMark;
+  const tile = Object.prototype.hasOwnProperty.call(TILES, kind) ? TILES[kind] : Icon;
   const script = kind === "mac_script";
+  // In the conversation the card names the script's lines that do something: those must have been on screen before a yes.
+  const named = script && step ? appleScriptRisk(detail)?.found : undefined;
   const offered = offeredScopes(options, permKind);
   // Starts on the first choice the card shows: Always is never the default, whatever its place. An MCP tool's card
   // starts on "In this conversation" when it offers it (S1); a destructive one's where the server lists that first
@@ -150,12 +153,12 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
   // What a yes lets happen, or what the data is: under the title in the conversation, a line with a lock elsewhere.
   const lede = appData ? <span data-testid="action-app-data-touches">{t("hands.appData.touches", { app: target })}</span> : grantLine;
   return (
-    <AskCard testId="action-card" icon={TILES[kind] ?? Icon} lede={lede} attrs={{ "data-kind": kind, "data-risky": String(red) }}
+    <AskCard testId="action-card" icon={tile} lede={lede} attrs={{ "data-kind": kind, "data-risky": String(red) }}
       who={background ? t("jobs.askingBadge") : t("kit.whoArslan")}
       title={step ? name : <span className="inline-flex max-w-full items-start gap-2">{lineIcon(Icon)}{name}</span>}
       said={known && modelLine && !appData ? modelLine : null} saidTestId="action-said"
       risk={script ? (step ? scriptSentences : scriptRiskLine)(detail, t) : appData ? t("hands.appData.risk") : null}
-      destructive={red} wholeFirst={runsCode || trash}
+      destructive={red} wholeFirst={runsCode || trash || !!named?.length}
       // The owner (2026-12-13): an action card that pays or cannot be undone is D7 in the window's conversation.
       irreversible={red || undefined}
       // The one red card whose yes may last: an MCP server's (the owner, 2026-12-19). Its rows say what that yes covers.
@@ -166,7 +169,7 @@ export default function ActionApprovalCard({ kind, target, detail, expiresAt, op
             <pre className="mt-1.5 whitespace-pre-wrap break-all font-mono text-[12px]">{detail}</pre>
           </details>
         : script
-        ? <div data-testid="action-script"><CodeBox code={detail} {...(step ? { tint: appleScriptRisk(detail)?.found }
+        ? <div data-testid="action-script"><CodeBox code={detail} {...(step ? { tint: named }
             : { marks: ["delete", "send", "move", "do shell script", "quit"] })} /></div>
         : subject ? (
           <div className="flex flex-col gap-1.5">

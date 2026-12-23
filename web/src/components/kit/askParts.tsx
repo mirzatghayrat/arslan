@@ -111,7 +111,7 @@ export function offeredScopes(options: string[] | undefined, permKind?: string):
  *  yes will send (`scopeToSend`), so a value the card does not show ticks its default. One choice
  *  (or none) needs no picker, so nothing is drawn — except Always, which is drawn even alone: it
  *  is only ever sent by being picked where the person can see it. */
-export function ScopeChoice({ options, value, onChange, alwaysLabel, conversationLabel, conversationServer, stillAsks, subSession, onceLine, testId = "ask-scope" }: {
+export function ScopeChoice({ options, value, onChange, alwaysLabel, conversationLabel, conversationServer, stillAsks, subSession, onceWords, testId = "ask-scope" }: {
   options: string[] | undefined; value: string; onChange: (v: string) => void; alwaysLabel?: string;
   /** What "In this conversation" covers when that is more than the request on the card (every command of its kind, any
    *  scheduled task, any file in the folder): said on the choice, as "Always" says its literal scope. */
@@ -122,8 +122,8 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
   stillAsks?: string;
   /** SUB3: a sub-session's card, shown in the conversation that started it: the grant is the sub-session's, not this one's. */
   subSession?: boolean;
-  /** In the conversation: what this time only means on this card, when "asks again next time" doesn't say it. */
-  onceLine?: string; testId?: string;
+  /** In the conversation: this time only in this card's own words, when "just once" would say something else. */
+  onceWords?: { short: string; line: string }; testId?: string;
 }) {
   const { t } = useTranslation();
   const name = useId();
@@ -138,7 +138,7 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
       {stillAsks ? ` ${t("kit.scope.serverToolsStillAsks", { tool: isolate(stillAsks) })}` : null}</span>) : null;
   // D6: what the yes will say on its folded row is the ticked row's words, as drawn.
   const noteScope = look.noteScope;
-  const tickedWords = ticked ? words(ticked) : "";
+  const tickedWords = ticked === "once" && onceWords ? onceWords.short : ticked ? words(ticked) : "";
   useEffect(() => { noteScope?.(tickedWords); }, [noteScope, tickedWords]);
   const rows = shown.length >= 2 || shown.includes("always");
   const noteDrawn = look.noteDrawn;
@@ -164,11 +164,11 @@ export function ScopeChoice({ options, value, onChange, alwaysLabel, conversatio
   if (look.look === "step") {
     // v0.1.68: one row of equal buttons, and under it, always, what the chosen one covers in full. A click only chooses.
     // Every line lies in the same place, so the card is as tall as the longest needs and no choice moves the answers.
-    const line = (o: string) => (o === "once" ? onceLine ?? t("cards.scope.onceLine") : words(o) + t("cards.end"));
+    const line = (o: string) => (o === "once" ? onceWords?.line ?? t("cards.scope.onceLine") : words(o) + t("cards.end"));
     const extra = (o: string) => (o === "conversation" && conversationServer
       ? ` ${t("kit.scope.serverToolsCovers", { server: isolate(conversationServer) })}${stillAsks
         ? ` ${t("kit.scope.serverToolsStillAsks", { tool: isolate(stillAsks) })}` : ""}` : "");
-    const short = (o: string) => t(`cards.scope.${o === "conversation" && subSession ? "subSession" : o}`);
+    const short = (o: string) => (o === "once" && onceWords?.short) || t(`cards.scope.${o === "conversation" && subSession ? "subSession" : o}`);
     return (
       <div className="flex flex-col gap-2">
         <div role="radiogroup" aria-label={t("kit.scope.label")} data-testid={testId} className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-1.5">

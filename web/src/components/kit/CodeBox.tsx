@@ -9,7 +9,8 @@ import { useCardLook } from "./cardLook";
  */
 export function CodeBox({ code, fold: asked = 6, numbered = true, marks = [], tint }:
   { code: string; fold?: number; numbered?: boolean; marks?: string[];
-    /** Lines the card's sentence names, by number: tinted (red for a delete), and none of them folded away. */
+    /** Lines the card's sentence names, by number: tinted (red for a delete), none of them folded away or below a scroll: the box
+     *  is then as tall as its lines, and the card is one that must be seen whole (`wholeFirst`). */
     tint?: { line: number; effect: string }[] }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -28,7 +29,7 @@ export function CodeBox({ code, fold: asked = 6, numbered = true, marks = [], ti
     return line.split(re).map((part, i) => (i % 2 ? <span key={i} className="text-ask">{part}</span> : part));
   };
   return (
-    <div data-testid="ask-code" className={`max-h-64 overflow-auto ${ground} py-2.5 font-mono text-[12px] leading-[19px] text-muted-foreground`}>
+    <div data-testid="ask-code" className={`${tint?.length ? "" : "max-h-64 overflow-auto"} ${ground} py-2.5 font-mono text-[12px] leading-[19px] text-muted-foreground`}>
       {shown.map((line, i) => (
         <div key={i} data-tint={tone(i + 1) ? "true" : undefined} className={`whitespace-pre-wrap break-all ${tone(i + 1)}`}>
           {numbered && <span className="mr-3 select-none text-subtle-foreground">{i + 1}</span>}

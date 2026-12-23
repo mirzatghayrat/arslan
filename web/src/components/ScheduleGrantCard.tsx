@@ -5,6 +5,7 @@ import { CalendarClock, Eye } from "lucide-react";
 import { AskCard, CodeBox, type AskQueuePosition } from "./kit";
 import { useCardLook } from "./kit/cardLook";
 import { DeclineNote, ScopeChoice, lineIcon, scopeToSend } from "./kit/askParts";
+import { middleCut } from "../lib/commandRisk";
 import { isolate } from "../lib/outsideText";
 
 interface Props {
@@ -71,11 +72,12 @@ export default function ScheduleGrantCard({ callId, name, when, prompt, backgrou
   const [scope, setScope] = useState(() => scopeToSend(options, undefined, alwaysLabel) ?? "");
   const step = useCardLook().look === "step";
   const cadence = humanCadence(when, t);
-  const read = cadence !== when;                               // a cron line is left as it is, below the title
+  const read = cadence !== when;                               // a cron line is left as it is, out of the title
   return (
     <AskCard testId="schedule-card" icon={CalendarClock} who={background ? t("jobs.askingBadge") : t("kit.whoArslan")}
-      title={step ? t(read ? "cards.schedule.title" : "cards.schedule.titleCron", { name: isolate(name), when: cadence }) : t("schedgrant.label")}
-      facts={step && !read ? [[t("cards.schedule.when"), <code className="font-mono text-[12px]">{when}</code>]] : undefined}
+      title={step ? t(read ? "cards.schedule.title" : "cards.schedule.titleCron", { name: isolate(middleCut(name)), when: cadence }) : t("schedgrant.label")}
+      // The model writes the name, so how often it runs also stands in a row the name can't reach.
+      facts={step ? [[t("cards.schedule.when"), read ? cadence : <code className="font-mono text-[12px]">{when}</code>]] : undefined}
       detail={<>{step ? null : <><p className="text-[13px] text-muted-foreground">{t("schedgrant.body")}</p><CodeBox code={name} numbered={false} /></>}
         {prompt ? <div data-testid="schedule-prompt" className="flex flex-col gap-1">
           <p className="text-[13px] text-muted-foreground">{t("schedgrant.prompt")}</p>
@@ -87,7 +89,7 @@ export default function ScheduleGrantCard({ callId, name, when, prompt, backgrou
                 { icon: lineIcon(Eye), text: <span data-testid="schedule-unattended">{t("schedgrant.unattended")}</span> }]}
       // "In this conversation" lets it create ANY scheduled task here without asking (the grant's target is every schedule).
       options={<ScopeChoice options={options} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
-        conversationLabel={t("schedgrant.anyTask")} subSession={subSession} onceLine={t("cards.schedule.onceLine")} testId="schedule-choice" />}
+        conversationLabel={t("schedgrant.anyTask")} subSession={subSession} onceWords={{ short: t("cards.schedule.once"), line: t("cards.schedule.onceLine") }} testId="schedule-choice" />}
       note={<DeclineNote testId="schedule-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(callId, note) : onCancel(callId))} />}
       // "Allow once" would read as one run of the task.

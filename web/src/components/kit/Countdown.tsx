@@ -18,11 +18,10 @@ export function TimeLeft({ expiresAt }: { expiresAt: number }) {
   const [now, setNow] = useState(() => Date.now());
   const near = expiresAt - now <= LAST_MS;
   useEffect(() => {
-    // Far from the end one timer waits for the last five minutes; from then on it counts.
-    const id = near ? window.setInterval(() => setNow(Date.now()), 1000)
-      : window.setTimeout(() => setNow(Date.now()), expiresAt - LAST_MS - Date.now());
-    return () => { window.clearInterval(id); window.clearTimeout(id); };
-  }, [near, expiresAt]);
+    // Far from the end it looks every ten seconds (one long timer would miss a Mac that slept, or a clock set back); then it counts.
+    const id = window.setInterval(() => setNow(Date.now()), near ? 1000 : 10_000);
+    return () => window.clearInterval(id);
+  }, [near]);
   if (!near) return null;
   return (
     <span data-testid="ask-time-left" role="timer" className="shrink-0 whitespace-nowrap text-[12px] leading-[21px] tabular-nums text-muted-foreground">

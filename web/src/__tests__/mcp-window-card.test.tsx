@@ -222,6 +222,32 @@ function draw(times = 1, each = () => {}) {
   }
 }
 
+describe("a script whose sentence names lines", () => {
+  const script = (detail: string) => ({ type: "propose_action", kind: "mac_script", perm_kind: "opaque", target: "Notes", detail, title: "t", options: ["once"] });
+  afterEach(() => { vi.unstubAllGlobals(); delete (Element.prototype as Partial<Element>).scrollIntoView; });
+  const allow = () => fireEvent.click(screen.getByTestId("action-allow"));
+
+  it("taller than the window, a yes waits until all of it has been on screen", () => {
+    place(768 - 1200 - 100, 1200);
+    const send = show(script(`${"set x to 1\n".repeat(38)}delete y\nend`));
+    draw(10);
+    allow();
+    expect(moved).toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    draw(10);
+    allow();
+    expect(sent(send)).toEqual([{ type: "confirm_action", call_id: "k", scope: "once" }]);
+  });
+
+  it("one that names none is answered as before", () => {
+    place(768 - 1200 - 100, 1200);
+    const send = show(script("set x to 1\nend"));
+    draw(10);
+    allow();
+    expect(sent(send)).toHaveLength(1);
+  });
+});
+
 describe("a code card taller than the window", () => {
   const frame = FRAMES["ask_risky-code"];
   const END = 768 - 2000 - 100;                                       // where it opens: its end, and its buttons, in view

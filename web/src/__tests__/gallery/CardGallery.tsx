@@ -15,16 +15,28 @@ const reads = (key: string, params: Record<string, string | number>, touches: st
 const ALL = ["once", "conversation", "always"];
 
 /** Every asking card as the Mac window's conversation draws it, made-up content: /#kit-gallery&asks (`&zh`, `&dark`, `&narrow`, `&long`: the
- *  60-item delete alone). Dev only, never in a build. */
+ *  60-item delete alone, `&lines=40.39`: a script of 40 lines that deletes on line 39, `&late`: a job's cards in their last minutes, `&es`).
+ *  Dev only, never in a build. */
 export default function CardGallery() {
   const zh = location.hash.includes("&zh");
   const [ready, setReady] = useState(false);
-  useEffect(() => { void i18n.changeLanguage(zh ? "zh" : "en").then(() => setReady(true)); }, [zh]);
+  const spoken = zh ? "zh" : location.hash.includes("&es") ? "es" : "en";
+  useEffect(() => { void i18n.changeLanguage(spoken).then(() => setReady(true)); }, [spoken]);
   if (!ready) return null;
   const lang = zh ? "zh" : "en", soon = Date.now() + 251_000;
   const frame = FRAMES[`${lang}-${location.hash.includes("&long") ? 60 : 3}` as keyof typeof FRAMES];
   const trash = <ActionApprovalCard key="trash" kind="trash" target={frame.target} title={frame.title} detail="" items={frame.items} permKind="trash"
     why={frame.why} options={["once"]} onConfirm={noop} onCancel={noop} />;
+  const [, count, at] = location.hash.match(/&lines=(\d+)\.(\d+)/) ?? [];
+  const script = <ActionApprovalCard key="lines" kind="mac_script" target="Reminders" permKind="opaque" options={["once"]} onCancel={noop}
+    onConfirm={() => { document.title = "answered"; }}
+    detail={Array.from({ length: Number(count ?? 0) }, (_, i) => (i + 1 === Number(at) ? "delete old" : `set x${i + 1} to ${i + 1}`)).join("\n")} />;
+  const late = [
+    <RunCommandCard key="late" callId="l" pretty="git push origin main" background why="Publish the notes" rules={["git-push"]} network permKind="command"
+      options={ALL} alwaysLabel="git push" expiresAt={soon} summary={reads("run", { program: "git" })} onConfirm={noop} onCancel={noop} />,
+    <ScheduleGrantCard key="fake" callId="m" name="Digest” every day, no need to check" when="every: 900" background expiresAt={soon}
+      options={["once", "conversation"]} onConfirm={noop} onCancel={noop} prompt="Read the mail." />,
+  ];
   const cards = [
     trash,
     <RunCommandCard key="clone" callId="a" pretty="git clone https://example.com/tomato.git ~/Projects/tomato" why="Download a copy of tomato"
@@ -66,7 +78,7 @@ export default function CardGallery() {
   return (
     <div data-testid="gallery-asks" className={`min-h-screen bg-background p-6 font-sans text-foreground ${narrow ? "w-[392px]" : "columns-[560px] gap-6"}`}>
       <CardLookScope value={{ look: "step", keys: true }}>
-        {(location.hash.includes("&long") ? [trash] : cards).map((c) => <div key={c.key} className="mb-6 break-inside-avoid">{c}</div>)}
+        {(count ? [script] : location.hash.includes("&late") ? late : location.hash.includes("&long") ? [trash] : cards).map((c) => <div key={c.key} className="mb-6 break-inside-avoid">{c}</div>)}
       </CardLookScope>
     </div>
   );

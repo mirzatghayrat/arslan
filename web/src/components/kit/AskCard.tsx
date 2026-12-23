@@ -180,9 +180,10 @@ export function AskCard(p: AskCardProps) {
         // A card that must be seen whole comes up at once: a part still clipped by the unfolding would count as seen.
         className={`@container flex w-full flex-col gap-3.5 rounded-2xl border border-border bg-surface p-[18px] text-[13px] leading-5 text-foreground shadow-card ${
           p.wholeFirst ? "" : "card-unfold"} ${p.className ?? ""}`}>
-        <div className="flex items-start gap-3.5">
+        {/* The title keeps at least 10rem: in a narrow card who asks and the time left go to a row of their own instead. */}
+        <div className="flex flex-wrap items-start gap-x-3.5 gap-y-1">
           <CardTile icon={p.icon ?? Shield} />
-          <div className="flex min-h-9 min-w-0 flex-1 flex-col justify-center gap-0.5">
+          <div className="flex min-h-9 min-w-[min(10rem,calc(100%-50px))] flex-1 flex-col justify-center gap-0.5">
             <h3 ref={titleRef} id={titleId} className="text-[15px] font-semibold leading-[21px] [overflow-wrap:anywhere]">{p.title}</h3>
             {p.lede ? <p data-testid="ask-lede" className="m-0 text-muted-foreground [overflow-wrap:anywhere]">{p.lede}</p> : null}
             {riskText ? <span data-testid={p.riskRow ? "ask-risk-row" : "ask-risk"} data-level={p.riskRow?.level}
@@ -190,8 +191,10 @@ export function AskCard(p: AskCardProps) {
             {p.said ? <p id={saidId} data-testid={p.saidTestId ?? "ask-said"} className="text-muted-foreground [overflow-wrap:anywhere]">
               <span data-testid="ask-said-label" className="font-medium">{t("kit.arslanSays")}</span>{p.said}</p> : null}
           </div>
-          {tag ? <span data-testid="ask-step-tag" className="shrink-0 whitespace-nowrap text-[12px] leading-[21px] text-muted-foreground">{tag}</span> : null}
-          {p.expiresAt ? <TimeLeft expiresAt={p.expiresAt} /> : null}
+          {tag || p.expiresAt ? <div className="ml-auto flex max-w-full flex-wrap justify-end gap-x-3.5 empty:hidden">
+            {tag ? <span data-testid="ask-step-tag" className="text-[12px] leading-[21px] text-muted-foreground">{tag}</span> : null}
+            {p.expiresAt ? <TimeLeft expiresAt={p.expiresAt} /> : null}
+          </div> : null}
         </div>
         {/* The command is never flattened or cut: every line as sent, wrapped. A long one scrolls inside its box (the whole text
             is there); one whose click is the boundary (D7, outside the sandbox) is drawn whole with no scroll. */}

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k) }),
@@ -80,6 +80,41 @@ describe("the shell", () => {
   });
 });
 
+describe("the card's header", () => {
+  it("the title keeps room of its own: who asks and the time left go to another row when the card is narrow", () => {
+    step(<AskCard who="jobs.askingBadge" title="x" expiresAt={Date.now() + 60_000} onAllow={noop} onDecline={noop} />);
+    const title = screen.getByRole("heading").parentElement!;
+    expect(title).toHaveClass("min-w-[min(10rem,calc(100%-50px))]");
+    expect(title.parentElement).toHaveClass("flex-wrap");
+    const side = screen.getByTestId("ask-step-tag").parentElement!;
+    expect(side).toContainElement(screen.getByTestId("ask-time-left"));
+    expect(side.parentElement).toBe(title.parentElement);
+  });
+
+  it("the time left appears within ten seconds of the last five minutes, also after a Mac slept or its clock was set back", () => {
+    vi.useFakeTimers();
+    try {
+      const start = new Date("2026-12-23T10:00:00Z").getTime();
+      vi.setSystemTime(start);
+      step(<AskCard who="kit.whoArslan" title="x" expiresAt={start + 1_800_000} onAllow={noop} onDecline={noop} />);
+      expect(screen.queryByTestId("ask-time-left")).toBeNull();
+      vi.setSystemTime(start + 1_600_000);                               // slept: the clock moved on, the timers did not
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(screen.getByTestId("ask-time-left")).toBeInTheDocument();
+      vi.setSystemTime(start);                                           // set back: far from the end again
+      act(() => { vi.advanceTimersByTime(1_000); });
+      expect(screen.queryByTestId("ask-time-left")).toBeNull();
+      act(() => { vi.advanceTimersByTime(1_510_000); });
+      expect(screen.getByTestId("ask-time-left")).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+it("a command let out of the sandbox says in the conversation what that means", () => {
+  step(<RunCommandCard callId="c" pretty="npm publish" summary={serverSummary("npm publish")} sandbox="outside" permKind="outside" options={["once"]} onConfirm={noop} onCancel={noop} />);
+  expect(screen.getByTestId("runcmd-sandbox-note")).toHaveTextContent("runcmd.sandboxOutsideNote");
+});
+
 describe("a write card", () => {
   const write = (props: Partial<Parameters<typeof WorkspaceWriteCard>[0]> = {}) => {
     const onConfirm = vi.fn();
@@ -97,6 +132,12 @@ describe("a write card", () => {
     expect(plain(screen.getByRole("heading"))).toBe('cards.write.edit:{"file":"plan.md"}');
   });
 
+  it("keeps the file's and the folder's names apart from the words around them, direction marks and all", () => {
+    write({ path: "notes/a\u202Egpj.md", workspace: "/Users/me/W\u202Eork" });
+    expect(screen.getByRole("heading").textContent).toBe('cards.write.write:{"file":"\u2068agpj.md\u2069"}');
+    expect(Array.from(screen.getByTestId("ask-facts").querySelectorAll("dd"), (d) => d.textContent)).toEqual(["\u2068notes/agpj.md\u2069", "\u2068/Users/me/Work\u2069"]);
+  });
+
   it("one that undo cannot put back is an act that cannot be taken back: red, No focused, no Cmd+Enter; a click still answers", () => {
     const onConfirm = write({ noUndo: true, options: ["once"] });
     expect(plain(screen.getByRole("heading"))).toBe('cards.write.replace:{"file":"plan.md"}');
@@ -111,20 +152,32 @@ describe("a write card", () => {
 });
 
 describe("a schedule card", () => {
-  const schedule = (when: string) => step(<ScheduleGrantCard callId="s" name="Email digest" when={when} prompt="Read the mail" options={["once"]}
+  const schedule = (when: string, name = "Email digest") => step(<ScheduleGrantCard callId="s" name={name} when={when} prompt="Read the mail" options={["once"]}
     onConfirm={noop} onCancel={noop} />);
 
-  it("says what runs and how often; a cron line is left as it is, on a row of its own", () => {
+  it("says what runs, and how often in a row of its own; a cron line is left as it is there", () => {
     schedule("every: 86400");
     expect(plain(screen.getByRole("heading"))).toContain("cards.schedule.title:");
     expect(plain(screen.getByRole("heading"))).toContain("schedgrant.every_day");
-    expect(screen.queryByTestId("ask-facts")).toBeNull();
+    expect(screen.getByTestId("ask-facts")).toHaveTextContent("cards.schedule.whenschedgrant.every_day");
     cleanup();
     schedule("cron: 0 9 * * 1-5");
     expect(plain(screen.getByRole("heading"))).toBe('cards.schedule.titleCron:{"name":"Email digest","when":"cron: 0 9 * * 1-5"}');
     expect(screen.getByTestId("ask-facts")).toHaveTextContent("cron: 0 9 * * 1-5");
     expect(screen.getByTestId("schedule-prompt")).toHaveTextContent("Read the mail");
     expect(screen.getByTestId("schedule-unattended")).toBeInTheDocument();
+  });
+
+  it("a name that imitates or pushes away how often it runs can do neither: it is kept apart, cut in the middle, and the row says it", () => {
+    schedule("every: 3600", "Digest\u202E” every day");
+    expect(screen.getByRole("heading").textContent).toContain('"name":"\u2068Digest” every day\u2069"');
+    expect(screen.getByTestId("ask-facts").textContent).toBe("cards.schedule.whenschedgrant.every_hour:{\"count\":1}");
+    cleanup();
+    schedule("every: 3600", `Start ${"x".repeat(400)} end`);
+    const title = plain(screen.getByRole("heading"));
+    expect(title).toMatch(/"name":"Start x+…x+ end"/);
+    expect(title.length).toBeLessThan(220);
+    expect(screen.getByTestId("ask-facts")).toHaveTextContent("schedgrant.every_hour");
   });
 });
 
@@ -150,6 +203,9 @@ describe("how long a yes lasts", () => {
   it("a new scheduled task's yes says it is created, never that something is allowed once", () => {
     step(<ScheduleGrantCard callId="s" name="Digest" when="every: 86400" options={["once", "conversation"]} onConfirm={noop} onCancel={noop} />);
     expect(screen.getByTestId("schedule-allow")).toHaveTextContent("cards.schedule.yes");
+    // "Just once" under "Run it every day" would read as one run.
+    expect(screen.getByTestId("schedule-choice-once").closest("label")!.textContent).toBe("cards.schedule.once");
+    expect(screen.getByTestId("schedule-choice-once")).toHaveAttribute("aria-label", "cards.schedule.once. cards.schedule.onceLine");
     expect(screen.getByTestId("schedule-choice-line")).toHaveTextContent("cards.schedule.onceLine");
     fireEvent.click(screen.getByTestId("schedule-choice-conversation"));
     expect(screen.getByTestId("schedule-allow")).toHaveTextContent("cards.schedule.yesChat");
@@ -162,6 +218,15 @@ describe("how long a yes lasts", () => {
   });
 });
 
+it("a kind named like a built-in of the language is only a kind with no words of its own", () => {
+  for (const kind of ["constructor", "toString", "__proto__"]) {
+    step(<ActionApprovalCard kind={kind} target="x" detail="" title="Do it?" options={["once"]} onConfirm={noop} onCancel={noop} />);
+    expect(screen.getByRole("heading")).toHaveTextContent("Do it?");
+    expect(screen.getByTestId("action-card").querySelector("svg.lucide-circle-question-mark")).not.toBeNull();
+    cleanup();
+  }
+});
+
 describe("a script card", () => {
   const script = (detail: string) => step(<ActionApprovalCard kind="mac_script" target="Notes" detail={detail} permKind="opaque" options={["once"]} onConfirm={noop} onCancel={noop} />);
   const tinted = () => Array.from(screen.getByTestId("ask-code").querySelectorAll("[data-tint]"), (l) => l.textContent);
@@ -170,6 +235,11 @@ describe("a script card", () => {
     script(["tell app", "a", "b", "c", "d", "e", "f", "delete x", "send y", "end"].join("\n"));
     expect(screen.getByTestId("ask-risk").textContent).toMatch(/"what\\":\\"kit\.risk\.delete\\",\\"lines\\":\\"8.*kit\.risk\.send\\",\\"lines\\":\\"9/);
     expect(tinted()).toEqual(["8delete x", "9send y"]);
+    // Nor below a scroll of the box's own: it is as tall as its lines. A script with nothing named keeps its height.
+    expect(screen.getByTestId("ask-code").className).not.toMatch(/max-h|overflow/);
+    cleanup();
+    script("a\nb");
+    expect(screen.getByTestId("ask-code")).toHaveClass("max-h-64", "overflow-auto");
   });
 
   it("says that part of it can't be read, in the same place and weight, whatever else was found", () => {
