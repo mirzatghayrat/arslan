@@ -423,7 +423,11 @@ class MemoryRepository:
 
     async def _as_said(self, entry, asked: bool):
         """The user typed or asked for the very words this entry already has: they are theirs from now on, whoever
-        wrote them first (`MemoryRevision.origin`). Nothing else about it changes."""
+        wrote them first (`MemoryRevision.origin`). Nothing else about it changes, so it stays theirs after an undo of
+        that turn too, which gives a note no more weight than words they typed.
+        DELETE-BY: cut 2 of docs/specs/2026-12-22-saving-notes.md (docs/sessions.md, section 9): there, asking for a
+        note's words makes a new version with the same text, the user's origin and their message as its source, and an
+        undo drops it like any other."""
         if asked:
             await self.db.execute(update(MemoryRevision).where(MemoryRevision.id == entry.current_revision_id)
                                   .values(origin=OWNER))
