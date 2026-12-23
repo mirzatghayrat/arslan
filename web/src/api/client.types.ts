@@ -132,6 +132,8 @@ export interface RunCheckpoint {
   kept?: Record<"renamed" | "maybe" | "over",
     { folder: string; path: string; from: string | null; later?: boolean; waits?: boolean; tick?: string }[]>;
   kept_counts?: Record<"renamed" | "maybe" | "over", number>;
+  /** What the delete tool moved to the Trash, in this turn and in the later ones that go back with it. */
+  to_trash?: TrashedItem[];
   conversation: boolean;
   /** Why the conversation can't be undone: none | job | not_own_turn | already | summarised | running | finishing. */
   reason: string | null;
@@ -161,6 +163,11 @@ export interface TurnUndone {
   runs?: UndoneRun[];
 }
 
+/** One item the delete tool moved to the Trash, by its whole path. `in_trash`: whether it is there now. `undo`: how much of it
+ *  the saved copy brings back. */
+export interface TrashedItem { path: string; trash: string; is_folder: boolean; at: string;
+  in_trash: "there" | "gone" | "unknown"; undo: "whole" | "part" | "none" }
+
 /** v0.1.66: one run an undo put back. `trash`: every version it moved to the Trash, by its name there. */
 export interface UndoneRun { run_id: number; trash?: Record<string, string>; left?: string[]; failed?: string[];
   /** a version that couldn't come back: its place in the Trash */
@@ -177,6 +184,8 @@ export interface UndoneRun { run_id: number; trash?: Record<string, string>; lef
   again?: string[];
   /** a version in the Trash (by its name there) that may be the only copy of a file that wasn't saved */
   only_copy?: Record<string, string | null>;
+  /** what the delete tool moved in it */
+  to_trash?: TrashedItem[];
   kept_whole?: { paths: string[]; changed_since: string[]; copy_changed: string[] }[] }
 
 /** INB7-c3: GET /runs/{id}/changes. `state`: running (not ended), finishing (ended, not recorded yet), kept (`paths` an undo can

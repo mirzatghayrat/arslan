@@ -580,6 +580,13 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.68: the delete tool's judge on the Mac's own disk: the working folder in another letter case is the same folder, and
+# a disk that can't refuse to replace an item is refused.
+["server/test_move_to_trash_judge.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # v0.1.66 (#1161): Arslan's moves to the Trash rename once and never move back; the folder swaps, the races and the
 # disk images run under real seatbelt, renamex_np and hdiutil, which exist only on macOS.
 ["server/test_movers_once_1161.py"]

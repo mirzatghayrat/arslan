@@ -35,7 +35,8 @@ from server.db.task_models import CompanionTask, TaskAttempt, TaskEvent
 from server.orchestrator.answer_salvage import _blocked_kind
 from server.orchestrator.run_trace import COMMAND_TOOLS
 from server.run_kinds import USER_RUN_KINDS
-from server.services import approvals, artifact_store, background_jobs, checkpoints, phone_ids, run_process, sub_sessions
+from server.services import (approvals, artifact_store, background_jobs, checkpoints, move_to_trash, phone_ids, run_process,
+                             sub_sessions)
 from server.services.card_purpose import shown_words
 from server.services.phone_reads import one_line
 from server.services.phone_stats import ASKED, _local_day, _utc, clean_text
@@ -553,11 +554,12 @@ async def detail(db, run_id: int) -> dict | None:
     failed = {step.id: step for step in (await db.execute(select(RunStep).where(RunStep.id.in_(
         [step.id for part in (run, *task.summaries) for step in steps[part.id] if not step.ok])))).scalars()}
     memories = await _memories(db, parts)
-    return await asyncio.to_thread(_detail, task, origin, attempts, held, calls, steps, events, failed, memories)
+    trashed = await move_to_trash.rows(db, parts, copy_kept=True)
+    return await asyncio.to_thread(_detail, task, origin, attempts, held, calls, steps, events, failed, memories, trashed)
 
 
 def _detail(task: Task, origin: str, attempts: dict[int, tuple[str, dict | None]], held: dict[int, list[dict]], calls: list,
-            steps: dict[int, list[Step]], events: list, failed: dict[int, RunStep], memories: list[dict]) -> dict:
+            steps: dict[int, list[Step]], events: list, failed: dict[int, RunStep], memories: list[dict], trashed: list[dict]) -> dict:
     run, parts = task.run, {part.id: part for part in task.parts}
     helpers = defaultdict(Money)
     for call in calls:
@@ -590,7 +592,7 @@ def _detail(task: Task, origin: str, attempts: dict[int, tuple[str, dict | None]
     recorded = _recorded(run)
     return {**row, "title": _title(run.asked), "time": _time(row, run, asked, fails),
             "made": {"total": len(items), "items": items[:LIST_MAX]},
-            "changed": {**changed, "outside": _outside(parts, steps, asked)}, "undo": undo,
+            "changed": {**changed, "trashed": _trashed(trashed, steps), "outside": _outside(parts, steps, asked)}, "undo": undo,
             "moments": _first_moments(moments), "moments_total": len(moments),
             "steps": {"recorded": recorded, "total": counts[run.id][0] if recorded else None,
                       "failed": counts[run.id][1] if recorded else None},
@@ -879,6 +881,14 @@ def _changed(task: Task, files: dict[int, dict], steps: dict[int, list[Step]]) -
         return {**_capped(items), **({} if items or complete else {"count": None})}
     return undo[:LIST_MAX], {
         "complete": complete, "created": listed(paths["made"]), "edited": listed(paths["edited"]),
-        "deleted": listed(paths["deleted"]), "no_copy": listed(no_copy),
-        # The delete tool's place: what it moved to the Trash. Nothing does yet, so none.
-        "trashed": _capped([])}
+        "deleted": listed(paths["deleted"]), "no_copy": listed(no_copy)}
+
+
+def _trashed(rows: list[dict], steps: dict[int, list[Step]]) -> dict:
+    """What the delete tool moved to the Trash, by its own rows. `count` is None where a run has none though it moved some, or
+    may have: they went with its details, or with its conversation."""
+    known = {row["run_id"] for row in rows}
+    unknown = any(step.tool == "move_to_trash" and (step.ok or step.erased)
+                  for part, found in steps.items() if part not in known for step in found)
+    items = [{"run_id": row["run_id"], "path": row["path"] + "/" * row["is_folder"], "in_trash": row["in_trash"]} for row in rows]
+    return {**_capped(items), **({"count": None} if unknown else {})}

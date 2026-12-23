@@ -3,6 +3,7 @@ its own row, undo and the progress page read those rows, and erasing a run's det
 `judge()`'s: test_move_to_trash_judge.py."""
 import asyncio
 import os
+import shutil
 import sqlite3
 import time
 from datetime import datetime, timedelta
@@ -14,7 +15,7 @@ from sqlalchemy import create_engine, inspect, select
 from server import config
 from server.api import runs as runs_api
 from server.db import session as db_session
-from server.db.models import Run, TrashedItem
+from server.db.models import Run, RunStep, TrashedItem
 from server.orchestrator import answer_rules, command_gate, tool_gates
 from server.registry import tool_defs
 from server.registry.executors import EXECUTORS
@@ -375,6 +376,31 @@ async def test_undo_brings_a_file_and_a_folder_back_without_a_tick(top, home):
     assert (home / ".Trash" / "notes.md").exists()                      # Arslan takes nothing out of the Trash
 
 
+async def test_a_run_that_only_deleted_and_has_no_copy_left_is_expired_not_empty(top):
+    run_id = await _run()
+    async with db_session.AsyncSessionLocal() as db:
+        db.add(RunStep(run_id=run_id, seq=0, kind="tool_call", ref={"tool": "move_to_trash", "ok": True}, detail={}))
+        await db.commit()
+    await _call(run_id, "notes.md")
+    await _ended(run_id)
+    assert (await _changes(run_id))["state"] == "kept"
+    shutil.rmtree(checkpoints.root_dir() / str(run_id))
+    assert (await _changes(run_id))["state"] == "expired"
+
+
+async def test_the_undo_box_shows_a_later_turns_items_too_since_that_one_is_undone_first(top, home):
+    first = await _run()
+    await _call(first, "notes.md")
+    await _ended(first)
+    (top / ".env").write_text(SECRET)
+    second = await _run()
+    await _call(second, ".env")
+    await _ended(second)
+    box = await _checkpoint(first)
+    assert box["later"] == [second]
+    assert [(Path(row["path"]).name, row["undo"]) for row in box["to_trash"]] == [("notes.md", "whole"), (".env", "none")]
+
+
 @pytest.mark.parametrize("name", [".env", "credentials", "server.key"])
 async def test_a_file_that_was_never_copied_is_in_the_trash_and_undo_says_where(top, home, name):
     """The owner's case: `rm` on a file no copy is kept of loses it; the tool doesn't, and what can't come back by undo
@@ -477,6 +503,7 @@ async def _three_runs() -> tuple[int, int, int]:
     other = await _run(conversation_id="c2")
     mine = await _run()
     async with db_session.AsyncSessionLocal() as db:
+        (await db.get(Run, old)).status = "done"
         db.add_all([TrashedItem(run_id=run_id, path=f"/made-up/{run_id}", trash_path="/made-up/.Trash/x", inode="1",
                                 is_folder=False, confirmed=True, copy="none") for run_id in (old, other, mine)])
         await db.commit()
@@ -504,6 +531,53 @@ async def test_the_retention_sweep_takes_the_old_runs_rows(top):
     old, other, mine = await _three_runs()
     await run_redact.sweep(30)
     assert await _runs_with_rows() == {other, mine}
+
+
+async def test_a_run_erased_while_it_goes_on_still_moves_items_and_their_rows_go_when_it_ends(top, home):
+    run_id = await _run()
+    await _call(run_id, "notes.md")
+    await run_redact.redact_run(run_id)
+    assert await _rows() == []
+    assert (await _call(run_id, "sub"))["ok"] and (home / ".Trash" / "sub").exists() and len(await _rows()) == 1
+    await _ended(run_id)
+    await run_redact.ended(run_id)
+    assert await _rows() == []
+
+
+async def test_a_run_that_is_over_and_erased_moves_nothing_more(top):
+    """A stopped call still settles the item it was at. Nothing goes to the Trash without a row, and none may be written."""
+    run_id = await _run()
+    await _ended(run_id)
+    await run_redact.redact_run(run_id)
+    out = await _call(run_id, "notes.md")
+    assert out["items"][0]["result"] == "not moved" and (top / "notes.md").exists() and await _rows() == []
+
+
+async def test_an_item_whose_row_is_erased_while_it_looks_for_a_free_name_stays(top, home, monkeypatch):
+    real = delete_to_trash.into_trash
+    (home / ".Trash" / "notes.md").write_text("an older one")
+
+    def erased_meanwhile(*args, **kw):
+        with sqlite3.connect(top.parent / "ft.db") as db:
+            db.execute("DELETE FROM trashed_items")
+        db.close()
+        return real(*args, **kw)
+    monkeypatch.setattr(delete_to_trash, "into_trash", erased_meanwhile)
+    out = await _call(await _run(), "notes.md")
+    assert out["items"][0]["result"] == "not moved" and (top / "notes.md").exists() and await _rows() == []
+
+
+async def test_whether_a_row_may_be_written_is_asked_with_the_database_held(top, tmp_path, monkeypatch):
+    """An erase or a delete that comes between the question and the commit would miss the row."""
+    asked = []
+
+    def deleted(*_args):
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            sqlite3.connect(tmp_path / "ft.db", timeout=0).execute("BEGIN IMMEDIATE")
+        asked.append(1)
+        return False
+    monkeypatch.setattr(sub_sessions, "is_deleted", deleted)
+    assert (await _call(await _run(), "notes.md"))["ok"] and asked
 
 
 async def test_deleting_a_conversation_takes_its_runs_rows_and_leaves_the_runs(top):
@@ -607,5 +681,5 @@ def test_0111_makes_the_table_the_model_describes_once(tmp_path):
                 look.get_indexes("trashed_items"),
                 [(k["referred_table"], k["options"]) for k in look.get_foreign_keys("trashed_items")])
     assert shape(old) == shape(new)
-    assert runner.MIGRATIONS[-1][0] == "0111"
+    assert dict(runner.MIGRATIONS)["0111"] is upgrade_sync
     old.dispose(), new.dispose()

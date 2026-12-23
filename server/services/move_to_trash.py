@@ -313,18 +313,27 @@ def _move(item: Judged, name: str) -> Path:
 
 async def _planned(row: int | None, run_id: int | None, item: Judged, place: Path, copy: str) -> int:
     """The row of an item about to move to `place`: a new one, or `row` with its new place. Raises when it can't be
-    written, also for a run whose conversation was deleted while it ran: nothing of it is written any more."""
+    written, also for a run that is over and erased, or whose conversation was deleted: nothing of it is written any more.
+    (One erased while it goes on may still move items; their rows go when it ends, `run_redact.ended`.)"""
+    from server.services import run_redact
     async with db_session.AsyncSessionLocal() as db:
         if row is not None:
-            await db.execute(update(TrashedItem).where(TrashedItem.id == row).values(trash_path=str(place)))
+            moved = await db.execute(update(TrashedItem).where(TrashedItem.id == row).values(trash_path=str(place)))
             await db.commit()
+            if not moved.rowcount:
+                raise LookupError("its row was erased")
             return row
         run = await db.get(Run, run_id) if run_id is not None else None
-        if run is None or sub_sessions.is_deleted(run.conversation_id, None):
-            raise LookupError("its run, or the run's conversation, isn't there any more")
+        if run is None:
+            raise LookupError("its run isn't there any more")
+        conversation = run.conversation_id
         new = TrashedItem(run_id=run_id, path=str(item.path), trash_path=str(place), inode=str(item.ident[1]),
                           is_folder=item.is_folder, confirmed=False, copy=copy)
         db.add(new)
+        await db.flush()        # takes the write lock: an erase or a delete is over by now, or will find the row
+        if sub_sessions.is_deleted(conversation, None) or (
+                run_redact.was_erased(run_id) and not run_redact.erased_going(run_id)):
+            raise LookupError("its details were erased, or its conversation deleted")
         await db.commit()
         return new.id
 
@@ -340,16 +349,16 @@ async def _settled(statement) -> None:
         logger.warning("move_to_trash: a row couldn't be brought up to date", exc_info=True)
 
 
-async def rows(db, run_id: int, *, copy_kept: bool) -> list[dict]:
-    """What this run moved to the Trash, for the undo box and the progress page. `in_trash`: whether it is there now
+async def rows(db, run_ids: Iterable[int], *, copy_kept: bool) -> list[dict]:
+    """What these runs moved to the Trash, for the undo box and the progress page. `in_trash`: whether it is there now
     ("there", "gone", or "unknown"), looked up now and never stored. `undo`: how much of it undo can bring back
-    ("whole", "part", "none"); `copy_kept`: the run's saved copy is still there."""
+    ("whole", "part", "none"); `copy_kept`: the runs' saved copies are still there."""
     from server.services.run_process import utc
-    found = (await db.execute(select(TrashedItem).where(TrashedItem.run_id == run_id)
+    found = (await db.execute(select(TrashedItem).where(TrashedItem.run_id.in_(run_ids))
                               .order_by(TrashedItem.id))).scalars().all()
 
     def read() -> list[dict]:
-        return [{"path": row.path, "trash": row.trash_path, "is_folder": row.is_folder,
+        return [{"run_id": row.run_id, "path": row.path, "trash": row.trash_path, "is_folder": row.is_folder,
                  "at": utc(row.moved_at), "in_trash": state,
                  "undo": row.copy if copy_kept else "none"} for row in found if (state := _in_trash(row))]
     return await asyncio.to_thread(read)

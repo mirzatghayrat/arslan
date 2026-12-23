@@ -53,13 +53,18 @@ def test_a_file_and_a_folder_in_the_work_folder_are_inside(home):
 
 
 def test_another_spelling_of_the_work_folder_is_the_same_folder(home):
-    """By identity: the work folder through a link, and in another letter case where the disk ignores it."""
+    """By identity: the work folder through a link."""
     put(home / "work" / "a.txt")
     (home / "alias").symlink_to(home / "work")
     assert one(home / "work", home / "alias" / "a.txt").verdict == INSIDE
-    if (home / "WORK").exists():
-        item = one(home / "work", home / "WORK" / "A.TXT")
-        assert (item.verdict, item.rel) == (INSIDE, "a.txt")        # the disk's own name
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mac's disk ignores letter case, Linux's doesn't")
+def test_another_letter_case_of_the_work_folder_is_the_same_folder(home):
+    put(home / "work" / "a.txt")
+    item = one(home / "work", home / "WORK" / "A.TXT")
+    assert (item.verdict, item.rel) == (INSIDE, "a.txt")            # the disk's own name
 
 
 def test_a_link_is_the_item_itself_and_a_folder_reached_by_one_is_where_it_really_is(home):
@@ -288,6 +293,7 @@ def test_a_disk_without_a_trash(home, monkeypatch):
         assert item.verdict == REFUSED and "no Trash" in item.why and item.path == path
 
 
+@pytest.mark.macos
 @pytest.mark.skipif(sys.platform != "darwin", reason="Linux has no exclusive rename to ask about")
 def test_a_disk_whose_rename_could_replace_an_item(home, monkeypatch):
     path = put(home / "work" / "a.txt")

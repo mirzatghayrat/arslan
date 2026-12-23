@@ -6,7 +6,7 @@ import { useArslanStore } from "../../stores/arslanStore";
 import { Button, Dialog, toast } from "../kit";
 import { isolate } from "../CapabilitySwitches";
 import { formatUiDateTime } from "../../lib/localeFormatting";
-import { Names, OPEN_ROWS, StayedLines, useUndoResult, whatStayed, type Failed, type Stayed } from "./UndoResult";
+import { Names, onlyInTrash, OPEN_ROWS, StayedLines, useUndoResult, whatStayed, type Failed, type Stayed } from "./UndoResult";
 
 /** S3b: a conversation was taken back; `detail` is the undo's result with the conversation's history now
  * (App replaces the open conversation's messages with it). */
@@ -299,6 +299,7 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
         </> : info.exists && info.saved === false && notSaved.length > 0
           ? <Names text="process.undoNothingSaved" names={notSaved} id="undo-nothing-saved" className={line} />
           : <p className={line}>{info.running ? why("running") : info.restored_at ? why("already") : t("process.undoNoFiles")}</p>}
+        <Names text="process.undoToTrash" names={onlyInTrash(info.to_trash).map(isolate)} id="undo-to-trash" className={line} />
         {/* #1258: a file written outside the folders saved for the turn (a command let out of the sandbox) is never
             saved, so say so rather than leave a 0/0 to explain itself. */}
         <p className={line} data-testid="undo-work-folder-only">{t("process.undoWorkFolderOnly")}</p>

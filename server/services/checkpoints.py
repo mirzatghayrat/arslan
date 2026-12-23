@@ -1,7 +1,7 @@
 """S3 (v0.1.63): a turn's file changes can be undone (card S3; ⓪Plan's answers in the S3 plan).
 
 Before this, nothing kept the OLD contents: `file_tools._snapshot_write` stores what a run wrote, as a
-deliverable. Now the first write_file, edit_file or run_command of a run (one Run, `execution_context`)
+deliverable. Now the first write_file, edit_file, run_command or move_to_trash of a run (one Run, `execution_context`)
 saves the working folder first, once; the earliest copy is the one an undo goes back to.
 
 - **Where:** `<data dir>/checkpoints/<run_id>/`: a `manifest.json` and one copy per folder. The data
@@ -115,7 +115,7 @@ _met: dict[int, set[int]] = {}
 #: Each path says how sure it is that the turn wrote it (`by`), and that decides the default:
 #: - CERTAIN, "certainly written by this turn", ticked and undone by default: only `wrote` (write_file/edit_file
 #:   claimed it) and, for a saved file, `named` (a command's output by the reads table, `_read_command`, that changed
-#:   during that command's own run: a deletion by its nearest folder's last change);
+#:   during that command's own run: a deletion by its nearest folder's last change; or what the delete tool moved);
 #: - `changed`, "changed while this turn ran (not undone)": everything else (a launchd job's files, a clone, the user's
 #:   own edits). Listed, unticked, left as it is unless the user ticks it. Worded as when it changed, never as who.
 #: A new file is certain only when it is still exactly a version that write_file or edit_file left, made where nothing

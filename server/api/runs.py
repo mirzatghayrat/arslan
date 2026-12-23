@@ -505,8 +505,9 @@ async def run_checkpoint(run_id: int, full: bool = Query(False), db: AsyncSessio
         raise HTTPException(404, detail={"code": "run_not_found"})
     # v0.1.66: `full`, every path the undo puts back named (the box's "and N more").
     saved = checkpoints.summary(run_id, checkpoints.not_before(run), full)
-    return {**saved, "to_trash": await move_to_trash.rows(db, run_id, copy_kept=bool(saved.get("saved"))),
-            **await turn_undo.preview(run_id)}
+    # The later runs' too: undoing this one undoes them first.
+    moved = await move_to_trash.rows(db, (run_id, *saved.get("later", ())), copy_kept=bool(saved.get("saved")))
+    return {**saved, "to_trash": moved, **await turn_undo.preview(run_id)}
 
 
 @router.get("/runs/{run_id}/changes")
@@ -528,9 +529,9 @@ async def run_changes(run_id: int, db: AsyncSession = Depends(get_session)) -> d
         raise HTTPException(404, detail={"code": "run_not_found"})
     base = {"undone": False, "paths": [], "conversation_id": run.conversation_id}
     if run.status == "recording":
-        return {"state": "running", **base, "to_trash": await move_to_trash.rows(db, run_id, copy_kept=True)}
+        return {"state": "running", **base, "to_trash": await move_to_trash.rows(db, (run_id,), copy_kept=True)}
     state, found = await asyncio.to_thread(checkpoints.state, run_id, checkpoints.not_before(run))
-    base["to_trash"] = await move_to_trash.rows(db, run_id, copy_kept=state in ("kept", "none", "finishing"))
+    base["to_trash"] = await move_to_trash.rows(db, (run_id,), copy_kept=state in ("kept", "none", "finishing"))
     if state == "missing":
         tools = (await db.execute(select(RunStep.ref).where(RunStep.run_id == run_id, RunStep.kind == "tool_call"))).scalars()
         # Only a call that ran saves the folder: a failed write_file or edit_file, or a refused command, never does.
@@ -696,7 +697,7 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
         async def put_back() -> dict:
             out = await checkpoints.restore_files(run_id, keep, add)
             for one in out["runs"]:       # what the delete tool moved: what came back, and where the rest is
-                one["to_trash"] = await move_to_trash.rows(db, one["run_id"], copy_kept=True)
+                one["to_trash"] = await move_to_trash.rows(db, (one["run_id"],), copy_kept=True)
             return out
         if body.what == "files":
             return await put_back()
