@@ -56,6 +56,7 @@ import RunReplay from './RunReplay';
 import PushToTalk from './PushToTalk';
 import ConversationToggle from './ConversationToggle';
 import { useConversationMode } from '../hooks/useConversationMode';
+import { useFollowEnd } from '../hooks/useFollowEnd';
 import { preferredVoiceLocale } from '../lib/speech';
 import PastedPictures, { pastedPictures } from './PastedPictures';
 import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachmentImages, attachmentDelivery, attachmentImageBudgetExceeded } from './ComposerAttach';
@@ -391,47 +392,12 @@ export default function OrchestratorChat({
 
   const [replayRunId, setReplayRunId] = useState<number | null>(null);
 
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const stickToBottomRef = useRef(true);
-
-  // When user scrolls up, release the stick. When they scroll back near the bottom, re-engage.
-  const handleScrollContainerScroll = () => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-  };
-
-  // Scroll container to bottom instantly (reliable during streaming).
-  const scrollToBottom = () => {
-    const el = scrollContainerRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  };
-
-  // Observe the size of the scroll container's content so streaming tokens trigger scroll.
+  // The view stays at the end while the user is there (`useFollowEnd`). A message they have just sent takes them there.
+  const { list: scrollContainerRef, follow, onScroll: handleScrollContainerScroll } = useFollowEnd();
   useEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => {
-      if (stickToBottomRef.current) scrollToBottom();
-    });
-    // Observe the first child (the inner content wrapper) if present, else the container itself.
-    const target = el.firstElementChild ?? el;
-    ro.observe(target);
-    return () => ro.disconnect();
-  }, []);
-
-  // When chatHistory gains a new user message (just sent), force stick to bottom.
-  useEffect(() => {
-    const last = chatHistory[chatHistory.length - 1];
-    if (last?.sender === 'user') {
-      stickToBottomRef.current = true;
-      scrollToBottom();
-    } else if (stickToBottomRef.current) {
-      scrollToBottom();
-    }
+    follow(chatHistory[chatHistory.length - 1]?.sender === 'user');
     // llmError: its notice sits in this scroller and changes no message, and SMART-3's way out of a failed model is in it.
-  }, [chatHistory, llmError]);
-
+  }, [chatHistory, llmError, follow]);
 
   // 0.1.60: first things to try, from what the first run turned on — until the first message.
   const [firstTasks, setFirstTasks] = useState<FirstTasks | null>(readFirstTasks);
@@ -1018,12 +984,13 @@ export default function OrchestratorChat({
             before the first token). thinking stays true until stream_chunk clears
             it, so the dots show through the blank gap. */}
         {(thinking || liveStreaming) && (
-          <div className="flex gap-3 items-start py-2 select-none">
+          <div data-live className="flex gap-3 items-start py-2 select-none">
             <BrandMark alt="Arslan" className="w-7 h-7 object-contain select-none shrink-0" draggable={false} />
             {/* LiveActivity carries its own motion (✳ pulse + per-step spinner) — the old
                 bouncing-dots trio beside it was redundant noise (user-flagged). */}
             {/* 0.1.58 §1: no box — the steps sit where the reply will be. */}
-            <div className="py-1">
+            {/* All the width there is: a card in it (`kit/AskCard`) takes its own from here, never the other way round. */}
+            <div className="min-w-0 flex-1 py-1">
               {stalled ? (
                 /* HX-4/A1: >90s without any runtime frame — everything goes still.
                    Static muted marker, no spinner/pulse/scramble. */
@@ -1038,12 +1005,12 @@ export default function OrchestratorChat({
         )}
         {/* 0.1.59: a message sent while a reply runs waits its turn — said, not lost. */}
         {queued && (
-          <p className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="queued-notice">
+          <p data-live className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="queued-notice">
             {t('working.queued')}</p>
         )}
         {/* 0.1.63 K9b: …or it was added to the reply that is running, which reads it at its next step. */}
         {inserted && !queued && (
-          <p className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="inserted-notice">
+          <p data-live className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="inserted-notice">
             {t('working.inserted')}</p>
         )}
 
