@@ -802,9 +802,14 @@ async def test_a_job_keeps_its_turns_steer_and_stops_at_the_next_turn(memory, po
         assert line not in prompt
 
 
-async def test_a_job_with_no_later_turn_reads_the_history_as_before(memory, post_turn, monkeypatch):
-    """The ordinary path: what `assemble_working_context` holds, so a summarized message isn't read again."""
-    await _said(memory, "A message summarized away")
+async def test_a_message_no_call_has_read_is_read_after_it_was_summarized(memory, post_turn, monkeypatch):
+    """v0.1.69: what is read goes by the mark, not by the window a summary shortens."""
+    from server.services import memory_history
+    await _said(memory, "A message read and summarized away")
+    async with memory() as session:
+        await memory_history.pass_over(session, CID)
+        await session.commit()
+    await _said(memory, "A message summarized away unread")
     mine = await _said(memory, "My own message")
 
     async def after_a_summary(conversation_id, **kwargs):
@@ -812,7 +817,7 @@ async def test_a_job_with_no_later_turn_reads_the_history_as_before(memory, post
     monkeypatch.setattr(turn_memory, "assemble_working_context", after_a_summary)
     with pc.bind(_ctx(source_message_id=mine)):
         await turn_facts.extract(CID, "My own message")
-    assert "summarized away" not in post_turn.prompts[0]
+    assert post_turn.prompts[0].endswith("Not read yet:\n- A message summarized away unread\n- My own message")
 
 
 async def test_a_message_that_had_nothing_to_list_still_teaches(memory, post_turn, monkeypatch):

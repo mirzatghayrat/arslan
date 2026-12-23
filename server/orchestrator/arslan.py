@@ -464,6 +464,9 @@ async def _after_turn(conversation_id: str, user_message: str, emit: EventSink, 
                 with personal_context.bind(context) if context is not None else contextlib.nullcontext():
                     await turn_facts.capture(conversation_id, user_message, _quiet(emit, reply_id),
                                              recheck=recheck if turn_context is not None else None)
+            elif context is not None and (context.no_memory or context.no_learning):
+                with personal_context.bind(context):
+                    await turn_facts.pass_over(conversation_id)
             await memory.maybe_compact(conversation_id, budget=budget)
     except Exception as exc:  # noqa: BLE001 — a post-turn job never surfaces anywhere
         logger.warning("post-turn job failed for %s: %s", conversation_id, type(exc).__name__)
