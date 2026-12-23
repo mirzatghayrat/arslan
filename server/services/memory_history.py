@@ -1,4 +1,5 @@
 """Deletion-aware model history. Display history remains untouched."""
+import logging
 from datetime import datetime
 
 from sqlalchemy import Integer, String, and_, cast, delete, exists, func, insert, literal, or_, select, update
@@ -7,6 +8,8 @@ from server.db import session as db_session
 from server.db.models import (
     ArslanMessage, ArslanSummary, CompanionTask, MemoryDeletion, MemoryRead, MemoryStoreState, MemorySuppression,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def suppressed_message():
@@ -130,11 +133,13 @@ async def mark_read(db, conversation_id: str, newest: int) -> None:
 
 async def pass_over(db, conversation_id: str, before: int | None = None) -> None:
     """What the user said here so far (`before`: only what came before that message) and no call has read never is: it
-    was said while learning was off. A row for each message, which also keeps it out of the context
-    (`passed_over`)."""
+    was said while learning was off, or before it was and no call could read it. A row for each message, which also
+    keeps it out of the context (`passed_over`)."""
     said = [ArslanMessage.id > await read_to(db, conversation_id)]
-    await _read(db, and_(*said, *([ArslanMessage.id < before] if before is not None else [])), conversation_id,
-                passed=True)
+    given_up = await _read(db, and_(*said, *([ArslanMessage.id < before] if before is not None else [])),
+                           conversation_id, passed=True)
+    if given_up:
+        logger.info("memory reads: %d messages are never read, learning is or was off", given_up)
 
 
 def passed_over():
@@ -144,13 +149,14 @@ def passed_over():
         MemoryRead.passed))
 
 
-async def _read(db, which, conversation_id: str, *, passed: bool = False) -> None:
+async def _read(db, which, conversation_id: str, *, passed: bool = False) -> int:
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-    await db.execute(sqlite_insert(MemoryRead).from_select(
+    done = await db.execute(sqlite_insert(MemoryRead).from_select(
         ["conversation_id", "read_to", "passed"], select(
             ArslanMessage.conversation_id, ArslanMessage.id, literal(passed)).where(
             ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user", which))
         .on_conflict_do_nothing())
+    return done.rowcount
 
 
 async def unread_from(db, conversation_id: str, first: int) -> None:

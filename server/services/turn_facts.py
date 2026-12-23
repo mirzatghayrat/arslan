@@ -13,7 +13,8 @@ Same cheap model and slot as the router used (`router_config_id`, else role
 What it is shown is the rule for where a note comes from (v0.1.69, docs/specs/2026-12-22-saving-notes.md, 2 and 3):
 the user's messages no call has read yet, as the source; those read before, as context; and the notes that hold the
 user's own words. Never a reply, a tool's result or a note Arslan wrote. How far it has read is kept per conversation
-(`memory_history.read_to`) and moves only when a call answered and what it named is saved.
+(`memory_history.read_to`) and moves only when a call answered and the facts it named are saved. The practices it
+named are given to a job of their own by then (lessons.capture): one that is lost there is not read again.
 """
 from __future__ import annotations
 
@@ -473,9 +474,10 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
 
 
 async def _mark(conversation_id: str, newest: int | None) -> None:
-    """These messages were read, and what they taught is saved: the next call goes on after them. Not without a
-    trusted context, where nothing was saved. A mark that can't be written only means they are read again (a fact
-    known already is skipped)."""
+    """These messages were read, and the facts in them are saved: the next call goes on after them. Their practices
+    are not waited for: judging them takes seconds, and one that isn't stored in the end (the app quit, the judge
+    failed) is gone. Not without a trusted context, where nothing was saved. A mark that can't be written only means
+    they are read again (a fact known already is skipped)."""
     from server.db import session as db_session
     from server.services import memory_history, personal_context
     if newest is None or personal_context.current() is None:

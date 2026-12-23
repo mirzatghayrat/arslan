@@ -2,8 +2,8 @@
 to where the user's messages count as read.
 
 The source is every message of the user's no call has read yet; what was read is context, and the notes in view are
-those that hold the user's own words. The mark moves when a call answered and what it named is saved. The model is the
-stand-in of test_learning_after_delete: it notices whatever the prompt's source still holds."""
+those that hold the user's own words. The mark moves when a call answered and the facts it named are saved. The model
+is the stand-in of test_learning_after_delete: it notices whatever the prompt's source still holds."""
 import asyncio
 import json
 import logging
@@ -480,6 +480,17 @@ async def test_what_was_said_while_learning_was_off_is_never_read(chat, off):  #
     await _switch(chat.client)
     [after] = await chat(TOWN)
     assert after["content"] == LIVES and source(chat.prompts[-1]) == f"1. {TOWN}"
+
+
+async def test_what_is_given_up_is_counted_in_the_log(chat, monkeypatch, caplog):  # noqa: F811
+    for text in (RENT, "Hello"):
+        await _noticing_fails(monkeypatch, chat, text)
+    with caplog.at_level(logging.INFO, logger=memory_history.logger.name):
+        await _switch(chat.client, no_learning=True)
+        await chat(CELLO)
+        await _switch(chat.client)                                 # nothing said since
+    assert [r.getMessage() for r in caplog.records if "never read" in r.getMessage()] == [
+        "memory reads: 3 messages are never read, learning is or was off"]
 
 
 async def test_another_setting_passes_over_nothing(chat, monkeypatch):  # noqa: F811

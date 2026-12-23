@@ -244,8 +244,11 @@ One store for lessons and experience notes instead of two goes on the W6 list.
   whole answer: the mark moves past all of them, so what one answer may not hold would never be learned. How many
   were dropped above that is logged, without a word of them. Section 3's two facts and one practice a turn come with
   cut 2 and have to be counted the same way.
+- **A practice is not waited for.** The mark moves once the facts are saved; the practices are judged by a job of
+  their own after it. One that is lost there, because the app quit or the judge failed, is not read again.
 - **Learning off.** What was said while learning or memory was off is never read, not as context either, and not
-  after it is switched on again. Stricter than section 3, on purpose: he may have switched it off to say it.
+  after it is switched on again. Stricter than section 3, on purpose: he may have switched it off to say it. The same
+  goes for what fell unread just before the switch; how many messages are given up is logged.
 - **A practice is judged by its own message.** The messages not read yet are numbered, each practice names its
   number, and its kind is tested against that message alone; one that names none is tested against the turn's
   own message. A word such as "from now on" in one message does not lift a one-off in another.
