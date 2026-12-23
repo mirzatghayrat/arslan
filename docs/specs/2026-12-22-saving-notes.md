@@ -231,11 +231,15 @@ One store for lessons and experience notes instead of two goes on the W6 list.
 
 - **Old notes.** As section 2 now says: who brought the words decides, and unclear is not his. The migration changes
   no text and never stops the app from starting; a note whose record cannot be read stays unknown.
-- **Bounds on one reading.** A call reads the newest 20 unread messages at most, fills up to 8 in all with
-  messages read before, and takes 24,000 characters at most beside the turn's own message. What is older or
-  larger goes unread for good. Section 3 said "everything after the mark"; with that, one message that makes every
-  call fail would stop the conversation from teaching. What falls out is logged now and becomes a reason in the
-  receipt in cut 5. Everything said before the upgrade counts as read.
+- **Bounds on one reading.** A call reads the newest 20 unread messages at most, and 24,000 characters of them at
+  most beside the turn's own message, which is never cut. What is older or larger goes unread for good. Section 3
+  said "everything after the mark"; with that, one message that makes every call fail would stop the conversation
+  from teaching. How many fell out, for either reason, is logged now and becomes a reason in the receipt in cut 5.
+  Everything said before the upgrade counts as read.
+- **Bounds on one answer.** Five facts and two practices for each unread message the call was shown, not for the
+  whole answer: the mark moves past all of them, so what one answer may not hold would never be learned. How many
+  were dropped above that is logged, without a word of them. Section 3's two facts and one practice a turn come with
+  cut 2 and have to be counted the same way.
 - **Learning off.** What was said while learning or memory was off is never read, not as context either, and not
   after it is switched on again. Stricter than section 3, on purpose: he may have switched it off to say it.
 - **A practice is judged by its own message.** The messages not read yet are numbered, each practice names its

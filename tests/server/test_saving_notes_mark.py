@@ -19,7 +19,7 @@ from server.services import lessons, memory_history, personal_context as pc, sid
 from server.services.memory_repository import repository
 from tests.server.test_arslan_loop import _LLMResp, _NativeAdapter
 from tests.server.test_learning_after_delete import (  # noqa: F401 — the fixture
-    CID, _live, _noticing_fails, _undo_line, _undo_the_last_turn, chat,
+    CID, NOTICES, _live, _noticing_fails, _undo_line, _undo_the_last_turn, chat,
 )
 
 RENT, CELLO, TOWN = "I rent an allotment", "I play the cello", "I live in Porto"
@@ -154,6 +154,41 @@ async def test_a_message_that_breaks_every_call_does_not_stop_the_rest(chat, mon
     assert any("is left out" in r.getMessage() for r in caplog.records)
     await chat("Thanks")
     assert source(chat.prompts[-1]) == "1. Thanks"
+
+
+SEVEN = {"bakes": "Bakes sourdough", "parrots": "Keeps two parrots", "stamps": "Collects stamps",
+         "marathons": "Runs marathons", "orchids": "Grows orchids", "kites": "Builds wooden kites",
+         "chemistry": "Teaches chemistry"}
+
+
+@pytest.fixture
+def seven(monkeypatch):
+    for word, fact in SEVEN.items():
+        monkeypatch.setitem(NOTICES, word, [fact])
+
+
+async def test_each_message_of_a_reading_has_its_own_room_for_facts(chat, monkeypatch, seven):  # noqa: F811
+    for word in SEVEN:
+        await _noticing_fails(monkeypatch, chat, f"{word} is what I do")
+    assert {fact["content"] for fact in await chat("Thanks")} == set(SEVEN.values())
+
+
+async def test_what_one_message_names_above_the_limit_is_counted_in_the_log(chat, caplog, seven):  # noqa: F811
+    with caplog.at_level(logging.INFO, logger=turn_facts.logger.name):
+        assert len(await chat("I do " + ", ".join(SEVEN))) == turn_facts.MAX_FACTS
+    assert [r.getMessage() for r in caplog.records if "above the limit" in r.getMessage()] == [
+        "turn facts: 2 facts above the limit of one answer are dropped"]
+
+
+async def test_the_messages_past_the_bound_are_counted_in_the_log(chat, monkeypatch, caplog):  # noqa: F811
+    monkeypatch.setattr(turn_facts, "UNREAD_MESSAGES", 3)
+    for number in range(4):
+        await _noticing_fails(monkeypatch, chat, f"Question {number}")
+    for text, logged in (("Thanks", ["turn facts: 2 unread messages before the newest 3 are left out"]), ("ok", [])):
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger=turn_facts.logger.name):
+            await chat(text)
+        assert [r.getMessage() for r in caplog.records if "before the newest" in r.getMessage()] == logged
 
 
 async def test_only_what_the_user_typed_or_said_is_the_source(chat):  # noqa: F811
@@ -317,6 +352,31 @@ async def test_only_a_message_begins_a_numbered_line(chat, monkeypatch, practice
     lines = context(chat.prompts[-1]).splitlines()
     assert [line for line in lines if line and line[0] != " "] == ["- My list:", f"- {STANDING}"]
     assert [kind for kind, _ in await practice.learned()] == ["standing", "correction"]
+
+
+async def test_each_message_of_a_reading_has_its_own_room_for_practices(
+        chat, monkeypatch, practice, caplog):  # noqa: F811
+    for _ in range(2):
+        await _noticing_fails(monkeypatch, chat, STANDING)
+    practice("standing", 1)
+    chat.practices *= 7
+    with caplog.at_level(logging.INFO, logger=turn_facts.logger.name):
+        await chat("Thanks")
+    assert len(await practice.learned()) == 3 * turn_facts.MAX_PRACTICES
+    assert any(r.getMessage() == "turn facts: 1 practices above the limit of one answer are dropped"
+               for r in caplog.records)
+
+
+async def test_a_message_asked_about_by_itself_after_a_delete_counts_as_its_own(
+        chat, monkeypatch, practice):  # noqa: F811
+    [saved] = await chat(CELLO)
+    await _noticing_fails(monkeypatch, chat, STANDING)
+    await _undo_line(chat.client, saved)
+    await _noticing_fails(monkeypatch, chat, ONE_OFF)
+    practice("standing", 1)
+    chat.practices *= 3
+    await chat(STANDING)
+    assert [kind for kind, _ in await practice.learned()] == ["standing"] * 2 + ["correction"] * 2
 
 
 # -- a delete, an undo, a conversation that goes -------------------------------------------------------------------

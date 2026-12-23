@@ -32,6 +32,7 @@ from server.services import usage_ledger
 
 logger = logging.getLogger(__name__)
 
+# For each message a call reads: an answer about several may name as many for each (`_within`).
 MAX_FACTS = 5
 MAX_FACT_CHARS = 300
 MAX_PRACTICES = 2
@@ -126,8 +127,15 @@ def why_not_kept(text: str) -> str | None:
     return "one_off" if _TASK_STATE.search(text) else None
 
 
-def parse(content: str | None) -> list[dict[str, Any]]:
-    """The facts in a model reply; anything malformed is simply no facts."""
+def _within(found: list[dict[str, Any]], limit: int, what: str) -> list[dict[str, Any]]:
+    """What an answer named, up to the limit. The mark moves past the rest: the log says how many went, never what."""
+    if len(found) > limit:
+        logger.info("turn facts: %d %s above the limit of one answer are dropped", len(found) - limit, what)
+    return found[:limit]
+
+
+def parse(content: str | None, messages: int = 1) -> list[dict[str, Any]]:
+    """The facts in a model reply about so many messages; anything malformed is simply no facts."""
     parsed = parse_json_object(content or "") or {}
     out = []
     for item in parsed.get("new_facts") or []:
@@ -136,7 +144,7 @@ def parse(content: str | None) -> list[dict[str, Any]]:
         text = " ".join(untrusted.clean_body(item.get("content"), shown_only=True).split())[:MAX_FACT_CHARS]
         if text and not why_not_kept(text):
             out.append({"content": text, "sensitive": bool(item.get("sensitive"))})
-    return out[:MAX_FACTS]
+    return _within(out, MAX_FACTS * messages, "facts")
 
 
 # #1257 (the user's decision, 2026-12-13): a practice from the user's words is saved only for one of these.
@@ -165,7 +173,7 @@ def kind_of(kind: str, user_message: str) -> str:
     return kind
 
 
-def parse_practices(content: str | None) -> list[dict[str, Any]]:
+def parse_practices(content: str | None, messages: int = 1) -> list[dict[str, Any]]:
     """#1257: only a practice the reply names as a correction, a "remember" or a standing request (no kind counts as a
     correction); any other kind ("one_off") is a one-off instruction and is not kept."""
     parsed = parse_json_object(content or "") or {}
@@ -182,7 +190,7 @@ def parse_practices(content: str | None) -> list[dict[str, Any]]:
             out.append({"situation": str(item["situation"]), "advice": str(item["advice"]),
                         "avoid": item.get("avoid") is True, "kind": kind,
                         "message": number if type(number) is int else None})
-    return out[:MAX_PRACTICES]
+    return _within(out, MAX_PRACTICES * messages, "practices")
 
 
 def _by_its_message(practice: dict[str, Any], shown: list[_Said], mine: _Said | None) -> dict[str, Any]:
@@ -227,7 +235,7 @@ async def _to_read(conversation_id: str, user_message: str) -> _Reading:
     migration 0078; what remains of "its quick turns never teach" is in server/api/phone.py). CAP8b: the same after a
     message that went to the memory import card. And a job's words end where the next turn's begin: it can start
     behind a backlog, and the next message may be on its way to that card. Each is read by its own job."""
-    from sqlalchemy import func, or_
+    from sqlalchemy import func, or_, select
 
     from server.db import session as db_session
     from server.db.models import ArslanMessage
@@ -244,6 +252,7 @@ async def _to_read(conversation_id: str, user_message: str) -> _Reading:
             or_(ArslanMessage.source.is_(None), ArslanMessage.source == "phone"), ~memory_history.passed_over(),
             *([ArslanMessage.id < end] if end is not None else [])).order_by(ArslanMessage.id.desc())
         new = (await db.execute(said.where(ArslanMessage.id > mark).limit(UNREAD_MESSAGES))).all()
+        waiting = await db.scalar(select(func.count()).select_from(said.where(ArslanMessage.id > mark).subquery()))
         old = (await db.execute(said.where(ArslanMessage.id <= mark).limit(
             max(0, CONTEXT_MESSAGES - len(new))))).all()
         replied = await db.scalar(memory_history.eligible_messages(conversation_id).with_only_columns(
@@ -251,6 +260,8 @@ async def _to_read(conversation_id: str, user_message: str) -> _Reading:
 
     def message(text: str, number: int) -> _Said:
         return _Said(text, replied is not None and replied < number)
+    if waiting > len(new):
+        logger.info("turn facts: %d unread messages before the newest %d are left out", waiting - len(new), len(new))
     left, kept = READ_CHARS, {}
     for number, text in (*new, *old):
         if text.startswith(untrusted.USER_FRAMES):
@@ -366,11 +377,11 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
         again = words_key(user_message) in before
     known, answered = await _known(), True
 
-    async def ask(unread: list[_Said], read: list[_Said], mine: _Said | None) -> tuple[str, list[dict[str, Any]]]:
+    async def ask(unread: list[_Said], read: list[_Said], mine: _Said | None) -> tuple[list[dict], list[dict]]:
         nonlocal answered
         shown = [said for said in unread if own_words(said.text)]
         if not shown:
-            return "", []                                            # a picture alone, or only a quoted reply
+            return [], []                                            # a picture alone, or only a quoted reply
         context = "\n".join(filter(None, (_context_line(said.text) for said in read)))
         prompt = (f"Read before:\n{context or '(none)'}\n\n{known}\n\nNot read yet:\n"
                   + "\n".join(f"{number}. {_source_line(said.text)}" for number, said in enumerate(shown, 1)))
@@ -379,14 +390,15 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
         if parse_json_object(reply or "") is None:
             answered = False
             logger.info("turn facts: no usable answer, read again after the next turn")
-        return reply or "", [_by_its_message(practice, shown, mine) for practice in parse_practices(reply)]
+        return parse(reply, len(shown)), [
+            _by_its_message(practice, shown, mine) for practice in parse_practices(reply, len(shown))]
     # Said before a delete: a practice in this turn's message is still learned, no fact. What was said since is read
     # without it.
     practices = (await ask([mine], [], mine))[1] if again else []
-    reply, others = await ask(unread, read, None if again else mine)
-    _practices.set([*practices, *others][:MAX_PRACTICES])
+    facts, others = await ask(unread, read, None if again else mine)
+    _practices.set([*practices, *others])
     _read_to.set(reading.newest if answered else None)
-    return parse(reply)
+    return facts
 
 
 async def _went_to_a_card(conversation_id: str) -> bool:
