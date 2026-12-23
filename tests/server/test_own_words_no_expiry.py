@@ -462,7 +462,8 @@ async def test_when_it_must_wait_his_yes_brings_that_note_back(store, task):
 
 @pytest.mark.parametrize("older, says, whose", [
     ("arslan", "Keep in mind that {}", "owner"), ("owner", "What about {}?", "owner"),
-    ("arslan", "What about {}?", "arslan"), (None, "What about {}?", "arslan")], ids=["asked for now", "his before", "never his", "not known before"])
+    ("arslan", "What about {}?", "arslan"), (None, "What about {}?", "arslan")],
+    ids=["asked for now", "his before", "never his", "not known before"])
 async def test_the_note_his_yes_brings_back_is_his_when_either_was(store, older, says, whose):
     """0113, `MemoryRevision.origin`: his yes to Arslan's repeat takes nothing from him and gives him nothing."""
     text = SAYS[0][1]
