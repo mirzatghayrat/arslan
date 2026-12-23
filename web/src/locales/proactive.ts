@@ -89,7 +89,7 @@ export const proactiveMessages = {
       lede: "Arslan 可以替你留意一些事，并放在它该在的地方：盯着的网页、文件夹和定时任务在「定时任务」页，停下的作业在它的对话里。它只发现和提议：你选了「去办」才会运行，而且之后写文件、运行命令、在网站上操作，仍然会先问你。",
       enabled: "留意各种事", enabledDesc: "Arslan 运行期间每十分钟查看一次。查看是免费的：不会调用模型。",
       sources: "看什么", jobFollowups: "中途停下的后台作业", scheduledProblems: "反复失败的定时任务", watches: "我让它盯着的网页和文件夹",
-      quiet: "免打扰时段", quietDesc: "这段时间内，需要你确认的事不弹通知。30 分钟没人回应就不再等，工作跳过这一步继续，进展里会列出来。其他通知照常。", from: "从", to: "到",
+      quiet: "免打扰时段", quietDesc: "这段时间内，需要你确认的事不弹通知。30 分钟没人回应就不再等，工作跳过这一步继续，进度里会列出来。其他通知照常。", from: "从", to: "到",
       diagnosisPointer: "猜测原因要调用模型、会花钱，所以它的每日上限放在「自动化」里。",
       watchesOff: "上面关闭了「盯着的网页和文件夹」，所以这些目前都不会被检查。", watchesTitle: "盯梢", watchesDesc: "Arslan 会自己检查这些，有实质变化时才生成条目（每个最多一天一条）。",
       addWeb: "网页", addFolder: "文件夹", target: "网址或文件夹", targetWeb: "https://…", targetFolder: "/工作区内的/文件夹",
