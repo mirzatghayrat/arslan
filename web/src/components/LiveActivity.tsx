@@ -109,16 +109,17 @@ export default function LiveActivity({
   // A turn that keeps a plan shows the plan card (its list only) and the one step running now.
   const plan = planView(entries);
   const runKey = runKeyOf(runId);
+  const tools = entries.map((e, i) => ({ e, i })).filter(({ e }) => e.kind === 'tool');
+  const running = [...tools].reverse().find(({ e }) => e.status === 'running')?.e;
+  const waiting = waitingSince != null;
   if (plan) {
     return <div className="flex max-w-xl flex-col gap-1.5" data-testid="live-activity">
       <PlanStepSlots entries={entries} runKey={runKey} where="live">
-        <PlanCard view={plan} live /><LiveSteps entries={entries} />
+        <PlanCard view={plan} live mark={waiting ? "wait" : markOf(running)} /><LiveSteps entries={entries} />
       </PlanStepSlots>
     </div>;
   }
   const keys = rowKeys(entries, runKey);
-  const tools = entries.map((e, i) => ({ e, i })).filter(({ e }) => e.kind === 'tool');
-  const running = [...tools].reverse().find(({ e }) => e.status === 'running')?.e;
   // Owner, 2026-12-13: the top line is Arslan's own reason for a command (as in the mock), else the step's words.
   const runningWhy = [...steps].reverse().find((x) => x.kind !== 'note' && x.status === 'running')?.why;
   const done = tools.filter(({ e }) => e.status !== 'running').map(({ e }) => e);
@@ -126,7 +127,6 @@ export default function LiveActivity({
   const title = running ? (runningWhy || stepWords(running, t))
     : t(since != null && now - since > LONG_QUIET_MS ? 'working.long' : 'working.thinking');
   const time = fmtElapsed(startedAt, now, t);
-  const waiting = waitingSince != null;
 
   if (waiting) {
     const hidden = unfolded ? 0 : Math.max(0, tools.length - WAIT_LINES);

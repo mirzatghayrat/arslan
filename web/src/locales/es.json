@@ -1110,7 +1110,7 @@
     "injected": "Conocimiento inyectado",
     "injected_sources": "Fuentes inyectadas",
     "cleared": "Detalles borrados",
-    "clear_btn": "Borrar detalles de debug",
+    "clear_btn": "Borrar los detalles de esta ejecución",
     "export_md": "Exportar md",
     "export_json": "Exportar json",
     "stage_tools": "Herramientas",

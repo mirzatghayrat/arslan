@@ -110,7 +110,7 @@ describe("the 「诊断」 tab", () => {
   it("clears the run's debug details after asking, and reads the run again", async () => {
     render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
-    fireEvent.click(await within(panel()).findByRole("button", { name: "Clear this run's debug details" }));
+    fireEvent.click(await within(panel()).findByRole("button", { name: "Erase this run's details" }));
     await waitFor(() => expect(redactRun).toHaveBeenCalledWith(11));
     expect(confirmSheet).toHaveBeenCalled();
     await waitFor(() => expect(getRun).toHaveBeenCalledTimes(2));
@@ -120,7 +120,7 @@ describe("the 「诊断」 tab", () => {
     confirmSheet.mockResolvedValue(false);
     render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
-    fireEvent.click(await within(panel()).findByRole("button", { name: "Clear this run's debug details" }));
+    fireEvent.click(await within(panel()).findByRole("button", { name: "Erase this run's details" }));
     await waitFor(() => expect(confirmSheet).toHaveBeenCalled());
     expect(redactRun).not.toHaveBeenCalled();
   });
@@ -137,7 +137,7 @@ describe("the 「诊断」 tab", () => {
     await openDiag();
     await waitFor(() => expect(within(panel()).getByTestId("diag-facts")).toHaveTextContent("#11"));
     expect(within(panel()).getByRole("button", { name: "Export md" })).toBeTruthy();
-    expect(within(panel()).getByRole("button", { name: /Clear/ })).toBeTruthy();
+    expect(within(panel()).getByRole("button", { name: /Erase/ })).toBeTruthy();
     expect(within(inspector()).queryByRole("button", { name: "Details" })).toBeNull();
     expect(screen.queryByTestId("run-drawer")).toBeNull();
   });
@@ -151,7 +151,7 @@ describe("the review of PR 631", () => {
     await openDiag();
     const reads = runProcess.mock.calls.length;
     runProcess.mockResolvedValue({ ...PROCESS, entries: [{ ...PROCESS.entries[0], detail: { view: "file", path: "notes.md" } }] });
-    fireEvent.click(await within(panel()).findByRole("button", { name: "Clear this run's debug details" }));
+    fireEvent.click(await within(panel()).findByRole("button", { name: "Erase this run's details" }));
     await waitFor(() => expect(runProcess.mock.calls.length).toBeGreaterThan(reads));
     fireEvent.click(within(inspector()).getByRole("tab", { name: /Replay/ }));
     fireEvent.click(await within(inspector()).findByRole("button", { name: /Show details/ }));
@@ -162,9 +162,9 @@ describe("the review of PR 631", () => {
     confirmSheet.mockReturnValue(new Promise(() => {}));
     render(<PreviousProgress waiting={waiting()} />);
     await openDiag();
-    const clear = await within(panel()).findByRole("button", { name: "Clear this run's debug details" });
+    const clear = await within(panel()).findByRole("button", { name: "Erase this run's details" });
     fireEvent.click(clear);
-    await waitFor(() => expect(within(panel()).getByRole("button", { name: /Clear|Clearing/ })).toBeDisabled());
+    await waitFor(() => expect(within(panel()).getByRole("button", { name: /Erase/ })).toBeDisabled());
   });
 
   it("reads the run's record only once 「诊断」 is opened", async () => {

@@ -149,6 +149,9 @@ export interface ConversationHit {
   snippet: string;
 }
 
+/** How the files of an erase stand: all gone, some follow by themselves, or some could not be erased yet. */
+export type EraseOutputs = "erased" | "later" | "failed";
+
 export const api = {
   health: () => request<{ status: string; version: string }>("/health"),
   /** Gate item ⑦ — which conversations exist. The SERVER is the source of
@@ -353,11 +356,11 @@ export const api = {
   getScheduledTaskRuns: (id: number) =>
     request<ScheduledTaskRunDto[]>(`/scheduled-tasks/${id}/runs`),
   /** Manually redact one run's sensitive/bulky debug detail (system_prompt, injected_kb, ...). */
-  redactRun: (id: number) => request<{ redacted: boolean }>(`/runs/${id}/redact`, { method: "POST" }),
+  redactRun: (id: number) => request<{ redacted: boolean; outputs: EraseOutputs }>(`/runs/${id}/redact`, { method: "POST" }),
   /** Cancel an in-flight run (S3-M1). 202 {ok} on cancel; 404 unknown; 409 already terminal. */
   cancelRun: (id: number) => request<{ ok: boolean }>(`/runs/${id}/cancel`, { method: "POST" }),
   /** Manually redact every run's sensitive/bulky debug detail. Returns the count touched. */
-  redactAllRuns: () => request<{ redacted: number }>(`/runs/redact-all`, { method: "POST" }),
+  redactAllRuns: () => request<{ redacted: number; outputs: EraseOutputs }>(`/runs/redact-all`, { method: "POST" }),
   listMcpServers: () =>
     request<
       Array<{

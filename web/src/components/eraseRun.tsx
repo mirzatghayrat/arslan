@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, request } from "../api/client";
+import { api, request, type EraseOutputs } from "../api/client";
 import { confirmSheet, toast } from "./kit";
 
 /** What the server tells before an erase (GET /runs/{id}/redact): the work the run started, and what an erase leaves. */
 interface Before { started: { ended: number; going: number; older_unknown: boolean }; ssh_history: boolean }
 /** How an erase stands. `unknown`: the request broke, so nobody can say; the other three are the server's `outputs`. */
-type Outcome = "erased" | "later" | "failed" | "unknown";
+type Outcome = EraseOutputs | "unknown";
 type Step = "asking" | "erasing" | Outcome;
 
 /** The question waits this long for the numbers, then asks without them: they help to decide, they never block an erase. */
@@ -28,7 +28,8 @@ async function lookUp(runId: number): Promise<Before | null> {
 
 async function send(runId: number): Promise<Outcome> {
   try {
-    const { outputs } = await api.redactRun(runId) as { redacted: boolean; outputs?: string };
+    const { outputs } = await api.redactRun(runId);
+    // Checked, whatever the type says: an answer without it must not read as erased.
     return outputs === "erased" || outputs === "later" || outputs === "failed" ? outputs : "unknown";
   } catch {
     return "unknown";
@@ -70,7 +71,7 @@ export function useEraseRun(runId: number, onAnswered: () => void) {
     mark("asking");
     const before = await lookUp(runId);
     if (shown.current !== runId) { mark(undefined); return; }           // another run is on screen: don't ask about this one
-    const yes = await confirmSheet({ title: t("confirm.runTitle"), body: <Question before={before} />, action: t("confirm.clear") });
+    const yes = await confirmSheet({ title: t("confirm.runTitle"), body: <Question before={before} />, action: t("eraseRun.action") });
     if (!yes) { mark(undefined); return; }
     mark("erasing");
     const outcome = await send(runId);

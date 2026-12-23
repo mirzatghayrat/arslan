@@ -771,7 +771,7 @@ export default function OrchestratorChat({
                       {/* Routed Indicator - specifically asked in prompt */}
                       {msg.routedTo && (
                         <div className="mt-3.5 pt-3 border-t border-border/50 flex items-center gap-2.5 text-[11px] font-mono bg-surface/50 p-2 rounded-lg border border-border-strong">
-                          <div className="w-2 h-2 rounded-full bg-primary animate-ping" />
+                          <div className="w-2 h-2 rounded-full bg-subtle-foreground" />
                           <div className="flex items-center gap-1 text-muted-foreground">
                             <span>{t('ui.routedTo')}</span>
                             <span className="text-primary-text font-semibold flex items-center gap-0.5">
