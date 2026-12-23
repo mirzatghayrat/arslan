@@ -127,6 +127,7 @@ from .versions._0109_drop_run_evaluations import upgrade_sync as _m0109
 from .versions._0110_message_background_end import upgrade_sync as _m0110
 from .versions._0111_trashed_items import upgrade_sync as _m0111
 from .versions._0112_bring_back_own_words import upgrade_sync as _m0112
+from .versions._0113_note_origin_and_reads import upgrade_sync as _m0113
 
 # VERBATIM order from the old main.py boot chain — do NOT reorder/add/drop.
 MIGRATIONS: list[tuple[str, Callable]] = [
@@ -232,6 +233,7 @@ MIGRATIONS: list[tuple[str, Callable]] = [
     ("0110", _m0110),
     ("0111", _m0111),
     ("0112", _m0112),
+    ("0113", _m0113),
 ]
 
 

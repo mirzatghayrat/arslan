@@ -33,7 +33,7 @@ STAYS = {
         "companion_tasks.attempt_id,checkpoint_id,conversation_id,id,owner_id,project_id "
         "context_receipts.conversation_id,id,owner_id,run_id,task_id conversation_events.conversation_id "
         "conversation_models.conversation_id,model conversation_seen.conversation_id distilled_sessions.conversation_id "
-        "judgments.conversation_id,model,ref memory_proposals.conversation_id "
+        "judgments.conversation_id,model,ref memory_proposals.conversation_id memory_reads.conversation_id "
         "permission_grants.call_id,conversation_id,task_id permission_rules.conversation_id "
         "proactive_items.conversation_id,job_id runs.conversation_id,model,provider,spawn_name "
         "scheduled_tasks.conversation_id ssh_audit.conversation_id task_actions.attempt_id,id,task_id,tool_key "

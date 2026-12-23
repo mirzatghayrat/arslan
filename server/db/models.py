@@ -808,7 +808,7 @@ class SshAudit(Base):
 # Keep Base and legacy classes import-compatible while registering the new tables.
 from server.db.companion_models import (  # noqa: E402,F401
     ContextReceiptRecord, ConversationContext, MemoryDeletion, MemoryEntry, MemoryMigrationReport,
-    MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project,
+    MemoryRead, MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project,
     ProjectCheckpoint, ProjectEvent, ProjectLevel,
 )
 from server.db.task_models import (  # noqa: E402,F401

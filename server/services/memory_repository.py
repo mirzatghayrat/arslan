@@ -51,6 +51,10 @@ VERSION_NOTE_REVIEW_DAYS = 14
 # are computed in one transaction, which may wait for the database's lock.
 _SAME_WRITE = timedelta(minutes=1)
 _WAITS_BECAUSE = frozenset({"external_seen", "not_present", "sensitive"})
+# `MemoryRevision.origin` (0113): whose words a note holds. Only the user's are shown to the step that reads what they
+# said for new notes (`turn_facts._known`).
+OWNER, ARSLAN = "owner", "arslan"
+_BY_ITS_WRITER = "by its writer"
 
 
 def _id() -> str:
@@ -71,6 +75,20 @@ def _kept(entry) -> dict:
     would keep alive what the user wanted gone."""
     return {name: value.replace(tzinfo=UTC) if value else None
             for name, value in (("valid_from", entry.valid_from), ("expires_at", entry.expires_at))}
+
+
+def _wrote(writer: str | None, own: bool = False) -> str | None:
+    """Whose words a writer's are: the user's own, and what was noticed in them (the extractor is shown nothing else);
+    None when the writer isn't known. `own`: the user asked for these very words."""
+    if own or writer in ("user", "extractor"):
+        return OWNER
+    return ARSLAN if writer in ("host", "worker") else None
+
+
+def _whose(previous, content: str, by: str | None) -> str | None:
+    """Whose the words are after an edit by `by`: one that changes punctuation, case or white space at most brought no
+    words."""
+    return previous.origin if same_but_punctuation(previous.content or "", content) else by
 
 
 def _version_date(write: MemoryWrite) -> datetime | None:
@@ -293,6 +311,8 @@ class MemoryRepository:
         if not own and write.review_at is None:
             write = write.model_copy(update={"review_at": _version_date(write)})
         decision = decide_write(write, actor)
+        asked = own or decision.confirmation_kind == "explicit_user_request"
+        origin = OWNER if asked else _wrote(actor.origin)
         await self._scope_exists(write.scope, actor)
         digest = await self._not_suppressed(write, actor)
         if actor.origin == "host" and actor.explicit_save_ref is not None:
@@ -347,15 +367,16 @@ class MemoryRepository:
                         break
                 beside, decision = bool(duplicates), held_decision
                 if duplicate is not None:
-                    return await self.present(duplicate, deduplicated=True)
+                    return await self.present(await self._as_said(duplicate, asked), deduplicated=True)
         if duplicate is not None:
             if write.style_reference:
                 previous = await self.db.get(MemoryRevision, duplicate.current_revision_id)
                 if (previous.structured_value or {}).get("style_reference") != reference_data(write.style_reference):
                     raise MemoryError("style_reference_conflict")
             if await fate(duplicate) == "revives":
-                return await self.revise(duplicate.id, duplicate.version, write, actor, shows=shows)
-            return await self.present(duplicate, deduplicated=True)
+                return await self.revise(duplicate.id, duplicate.version, write, actor, shows=shows,
+                                         **({"origin": OWNER} if origin == OWNER else {}))
+            return await self.present(await self._as_said(duplicate, asked), deduplicated=True)
         if (wait or held) and decision.status == "active":
             decision = dataclasses.replace(decision, status="proposed", confirmation_kind=None,
                                            reason="confirmation_required")
@@ -387,7 +408,7 @@ class MemoryRepository:
         await self.db.flush()
         self.db.add(MemoryRevision(
             id=revision_id, entry_id=entry_id, version=1, content=write.content.strip(),
-            structured_value=_structured(write), previous_version=None, change_reason="created",
+            structured_value=_structured(write), previous_version=None, change_reason="created", origin=origin,
         ))
         await self.db.flush()
         await self._source(entry, revision_id, actor, decision)
@@ -399,6 +420,14 @@ class MemoryRepository:
         await self.db.flush()
         await self._sync_index(entry.id)
         return await self.present(entry, **({"proposal_id": proposal_id, "reason": reason} if proposal_id else {}))
+
+    async def _as_said(self, entry, asked: bool):
+        """The user typed or asked for the very words this entry already has: they are theirs from now on, whoever wrote
+        them first (`MemoryRevision.origin`). Nothing else about it changes."""
+        if asked:
+            await self.db.execute(update(MemoryRevision).where(MemoryRevision.id == entry.current_revision_id)
+                                  .values(origin=OWNER))
+        return entry
 
     async def _own(self, write: MemoryWrite, actor: MemoryActor) -> bool:
         """Whether these are the user's words: written in the app, or asked for (`memory.own_words`) in the message the
@@ -581,10 +610,14 @@ class MemoryRepository:
                                                          if pending is not None else {}))
 
     async def revise(self, entry_id: str, expected_version: int, write: MemoryWrite,
-                     actor: MemoryActor, *, confirm_scope_change: bool = False, shows=None, wait: bool = False) -> dict:
+                     actor: MemoryActor, *, confirm_scope_change: bool = False, shows=None, wait: bool = False,
+                     origin: str | None = _BY_ITS_WRITER) -> dict:
         """`shows` marks a model's edit (as for `create`). I3 (#1071 design note): an entry the model can't see never
         refuses its edit; where one holds the words' key, the edited entry takes none. `wait`: an edit that would take
-        effect is a proposal instead (the set's room, memory_note)."""
+        effect is a proposal instead (the set's room, memory_note). `origin` (0113): whose words the new text is, where
+        the caller knows better than the writer tells: the user's yes to a proposal doesn't make Arslan's words theirs.
+        Otherwise an edit that keeps the words (a setting, punctuation) keeps whose they are, and other words are their
+        writer's."""
         entry = await self.get(entry_id, owner_id=actor.owner_id)
         if entry.status == "deleted":
             raise MemoryError("memory_deleted")
@@ -621,6 +654,9 @@ class MemoryRepository:
             if not same_but_punctuation(previous.content or "", write.content) or _version_date(write) is None:
                 write = write.model_copy(update={"review_at": None})
         decision = decide_write(write, actor)
+        if origin == _BY_ITS_WRITER:
+            asked = actor.origin != "user" and (own or decision.confirmation_kind == "explicit_user_request")
+            origin = OWNER if asked else _whose(previous, write.content, _wrote(actor.origin))
         if wait and decision.status == "active":
             decision = dataclasses.replace(decision, status="proposed", confirmation_kind=None,
                                            reason="confirmation_required")
@@ -689,6 +725,7 @@ class MemoryRepository:
         self.db.add(MemoryRevision(
             id=revision_id, entry_id=entry_id, version=version, content=write.content.strip(),
             structured_value=_structured(write), previous_version=expected_version, change_reason="user_confirmed",
+            origin=origin,
         ))
         self.edits.append((entry_id, expected_version, version))
         await self.db.flush()
@@ -717,10 +754,13 @@ class MemoryRepository:
         if entry.status == "deleted":
             raise MemoryError("memory_deleted")
         if accept:
+            revision = await self.db.get(MemoryRevision, entry.current_revision_id)
+            wrote = _wrote((proposal.provenance or {}).get("source_kind"), (proposal.provenance or {}).get("own_words"))
             if proposal.candidate:
                 data = dict(proposal.candidate)
+                origin = _whose(revision, data["content"], wrote)
             else:
-                revision = await self.db.get(MemoryRevision, entry.current_revision_id)
+                origin = revision.origin or wrote                # waiting since before 0113: the proposal tells
                 data = {"content": revision.content or "", "kind": entry.kind,
                         "scope": {"kind": entry.scope_kind, "id": entry.scope_id},
                         "sensitivity": entry.sensitivity if entry.sensitivity != "secret" else "unknown",
@@ -752,8 +792,10 @@ class MemoryRepository:
                 older = None
             if older is not None:
                 write = write.model_copy(update=_kept(older))
+                before = await self.db.get(MemoryRevision, older.current_revision_id)
+                origin = OWNER if OWNER in (before.origin, origin) else before.origin or origin
             taker = older or entry
-            result = await self.revise(taker.id, taker.version, write, actor)    # meets the set's room check
+            result = await self.revise(taker.id, taker.version, write, actor, origin=origin)    # meets the room check
             if older is not None:
                 entry.status, entry.superseded_by, proposal.target_entry_id = "superseded", older.id, older.id
         else:
@@ -827,7 +869,7 @@ class MemoryRepository:
         self.db.add(MemoryRevision(
             id=revision_id, entry_id=entry_id, version=expected_version + 1, content=previous.content,
             structured_value=previous.structured_value, previous_version=expected_version,
-            change_reason=f"status_{status}",
+            change_reason=f"status_{status}", origin=previous.origin,
         ))
         await self.db.flush()
         await self._source(entry, revision_id, actor)
