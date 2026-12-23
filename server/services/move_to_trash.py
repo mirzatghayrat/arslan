@@ -37,6 +37,7 @@ from pathlib import Path
 
 from sqlalchemy import delete, select, update
 
+from arslan.aio import within
 from server.db import session as db_session
 from server.db.models import Run, TrashedItem
 from server.services import checkpoints, delete_to_trash, execution_context, sub_sessions, workspace_paths
@@ -214,7 +215,7 @@ class _Places:
 async def in_time(read, *args):
     """`judge` or `look_at`, off the event loop; None when it takes longer than `JUDGE_S` (the answer is then `NO_ANSWER`)."""
     try:
-        return await asyncio.wait_for(asyncio.to_thread(read, *args), JUDGE_S)
+        return await within(asyncio.to_thread(read, *args), JUDGE_S)
     except TimeoutError:
         return None
 
@@ -478,8 +479,8 @@ async def run(paths: list[str], work: Path) -> dict:
             continue
         shown = listed.seen[item.path] if listed else None
         try:
-            why, now = await asyncio.wait_for(asyncio.to_thread(_again, item, shown, work, started, len(moving)),
-                                              started + ANSWER_AFTER_S - time.monotonic())
+            why, now = await within(asyncio.to_thread(_again, item, shown, work, started, len(moving)),
+                                    started + ANSWER_AFTER_S - time.monotonic())
         except TimeoutError:
             why, now = SLOW, None
         if why:
