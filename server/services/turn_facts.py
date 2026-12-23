@@ -475,9 +475,10 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
 
 async def _mark(conversation_id: str, newest: int | None) -> None:
     """These messages were read, and the facts in them are saved: the next call goes on after them. Their practices
-    are not waited for: judging them takes seconds, and one that isn't stored in the end (the app quit, the judge
-    failed) is gone. Not without a trusted context, where nothing was saved. A mark that can't be written only means
-    they are read again (a fact known already is skipped)."""
+    are not waited for: judging them takes seconds, and one that isn't stored in the end (the app quit, the store
+    failed) is gone; one the judge gave no answer about waits as a proposal. Not without a trusted context, where
+    nothing was saved. A mark that can't be written only means they are read again (a fact known already is
+    skipped)."""
     from server.db import session as db_session
     from server.services import memory_history, personal_context
     if newest is None or personal_context.current() is None:
