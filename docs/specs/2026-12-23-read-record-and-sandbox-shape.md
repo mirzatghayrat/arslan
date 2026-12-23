@@ -244,7 +244,7 @@ Order: N1, P1 and P2, the measurements of P3, cuts 1 to 3 of the notes design, R
 | Cut | What | Review |
 |---|---|---|
 | N1 | A safety change of the coordinating session, described after it has merged (6.4). | max, security boundary |
-| R1 | After cuts 1 to 3 of the notes design. The declaration on every tool, the default, the meta-test; the record and the list of sites stored (one migration); every reader of today's mark moved to it or removed, per section 5; today's two records and the in-memory holder deleted in the same change. | max, security boundary |
+| R1 | After cuts 1 to 3 of the notes design. The declaration on every tool, the default, the meta-test; the record and the list of sites stored (one migration); every reader of today's mark moved to it or removed, per section 5; the field for how a message came in (section 10, point 5); today's two records and the in-memory holder deleted in the same change. | max, security boundary |
 | P1 | What is running, as Arslan's own answer; the note to a command that tries a lister inside (6.2, point 1). | max: it reads other processes |
 | P2 | No card where leaving cannot help (6.3). | ordinary |
 | P3 | The measurement of a headless browser, of an Xcode build and of a local model server, inside; then the opening or the built-in browser, by its result (6.2, point 2). | max if anything is opened |
@@ -279,5 +279,7 @@ in the answer, by a test that plants one. For every opening: its measurement, be
 3. **What is running**: the server already lists processes without a lister (number, parent, short name). CPU,
    memory and ports for his own processes are to be measured the same way.
 4. **Which conversation a process belongs to** is known today, also after it detaches.
-5. **A paste**: the composer sees one and sends no mark. It needs one field; where the field is missing (the
-   phone, voice) the message counts as pasted.
+5. **How a message came in**: the composer sees a paste and sends no mark. Cut R1 builds one field for it, with
+   all four values at once: typed, pasted, spoken, and unknown, which counts as pasted. It is stored with the
+   message and carried through the queue and through the insertion into a running turn. The voice design
+   (`2026-12-23-voice.md`, when merged) uses the same field and adds none.
