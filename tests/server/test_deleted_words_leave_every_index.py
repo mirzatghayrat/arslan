@@ -1,5 +1,7 @@
 """The search indexes over memories, notes and documents: what is deleted or changed there leaves the database's files at
 once. (The one over conversations is merged by the minute instead: test_erase_every_text.py.)"""
+import sqlite3
+
 import pytest
 from sqlalchemy import text
 
@@ -106,3 +108,24 @@ async def test_the_index_over_conversations_stays_as_it_is(booted):
     async with booted.db_maker() as db:
         if "arslan_messages_fts" in await _tables(booted):
             assert await db.scalar(text(ON.format("arslan_messages_fts"))) in (None, 0)
+
+
+async def test_an_sqlite_that_does_not_know_the_setting_still_starts_and_clears_at_each_start(client, tmp_path, monkeypatch):
+    """A run from source can have one (Debian 12: 3.40); there the setting is an error, and it would stop the start."""
+    monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 41, 2))
+    engine = client.db_maker.kw["bind"]
+    await storage_boot.initialize(engine)
+    delete = await _note(client, "Remember " + " ".join(GONE))
+    await delete()
+    async with client.db_maker() as db:
+        assert await db.scalar(text(ON.format("notes_fts"))) is None
+    await storage_boot.initialize(engine)
+    await _wal_into_the_file(client)
+    assert _left(tmp_path) == []
+
+
+async def test_a_table_beside_an_index_does_not_stop_the_start(booted):
+    async with booted.db_maker() as db:
+        await db.execute(text("CREATE VIRTUAL TABLE notes_words USING fts5vocab(notes_fts, row)"))
+        await db.commit()
+    await storage_boot.initialize(booted.db_maker.kw["bind"])
