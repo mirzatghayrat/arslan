@@ -1340,15 +1340,17 @@ class WriteFileExecutor:
         root, walk, pin, path, err = await _pinned(args, for_write=True, make_parents=True, run_later_ok=approved,
                                                    app_data_ok=other_app)
         if err:
-            return err
+            return {**err, **await asyncio.to_thread(_never_kept, path, args.get("path"), root)}
         try:                                            # SBX-9: one pin from the resolution to the write
-            return await self._write(root, pin, path, content, approved, walk, other_app, asked=args.get("path"))
+            no_copy = await asyncio.to_thread(_never_kept, path, args.get("path"), root)
+            return {**await self._write(root, pin, path, content, approved, walk, other_app, asked=args.get("path"),
+                                        keep=not no_copy), **no_copy}
         finally:
             root_pin.release([pin])
 
     async def _write(self, root: Path, pin: root_pin.Pin, path: Path, content: str,
                      approved: Path | None, walk: Path | None = None, other_app: Path | None = None,
-                     asked=None) -> dict:
+                     asked=None, keep: bool = True) -> dict:
         hide = _hidden(path, asked, root)
         # cloud audit of #1322: the masking pass runs off the event loop, as an ordinary read does
         if hide and (refused := await asyncio.to_thread(_overwrites_hidden, pin, path, root, asked)) is not None:
@@ -1378,7 +1380,7 @@ class WriteFileExecutor:
             data = _as_written(content, found, _rel(path, root))
         except NotWritable as exc:
             return {"ok": False, "error": str(exc)}
-        artifact = None if hide else _snapshot_write(root, path, data)    # #1113: never a credential file's copy
+        artifact = _snapshot_write(root, path, data) if keep else None    # #1113: never a credential file's copy
         try:
             _write_inside(pin, path, data, approved, walk, other_app)
         except (PathEscape, SecretFile) as exc:
@@ -1443,15 +1445,17 @@ class EditFileExecutor:
         await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
         root, walk, pin, path, err = await _pinned(args, for_write=True, run_later_ok=approved, app_data_ok=other_app)
         if err:
-            return err
+            return {**err, **await asyncio.to_thread(_never_kept, path, args.get("path"), root)}
         try:                                            # SBX-9: one pin from the resolution to the write
-            return await self._edit(root, pin, path, old, new, approved, walk, other_app, asked=args.get("path"))
+            no_copy = await asyncio.to_thread(_never_kept, path, args.get("path"), root)
+            return {**await self._edit(root, pin, path, old, new, approved, walk, other_app, asked=args.get("path"),
+                                       keep=not no_copy), **no_copy}
         finally:
             root_pin.release([pin])
 
     async def _edit(self, root: Path, pin: root_pin.Pin, path: Path, old: str, new: str,
                     approved: Path | None, walk: Path | None = None, other_app: Path | None = None,
-                    asked=None) -> dict:
+                    asked=None, keep: bool = True) -> dict:
         if not path.is_file():
             return {"ok": False, "error": f"file not found: {_rel(path, root)}"}
         try:
@@ -1516,7 +1520,7 @@ class EditFileExecutor:
             return {"ok": False, "error": f"cannot check {_rel(path, root)}: {exc}"}
         # 0.1.63 S3: saved once the edit is accepted; a refused one changed nothing.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
-        artifact = None if hide else _snapshot_write(root, path, data)    # #1113: never a credential file's copy
+        artifact = _snapshot_write(root, path, data) if keep else None    # #1113: never a credential file's copy
         try:
             _write_inside(pin, path, data, approved, walk, other_app)
         except (PathEscape, SecretFile) as exc:
@@ -1645,6 +1649,35 @@ class AttachFileExecutor:
         artifact = artifact_store.store_bytes(run_id, title, data, logical_key=_file_key(path))
         return {"ok": True, "path": _home_rel(path), "attached": artifact["title"], "bytes": len(data),
                 "media_type": artifact["media_type"], "artifact": artifact}
+
+
+def _never_kept(path: Path | None, asked, root: Path | None) -> dict:
+    """#1113: {"no_copy": True} when the text of a write or an edit is kept nowhere but in the file and the call, else
+    {}: not as the run's file, which has no end date, nor in the record of the run's changes (`tool_review.capture`,
+    which goes by this). So for a file the tools show masked (`_hidden`: `.env`, and the user's credential files by
+    their place) and for a name undo's store doesn't copy either: as asked for, as any link on the way, as resolved
+    (`path`; None when it was refused) or as the disk has it. One that can't be told counts too."""
+    on_list, at = workspace_paths.is_never_copied_name, workspace_paths.as_asked(asked, root)
+    if at is None:
+        return {"no_copy": True}
+    try:
+        path = path or Path(os.path.realpath(at))
+        # The file's name at each link on the way, the one asked for first when that is a link; never a folder's.
+        names = [read.name for _, read in workspace_paths._link_hops(at, Path(at.anchor))]
+        kept = not (_hidden(path, asked, root) or workspace_paths.goes_by(path, on_list) or any(map(on_list, names)))
+    except (PathEscape, OSError, ValueError):
+        kept = False
+    return {} if kept else {"no_copy": True}
+
+
+async def never_kept(tool: str, args) -> bool:
+    """`_never_kept` before the call, for the lines that show and store its arguments (`tool_review.shown_args`)."""
+    from server.services import tool_review
+    name, call = tool_review.write_call(tool, args)
+    if call is None:
+        return bool(name)
+    await asyncio.to_thread(workspace_paths.warm_secret_identities)
+    return bool(await asyncio.to_thread(_never_kept, None, call["path"], await _workspace_root()))
 
 
 def _snapshot_write(root: Path, path: Path, content: str | bytes):

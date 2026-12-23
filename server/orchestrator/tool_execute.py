@@ -12,6 +12,9 @@ from server.orchestrator.turn_state import TOOL_TIMEOUT_S, ToolTurn
 # 0.1.62 F1: run_command's backstop stops this much before the turn's own timeout, so the order
 # is fixed: the command's limit first (with its output), this backstop next, the turn last.
 _RUN_COMMAND_BACKSTOP_RESERVE_S = 10.0
+#: What to do instead, for a step refused over what looks like a secret: here, and before its line (`tool_loop`).
+NO_SECRETS = ("Don't put secrets in files or commands: read them from an environment variable or a file the user "
+              "names.")
 # Task-record refusals that end one call, never the turn or the job (`run_executor`): what the model is told.
 _REFUSED_STEP = {
     "task_reconciliation_required": "This exact action already ran and its outcome is unknown. Do not repeat it; "
@@ -21,9 +24,8 @@ _REFUSED_STEP = {
     # D6 (K3's Claude run, T2 r2): it used to stop the whole background job.
     "task_action_arguments_not_journalable": (
         "This step did not run: its arguments can't go into the task record. They are over 256 KB, or contain "
-        "something that looks like a secret (a password, key, token or cookie value). Don't put secrets in files "
-        "or commands: read them from an environment variable or a file the user names. Split a very long write "
-        "into several smaller ones."),
+        f"something that looks like a secret (a password, key, token or cookie value). {NO_SECRETS} Split a very "
+        "long write into several smaller ones."),
 }
 
 

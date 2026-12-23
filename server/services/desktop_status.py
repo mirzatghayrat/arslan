@@ -183,10 +183,14 @@ def step_target(tool: str, args: dict) -> str | None:
     if not isinstance(args, dict):
         return None
     if tool in ("web_extract", "browser_open"):
-        host = urlsplit(str(args.get("url") or "")).hostname or ""
+        try:
+            host = urlsplit(str(args.get("url") or "")).hostname or ""
+        except ValueError:                  # not an address: the tool says so, and this line never quotes it
+            return None
         return host[4:] if host.startswith("www.") else (host or None)
     if tool in ("read_file", "write_file", "edit_file", "list_dir"):
-        return PurePosixPath(str(args.get("path") or "")).name or None
+        path = args.get("path")
+        return PurePosixPath(path).name or None if isinstance(path, str) else None
     if tool == "web_search":
         return _clip(args.get("query") or args.get("q"), TARGET_CHARS)
     if tool == "run_command":

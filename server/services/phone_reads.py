@@ -196,6 +196,7 @@ def change_lines(old: str, new: str) -> tuple[list[list], int, int]:
 def phone_step(tool: str, ok: bool, ms: int | None, detail: dict) -> dict:
     review = detail.get("review") if isinstance(detail.get("review"), dict) else {}
     kind = review.get("kind") or STEP_KINDS.get(tool, "other")
+    rest = [["fold", None, None, "…"]]                   # the phone draws it as "later changes weren't sent"
     step: dict = {"kind": kind, "tool": tool, "ok": bool(ok), "ms": ms if isinstance(ms, int) else None,
                   "target": one_line(detail.get("target") or review.get("path") or review.get("url")
                                      or review.get("query") or review.get("command") or "", 120),
@@ -206,15 +207,18 @@ def phone_step(tool: str, ok: bool, ms: int | None, detail: dict) -> dict:
         step["terminal"] = {"command": review.get("command") or "", "exit": review.get("exit"),
                             "lines": list(review.get("lines") or [])}
     elif kind == "edit" and review:
-        rows, added, removed = change_lines(review.get("old") or "", review.get("new") or "")
+        rows, added, removed = ((rest, review.get("added") or 0, review.get("removed") or 0) if review.get("left_out")
+                                else change_lines(review.get("old") or "", review.get("new") or ""))
         step["diff"] = {"path": review.get("path") or "", "added": added, "removed": removed, "lines": rows,
                         "new_file": False}
     elif kind == "write" and review:
         head = (review.get("head") or "").splitlines()
         shown = head[:40]
-        step["diff"] = {"path": review.get("path") or "", "added": len(head), "removed": 0, "new_file": True,
+        cut = review.get("left_out") or len(head) > len(shown) or (review.get("head") or "").endswith("…")
+        step["diff"] = {"path": review.get("path") or "", "removed": 0, "new_file": True,
+                        "added": review.get("lines") or 0 if review.get("left_out") else len(head),
                         "lines": [["+", None, k + 1, line] for k, line in enumerate(shown)]
-                        + ([["fold", None, None, "…"]] if len(head) > len(shown) or (review.get("head") or "").endswith("…") else [])}
+                        + (rest if cut else [])}
         if review.get("file_id"):
             step["file_id"] = review["file_id"]
     return step
