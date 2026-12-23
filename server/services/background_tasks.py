@@ -204,7 +204,8 @@ class Task:
     life_s: int | None = None        # from the background start or the move; None: no limit
     group: int | None = None
     mode: str | None = None          # its sandbox, as terminal_exec reports it
-    note: str | None = None          # HR-1's git note or the network-off one (`fixed_told`): in the end note
+    offline: bool = False            # v0.1.69: it runs with the network off
+    note: str | None = None          # HR-1's git note and the network-off one (`fixed_told`): in the end note
     left_note: str | None = None     # #1275: what its command left holding its output or running (`left_told`)
     erased: bool = False             # its run's details were erased: nothing it says names its command or its output
     group_started: float | None = None
@@ -374,15 +375,21 @@ def started_result(task: Task, *, limit: int, moved: bool) -> dict:
     return {"ok": True, "exit_code": None, "background_task": task.id, "state": "running", "moved": moved,
             "log": str(task.log.path) if task.log.path is not None else None,
             "stdout": terminal_exec.fold_repeats(so_far), "stderr": "", "cwd": task.cwd,
-            "sandbox": task.mode, "note": note}
+            "sandbox": task.mode, **_offline_outside(task), "note": note}
+
+
+def _offline_outside(task: Task) -> dict:
+    """v0.1.69: a command outside the sandbox with the network off says so in each result about it."""
+    return {"offline": True} if task.mode == "outside" and task.offline else {}
 
 
 def launch(task: Task, start) -> asyncio.Future:
     """Run `start()` (the command's `terminal_exec.run`) as its own asyncio task, in a copy of this context, with its
     output going to the task's log and its process group recorded once it has started."""
-    def spawned(pid: int, mode: str) -> None:
+    def spawned(pid: int, mode: str, offline: bool) -> None:
         task.group = pid
         task.mode = mode
+        task.offline = offline
         task.group_started = _start_time(pid)
         task.spawned.set()
 
@@ -521,11 +528,12 @@ def git_told(result: dict) -> str | None:
 
 
 def fixed_told(result: dict) -> str | None:
-    """`git_told`, or v0.1.69's note that the command ran with the network off, a fixed text too."""
+    """`git_told`, and v0.1.69's note that the command ran with the network off: fixed texts both."""
     from server.services import terminal_exec
     note = result.get("note") or ""
-    return git_told(result) or next((told for told in (terminal_exec.NETWORK_OFF_ASK_NOTE,
-                                                       terminal_exec.NETWORK_OFF_NOTE) if told in note), None)
+    notes = (terminal_exec.NETWORK_OFF_ASK_NOTE, terminal_exec.NETWORK_OFF_NOTE)
+    off = next((told for told in notes if told in note), None)
+    return " ".join(filter(None, (git_told(result), off))) or None
 
 
 #: #1275: a background task ends with its process group; a process it started that left the group (a session of its
@@ -563,7 +571,10 @@ def ended_note(task: Task) -> str:
         return f"Background command {task.id}: {how_it_ended(task)}. {ERASED}"
     where = (f"Its whole output is in {task.log.path} (read it with read_file)." if task.log.path is not None
              else "Its output wasn't saved to a file.")
-    said = "".join(f" {told}" for told in (task.note, task.left_note) if told)
+    from server.services import terminal_exec
+    off = terminal_exec.RAN_OFFLINE_OUTSIDE     # v0.1.69: said however it ended and whatever it printed
+    fact = f"{off}." if _offline_outside(task) and off not in (task.note or "") else None
+    said = "".join(f" {told}" for told in (fact, task.note, task.left_note) if told)
     return f"Background command {task.id} (`{task.summary}`): {how_it_ended(task)}.{said} {where}"
 
 
@@ -710,7 +721,8 @@ def read(task: Task) -> dict:
     """What it printed since this conversation's last read, at most READ_CHARS (repeats folded), with its state."""
     from server.services import terminal_exec
     out = {"id": task.id, "state": task.state, "command": task.summary,
-           "log": str(task.log.path) if task.log.path is not None else None}
+           "log": str(task.log.path) if task.log.path is not None else None,
+           **({"sandbox": task.mode} if _offline_outside(task) else {}), **_offline_outside(task)}
     if task.state not in ACTIVE:
         out["ended"] = how_it_ended(task)
     path = task.log.path

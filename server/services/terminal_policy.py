@@ -1331,6 +1331,24 @@ def runs_launchctl(command: str) -> bool:
     return bool(_launchctl_words(_command_words(str(command or ""))))
 
 
+#: v0.1.69: commands that hand their work to another program, which has the network whatever the command's own is:
+#: `open` (an address, a file in its app), launchctl (a job) and the simulator's tool. After outside content the card
+#: that lets one out of the sandbox asks for the network too (`command_gate._hands_work_over`): with the network off
+#: it can't work, and "outside the sandbox" alone doesn't say what a yes to `open <address>` sends.
+#: This list only saves clicks; it is no wall. A command that isn't on it fails closed with a note and asks then. So
+#: there is no reason to add one for safety.
+_HANDS_OVER = frozenset({"open", "launchctl", "simctl"})
+
+
+def hands_work_over(command: str) -> bool:
+    """One of the reader's commands is in `_HANDS_OVER`; the simulator's tool as `xcrun simctl` too."""
+    for words in _command_words(str(command or "")):
+        names = [word.rsplit("/", 1)[-1].lower() for word in words[:2]]
+        if names and (names[0] in _HANDS_OVER or names == ["xcrun", "simctl"]):
+            return True
+    return False
+
+
 def runs_crontab(command: str) -> bool:
     """S1-R1: one of the reader's commands is crontab (any form). `login-items` routes to the card that leaves the
     sandbox for launchd and `defaults`, and keeps its own card for crontab (the S1 table: crontab isn't measured)."""

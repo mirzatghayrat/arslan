@@ -770,6 +770,15 @@ def _no_launchctl() -> tuple[str, str]:
     return literal(Path(LAUNCHCTL)), regex(LAUNCHCTL_ANY)
 
 
+#: v0.1.69: tools that work through a macOS service and don't say when it is closed to them. As measured on macOS
+#: 27.2, `mdfind` and `lsappinfo` print nothing or an empty value and `say` writes an empty sound file, all with exit
+#: 0, and `mdls` says the file isn't there. The model passed that on as a fact. So where those services are closed (in
+#: the sandbox, and outside it with the network off) they don't start, and the kernel's own words say so, in a script
+#: too. By real path; a tool that isn't here behaves as before. Not here: a tool that fails by itself (`pbcopy`,
+#: `pbpaste`, `afplay`).
+SILENT_TOOLS = ("/usr/bin/mdfind", "/usr/bin/mdls", "/usr/bin/lsappinfo", "/usr/bin/say")
+
+
 #: v0.1.68: `_CS_DARWIN_USER_TEMP_DIR` in <unistd.h>, asked for by number: not every Python names it (`os.confstr_names`).
 _USER_TEMP_CONFSTR = 65537
 
@@ -1003,6 +1012,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if trust_service and network == NetworkMode.PROXY:
         after.allow("mach-lookup", _TRUST_SERVICE)
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
+    after.deny("process-exec", *map(literal, map(Path, SILENT_TOOLS)))      # v0.1.69: their services are closed here
     after.allow_paths("file-read*", given_copies(copies), literal)
     items = _temporary_items()
     if items is not None:                   # v0.1.68: out of sight, so an atomic save goes beside its file; after every allow
@@ -1258,7 +1268,8 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
 
     v0.1.69: `offline` holds the network itself, not only the command's sockets: the floor is then an allow list
     (`_network_off`), and launchctl never starts, the user's click on this command's card or not, since a job it
-    starts has the network. The online floor is unchanged."""
+    starts has the network; nor do the tools that don't say their service is closed (`SILENT_TOOLS`). The online floor
+    is unchanged."""
     rules = Profile("deny" if offline else "allow")
     if offline:
         _network_off(rules)
@@ -1286,6 +1297,8 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
             rules.deny("file-write*", *hold.at_targets)
     if hold is not None or no_launchctl or offline:     # no click on this card (`LAUNCHCTL`), or v0.1.69: offline
         rules.deny("process-exec", *_no_launchctl())
+    if offline:
+        rules.deny("process-exec", *map(literal, map(Path, SILENT_TOOLS)))      # their services are closed here
     if hold is not None or no_launchctl:
         ttys = TTY_DEVICES[2]               # 2026-12-02: nor another terminal; a pty it opens is its own
         rules.deny(_TERMINAL_OPS, ttys, BSD_PTYS)

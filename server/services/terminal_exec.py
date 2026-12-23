@@ -594,7 +594,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     run_trace.note_ran("sandbox" if mode == "workspace" else
                        "allowed" if OUTSIDE_SANDBOX.get() and not SANDBOX_SWITCHED_OFF.get() else "sandbox_off")
     if (spawned := ON_SPAWN.get()) is not None:     # L6: its group, for the task list and a stop
-        spawned(proc.pid, mode)
+        spawned(proc.pid, mode, offline)
     # 0.1.62 F1: output is read while the command runs (it used to be read in one go at the
     # end), so a time limit keeps what was already printed instead of losing it with the read.
     out_buf, err_buf = _Capped(), _Capped()
@@ -665,10 +665,10 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     full_err = err_buf.data().decode("utf-8", errors="replace")
     stdout, cut_out = clip(fold_repeats(full_out))
     stderr, cut_err = clip(fold_repeats(full_err))
-    result = {"ok": proc.returncode == 0 and not timed_out, "exit_code": proc.returncode,
-              "stdout": stdout, "stderr": stderr, "cwd": str(cwd), "sandbox": mode}
-    if offline:
-        result["offline"] = True        # a network error here is the wrap-up rule, not the site
+    # `offline`: a network error here is the wrap-up rule, not the site. v0.1.69: where it ran and whether it was
+    # offline come before the output, so the model reads both on every result, one too long to show whole included.
+    result = {"ok": proc.returncode == 0 and not timed_out, "exit_code": proc.returncode, "sandbox": mode,
+              **({"offline": True} if offline else {}), "stdout": stdout, "stderr": stderr, "cwd": str(cwd)}
     if cut_out or cut_err:
         # 0.1.49 S9: the middle is not gone, it is on disk.
         from server.services import tool_outputs
@@ -814,12 +814,22 @@ _SERVICE_FAILED = re.compile(
     r"^Error: Domain .* not found|^hdiutil: \w+ failed|Can.t get application|Failed to create \w+ assertion|"
     r"^mount_\w+: |Unable to find application|\bLSOpen\w+|\bkLS\w+Err\b", re.I | re.M)
 _SOCKET_CALL = re.compile(r"\b(?:socket|connect|bind)\b", re.I)
+#: v0.1.69: how it ran, for a background command's end note. A result carries the same as `sandbox` and `offline`.
+RAN_OFFLINE_OUTSIDE = "This command ran outside the sandbox with the network off"
 #: v0.1.69: what the model reads then. It says how the command ran, which is known, and never that this is why it
-#: failed. The second form where the user can be asked for the network (`ASK_NETWORK`).
-NETWORK_OFF_NOTE = ("This command ran with the network off, so it could reach neither the network nor other apps' "
-                    "services.")
+#: failed. The second form where the user can be asked for the network (`ASK_NETWORK`). The output's patterns decide
+#: only whether this note is added: that it ran this way is on every result, whatever it printed.
+NETWORK_OFF_NOTE = f"{RAN_OFFLINE_OUTSIDE}, so it could reach neither the network nor other apps' services."
 NETWORK_OFF_ASK_NOTE = (NETWORK_OFF_NOTE[:-1] + "; if it needs them, run it again with network: true and a why, "
                         "which shows the user a card.")
+
+
+def _silent_tool_eperm(result: dict) -> bool:
+    """v0.1.69: an EPERM line that names a tool the profile doesn't start (`command_sandbox.SILENT_TOOLS`)."""
+    from server.services import command_sandbox
+    names = "|".join(re.escape(Path(tool).name) for tool in command_sandbox.SILENT_TOOLS)
+    return any(re.search(rf"""(?:^|[\s/'"])(?:{names})(?=[:'"]|$)""", line)
+               for line in str(result.get("stderr") or "").splitlines() if "operation not permitted" in line.lower())
 
 
 def _network_off_note() -> str:
@@ -828,12 +838,14 @@ def _network_off_note() -> str:
 
 def _network_off_showed(result: dict) -> bool:
     """v0.1.69: a command outside the sandbox failed with the network off, and its output reads as a network call, a
-    macOS service or launchctl refused. An `Operation not permitted` alone (a file, a nested sandbox) doesn't."""
+    macOS service, launchctl or one of `SILENT_TOOLS` refused. An `Operation not permitted` alone (a file, a nested
+    sandbox) doesn't."""
     if result.get("sandbox") != "outside" or not result.get("offline") or result.get("ok"):
         return False
     from server.services import command_sandbox
     text = f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"
     return (_went_offline(result) or bool(_SERVICE_FAILED.search(text)) or _launchctl_eperm(result)
+            or _silent_tool_eperm(result)
             or command_sandbox.refused_outside(result) and bool(_SOCKET_CALL.search(text)))
 
 

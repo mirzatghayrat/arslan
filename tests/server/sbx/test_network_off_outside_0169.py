@@ -8,6 +8,7 @@ would, the kernel is asked what it would answer (`sandbox_check`). Each refusal 
 through."""
 from __future__ import annotations
 
+import asyncio
 import http.server
 import json
 import os
@@ -26,6 +27,7 @@ import pytest
 from server.services import background_tasks, command_sandbox, sandbox_profile, terminal_exec
 from server.services.sandbox_profile import NetworkMode
 
+SILENT = '(deny process-exec ' + " ".join(f'(literal "{tool}")' for tool in command_sandbox.SILENT_TOOLS) + ")"
 HOW = ["clicked", "full access, no click", "a stored grant, no click"]
 MACH = ["com.apple.FSEvents", "com.apple.bsd.dirhelper", "com.apple.system.opendirectoryd.membership"]
 ALLOWED = {"file-read*", "file-write*", "file-map-executable", "file-link", "file-revoke", "file-ioctl", "process*",
@@ -72,6 +74,7 @@ def test_the_online_floor_has_none_of_it(tmp_path, how):
     launchctl = next(line for line in offline if "launchctl" in line)
     rest = offline[offline.index("(deny appleevent-send)"):]
     rest.remove("(deny network*)")
+    rest.remove(SILENT)
     if how == "clicked":
         rest.remove(launchctl)
     assert online[2:] == rest
@@ -354,6 +357,58 @@ async def test_a_failure_the_terminal_tool_reports_says_the_network_was_off(tmp_
     assert plain["ok"] is False and "note" not in plain
 
 
+# ── tools that didn't say their service is closed ───────────────────────────────────────────────────────────────
+
+#: Each with arguments that make no sound and touch nothing. `out.aiff` is written in the test's folder.
+SILENT_ARGS = {"/usr/bin/mdfind": "-name zz-arslan-none", "/usr/bin/mdls": "/System/Library/CoreServices/Finder.app",
+               "/usr/bin/lsappinfo": "front", "/usr/bin/say": "-o out.aiff hello"}
+
+
+def test_every_such_tool_is_here_and_named_in_each_closed_profile(tmp_path):
+    assert set(SILENT_ARGS) == set(command_sandbox.SILENT_TOOLS)
+    for how in HOW:
+        assert SILENT in _floor(how, tmp_path).splitlines() and SILENT not in _floor(how, tmp_path, offline=False)
+    for offline in (True, False):       # the sandbox closes those services online too
+        assert SILENT in command_sandbox.commands_profile(tmp_path, offline=offline).splitlines()
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("where", ["in the sandbox", "in the sandbox, offline", "outside, offline"])
+@pytest.mark.parametrize("tool", SILENT_ARGS)
+def test_it_fails_with_the_kernels_words_in_a_script_too(tmp_path, tool, where):
+    closed = (_floor("clicked", tmp_path) if where.startswith("outside")
+              else command_sandbox.commands_profile(tmp_path, offline=where.endswith("offline")))
+    name, args = Path(tool).name, SILENT_ARGS[tool]
+    (tmp_path / "s.sh").write_text(f"#!/bin/bash\n{name} {args}\n")
+    for argv in (["/bin/bash", "-c", f"{name} {args}"], ["/bin/bash", "-c", f"{tool} {args}"], ["/bin/bash", "s.sh"]):
+        run = _run(closed, argv, tmp_path)
+        assert run.returncode == 126 and f"{tool}: Operation not permitted" in run.stderr, run.stdout + run.stderr
+    assert not (tmp_path / "out.aiff").exists()
+
+
+@pytest.mark.macos
+@macos
+def test_online_outside_it_still_starts(tmp_path):
+    for tool, args in SILENT_ARGS.items():
+        run = _run(_floor("clicked", tmp_path, offline=False), ["/bin/bash", "-c", f"{tool} {args}"], tmp_path)
+        assert run.returncode != 126 and "Operation not permitted" not in run.stderr, run.stderr
+
+
+@pytest.mark.macos
+@macos
+async def test_what_the_model_reads_when_one_is_refused(tmp_path):
+    """Alone, and in a pipeline that ends well: the step is a success there, and the kernel's words are in it."""
+    alone = await terminal_exec.run("mdfind zz-arslan-none", cwd=tmp_path, offline=True)
+    assert alone["exit_code"] == 126 and alone["note"] == terminal_exec.NETWORK_OFF_NOTE
+    inside = await terminal_exec.run("mdfind zz-arslan-none", cwd=tmp_path, sandbox=True)
+    assert inside["exit_code"] == 126 and inside["error"].startswith("the sandbox stopped this command")
+    for kw in ({"offline": True}, {"sandbox": True}):
+        piped = await terminal_exec.run("mdfind zz-arslan-none | head -1", cwd=tmp_path, **kw)
+        assert piped["ok"] is True and piped["stdout"] == ""
+        assert "/usr/bin/mdfind: Operation not permitted" in _read_by_the_model(piped)
+
+
 # ── what the model is told (every CI job) ───────────────────────────────────────────────────────────────────────
 
 OURS = "Even outside the sandbox a command cannot read or write Arslan's own data"
@@ -381,6 +436,8 @@ def _told(tmp_path, stderr: str, *, ask: bool = False, no_launchctl: bool = Fals
     "mount_nfs: can't mount / from 127.0.0.1 onto /tmp/m: Operation not permitted",
     "36:40: execution error: Can’t get application \"Reminders\". (-1728)",
     "zsh:1: operation not permitted: launchctl",
+    "/bin/bash: /usr/bin/mdfind: Operation not permitted",
+    "PermissionError: [Errno 1] Operation not permitted: 'lsappinfo'",
     "PermissionError: [Errno 1] Operation not permitted\n  sock.connect(address)",
 ])
 def test_a_failure_that_reads_as_the_network_or_a_service_says_it_was_off(tmp_path, stderr):
@@ -390,8 +447,9 @@ def test_a_failure_that_reads_as_the_network_or_a_service_says_it_was_off(tmp_pa
 
 def test_the_sentence_says_how_it_ran_and_no_cause():
     for note in (terminal_exec.NETWORK_OFF_NOTE, terminal_exec.NETWORK_OFF_ASK_NOTE):
-        assert note.startswith("This command ran with the network off, so it could reach neither the network nor "
-                               "other apps' services") and note.count(". ") == 0 and "because" not in note
+        assert note.startswith("This command ran outside the sandbox with the network off, so it could reach neither "
+                               "the network nor other apps' services")
+        assert note.count(". ") == 0 and "because" not in note
     assert "network: true" in terminal_exec.NETWORK_OFF_ASK_NOTE and "card" in terminal_exec.NETWORK_OFF_ASK_NOTE
 
 
@@ -417,6 +475,195 @@ def test_a_background_commands_end_note_says_it_too():
     for told in (terminal_exec.NETWORK_OFF_NOTE, terminal_exec.NETWORK_OFF_ASK_NOTE):
         assert background_tasks.fixed_told({"note": f"zz.example {told} zz"}) == told
     assert background_tasks.fixed_told({"note": "zz.example"}) is None and background_tasks.fixed_told({}) is None
+    git = command_sandbox.git_note()
+    assert background_tasks.fixed_told({"note": f"{git} {terminal_exec.NETWORK_OFF_NOTE}"}) == \
+        f"{git} {terminal_exec.NETWORK_OFF_NOTE}"
+
+
+# ── what the model reads on every such result, whatever it printed (every CI job) ───────────────────────────────
+
+@pytest.fixture
+def floor(monkeypatch):
+    """The outside floor stood in for, so these run where seatbelt can't: how it ran is what is told, not held."""
+    monkeypatch.setattr(command_sandbox, "outside_wrapper", lambda **kw: ["/usr/bin/env"])
+    monkeypatch.setattr(command_sandbox, "check_pins", lambda path: None)
+    monkeypatch.setattr(command_sandbox, "release_pins", lambda path: None)
+
+
+def _read_by_the_model(result: dict) -> str:
+    from server.orchestrator import tool_loop
+    convo = []
+    tool_loop._record_tool_result("run_command", {"command": "zz"}, dict(result), lambda event: None, [], "", convo)
+    return json.dumps(convo[-1], ensure_ascii=False, default=str).replace('\\"', '"')
+
+
+ENDINGS = {"a success": "echo fine", "a success that hides a failure": "false | cat", "a plain failure": "exit 3",
+           "a file refused": "echo 'cat: /zz: Operation not permitted' >&2; exit 1", "silence": "true",
+           "its time limit": "sleep 30",
+           "more than is shown": "head -c 200000 /dev/zero | tr '\\0' 'a'; "
+                                 "head -c 200000 /dev/zero | tr '\\0' 'b' >&2; exit 1"}
+
+
+@pytest.mark.parametrize("ending", ENDINGS)
+async def test_the_model_reads_on_every_result_that_it_ran_outside_offline(tmp_path, floor, ending):
+    out = await terminal_exec.run(ENDINGS[ending], cwd=tmp_path, offline=True, timeout_s=2)
+    read = _read_by_the_model(out)
+    assert '"sandbox": "outside", "offline": true' in read, read[:300]
+    online = _read_by_the_model(await terminal_exec.run("exit 3", cwd=tmp_path))
+    assert '"sandbox": "outside"' in online and '"offline"' not in online
+
+
+async def test_a_long_output_with_long_notes_hides_neither(tmp_path, floor):
+    """What is cut out of a long result is its middle, and notes come last: how it ran stands before the output."""
+    out = await terminal_exec.run(ENDINGS["more than is shown"], cwd=tmp_path, offline=True)
+    assert '"sandbox": "outside", "offline": true' in _read_by_the_model(out | {"note": "z" * 3000})
+
+
+async def _background(command: str, tmp_path, *, offline: bool = True, stop: bool = False):
+    """A command outside the sandbox, moved to the background: (its start result, a read of it, its end note)."""
+    task = background_tasks.begin(command, conversation_id="", cwd=tmp_path, run_id=None, unattended=False,
+                                  background=True)
+    background_tasks.launch(task, lambda: terminal_exec.run(command, cwd=tmp_path, offline=offline, timeout_s=20))
+    await task.spawned.wait()
+    background_tasks.to_background(task, moved=False)
+    started = background_tasks.started_result(task, limit=20, moved=False)
+    if stop:
+        await background_tasks.stop(task, by="model")
+    await asyncio.gather(task.future, return_exceptions=True)
+    while not task.told:
+        await asyncio.sleep(0.01)
+    return started, background_tasks.read(task), background_tasks.ended_note(task)
+
+
+@pytest.mark.parametrize("command, stop", [("echo fine", False), ("exit 3", False), ("sleep 30", True),
+                                           ("echo 'Could not resolve host: zz' >&2; exit 6", False)])
+async def test_a_background_command_says_so_when_it_starts_is_read_and_ends(tmp_path, floor, monkeypatch, command,
+                                                                            stop):
+    monkeypatch.setattr("server.config.data_dir", lambda: tmp_path / "data")
+    (tmp_path / "data").mkdir()
+    background_tasks._reset_for_tests()
+    try:
+        started, read, note = await _background(command, tmp_path, stop=stop)
+        for result in (started, read):
+            assert (result["sandbox"], result["offline"]) == ("outside", True)
+        assert note.count(terminal_exec.RAN_OFFLINE_OUTSIDE) == 1, note
+        started, read, note = await _background("exit 3", tmp_path, offline=False)
+        assert "offline" not in started and "offline" not in read and "network off" not in note
+    finally:
+        background_tasks._reset_for_tests()
+
+
+# ── one card for a command that hands its work to another program (every CI job) ────────────────────────────────
+
+HANDS_OVER = ["open https://example.test/page", "open report.pdf", "cd out && open index.html", "sh -c 'open a.pdf'",
+              "launchctl kickstart gui/501/zz.arslan.none", "launchctl list", "simctl list",
+              "xcrun simctl boot zz-none"]
+
+
+@pytest.mark.parametrize("command", HANDS_OVER)
+async def test_after_outside_content_its_one_card_asks_for_the_network_too(execution_db, monkeypatch, command):
+    from tests.server import test_s2a1_sandbox as s2a1
+    asker, cards = s2a1._Asker(), s2a1._UserClick(True)
+    ex, _ = await s2a1._after_outside_content(monkeypatch, command, asker=asker, cards=cards, outside_sandbox=True,
+                                              why="shows it")
+    assert [(card["sandbox"], card.get("network")) for card in cards.calls] == [("outside", True)]
+    assert asker.frames == [] and ex.runs == [(True, False)]
+
+
+@pytest.mark.parametrize("command", ["open https://example.test/page", "launchctl kickstart gui/501/zz.arslan.none"])
+async def test_so_does_the_card_the_gate_raises_by_itself(execution_db, monkeypatch, command):
+    """The model didn't ask to leave the sandbox; the gate reads that it can't work there (S1-R1)."""
+    from tests.server import test_s2a1_sandbox as s2a1
+    asker, cards = s2a1._Asker(), s2a1._UserClick(True)
+    ex, _ = await s2a1._after_outside_content(monkeypatch, command, asker=asker, cards=cards)
+    assert [(card["sandbox"], card.get("network")) for card in cards.calls] == [("outside", True)]
+    assert asker.frames == [] and ex.runs == [(True, False)]
+
+
+@pytest.mark.parametrize("command", ["xcodebuild test", "python3 collect.py", "echo open", "git open"])
+async def test_a_command_off_the_list_runs_offline_and_asks_then(execution_db, monkeypatch, command):
+    """`xcodebuild` too, for now: it isn't measured yet."""
+    from tests.server import test_s2a1_sandbox as s2a1
+    asker, cards = s2a1._Asker(), s2a1._UserClick(True)
+    ex, _ = await s2a1._after_outside_content(monkeypatch, command, asker=asker, cards=cards, outside_sandbox=True,
+                                              why="builds it")
+    assert [card.get("network") for card in cards.calls] == [None]
+    assert asker.frames == [] and ex.runs == [(True, True)]
+
+
+async def test_before_any_outside_content_the_card_is_as_it_was(monkeypatch):
+    from server.orchestrator import untrusted
+    from server.services import permissions
+    from tests.server import test_s2a1_sandbox as s2a1
+    s2a1._seatbelt(monkeypatch)
+    ex, cards = s2a1._NetExec(), s2a1._UserClick(True)
+    seen = untrusted.track_turn()                          # a turn that read nothing from outside
+    try:
+        with permissions.asking_with(s2a1._Asker()):
+            await s2a1._dispatch(monkeypatch, "open report.pdf", ex, cards, outside_sandbox=True, why="shows it")
+    finally:
+        untrusted.end_turn(seen)
+    assert [card.get("network") for card in cards.calls] == [None] and ex.runs == [(True, False)]
+
+
+async def test_a_yes_covers_that_one_call(execution_db, monkeypatch):
+    """One turn: the yes to `open` turns the network on for no later command, `open` again included."""
+    from server.orchestrator import untrusted
+    from server.services import permissions
+    from tests.server import test_s2a1_sandbox as s2a1
+    s2a1._seatbelt(monkeypatch)
+    seen = untrusted.track_turn()
+    untrusted.mark_external()
+    ex, asker = s2a1._NetExec(), s2a1._Asker()
+    try:
+        with permissions.asking_with(asker):
+            async def run(command, answer=True):
+                cards = s2a1._UserClick(answer)
+                await s2a1._dispatch(monkeypatch, command, ex, cards, outside_sandbox=True, why="shows it")
+                return [card.get("network") for card in cards.calls]
+            assert await run("open report.pdf") == [True]
+            assert await run("python3 collect.py") == [None]
+            assert await run("open report.pdf", answer=False) == [True]        # asked again; the no runs nothing
+    finally:
+        untrusted.end_turn(seen)
+    assert ex.runs == [(True, False), (True, True)] and asker.frames == []
+
+
+async def test_with_nobody_to_ask_or_while_wrapping_up_no_card_asks_for_the_network(execution_db, monkeypatch):
+    from tests.server import test_s2a1_sandbox as s2a1
+
+    async def ran(command, asker):
+        cards = s2a1._UserClick(True)
+        ex, result = await s2a1._after_outside_content(monkeypatch, command, asker=asker, cards=cards,
+                                                       outside_sandbox=True, why="shows it")
+        assert [card.get("network") for card in cards.calls] == [None] and (asker is None or asker.frames == [])
+        return ex.runs, result.get("network_note")
+    assert await ran("open report.pdf", None) == ([(True, True)], None)          # the plain note is the runner's own
+    token = terminal_exec.OFFLINE.set(True)
+    try:
+        for command in ("open report.pdf", "open https://example.test/page"):
+            assert await ran(command, s2a1._Asker()) == ([(True, True)], None)
+    finally:
+        terminal_exec.OFFLINE.reset(token)
+
+
+@pytest.mark.parametrize("approve", [True, False])
+async def test_a_stored_yes_to_leave_is_none_to_the_network(execution_db, monkeypatch, approve):
+    """Let out by the conversation's stored answer, with no click: the network is asked for alone."""
+    from tests.server import test_s2a1_sandbox as s2a1
+    asker, cards = s2a1._Asker(approve=approve), s2a1._Cards()
+    ex, _ = await s2a1._after_outside_content(monkeypatch, "simctl list", asker=asker, cards=cards, outside=True)
+    assert cards.calls == [] and [(f["perm_kind"], f["options"]) for f in asker.frames] == [("network", ["once"])]
+    assert ex.runs == ([(True, False)] if approve else [])
+
+
+async def test_nor_is_a_yes_to_leave_that_no_click_gave(execution_db, monkeypatch):
+    """The outside card answered by the mode, not by a click on it (Full access)."""
+    from tests.server import test_s2a1_sandbox as s2a1
+    asker, cards = s2a1._Asker(), s2a1._Cards(True)                # approved, and no user's click recorded
+    ex, _ = await s2a1._after_outside_content(monkeypatch, "simctl list", asker=asker, cards=cards,
+                                              outside_sandbox=True, why="lists them")
+    assert [f["perm_kind"] for f in asker.frames] == ["network"] and ex.runs == [(True, False)]
 
 
 async def test_it_offers_the_network_only_where_the_user_can_be_asked(execution_db, monkeypatch):
