@@ -72,7 +72,7 @@ describe.each(["en", "zh"] as const)("in %s", (lang) => {
     show(FRAMES[`${lang}-3`]);
     const card = screen.getByTestId("action-card");
     const [title, line, yes, may] = lang === "en"
-      ? ["Move 3 items (3.4 GB) to the Trash?", "Everything goes to the Trash, nothing is erased. You can drag it back out.", "Move to Trash",
+      ? ["Move 3 items (3.4 GB) to the Trash?", "Everything goes to the Trash, nothing is deleted for good. You can drag it back out.", "Move to Trash",
         "may still change; whatever is in it when you say yes goes"]
       : ["把 3 项（3.4 GB）移到废纸篓？", "都会进废纸篓，不会直接删掉，需要时可以拖出来。", "移到废纸篓", "内容可能还在变，点同意时里面有什么就移走什么"];
     for (const words of [title, line, may, FRAMES[`${lang}-3`].why]) expect(card).toHaveTextContent(words);
