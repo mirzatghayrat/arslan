@@ -112,7 +112,7 @@ def apply_pending_guard_sync(connection) -> dict:
             id=revision_id, entry_id=entry["id"], version=version, content=revision["content"],
             structured_value=revision["structured_value"], previous_version=entry["version"],
             change_reason="backup_restore_review_required", created_at=now,
-            **({"origin": revision["origin"]} if "origin" in revision else {}),      # a store from before 0113 has none
+            **({"origin": revision["origin"]} if "origin" in revision else {}),     # a store before 0113 has none
         ))
         connection.execute(update(MemoryEntry).where(MemoryEntry.id == entry["id"]).values(
             status="quarantined", version=version, current_revision_id=revision_id,

@@ -1,14 +1,14 @@
 """What the call after a turn saves, on invented conversations (docs/specs/2026-12-22-saving-notes.md, section 10).
 
-    scripts/dev/probe.sh scripts/dev/notes_saved.py CASES.jsonl OUT.jsonl --count       # no model: calls and characters
-    scripts/dev/probe.sh scripts/dev/notes_saved.py CASES.jsonl OUT.jsonl --provider P --model M [--base-url U] < KEYFILE
+    scripts/dev/probe.sh scripts/dev/notes_saved.py CASES.jsonl OUT.jsonl --count      # no model: calls, characters
+    scripts/dev/probe.sh scripts/dev/notes_saved.py CASES.jsonl OUT.jsonl --provider P --model M < KEYFILE
 
-A case is {"id": ..., "turns": [{"user": ..., "arslan": ...}, ...]}; anything else in it is copied to OUT and never shown
-to the model. To compare with an older version, run this file with that tree's own probe.sh (absolute paths): it uses
-only what v0.1.68 has too. The key comes on stdin and is written nowhere. It scores nothing: OUT has what each case
-saved, for whoever holds the marks. Each case runs on a new database of its own in a temporary folder, never the app's. It spends whatever the model costs, one call or none a turn; nothing runs it on its
-own. Not covered: what the turn itself saves through its tools, and the judge that merges a note with one of the
-same meaning."""
+A case is {"id": ..., "turns": [{"user": ..., "arslan": ...}, ...]}; anything else in it is copied to OUT and never
+shown to the model. To compare with an older version, run this file with that tree's own probe.sh (absolute paths): it
+uses only what v0.1.68 has too. The key comes on stdin and is written nowhere. It scores nothing: OUT has what each
+case saved, for whoever holds the marks. Each case runs on a new database of its own in a temporary folder, never the
+app's. It spends whatever the model costs, one call or none a turn; nothing runs it on its own. Not covered: what the
+turn itself saves through its tools, and the judge that merges a note with one of the same meaning."""
 import argparse
 import asyncio
 import json
@@ -99,7 +99,8 @@ async def _one(case: dict, database: Path) -> list[list[str]]:
                 await turn_facts.capture("case", turn["user"], lambda event: None)
         async with db_session.AsyncSessionLocal() as db:
             return [list(row) for row in await db.execute(select(MemoryEntry.status, MemoryRevision.content).join(
-                MemoryRevision, MemoryRevision.id == MemoryEntry.current_revision_id).order_by(MemoryEntry.created_at))]
+                MemoryRevision, MemoryRevision.id == MemoryEntry.current_revision_id).order_by(
+                MemoryEntry.created_at))]
     finally:
         await engine.dispose()
 

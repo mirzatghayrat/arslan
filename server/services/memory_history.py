@@ -130,7 +130,8 @@ async def mark_read(db, conversation_id: str, newest: int) -> None:
 
 async def pass_over(db, conversation_id: str, before: int | None = None) -> None:
     """What the user said here so far (`before`: only what came before that message) and no call has read never is: it
-    was said while learning was off. A row for each message, which also keeps it out of the context (`passed_over`)."""
+    was said while learning was off. A row for each message, which also keeps it out of the context
+    (`passed_over`)."""
     said = [ArslanMessage.id > await read_to(db, conversation_id)]
     await _read(db, and_(*said, *([ArslanMessage.id < before] if before is not None else [])), conversation_id,
                 passed=True)
@@ -153,7 +154,7 @@ async def _read(db, which, conversation_id: str, *, passed: bool = False) -> Non
 
 
 async def unread_from(db, conversation_id: str, first: int) -> None:
-    """The turns from message `first` on are undone, and what they taught with them. The mark goes back to where it was
-    before them: an earlier message that only such a turn's reading had covered is read again."""
+    """The turns from message `first` on are undone, and what they taught with them. The mark goes back to where it
+    was before them: an earlier message that only such a turn's reading had covered is read again."""
     await db.execute(delete(MemoryRead).where(
         MemoryRead.conversation_id == conversation_id, MemoryRead.read_to >= first))

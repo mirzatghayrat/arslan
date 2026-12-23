@@ -10,9 +10,9 @@ remembered this turn.
 Same cheap model and slot as the router used (`router_config_id`, else role
 "router").
 
-What it is shown is the rule for where a note comes from (v0.1.69, docs/specs/2026-12-22-saving-notes.md, 2 and 3): the
-user's messages no call has read yet, as the source; those read before, as context; and the notes that hold the user's
-own words. Never a reply, a tool's result or a note Arslan wrote. How far it has read is kept per conversation
+What it is shown is the rule for where a note comes from (v0.1.69, docs/specs/2026-12-22-saving-notes.md, 2 and 3):
+the user's messages no call has read yet, as the source; those read before, as context; and the notes that hold the
+user's own words. Never a reply, a tool's result or a note Arslan wrote. How far it has read is kept per conversation
 (`memory_history.read_to`) and moves only when a call answered and what it named is saved.
 """
 from __future__ import annotations
@@ -35,8 +35,8 @@ logger = logging.getLogger(__name__)
 MAX_FACTS = 5
 MAX_FACT_CHARS = 300
 MAX_PRACTICES = 2
-# One call reads this many unread messages at most, the newest, and fills up to CONTEXT_MESSAGES with read ones. What is
-# older goes unread for good: a message that makes every call fail must not stop the conversation from teaching.
+# One call reads this many unread messages at most, the newest, and fills up to CONTEXT_MESSAGES with read ones. What
+# is older goes unread for good: a message that makes every call fail must not stop the conversation from teaching.
 UNREAD_MESSAGES = 20
 CONTEXT_MESSAGES = 8
 # The most characters of them, the turn's own message aside: one that would pass it is left out.
@@ -75,8 +75,8 @@ _SYSTEM = (
     "later conversations: stable preferences, how they like to work, who they are, long-running "
     "projects and goals. Not one-off requests, not what was said in this turn only, not facts "
     "already known (listed below), not anything about the assistant. Facts and practices come only from the "
-    "messages under \"Not read yet\"; those under \"Read before\" are there to understand them. Reply with ONE JSON object "
-    'and nothing else: {"new_facts": [{"content": "<one fact>", "sensitive": <bool>}], '
+    "messages under \"Not read yet\"; those under \"Read before\" are there to understand them. Reply with ONE "
+    'JSON object and nothing else: {"new_facts": [{"content": "<one fact>", "sensitive": <bool>}], '
     '"practices": [{"situation": "<when it applies>", "advice": "<what to do>", "avoid": <bool>, '
     '"kind": "correction" | "remember" | "standing"}]} — '
     "both usually empty lists. Mark sensitive=true for health, money, relationships, identity "
@@ -198,7 +198,8 @@ async def _learns_after(conversation_id: str) -> int | None:
 
 
 async def _turn_ends(db, conversation_id: str, message_id: int | None) -> int | None:
-    """The message the next turn starts with (no `run_id` yet; a steer has its run and stays with its turn), or None."""
+    """The message the next turn starts with (no `run_id` yet; a steer has its run and stays with its turn), or
+    None."""
     from sqlalchemy import func, select
 
     from server.db.models import ArslanMessage
@@ -216,8 +217,8 @@ async def _to_read(conversation_id: str, user_message: str) -> _Reading:
 
     Q1 #3 (the user, 2026-10-29): a quick question turned into a chat learns from then on (`learns_after_message_id`,
     migration 0078; what remains of "its quick turns never teach" is in server/api/phone.py). CAP8b: the same after a
-    message that went to the memory import card. And a job's words end where the next turn's begin: it can start behind a
-    backlog, and the next message may be on its way to that card. Each is read by its own job."""
+    message that went to the memory import card. And a job's words end where the next turn's begin: it can start
+    behind a backlog, and the next message may be on its way to that card. Each is read by its own job."""
     from sqlalchemy import or_
 
     from server.db import session as db_session
@@ -235,7 +236,8 @@ async def _to_read(conversation_id: str, user_message: str) -> _Reading:
             or_(ArslanMessage.source.is_(None), ArslanMessage.source == "phone"), ~memory_history.passed_over(),
             *([ArslanMessage.id < end] if end is not None else [])).order_by(ArslanMessage.id.desc())
         new = (await db.execute(said.where(ArslanMessage.id > mark).limit(UNREAD_MESSAGES))).all()
-        old = (await db.execute(said.where(ArslanMessage.id <= mark).limit(max(0, CONTEXT_MESSAGES - len(new))))).all()
+        old = (await db.execute(said.where(ArslanMessage.id <= mark).limit(
+            max(0, CONTEXT_MESSAGES - len(new))))).all()
     left, kept = READ_CHARS, {}
     for number, text in (*new, *old):
         if text.startswith(untrusted.USER_FRAMES):
@@ -254,8 +256,8 @@ async def _to_read(conversation_id: str, user_message: str) -> _Reading:
 
 
 async def pass_over(conversation_id: str) -> None:
-    """Learning is off in this turn: what was said up to its end is never read, also when it is switched on again. Never
-    raises: switching it on passes over the same (update_conversation_context)."""
+    """Learning is off in this turn: what was said up to its end is never read, also when it is switched on again.
+    Never raises: switching it on passes over the same (update_conversation_context)."""
     from server.db import session as db_session
     from server.services import memory_history, personal_context
     turn = personal_context.current()
@@ -309,8 +311,8 @@ async def _around_the_deletes(conversation_id: str) -> tuple[set[str], set[str]]
 
 async def _known() -> str:
     """The notes this turn may be shown that hold the user's own words (`MemoryRevision.origin`), so the model skips
-    what is known. What this reply names takes effect as the user's own (a noticed fact, a correction), so a note Arslan
-    wrote, which can carry a page's or a file's words, is never in it; nor is one it can't be told of."""
+    what is known. What this reply names takes effect as the user's own (a noticed fact, a correction), so a note
+    Arslan wrote, which can carry a page's or a file's words, is never in it; nor is one it can't be told of."""
     block = await memory.facts_context(include_sensitive=True, owners_words=True)
     return block.text if block is not None else ""
 
@@ -405,7 +407,8 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
         with personal_context.bind(context) if context is not None else contextlib.nullcontext():
             created = await save_facts(facts) if facts else []
             reading = _read.get()
-            _learn_practices(conversation_id, emit, "\n".join(map(own_words, reading.unread if reading else [user_message])))
+            said = reading.unread if reading else [user_message]
+            _learn_practices(conversation_id, emit, "\n".join(map(own_words, said)))
             await _mark(conversation_id, reading)
     except Exception as exc:  # noqa: BLE001 — remembering is a bonus, never a failure of the turn
         logger.info("turn facts skipped: %s", type(exc).__name__)
@@ -428,9 +431,9 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
 
 
 async def _mark(conversation_id: str, reading: _Reading | None) -> None:
-    """These messages were read, and what they taught is saved: the next call goes on after them. Not without a trusted
-    context, where nothing was saved. A mark that can't be written only means they are read again (a fact known already
-    is skipped)."""
+    """These messages were read, and what they taught is saved: the next call goes on after them. Not without a
+    trusted context, where nothing was saved. A mark that can't be written only means they are read again (a fact
+    known already is skipped)."""
     from server.db import session as db_session
     from server.services import memory_history, personal_context
     if reading is None or reading.newest is None or personal_context.current() is None:

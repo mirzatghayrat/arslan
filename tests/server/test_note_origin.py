@@ -1,6 +1,6 @@
-"""0113: whose words a note holds (`memory_revisions.origin`), from every way a note is written, and what the upgrade can
-tell of the notes a real v0.1.67 stored. "owner" only when the user typed the words or they were noticed in what the user
-typed; Arslan's words stay Arslan's when the user says yes to them; what isn't known is NULL."""
+"""0113: whose words a note holds (`memory_revisions.origin`), from every way a note is written, and what the upgrade
+can tell of the notes a real v0.1.67 stored. "owner" only when the user typed the words or they were noticed in what
+the user typed; Arslan's words stay Arslan's when the user says yes to them; what isn't known is NULL."""
 import dataclasses
 import sqlite3
 import zipfile
@@ -178,7 +178,8 @@ def _origins(path: Path) -> dict:
 def _reads(path: Path) -> tuple[list, list]:
     with closing(sqlite3.connect(path)) as db:
         return (db.execute("SELECT conversation_id, read_to FROM memory_reads ORDER BY read_to").fetchall(),
-                db.execute("SELECT conversation_id, id FROM arslan_messages WHERE role = 'user' ORDER BY id").fetchall())
+                db.execute("SELECT conversation_id, id FROM arslan_messages WHERE role = 'user' "
+                           "ORDER BY id").fetchall())
 
 
 def _unpack(folder: Path) -> Path:
@@ -209,7 +210,8 @@ async def test_the_upgrade_of_a_v0167_store_tells_the_users_words_from_accepted_
 
 @pytest.mark.parametrize("current", [False, True], ids=["alone", "beside the store it replaces"])
 async def test_a_v0167_archive_is_restored_and_opened(tmp_path, current):
-    """A restore reads and writes the unpacked store before its migrations: the new column and table aren't there yet."""
+    """A restore reads and writes the unpacked store before its migrations: the new column and table aren't there
+    yet."""
     beside = {}
     if current:
         beside = {"current_db_path": _unpack(tmp_path / "profile")}
@@ -249,7 +251,8 @@ async def test_what_was_said_where_learning_is_off_at_the_upgrade_is_passed_over
 async def test_a_note_whose_record_cannot_be_read_stays_unknown_and_stops_nothing(tmp_path, caplog):
     path = _unpack(tmp_path / "profile")
     with closing(sqlite3.connect(path)) as db:
-        db.execute("UPDATE memory_sources SET source_ref = '{broken' WHERE entry_id = (SELECT e.id FROM memory_entries e "
+        db.execute("UPDATE memory_sources SET source_ref = '{broken' WHERE entry_id = (SELECT e.id "
+                   "FROM memory_entries e "
                    "JOIN memory_revisions r ON r.id = e.current_revision_id WHERE r.content = 'Typed in the form')")
         db.commit()
     await _boot(path)

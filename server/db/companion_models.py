@@ -212,18 +212,18 @@ class MemoryRevision(Base):
     structured_value = Column(JSON, nullable=True)
     previous_version = Column(Integer, nullable=True)
     change_reason = Column(String(100), nullable=False)
-    # 0113: whose words `content` is. "owner": the user typed it, or it was noticed in what they typed. "arslan": Arslan
-    # wrote it, also when the user said yes to it. NULL: not known, which counts as not theirs. No default here: a store
-    # from before 0113 is written to before its migrations (memory_restore).
+    # 0113: whose words `content` is. "owner": the user typed it, or it was noticed in what they typed. "arslan":
+    # Arslan wrote it, also when the user said yes to it. NULL: not known, which counts as not theirs. No default
+    # here: a store from before 0113 is written to before its migrations (memory_restore).
     origin = Column(String(10), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class MemoryRead(Base):
-    """0113: one row per successful reading of the user's messages for notes (turn_facts): the newest one it covered. The
-    newest row is the conversation's mark (`memory_history.read_to`); an undo removes the undone turns' rows, so the mark
-    is again where it was before them. `passed`: this message was said while learning was off, so it was not read and
-    never is, not even as context."""
+    """0113: one row per successful reading of the user's messages for notes (turn_facts): the newest one it covered.
+    The newest row is the conversation's mark (`memory_history.read_to`); an undo removes the undone turns' rows, so
+    the mark is again where it was before them. `passed`: this message was said while learning was off, so it was not
+    read and never is, not even as context."""
     __tablename__ = "memory_reads"
     conversation_id = Column(String(100), primary_key=True)
     read_to = Column(Integer, primary_key=True, autoincrement=False)

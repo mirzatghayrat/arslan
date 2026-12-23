@@ -422,8 +422,8 @@ class MemoryRepository:
         return await self.present(entry, **({"proposal_id": proposal_id, "reason": reason} if proposal_id else {}))
 
     async def _as_said(self, entry, asked: bool):
-        """The user typed or asked for the very words this entry already has: they are theirs from now on, whoever wrote
-        them first (`MemoryRevision.origin`). Nothing else about it changes."""
+        """The user typed or asked for the very words this entry already has: they are theirs from now on, whoever
+        wrote them first (`MemoryRevision.origin`). Nothing else about it changes."""
         if asked:
             await self.db.execute(update(MemoryRevision).where(MemoryRevision.id == entry.current_revision_id)
                                   .values(origin=OWNER))
@@ -614,10 +614,10 @@ class MemoryRepository:
                      origin: str | None = _BY_ITS_WRITER) -> dict:
         """`shows` marks a model's edit (as for `create`). I3 (#1071 design note): an entry the model can't see never
         refuses its edit; where one holds the words' key, the edited entry takes none. `wait`: an edit that would take
-        effect is a proposal instead (the set's room, memory_note). `origin` (0113): whose words the new text is, where
-        the caller knows better than the writer tells: the user's yes to a proposal doesn't make Arslan's words theirs.
-        Otherwise an edit that keeps the words (a setting, punctuation) keeps whose they are, and other words are their
-        writer's."""
+        effect is a proposal instead (the set's room, memory_note). `origin` (0113): whose words the new text is,
+        where the caller knows better than the writer tells: the user's yes to a proposal doesn't make Arslan's words
+        theirs. Otherwise an edit that keeps the words (a setting, punctuation) keeps whose they are, and other words
+        are their writer's."""
         entry = await self.get(entry_id, owner_id=actor.owner_id)
         if entry.status == "deleted":
             raise MemoryError("memory_deleted")
@@ -755,7 +755,8 @@ class MemoryRepository:
             raise MemoryError("memory_deleted")
         if accept:
             revision = await self.db.get(MemoryRevision, entry.current_revision_id)
-            wrote = _wrote((proposal.provenance or {}).get("source_kind"), (proposal.provenance or {}).get("own_words"))
+            said = proposal.provenance or {}
+            wrote = _wrote(said.get("source_kind"), bool(said.get("own_words")))
             if proposal.candidate:
                 data = dict(proposal.candidate)
                 origin = _whose(revision, data["content"], wrote)
