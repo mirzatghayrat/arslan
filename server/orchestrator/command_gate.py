@@ -243,7 +243,9 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
     if inside and not fire_runs_commands(conversation_id):
         return {}
     if terminal_exec.OFFLINE.get() or not (args.get("network") is True or _untrusted.reaches_network(command)
-                                           or _hands_work_over(command)):      # v0.1.69: nor while wrapping up
+                                           # v0.1.69: nor while wrapping up. No click on the command's card gave the
+                                           # network, so the floor holds launchctl: a yes here would change nothing.
+                                           or _hands_work_over(command, launchctl=not wrapped)):
         return {"offline": True} if wrapped else {}
     if wrapped and permissions.current_asker() is None:
         return {"offline": True, "note": "ran without network: this turn read outside content, and there was "
@@ -261,12 +263,12 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
             **approvals.unanswered()}
 
 
-def _hands_work_over(command: str) -> bool:
+def _hands_work_over(command: str, *, launchctl: bool = True) -> bool:
     """v0.1.69: this command, about to run outside the sandbox after outside content, asks for the network from the
     start (`terminal_policy.hands_work_over`): on its own card, or alone where no click on that card answers (a stored
     yes, the mode's). With nobody to ask it runs with the network off, and the plain note says so."""
     from server.services import permissions, terminal_policy
-    return permissions.current_asker() is not None and terminal_policy.hands_work_over(command)
+    return permissions.current_asker() is not None and terminal_policy.hands_work_over(command, launchctl=launchctl)
 
 
 def _network_card_due(command: str, args: dict, *, sandboxed: bool = False) -> bool:

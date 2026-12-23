@@ -29,7 +29,8 @@ from server.services.sandbox_profile import NetworkMode
 
 SILENT = '(deny process-exec ' + " ".join(f'(literal "{tool}")' for tool in command_sandbox.SILENT_TOOLS) + ")"
 HOW = ["clicked", "full access, no click", "a stored grant, no click"]
-MACH = ["com.apple.FSEvents", "com.apple.bsd.dirhelper", "com.apple.system.opendirectoryd.membership"]
+LOOKUPS = ["com.apple.system.opendirectoryd.libinfo", "com.apple.sysmond"]            # on this floor only
+MACH = ["com.apple.FSEvents", "com.apple.bsd.dirhelper", "com.apple.system.opendirectoryd.membership", *LOOKUPS]
 ALLOWED = {"file-read*", "file-write*", "file-map-executable", "file-link", "file-revoke", "file-ioctl", "process*",
            "signal", "sysctl-read", "ipc-posix*", "ipc-sysv*", "pseudo-tty", "user-preference-read", "mach-lookup"}
 
@@ -64,6 +65,12 @@ def test_its_services_and_devices_are_the_sandboxes_own_lists(tmp_path, monkeypa
     inside = inside if isinstance(inside, str) else inside.text()
     for text in (inside, _floor("clicked", tmp_path)):
         assert "com.zz.added" in text and "com.zz.online" not in text and "/dev/zz" in text
+
+
+def test_the_sandbox_itself_gets_neither_lookup(tmp_path):
+    for offline in (True, False):
+        text = command_sandbox.commands_profile(tmp_path, offline=offline)
+        assert "opendirectoryd.membership" in text and not any(name in text for name in LOOKUPS)
 
 
 @pytest.mark.parametrize("how", HOW)
@@ -325,6 +332,49 @@ def test_ordinary_work_still_works(tmp_path, what):
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+#: What needs to know who the account is or which processes run. Git's identity is given where it isn't the question.
+AS_T = "git -c user.name=t -c user.email=t@example.com -c gpg.format=ssh -c user.signingkey=$PWD/k.pub"
+LOOKS_UP = {
+    "a signed commit and tag": "ssh-keygen -q -t ed25519 -N '' -C t -f k && git init -q r && cd r && cp ../k* . && "
+                               f"{AS_T} commit -qS --allow-empty -m m && {AS_T} tag -s v1 -m v1 && "
+                               "git cat-file commit HEAD | grep -q 'BEGIN SSH SIGNATURE'",
+    "a new ssh key": "ssh-keygen -q -t ed25519 -N '' -C t -f k && test -s k.pub",
+    "a commit with no identity set": "git init -q r && cd r && git commit -q --allow-empty -m m",
+    "getpwuid": f"{sys.executable} -I -c 'import os, pwd; assert pwd.getpwuid(os.getuid()).pw_uid == os.getuid()'",
+    "whoami": "test \"$(whoami)\" != \"$(id -u)\"",
+    "pgrep and pkill of its own child": "sleep 30 & test \"$(pgrep -P $$ sleep)\" = $! && pkill -P $$ sleep && "
+                                        "! wait $!",
+}
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("what", LOOKS_UP)
+def test_what_looks_up_the_account_or_the_processes_works(tmp_path, what):
+    run = _run(_floor("clicked", tmp_path), ["/bin/bash", "-c", LOOKS_UP[what]], tmp_path)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+#: Every way a script asks for a host's address; each ends with 0 only when it got one.
+RESOLVES = {
+    "getaddrinfo": [sys.executable, "-I", "-c", "import socket; socket.getaddrinfo('example.com', 80)"],
+    "gethostbyname": [sys.executable, "-I", "-c", "import socket; socket.gethostbyname('example.com')"],
+    "dscacheutil": ["/bin/bash", "-c", "dscacheutil -q host -a name example.com | grep -q address"],
+}
+
+
+@pytest.mark.macos
+@macos
+def test_the_account_lookup_resolves_no_host_name(tmp_path):
+    """example.com, on both floors: online each way gets its address, so offline it is the floor that refuses it."""
+    ends = {offline: {way: _run(_floor("clicked", tmp_path, offline=offline), argv, tmp_path).returncode == 0
+                      for way, argv in RESOLVES.items()} for offline in (True, False)}
+    assert not any(ends[True].values()), ends
+    if not any(ends[False].values()):
+        pytest.skip("this machine resolves no host name itself")
+    assert all(ends[False].values()), ends
+
+
 @pytest.mark.macos
 @macos
 def test_python_still_works(tmp_path):
@@ -349,12 +399,14 @@ def test_a_swift_program_still_compiles(tmp_path):
 @pytest.mark.macos
 @macos
 async def test_a_failure_the_terminal_tool_reports_says_the_network_was_off(tmp_path):
-    out = await terminal_exec.run("defaults read zz.arslan.none", cwd=tmp_path, offline=True)
-    assert out["ok"] is False and out["sandbox"] == "outside" and out["note"] == terminal_exec.NETWORK_OFF_NOTE
-    online = await terminal_exec.run("defaults read zz.arslan.none", cwd=tmp_path)
+    code = f"{sys.executable} -c 'import socket; socket.create_connection((\"127.0.0.1\", 9))'"
+    out = await terminal_exec.run(code, cwd=tmp_path, offline=True)
+    assert out["ok"] is False and out["sandbox"] == "outside" and terminal_exec.NETWORK_OFF_NOTE in out["note"]
+    online = await terminal_exec.run(code, cwd=tmp_path)
     assert online["ok"] is False and "note" not in online
-    plain = await terminal_exec.run("grep zz /dev/null", cwd=tmp_path, offline=True)
-    assert plain["ok"] is False and "note" not in plain
+    for plain in ("grep zz /dev/null", "defaults read zz.arslan.none"):     # a setting that isn't there: a true answer
+        out = await terminal_exec.run(plain, cwd=tmp_path, offline=True)
+        assert out["ok"] is False and "note" not in out, plain
 
 
 # ── tools that didn't say their service is closed ───────────────────────────────────────────────────────────────
@@ -429,10 +481,8 @@ def _told(tmp_path, stderr: str, *, ask: bool = False, no_launchctl: bool = Fals
     "curl: (6) Could not resolve host: example.test",
     "Error Domain=NSURLErrorDomain Code=-1 \"unknown error\"",
     "CoreSimulatorService connection became invalid.  Simulator services will no longer be available.",
-    "Error: Domain 'com.example.zz' not found.",
     "hdiutil: create failed - Device not configured",
     "framework being unavailable: DiskArbitration",
-    "No user exists for uid 501",
     "mount_nfs: can't mount / from 127.0.0.1 onto /tmp/m: Operation not permitted",
     "36:40: execution error: Can’t get application \"Reminders\". (-1728)",
     "zsh:1: operation not permitted: launchctl",
@@ -553,11 +603,38 @@ async def test_a_background_command_says_so_when_it_starts_is_read_and_ends(tmp_
         background_tasks._reset_for_tests()
 
 
+async def test_one_that_is_offline_in_the_sandbox_is_not_said_to_be_outside(tmp_path, monkeypatch):
+    """`offline` alone isn't the outside floor: in the sandbox the mode already says where it ran."""
+    monkeypatch.setattr("server.config.data_dir", lambda: tmp_path / "data")
+    (tmp_path / "data").mkdir()
+    background_tasks._reset_for_tests()
+    try:
+        task = background_tasks.begin("zz", conversation_id="", cwd=tmp_path, run_id=None, unattended=False,
+                                      background=True)
+        task.offline = True
+        for mode, said in (("workspace", False), ("outside", True)):
+            task.mode = mode
+            started, read = background_tasks.started_result(task, limit=20, moved=False), background_tasks.read(task)
+            assert ("offline" in started, "offline" in read) == (said, said), mode
+            assert (terminal_exec.RAN_OFFLINE_OUTSIDE in background_tasks.ended_note(task)) == said, mode
+    finally:
+        background_tasks._reset_for_tests()
+
+
+async def test_its_environment_names_the_user_as_the_servers_does(tmp_path, floor, monkeypatch):
+    """Without USER and the account look-up, xcodebuild for one ends in an abort."""
+    monkeypatch.setenv("USER", "zz-user")
+    monkeypatch.setenv("LOGNAME", "zz-logname")
+    out = await terminal_exec.run('echo "$USER $LOGNAME"', cwd=tmp_path, offline=True)
+    assert out["stdout"].strip() == "zz-user zz-logname"
+
+
 # ── one card for a command that hands its work to another program (every CI job) ────────────────────────────────
 
 HANDS_OVER = ["open https://example.test/page", "open report.pdf", "cd out && open index.html", "sh -c 'open a.pdf'",
               "launchctl kickstart gui/501/zz.arslan.none", "launchctl list", "simctl list",
-              "xcrun simctl boot zz-none"]
+              "xcrun simctl boot zz-none", "/usr/bin/open report.pdf", "cd out && /usr/bin/open index.html",
+              "/bin/launchctl list", "xcrun --sdk iphonesimulator simctl list", "/usr/bin/xcrun simctl list"]
 
 
 @pytest.mark.parametrize("command", HANDS_OVER)
@@ -580,9 +657,11 @@ async def test_so_does_the_card_the_gate_raises_by_itself(execution_db, monkeypa
     assert asker.frames == [] and ex.runs == [(True, False)]
 
 
-@pytest.mark.parametrize("command", ["xcodebuild test", "python3 collect.py", "echo open", "git open"])
+@pytest.mark.parametrize("command", ["xcodebuild test", "python3 collect.py", "echo open", "git open",
+                                     "ls /usr/bin/open report.pdf", "xcrun --sdk iphoneos clang a.c", "out/bin/open a"])
 async def test_a_command_off_the_list_runs_offline_and_asks_then(execution_db, monkeypatch, command):
-    """`xcodebuild` too, for now: it isn't measured yet."""
+    """`xcodebuild` too: a macOS command-line project builds with the network off when USER is set, as Arslan sets it;
+    with neither USER nor the account look-up it aborts. iOS, signed and package-based projects weren't tried."""
     from tests.server import test_s2a1_sandbox as s2a1
     asker, cards = s2a1._Asker(), s2a1._UserClick(True)
     ex, _ = await s2a1._after_outside_content(monkeypatch, command, asker=asker, cards=cards, outside_sandbox=True,
@@ -655,6 +734,68 @@ async def test_a_stored_yes_to_leave_is_none_to_the_network(execution_db, monkey
     ex, _ = await s2a1._after_outside_content(monkeypatch, "simctl list", asker=asker, cards=cards, outside=True)
     assert cards.calls == [] and [(f["perm_kind"], f["options"]) for f in asker.frames] == [("network", ["once"])]
     assert ex.runs == ([(True, False)] if approve else [])
+
+
+def _mode_yes(s2a1):
+    """A card the mode answers (Full access): the decision is recorded, and it is no click."""
+    from server.services import permissions
+
+    class Mode(s2a1._Cards):
+        async def __call__(self, command, argv, **kw):
+            answer = await super().__call__(command, argv, **kw)
+            permissions.LAST_DECISION.set(permissions.Decision(answer, "mode", "once"))
+            return answer
+    return Mode(True)
+
+
+@pytest.mark.parametrize("card", ["to leave the sandbox", "its own"])
+async def test_the_modes_yes_on_either_card_is_none_to_the_network(execution_db, monkeypatch, card):
+    from tests.server import test_s2a1_sandbox as s2a1
+    asker, cards = s2a1._Asker(), _mode_yes(s2a1)
+    out = {"outside_sandbox": True, "why": "shows it"} if card.startswith("to leave") else {"outside": True}
+    ex, _ = await s2a1._after_outside_content(monkeypatch, "open https://example.test/page", asker=asker, cards=cards,
+                                              **out)
+    assert [(c.get("sandbox"), c.get("network")) for c in cards.calls] == [
+        ("outside" if card.startswith("to leave") else None, True)]
+    assert [f["perm_kind"] for f in asker.frames] == ["network"] and ex.runs == [(True, False)]
+
+
+@pytest.mark.parametrize("command, asked", [
+    ("launchctl list", []), ("launchctl list; open report.pdf", ["network"])])
+@pytest.mark.parametrize("let_out_by", ["a stored yes", "the mode"])
+async def test_a_launchctl_that_wont_start_asks_for_no_network(execution_db, monkeypatch, command, asked, let_out_by):
+    """With no click on its card launchctl is held, so a yes to the network would change nothing."""
+    from tests.server import test_s2a1_sandbox as s2a1
+    held = []
+
+    class Exec(s2a1._NetExec):
+        async def execute(self, args):
+            held.append(terminal_exec.HOLD_LAUNCHCTL.get())
+            return await super().execute(args)
+    monkeypatch.setattr(s2a1, "_NetExec", Exec)
+    asker, cards = s2a1._Asker(), _mode_yes(s2a1)
+    out = {"outside": True} if let_out_by == "a stored yes" else {"outside_sandbox": True, "why": "lists them"}
+    ex, _ = await s2a1._after_outside_content(monkeypatch, command, asker=asker, cards=cards, **out)
+    assert [f["perm_kind"] for f in asker.frames] == asked and held == [True]
+    assert ex.runs == [(True, not asked)]
+
+
+@pytest.mark.parametrize("holds, asked", [(True, []), (False, ["network"])])
+async def test_with_the_sandbox_off_it_asks_only_where_nothing_holds_launchctl(execution_db, monkeypatch, holds, asked):
+    """Switched off, the outside floor still holds it. On a Mac where seatbelt can't start, nothing does."""
+    from server.orchestrator import command_gate, untrusted
+    from server.services import permissions
+    from tests.server import test_s2a1_sandbox as s2a1
+    monkeypatch.setattr(command_sandbox, "available", lambda: holds)
+    asker, seen = s2a1._Asker(), untrusted.track_turn()
+    untrusted.mark_external()
+    try:
+        with permissions.asking_with(asker):
+            got = await command_gate._network_after_outside_content(
+                "launchctl list", {}, sandbox_on=False, run_outside=False, unwrapped=False, conversation_id="c1")
+    finally:
+        untrusted.end_turn(seen)
+    assert [f["perm_kind"] for f in asker.frames] == asked and got == ({"offline": True} if holds else {})
 
 
 async def test_nor_is_a_yes_to_leave_that_no_click_gave(execution_db, monkeypatch):

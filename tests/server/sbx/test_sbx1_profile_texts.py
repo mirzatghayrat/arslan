@@ -94,7 +94,8 @@ def test_outside_floor(T, A, monkeypatch):
 (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx") (literal "/dev/stdout") \
 (literal "/dev/stderr") (subpath "/dev/fd") (regex #"^/dev/ttys[0-9]+$")))))
 (allow mach-lookup (global-name "com.apple.FSEvents") (global-name "com.apple.bsd.dirhelper") \
-(global-name "com.apple.system.opendirectoryd.membership"))
+(global-name "com.apple.system.opendirectoryd.membership") (global-name "com.apple.system.opendirectoryd.libinfo") \
+(global-name "com.apple.sysmond"))
 (deny appleevent-send)
 (deny network*)
 (deny file-read* file-write* (subpath "<T>/data") (literal "<T>/updater.key"))

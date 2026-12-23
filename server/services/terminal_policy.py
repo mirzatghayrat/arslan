@@ -1338,13 +1338,17 @@ def runs_launchctl(command: str) -> bool:
 #: This list only saves clicks; it is no wall. A command that isn't on it fails closed with a note and asks then. So
 #: there is no reason to add one for safety.
 _HANDS_OVER = frozenset({"open", "launchctl", "simctl"})
+_THEIR_FOLDER = re.compile(r"(?<![^\s;&|(])/(?:usr/)?bin/(?=(?:open|launchctl|xcrun)\s)")     # the reader reads no path
 
 
-def hands_work_over(command: str) -> bool:
-    """One of the reader's commands is in `_HANDS_OVER`; the simulator's tool as `xcrun simctl` too."""
-    for words in _command_words(str(command or "")):
-        names = [word.rsplit("/", 1)[-1].lower() for word in words[:2]]
-        if names and (names[0] in _HANDS_OVER or names == ["xcrun", "simctl"]):
+def hands_work_over(command: str, *, launchctl: bool = True) -> bool:
+    """One of the reader's commands is in `_HANDS_OVER`, by its name or macOS's own path to it; the simulator's tool as
+    `xcrun simctl` too. `launchctl` False: that one doesn't count (it won't start, so the network is no use to it)."""
+    for words in _command_words(_THEIR_FOLDER.sub("", str(command or ""))):
+        if words[:1] == ("xcrun",):
+            words = words[3:] if words[1:2] == ("--sdk",) else words[1:]
+        name = words[0].rsplit("/", 1)[-1].lower() if words else ""
+        if name in _HANDS_OVER and (launchctl or name != "launchctl"):
             return True
     return False
 

@@ -63,6 +63,13 @@ _TRUST_SERVICE = '(global-name "com.apple.trustd.agent")'   # SBX-6a, the user's
 #: only, where the need is measured; run_python, the artifact checks and MCP servers keep the base list. Anthropic's
 #: sandbox-runtime (Claude Code's sandbox) grants it in its base list.
 _MEMBERSHIP_SERVICE = '(global-name "com.apple.system.opendirectoryd.membership")'
+#: v0.1.69, for the outside floor with the network off only (measured on macOS 27.2). libinfo tells who an account is:
+#: without it a signed `git commit`, ssh-keygen, getpwuid and node's os.userInfo() fail. It resolves no host name
+#: (tested). sysmond tells which processes run: without it pgrep and pkill fail. A request to it is a kind, flags and
+#: the columns wanted, the answer a table, and it serves only programs with Apple's own entitlement for it. Neither
+#: fetches or starts anything.
+_ACCOUNT_AND_PROCESS_LOOKUPS = ('(global-name "com.apple.system.opendirectoryd.libinfo")',
+                                '(global-name "com.apple.sysmond")')
 _available: bool | None = None
 _log = logging.getLogger(__name__)
 
@@ -1218,17 +1225,19 @@ _OFFLINE_OPERATIONS = ("file-read* file-write* file-map-executable file-link fil
 def _network_off(rules: Profile) -> None:
     """v0.1.69: the start of the outside floor with the network off, an allow list on `(deny default)`. Refusing the
     command's own sockets wasn't enough: work it handed to something outside its profile kept the network. So it also
-    can't look up a macOS service but the ones a command in the sandbox may (`mach_services`, `_MEMBERSHIP_SERVICE`:
-    none of them fetches or starts anything), open an app or a file in one, start a launchd job, mount a disk or a
-    network share, reach hardware, or write or set a device but its own descriptors and terminals (`written_devices`).
+    can't look up a macOS service but the ones a command in the sandbox may (`mach_services`, `_MEMBERSHIP_SERVICE`)
+    and `_ACCOUNT_AND_PROCESS_LOOKUPS` (none of them fetches or starts anything), open an app or a file in one, run
+    `launchctl`, mount a disk or a network share, drive hardware (a serial device still opens for reading), or write or
+    set a device but its own descriptors and terminals (`written_devices`).
 
-    Files stay as on the online floor. So this doesn't hold what another program does later with a file it wrote (a
-    synced folder, a mounted share, a file that runs later): SECURITY.md says so."""
+    Not held: launchd itself still answers a program that asks it directly (it lists the jobs; whether it starts one
+    that exists wasn't tried). And files stay as on the online floor, so nor is what another program does later with a
+    file it wrote (a synced folder, a mounted share, a file that runs later). SECURITY.md says both."""
     for operations in _OFFLINE_OPERATIONS:
         rules.allow(operations)
     rules.deny("file-write* file-write-data file-ioctl file-revoke",
                f"(require-all {subpath('/dev')} (require-not (require-any {' '.join(written_devices())})))")
-    rules.allow("mach-lookup", *mach_services(NetworkMode.NONE), _MEMBERSHIP_SERVICE)
+    rules.allow("mach-lookup", *mach_services(NetworkMode.NONE), _MEMBERSHIP_SERVICE, *_ACCOUNT_AND_PROCESS_LOOKUPS)
 
 
 def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_folder: Path | None = None,
@@ -1267,9 +1276,9 @@ def minimal_profile(*, offline: bool = False, copies: list[Path] = (), plugin_fo
     areas and the server's own temp. `temp`, the command's run folder (its TMPDIR), stays its own.
 
     v0.1.69: `offline` holds the network itself, not only the command's sockets: the floor is then an allow list
-    (`_network_off`), and launchctl never starts, the user's click on this command's card or not, since a job it
-    starts has the network; nor do the tools that don't say their service is closed (`SILENT_TOOLS`). The online floor
-    is unchanged."""
+    (`_network_off`, which says what it doesn't hold), and the `launchctl` program never starts, the user's click on
+    this command's card or not, since a job it starts has the network; nor do the tools that don't say their service is
+    closed (`SILENT_TOOLS`). The online floor is unchanged."""
     rules = Profile("deny" if offline else "allow")
     if offline:
         _network_off(rules)

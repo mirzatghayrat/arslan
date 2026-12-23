@@ -807,11 +807,11 @@ def _went_offline(result: dict) -> bool:
 
 
 #: v0.1.69: how tools print that a macOS service or another app couldn't be reached, as measured on the outside floor
-#: with the network off (URLSession, simctl, diskutil, hdiutil, defaults, ssh-keygen, osascript, caffeinate, mount_*).
+#: with the network off (URLSession, simctl, diskutil, hdiutil, osascript, caffeinate, mount_*).
 _SERVICE_FAILED = re.compile(
     r"NSURLErrorDomain|CoreSimulatorService|DiskArbitration|Connection (?:refused|invalid)|"
-    r"(?:failed|unable|couldn.t|could not) (?:to )?connect\b|connect to host|No user exists for uid|"
-    r"^Error: Domain .* not found|^hdiutil: \w+ failed|Can.t get application|Failed to create \w+ assertion|"
+    r"(?:failed|unable|couldn.t|could not) (?:to )?connect\b|connect to host|"
+    r"^hdiutil: \w+ failed|Can.t get application|Failed to create \w+ assertion|"
     r"^mount_\w+: |Unable to find application|\bLSOpen\w+|\bkLS\w+Err\b", re.I | re.M)
 _SOCKET_CALL = re.compile(r"\b(?:socket|connect|bind)\b", re.I)
 #: v0.1.69: how it ran, for a background command's end note. A result carries the same as `sandbox` and `offline`.
