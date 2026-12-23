@@ -41,8 +41,8 @@ STAYS = {
         "task_revisions.task_id usage_ledger.conversation_id,model,provider",
     "a code, a time or counts the program writes":
         "action_grants.action,diff_hash,target_hash approval_events.decided_by,decision,kind,mode,scope "
-        "arslan_messages.job_outcome,role,source companion_tasks.budget,pause_reason,phase conversation_events.kind "
-        "distilled_sessions.reason judgments.error,mode,outcome,point memory_proposals.kind,status,table_name "
+        "arslan_messages.came_in,job_outcome,role,source companion_tasks.budget,pause_reason,phase "
+        "conversation_events.kind distilled_sessions.reason judgments.error,mode,outcome,point memory_proposals.kind,status,table_name "
         "permission_grants.kind permission_rules.kind proactive_items.fingerprint,kind,priority,status,title_key "
         "run_steps.kind runs.error_kind,execution_budget,kind,status scheduled_task_runs.outcome "
         "scheduled_tasks.cron,schedule_kind task_actions.effect,error_code,intent_hash,status task_attempts.status "
