@@ -14,18 +14,21 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import insert, select, update
 
-from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
+from arslan.companion.memory import MemoryActor, MemoryError, MemoryScope, MemoryWrite
 from server.db.companion_models import MemoryEntry, MemoryRevision, MemorySource
 from server.db.migrations import runner
 from server.db.migrations.versions._0112_bring_back_own_words import upgrade_sync
-from server.db.models import ArslanMessage, MemoryProposal, Project, Run
+from server.db.models import (
+    ArslanMessage, ConversationEvent, MemoryDeletion, MemoryProposal, MemorySuppression, Project, Run)
+from server.orchestrator import memory
 from server.services.memory_repository import MemoryRepository, repository
 from server.services.pasted_images import PICTURE_LINE
 from tests.server.test_companion_api import api as _api
+from tests.server.test_learning_after_delete import NOTICES, chat as _chat
 from tests.server.test_own_note_edit import GLOBAL, USER, _accept, _ctx, _stored, store as _store
 from tests.server.test_own_words_no_expiry import _asked, ARSLANS, HIS_SALARY, OTHER, SAYS, _keep, _learn, _sent, _tool, _went_by
 
-store, api = _store, _api          # the fixtures
+store, api, chat = _store, _api, _chat          # the fixtures
 SAID, TEXT = SAYS[0][0].format(SAYS[0][1]), SAYS[0][1]
 
 
@@ -783,6 +786,79 @@ async def test_only_the_user_deletes_a_batch(store):
     async with repository() as repo:
         with pytest.raises(ValueError, match="user_confirmation_required"):
             await repo.delete_entries([(entry_id, 1, 1)], MemoryActor(origin="host"))
+
+
+# ── learning after "Delete all" ────────────────────────────────────────────────────────────────────────────────────
+
+TALKS = ["talk-task-a", "talk-task-b"]
+
+
+async def _batch_from_two_chats(chat, monkeypatch):
+    """Two of his notes that came back, each asked for in its own conversation; Arslan would notice both again."""
+    store = chat.client.db_maker
+    for _, text in SAYS[:2]:
+        monkeypatch.setitem(NOTICES, text, ["Wants his reports in German"])
+    ids = [await _dated(store, await _keep(await _asked(says.format(text), talk.removeprefix("talk-")), text))
+           for talk, (says, text) in zip(TALKS, SAYS)]
+    await _step(store)
+    assert sorted(await _batch()) == sorted(ids)
+    return store, ids, (await chat.client.get("/api/v1/memory/entries", params={"brought_back": True})).json()
+
+
+async def test_after_delete_all_every_conversation_goes_on_learning_and_nothing_comes_back(chat, monkeypatch):
+    """Each note goes as a single delete takes one: what was sent before teaches nothing, what is said after does."""
+    store, ids, shown = await _batch_from_two_chats(chat, monkeypatch)
+    early = await _asked(SAID)                                  # asked for once more, not handled before the delete
+    said = datetime.utcnow()
+    async with store() as db:                                   # a line of the recap as an older version wrote it
+        db.add(ConversationEvent(conversation_id=TALKS[1], kind="memory", summary=TEXT[:24]))
+        await db.commit()
+        newest = await db.scalar(select(sa.func.max(ArslanMessage.id)))
+    answer = await chat.client.post("/api/v1/memory/entries/delete", json={"entries": [
+        {"id": row["id"], "expected_version": row["version"], "expected_copies": row["copies"]} for row in shown]})
+    assert sorted(answer.json()["deleted"]) == sorted(ids) and answer.json()["left"] == []
+    async with store() as db:
+        kept = {row.entry_id: row for row in await db.scalars(select(MemorySuppression).where(
+            MemorySuppression.source_kind == "stored_by_a_delete"))}
+        assert {i: row.source_id for i, row in kept.items()} == {i: str(newest) for i in ids}
+        assert {row.entry_id: row.created_at for row in await db.scalars(select(MemoryDeletion))} == {
+            i: row.cutoff_at for i, row in kept.items()}
+        assert (await db.scalars(select(ConversationEvent.summary))).all() == [""]
+    with pytest.raises(MemoryError, match="memory_previously_deleted"):
+        async with repository() as repo:
+            await repo.create(MemoryWrite(content=TEXT, kind="experience", scope=GLOBAL), MemoryActor(
+                origin="host", conversation_id=TALKS[0], source_message_id=early.source_message_id,
+                explicit_save_ref=early.explicit_save_ref, allow_global_save=True, user_present=True, conversation_clean=True))
+    late = await memory.add_message(TALKS[1], "user", "My reports, as always in German", said_at=said)
+    with pytest.raises(MemoryError, match="memory_source_deleted"):
+        async with repository() as repo:
+            await repo.create(MemoryWrite(content="Wants his reports in German", scope=GLOBAL), MemoryActor(
+                origin="extractor", conversation_id=TALKS[1], source_message_id=late))
+    for talk, says, fact in zip(TALKS, ("I rent an allotment", "I play the cello"), ("Rents an allotment", "Plays the cello")):
+        assert [line["content"] for line in await chat(says, talk)] == [fact]
+        assert "0.1.60" not in chat.prompts[-1]
+    assert not await _sent(TEXT)
+    again = await _keep(await _asked(SAID), TEXT)               # asked for after it: saved, and no part of any batch
+    assert await _sent(TEXT) and again not in ids
+    await _step(store)
+    state = await _state(store)
+    assert await _batch() == [] and {state[i]["status"] for i in ids} == {"deleted"}
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["undone", "kept"])
+async def test_an_undone_delete_all_and_keep_all_stop_no_conversation(chat, monkeypatch, kept):
+    """Undo in the 10 seconds means that nothing was sent (memory-brought-back.test.tsx), so nothing is a delete here."""
+    store, ids, _ = await _batch_from_two_chats(chat, monkeypatch)
+    if kept:
+        assert (await chat.client.post("/api/v1/memory/brought-back/keep")).json() == {"kept": 2}
+    before = await _state(store)
+    for talk, says, fact in zip(TALKS, ("I rent an allotment", "I play the cello"), ("Rents an allotment", "Plays the cello")):
+        assert fact in [line["content"] for line in await chat(says, talk)]
+    after = await _state(store)
+    assert {i: after[i] for i in ids} == before and sorted(await _batch()) == ([] if kept else sorted(ids))
+    assert await _sent(TEXT)
+    async with store() as db:
+        assert (await db.scalars(select(MemorySuppression.source_kind))).all() == []
 
 
 # ── the upgrade ────────────────────────────────────────────────────────────────────────────────────────────────────
