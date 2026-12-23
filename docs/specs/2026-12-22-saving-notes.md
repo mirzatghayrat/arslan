@@ -281,7 +281,10 @@ What a message says of itself, stored with it:
 - *Mixed*: his words with pieces that were put in: a paste, a drop, a quote or a path the app itself inserted. The
   places of the pieces are stored as numbers, so no second copy of his words exists. The pieces are shown to the
   reading as quoted material, the rest as his message. Every piece must have a place of its own in the final text; if
-  one has none, because he edited inside it, the whole message is pasted.
+  one has none, because he edited inside it, the whole message is pasted. A place is found by comparing the text
+  before and after, so a paste over a selection marks only the letters that differ ("8090" over "8080" marks the "9").
+  Cut 2 widens each place to the whole run of letters and digits it stands in before the text is shown to the reading,
+  so that no half word reads as his.
 - *Pasted*, and *not known*, which counts the same: context only. Older messages, a suggestion he sent as it was, and
   what an undo brought back are on this side, also where the words were his.
 
