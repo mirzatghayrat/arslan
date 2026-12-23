@@ -449,7 +449,7 @@ def _task(name, phase, reason, *attempts) -> list:
 #: Every way an attempt can be recorded, and what the page says of its last run by how that run ended. An attempt's status, the
 #: phase of its last `state_changed` event and whether it has a `process_interrupted` one are what the steps leave, all through
 #: task_repository (r) or task_restore (t): start r:234, finish r:386 (its two callers: task_service.py:1320, 1352), cancel r:404,
-#: accept r:458, recover r:618, restore t:45. `boot` is the cancel a background job gets after a cut (background_jobs.py:818).
+#: accept (up to v0.1.67; written by `_step` here), recover r:618, restore t:45. `boot` is the cancel a background job gets after a cut (background_jobs.py:818).
 #: No step leaves `verifying` or a phase without its status: test_the_table_has_every_attempt_there_can_be.
 #: `-`: that run can't have that attempt. A run's row is closed before its attempt is (host_run.py:91), and at the start all runs
 #: are closed before any attempt (main.py:501); only a cancel is written first, and then the run is stopped (task_service.py:1050). A time limit cancels the run from
@@ -504,8 +504,11 @@ async def _step(world, name, step) -> None:
                 check_id="openable", status="passed", evaluator="human", evidence=(evidence(),)),) if step == "succeed" else ())
         elif step in ("cancel", "boot"):
             await repo.cancel(name, reason="process_interrupted" if step == "boot" else "user_cancelled")
-        elif step == "accept":
-            await repo.accept_review(name, row.version)
+        elif step == "accept":                      # an accepted review, as recorded up to v0.1.67
+            if row.pause_reason != "acceptance_review_required":
+                raise TaskError("task_not_awaiting_acceptance")
+            await repo._advance(row, "human_acceptance", changes={"phase": "succeeded", "pause_reason": None})
+            (await repo.db.get(TaskAttempt, row.attempt_id)).status = "succeeded"
         elif step == "resume":
             await repo.start(name, row.version, explicit_resume=True)
         elif step == "park":

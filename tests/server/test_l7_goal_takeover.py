@@ -22,7 +22,7 @@ from server.db.task_models import TaskEvent
 from server.services import background_jobs, goal_command, runtime_messages
 from server.services.goal_mode import GoalSpec
 from server.services.task_repository import TaskError, repository
-from tests.server import test_l7_goal_round as _round, test_l7_goal_start as _start
+from tests.server import test_l7_goal_start as _start
 from tests.server.test_l7_goal_start import CID, PROMPT, Model, _say
 
 active, fresh, jobs, model = _start.active, _start.fresh, _start.jobs, _start.model   # its fixtures, as they are
@@ -70,33 +70,6 @@ async def test_goal_note_acts_on_the_running_goal_and_never_takes_over(execution
     assert await _say("/goal note the invoices are in inbox/") == runtime_messages.render("goal_not_running", "en")
     after = await _goals(execution_db)
     assert len(after) == 1 and _snapshot(after[0]) == _snapshot(before[0]) and after[0].version == before[0].version
-
-
-async def _review_goal(execution_db, monkeypatch, tmp_path, model):
-    """A real goal job that ended waiting for review (a check the judge could not say), as T8's turn 2 did, made this
-    conversation's goal row."""
-    (tmp_path / "answer.txt").write_text("6655.83")
-    goal = _round._goal(_round._check(id="c1", kind="file_saved", path="answer.txt", phrases=()), _round._judged())
-    _, task, record, _, _ = await _round._goal_turn(goal, monkeypatch, tmp_path, lambda n: "Summed.",
-                                                    judge=lambda user: "null")
-    assert (task.phase, task.pause_reason, record.status) == ("waiting_user", "acceptance_review_required", "review")
-    async with repository() as repo:
-        row = await repo.get(task.id)
-        await repo._advance(row, "state_changed", changes={"conversation_id": CID, "privacy": {
-            **row.privacy, "driver": {"kind": "background", "goal": True}, "goal_spec": goal.model_dump(mode="json")}})
-    (old,) = await _goals(execution_db)
-    from server.orchestrator import tool_loop
-    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)       # the drafting model again
-    return old
-
-
-async def test_accept_result_acts_on_the_waiting_goal_and_never_takes_over(execution_db, active, model, jobs,
-                                                                          monkeypatch, tmp_path):
-    old = await _review_goal(execution_db, monkeypatch, tmp_path, model)
-    async with repository() as repo:
-        assert await repo.accept_review(old.id, old.version)
-    (accepted,) = await _goals(execution_db)
-    assert accepted.phase == "succeeded" and model.requests == []
 
 
 async def test_a_new_goal_is_a_new_request_and_takes_over_from_the_waiting_goal(execution_db, active, model, jobs):
@@ -180,20 +153,6 @@ async def test_after_a_takeover_the_earlier_goal_not_started_starts_by_its_id(ex
     await _say(f"/goal {NEXT}")
     await _say(f"/goal start confirm {old.id}")
     assert [job.job_id for job in jobs] == [old.id]
-
-
-async def test_after_a_takeover_the_earlier_goal_can_still_be_accepted(execution_db, active, model, jobs,
-                                                                      monkeypatch, tmp_path):
-    old = await _review_goal(execution_db, monkeypatch, tmp_path, model)
-    line = await _say(f"/goal {NEXT}")
-    assert line.startswith("Goal set"), line
-    earlier, new = await _goals(execution_db)
-    assert earlier.id == old.id and (earlier.phase, earlier.pause_reason) == ("waiting_user",
-                                                                             "acceptance_review_required")
-    async with repository() as repo:
-        assert await repo.accept_review(earlier.id, earlier.version)
-    earlier, new = await _goals(execution_db)
-    assert earlier.phase == "succeeded" and new.pause_reason == "goal_not_started"
 
 
 async def test_both_cards_are_sent_the_earlier_one_as_it_was(execution_db, active, model, jobs):

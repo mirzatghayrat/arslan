@@ -4,12 +4,12 @@ import zipfile
 
 import pytest
 
-from arslan.companion.contracts import AcceptanceCheck, ResourceRef, TaskSpec
+from arslan.companion.contracts import AcceptanceCheck, TaskSpec
 from arslan.models import LLMResponse
 from server.orchestrator import tool_loop
 from server.resources.artifact_inspector import inspect
 from server.services import artifact_store, artifact_validation, execution_context, host_run, task_service, task_validation
-from server.services.task_repository import TaskError, repository
+from server.services.task_repository import repository
 
 
 def check(kind="text", **rule):
@@ -173,8 +173,6 @@ async def test_repeated_failed_repair_stops_and_never_accepts(execution_db, monk
     async with repository() as repo:
         task = await repo.get("validate-task")
         assert task.phase == "waiting_user" and task.pause_reason == "task_validation_failed"
-        with pytest.raises(TaskError):
-            await repo.accept_review(task.id, task.version)
 
 
 @pytest.mark.parametrize("prefix", ["", "https://untrusted.invalid"])
@@ -188,41 +186,6 @@ async def test_missing_artifact_link_cannot_be_accepted(execution_db, prefix):
         report = await task_validation.latest_report(repo, task)
         assert task.pause_reason == "task_validation_failed"
         assert report["artifacts"][0]["code"] == "artifact_scope_denied"
-
-
-async def test_manual_acceptance_preserves_deterministic_proof(execution_db):
-    async def body(emit):
-        return "right"
-    await run_contract([check(equals="right"), AcceptanceCheck(id="review", description="Review", evaluator="human")], body)
-    async with repository() as repo:
-        task = await repo.get("validate-task")
-        before = task.results[0]
-        result = await repo.accept_review(task.id, task.version)
-        assert result["state"]["phase"] == "succeeded"
-        assert result["state"]["results"][0] == before
-
-
-async def test_file_changed_after_checks_requires_new_review(execution_db, monkeypatch, tmp_path):
-    monkeypatch.setattr(artifact_store, "root", lambda: tmp_path / "artifacts")
-    async def parser(data, suffix):
-        return {"status": "passed", "code": "text_parsed"}
-    monkeypatch.setattr(artifact_validation, "inspect_bytes", parser)
-    saved = []
-    async def body(emit):
-        async def host(sink):
-            artifact = artifact_store.store_bytes(execution_context.current_run_id(), "fixture.txt", b"saved")
-            saved.append(artifact)
-            runtime = task_service.current()
-            runtime.progress = runtime.progress.model_copy(update={"artifacts": (ResourceRef(
-                id=artifact["id"], kind="artifact", revision=1, sha256=artifact["sha256"], locator=artifact["url"]),)})
-            return "File prepared"
-        return await host_run.execute("validation", "fixture", emit, host)
-    await run_contract([AcceptanceCheck(id="review", description="Review", evaluator="human")], body)
-    (artifact_store.root() / saved[0]["filename"]).write_text("changed")
-    async with repository() as repo:
-        task = await repo.get("validate-task")
-        with pytest.raises(TaskError, match="artifact_changed"):
-            await repo.accept_review(task.id, task.version)
 
 
 @pytest.mark.macos
@@ -245,7 +208,6 @@ async def test_explicitly_conditional_check_can_be_not_applicable(execution_db):
     async with repository() as repo:
         task = await repo.get("validate-task")
         assert task.results[0]["status"] == "not_applicable"
-        assert (await repo.accept_review(task.id, task.version))["state"]["phase"] == "succeeded"
 
 
 async def test_model_assessment_cannot_replace_deterministic_checks(execution_db, monkeypatch):

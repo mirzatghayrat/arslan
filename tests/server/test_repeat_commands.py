@@ -117,9 +117,9 @@ async def test_another_action_started_meanwhile_does_not_lose_the_success(execut
         assert (await db.get(TaskAction, send)).status == "succeeded"
 
 
-async def test_a_repeat_that_did_nothing_keeps_the_proof_of_the_success_and_its_own_ending(execution_db):
+async def test_a_repeat_that_did_nothing_keeps_the_proof_of_the_success(execution_db):
     from arslan.companion.contracts import ResourceRef
-    first, review = (ResourceRef(id=f"proof:{n}", kind="document", revision=1, locator=f"/{n}") for n in (1, 2))
+    first = ResourceRef(id="proof:1", kind="document", revision=1, locator="/1")
     again = await _task(*SEND)
     for ended in ({"status": "succeeded", "evidence": (first,)}, {"status": "failed", "error_code": "not_run"}):
         attempt, send = await again()
@@ -128,17 +128,6 @@ async def test_a_repeat_that_did_nothing_keeps_the_proof_of_the_success_and_its_
     async with execution_db() as db:
         row = await db.get(TaskAction, send)
     assert row.status == "succeeded" and [proof["id"] for proof in row.evidence] == ["proof:1"]
-    await again()                                                      # running when the app quits; a review: not applied
-    async with repository() as repo:
-        await repo.recover_interrupted()
-    async with execution_db() as db:
-        version = (await db.get(TaskAction, send)).version
-    async with repository() as repo:
-        await repo.reconcile_action("again", send, expected_version=version, applied=False, evidence=(review,))
-    async with execution_db() as db:
-        assert (await db.get(TaskAction, send)).status == "succeeded"
-        told = (await db.scalars(select(TaskEvent.payload).where(TaskEvent.kind == "action_reconciled"))).one()
-    assert told["status"] == "not_applied"
 
 
 async def test_a_repeated_command_passes_the_gate_and_its_card_again(execution_db, monkeypatch):
@@ -467,14 +456,12 @@ DELETE = ("mcp_9__delete_mail", {"id": 1}, "destructive")
 
 @pytest.mark.parametrize("action", [SEND, WRITE, DELETE, COMMAND], ids=["send", "write", "delete", "command"])
 async def test_a_success_of_an_earlier_attempt_is_never_done_again_in_a_random_sequence(execution_db, action):
-    """60 seeded sequences of runs, crashes, reviews and resumes of one action, each step checked against the rule
+    """60 seeded sequences of runs, crashes and resumes of one action, each step checked against the rule
     itself: what an earlier attempt did is not done again, whatever the row says now. The one exception is a command
     whose newest real run exited with an error. An unknown outcome is never repeated."""
     import random
 
-    from arslan.companion.contracts import ResourceRef
     tool, arguments, effect = action
-    proof = ResourceRef(id="review:1", kind="document", revision=1, locator="/x")
     refused, ran, dice = 0, 0, random.Random(1412)
     for number in range(60):
         name = f"fuzz-{number}"
@@ -506,11 +493,11 @@ async def test_a_success_of_an_earlier_attempt_is_never_done_again_in_a_random_s
                     async with execution_db() as db:
                         held = (await db.scalars(select(TaskAction).where(TaskAction.task_id == name))).one()
                     assert held.status == "uncertain", path
-                    applied = dice.random() < .3
-                    async with repository() as repo:
-                        await repo.reconcile_action(name, held.id, expected_version=held.version, applied=applied,
-                                                    evidence=(proof,))
-                    unknown, done_in = False, attempt if applied else done_in
+                    with pytest.raises(TaskError, match="reconciliation_required"):
+                        async with repository() as repo:
+                            await repo.start(name, (await repo.get(name)).version, explicit_resume=True)
+                    refused += 1
+                    break
                 async with repository() as repo:
                     await repo.start(name, (await repo.get(name)).version, explicit_resume=True)
                 attempt += 1

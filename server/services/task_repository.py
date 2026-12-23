@@ -405,59 +405,6 @@ class TaskRepository:
         await self._mark_uncertain(row.id)
         return await self.present(row)
 
-    async def accept_review(self, task_id: str, expected_version: int, *, owner_id="local") -> dict:
-        row = await self.get(task_id, owner_id=owner_id)
-        if row.version != expected_version:
-            raise TaskError("task_version_conflict")
-        if row.phase != "waiting_user" or row.pause_reason != "acceptance_review_required":
-            raise TaskError("task_not_awaiting_acceptance")
-        spec = await self.spec(row)
-        previous = {result.check_id: result for result in map(CheckResult.model_validate, row.results)}
-        # L7-5e: a goal's checks the judge gave no verdict on are the user's to accept, as its human ones are.
-        goal = ((await self.latest_checkpoint(row.id, owner_id=owner_id)) or {}).get("progress", {}).get("goal") or {}
-        unjudged = {check.id for check in spec.acceptance if check.evaluator == "model"
-                    and check.id in set(goal.get("unjudged") or ())}
-        yours = {check.id for check in spec.acceptance if check.evaluator == "human"} | unjudged
-        if not yours or any(
-            check.id not in yours and (check.id not in previous or not (
-                previous[check.id].status == "passed" or (previous[check.id].status == "not_applicable"
-                    and not check.critical and check.rule is not None and check.rule.when == "artifacts_present")))
-            for check in spec.acceptance):
-            raise TaskError("task_deterministic_checks_required")
-        from server.services import artifact_store, task_validation
-        report = await task_validation.latest_report(self, row)
-        for artifact in (report or {}).get("artifacts", []):
-            if artifact["status"] == "not_applicable" and artifact.get("superseded_by"):
-                continue
-            if artifact["status"] == "failed":
-                raise TaskError("task_validation_failed")
-            try:
-                metadata, _ = artifact_store.read_owned(artifact["run_id"], artifact["filename"])
-                if metadata["sha256"] != artifact.get("sha256"):
-                    raise ValueError("changed")
-            except (KeyError, OSError, ValueError, TypeError) as exc:
-                raise TaskError("task_artifact_changed") from exc
-        if await self.db.scalar(select(TaskAction.id).where(
-                TaskAction.task_id == row.id, TaskAction.effect != "read",
-                TaskAction.status.in_(("prepared", "in_flight", "uncertain"))).limit(1)):
-            raise TaskError("task_reconciliation_required")
-        review_id = f"human-review:{identity()}"
-        proof = ResourceRef(id=review_id, kind="document", revision=1,
-                            locator=f"/api/v1/tasks/{row.id}/events?after={row.sequence}")
-        results = tuple(CheckResult(check_id=check.id, evaluator=check.evaluator, status="passed", evidence=(proof,))
-                        if check.id in yours else previous[check.id] for check in spec.acceptance)
-        TaskState(task_id=row.id, spec_revision=row.spec_revision, run_id=row.attempt_id,
-                  sequence=row.sequence + 1, phase="succeeded", results=results,
-                  updated_at=datetime.now(timezone.utc)).validated_for(spec)
-        await self._advance(row, "human_acceptance", changes={
-            "phase": "succeeded", "pause_reason": None,
-            "results": [result.model_dump(mode="json") for result in results],
-        }, payload={"review_id": review_id, "reviewer": owner_id})
-        attempt = await self.db.get(TaskAttempt, row.attempt_id)
-        if attempt:
-            attempt.status = "succeeded"
-        return await self.present(row)
-
     async def events(self, task_id: str, after: int = 0, limit: int = 100, *, owner_id="local") -> dict:
         row = await self.get(task_id, owner_id=owner_id)
         if after < 0 or after > row.sequence or not 1 <= limit <= 500:
@@ -573,23 +520,6 @@ class TaskRepository:
             action.evidence = [item.model_dump(mode="json") for item in evidence]
         action.error_code = error_code
         await self._advance(row, "action_finished", payload={"action_id": action.id, "status": status})
-
-    async def reconcile_action(self, task_id: str, action_id: str, *, expected_version: int,
-                               applied: bool, evidence: tuple[ResourceRef, ...], owner_id="local"):
-        """Trusted verified read-back/manual-review path, not a model tool."""
-        row = await self.get(task_id, owner_id=owner_id)
-        if row.phase in {"running", "verifying"}:
-            raise TaskError("task_still_running")
-        action = await self.db.get(TaskAction, action_id)
-        if action is None or action.task_id != row.id or action.status != "uncertain" or action.version != expected_version:
-            raise TaskError("task_action_stale")
-        if not evidence:
-            raise TaskError("task_reconciliation_evidence_required")
-        action.status = "succeeded" if applied or await self._repeats_success(action) else "not_applied"
-        action.evidence = [item.model_dump(mode="json") for item in evidence]
-        action.version, action.updated_at = action.version + 1, datetime.utcnow()
-        await self._advance(row, "action_reconciled", payload={
-            "action_id": action.id, "status": "succeeded" if applied else "not_applied"})
 
     async def _repeats_success(self, action: TaskAction) -> bool:
         """Whether the action's latest run repeated one that had succeeded. Such a success stands when the repeat did
