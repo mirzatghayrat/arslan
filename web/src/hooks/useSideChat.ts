@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { TurnFailure } from "../types";
-import { cameInField, type CameIn } from "../lib/cameIn";
+import type { CameIn } from "../lib/cameIn";
 import { useWebSocket } from "./useWebSocket";
 
 export interface SideLine { id: number; role: "user" | "arslan"; text: string; cancelled?: boolean; failed?: TurnFailure }
@@ -77,7 +77,7 @@ export function useSideChat(id: string) {
     if (!content.trim()) return;
     setLines((prev) => [...prev, { id: clientSeq--, role: "user", text: content }]);
     setBusy(true);
-    wsSend({ type: "user_message", content, ...cameInField(cameIn) });
+    wsSend({ type: "user_message", content, ...cameIn });
   }, [wsSend]);
 
   return { lines, streaming, busy, send };

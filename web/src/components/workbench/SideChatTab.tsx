@@ -46,7 +46,7 @@ export default function SideChatTab({ chat }: { chat: SideChat }) {
   const submit = () => {
     const content = withQuote(quote, value);
     if (!content || busy) return;
-    send(content, takeCameIn(id, quote ? content : value));      // under a quote the text isn't all from the keyboard
+    send(content, takeCameIn(id, quote ? content : value));      // the quote is a text the app put there
     setValue("");
     setSideQuote(id, null);
   };

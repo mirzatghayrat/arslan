@@ -31,7 +31,7 @@ import PermissionModePill from './modes/PermissionModePill';
 import ModeStrip from './modes/ModeStrip';
 import { usePermissionMode } from './modes/usePermissionMode';
 import { lastSend, rememberSend } from '../lib/lastSend';
-import { noteInput, takeCameIn } from '../lib/cameIn';
+import { noteInput, noteSpoken, takeCameIn } from '../lib/cameIn';
 import { useProfileStore } from '../stores/profileStore';
 import SFSymbol from './SFSymbol';
 import { SpawnAvatar } from './SpawnAvatar';
@@ -241,8 +241,8 @@ export default function OrchestratorChat({
   const micControl = voiceMode === 'push_to_talk' ? (
     <PushToTalk
       locale={voiceLocale}
-      onPartial={(text) => { setVoiceError(null); setInputValue(text); }}
-      onFinal={(text) => setInputValue(text)}
+      onPartial={(text) => { setVoiceError(null); noteSpoken(draftKey, text); setInputValue(text); }}
+      onFinal={(text) => { noteSpoken(draftKey, text); setInputValue(text); }}
       onError={(msg) => setVoiceError(msg)}
     />
   ) : voiceMode === 'conversation' ? (

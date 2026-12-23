@@ -150,12 +150,12 @@ async def add_message(
     native_turn: str | None = None,
     background_end: str | None = None,
     said_at: datetime | None = None,
-    came_in: str | None = None,
+    came_in: tuple[str | None, str | None] = (None, None),
 ) -> int:
     """Append an arslan_messages row; return its id. `run_id` on a user message: one sent while that run
     was working, which it read mid-turn (K9b); the turn's own first message has none. `said_at` on a user message: when
     it was sent, which can be long before now (memory_history.mark_sent_before); None: not known.
-    `came_in` on a user message: how (`ArslanMessage.came_in`).
+    `came_in` on a user message: how, and where pasted text is (`ws/protocol.came_in`).
 
     Never into a deleted conversation (SIDE-1, #910 review): the row goes in by one statement that reads the
     conversation's tombstone itself (`sub_sessions.tombstone`), and refuses with MemoryError `conversation_deleted`
@@ -170,7 +170,7 @@ async def add_message(
     from server.services import sub_sessions
     row = {"conversation_id": conversation_id, "role": role, "content": content, "display_content": display_content,
            "job_outcome": job_outcome, "source": source, "run_id": run_id, "tool_results": tool_results,
-           "background_end": background_end, "came_in": came_in,
+           "background_end": background_end, "came_in": came_in[0], "pasted_at": came_in[1],
            **turn_replay.stored_columns(native_turn)}         # native_turn with its receipt, never one alone
     column = ArslanMessage.__table__.c
     tombstone = select(ConversationContext.id).where(ConversationContext.id == conversation_id,

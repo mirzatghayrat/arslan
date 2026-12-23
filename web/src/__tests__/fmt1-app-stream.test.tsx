@@ -29,7 +29,7 @@ class FakeSocket {
   close() {}
 }
 let sockets: FakeSocket[];
-let sent: { type: string; sent_at?: string; came_in?: string }[];
+let sent: { type: string; sent_at?: string; came_in?: string; pasted_at?: number[][] }[];
 let titles: string[];
 const realSocket = globalThis.WebSocket;
 
@@ -132,11 +132,13 @@ describe('a sent message', () => {
     for (const inputType of ['insertText', undefined]) {
       const box = document.querySelector('textarea')!;
       fireEvent.input(box, { target: { value: 'hello' }, inputType });
+      if (inputType) fireEvent.input(box, { target: { value: 'hello X' }, inputType: 'insertFromPaste' });
       fireEvent.keyDown(box, { key: 'Enter' });
       await settled();
     }
-    const frames = sent.filter((f) => f.type === 'user_message');
-    expect(frames.map((f) => ('came_in' in f ? f.came_in : 'no field'))).toEqual(['typed', 'no field']);
+    const [mixed, none] = sent.filter((f) => f.type === 'user_message');
+    expect([mixed.came_in, mixed.pasted_at]).toEqual(['mixed', [[6, 7]]]);
+    expect(['came_in' in none, 'pasted_at' in none]).toEqual([false, false]);
   });
 });
 
