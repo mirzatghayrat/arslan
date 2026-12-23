@@ -778,12 +778,13 @@ def _no_launchctl() -> tuple[str, str]:
 
 
 #: v0.1.69: tools that work through a macOS service and don't say when it is closed to them. As measured on macOS
-#: 27.2, `mdfind` and `lsappinfo` print nothing or an empty value and `say` writes an empty sound file, all with exit
-#: 0, and `mdls` says the file isn't there. The model passed that on as a fact. So where those services are closed (in
-#: the sandbox, and outside it with the network off) they don't start, and the kernel's own words say so, in a script
-#: too. By real path; a tool that isn't here behaves as before. Not here: a tool that fails by itself (`pbcopy`,
-#: `pbpaste`, `afplay`).
-SILENT_TOOLS = ("/usr/bin/mdfind", "/usr/bin/mdls", "/usr/bin/lsappinfo", "/usr/bin/say")
+#: 27.2, `mdfind`, `mdimport` and `lsappinfo` print nothing or an empty value and `say` writes an empty sound file,
+#: all with exit 0, and `mdls` says the file isn't there. The model passed that on as a fact. So where those services
+#: are closed (in the sandbox, and outside it with the network off) they don't start, and the kernel's own words say
+#: so, in a script too. By real path; a tool that isn't here behaves as before. Not here: a tool that fails by itself
+#: (`pbcopy`, `pbpaste`, `afplay`), and one that is still right for some uses (`mdutil -t`, `softwareupdate
+#: --schedule`).
+SILENT_TOOLS = ("/usr/bin/mdfind", "/usr/bin/mdls", "/usr/bin/mdimport", "/usr/bin/lsappinfo", "/usr/bin/say")
 
 
 #: v0.1.68: `_CS_DARWIN_USER_TEMP_DIR` in <unistd.h>, asked for by number: not every Python names it (`os.confstr_names`).

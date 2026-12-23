@@ -177,8 +177,8 @@ xfail = 0
 # v0.1.69: a command outside the sandbox with the network off reaches nothing through macOS either, beside its online
 # control, and ordinary tools still work. Cases counted on a Mac here, not yet by the macOS job.
 ["server/sbx/test_network_off_outside_0169.py"]
-markers = 17
-cases = 48
+markers = 18
+cases = 52
 xfail = 0
 
 # 0.1.66 #1214, a command reads another conversation's run token out of its process (KERN_PROCARGS2) and the proxy

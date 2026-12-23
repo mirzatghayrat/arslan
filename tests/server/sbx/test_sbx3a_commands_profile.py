@@ -142,7 +142,7 @@ def _base_for(home, network, **kw):
 
 #: v0.1.69: the tools that don't say their service is closed don't start (`command_sandbox.SILENT_TOOLS`).
 SILENT_TOOLS_CLOSED = ('(deny process-exec (literal "/usr/bin/mdfind") (literal "/usr/bin/mdls") '
-                       '(literal "/usr/bin/lsappinfo") (literal "/usr/bin/say"))')
+                       '(literal "/usr/bin/mdimport") (literal "/usr/bin/lsappinfo") (literal "/usr/bin/say"))')
 
 
 def _shared_caches_read_only(ws: Path | None = None) -> str:

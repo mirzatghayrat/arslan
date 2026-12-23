@@ -102,8 +102,8 @@ def test_outside_floor(T, A, monkeypatch):
 (deny network-outbound (subpath "<T>/data") (literal "<T>/updater.key"))
 (deny file-read* file-write* (subpath "<T>/home/.agents/skills"))
 (deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))
-(deny process-exec (literal "/usr/bin/mdfind") (literal "/usr/bin/mdls") (literal "/usr/bin/lsappinfo") \
-(literal "/usr/bin/say"))
+(deny process-exec (literal "/usr/bin/mdfind") (literal "/usr/bin/mdls") (literal "/usr/bin/mdimport") \
+(literal "/usr/bin/lsappinfo") (literal "/usr/bin/say"))
 (deny file-issue-extension generic-issue-extension (extension-class "com.apple.sandbox.pty"))
 {held}
 (allow file-read* (literal "<T>/copy.txt"))

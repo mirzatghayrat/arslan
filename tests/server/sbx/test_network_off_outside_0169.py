@@ -413,7 +413,7 @@ async def test_a_failure_the_terminal_tool_reports_says_the_network_was_off(tmp_
 
 #: Each with arguments that make no sound and touch nothing. `out.aiff` is written in the test's folder.
 SILENT_ARGS = {"/usr/bin/mdfind": "-name zz-arslan-none", "/usr/bin/mdls": "/System/Library/CoreServices/Finder.app",
-               "/usr/bin/lsappinfo": "front", "/usr/bin/say": "-o out.aiff hello"}
+               "/usr/bin/mdimport": "-L", "/usr/bin/lsappinfo": "front", "/usr/bin/say": "-o out.aiff hello"}
 
 
 def test_every_such_tool_is_here_and_named_in_each_closed_profile(tmp_path):
@@ -437,6 +437,16 @@ def test_it_fails_with_the_kernels_words_in_a_script_too(tmp_path, tool, where):
         run = _run(closed, argv, tmp_path)
         assert run.returncode == 126 and f"{tool}: Operation not permitted" in run.stderr, run.stdout + run.stderr
     assert not (tmp_path / "out.aiff").exists()
+
+
+@pytest.mark.macos
+@macos
+def test_a_tool_with_a_right_use_there_still_starts(tmp_path):
+    """`mdutil -s` is wrong there, and `mdutil -t`, which finds a file by its number, is right: so it still starts."""
+    (tmp_path / "a.txt").write_text("a")
+    for closed in (_floor("clicked", tmp_path), command_sandbox.commands_profile(tmp_path, offline=True)):
+        run = _run(closed, ["/usr/bin/mdutil", "-t", "/", (tmp_path / "a.txt").stat().st_ino], tmp_path)
+        assert run.returncode == 0 and run.stdout.strip().endswith("/a.txt"), run.stdout + run.stderr
 
 
 @pytest.mark.macos
