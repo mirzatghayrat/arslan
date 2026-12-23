@@ -196,7 +196,7 @@ def _refused(exc: MemoryError) -> dict:
     if exc.code not in {"memory_source_deleted", "memory_previously_deleted"}:
         return {"ok": False, "code": exc.code}
     return {"ok": False, "code": exc.code, "note": "This tool did not save it: a memory was deleted here. What the user "
-            "says in their own words can still be remembered after your reply, and a line under it says so. Tell them "
+            "says in their own words may still be remembered after your reply, and a line under it says so. Tell them "
             "neither that it was saved nor that it can't be."}
 
 

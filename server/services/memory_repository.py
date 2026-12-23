@@ -16,16 +16,17 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, false, func, or_, select, text, update
+from sqlalchemy import Integer, cast, delete, false, func, or_, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import aliased
 
 from arslan.companion.content_policy import normalized_memory
 from arslan.companion.design import reference_data
 from arslan.companion.memory import MemoryActor, MemoryError, MemoryScope, MemoryWrite, decide_write, naive_utc, own_words, same_but_punctuation
 from server.db import session as db_session
 from server.db.models import (
-    ArslanMessage, ArslanSummary, Judgment, MemoryDeletion, MemoryEntry, MemoryProposal,
+    ArslanMessage, ArslanSummary, ConversationEvent, Judgment, MemoryDeletion, MemoryEntry, MemoryProposal,
     MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project, Run,
 )
 from server.services import fact_dedup
@@ -221,7 +222,10 @@ class MemoryRepository:
         never teach again. What is noticed was said after it, in any conversation (memory_history.teaches). Its
         conversation and task teach nothing said up to it, as the history leaves that out (`suppressed_message` there).
         What the user asks to remember after the delete is saved, that text too."""
+        from server.services import memory_history
         digest = await self.digest(write.content)
+        if actor.origin != "user":
+            await memory_history.hold_deletes(self.db)
         said = await self._said_at(write, actor)
         deleted = select(MemoryDeletion.id).where(
             MemoryDeletion.content_digest == digest,
@@ -232,18 +236,18 @@ class MemoryRepository:
             deleted = deleted.where(MemoryDeletion.created_at >= said)
         if await self.db.scalar(deleted.limit(1)):
             raise MemoryError("memory_previously_deleted")
-        if actor.origin == "extractor":
-            from server.services.memory_history import teaches
-            if not await teaches(self.db, actor.source_message_id):
-                raise MemoryError("memory_source_deleted")
+        if actor.origin == "extractor" and not await memory_history.teaches(self.db, actor.source_message_id):
+            raise MemoryError("memory_source_deleted")
         if actor.origin != "user":
-            source_tests = []
+            source_tests, row = [], aliased(MemorySuppression)
+            stored = select(cast(row.source_id, Integer)).where(    # by the message's id where the delete kept one
+                row.source_kind == "stored_by_a_delete", row.entry_id == MemorySuppression.entry_id).scalar_subquery()
             for kind, value in (("message_id", actor.source_message_id), ("task_id", actor.task_id),
                                 ("run_id", actor.source_run_id), ("conversation_id", actor.conversation_id)):
                 if value is not None:
                     test = (MemorySuppression.source_kind == kind) & (MemorySuppression.source_id == str(value))
                     if said is not None and kind in ("task_id", "conversation_id"):
-                        test &= MemorySuppression.cutoff_at >= said
+                        test &= func.coalesce(stored >= actor.source_message_id, MemorySuppression.cutoff_at >= said)
                     source_tests.append(test)
             if source_tests and await self.db.scalar(select(MemorySuppression.entry_id).where(
                 or_(*source_tests)).limit(1)):
@@ -283,13 +287,17 @@ class MemoryRepository:
         else, unchanged, on the newest hidden one its writer already holds (those match one for one whatever else is
         hidden); else it is a fresh entry, with no `dedup_key` beside a same-words one. A hidden entry's id never
         reaches the writer. `wait` (an entry that would take effect waits for the user, "To sort") and I1's binds set
-        only a fresh entry's state."""
+        only a fresh entry's state. So waits what the user asked to remember in a message sent before a memory was
+        deleted: it may be that memory in other words, and nothing in code can tell."""
         own = await self._own(write, actor)
         if not own and write.review_at is None:
             write = write.model_copy(update={"review_at": _version_date(write)})
         decision = decide_write(write, actor)
         await self._scope_exists(write.scope, actor)
         digest = await self._not_suppressed(write, actor)
+        if actor.origin == "host" and actor.explicit_save_ref is not None:
+            from server.services.memory_history import teaches
+            wait = wait or not await teaches(self.db, actor.source_message_id)
         duplicates = (await self.db.scalars(select(MemoryEntry).where(
             MemoryEntry.owner_id == actor.owner_id, MemoryEntry.kind == write.kind,
             MemoryEntry.scope_kind == write.scope.kind, MemoryEntry.scope_id == write.scope.id,
@@ -976,8 +984,10 @@ class MemoryRepository:
         state.deletion_epoch += 1
         for row in (entry, *copies):
             await self._erase(row, state)
-        # Run prompts are still all cleared, as the user decided (B7, 2026-12-01: keep wiping them all).
+        # Run prompts are still all cleared, as the user decided (B7, 2026-12-01: keep wiping them all). So are the words
+        # an older version kept in the recap's "memory" lines, up to three notes in one; nothing shows them.
         await self.db.execute(update(Run).values(system_prompt=None, injected_kb=None))
+        await self.db.execute(update(ConversationEvent).where(ConversationEvent.kind == "memory").values(summary=""))
         await self.db.refresh(entry)
         self.deletions_changed = True
         return {"id": entry_id, "status": "deleted", "version": entry.version,

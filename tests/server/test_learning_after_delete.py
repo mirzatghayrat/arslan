@@ -7,27 +7,32 @@ still holds, in other words than the user's: what comes back came from what it w
 
 The rule: what the user sent before the delete never brings the note back; what they say after it is learned."""
 import asyncio
+import dataclasses
 import json
 import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from arslan.companion.memory import MemoryActor, MemoryError, MemoryScope, MemoryWrite
 from arslan.models import LLMResponse
-from server.db.models import ArslanMessage, Lesson, MemoryDeletion, MemoryEntry, MemoryRevision, MemorySuppression
+from server.db.models import (
+    ArslanMessage, ConversationEvent, Lesson, MemoryDeletion, MemoryEntry, MemoryRevision, MemorySuppression,
+)
 from server.orchestrator import arslan, memory, tool_loop
-from server.services import lessons, presence, turn_facts
-from server.services.memory_repository import repository
+from server.services import background_jobs, lessons, presence, turn_facts
+from server.services.memory_repository import MemoryRepository, repository
 from server.services.memory_restore import mark_restored_sync
 from tests.server.conftest import build_ws_client
 from tests.server.test_arslan_loop import _LLMResp, _NativeAdapter, settle_after_turn
 
-CID = "c-long"
+CID, OTHER = "c-long", "c-other"
 TEA, TEA_AGAIN = "I drink oolong every morning", "Oolong is the user's breakfast drink"
+LATER = "My oolong tin is empty, where do I buy more"
 #: what the user's words hold -> what the stand-in notices, first and when it reads the same words again
 NOTICES = {"oolong": ["Drinks oolong every morning", TEA_AGAIN], "allotment": ["Rents an allotment"],
            "cello": ["Plays the cello"], "Porto": ["Lives in Porto"]}
@@ -179,9 +184,6 @@ async def test_nor_as_the_cut_copy_of_a_long_one(chat, monkeypatch):
     assert after["content"] == "Rents an allotment" and "oolong" not in chat.prompts[-1].lower()
 
 
-LATER = "My oolong tin is empty, where do I buy more"
-
-
 @pytest.mark.parametrize("first", ["delete", "undo"])
 async def test_nor_when_its_turn_was_undone(chat, monkeypatch, first):
     """Nothing is left in the history to tell the words by: a keyed digest is, whichever turn they came from."""
@@ -211,6 +213,32 @@ async def test_what_was_said_after_the_delete_and_undone_can_be_said_again(chat)
     assert await _undo_the_last_turn(chat.client) == 1
     [again] = await chat("I play the cello")
     assert again["content"] == cello["content"]
+
+
+async def test_the_recap_line_keeps_no_words_of_a_note(chat):
+    async def lines():
+        async with chat.client.db_maker() as db:
+            return (await db.scalars(select(ConversationEvent.summary).where(ConversationEvent.kind == "memory"))).all()
+    [saved] = await chat(TEA)
+    assert await lines() == [""]
+    async with chat.client.db_maker() as db:                    # as an older version wrote it
+        await db.execute(update(ConversationEvent).values(summary=f"{saved['content'][:24]} · Plays the cello"))
+        db.add(ConversationEvent(conversation_id=CID, kind="mcp_degrade_hint", summary="a tool failed"))
+        await db.commit()
+    await _undo_line(chat.client, saved)
+    assert await lines() == [""]
+    async with chat.client.db_maker() as db:
+        assert await db.scalar(select(func.count()).where(ConversationEvent.summary == "a tool failed")) == 1
+
+
+async def test_the_digests_of_undone_words_go_with_their_conversation(chat):
+    for cid in (CID, OTHER):
+        await chat(TEA, cid)
+        await _undo_the_last_turn(chat.client)
+    assert (await chat.client.delete(f"/api/v1/conversations/{CID}")).status_code == 200
+    async with chat.client.db_maker() as db:
+        assert (await db.scalars(select(MemorySuppression.entry_id).where(
+            MemorySuppression.source_kind == "undone_words"))).all() == [OTHER]
 
 
 async def test_a_quoted_reply_is_not_the_users_own_words(chat):
@@ -319,14 +347,76 @@ async def test_a_conversation_or_task_is_refused_up_to_the_cutoff(execution_db, 
     assert await _stores(actor) is teaches
 
 
-async def test_the_newest_delete_counts(execution_db):
-    message = await _message(execution_db, NOW + timedelta(minutes=1))
+async def _delete_a_note(cid=None, text="Collects stamps"):
+    """A real delete, now, of a note that conversation taught (None: written in Memory)."""
+    user = MemoryActor(origin="user", conversation_id=cid)
+    async with repository() as repo:
+        made = await repo.create(MemoryWrite(content=text, scope=MemoryScope(kind="global")), user)
+    async with repository() as repo:
+        await repo.delete_entry(made["id"], made["version"], user)
+
+
+@pytest.mark.parametrize("cid", [CID, OTHER])
+@pytest.mark.parametrize("by", ["this version", "an older one"])
+async def test_the_newest_delete_counts(execution_db, by, cid):
+    message = await _message(execution_db, NOW + timedelta(minutes=1), cid)
     await _suppress(execution_db, "conversation_id", CID)
-    async with execution_db() as db:
-        db.add(MemorySuppression(source_kind="conversation_id", source_id=CID, entry_id="gone-later",
-                                 cutoff_at=NOW + timedelta(minutes=2)))
-        await db.commit()
-    assert not await _stores(MemoryActor(origin="extractor", conversation_id=CID, source_message_id=message))
+    actor = MemoryActor(origin="extractor", conversation_id=cid, source_message_id=message)
+    assert await _stores(actor, "Plays the cello")
+    if by == "this version":
+        await _delete_a_note(CID)
+    else:                                                       # it kept no message id, only the time
+        async with execution_db() as db:
+            db.add(MemoryDeletion(id="d-later", instance_id="i", entry_id="gone-later", epoch=2, content_digest="later",
+                                  scope_kind="global", scope_key="", created_at=NOW + timedelta(minutes=2)))
+            await db.commit()
+    assert not await _stores(actor)
+
+
+@pytest.mark.parametrize("cid", [CID, OTHER])
+async def test_a_clock_that_was_ahead_at_a_delete_stops_nothing_later(execution_db, monkeypatch, cid):
+    """The delete is dated two hours from now; the clock was put right after it. What was there goes by its row, and
+    what was sent while the clock ran ahead, stored only now, by a time that has not come yet."""
+    before = await memory.add_message(cid, "user", LATER, said_at=datetime.utcnow())
+    asked_before = await memory.add_message(cid, "user", "Remember that I live in Porto", said_at=datetime.utcnow())
+
+    class Ahead(datetime):
+        @classmethod
+        def utcnow(cls):
+            return datetime.utcnow() + timedelta(hours=2)
+    from server.services import memory_repository
+    with monkeypatch.context() as clock:
+        clock.setattr(memory_repository, "datetime", Ahead)
+        await _delete_a_note(CID)
+    waited = await memory.add_message(cid, "user", LATER, said_at=Ahead.utcnow() - timedelta(minutes=1))
+    after = await memory.add_message(cid, "user", "I rent an allotment", said_at=datetime.utcnow())
+
+    def noticed(message):
+        return MemoryActor(origin="extractor", conversation_id=cid, source_message_id=message)
+    assert not await _stores(noticed(before)) and not await _stores(noticed(waited))
+    assert await _stores(noticed(after))
+    asked = await memory.add_message(cid, "user", "Remember that I play the cello", said_at=datetime.utcnow())
+    assert await _stores(dataclasses.replace(_asked(asked), conversation_id=cid), "Plays the cello")
+    assert await _stores(dataclasses.replace(_asked(asked_before), conversation_id=cid), "Lives in Porto") is (cid != CID)
+
+
+async def test_a_delete_never_lands_between_the_check_and_the_write(execution_db, monkeypatch):
+    """It is seen, or it waits until the note is stored."""
+    message = await memory.add_message(CID, "user", "I rent an allotment", said_at=datetime.utcnow())
+    checks, deletes = MemoryRepository._not_suppressed, []
+
+    async def and_then_a_delete(self, write, actor):
+        digest = await checks(self, write, actor)
+        if actor.origin == "extractor":
+            deletes.append(asyncio.create_task(_delete_a_note(OTHER)))
+            await asyncio.sleep(0.3)
+            assert not deletes[0].done()
+        return digest
+    monkeypatch.setattr(MemoryRepository, "_not_suppressed", and_then_a_delete)
+    try:
+        assert await _stores(MemoryActor(origin="extractor", conversation_id=CID, source_message_id=message))
+    finally:
+        await asyncio.gather(*deletes)
 
 
 @pytest.mark.parametrize("kind", ["message_id", "run_id"])
@@ -365,9 +455,6 @@ async def test_a_restored_backups_messages_never_teach_and_new_ones_do(execution
 
 # -- the other conversations ----------------------------------------------------------------------------------------
 
-OTHER = "c-other"
-
-
 @pytest.mark.parametrize("closed", [False, True], ids=["open", "had a delete of its own"])
 async def test_what_another_conversation_said_before_the_delete_never_brings_it_back(chat, closed):
     """It was known when it was said there too, so nothing was kept and nothing names that conversation as a source."""
@@ -399,6 +486,42 @@ async def test_a_delete_while_another_conversations_job_runs(chat, monkeypatch):
     assert await _live(chat.client.db_maker) == []
     async with chat.client.db_maker() as db:
         assert (await db.scalars(select(Lesson.advice))).all() == []
+
+
+@pytest.mark.parametrize("merges", [False, True], ids=["a new one", "one Arslan has"])
+@pytest.mark.parametrize("delete", [False, True])
+async def test_a_delete_while_a_practice_is_judged(chat, monkeypatch, delete, merges):
+    """The judge takes seconds: whether the message still teaches is asked again as the practice is stored."""
+    [saved] = await chat(TEA)
+    if merges:
+        async with chat.client.db_maker() as db:
+            db.add(Lesson(situation="adding reminders", advice="use EventKit for reminders", polarity="do", source="detour",
+                          evidence={}, status="proposed"))
+            await db.commit()
+
+    async def judge(point, *args, **kwargs):
+        if point == "memory.worth" and delete:
+            await _undo_line(chat.client, saved)
+        return point in ("memory.worth", "memory.merge")
+    monkeypatch.setattr(lessons, "_yes", judge)
+    chat.practices.append({"situation": "adding reminders", "advice": "use EventKit", "avoid": False, "kind": "standing"})
+    await chat("From now on use EventKit for reminders", OTHER)
+    await asyncio.gather(*list(lessons._background))
+    async with chat.client.db_maker() as db:
+        kept = [(row.advice, row.status) for row in await db.scalars(select(Lesson))]
+    assert kept == ([("use EventKit for reminders", "proposed")] if merges and delete else [] if delete
+                    else [("use EventKit", "active")])
+
+
+@pytest.mark.parametrize("source,kept", [("detour", 1), ("user_correction", 0)])
+async def test_only_a_practice_in_the_users_words_is_asked_about(execution_db, monkeypatch, source, kept):
+    """What Arslan learns from its own detours is no word of the user's. One of theirs that names no message is refused."""
+    async def judge(point, *args, **kwargs):
+        return point == "memory.worth"
+    monkeypatch.setattr(lessons, "_yes", judge)
+    await _delete_a_note()
+    made = lessons.candidate("adding reminders", "use EventKit", source=source, evidence={})
+    assert len(await lessons.capture([made], external_seen=False)) == kept
 
 
 @pytest.mark.parametrize("delete", [False, True])
@@ -466,6 +589,36 @@ async def test_what_the_user_asks_to_remember_after_the_delete_is_saved(executio
     assert await _stores(_asked(message), text) is stores
 
 
+@pytest.mark.parametrize("sent", ["before", "after", "no delete"])
+@pytest.mark.parametrize("name,args", [
+    ("remember", {"kind": "fact", "action": "append", "content": "I rent an allotment"}),
+    ("memory_note", {"action": "add", "set": "about_you", "text": "I rent an allotment"})])
+async def test_a_remember_that_waited_while_a_memory_was_deleted_waits_for_a_click(chat, monkeypatch, name, args, sent):
+    """Typed in another conversation, queued behind an answer or with no connection. It could be what was deleted, in
+    other words, and no code can tell: it goes to "To sort"."""
+    if sent != "no delete":
+        [saved] = await chat(TEA)
+        await _undo_line(chat.client, saved)
+
+    class Calls:
+        async def chat(self, system, user, history=None, **kwargs):
+            self.done = not getattr(self, "done", True)
+            return _LLMResp(content="Done.") if self.done else _LLMResp(content="", tool_calls=[
+                {"id": "c1", "type": "function", "function": {"name": name, "arguments": args}}])
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda calls=Calls(): calls)
+    said = datetime.utcnow() - timedelta(minutes=5 if sent == "before" else 0)
+    events = []
+    await arslan.handle_user_message(OTHER, "Remember that I rent an allotment", events.append, said_at=said)
+    await settle_after_turn()
+    async with chat.client.db_maker() as db:
+        rows = (await db.execute(select(MemoryRevision.content, MemoryEntry.status).join(
+            MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(
+            MemoryEntry.status != "deleted"))).all()
+    waits = "proposed" if sent == "before" else "active"
+    assert ("I rent an allotment", waits) in [tuple(row) for row in rows]
+    assert {row.status for row in rows} == {waits}
+
+
 async def test_the_deleted_text_itself_is_saved_when_asked_for_again(chat):
     maker = chat.client.db_maker
     [saved] = await chat(TEA)
@@ -514,7 +667,7 @@ async def test_what_the_tool_answers_is_true(chat, monkeypatch, name, args, ask)
     if ask.startswith("Remember"):
         assert kept and "memory_source_deleted" not in seen[-1]
     else:                                                       # not a plain request: noticed after the reply instead
-        assert not kept and "can still be remembered after your reply" in seen[-1]
+        assert not kept and "may still be remembered after your reply" in seen[-1]
 
 
 # -- sent before the delete, stored after it ------------------------------------------------------------------------
@@ -555,7 +708,24 @@ def test_when_a_frame_says_it_was_sent():
         assert presence.said_at({**source, "sent_at": early.isoformat()}) == naive
         assert near_now(presence.said_at({**source, "sent_at": (early + timedelta(days=1)).isoformat()}))   # a fast clock
     assert near_now(presence.said_at({})) and near_now(presence.said_at({"sent_at": "yesterday"}))
+    for odd in ("0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00"):          # no such moment in UTC
+        assert near_now(presence.said_at({"sent_at": odd})) and presence.said_at({"source": "phone", "sent_at": odd}) is None
+        assert not presence.typed_just_now({"source": "phone", "sent_at": odd})
     assert presence.said_at({"source": "phone"}) is None and presence.said_at({"source": "phone", "sent_at": "x"}) is None
+
+
+@pytest.mark.parametrize("ago,marked", [(timedelta(0), False), (timedelta(hours=3), True), (None, True)],
+                         ids=["now", "hours ago", "not known"])
+async def test_the_goal_of_a_task_from_the_phone_goes_by_when_it_was_sent(client, monkeypatch, ago, marked):
+    async def no_job(*args, **kwargs):
+        return SimpleNamespace(job_id="j-1")
+    monkeypatch.setattr(background_jobs, "start", no_job)
+    await _delete_a_note()
+    sent = {} if ago is None else {"sent_at": (datetime.now(timezone.utc) - ago).isoformat().replace("+00:00", "Z")}
+    got = await client.post("/api/v1/phone/tasks", json={"goal": "Water my allotment", **sent})
+    assert got.status_code == 200, got.text
+    async with client.db_maker() as db:
+        assert bool(await db.scalar(select(func.count()).where(MemorySuppression.source_kind == "sent_before"))) is marked
 
 
 @pytest.fixture

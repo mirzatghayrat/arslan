@@ -75,9 +75,9 @@ def typed_just_now(frame: dict, now: datetime | None = None) -> bool:
 def _sent_at(frame: dict) -> datetime | None:
     try:
         sent = datetime.fromisoformat(str(frame.get("sent_at") or "").replace("Z", "+00:00"))
-    except ValueError:
+        return sent.astimezone(timezone.utc) if sent.tzinfo is not None else None
+    except (ValueError, OverflowError):
         return None
-    return sent if sent.tzinfo is not None else None
 
 
 def said_at(frame: dict) -> datetime | None:
@@ -88,4 +88,4 @@ def said_at(frame: dict) -> datetime | None:
     now, sent = datetime.now(timezone.utc), _sent_at(frame)
     if sent is None and frame.get("source") == "phone":
         return None
-    return min(now, sent or now).astimezone(timezone.utc).replace(tzinfo=None)
+    return min(now, sent or now).replace(tzinfo=None)

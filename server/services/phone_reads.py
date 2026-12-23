@@ -419,16 +419,18 @@ TASK_PREFIX = "task-"
 MAX_CRITERIA = 3
 
 
-async def start_task(goal: str, criteria: list[str]) -> dict:
+async def start_task(goal: str, criteria: list[str], sent_at: str | None = None) -> dict:
     """A task the phone hands over: its own conversation (so it has a title, a history and a
-    place in both sidebars), the goal as the phone's message, and a background job."""
+    place in both sidebars), the goal as the phone's message, sent at `sent_at`, and a background job."""
     import uuid
     from server.orchestrator import memory
+    from server.services import presence
     goal = " ".join((goal or "").split())
     if not goal:
         raise ValueError("task_goal_required")
     conversation_id = TASK_PREFIX + uuid.uuid4().hex[:12]
-    await memory.add_message(conversation_id, "user", goal, source="phone")
+    await memory.add_message(conversation_id, "user", goal, source="phone",
+                             said_at=presence.said_at({"source": "phone", "sent_at": sent_at}))
     wanted = [{"description": " ".join(str(c).split())[:300]} for c in criteria if str(c).strip()][:MAX_CRITERIA]
     # S64-0: the goal is the user's own words, as a chat turn's message is: the job starts clean.
     job = await background_jobs.start(conversation_id, goal, wanted, origin="phone", outside_seen=False)

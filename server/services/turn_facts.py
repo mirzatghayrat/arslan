@@ -248,16 +248,6 @@ async def _around_the_deletes(conversation_id: str) -> tuple[set[str], set[str]]
     return before, since - before
 
 
-async def _teaches() -> bool:
-    """Whether this job's message was sent after every delete, also one that landed while the model answered. Its facts
-    are asked the same as they are stored (memory_repository._not_suppressed)."""
-    from server.db import session as db_session
-    from server.services import memory_history, personal_context
-    turn = personal_context.current()
-    async with db_session.AsyncSessionLocal() as db:
-        return turn is None or await memory_history.teaches(db, turn.source_message_id)
-
-
 async def _known() -> str:
     """The memory block, so the model skips facts already known. #475 recheck, J3: what this reply names takes
     effect as the user's own (a noticed fact, a correction), so a block holding a note from a run off the list
@@ -347,8 +337,7 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
                 return 0
         from server.services import personal_context
         with personal_context.bind(context) if context is not None else contextlib.nullcontext():
-            if await _teaches():
-                _learn_practices(conversation_id, emit, own_words(user_message))
+            _learn_practices(conversation_id, emit, own_words(user_message))
             if not facts:
                 return 0
             created = await save_facts(facts)
@@ -366,8 +355,7 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
     if created:
         try:
             from server.services import recap_service
-            summary = " · ".join(f.content[:24] for f in created[:3])
-            await recap_service.log_event(conversation_id, "memory", None, summary)
+            await recap_service.log_event(conversation_id, "memory", None, "")      # no words: a note can be deleted
         except Exception as exc:  # noqa: BLE001 — the recap line is a nicety; the facts are saved
             logger.debug("memory recap event failed: %s", type(exc).__name__)
     return len(created)

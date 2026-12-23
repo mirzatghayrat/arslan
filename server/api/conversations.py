@@ -15,6 +15,7 @@ from server.db.models import (
     ArslanSummary,
     ConversationEvent,
     DistilledSession,
+    MemorySuppression,
     PermissionGrant,
 )
 from server.schemas import (
@@ -290,6 +291,8 @@ async def delete_conversation(
         res = await db.execute(
             delete(model).where(model.conversation_id.in_(ids)))
         deleted[model.__tablename__] = res.rowcount or 0
+    await db.execute(delete(MemorySuppression).where(       # the digests of its undone words (turn_undo._keep_digests)
+        MemorySuppression.source_kind == "undone_words", MemorySuppression.entry_id.in_(ids)))
     # Not removed: left a tombstone, which refuses the id from then on, also after a restart (`subs.tombstone`).
     deleted[ConversationContext.__tablename__] = await subs.tombstone(db, ids)
     from server.services import run_redact

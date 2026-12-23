@@ -459,6 +459,7 @@ async def phone_run(run_id: int, db: AsyncSession = Depends(get_session)):
 class TaskStart(BaseModel):
     goal: str
     criteria: list[str] = []
+    sent_at: str | None = None      # the envelope's `ts`: when the phone sent it (presence.said_at)
 
 
 @router.post("/phone/tasks")
@@ -466,7 +467,7 @@ async def phone_start_task(body: TaskStart):
     """`task.start`: a task handed over from the phone becomes its own conversation and a
     background job, exactly as if it had been started on the Mac."""
     try:
-        return await phone_reads.start_task(body.goal, body.criteria)
+        return await phone_reads.start_task(body.goal, body.criteria, body.sent_at)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
 
