@@ -362,7 +362,7 @@
   "type": "propose_action",
   "call_id": "k",
   "kind": "trash",
-  "target": "Holds settings that other programs run. Move 1 item (4.2 MB) to the Trash?",
+  "target": "May hold settings that other programs run. Move 1 item (4.2 MB) to the Trash?",
   "detail": "",
   "items": [
    {
@@ -371,7 +371,7 @@
     "path": "~/project/.git"
    }
   ],
-  "title": "Holds settings that other programs run. Move 1 item (4.2 MB) to the Trash?",
+  "title": "May hold settings that other programs run. Move 1 item (4.2 MB) to the Trash?",
   "options": [
    "once"
   ],
@@ -747,7 +747,7 @@
   "type": "propose_action",
   "call_id": "k",
   "kind": "trash",
-  "target": "里面有别的程序会执行的设置。把 1 项（4.2 MB）移到废纸篓？",
+  "target": "里面可能有别的程序会执行的设置。把 1 项（4.2 MB）移到废纸篓？",
   "detail": "",
   "items": [
    {
@@ -756,7 +756,7 @@
     "path": "~/project/.git"
    }
   ],
-  "title": "里面有别的程序会执行的设置。把 1 项（4.2 MB）移到废纸篓？",
+  "title": "里面可能有别的程序会执行的设置。把 1 项（4.2 MB）移到废纸篓？",
   "options": [
    "once"
   ],

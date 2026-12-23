@@ -450,10 +450,12 @@ def run_later_folders(folders, *, roots=(), closed=(), walk_roots=()) -> RunLate
 
 class KeptFromCommands:
     """What a sandboxed command in the work folder `work` can't move away because other programs run it or load it later,
-    for a tool that moves things itself (`move_to_trash`): it asks first exactly there, and goes without asking where a
+    for a tool that moves things itself (`move_to_trash`): it asks first there, and goes without asking only where a
     command could have done the same. No list of its own: the names, folders and paths are the ones `commands_profile`
     denies, looked up by identity instead of by the kernel's filters. Held equal to the kernel by
-    tests/server/sbx/test_move_to_trash_kernel.py. Where they can't be told, no command starts there, and all is kept."""
+    tests/server/sbx/test_move_to_trash_kernel.py; where the work folder couldn't be mapped whole, a folder that holds
+    such a name or can't be seen whole is kept too, though a command could move it. Where they can't be told, no command
+    starts there, and all is kept."""
 
     def __init__(self, work: Path) -> None:
         self.work, self.known = work, True
@@ -477,11 +479,18 @@ class KeptFromCommands:
         if (run_later.matches(path, self.work, aliased=self.hold.aliased)
                 or workspace_paths._through_links(path, self.hold.links, self.work, self.hold.aliased)):
             return True
-        if self.hold.complete or not is_folder or run_later.in_dependency(path, self.work):
+        if self.hold.complete:
             return False
-        # The work folder is too large to map: the kernel then holds the names wherever they are, and this folder is
-        # looked through by itself.
-        walk = run_later.held_folders([path], roots=[self.work])
+        # The work folder couldn't be mapped whole: the kernel then holds the folder names wherever they are, in a
+        # dependency folder too, and what else this folder holds is looked for by itself.
+        if run_later.held_by_name(path):
+            return True
+        if not is_folder or run_later.in_dependency(path, self.work):
+            return False
+        try:
+            walk = run_later.held_folders([path], roots=[self.work])
+        except run_later.TooManyLinks:
+            return True
         return bool(walk.folders) or not walk.complete
 
 

@@ -1054,13 +1054,21 @@ def _chains(tree: dict, above: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
     return out
 
 
+#: What `folder_filters` holds, and `held_by_name` tells: every held folder, as a pattern of FAMILIES' form.
+HELD_FOLDER_NAMES: tuple[str, ...] = (*map("/".join, _chains(HELD_FOLDERS)), HELD_SUBMODULE)
+
+
 def folder_filters(folders: Iterable[Path], *, roots: Iterable[Path] = (), aliased: bool = False) -> tuple[str, ...]:
     """The fallback when the walk is incomplete: every held folder held by its name at any depth (the folder itself,
     not what's inside), with the same dependency exemption as `kernel_filters` (none when `aliased`). Making one is
     then refused too."""
     exempt = _exempt(list(folders), roots) and not aliased
-    return (*(_filter("^.*/" + "/".join(map(_component, chain)) + "$", exempt) for chain in _chains(HELD_FOLDERS)),
-            _filter(pattern_regex(HELD_SUBMODULE), exempt))
+    return tuple(_filter(pattern_regex(name), exempt) for name in HELD_FOLDER_NAMES)
+
+
+def held_by_name(path) -> bool:
+    """Whether `path` is one of the names `folder_filters(aliased=True)` holds: its Python form (`move_to_trash`)."""
+    return any(_anywhere(_parts(path), name) for name in HELD_FOLDER_NAMES)
 
 
 def held_name_regex() -> str:

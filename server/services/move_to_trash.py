@@ -3,7 +3,7 @@ takes literal paths, no patterns and no shell, and has one outcome for each: the
 
 - `judge` says for each item whether it is inside the work folder (moved with no card: the Trash and, where a copy was
   saved, undo bring it back), needs the user's card, or is refused. It asks by identity (device and inode of the item
-  and of every folder above it), never by spelling. Inside, it goes without a card exactly where a command in the sandbox
+  and of every folder above it), never by spelling. Inside, it goes without a card only where a command in the sandbox
   could have done the same: what the sandbox keeps in place because other programs run it later
   (`command_sandbox.KeptFromCommands`) needs the card too.
 - The card (`request`, asked by the tool's gate) is one for the whole call. It lists every item that would move, with its
@@ -252,10 +252,11 @@ def _judge(asked, work: Path, places: _Places) -> Judged:
     path = workspace_paths._home_expanded(asked)
     if path.name in ("", ".."):
         return Judged(asked, REFUSED, "it names no item of its own")
+    path = Path(os.path.realpath((work / path).parent)) / path.name
     try:
-        held = delete_to_trash._open_held(Path(os.path.realpath((work / path).parent)))
+        held = delete_to_trash._open_held(path.parent)
     except OSError as exc:
-        return Judged(asked, REFUSED, _said(exc))
+        return _unread(asked, exc, path)
     try:
         entry = os.lstat(path.name, dir_fd=held)
         folder = workspace_paths.fd_path(held)
@@ -271,7 +272,7 @@ def _judge(asked, work: Path, places: _Places) -> Judged:
             if not delete_to_trash.renames_excl(held):
                 why = "this disk can't move it into its Trash without risking an item already there"
     except OSError as exc:
-        return Judged(asked, REFUSED, _said(exc), path if path.is_absolute() else None)
+        return _unread(asked, exc, path)
     finally:
         os.close(held)
     if why is not None:
@@ -282,8 +283,16 @@ def _judge(asked, work: Path, places: _Places) -> Judged:
                   comes_back=is_folder and not places.comes_back.isdisjoint(above))
 
 
+def _unread(asked: str, exc: OSError, path: Path) -> Judged:
+    """An item that couldn't be looked at, with its path unless it isn't there: it may go with a listed folder."""
+    return Judged(asked, REFUSED, _said(exc), None if isinstance(exc, _ABSENT) else path)
+
+
+_ABSENT = (FileNotFoundError, NotADirectoryError)
+
+
 def _said(exc: OSError) -> str:
-    if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+    if isinstance(exc, _ABSENT):
         return "it isn't there (paths are taken as they are: no patterns)"
     return exc.strerror or str(exc)
 
@@ -296,8 +305,8 @@ def _own_name(path: Path) -> str:
 
 def _with_its_folder(item: Judged, before: list[Judged], folders: set[Path]) -> Judged:
     """An item listed twice, or below another listed folder that may move, goes with that one. So does one that is refused
-    by itself: its own reason stands only where that folder stays."""
-    if item.ident is None:
+    by itself: its own reason stands only where that folder stays. What has no path isn't there, or is no path."""
+    if item.path is None:
         return item
     top = next((folder for folder in reversed(item.path.parents) if folder in folders), None)
     if top is None and any(one.path == item.path for one in before):
@@ -444,7 +453,7 @@ def changed(was: Judged, seen: Seen, now: Judged, seen_now: Seen) -> bool:
 
 NEEDS_CARD = ("outside the working folder (or with a whole home folder or disk as the working folder), and for what other "
               "programs run or load as settings (a repository's .git, editor and agent settings, git hooks), a delete needs "
-              "the user's yes on a card, and this call had none: nobody was there to ask. Tell the user its path")
+              "the user's yes on a card, and this call had none for it. Tell the user its path")
 CHANGED = ("it isn't as the card showed it any more (the item itself, its size or its date), so it was left. If an app is "
            "writing to it, the user can quit that app, and you can ask again")
 NO_ANSWER = {"ok": False, "code": "no_answer",
@@ -453,7 +462,8 @@ NO_ANSWER = {"ok": False, "code": "no_answer",
 LATE = ("the move hadn't finished when the call's time ran out: it may still go to the Trash. Look whether it is still "
         "there before you say anything about it")
 SLOW = "the folder or disk it is on didn't answer in time"
-NOT_BY_OTHER_MEANS = "Don't delete the rest with rm, mv or a script: tell the user which items are left, and why."
+NOT_BY_OTHER_MEANS = ("Don't delete the rest with rm, mv or a script: tell the user which items are left or not certain, "
+                      "and why.")
 MOVED_NOTE = ("Tell the user how many items went to the Trash, how much that was ({size}) and where they were. Emptying the "
               "Trash frees the space and is their step.")
 
@@ -502,11 +512,13 @@ async def run(paths: list[str], work: Path) -> dict:
             result = {"result": "not moved", "why": item.why or NEEDS_CARD}
         items.append({"path": _shown(item.path) if item.path else item.asked, **result})
     count = sum(one["result"] == "moved" for one in done.values())
-    left = sum(item["result"] in ("not moved", "not tried", "unconfirmed") for item in items)
+    left = sum(item["result"] in ("not moved", "not tried") for item in items)
+    unsure = sum(item["result"] == "unconfirmed" for item in items)
+    short = "; ".join(([f"{left} of {len(items)} items did not go to the Trash as asked"] if left else [])
+                      + ([f"for {unsure} of {len(items)} items it isn't certain yet"] if unsure else []))
     note = " ".join(([MOVED_NOTE.format(size=_size_shown(*_sum(went), "en"))] if count else [])
-                    + ([NOT_BY_OTHER_MEANS] if left else []))
-    return {"ok": not left, **({"error": f"{left} of {len(items)} items did not go to the Trash as asked"} if left else {}),
-            "moved": count, "items": items, "note": note}
+                    + ([NOT_BY_OTHER_MEANS] if short else []))
+    return {"ok": not short, **({"error": short} if short else {}), "moved": count, "items": items, "note": note}
 
 
 def _shown(path: Path) -> str:

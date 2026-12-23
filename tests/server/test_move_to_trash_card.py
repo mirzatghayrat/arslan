@@ -192,7 +192,7 @@ async def test_undo_still_brings_back_what_a_card_moved_from_the_work_folder(top
 
 # ── what other programs run later, in the work folder ─────────────────────────────────────────────────────────────────
 
-RUNS = {"en": "Holds settings that other programs run.", "zh": "里面有别的程序会执行的设置。"}
+RUNS = {"en": "May hold settings that other programs run.", "zh": "里面可能有别的程序会执行的设置。"}
 
 
 @pytest.mark.parametrize("mode", ["ask", "ask_risky", "full_access"])
@@ -218,6 +218,18 @@ async def test_only_such_an_item_brings_that_sentence_and_a_no_leaves_everything
     asked = Window(False)
     await _ask(asked, ".vscode", "notes.md")
     assert asked.frames[0]["title"].startswith(RUNS["en"]) and trash(home) == []
+
+
+async def test_in_a_folder_too_large_to_map_such_a_folder_still_shows_a_card(top, home, monkeypatch):  # noqa: F811
+    from server.services import run_later
+    for n in range(20):
+        put(top / f"{n}.txt")
+    put(top / ".claude" / "agents" / "a.md")
+    monkeypatch.setattr(run_later, "WALK_ENTRIES", 10)
+    window = Window(False)
+    await _ask(window, ".claude")
+    assert window.shown == [str(top.resolve() / ".claude")] and (top / ".claude").is_dir()
+    assert window.frames[0]["title"].startswith(RUNS["en"])
 
 
 async def test_a_file_that_goes_with_its_folder_brings_no_card_of_its_own(top, home):  # noqa: F811

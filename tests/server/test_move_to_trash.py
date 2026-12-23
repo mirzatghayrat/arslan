@@ -205,6 +205,7 @@ async def test_a_move_that_cant_be_confirmed_says_so_and_so_does_its_row(top, ho
     run_id = await _run()
     out = await _call(run_id, "notes.md")
     assert out["ok"] is False and out["moved"] == 0
+    assert out["error"] == "for 1 of 1 items it isn't certain yet" and "rm, mv or a script" in out["note"]
     assert out["items"][0]["result"] == "unconfirmed" and out["items"][0]["trash"] == "~/.Trash/notes.md"
     (row,) = await _rows(run_id)
     assert row.confirmed is False
@@ -245,6 +246,18 @@ async def test_what_other_programs_run_later_stays_without_the_card_and_the_rest
     assert "other programs run" in out["items"][0]["why"] and "card" in out["items"][0]["why"]
 
 
+async def test_an_item_that_comes_to_need_the_card_after_it_was_judged_doesnt_say_nobody_was_there(top, home, monkeypatch):
+    real = checkpoints.ensure
+
+    async def meanwhile(*args, **kw):
+        (top / "sub" / ".git").mkdir()
+        return await real(*args, **kw)
+    monkeypatch.setattr(checkpoints, "ensure", meanwhile)
+    out = await _call(await _run(), "sub")
+    assert out["items"][0]["result"] == "not moved" and "had none for it" in out["items"][0]["why"]
+    assert "nobody" not in out["items"][0]["why"]
+
+
 async def test_a_folder_that_doesnt_answer_gets_a_plain_answer_in_time(top, monkeypatch):
     monkeypatch.setattr(move_to_trash, "JUDGE_S", 0.05)
     monkeypatch.setattr(move_to_trash, "_Places", lambda work: time.sleep(0.5))
@@ -270,6 +283,9 @@ async def test_when_the_time_runs_out_in_a_move_the_answer_still_says_what_moved
     out = await _call(run_id, "notes.md", "sub", "last.txt")
     assert [i["result"] for i in out["items"]] == ["moved", "unconfirmed", "not tried"] and out["moved"] == 1
     assert "may still go to the Trash" in out["items"][1]["why"]
+    assert out["ok"] is False and out["error"] == ("1 of 3 items did not go to the Trash as asked; for 1 of 3 items it "
+                                                   "isn't certain yet")
+    assert "rm, mv or a script" in out["note"]
     await asyncio.sleep(0.8)                                             # it ends on its own, and its row with it
     assert [(Path(row.path).name, row.confirmed) for row in await _rows()] == [("notes.md", True), ("sub", True)]
 
@@ -524,6 +540,16 @@ async def test_a_file_changed_since_it_was_saved_comes_back_as_an_earlier_versio
     assert [row["undo"] for row in done["to_trash"]] == ["older", "older"]
     assert (top / "notes.md").read_text().startswith("hello world")
     assert (home / ".Trash" / "notes.md").read_text() == "the newest"
+
+
+async def test_a_file_of_the_same_size_and_another_date_is_an_earlier_version_too(top, home):
+    run_id = await _run()
+    await checkpoints.ensure(run_id, [top])
+    was = os.stat(top / "notes.md")
+    (top / "notes.md").write_text("x" * was.st_size)
+    os.utime(top / "notes.md", ns=(was.st_atime_ns, was.st_mtime_ns + 10 ** 9))
+    out = await _call(run_id, "notes.md")
+    assert "earlier version" in out["items"][0]["undo"]
 
 
 async def test_a_repository_comes_back_only_on_the_users_tick(top, home, monkeypatch):

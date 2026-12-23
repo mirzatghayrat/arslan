@@ -84,6 +84,28 @@ def test_it_asks_exactly_where_a_command_in_the_sandbox_cant_move_the_item(sbx, 
 
 @pytest.mark.macos
 @macos
+@pytest.mark.parametrize("cut", ["WALK_ENTRIES", "WALK_HELD", "WALK_DEPTH", "unreadable"])
+@pytest.mark.parametrize("sbx", ["commands"], indirect=True)
+def test_a_folder_not_mapped_whole_still_asks_wherever_the_sandbox_holds(sbx, monkeypatch, cut):
+    """The sandbox then holds the folder names wherever they are, in a dependency folder too. The tool may ask for more:
+    a folder that holds one, or that can't be seen whole."""
+    items = _work(sbx, False)
+    if cut == "unreadable":
+        (sbx.work / "closed").mkdir(mode=0)
+    else:
+        monkeypatch.setattr(run_later, cut, 1)
+    try:
+        asks, held = _asks(monkeypatch, sbx, items), _held(sbx, items)
+    finally:
+        if cut == "unreadable":
+            (sbx.work / "closed").chmod(0o700)
+    assert [item for item in items if held[item] and not asks[item]] == []
+    assert held["node_modules/dep/.git"] and held["node_modules/dep/.vscode"] and held["Upper/.GIT/HOOKS"]
+    assert held["my-hooks/pre-commit"] and not asks["plain/a.txt"] and not asks["node_modules/dep"]
+
+
+@pytest.mark.macos
+@macos
 @pytest.mark.parametrize("sbx", ["commands"], indirect=True)
 def test_a_repository_made_while_a_command_runs_can_be_moved_by_it_and_the_tool_still_asks(sbx, monkeypatch):
     """Known and named in SECURITY.md: the sandbox holds the folders that were there when the command started. One made

@@ -1,5 +1,6 @@
 """Spec 8.9: `move_to_trash.judge()`, the one test of what the delete tool may move: inside the work folder, needs the
 card, or refused. By identity, never by spelling. Nothing here moves anything."""
+import dataclasses
 import os
 import sys
 from pathlib import Path
@@ -97,6 +98,20 @@ def test_what_would_need_the_card_or_be_refused_by_itself_goes_with_a_folder_tha
     assert refused.verdict == REFUSED and gone.verdict == REFUSED
 
 
+def test_an_item_in_a_folder_that_cant_be_opened_goes_with_a_listed_folder_above_it(home):
+    """On a card's list: a folder that can't be seen whole asks."""
+    work = home / "work"
+    put(work / "sub" / "closed" / "x")
+    (work / "sub" / "closed").chmod(0)
+    try:
+        folder, closed, below = move_to_trash.judge(["sub", "sub/closed/x", "sub/closed/deep/y"], work, True)
+        alone, = move_to_trash.judge(["sub/closed/x"], work, True)
+    finally:
+        (work / "sub" / "closed").chmod(0o700)
+    assert [i.within for i in (folder, closed, below, alone)] == [None, work / "sub", work / "sub", None]
+    assert alone.verdict == REFUSED and "ermission denied" in alone.why
+
+
 # ── what other programs run later (the names are `run_later`'s; the kernel's side: sbx/test_move_to_trash_kernel.py) ─────
 
 @pytest.mark.parametrize("name", [".git/hooks/pre-commit", ".GIT/config", ".vscode/tasks.json", ".claude/settings.json",
@@ -148,6 +163,35 @@ def test_in_a_folder_too_large_to_map_a_folder_is_looked_through_by_itself(home,
     monkeypatch.setattr(run_later, "WALK_ENTRIES", 10)
     assert [one(work, asked).verdict for asked in ("plain", "group", "many", "many/1.txt", "node_modules")] == [
         INSIDE, CARD, CARD, INSIDE, INSIDE]                                     # `many` can't be seen whole: asked
+
+
+HELD = [".git", ".GIT", ".git/hooks", ".git/worktrees", ".git/modules", ".git/modules/lib", ".vscode", ".claude", ".codex",
+        ".gemini", ".cursor", ".husky", "node_modules/dep/.git", "node_modules/dep/.vscode"]
+
+
+@pytest.mark.parametrize("name", HELD)
+def test_in_a_folder_too_large_to_map_the_names_themselves_need_the_card(home, monkeypatch, name):
+    from server.services import run_later
+    work = home / "work"
+    put(work / name / "objects" / "a")
+    monkeypatch.setattr(run_later, "WALK_ENTRIES", 0)
+    assert one(work, name).verdict == CARD
+    monkeypatch.setattr(run_later, "held_folders", lambda *args, real=run_later.held_folders, **kw: dataclasses.replace(
+        real(*args, **kw), folders=(), complete=args[0] != [work]))          # by its name alone, not by a look into it
+    assert one(work, name).verdict == CARD
+    assert one(work, f"{name}/objects/a").verdict == (CARD if name in (".git/hooks", ".husky") else INSIDE)
+
+
+def test_a_folder_with_too_many_links_at_those_names_needs_the_card(home, monkeypatch):
+    from server.services import run_later
+    work = home / "work"
+    for n in range(5):
+        put(work / f"{n}.txt")
+    put(work / "sub" / "a.txt")
+    (work / "sub" / ".vscode").symlink_to(work / "elsewhere")
+    monkeypatch.setattr(run_later, "WALK_ENTRIES", 3)
+    monkeypatch.setattr(run_later, "WALK_LINKS", 0)
+    assert one(work, "sub").verdict == CARD
 
 
 def test_where_it_cant_be_told_what_runs_later_everything_needs_the_card(home, monkeypatch):
