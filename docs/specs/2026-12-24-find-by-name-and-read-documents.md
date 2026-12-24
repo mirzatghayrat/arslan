@@ -60,7 +60,7 @@ that found it.
    It holds only when `*.key` is the one pattern of the list that the name matches, on the name as the list
    compares it: `id_rsa_deck.key` stays out. Anything else under that name stays out too: a link, and an ordinary
    file under 256 KB. So a small deck is still not found; the note of every search says, in fixed words, that
-   names a key file has are not shown, so the answer is "none shown" and not "there is none". The same function
+   names that key files have may be left out, so the answer is "none shown" and not "there is none". The same function
    gives both tools the kind, "package" for the folder.
 
    What stays closed: reading and writing a `*.key` file, and undo's checkpoint copies none, so nothing such a
