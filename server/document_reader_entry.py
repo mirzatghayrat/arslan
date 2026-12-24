@@ -97,7 +97,6 @@ def _result(request: dict, data: bytes, ask) -> dict:
     out = {"truncated": truncated, "text": text[:MAX_CHARS], "of_chars": len(text)}
     if layer is not None:
         out["pages"] = pages_of(layer, statuses, text, truncated)
-        out["read"] = bool(layer.located_text.strip() or "ok" in statuses)
     return out
 
 

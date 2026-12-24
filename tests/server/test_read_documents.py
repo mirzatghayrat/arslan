@@ -3,6 +3,7 @@
 Every document here is invented and built in the test. A test marked `macos` starts the real child; the others stand in
 for it with the same readers in this process (`here`), so the paging, the words and the write rule run on every platform."""
 import asyncio
+import contextlib
 import errno
 import io
 import json
@@ -149,7 +150,8 @@ async def test_a_file_named_like_a_document_is_what_its_bytes_say(ws, here):  # 
     (ws / "letter").write_bytes(DOCUMENTS["report.pdf"][0])
     assert (await read("letter"))["kind"] == "pdf"
     (ws / "mail.pdf").write_bytes(b"\r\n\r\n" + DOCUMENTS["report.pdf"][0])       # some mail programs leave this
-    assert "Third page" in (await read("mail.pdf"))["content"]
+    mail = await read("mail.pdf")
+    assert mail["kind"] == "pdf" and "[page 3]\nThird page" in mail["content"]
     (ws / "stored.docx").write_bytes(word_bytes(["plain ascii words " * 40] * 40))    # nothing compressed: looks like text
     assert "[word/document.xml#paragraph=1]" in (await read("stored.docx"))["content"]
 
@@ -248,6 +250,14 @@ async def test_a_page_whose_own_text_looks_like_a_mark(ws, here):  # noqa: F811
     assert file_tools._on_pages(lines, 0, 7, (9, tuple(range(1, 10)))) == " (pages 1-2 of 9)"
     assert file_tools._on_pages(lines, 4, len(lines), (9, tuple(range(1, 10)))) == " (pages 2-9 of 9)"
     assert file_tools._on_pages(lines, 0, 2, (9, tuple(range(1, 10)))) == " (page 1 of 9)"
+    own = ["[page 1]\n", "see\n", "\n", "[page 9]\n", "\n", "[page 2]\n"]          # after an empty line, as a mark is
+    assert file_tools._on_pages(own, 0, 4, (9, (1, 2, 3))) == " (page 1 of 9)"
+
+
+def test_a_page_that_couldnt_be_drawn_isnt_one_past_the_recognisers_limit():
+    scan = SimpleNamespace(pages=["", "", ""], ocr_pages=[0, 1, 2], has_text=False)
+    found = entry.pages_of(scan, ["ok"], "words", False)
+    assert (found["listed"], found["unread"], found["past"]) == ([1], [2, 3], [])
 
 
 # ── what was left out ──────────────────────────────────────────────────────
@@ -337,6 +347,11 @@ async def test_a_credential_name_and_a_masked_place_keep_their_answer(ws, here, 
     (ws / ".env").write_bytes(DOCUMENTS["letter.docx"][0])
     masked = await read(".env")
     assert masked["kind"] == "masked" and "Dear" not in json.dumps(masked)
+    (ws / "settings.pdf").write_text("TOKEN=invented-value-1234567890\n%PDF-1.4\n")   # by its name and bytes a PDF
+    (ws / ".env").unlink()
+    (ws / ".env").symlink_to("settings.pdf")
+    masked = await read(".env")
+    assert masked["masked"] and "TOKEN" in masked["content"] and "invented-value" not in json.dumps(masked)
     (ws / "id_rsa").write_bytes(DOCUMENTS["report.pdf"][0])
     assert (await read("id_rsa"))["ok"] is False
     (tmp_path / "outside.pdf").write_bytes(DOCUMENTS["report.pdf"][0])
@@ -617,6 +632,33 @@ async def test_an_answer_that_is_no_answer_is_a_document_not_read(ws, monkeypatc
             [*r[0][:r[0].index("-c")], "-c", c], r[1]))
         result = await read("a.docx")
         assert result.get("content") == "his words" if taken else "can't be read" in result["note"], says
+
+
+@MAC
+@pytest.mark.macos
+async def test_a_child_that_ends_just_before_it_is_stopped_keeps_its_answer(ws, monkeypatch):  # noqa: F811
+    """macOS refuses to signal a group whose one process has ended and isn't collected: shown first, then told of the
+    real child, whose moment can't be timed."""
+    ended = subprocess.Popen(["/usr/bin/true"], start_new_session=True)
+    with pytest.raises(PermissionError):
+        for _ in range(100):
+            time.sleep(0.05)
+            os.killpg(ended.pid, 0)
+    ended.wait()
+    real, told = os.killpg, []
+
+    def refused(pid, sig):
+        with contextlib.suppress(OSError):
+            real(pid, sig)
+        told.append(pid)
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(document_reader.os, "killpg", refused)
+    (ws / "a.docx").write_bytes(DOCUMENTS["letter.docx"][0])
+    for _ in range(5):                                      # the child may be collected already: then nothing is signalled
+        assert "Dear reader" in (await read("a.docx")).get("content", "")
+        if told:
+            break
+    assert told
 
 
 @MAC

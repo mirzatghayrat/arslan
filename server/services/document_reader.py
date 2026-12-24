@@ -197,7 +197,8 @@ async def _run(kind: str, data: bytes, ui_language: str | None, ocr_languages: s
         raise NotRead("unreadable") from None       # it ended without an answer, or with something that isn't one
     finally:
         if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
+            # macOS answers EPERM for a group whose one process has ended and isn't collected yet
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
         for task in (talk, watch):
             task.cancel()
@@ -222,7 +223,7 @@ async def read(kind: str, data: bytes, *, ui_language: str | None, ocr_languages
     try:                                    # a document could have taken the child over: only the known shape is taken
         text, pages = answer["text"][:entry.MAX_CHARS], answer.get("pages") or {}
         text.encode()
-        return Document(text if answer.get("read", True) and text.strip() else "", bool(answer["truncated"]),
+        return Document(text if text.strip() else "", bool(answer["truncated"]),
                         int(answer["of_chars"]), int(pages.get("count", 0)),
                         *(tuple(int(n) for n in pages.get(name, ())) for name in ("listed", "blank", "unread", "past")))
     except (AttributeError, KeyError, TypeError, ValueError):
