@@ -211,6 +211,12 @@ class Task:
     cwd: str
     run_id: int | None
     unattended: bool
+    #: Whether what it runs and prints counts as from outside though its own network use doesn't say so: the turn that
+    #: started it had taken in outside content and left no reply, which would carry that mark. None: that turn goes on
+    #: (`from_outside`), until its run is `over`.
+    outside: bool | None = None
+    seen: Callable[[], bool] = field(default=lambda: True, repr=False)      # that turn's mark, whenever asked
+    said: tuple[int, bool] | None = None        # the message of its end, and whether it was framed as from outside
     tool: str = "run_command"        # or `verify` (`project_verify.run`), or `propose_capability` (`adds`)
     source_id: str | None = None     # `adds`: the capability's row, which says at the next start how it ended
     capability: dict | None = None   # `adds`: how it ended, as the window's line about a capability shows it
@@ -379,6 +385,7 @@ def _row(task: Task) -> dict | None:
         row["in_call"] = True
     if task.offline:
         row["offline"] = task.mode
+    row["outside"] = from_outside(task)
     if task.adds:
         row["adds"] = task.source_id
     return row if task.state in ACTIVE else row | {key: getattr(task, key) for key in ENDED}
@@ -487,6 +494,7 @@ async def _tell_left(row: dict) -> None:
         step = next((s for s in steps if _same((s.ref or {}).get("unfinished"), row)), None)
         # A turn the crash cut has no steps: its command is then told by its handle alone
         task = Task(id=row["id"], conversation_id=conversation_id, cwd="", run_id=run_id, unattended=False,
+                    outside=row.get("outside", True),       # one written before this was kept: not known
                     command=step.ref["unfinished"]["command"] if step else "", started=row["began"])
         task.in_call = bool(row.get("in_call"))
         task.mode, task.offline = row.get("offline"), bool(row.get("offline"))
@@ -553,8 +561,10 @@ def _same(told: dict | None, row: dict) -> bool:
 def begin(command: str, *, conversation_id: str | None, cwd, run_id: int | None, unattended: bool,
           background: bool) -> Task:
     """A task for a command about to run: listed once it is one (`run_in_background`, or handed back)."""
+    from server.orchestrator import untrusted
     task = Task(id=f"b{next(_numbers)}", conversation_id=conversation_id or "", command=command, cwd=str(cwd),
-                run_id=run_id, unattended=unattended, alone=_alone_for())
+                run_id=run_id, unattended=unattended, alone=_alone_for(), seen=untrusted.turn_so_far(),
+                outside=True if run_id is None else None)       # no run says how its turn ends: not known
     if background:
         task.origin = "model"
     return task
@@ -857,7 +867,14 @@ async def _erase_if_waiting(task: Task) -> None:
 def over(run_id: int, *, answered: bool) -> None:
     """This run is over. A command whose end one of its waits returned was told by its answer; with none (an error, a
     stop, Arslan's own closing text), nobody was told, so the message is posted after all, once, and wakes no turn.
-    Until here it stays on record, so a crash loses it neither (`tell_left`)."""
+    Until here it stays on record, so a crash loses it neither (`tell_left`). And what this run started is from outside
+    or not from now on (`Task.outside`); an end that was told meanwhile is framed as that says."""
+    if mine := [task for task in _tasks.values() if task.run_id == run_id and task.outside is None]:
+        for task in mine:
+            task.outside = not answered and task.seen()
+            if task.said is not None and task.said[1] != task.outside:
+                _apart(_frame_again(task))
+        _write_records()
     for task in [task for task in _tasks.values() if run_id in task.owed]:
         task.owed = set() if answered else task.owed - {run_id}
         if not task.owed:
@@ -1170,39 +1187,66 @@ def _duration(seconds: float) -> str:
     return f"{seconds // 3600} h {round(seconds % 3600 / 60)} min"
 
 
+def from_outside(task: Task, run_id: int | None = None) -> bool:
+    """`Task.outside`, or while the turn that started it goes on, that turn's mark so far. That turn itself (`run_id`)
+    is marked already, and reads its command as before."""
+    return task.outside if task.outside is not None else task.run_id != run_id and task.seen()
+
+
 def _online(task: Task) -> bool:
     """Whether its output counts as outside content, as its own call's result would."""
     from server.orchestrator import untrusted
-    return task.adds or untrusted.counts_as_external(task.tool, {"command": task.command}, task.facts)
+    return task.adds or from_outside(task) or untrusted.counts_as_external(task.tool, {"command": task.command}, task.facts)
 
 
 def _framed(task: Task, text: str) -> str:
     from server.orchestrator import untrusted
-    web = task.adds or untrusted.from_the_web(task.tool, {"command": task.command}, task.facts)
+    web = task.adds or from_outside(task) or untrusted.from_the_web(task.tool, {"command": task.command}, task.facts)
     return untrusted.wrap_external(text) if web else untrusted.wrap_tool_output(text)
 
 
 async def _post(task: Task, note: str, tail: str | None = None) -> None:
     """One message in its conversation: Arslan's words, then the last lines (`tail`, or the log's) framed as the
     command's output (outside content where that command's own result would be: `_online`)."""
-    from server.orchestrator import memory, untrusted
+    from server.orchestrator import memory
     from server.services import run_registry
     from server.ws import protocol
     tail = _tail(task) if tail is None else tail
     shown = f"{note}\n\n```\n{tail}\n```" if tail else note
-    if _online(task):
-        # Review round 1: framed as a job's result is (S64-0b), so a later turn, and a summary folding it, count it
-        # as outside content (`untrusted.outside_history`), as the same output does in the foreground
-        stored = untrusted.job_result(f"{note}\n\nIts last lines:\n{tail}" if tail else note)
-    else:
-        stored = f"{note}\n\nIts last lines:\n{_framed(task, tail)}" if tail else note
+    outside, stored = from_outside(task), _stored(task, note, tail)
     record = ended_record(task)
     message_id = await memory.add_message(task.conversation_id, "arslan", stored, display_content=shown,
                                           background_end=json.dumps(record))
+    task.said = message_id, outside
+    if from_outside(task) != outside:           # its turn ended while this was being stored
+        await _frame_again(task)
     if task.erased and record["command"]:       # its run was erased while this was being stored
         shown, record = ended_note(task), ended_record(task)
     run_registry.make_emit(task.conversation_id)(protocol.message(message_id, shown, "arslan")
                                                  | {"background_task": task.id, "background_end": record})
+
+
+def _stored(task: Task, note: str, tail: str) -> str:
+    """The message of its end as the model reads it."""
+    from server.orchestrator import untrusted
+    if _online(task):
+        # Review round 1: framed as a job's result is (S64-0b), so a later turn, and a summary folding it, count it
+        # as outside content (`untrusted.outside_history`), as the same output does in the foreground
+        return untrusted.job_result(f"{note}\n\nIts last lines:\n{tail}" if tail else note)
+    return f"{note}\n\nIts last lines:\n{_framed(task, tail)}" if tail else note
+
+
+async def _frame_again(task: Task) -> None:
+    """Its end was told while its turn still went, by that turn's mark then: the message is framed by how it ended."""
+    from server.db import session as db_session
+    from server.db.models import ArslanMessage
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            if (message := await db.get(ArslanMessage, task.said[0])) is not None:
+                message.content = _stored(task, ended_note(task), _tail(task))
+                await db.commit()
+    except Exception:  # noqa: BLE001 — never fails the run
+        logger.warning("background task %s: its message wasn't framed again", task.id, exc_info=True)
 
 
 def ended_record(task: Task) -> dict:
@@ -1354,8 +1398,9 @@ def announce(conversation_id: str | None, run_id: int | None = None, *, since: f
         ran = time.time() - task.started
         if task.run_id not in (None, run_id) and run_registry.get(task.run_id) is not None:
             continue
-        # An installation by its handle alone: its name is its publisher's
-        which = f"Adding {task.id}" if task.adds else f"Command {_which(task)}"
+        # By its handle alone: an installation, whose name is its publisher's, and a command from outside
+        which = (f"Adding {task.id}" if task.adds else
+                 f"Command {task.id if from_outside(task, run_id) else _which(task)}")
         if task.state not in ACTIVE:
             unread = since is not None and (task.said_at is None or task.said_at >= since)
             if unread and run_id not in task.heard and task.stopped_by not in SILENT:

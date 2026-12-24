@@ -60,9 +60,9 @@ async def turn(model: Model, *, tools=("run_command", "process", "read_file", "w
                **kwargs) -> dict:
     async def offered():
         return [{"key": key, "description": key} for key in tools]
-    kwargs = {"emit": lambda _e: None, "confirm_command": _yes} | kwargs
+    kwargs = {"emit": lambda _e: None, "confirm_command": _yes, "history": []} | kwargs
     return await tool_loop.run_native(
-        system="S", user_content="question", history=[], resolve_tools=offered, on_chunk=lambda _c: None,
+        system="S", user_content="question", resolve_tools=offered, on_chunk=lambda _c: None,
         adapter_override=model, conversation_id=conversation_id, **kwargs)
 
 

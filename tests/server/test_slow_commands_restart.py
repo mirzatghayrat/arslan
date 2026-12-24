@@ -484,7 +484,7 @@ async def test_a_run_cut_while_the_undo_record_closes_loses_no_end(frames, monke
 async def test_what_is_on_disk_holds_no_word_of_the_command(running):
     raw = background_tasks._record_file().read_text()
     assert "Zebra" not in raw and "sleep" not in raw
-    assert set(record()[0]) == {"id", "group", "started", "conversation_id", "run_id", "began", "log"}
+    assert set(record()[0]) == {"id", "group", "started", "conversation_id", "run_id", "began", "log", "outside"}
 
 
 async def test_erasing_the_run_after_it_was_told_takes_the_command_from_the_message(running, monkeypatch):
