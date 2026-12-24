@@ -2572,5 +2572,30 @@
       }
     ],
     "commit_count_no_merges_since_previous_tag": 65
+  },
+  {
+    "version": "v0.1.68",
+    "title": "删除的文件进废纸篓、撤销会说明哪些找不回、记忆保留你的原话",
+    "date": "2026-12-24",
+    "date_kind": "published_at_Asia_Shanghai",
+    "published_at_utc": "2026-12-24T08:30:52Z",
+    "published_at_shanghai": "2026-12-24T16:30:52+08:00",
+    "summary": "Arslan 删除的文件进废纸篓，工作文件夹之外的删除用一张卡片列出全部条目；撤销前说明哪些找不回，不为密钥类文件留副本；「抹掉」会去掉一次运行的工具和卡片说过的内容，删除的文字离开搜索索引；用你原话记下的笔记不再过期，纠正不再被当作重复丢掉；不保留凭据文件内容的副本；询问卡片统一样式，「不」在左边；新的进度页。数据库打开后旧版本无法再打开。",
+    "status": "published_stable",
+    "tagged_commit": "180a1879e0f5ddce8feb1e3f0a6b2e5bf174a2b5",
+    "evidence": [
+      {
+        "type": "github_release",
+        "url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.68",
+        "published_at": "2026-12-24T08:30:52Z",
+        "draft": false,
+        "prerelease": false
+      },
+      {
+        "type": "comparison",
+        "url": "https://github.com/mirzatghayrat/arslan/compare/v0.1.67...v0.1.68"
+      }
+    ],
+    "commit_count_no_merges_since_previous_tag": 68
   }
 ]
