@@ -78,15 +78,14 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             # v0.1.69: the one cut. A call has its own work's time, `tool_time.most` at the longest; a card of it that
             # waits for the user stops that clock (`own_work`). A tool that works with something slow declares its own
             # limit (`timeout_s`): the default cut a Notes look on a real Mac (0.1.53).
-            own = getattr(executor, "timeout_s", None)
-            if turn.host_check:             # the host waits for it, not the model
-                timeout = float(executor.check_s)
-            else:
-                # v0.1.66 (7): a tool's own limit wins over the user's setting, as Settings says; the setting is for the
-                # rest. Its floor is the loop's limit capped at the built-in default: a tool's own limit under it gets
-                # that, as before, and a raised setting doesn't stretch a tool that declares less.
-                timeout = (max(min(tool_timeout_s, TOOL_TIMEOUT_S), float(own)) if isinstance(own, (int, float))
-                           else tool_timeout_s)
+            # A goal's own check ends in its call (`check_s`): the host waits for it, not the model.
+            own = getattr(executor, "check_s" if turn.host_check else "timeout_s", None)
+            # v0.1.66 (7): a tool's own limit wins over the user's setting, as Settings says; the setting is for the
+            # rest. Its floor is the loop's limit capped at the built-in default: a tool's own limit under it gets
+            # that, as before, and a raised setting doesn't stretch a tool that declares less.
+            timeout = (max(min(tool_timeout_s, TOOL_TIMEOUT_S), float(own)) if isinstance(own, (int, float))
+                       else tool_timeout_s)
+            if not turn.host_check:
                 timeout = min(timeout, float(tool_time.most(tool_key)))
             if tool_key == "run_command" and budget:
                 timeout = max(0.0, min(timeout, budget.remaining_seconds() - _RUN_COMMAND_BACKSTOP_RESERVE_S))
