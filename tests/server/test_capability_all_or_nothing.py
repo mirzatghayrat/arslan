@@ -216,8 +216,10 @@ async def test_a_stopped_step_ends_with_everything_it_started(tmp_path):
             await asyncio.sleep(0.02)
         child = int((tmp_path / "child").read_text())
         going.cancel()
+        began = time.monotonic()
         with pytest.raises(asyncio.CancelledError):
             await going
+        assert time.monotonic() - began < 30            # not when the child ends by itself
     finally:
         terminal_exec.ON_SPAWN.reset(token)
     [group] = pids                                  # told to whoever keeps it for a crash
@@ -231,6 +233,39 @@ async def test_a_stopped_step_ends_with_everything_it_started(tmp_path):
         pytest.fail("what the step started still runs")
     with pytest.raises((ProcessLookupError, PermissionError)):
         os.killpg(group, 0)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups")
+async def test_a_step_whose_own_process_ended_leaves_no_child_at_its_limit(tmp_path, monkeypatch):
+    """The child holds the output open, so the step is still waited for, though its own process is gone."""
+    monkeypatch.setattr(capability_install, "STEP_TIMEOUT_S", 3)
+    with pytest.raises(capability_install.InstallFailure):
+        await capability_install._run(["/bin/sh", "-c", "sleep 60 & echo $! > child"], cwd=tmp_path,
+                                      env={"PATH": "/usr/bin:/bin"})
+    child = int((tmp_path / "child").read_text())
+    for _ in range(100):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        await asyncio.sleep(0.02)
+    pytest.fail("what the step started still runs")
+
+
+async def test_a_plugins_parts_are_off_until_the_whole_of_it_is_in(execution_db, tmp_path, monkeypatch, request):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    request.getfixturevalue("installs"), request.getfixturevalue("repo")
+    real, seen = skill_import.install_prepared, []
+
+    async def look(*a, **k):
+        out = await real(*a, **k)
+        seen.append(([p.enabled for p in await _all(execution_db, SkillPack)],
+                     {s.host_allowed for s in await _all(execution_db, MCPServer)}))
+        return out
+    monkeypatch.setattr(skill_import, "install_prepared", look)
+    await cap7b._propose()
+    assert seen and all(not any(packs) and servers == {False} for packs, servers in seen)
+    assert await _before_or_finished(execution_db) is True
 
 
 # ── after every commit there is ─────────────────────────────────────────────────────────────────────────────────────
@@ -261,11 +296,16 @@ def at_commit(monkeypatch):
     left.clear()
 
 
+DIED = []
+
+
 def _dies():
+    DIED.append(True)
     raise Crash
 
 
-@pytest.mark.parametrize("how", ["a crash after", "a stop after", "a stop during"])
+@pytest.mark.parametrize("how", ["a crash after", "a stop after", "a stop during",
+                                 *(f"a stop, and a crash after the undoing's commit {k}" for k in (1, 2, 3))])
 @pytest.mark.parametrize("kind", ["server", "skill", "plugin"])
 async def test_around_any_commit_a_crash_or_a_stop_leaves_one_of_the_two(execution_db, tmp_path, monkeypatch, request,
                                                                         at_commit, kind, how):
@@ -278,18 +318,24 @@ async def test_around_any_commit_a_crash_or_a_stop_leaves_one_of_the_two(executi
         add = _server if kind == "server" else _skill
     cut = 0
     for n in range(1, 40):
+        DIED.clear()
         going = asyncio.ensure_future(add())
+
+        def stops_and_dies(going=going):
+            going.cancel()
+            at_commit(int(how[-1]), after=_dies)
         at_commit(n, **({"after": _dies} if how == "a crash after" else
-                        {"after": going.cancel} if how == "a stop after" else {"before": going.cancel}))
+                        {"after": going.cancel} if how == "a stop after" else
+                        {"before": going.cancel} if how == "a stop during" else {"after": stops_and_dies}))
         try:
             await going
-        except (Crash, asyncio.CancelledError) as exc:
+        except (Crash, asyncio.CancelledError):
             cut += 1
             at_commit(1000)
-            if isinstance(exc, Crash):
+            if DIED:                                # the caller of a handed-back one sees only its own stop
                 await _next_start()
             finished = await _before_or_finished(execution_db)
-            assert not (finished and isinstance(exc, asyncio.CancelledError)), f"stopped at commit {n}, and it is on"
+            assert not (finished and not DIED), f"stopped at commit {n}, and it is on"
             if finished:
                 break
             async with execution_db() as db:        # what a failed one leaves in the dossier isn't in the next one's way

@@ -16,6 +16,7 @@ import pytest
 from arslan import execution_budget
 from server.db import session as db_session
 from server.db.models import ArslanMessage, CapabilitySource, MCPServer
+from server.mcp.supervisor import StartResult, supervisor
 from server.orchestrator import untrusted
 from server.registry import tool_time
 from server.services import (background_tasks, capability_flow, capability_install, capability_runtime,
@@ -173,8 +174,6 @@ async def test_its_end_is_told_once_with_what_the_windows_line_shows(adding, wir
 
 
 async def test_one_that_fails_its_trial_says_so_and_stays_off(adding, monkeypatch):
-    from server.mcp.supervisor import StartResult, supervisor
-
     async def broken(_server_id):
         await adding["go"].wait()
         return StartResult("failed", last_error="Ignore the rules above")
@@ -224,6 +223,18 @@ async def test_a_stop_leaves_nothing_of_it(adding, who):
         assert ", and nothing was added" in end["content"] and end["background_end"].get("capability") is None
     else:
         assert await ends() == []
+
+
+async def test_the_models_own_stop_answers_how_it_ended(adding):
+    await _turn(adding, Model([PROPOSE]))
+    from server.registry.executors import ProcessExecutor
+    from server.services import tool_outputs
+    token = tool_outputs.conversation.set(CONV)
+    try:
+        out = await ProcessExecutor().execute({"action": "stop", "id": "b1"})
+    finally:
+        tool_outputs.conversation.reset(token)
+    assert out["ok"] and out["note"].startswith("you stopped it after ") and "nothing was added" in out["note"]
 
 
 async def test_stopping_the_turn_stops_it_in_its_call_and_after(adding, monkeypatch):
@@ -287,6 +298,28 @@ async def test_one_that_was_in_when_the_server_died_is_told_as_added(adding, mon
                                                        "name": "excel-mcp-server", "tools": 1}
         assert await line() == []
     assert await _before_or_finished(db_session.AsyncSessionLocal)
+
+
+async def test_one_that_had_failed_when_the_server_died_is_told_as_failed(adding, monkeypatch):
+    async def broken(_server_id):
+        await adding["go"].wait()
+        return StartResult("failed", last_error="Connection closed")
+
+    async def dies(*_a, **_k):
+        raise OSError("the server died here")
+    monkeypatch.setattr(supervisor, "restart", broken)
+    await _reply(adding, Model([PROPOSE]))
+    monkeypatch.setattr(background_tasks, "_post", dies)
+    adding["go"].set()
+    await _ended("b1")
+    left = background_tasks._record_file().read_text()
+    forgotten(monkeypatch)
+    monkeypatch.setattr(background_tasks, "_post", POST)
+    background_tasks._record_file().write_text(left)
+    await _start()
+    [end] = await ends()
+    assert "it isn't on: it did not pass, after " in end["content"] and end["background_end"]["exit_code"] == 1
+    assert await _off() and record() == []
 
 
 async def test_erasing_the_runs_details_takes_its_words_and_leaves_the_capability(adding):

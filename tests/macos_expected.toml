@@ -466,6 +466,11 @@ markers = 2
 cases = 2
 xfail = 0
 
+["server/test_capability_handed_back.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # 2026-10-09 (0.1.57 P2): an installed capability's MCP server profile (deny by default):
 # only its folder and the granted one, a protected folder stays closed inside a grant,
 # the network only when declared. Seatbelt is macOS-only. Appended boundary case.

@@ -26,14 +26,12 @@ Arslan's runtimes read-only, and the network only when it needs a key for a serv
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
 import shutil
-import signal
 import uuid
 import zipfile
 from datetime import datetime
@@ -83,11 +81,9 @@ async def _run(argv: list[str], *, cwd: Path, env: dict) -> str:
         out, _ = await within(proc.communicate(), STEP_TIMEOUT_S)
     except TimeoutError:
         raise InstallFailure("step_timeout", " ".join(argv[:3])) from None
-    finally:
-        if proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            await asyncio.shield(proc.wait())
+    finally:                                    # also what it left behind: a child can outlive its own process
+        terminal_exec._kill_group(proc)
+        await asyncio.shield(proc.wait())
     text = (out or b"").decode("utf-8", "replace")
     if proc.returncode != 0:
         raise InstallFailure("step_failed", f"{Path(argv[0]).name} {' '.join(argv[1:3])}: {text}")

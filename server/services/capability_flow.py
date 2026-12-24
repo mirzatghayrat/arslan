@@ -541,10 +541,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
         _discard(ready)                         # stopped before it took what was prepared
         raise
     finally:
-        if task.future.done():
-            _adding.pop(_key(cand), None)
-        else:
-            task.future.add_done_callback(lambda _done: _adding.pop(_key(cand), None))
+        task.future.add_done_callback(lambda _done: _adding.pop(_key(cand), None))
     if task.background_at is None:
         emit({"type": "capability_result", "call_id": decision.get("call_id"), **task.capability})
     else:                                       # its end is told as a command's is, with the window's line about it
