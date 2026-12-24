@@ -5,6 +5,12 @@ import RunCommandCard from "../../components/RunCommandCard";
 import ActionApprovalCard from "../../components/ActionApprovalCard";
 import WorkspaceWriteCard from "../../components/WorkspaceWriteCard";
 import RailGallery from "./RailGallery";
+import PermissionModePill from "../../components/modes/PermissionModePill";
+import type { PermissionModeControl } from "../../components/modes/usePermissionMode";
+
+/** A conversation's mode as the server states it, with nothing behind it to change. */
+const modeOf = (chosen: string, over: object = {}) => ({ defaultMode: "ask_risky", saveFailed: false, inherited: false, pick: async () => {}, start: async () => {},
+  state: { own: chosen, chosen, mode: chosen, fallback: "", previous: null, ...over } }) as unknown as PermissionModeControl;
 
 /** The server's reading of a one-target delete (card_purpose.summarize), as a frame carries it. */
 const deletes = (target: string) => ({ purpose: { key: "delete", params: { count: 1 } }, touches: [target.split(" ").pop() ?? ""],
@@ -22,6 +28,17 @@ export default function KitGallery() {
   const icon = "h-[15px] w-[15px] shrink-0";
   // The rail with sample conversations and projects (/#kit-gallery&rail; add `&quiet` for one where nothing waits).
   if (location.hash.includes("rail")) return <RailGallery />;
+  // The permission mode by the composer (/#kit-gallery&modes): a new conversation's, then one under way, whose names fold away.
+  if (location.hash.includes("modes")) return (
+    <div data-testid="gallery-modes" className="flex min-h-screen flex-col gap-4 bg-background p-6 pt-64 font-sans text-foreground">
+      {[false, true].map((quiet) => <div key={String(quiet)} className="flex flex-wrap items-center gap-2" data-row={quiet ? "quiet" : "new"}>
+        {[modeOf("plan"), modeOf("ask_risky"), modeOf("full_access"), modeOf("ask"), modeOf("ask_risky", { fallback: "sandbox_off" })].map((pm, i) =>
+          <span key={i} className="flex items-center rounded-full border border-border bg-background/40">
+            <span className="px-2.5 text-[11px] text-muted-foreground">sample-model</span><span className="h-3.5 w-px bg-border" />
+            <PermissionModePill bare quiet={quiet} pm={pm} /></span>)}
+      </div>)}
+    </div>
+  );
   // v0.1.66, the effect line (/#kit-gallery&effect, on its own for screenshots): the card to leave the sandbox as the
   // server sends it (readings from tests/fixtures/card_purpose_vectors.json): a reason that disagrees with the command,
   // a plain one, and an unread command.

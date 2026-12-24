@@ -50,6 +50,15 @@ describe("the running block (New-4)", () => {
     expect(screen.queryAllByTestId("live-line")).toHaveLength(0);
   });
 
+  // The layout itself was measured in WebKit; jsdom has none. This holds the two things that decide it.
+  it.each([["running", null], ["waiting", Date.now() - 5000]] as const)("no words are stretched to push the time away: %s", (_, waitingSince) => {
+    render(<LiveActivity steps={done(2)} startedAt={Date.now()} waitingSince={waitingSince} />);
+    const top = screen.getByTestId("live-top");
+    expect(top.className).toContain("justify-start");
+    expect(top.className).not.toContain("1fr");
+    for (const line of screen.queryAllByTestId("live-line")) expect(line.innerHTML).not.toContain("flex-1");
+  });
+
   it("titles the top row with the running step, and says which step and how long", () => {
     render(<LiveActivity steps={[...done(2), step("run_command", "running", { argsSummary: '{"command":"pandoc a.md"}' })]}
       startedAt={Date.now() - 14_000} />);

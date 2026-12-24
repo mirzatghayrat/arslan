@@ -71,6 +71,7 @@ function LineMark({ entry }: { entry: ProcessEntry }) {
  * list (board New-7). While a card waits for the user (board Combined-1) the top row is the still waiting mark, "等你确认" and how
  * long it has waited, over the rail with the latest two steps; the card itself is drawn at its step by lane U2
  * (StepSlotContext). At the turn's end the block is swapped for the reply's pill (ReplyFooter): no fold animation.
+ * A time stands right after its words, never at the block's far edge: the block is as wide as the cards in it (#1503).
  * Reduced motion: nothing moves and the title is plain text.
  */
 function fmtElapsed(startedAt: number | null, now: number, t: (k: string, o?: Record<string, unknown>) => string): string {
@@ -132,7 +133,7 @@ export default function LiveActivity({
     const hidden = unfolded ? 0 : Math.max(0, tools.length - WAIT_LINES);
     return (
       <div className="flex max-w-xl flex-col gap-1" data-testid="live-activity" data-state="waiting">
-        <div className="grid min-h-8 grid-cols-[22px_1fr_auto] items-center gap-x-3" data-testid="live-top">
+        <div className="grid min-h-8 grid-cols-[22px_minmax(0,auto)_auto] items-center justify-start gap-x-3" data-testid="live-top">
           <DotMark mark="wait" className="justify-self-center text-ask" testId="live-wait" />
           <span className="truncate text-[14px] text-foreground" data-testid="live-title">{t('process.ra_waiting')}</span>
           <span className="whitespace-nowrap text-[12.5px] tabular-nums text-ask" data-testid="live-time">
@@ -157,7 +158,7 @@ export default function LiveActivity({
   return (
     <div className="flex max-w-xl flex-col gap-1" data-testid="live-activity" data-state="running">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} data-testid="live-top"
-        className="grid min-h-8 w-full grid-cols-[22px_1fr_auto] items-center gap-x-3 text-left">
+        className="grid min-h-8 w-full grid-cols-[22px_minmax(0,auto)_auto] items-center justify-start gap-x-3 text-left">
         <DotMark mark={markOf(running)} className="justify-self-center text-foreground" testId="live-dots" />
         <span className="min-w-0 truncate text-[14px]" data-testid="live-title">
           <span className={still ? 'text-foreground' : 'ra-sweep'} data-sweep={still ? undefined : ''}>{title}</span></span>
@@ -173,7 +174,7 @@ export default function LiveActivity({
                 <div key={done.length - lines.length + j} data-testid="live-line" data-hidden={j < lines.length - shown ? '' : undefined}
                   className="flex h-7 items-center gap-2 text-[13px] text-muted-foreground">
                   <LineMark entry={e} />
-                  <span className="min-w-0 flex-1 truncate">{stepWords(e, t)}</span>
+                  <span className="min-w-0 truncate">{stepWords(e, t)}</span>
                   <span className="shrink-0 text-[12px] tabular-nums text-subtle-foreground" data-testid="live-line-time">
                     {e.confirmed ? t('process.ra_tagConfirmed') : e.ms != null ? fmtSpan(e.ms, t) : ''}</span>
                 </div>

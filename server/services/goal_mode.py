@@ -152,7 +152,7 @@ class GoalProgress(Contract):
     blocker: GoalBlocker | None = None
     step: Annotated[str, Field(max_length=300)] | None = None
     # L7-5e: the checks the judge gave no verdict on when the goal stopped; they are the user's to confirm, as a
-    # check Arslan can't verify is (`turn_answer._goal_round`, `task_repository.accept_review`).
+    # check Arslan can't verify is (`turn_answer._goal_round`).
     unjudged: tuple[Identifier, ...] = Field(default=(), max_length=CRITERIA_MAX)
 
 

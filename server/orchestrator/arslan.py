@@ -1089,7 +1089,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             # A narrowed turn that isn't quick (its kind was unreadable) gets no phone note: attach_file isn't a quick tool.
             turn_notes=[*([SIDE_NOTE] if side else [quick_note(reply_language(user_message, await _ui_locale()))]
                           if quick else
-                          [PHONE_NOTE, *filter(None, [turn_context_facts.phone_steps()])]
+                          [PHONE_NOTE, turn_context_facts.PHONE_STEPS]
                           if source == "phone" and not narrow else []),
                         *([SCHEDULED_NOTE] if command_gate.fire_runs_commands(conversation_id) else
                           [UNATTENDED_NOTE] if command_gate._nobody_to_ask(confirm_command) else []),

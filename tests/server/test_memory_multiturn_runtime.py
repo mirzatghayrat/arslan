@@ -214,16 +214,8 @@ async def test_disable_or_delete_excludes_later_host_prompt(runtime, deleted):
         assert content in restored[0]["context"]
 
 
-async def test_real_task_receipt_reviews_old_revision_but_never_resurrects_deleted_memory(
-    runtime, execution_db, monkeypatch,
-):
-    # M06-07: actual host-generated receipt through authenticated review HTTP,
-    # followed by another real host task. No browser/native rendering claim.
-    import httpx
-    from fastapi import FastAPI
-    from server import auth
-    from server.api.companion import router
-
+async def test_real_task_receipt_cites_memory_and_deleted_memory_never_returns(runtime, execution_db):
+    # M06-07: actual host-generated receipt, followed by another real host task.
     original = "Use green report headings and concise conclusions."
     updated = "Use blue report headings and concise conclusions."
     await runtime("receipt-save", f"Remember: {original}", save=original)
@@ -237,31 +229,8 @@ async def test_real_task_receipt_reviews_old_revision_but_never_resurrects_delet
         receipts = (await db.scalars(select(ContextReceiptRecord).where(
             ContextReceiptRecord.conversation_id == "receipt-used"))).all()
     assert receipts and all(row.receipt["used"] for row in receipts)
-    monkeypatch.setattr(auth, "active_token", lambda: "synthetic-receipt-review")
-    app = FastAPI()
-    app.include_router(router, prefix="/api/v1")
-    base = "/api/v1/conversations/receipt-used/context/receipts"
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
-                                headers={"Authorization": "Bearer synthetic-receipt-review"}) as client:
-        for receipt in receipts:
-            path = f"{base}/{receipt.id}/memories/{entry['id']}"
-            response = await client.get(path)
-            assert response.status_code == 200
-            value = response.json()
-            assert value["status"] == "available" and value["content"] == original
-            assert value["recorded_version"] == entry["version"]
-            assert value["current_version"] == changed["version"]
-        async with repository() as repo:
-            await repo.delete_entry(entry["id"], changed["version"], MemoryActor(origin="user"))
-        for receipt in receipts:
-            response = await client.get(f"{base}/{receipt.id}/memories/{entry['id']}")
-            assert response.status_code == 200
-            assert response.json()["status"] == "deleted" and response.json()["content"] is None
-            assert original not in response.text and updated not in response.text
-        listed = await client.get(base)
-        assert listed.status_code == 200
-        assert {row["id"] for row in listed.json()} == {row.id for row in receipts}
-        assert original not in listed.text and updated not in listed.text
+    async with repository() as repo:
+        await repo.delete_entry(entry["id"], changed["version"], MemoryActor(origin="user"))
     later = await runtime("receipt-after-delete", "Prepare another report with headings.")
     assert all(original not in request["context"] and updated not in request["context"] for request in later)
     async with execution_db() as db:

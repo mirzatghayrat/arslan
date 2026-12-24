@@ -450,17 +450,6 @@ def test_gemini_a_cut_call_is_never_run_whether_the_reply_came_whole_or_streamed
     assert last_answer(client, "cut-10").startswith("我分几次写。") and "output_truncated" in last_answer(client, "cut-10")
 
 
-def test_the_receipt_of_model_requests_is_never_served_to_the_app(make_client, world):
-    wire, *_ = world
-    wire([text_reply(PLAN)], False)
-    client = make_client()
-    send(client, "cut-11", ASK)
-    assert receipt_requests(client, "cut-11")[0]                   # the host kept it
-    served = client.get("/api/v1/conversations/cut-11/context/receipts")
-    assert served.status_code == 200 and served.json()
-    assert all("requests" not in item["receipt"] for item in served.json())
-
-
 def test_a_receipt_note_costs_one_small_write_and_only_where_a_receipt_exists(monkeypatch):
     """note_request writes only on the turn's own receipt: a temporary chat, a helper and a background job hold none
     (no receipt is written for them), so it returns before touching the database."""

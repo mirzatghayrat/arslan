@@ -145,7 +145,10 @@ describe('a model error', () => {
     ask('first');
     await answer('An earlier reply.', 1);
     const box = scroller();
-    fireEvent.scroll(box);        // far from the bottom: 5000 tall, at 0
+    box.scrollTop = 5000;
+    fireEvent.scroll(box);
+    box.scrollTop = 0;            // up, far from the bottom
+    fireEvent.scroll(box);
     frame(error);
     expect(screen.getByTestId('chat-error-switch')).toBeInTheDocument();
     expect(box.scrollTop).toBe(0);

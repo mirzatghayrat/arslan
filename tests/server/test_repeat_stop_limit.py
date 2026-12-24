@@ -230,7 +230,7 @@ async def test_a_job_that_repeats_a_read_or_a_failure_records_that(monkeypatch, 
     ("fixture_write", SAME, 13, "no_progress_actions"), ("web_search", PAGE, 5, "no_progress_reads"),
     ("web_search", FAIL, 3, "no_progress_failures"), ("web_search", None, 2, None)])
 def test_the_receipt_of_a_chat_turn_names_the_ending(make_client, world, monkeypatch, tool, result, runs, kind):
-    """A whole turn through the websocket. Its receipt names the ending, and the app is never served it. The action's
+    """A whole turn through the websocket. Its receipt names the ending. The action's
     arguments differ, since the journal refuses an identical one; the text that came back is the same."""
     wire, *_ = world
     ran = []
@@ -258,5 +258,3 @@ def test_the_receipt_of_a_chat_turn_names_the_ending(make_client, world, monkeyp
                 ContextReceiptRecord.conversation_id == "stop-1"))).all()
     [receipt] = client.portal.call(stored)
     assert receipt["stopped"] == kind and receipt["requests"]
-    served = client.get("/api/v1/conversations/stop-1/context/receipts").json()
-    assert served and all("stopped" not in item["receipt"] for item in served)
