@@ -904,6 +904,12 @@ markers = 6
 cases = 17
 xfail = 0
 
+# v0.1.69: a sub-session's command, which runs only in the sandbox, keeps its session's mark until the report is posted.
+["server/test_woken_turn_mark.py"]
+markers = 1
+cases = 2
+xfail = 0
+
 ["server/test_write_no_links.py"]
 markers = 1
 cases = 1

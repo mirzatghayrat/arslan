@@ -5,6 +5,7 @@ Whole runs (`host_run.execute`) with a scripted model, a page to read and real c
 from __future__ import annotations
 
 import asyncio
+import sys
 
 import pytest
 from sqlalchemy import select
@@ -14,7 +15,7 @@ from server.db.models import ArslanMessage, Run
 from server.orchestrator import arslan, memory, tool_loop, turn_tools, untrusted
 from server.registry import executors
 from server.services import (background_jobs, background_tasks, execution_context, host_run, judgment, net_policy,
-                             run_registry, sub_sessions)
+                             permissions, run_registry, sub_sessions)
 from tests.server.test_background_tasks_1266 import CONV, _ended, wired  # noqa: F401 — a fixture
 from tests.server.test_slow_commands import Model, quick, results, turn  # noqa: F401 — a fixture
 
@@ -305,7 +306,10 @@ def judged(chat, monkeypatch):
 
     async def tools():
         return [{"key": key, "description": key} for key in ("run_command", "process", "web_extract")]
+    async def allowed(*_args, **_kwargs):
+        return permissions._done(permissions.Decision(True, "user", "once"))
     monkeypatch.setattr(judgment, "judge", judge)
+    monkeypatch.setattr(permissions, "decide", allowed)         # without the sandbox (Linux) a job's command asks
     monkeypatch.setattr(arslan, "_background_tools", tools)
     monkeypatch.setattr(arslan, "_sub_session_tools", tools)
 
@@ -333,28 +337,45 @@ async def _next(conversation_id, *replies):
     return await turn(Model(*replies), history=history, conversation_id=conversation_id)
 
 
-@pytest.mark.parametrize("kind", ["job", "sub-session"])
-@pytest.mark.parametrize("steps, outside", [([[READ], [command(f"{ECHO}; sleep 30")]], True),
-                                            ([[command(f"{ECHO}; sleep 30")]], False)], ids=["marked", "clean"])
-async def test_a_chat_turn_while_a_jobs_answer_is_checked_reads_its_command_by_the_jobs_mark(
-        judged, kind, steps, outside):
-    job = await judged(kind, *steps, "It runs.")
+async def _reads_its_command(job):
+    """What the next chat turn is once it read, with `process`, what the job's command printed."""
     for _ in range(200):
         if SITE in background_tasks._tail(background_tasks.get("b1")):
             break
         await asyncio.sleep(0.01)
     out = await _next(job.conversation_id, [("process", {"action": "read", "id": "b1"})], "Seen.")
-    assert SITE in str(results(out, "process")) and out["external_seen"] is outside
+    assert SITE in str(results(out, "process"))
+    return out["external_seen"]
 
 
-@pytest.mark.parametrize("kind", ["job", "sub-session"])
-@pytest.mark.parametrize("steps, outside", [([[READ], [command()]], True), ([[command()]], False)], ids=["marked", "clean"])
-async def test_a_job_stopped_while_its_answer_is_checked_leaves_its_mark_on_its_command(judged, kind, steps, outside):
-    job = await judged(kind, *steps, "It runs.")
+async def _stopped(job):
     assert background_jobs.stop(job.conversation_id, job.job_id)
     await asyncio.wait({job.task}, timeout=10)
-    assert job.task.done() and marked(await told()) is outside
+    assert job.task.done()
+
+
+@pytest.mark.parametrize("steps, outside", [([[READ], [command(f"{ECHO}; sleep 30")]], True),
+                                            ([[command(f"{ECHO}; sleep 30")]], False)], ids=["marked", "clean"])
+async def test_a_chat_turn_while_a_jobs_answer_is_checked_reads_its_command_by_the_jobs_mark(judged, steps, outside):
+    assert await _reads_its_command(await judged("job", *steps, "It runs.")) is outside
+
+
+@pytest.mark.parametrize("steps, outside", [([[READ], [command()]], True), ([[command()]], False)], ids=["marked", "clean"])
+async def test_a_job_stopped_while_its_answer_is_checked_leaves_its_mark_on_its_command(judged, steps, outside):
+    await _stopped(job := await judged("job", *steps, "It runs."))
+    assert marked(await told()) is outside
     assert (await _next(job.conversation_id, "Hello."))["external_seen"] is outside
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin", reason="a sub-session's commands run only in the sandbox")
+@pytest.mark.parametrize("steps, outside", [([[READ], [command(f"{ECHO}; sleep 5")]], True),
+                                            ([[command(f"{ECHO}; sleep 5")]], False)], ids=["marked", "clean"])
+async def test_a_sub_sessions_command_does_both(judged, steps, outside):
+    job = await judged("sub-session", *steps, "It runs.")
+    assert await _reads_its_command(job) is outside
+    await _stopped(job)
+    assert marked(await told()) is outside
 
 
 # ── a restart ───────────────────────────────────────────────────────────────────────────────────────────────────────
