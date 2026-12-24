@@ -237,7 +237,7 @@ class Task:
     group: int | None = None
     mode: str | None = None          # its sandbox, as terminal_exec reports it
     offline: bool = False            # v0.1.69: it runs with the network off
-    fell: bool = False               # and was to run online (`fell_offline`): the hand-back says why, as its call would
+    fell: bool | str = False         # and was to run online (`fell_offline`): the hand-back says why, as its call would
     net: object | None = field(default=None, repr=False)        # the proxy's record of it (`net_policy.Run`), live
     note: str | None = None          # HR-1's git note and the network-off one (`fixed_told`): in the end note
     left_note: str | None = None     # #1275: what its command left holding its output or running (`left_told`)
@@ -639,8 +639,9 @@ def started_result(task: Task, *, wait: int, moved: bool) -> dict:
         so_far = task.log.memory().decode("utf-8", errors="ignore")[-READ_CHARS:]
     head = (f"The command hasn't finished after {wait} s. It is still running, in the background, as {task.id}."
             if moved else f"Started in the background as {task.id}.")
-    alone = (f" While it runs, other commands and the file tools still start in this conversation, and nothing else "
-             f"does, because {ALONE['unread']}." if task.alone == "unread" else
+    alone = (f" While it runs, reading, the process tool, other commands and the file tools still work in this "
+             "conversation; a command that has to run alone, and every other tool, doesn't start until it ends, because "
+             f"{ALONE['unread']}." if task.alone == "unread" else
              f" It runs alone: nothing else starts in this conversation until it ends, because {ALONE[task.alone]}."
              if task.alone else "")
     life = (f" It is stopped {_duration(task.limit_s)} after its start, so split work that takes longer."
@@ -657,7 +658,7 @@ def started_result(task: Task, *, wait: int, moved: bool) -> dict:
     return {"ok": True, "exit_code": None, "background_task": task.id, "state": "running", "handed_back": moved,
             "log": str(task.log.path) if task.log.path is not None else None,
             "stdout": terminal_exec.fold_repeats(so_far), "stderr": "", "cwd": task.cwd,
-            **task.facts, **({"fell_offline": True} if task.fell else {}), "note": note,
+            **task.facts, **({"fell_offline": task.fell} if task.fell else {}), "note": note,
             "summary": f"`{brief(task.command)}` → running in the background ({task.id})"}
 
 
@@ -697,7 +698,7 @@ async def run(task: Task, start, *, wait: float | None) -> dict:
 def launch(task: Task, start) -> asyncio.Future:
     """Run `start()` (the command's `terminal_exec.run`) as its own asyncio task, in a copy of this context, with its
     output going to the task's log and its process group recorded once it has started."""
-    def spawned(pid: int, mode: str, offline: bool, fell: bool, net) -> None:
+    def spawned(pid: int, mode: str, offline: bool, fell: bool | str, net) -> None:
         task.group, task.mode, task.offline, task.fell, task.net = pid, mode, offline, fell, net
         task.group_started = _start_time(pid)
         if task.background_at is None:      # else it was handed back before it started: on record already

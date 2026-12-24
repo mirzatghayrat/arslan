@@ -186,9 +186,11 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 result["kept_for_comment"] = True   # only its comments kept it wrapped: the hint says so
         # #1149 review: a command that ran offline after all isn't told it ran online; the runner's flag is the tool
         # loop's alone, taken off whatever the tool and the note (audit P2-4)
-        fell = isinstance(result, dict) and bool(result.pop("fell_offline", False))
+        fell = isinstance(result, dict) and result.pop("fell_offline", False)
         if tool_key == "run_command" and isinstance(result, dict) and (fell or network.get("note")):
-            note = ((command_gate.UNREAD_FELL_OFFLINE_NOTE if plan.unread_online else command_gate.FELL_OFFLINE_NOTE)
+            from server.services import sandbox_proxy
+            note = (sandbox_proxy.HELD_NOTE if fell == "held" else
+                    (command_gate.UNREAD_FELL_OFFLINE_NOTE if plan.unread_online else command_gate.FELL_OFFLINE_NOTE)
                     if fell else network["note"])
             result["network_note"] = " ".join(filter(None, (note, result.get("network_note"))))
         if tool_key == "run_command" and plan.offline_reason and isinstance(result, dict):

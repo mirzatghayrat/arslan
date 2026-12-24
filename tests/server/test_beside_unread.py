@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import re
 import socket
 import sys
@@ -13,10 +14,12 @@ from pathlib import Path
 
 import pytest
 
+from server.db import session as db_session
+from server.db.models import Run
 from server.registry import tool_defs
 from server.registry.executors import EXECUTORS
-from server.services import (background_tasks, command_sandbox, net_policy, permissions, sandbox_proxy,
-                             terminal_exec)
+from server.services import (background_tasks, command_sandbox, execution_context, net_policy, permissions,
+                             sandbox_proxy, terminal_exec)
 from tests.server.test_background_tasks_1266 import CONV, _ended, _group_gone, _run, wired  # noqa: F401 — a fixture
 from tests.server.test_slow_commands import (Model, _yes, app_folder, carrying, quick, results,  # noqa: F401 — fixtures
                                              turn)
@@ -192,9 +195,10 @@ async def test_the_hand_back_says_what_goes_on_beside_it(quick):  # noqa: F811
     with carrying("unread"):
         out = await _run({"command": SLOW})
     said = out["note"].split("when it ends. ")[1]
-    assert said.startswith("While it runs, other commands and the file tools still start in this conversation, and "
-                           "nothing else does, because Arslan can't fully read it. It is stopped 60 min after its start")
-    assert "alone" not in out["note"]
+    assert said.startswith("While it runs, reading, the process tool, other commands and the file tools still work in "
+                           "this conversation; a command that has to run alone, and every other tool, doesn't start "
+                           "until it ends, because Arslan can't fully read it. It is stopped 60 min after its start")
+    assert "It runs alone" not in out["note"]
 
 
 # ── no command and no file tool makes Arslan open a port ────────────────────────────────────────────────────────────
@@ -261,17 +265,96 @@ async def test_the_proxy_stays_where_it_is_while_an_unread_command_runs(monkeypa
     monkeypatch.setattr(sandbox_proxy, "system_proxies", lambda: [f"http://127.0.0.1:{port}" for port in taken])
     try:
         first = await sandbox_proxy.port()
-        run = await net_policy.start_run("x", unread=True)
-        taken.append(first)
-        assert await sandbox_proxy.port() is None and opened == [first]
-        net_policy.end_run(run)
-        readable = await net_policy.start_run("y")
+        with net_policy.ports_closed():
+            taken.append(first)
+            assert await sandbox_proxy.port() is None and opened == [first] and sandbox_proxy.held()
         moved = await sandbox_proxy.port()
         assert moved not in (None, first) and opened[-1] == moved
-        net_policy.end_run(readable)
     finally:
         await sandbox_proxy.shutdown()
         sandbox_proxy._reset_for_tests()
+
+
+@pytest.mark.parametrize("ends", ["runs", "fails", "is cancelled", "is one Arslan reads"])
+async def test_it_stays_from_the_moment_its_ports_are_read_until_the_command_is_over(
+        quick, monkeypatch, tmp_path, ends):  # noqa: F811
+    """Its profile is built after the proxy's port is known and before it has a token: it counts already then, and no
+    longer once it is over, however that came."""
+    seen, building, go = [], asyncio.Event(), asyncio.Event()
+
+    async def in_thread(*_args, **_kw):
+        seen.append(net_policy.unread_runs())
+        building.set()
+        await go.wait()
+        if ends == "fails":
+            raise RuntimeError("no profile")
+        return []
+    monkeypatch.setattr(command_sandbox, "in_thread", in_thread)
+    with contextlib.nullcontext() if ends == "is one Arslan reads" else carrying("unread"):
+        start = asyncio.ensure_future(terminal_exec.run("echo hi", cwd=tmp_path, sandbox=True))
+    await building.wait()
+    assert seen == [ends != "is one Arslan reads"] and net_policy._runs == {}
+    start.cancel() if ends == "is cancelled" else go.set()
+    [out] = await asyncio.gather(start, return_exceptions=True)
+    assert isinstance(out, {"fails": RuntimeError, "is cancelled": asyncio.CancelledError}.get(ends, dict))
+    assert not net_policy.unread_runs()
+
+
+async def test_one_the_proxy_would_have_to_move_for_is_told_so(quick, monkeypatch):  # noqa: F811
+    """Its proxy started long ago: what keeps it from the network is the command that runs."""
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    monkeypatch.setattr(command_sandbox, "wrapper", lambda *_a, **_kw: ["/usr/bin/env"])
+    sandbox_proxy._reset_for_tests()
+    taken = []
+    monkeypatch.setattr(sandbox_proxy, "system_proxies", lambda: [f"http://127.0.0.1:{port}" for port in taken])
+    await _unread()
+    taken.append(sandbox_proxy._proxy.port)
+    model = Model([("run_command", {"command": "echo out"})], [("run_command", {"command": "echo out; sleep 30"})])
+    for out in results(await turn(model)):
+        assert out["offline"] is True and out["network_note"] == sandbox_proxy.HELD_NOTE, out
+
+
+@pytest.fixture
+def scratch_trash(monkeypatch, tmp_path):
+    """A scratch home with its Trash; a move to any other fails before it happens."""
+    from server.services import artifact_store, delete_to_trash
+    home, real = tmp_path.resolve() / "home", delete_to_trash.trash_folder
+    (home / ".Trash").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(artifact_store, "root", lambda: tmp_path / "store")
+
+    def trash_folder(path):
+        trash = real(path)
+        assert trash == home / ".Trash", trash
+        return trash
+    monkeypatch.setattr(delete_to_trash, "trash_folder", trash_folder)
+    return home / ".Trash"
+
+
+async def test_no_file_tool_makes_arslan_open_a_port(quick, scratch_trash, opened):  # noqa: F811
+    async with db_session.AsyncSessionLocal() as db:
+        db.add(run := Run(conversation_id=CONV, user_message="x", status="recording"))
+        await db.commit()
+    await _unread("sleep 30")
+    before = list(opened)
+    ports = sandbox_proxy.listening_ports() if sys.platform == "darwin" else None
+    calls = [("write_file", {"path": "made.txt", "content": "one"}),
+             ("edit_file", {"path": "made.txt", "old_string": "one", "new_string": "two"}),
+             ("search_files", {"query": "two"}), ("attach_file", {"path": "made.txt"}),
+             ("move_to_trash", {"paths": ["made.txt"], "why": "to test"})]
+    assert {name for name, _args in calls} == ALLOWED - {"run_command"}
+
+    async def ask(_frame):              # where there is no sandbox, a move to the Trash asks here
+        return {"approved": True, "by": "mac"}
+    with execution_context.bind_run(run.id), permissions.asking_with(ask):
+        ran = await turn(Model(*([call] for call in calls)), tools=[name for name, _args in calls],
+                         confirm_workspace_write=_yes)
+    assert [(step["tool"], step["result"]["ok"]) for step in ran["tool_trace"]] == [(name, True) for name, _a in calls], ran
+    assert (scratch_trash / "made.txt").read_text() == "two" and not (quick["ws"] / "made.txt").exists()
+    assert opened == before == [sandbox_proxy._proxy.port]
+    if ports is not None:
+        assert set(sandbox_proxy.listening_ports()) <= set(ports)
 
 
 @pytest.mark.macos

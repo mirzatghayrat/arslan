@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import contextlib
 import functools
 import ipaddress
 import json
@@ -741,9 +742,24 @@ def note_reached(run: Run, host: str) -> None:
     run.reached.add(normalize(host) or host.lower())
 
 
+#: One for each command Arslan can't read that has network, in any conversation, from when Arslan's ports are about to be
+#: read for its profile until it is over.
+_ports_closed: set[object] = set()
+
+
+@contextlib.contextmanager
+def ports_closed():
+    mark = object()
+    _ports_closed.add(mark)
+    try:
+        yield
+    finally:
+        _ports_closed.discard(mark)
+
+
 def unread_runs() -> bool:
-    """Whether a command Arslan can't read is running now, in any conversation."""
-    return any(run.unread for run in _runs.values())
+    """Whether a command Arslan can't read runs with network, or is about to (`ports_closed`)."""
+    return bool(_ports_closed)
 
 
 def run_for(token: str | None) -> Run | None:

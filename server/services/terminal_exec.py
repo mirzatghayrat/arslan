@@ -143,8 +143,8 @@ HELD_OUTPUT_NOTE = ("Something this command started in the background still hold
                     "read its output, use run_in_background.")
 # L6 (#1266): set by `background_tasks` only, never by the model, for a command it may keep running: where its output
 # also goes as it comes (`background_tasks.Log`), and who is told, once it has started, its process group, its sandbox,
-# whether it is offline, whether it only fell offline (`fell_offline`) and the proxy's record of it (`net_policy.Run`,
-# None with no proxy).
+# whether it is offline, whether it only fell offline (`fell_offline`: "held" where the proxy only couldn't move) and the
+# proxy's record of it (`net_policy.Run`, None with no proxy).
 OUTPUT_LOG: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_output_log", default=None)
 ON_SPAWN: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_on_spawn", default=None)
 #: v0.1.69: the same, for a command that is stopped in the background: called then, it gives where to note what the
@@ -420,7 +420,8 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
         lift, held_note = True, ""
         if git_config and sandbox:     # HR-1b: a config with a second name keeps the run held, as on main
             lift, held_note = await asyncio.to_thread(git_config_lift.lift_allowed, cwd, closed)
-        result = await _run(**kw, git_config_ok=bool(git_config and sandbox and lift))
+        with contextlib.ExitStack() as until_over:
+            result = await _run(**kw, git_config_ok=bool(git_config and sandbox and lift), until_over=until_over)
         if held_note:
             result["git_config_note"] = held_note
     return result
@@ -456,7 +457,8 @@ async def trust_service_allowed() -> bool:
         return False
 
 
-async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbox: bool, closed: list[Path],
+async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, timeout_s: int, offline: bool,
+               sandbox: bool, closed: list[Path],
                readable: list[Path], copies: list[Path], unwrapped: bool, tmp: Path, temp_key: int,
                hold_run_later: bool = False, git_config_ok: bool = False, walk_root: Path | None = None,
                open_once: Path | None = None, pycache: str | None = None, hold_launchctl: bool = False,
@@ -478,7 +480,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         env.update(GIT_CONFIG_ENV)
     prefix: list[str] = []
     mode = "off"
-    proxy_port = None
+    proxy_port, held = None, False
     decided: dict = {}          # #1149 review: whether its profile went online (`command_sandbox.wrapper`)
     if sandbox:
         # #1188: verify's own; #1190 (PR 2): else the work folder's own area of the commands cache
@@ -492,6 +494,9 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         # SBX-6: online, the sandbox lets TCP out only to Arslan's local proxy, and the child is told to use
         # it (below, with its token); dev servers on loopback are reached directly. No proxy means the profile is offline.
         proxy_port = None if offline else await sandbox_proxy.port()
+        held = not offline and proxy_port is None and sandbox_proxy.held()
+        if proxy_port is not None and UNREAD.get():     # from here on Arslan opens no other port for a command
+            until_over.enter_context(net_policy.ports_closed())
         trust = proxy_port is not None and await trust_service_allowed()
         if not trust:
             # v0.1.66 (E16 routes): pip 26 checks certificates through macOS's trust service (truststore), which the
@@ -553,7 +558,8 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"credential.http://127.0.0.1:{proxy_port}.helper",
                         "GIT_CONFIG_VALUE_0": ""})
         # #1149 review: no proxy, or Arslan's ports or the Mac's proxies unknown: it runs offline after all
-        fell = bool(sandbox and prefix and not offline and (proxy_port is None or decided.get("online") is False))
+        fell = (bool(sandbox and prefix and not offline and (proxy_port is None or decided.get("online") is False))
+                and ("held" if held else True))
         result = await _execute(command, prefix=prefix, cwd=cwd, env=env, temp_key=temp_key, timeout_s=timeout_s,
                                 offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
                                 hold_launchctl=hold_launchctl, read_only=read_only,
@@ -561,7 +567,7 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
         if fell and isinstance(result, dict):
             # the tool loop tells the model so (`command_gate`), for a command it reads as for one it can't (audit
             # P2-3: a read one was told nothing)
-            result["fell_offline"] = True
+            result["fell_offline"] = fell
         if run is not None and isinstance(result, dict):
             # beta.4 (item 7): the sites its proxy let it reach; none means its output came from this Mac alone
             result["net_reached"] = sorted(run.reached)
@@ -587,7 +593,7 @@ def _swapped(cwd: Path, mode: str, exc) -> dict:
 async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, temp_key: int, timeout_s: int,
                    offline: bool, closed: list[Path], mode: str, hold_run_later: bool,
                    git_config_ok: bool = False, net_run=None, hold_launchctl: bool = False,
-                   read_only: bool = False, end_group: bool = False, fell: bool = False) -> dict:
+                   read_only: bool = False, end_group: bool = False, fell: bool | str = False) -> dict:
     from server.services import command_sandbox, net_policy, root_pin, run_temp
     if offline and not prefix:
         return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),
@@ -620,7 +626,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     whose = (tool_outputs.conversation.get(), execution_context.current_run_id(), command)      # v0.1.69: for `process`
     running_now.keep(*whose, [(proc.pid, peer_process.started_at(proc.pid))])
     if (spawned := ON_SPAWN.get()) is not None:     # L6: its group, for the task list and a stop
-        spawned(proc.pid, mode, offline or fell, fell, net_run)
+        spawned(proc.pid, mode, offline or bool(fell), fell, net_run)
     # 0.1.62 F1: output is read while the command runs (it used to be read in one go at the
     # end), so a time limit keeps what was already printed instead of losing it with the read.
     out_buf, err_buf = _Capped(), _Capped()

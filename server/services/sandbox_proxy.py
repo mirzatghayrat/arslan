@@ -706,6 +706,18 @@ async def port() -> int | None:
         return None if _proxy is None else _proxy.port
 
 
+#: Why, as the model is told.
+HELD = ("the Mac's proxy settings now name the port of Arslan's own proxy, which can't move to another while a command "
+        "Arslan can't fully read is running, in this conversation or another")
+HELD_NOTE = (f"ran offline in the sandbox: {HELD}, so the command had no network. A network error in its output is that, "
+             "not the site. Run it again when that one has ended.")
+
+
+def held() -> bool:
+    """Asked right after `port()` gave None: whether the proxy runs and only couldn't move."""
+    return _proxy is not None and _loop is asyncio.get_running_loop()
+
+
 async def shutdown() -> None:
     global _proxy
     if _proxy is not None and _loop is asyncio.get_running_loop():

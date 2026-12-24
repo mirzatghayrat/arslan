@@ -54,7 +54,7 @@ model.
    is there before such a command starts, or the command has no network, loopback included. A second command gets a
    token of its own and not a port, and the proxy does not move to another port while one with network runs. What a
    command itself listens on adds nothing: it could always be started first, and the command Arslan cannot read after
-   it.
+   it, or both could be one command.
    The ports Arslan's own process opens, each on 127.0.0.1 only. The rule is kept for each conversation and a port is
    there for the whole Mac, so another conversation may open one meanwhile, as before:
    - the app's own server (`packaging/server_entry.py:667`), there before any command, so closed to each of them. Its
