@@ -167,6 +167,19 @@ async def test_one_that_ran_offline_is_told_so_at_the_next_start(running, monkey
     assert end["content"].count(f"{how}.") == 1 if how else "network off" not in end["content"]
 
 
+@pytest.mark.parametrize("kind, which", [("unread", "Arslan can't fully read"), ("git_config", "that runs alone")])
+async def test_the_hour_is_told_at_the_next_start_with_the_kind_it_is_for(running, monkeypatch, kind, which):
+    running.alone, running.hour, running.limit_s = kind, True, 3600
+    await background_tasks.stop_all()                   # not said yet: on record
+    rows = record()
+    rows[0] |= {"state": "time_limit", "stopped_by": None}
+    background_tasks._record_file().write_text(json.dumps(rows))
+    forgotten(monkeypatch)
+    await start()
+    [end] = await ends()
+    assert f"it was stopped at its time limit (60 min), which every command {which} has" in end["content"]
+
+
 async def test_an_end_whose_message_was_lost_is_told_at_the_next_start(running, monkeypatch):
     """It ended by itself, and the server died before that was said."""
     async def lost(*_args, **_kw):
@@ -471,7 +484,7 @@ async def test_a_run_cut_while_the_undo_record_closes_loses_no_end(frames, monke
 async def test_what_is_on_disk_holds_no_word_of_the_command(running):
     raw = background_tasks._record_file().read_text()
     assert "Zebra" not in raw and "sleep" not in raw
-    assert set(record()[0]) == {"id", "group", "started", "conversation_id", "run_id", "began", "log"}
+    assert set(record()[0]) == {"id", "group", "started", "conversation_id", "run_id", "began", "log", "outside"}
 
 
 async def test_erasing_the_run_after_it_was_told_takes_the_command_from_the_message(running, monkeypatch):

@@ -193,9 +193,10 @@ async def test_a_run_command_result_carries_the_closed_note(execution_db, monkey
     monkeypatch.setattr(net_policy, "start_run", start_run)
     marked = terminal_exec.UNREAD.set(True)
     try:
-        result = await terminal_exec._run("exit 35", cwd=tmp_path, timeout_s=5, offline=False, sandbox=True,
-                                          closed=[], readable=[], copies=[], unwrapped=False, tmp=tmp_path,
-                                          temp_key=0)
+        with contextlib.ExitStack() as until_over:
+            result = await terminal_exec._run("exit 35", until_over=until_over, cwd=tmp_path, timeout_s=5, offline=False,
+                                              sandbox=True, closed=[], readable=[], copies=[], unwrapped=False,
+                                              tmp=tmp_path, temp_key=0)
     finally:
         terminal_exec.UNREAD.reset(marked)
     assert net_policy.UNREAD_CLOSED["ech"] in result.get("network_note", "") and "net_refused" not in result

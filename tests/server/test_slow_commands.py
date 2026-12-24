@@ -60,9 +60,9 @@ async def turn(model: Model, *, tools=("run_command", "process", "read_file", "w
                **kwargs) -> dict:
     async def offered():
         return [{"key": key, "description": key} for key in tools]
-    kwargs = {"emit": lambda _e: None, "confirm_command": _yes} | kwargs
+    kwargs = {"emit": lambda _e: None, "confirm_command": _yes, "history": []} | kwargs
     return await tool_loop.run_native(
-        system="S", user_content="question", history=[], resolve_tools=offered, on_chunk=lambda _c: None,
+        system="S", user_content="question", resolve_tools=offered, on_chunk=lambda _c: None,
         adapter_override=model, conversation_id=conversation_id, **kwargs)
 
 
@@ -186,7 +186,7 @@ def _without_open_once(real):
     return wrapper
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", ["git_config", "app_data"])        # what starts beside the third: test_beside_unread.py
 async def test_every_kind_is_handed_back_and_runs_alone(quick, app_folder, kind):
     with carrying(kind, app_folder):
         out = await _run({"command": "echo started; sleep 6"})
@@ -214,17 +214,19 @@ async def test_a_command_that_runs_alone_is_stopped_at_the_hour_or_its_own_limit
     monkeypatch.setattr(background_tasks, "ALONE_LIFE_S", 6)
     with carrying(kind, app_folder):
         out = await _run({"command": SLOW, "run_in_background": background} | ({"timeout_s": given} if given else {}))
-    # Said as it is handed back: that it runs alone, why, and when it is stopped
+    # Said as it is handed back: what doesn't start beside it, why, and when it is stopped
     said = out["note"].split("when it ends. ")[1]
-    assert said.startswith("It runs alone: nothing else starts in this conversation until it ends, because "
-                           f"{background_tasks.ALONE[kind]}. It is stopped {after} s after its start")
+    assert said.startswith("While it runs, " if kind == "unread" else
+                           "It runs alone: nothing else starts in this conversation until it ends, because ")
+    assert f"because {background_tasks.ALONE[kind]}. It is stopped {after} s after its start" in said
     task = background_tasks.get(out["background_task"])
     assert task.row()["stops_at"] == pytest.approx(task.started + after)
     await _ended(task.id, within=20)
     assert task.state == "time_limit" and _group_gone(task.group)
     assert after - 1 < task.ended - task.started < after + 4
     assert open(out["log"]).read().split() == ["started"]
-    why = "the timeout_s it was given (5 s)" if given else "(6 s), which every command that runs alone has"
+    kinds = "Arslan can't fully read" if kind == "unread" else "that runs alone"
+    why = "the timeout_s it was given (5 s)" if given else f"(6 s), which every command {kinds} has"
     assert "it was stopped at its time limit" in quick["posted"][0][1] and why in quick["posted"][0][1]
 
 
@@ -246,8 +248,8 @@ async def test_an_ordinary_command_doesnt_keep_the_conversation_to_itself(quick)
 async def test_another_conversation_goes_on_beside_it(quick):
     with carrying("unread"):
         await _run({"command": "sleep 30"})
-    assert background_tasks.beside("run_command", CONV) is not None
-    assert background_tasks.beside("run_command", "another") is None
+    assert background_tasks.beside("web_search", CONV) is not None
+    assert background_tasks.beside("web_search", "another") is None
 
 
 async def test_a_call_that_waited_while_the_command_started_is_refused_too(quick, monkeypatch):
@@ -273,7 +275,7 @@ async def test_a_command_that_waited_in_its_own_start_is_refused_too(quick, monk
     async def ensure(*args, **kw):
         if not started:
             started.append(True)
-            with carrying("unread"):
+            with carrying("git_config"):
                 await _run({"command": "sleep 30"})
         return await real(*args, **kw)
     monkeypatch.setattr(checkpoints, "ensure", ensure)
@@ -321,7 +323,7 @@ async def test_the_permission_ends_with_the_command(quick, app_folder, monkeypat
     await _ended(task.id, within=20)
     assert task.state == {"ends": "exited", "stopped": "stopped", "limit": "time_limit"}[ending]
     assert _group_gone(task.group) and net_policy.run_for(run.token) is None
-    assert background_tasks.beside("run_command", CONV) is None
+    assert background_tasks.beside("web_search", CONV) is None
 
 
 async def test_a_goals_own_check_is_held_and_stopped_at_its_cap(quick, monkeypatch):
@@ -343,12 +345,15 @@ async def test_a_command_arslan_cant_read_is_handed_back_through_its_real_gate(
         return {"approved": True}
     monkeypatch.setattr(permissions, "current_asker", lambda: ask)
     model = Model([("run_command", {"command": f"{STAND_IN}; echo started; sleep 30"})],
-                  [("run_command", {"command": "touch beside.txt"})])
+                  [("run_command", {"command": "touch beside.txt"}), ("web_search", {"query": "x"}),
+                   ("run_command", {"command": f"{STAND_IN}; echo second; sleep 30"})])
     out = await turn(model)
-    first, second = results(out)
+    first, second, third = results(out)
     task = background_tasks.get(first["background_task"], CONV)
     assert first["handed_back"] is True and first["stdout"].strip().endswith("started") and task.alone == "unread"
-    assert second["code"] == "command_running" and not (quick["ws"] / "beside.txt").exists()
+    assert second["ok"] is True and (quick["ws"] / "beside.txt").exists()
+    assert results(out, "web_search")[0]["code"] == "command_running"
+    assert third["handed_back"] is True and background_tasks.get(third["background_task"], CONV).alone == "unread"
 
 
 # ── rule 4: waiting is one step ─────────────────────────────────────────────────────────────────────────────────────
