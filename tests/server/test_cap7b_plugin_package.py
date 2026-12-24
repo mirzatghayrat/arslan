@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from mcp import types
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from server import crypto
 from server.db.models import CapabilitySource, MCPServer, SkillPack
@@ -1011,6 +1011,113 @@ async def test_a_stop_while_later_parts_go_in_holds_them_too(execution_db, repo,
     assert (await _plugin_row(parent))["state"] == "setup"
 
 
+async def _after_its_last_part(monkeypatch, then):
+    """`then()` runs once every part of the plugin is in, before its last commit."""
+    real, left = skill_import.install_prepared, [2]
+
+    async def install_prepared(*a, **k):
+        out = await real(*a, **k)
+        left[0] -= 1
+        if not left[0]:
+            await then()
+        return out
+    monkeypatch.setattr(skill_import, "install_prepared", install_prepared)
+
+
+async def _on(execution_db) -> list[str]:
+    return [s.label for s in await _rows_of(execution_db, MCPServer) if s.host_allowed] \
+        + [p.key for p in await _rows_of(execution_db, SkillPack) if p.enabled]
+
+
+async def test_a_plugins_last_commit_inside_a_stop_switches_nothing_on(execution_db, repo, installs, monkeypatch):
+    """The stop is held between its two commits while the plugin's last one lands."""
+    async def set_enabled(server_id, on):
+        return None
+    monkeypatch.setattr(supervisor, "set_enabled", set_enabled)
+    real, held, let_go, seen, stops = plugin_package._switch_parts, asyncio.Event(), asyncio.Event(), [], []
+
+    async def switch_parts(source_id, on, **kwargs):
+        seen.append(await _on(execution_db))                # nothing is on even before this puts it right
+        await real(source_id, on, **kwargs)
+        if kwargs:                                          # the stop's own
+            held.set()
+            await let_go.wait()
+    monkeypatch.setattr(plugin_package, "_switch_parts", switch_parts)
+
+    async def stop():
+        child = await _child(execution_db, "tools")
+        stops.append(asyncio.ensure_future(plugin_package.stop_for(child, child.mcp_server_id)))
+        await held.wait()
+    await _after_its_last_part(monkeypatch, stop)
+    out = await _propose()
+    let_go.set()
+    await stops[0]
+    assert not any(seen) and await _on(execution_db) == []
+    assert out["ok"] is False and "refresh" not in out and "It stays off" in out["note"]
+    parent = next(s for s in await _rows_of(execution_db, CapabilitySource) if s.kind == "plugin")
+    assert parent.state == "installed" and parent.test["stopped"]["connection"] == "tools"
+
+
+async def test_a_stop_as_the_last_commit_is_made_isnt_lost(execution_db, repo, installs, monkeypatch):
+    """Neither overwrites what the other says in the row's `test`."""
+    async def set_enabled(server_id, on):
+        return None
+    monkeypatch.setattr(supervisor, "set_enabled", set_enabled)
+    real, armed, stops = plugin_package._children, [], []
+
+    async def children(source_id):
+        if armed:                                           # the last commit has read its row, and isn't made yet
+            armed.clear()
+            child = await _child(execution_db, "tools")
+            stops.append(asyncio.ensure_future(plugin_package.stop_for(child, child.mcp_server_id)))
+            await asyncio.sleep(0.4)
+        return await real(source_id)
+    monkeypatch.setattr(plugin_package, "_children", children)
+
+    async def arm():
+        armed.append(True)
+    await _after_its_last_part(monkeypatch, arm)
+    await _propose()
+    await stops[0]
+    parent = next(s for s in await _rows_of(execution_db, CapabilitySource) if s.kind == "plugin")
+    assert parent.test["stopped"]["connection"] == "tools" and parent.test["ok"] is True
+    assert set(await _on(execution_db)) <= {"tools"}        # that one is parked by its pin
+
+
+@pytest.mark.parametrize("then_fails", [False, True])
+async def test_a_plugin_removed_while_it_goes_in_stays_removed(execution_db, repo, installs, monkeypatch, then_fails):
+    async def remove():
+        parent = next(s for s in await _rows_of(execution_db, CapabilitySource) if s.kind == "plugin")
+        await plugin_package.remove(parent.id)
+        if then_fails:
+            raise ValueError("no such skill")
+    await _after_its_last_part(monkeypatch, remove)
+    out = await _propose()
+    assert out["ok"] is False and "refresh" not in out
+    await _nothing_stays(execution_db)
+    parent = next(s for s in await _rows_of(execution_db, CapabilitySource) if s.kind == "plugin")
+    assert parent.state == "removed"
+
+
+@pytest.mark.parametrize("state, on", [("proposed", False), ("installed", True)])
+async def test_a_sign_in_switches_a_part_on_only_once_its_plugin_is_in(execution_db, monkeypatch, state, on):
+    now = datetime.utcnow()
+    async with execution_db() as db:
+        db.add(MCPServer(id=1, label="linear", transport="http", command="", args=[], url="https://x.example/mcp",
+                         status="registered", host_allowed=False, created_at=now))
+        db.add(CapabilitySource(id="p", kind="plugin", name="kit", candidate_id="github:x/kit", runtime="plugin",
+                                needs={}, grants={}, state=state, created_at=now))
+        db.add(CapabilitySource(id="c", kind="mcp", name="linear", candidate_id="plugin:p:linear", runtime="remote",
+                                needs={}, grants={}, state="installed", created_at=now, installed_at=now, mcp_server_id=1,
+                                test={"ok": False, "needs_sign_in": True, "stage": "sign_in"}))
+        await db.commit()
+    _serve(monkeypatch, [_tool()])
+    await discovery.connect_and_discover(1)
+    async with execution_db() as db:
+        assert (await db.get(MCPServer, 1)).host_allowed is on
+        assert "needs_sign_in" not in (await db.get(CapabilitySource, "c")).test
+
+
 async def test_the_host_route_refuses_a_part_alone(execution_db, added, monkeypatch):
     monkeypatch.setenv("ARSLAN_API_TOKEN", "")
     from server.main import app
@@ -1520,6 +1627,10 @@ async def test_a_boot_step_that_cannot_finish_still_leaves_every_part_off(execut
     def trash_full(path, prefix="x"):
         raise OSError("the Trash is full")
     monkeypatch.setattr(capability_install, "to_trash", trash_full)
+    async with execution_db() as db:                # as v0.1.68 left them, which switched each on as it went in
+        await db.execute(update(MCPServer).values(host_allowed=True))
+        await db.execute(update(SkillPack).values(enabled=True))
+        await db.commit()
     await plugin_package.finish_interrupted()
     parent = next(s for s in await _rows_of(execution_db, CapabilitySource) if s.kind == "plugin")
     assert parent.state == "proposed"

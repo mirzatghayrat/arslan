@@ -693,6 +693,13 @@ async def _plugin(source_id: str) -> CapabilitySource | None:
     return row if row is not None and row.kind == "plugin" else None
 
 
+async def _held(db, source_id: str) -> CapabilitySource | None:
+    """A plugin's row, read once this transaction may write: the plugin's last commit and a stop (`stop_for`) both read
+    `test` and store it again, and the later of the two has to read what the earlier one stored."""
+    await db.execute(update(CapabilitySource).where(CapabilitySource.id == source_id).values(state=CapabilitySource.state))
+    return await db.get(CapabilitySource, source_id)
+
+
 async def _undo(source_ids: list[str], skill_keys: list[str]) -> None:
     """An install that didn't finish: as much of it goes as can, one failure not keeping the others."""
     from server.services import capability_list
@@ -727,7 +734,10 @@ async def install(candidate: dict, prepared: dict, keys: dict, owner_id: str = "
 
     async def failed(result: dict) -> dict:
         async with db_session.AsyncSessionLocal() as db:        # unfinished again, should the server die in here
-            await db.execute(update(CapabilitySource).where(CapabilitySource.id == source_id).values(state="proposed"))
+            row = await _held(db, source_id)
+            removed = row is not None and row.state == "removed"
+            if row is not None:
+                row.state = "proposed"
             await db.commit()
         # The skills by their rows, not `written`: a stop right after a row commits never reaches the list.
         await _undo([*done, *[child.id for child in await _children(source_id) if child.id not in done]],
@@ -737,7 +747,8 @@ async def install(candidate: dict, prepared: dict, keys: dict, owner_id: str = "
             row = await db.get(CapabilitySource, source_id)
             if row is None:                     # stopped before it was stored
                 return result
-            row.state, row.error = "failed", f"{result.get('part')}: {result.get('stage') or result['state']}"[:1000]
+            row.state, row.error = ("removed", None) if removed else (
+                "failed", f"{result.get('part')}: {result.get('stage') or result['state']}"[:1000])
             await db.commit()
         return {**result, "source_id": source_id}
 
@@ -772,16 +783,20 @@ async def install(candidate: dict, prepared: dict, keys: dict, owner_id: str = "
             part_name = skill["key"]
             written.append((await skill_import.install_prepared(skill, source_id=source_id))["key"])
         async with db_session.AsyncSessionLocal() as db:
-            row = await db.get(CapabilitySource, source_id)
-            row.state, row.installed_at = "installed", datetime.utcnow()
-            row.test = {**(row.test or {}), "ok": True, "stage": "parts", "at": datetime.utcnow().isoformat() + "Z"}
-            stopped = row.test.get("stopped")
-            if not stopped:                     # every part was off until now: they go on with the whole, or not at all
+            row = await _held(db, source_id)
+            removed = row.state == "removed"
+            stopped = (row.test or {}).get("stopped")
+            if not removed:
+                row.state, row.installed_at = "installed", datetime.utcnow()
+                row.test = {**(row.test or {}), "ok": True, "stage": "parts", "at": datetime.utcnow().isoformat() + "Z"}
+            if not removed and not stopped:     # every part was off until now: they go on with the whole, or not at all
                 on = [child.mcp_server_id for child in await _children(source_id)
                       if child.mcp_server_id and not (child.test or {}).get("needs_sign_in")]
                 await db.execute(update(MCPServer).where(MCPServer.id.in_(on)).values(host_allowed=True))
                 await db.execute(update(SkillPack).where(SkillPack.source_id == source_id).values(enabled=True))
             await db.commit()
+        if removed:                             # by the user, while it went in: the parts that came after go too
+            return await failed({"state": "failed", "stage": "install", "code": "removed", "part": part_name})
         if stopped:                             # the parts that went in after the stop stop with the rest
             await _switch_parts(source_id, False)
             return {"state": "stopped", "stage": "tools_changed", "source_id": source_id}
@@ -1107,13 +1122,14 @@ async def finish_swaps() -> None:
 
 async def stop_for(child: CapabilitySource, server_id: int) -> None:
     """CAP5a's pin found a changed tool list on this connection: if it belongs to a plugin, the whole plugin stops. The
-    connection itself is parked by the pin raising; the rest are switched off, here."""
+    connection itself is parked by the pin raising; the rest are switched off, here. The mark is stored first: a plugin
+    still going in reads it in its last commit, which would switch everything on after this had switched it off."""
     source_id = parent_of(child.candidate_id)
     if source_id is None or await _plugin(source_id) is None:
         return
-    await _switch_parts(source_id, False, except_server=server_id)
     async with db_session.AsyncSessionLocal() as db:
-        stored = await db.get(CapabilitySource, source_id)
+        stored = await _held(db, source_id)
         stored.test = {**(stored.test or {}), "stopped": {"connection": child.name,
                                                           "at": datetime.utcnow().isoformat() + "Z"}}
         await db.commit()
+    await _switch_parts(source_id, False, except_server=server_id)
