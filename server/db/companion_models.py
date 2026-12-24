@@ -26,8 +26,9 @@ class ConversationContext(Base):
     # settings_service.sensitive_memory_allowed). `cloud_memory_allowed` still opens a project's materials to a cloud
     # model (knowledge, turn_replay), lets a run be learned from (run_recorder), and in a conversation that had it on
     # still lets a cloud model see normal entries with "Remember me" off (personal_context.cloud_memory_effective).
-    # DELETE-BY: v0.1.68, both columns and what reads them (the four above, task_context, task_service,
-    # task_repository, task_restore, goal_command, sub_sessions.INHERITANCE, memory_restore, api/companion), once it is decided what opens a project's materials (#1378).
+    # DELETE-BY: v0.1.69, both columns and what reads them (the four above, task_context, task_service,
+    # task_repository, task_restore, goal_command, sub_sessions.INHERITANCE, memory_restore, api/companion). The user decided
+    # on 2026-12-24 (#1378): putting materials in a project opens them to its conversations, cloud models included.
     cloud_memory_allowed = Column(Boolean, nullable=False, default=False)
     allow_sensitive = Column(Boolean, nullable=False, default=False)
     # 0071 (Q1, SUB): what the conversation is, stored (`quick`, `chat`; SUB adds `sub`). NULL reads as

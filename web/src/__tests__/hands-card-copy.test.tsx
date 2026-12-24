@@ -2,7 +2,7 @@
  *
  *  ③Hands moved onto `permissions.decide`. Looking at an app and acting in it is ONE `desktop_app` card now (there is no
  *  `desktop_look` card any more: the server's looks ask with `desktop_app`, tests/server/test_hands_0153.py), so its title and
- *  its grant line must say it covers both, and the old "Asked once per app in this conversation" is gone: a card of the
+ *  its scope line must say it covers both (the grant line under a title says only the rest), and the old "Asked once per app in this conversation" is gone: a card of the
  *  task-first kinds (app, site, Shortcut) is answered "for this task" first, with "in this conversation" the wider choice.
  *  A takeover card is answered in Arslan, never from the island. */
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -25,6 +25,10 @@ const LOOK_IN_LINE = per<RegExp>({ en: /looking at this app's window/i, zh: /查
   de: /Fenster dieser App anzusehen/, fr: /regarder la fenêtre/i });
 const ACT_IN_LINE = per<RegExp>({ en: /clicking, typing and choosing/i, zh: /点击、输入和选择/, ja: /クリック・入力・選択/, es: /hacer clic, escribir y elegir/i,
   de: /klicken, zu tippen und auszuwählen/, fr: /cliquer, saisir et choisir/i });
+/** What the grant line adds to the title: in the background, a picture of the window, never a password. */
+const REST = per<RegExp[]>({ en: [/background/i, /picture of the window/, /never types passwords/], zh: [/后台/, /窗口的画面/, /从不输入密码/],
+  ja: [/バックグラウンド/, /ウインドウの画像/, /パスワードは入力しません/], es: [/segundo plano/, /imagen de la ventana/, /Nunca escribe contraseñas/],
+  de: [/Hintergrund/, /Bild des Fensters/, /nie Passwörter/], fr: [/arrière-plan/, /image de la fenêtre/, /ne saisit jamais de mot de passe/] });
 const TASK = per<RegExp>({ en: /this task/i, zh: /本次任务内/, ja: /このタスクの間/, es: /esta tarea/i, de: /diese Aufgabe/, fr: /cette tâche/i });
 const PIECE_OF_WORK = per<RegExp>({ en: /piece of work/i, zh: /这件事/, ja: /この作業/, es: /este trabajo/i, de: /diese Arbeit/, fr: /ce travail/i });
 const ONCE_PER_APP = per<RegExp>({
@@ -56,15 +60,15 @@ describe("there is no desktop_look card any more", () => {
 });
 
 describe("one desktop_app card covers looking AND acting", () => {
-  it.each(LANGS)("%s: the title says both, and so do the grant and scope lines", (lang) => {
+  it.each(LANGS)("%s: the title says both, and so does the scope line; the grant line says the rest and not the title again", (lang) => {
     const m = handsMessages[lang];
     expect(m.title.desktop_app, `${lang} title`).toMatch(LOOK_IN_TITLE[lang]);
     expect(m.title.desktop_app, `${lang} title`).toMatch(ACT_IN_TITLE[lang]);
     expect(m.title.desktop_app, `${lang} title`).toContain("{{target}}");
-    for (const line of [m.grant.desktop_app, m.scope.desktop_app]) {
-      expect(line, `${lang} line`).toMatch(LOOK_IN_LINE[lang]);
-      expect(line, `${lang} line`).toMatch(ACT_IN_LINE[lang]);
-    }
+    expect(m.scope.desktop_app, `${lang} line`).toMatch(LOOK_IN_LINE[lang]);
+    expect(m.scope.desktop_app, `${lang} line`).toMatch(ACT_IN_LINE[lang]);
+    for (const part of REST[lang]) expect(m.grant.desktop_app, `${lang} grant`).toMatch(part);
+    expect(m.grant.desktop_app, `${lang} grant`).not.toMatch(ACT_IN_LINE[lang]);
   });
 
   it.each(LANGS)("%s: the island names the card the same way", (lang) => {
@@ -202,10 +206,8 @@ describe("fix round 1: the words that carry the meaning", () => {
   });
 
   it("German calls the buttons 'Schaltflächen' (not 'Tasten', which are keys); French types nothing into a password field, as the site card says", () => {
-    for (const line of [handsMessages.de.grant.desktop_app, handsMessages.de.scope.desktop_app]) {
-      expect(line).toMatch(/Schaltflächen/);
-      expect(line).not.toMatch(/Text, Tasten/);
-    }
+    expect(handsMessages.de.scope.desktop_app).toMatch(/Schaltflächen/);
+    for (const line of [handsMessages.de.grant.desktop_app, handsMessages.de.scope.desktop_app]) expect(line).not.toMatch(/Tasten/);
     for (const line of [handsMessages.fr.grant.desktop_app, handsMessages.fr.scope.desktop_app]) {
       expect(line).toContain("ne saisit jamais de mot de passe");
       expect(line).not.toMatch(/ne tape jamais/);
