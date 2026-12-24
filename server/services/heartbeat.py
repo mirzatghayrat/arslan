@@ -66,6 +66,11 @@ async def _read_settings() -> tuple[bool, str, int]:
     return enabled, checklist, interval
 
 
+async def checklist() -> str:
+    """The user's own list: what a fire's run shows as asked, never `build_prompt`'s rules around it."""
+    return (await _read_settings())[1].strip()
+
+
 async def sync_task() -> None:
     """Make the scheduled task match the settings — create, update, or remove.
 

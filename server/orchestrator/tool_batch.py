@@ -371,7 +371,7 @@ async def _capability_card(request: TurnRequest, state: TurnState, call: Call,
     """The install, save-a-skill and memory import cards, asked in this window only."""
     emit, allow_escalation, confirm_command, conversation_id = (
         request.emit, request.allow_escalation, request.confirm_command, request.conversation_id)
-    tool_trace, convo, resolve_tools = state.tool_trace, state.convo, state.resolve_tools
+    tool_trace, convo, policy, resolve_tools = state.tool_trace, state.convo, state.policy, state.resolve_tools
     name, args, on_demand_call = call.name, call.args, call.on_demand_call
     if name in ("propose_capability", "create_skill", "import_memories") and (name in state.wired_keys
                                                                                or on_demand_call):
@@ -384,7 +384,12 @@ async def _capability_card(request: TurnRequest, state: TurnState, call: Call,
         # capability (or read_skill's list) is there for the rest of this turn.
         if await _refused_at_start(request, state, call):
             return HANDLED
-        from server.services import background_jobs, capability_flow, memory_import, skill_forge
+        from server.services import background_jobs, background_tasks, capability_flow, memory_import, skill_forge
+        refused = background_tasks.beside(name, conversation_id)       # rule 3: an installation starts programs
+        if refused is not None:
+            policy.observe(name, args, _record_tool_result(name, args, refused, emit, tool_trace, assistant_content,
+                                                           convo))
+            return HANDLED
         ask = None if background_jobs.inside_job() else getattr(confirm_command, "ask_capability", None)
         if name == "create_skill":
             outcome = await skill_forge.propose(args, conversation_id=conversation_id, ask=ask)
@@ -440,7 +445,7 @@ def _stop_gate(request: TurnRequest, state: TurnState, batch: StepBatch, call: C
 
 
 def _wrap_gate(request: TurnRequest, state: TurnState, batch: StepBatch, call: Call) -> Call | Handled:
-    """Wrapping up: only the save tools and run_command run."""
+    """Wrapping up: only the save tools, run_command and process run."""
     emit, tool_trace, convo, offline_note = request.emit, state.tool_trace, state.convo, state.offline_note
     wrap_up, name = batch.wrap_up, call.name
     if wrap_up and name not in FINISH_TOOLS:

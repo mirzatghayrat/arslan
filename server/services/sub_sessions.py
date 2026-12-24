@@ -684,10 +684,10 @@ async def _set_state(ids, state: str | None, db=None) -> None:
         await session.commit()
 
 
-async def summing(job_id: str) -> None:
-    """A summary turn's own run began (its task row is written): a restart from here on cuts that turn, which is
+async def summing(job_id: str, db=None) -> None:
+    """A summary turn's task row is written, before it waits for its slot: a restart from here on cuts that turn, which is
     closed as any job's (`background_jobs.report_interrupted`), not the sub-sessions it sums up."""
-    await _set_state(_summing.get(job_id, ()), SUMMING)
+    await _set_state(_summing.get(job_id, ()), SUMMING, db)
 
 
 async def report_restart() -> int:

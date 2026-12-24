@@ -35,6 +35,12 @@ saves the working folder first, once; the earliest copy is the one an undo goes 
   never trashed (⓪Plan's review, 🔴2). Paths the run did not change are not hashed: a copy keeps size and
   mtime. Also the
   folders it made or removed, and for `.git` the saved one's files but objects, by hash.
+- **A command that outlives its turn** (v0.1.69, slow commands, rule 7: handed back, or `run_in_background`): `finish`
+  records the folders at the turn's end as always and releases them, so a server that never ends holds up nobody's
+  undo, and the run stays `_open` until its last command has ended (`commands_ended`). Then only what changed while
+  one of those commands ran is brought up to date (`_amend`): certain where the command names it as its output, else
+  "changed" (unticked), and never what another run says it wrote. While a run is open its undo is refused
+  (`commands`); the undo sheet offers to stop them first. After a crash the record of the turn's end stands.
 - **Putting back** (`restore_files`), path by path, only what is still as its run left it, or, for a saved
   file, as a command of a later run undone in the same click did (`_Later`): the saved
   copy (bytes, mode, mtime) after checking its hash, or the Trash for a new file that is still as write_file or
@@ -52,6 +58,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import ctypes
 import difflib
 import errno
@@ -104,6 +111,9 @@ _touching: dict[str, set[int]] = {}
 #: Runs that saved in this process and have not finished. A copy on disk under the id of a run not in
 #: here is an earlier run's (a database made anew gives ids out again): never taken for this run's.
 _live: set[int] = set()
+#: Runs that ended and are recorded, with a command of theirs still running (v0.1.69): the record is amended once
+#: more.
+_open: set[int] = set()
 #: The versions each live run's file tools left, by `_identity`: (content's sha256, whether nothing of anybody else's is
 #: in it). A saved file as it was saved is one too, with no sha256: a tool's version made from it is all the turn's.
 _versions: dict[int, dict[tuple, tuple[str | None, bool | None]]] = {}
@@ -237,6 +247,7 @@ def _reset_for_tests() -> None:
     _locks.clear()
     _touching.clear()
     _live.clear()
+    _open.clear()
     _versions.clear()
     _met.clear()
     _last_tidy["at"] = 0.0
@@ -714,6 +725,8 @@ def _read_command(command: str) -> dict:
 
     from server.services import command_policy, terminal_policy
     out = {"may_write": False, "outputs": [], "removes": []}
+    if re.search(r"\bgit\b", command):
+        out["git"] = True               # a commit of its own may be what a repository's change is (`_amend`)
     try:
         reading = terminal_policy.reading(command)
     except Exception:  # noqa: BLE001 — an unreadable line may write
@@ -791,12 +804,12 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
     the window `finish` reads changes against. When it may write, up to _NAMES_MAX of its words (`_read_command`) are kept with it, in
     the manifest under the data folder (closed to sandboxed commands); the run's own record already holds the whole
     command, so this keeps nothing new."""
-    if run_id is None or int(run_id) not in _live:
+    if run_id is None or int(run_id) not in _live | _open:
         return
     read = _read_command(command)
 
     async def work() -> None:
-        data = manifest(int(run_id)) if int(run_id) in _live else None       # it may have ended while this waited
+        data = manifest(int(run_id)) if int(run_id) in _live | _open else None       # it may be over by now
         if data is None:
             return
         data.setdefault("commands", []).append({"cwd": str(Path(cwd).resolve()), "start": float(started),
@@ -1058,19 +1071,25 @@ async def finish(run_id: int | None) -> None:
         await _in_turn(int(run_id), lambda: _finish(int(run_id)))
 
 
+def _finish_roots(run_id: int, data: dict, roots: list[dict]) -> None:
+    known = _known(data)
+    for entry in roots:
+        _finish_root(run_id, data, entry, known)
+        _label(data, entry)
+    # A file that only has another name now isn't also one that can't be brought back.
+    renamed = {str(Path(entry["path"]) / one["from"]) for entry in roots for one in entry["held"] if one["renamed"]}
+    for entry in roots:
+        for key in ("not_saved", "gone"):
+            entry[key] = [rel for rel in entry[key] if str(Path(entry["path"]) / rel) not in renamed]
+
+
 async def _finish(run_id: int) -> None:
+    from server.services import background_tasks
     data = manifest(run_id) if run_id in _live else None
 
     def work() -> None:
-        roots, known = [entry for entry in data["roots"] if entry["skipped"] is None], _known(data)
-        for entry in roots:
-            _finish_root(run_id, data, entry, known)
-            _label(data, entry)
-        # A file that only has another name now isn't also one that can't be brought back.
-        renamed = {str(Path(entry["path"]) / one["from"]) for entry in roots for one in entry["held"] if one["renamed"]}
-        for entry in roots:
-            for key in ("not_saved", "gone"):
-                entry[key] = [rel for rel in entry[key] if str(Path(entry["path"]) / rel) not in renamed]
+        data["ended_at"] = time.time()
+        _finish_roots(run_id, data, [entry for entry in data["roots"] if entry["skipped"] is None])
         data["own_bytes"] = _own_bytes(run_id, data)
         _save(run_id, data)
         _tidy(run_id)
@@ -1082,9 +1101,116 @@ async def _finish(run_id: int) -> None:
     finally:
         for runs in _touching.values():
             runs.discard(run_id)
+        _met.pop(run_id, None)
+        if data is not None and background_tasks.unnoted(run_id):
+            _open.add(run_id)
         _live.discard(run_id)
-        for kept in (_versions, _met, _locks):
-            kept.pop(run_id, None)
+        if run_id not in _open:
+            _let_go(run_id)
+
+
+def _let_go(run_id: int) -> None:
+    _open.discard(run_id)
+    for kept in (_versions, _locks):
+        kept.pop(run_id, None)
+
+
+async def commands_ended(run_id: int | None) -> None:
+    """A command of this run ended and was noted (`background_tasks`): once it was the last one, the record of a run
+    that ended before it is brought up to date and closed. Nothing to do for a run still going: `finish` reads it
+    all."""
+    if run_id is not None and int(run_id) in _open:
+        await _in_turn(int(run_id), lambda: _close(int(run_id)))
+
+
+async def _close(run_id: int) -> None:
+    from server.services import background_tasks
+    if run_id not in _open or background_tasks.unnoted(run_id):
+        return
+    try:
+        if (data := manifest(run_id)) is not None:
+            await asyncio.to_thread(_amend, run_id, data)
+    except Exception:  # noqa: BLE001 — the record of the turn's end stands
+        logger.warning("checkpoints: run %s wasn't brought up to date with its commands", run_id, exc_info=True)
+    finally:
+        _let_go(run_id)
+
+
+#: What `_finish_root` says of single paths, beside `finished`.
+_SAYS = ("held", "over", "not_saved", "gone", "unsure")
+
+
+def _said(entry: dict) -> dict[str, dict]:
+    """Everything the record says, by path."""
+    out: dict[str, dict] = {rel: {"finished": state} for rel, state in entry["finished"].items()}
+    for key in _SAYS:
+        for one in entry.get(key) or ():
+            out.setdefault(one["path"] if isinstance(one, dict) else one, {})[key] = one
+    return out
+
+
+def _amend(run_id: int, data: dict) -> None:
+    """The folders are looked at again, and a path is brought up to date where it, or whose it is, changed while a
+    command ran that outlived the turn. Everything else stays as the turn left it: what anybody changed since is not
+    this run's."""
+    late = [c for c in data.get("commands", []) if c.get("may_write") and c["end"] > data.get("ended_at", 0)]
+    roots = [entry for entry in data["roots"] if entry["skipped"] is None and entry.get("finished") is not None]
+    if not late or not roots:
+        return
+    with _restoring:                    # not while an undo moves files in the same folder
+        again = copy.deepcopy(roots)
+        _finish_roots(run_id, data, again)
+        for entry, new in zip(roots, again, strict=True):
+            _amend_root(data, entry, new, late, _written_by_others(run_id, entry["path"]))
+        data["own_bytes"] = _own_bytes(run_id, data)
+        _save(run_id, data)
+
+
+def _written_by_others(run_id: int, folder: str) -> list[str]:
+    """What the runs that came after this one, or still go, say they wrote themselves in this folder."""
+    out: set[str] = set()
+    for path in root_dir().iterdir():
+        rid = int(path.name) if path.name.isdigit() else run_id
+        other = manifest(rid) if rid > run_id or rid in _live and rid != run_id else None
+        for entry in (e for e in (other or {}).get("roots", ()) if e["path"] == folder and e["skipped"] is None):
+            out.update(entry.get("claimed", ()), entry.get("trashed", ()))
+            out.update(rel for rel, name in _groups(entry).items() if name == "certain")
+    return sorted(out)
+
+
+def _amend_root(data: dict, entry: dict, new: dict, late: list[dict], others: list[str]) -> None:
+    root, was, now = Path(entry["path"]), _said(entry), _said(new)
+    # Written before the reply too, by a command that hadn't ended yet: only now is it known whose it was
+    named, names = _groups(entry), _groups(new)
+
+    def in_a_command(rel: str) -> bool:
+        if _in_git(rel):        # whole or not at all, and only for a command that runs git: the user commits too
+            return any(c.get("git") for c in late)
+        if rel in others or _under(rel, others):
+            return False
+        when = _changed_at(root, rel, {"now": {} if os.path.lexists(root / rel) else None})
+        return when is not None and any(_in_window(when, c) for c in late)
+    taken = {rel for rel in {*was, *now}
+             if (was.get(rel) != now.get(rel) or named.get(rel) != names.get(rel)) and in_a_command(rel)}
+    if not taken:
+        return
+    said = {rel: one for rel in sorted({*was, *now}) if (one := (now if rel in taken else was).get(rel))}
+    entry["finished"] = {rel: one["finished"] for rel, one in said.items() if "finished" in one}
+    for key in _SAYS:
+        entry[key] = [one[key] for one in said.values() if key in one]
+    for key in ("made", "in_command"):
+        entry[key] = sorted((set(entry.get(key) or ()) - taken) | (set(new[key]) & taken))
+    for key in ("folders_made", "folders_removed"):     # those that hold something the commands changed
+        entry[key] = sorted({*entry[key], *(f for f in new[key] if any(_under(rel, [f]) for rel in taken))})
+    entry["excluded"], entry["marked"] = new["excluded"], new.get("marked", [])
+    if any(_in_git(rel) for rel in taken):
+        entry["git_saved"] = new["git_saved"]
+    # A file tool's claim says who wrote the version the turn left, not this one: here the command has to name it.
+    labels, by = dict(entry), entry.get("by") or {}
+    labels["claimed"] = [rel for rel in entry.get("claimed", ()) if rel not in taken]
+    _label(data, labels)
+    entry["units"] = labels["units"]
+    entry["by"] = {rel: (labels["by"] if rel in taken else by).get(rel, "changed") for rel in entry["finished"]}
 
 
 def _changed_at(root: Path, rel: str, state: dict) -> float | None:
@@ -1235,7 +1361,7 @@ def _tidy(newest: int) -> None:
 
 def _tidy_locked(newest: int) -> None:
     ids = sorted(int(p.name) for p in root_dir().iterdir() if p.name.isdigit())
-    keep = _live | {newest}
+    keep = _live | _open | {newest}
     now = time.time()
     if now - _last_tidy["at"] >= TIDY_EVERY_S:
         _last_tidy["at"] = now
@@ -1675,8 +1801,9 @@ def summary(run_id: int, not_before: float, full: bool = False) -> dict:
 
 class Refused(Exception):
     """`code`: none (nothing saved), already (put back before), running (`runs` are changing the
-    folder now), not_finished (`runs` ended without `finish`: how they left the folder is unknown), not_listed (a `dir/`
-    that is not one of this run's folder rows, `_rows_to_paths`; a path an undo never takes away, `_closed`)."""
+    folder now), commands (a command of `runs` still runs, so what it changes isn't recorded yet: v0.1.69),
+    not_finished (`runs` ended without `finish`: how they left the folder is unknown), not_listed (a `dir/` that is
+    not one of this run's folder rows, `_rows_to_paths`; a path an undo never takes away, `_closed`)."""
 
     def __init__(self, code: str, runs: list[int] | None = None) -> None:
         super().__init__(code)
@@ -1703,17 +1830,25 @@ async def restore_files(run_id: int, keep: list[tuple[str, str]] | None = None,
     return await asyncio.to_thread(_restore_sync, int(run_id), list(keep or ()), list(add or ()), every)
 
 
-async def check_restore(run_id: int) -> None:
-    """Raise Refused when `restore_files` would refuse now (S3b's "both" checks before it changes anything)."""
-    await asyncio.to_thread(_check_sync, int(run_id))
+async def check_restore(run_id: int, *, commands: bool = True) -> None:
+    """Raise Refused when `restore_files` would refuse now (S3b's "both" checks before it changes anything). Without
+    `commands`: whatever still runs of those runs, for a caller that stops it next."""
+    await asyncio.to_thread(_check_sync, int(run_id), commands)
 
 
-def _check_sync(run_id: int) -> None:
+def _check_sync(run_id: int, commands: bool) -> None:
     with _restoring:
-        _chain(run_id)
+        _chain(run_id, commands)
 
 
-def _chain(run_id: int) -> list[tuple[int, dict]]:
+def undone_with(run_id: int) -> list[int]:
+    """This run and the later ones whose files go back with its own."""
+    data = manifest(run_id)
+    roots = {e["path"] for e in data["roots"] if e["skipped"] is None} if data else set()
+    return [run_id, *(rid for rid, _ in _later(run_id, roots))]
+
+
+def _chain(run_id: int, commands: bool = True) -> list[tuple[int, dict]]:
     """The runs to put back, newest first, after the checks a restore makes. Raises Refused."""
     data = manifest(run_id) if run_id not in _live else None
     roots = {e["path"] for e in data["roots"] if e["skipped"] is None} if data else set()
@@ -1725,6 +1860,8 @@ def _chain(run_id: int) -> list[tuple[int, dict]]:
     if data.get("restored_at"):
         raise Refused("already")
     chain = _later(run_id, roots) + [(run_id, data)]
+    if commands and (going := [rid for rid, _ in chain if rid in _open]):
+        raise Refused("commands", going)
     unfinished = [rid for rid, d in chain if any(e["skipped"] is None and e["finished"] is None
                                                 for e in d["roots"])]
     if unfinished:

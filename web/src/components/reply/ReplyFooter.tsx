@@ -4,11 +4,13 @@ import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { api } from "../../api/client";
 import type { ProcessSummary, RunCheckpoint } from "../../api/client.types";
 import { useDismissable } from "../../hooks/useDismissable";
+import { useUnfinishedCommands } from "../../hooks/useUnfinishedCommands";
 import { fmtTok, fmtUsd } from "../../lib/usageFormat";
 import { fmtDuration, type ProcessEntry } from "../../lib/process";
 import CopyButton from "../CopyButton";
 import { buildStandaloneHtml, exportMarkdown, triggerDownload } from "../MessageBody";
 import LearnedLine from "../LearnedLine";
+import { endedLine } from "../BackgroundProcesses";
 import type { Message } from "../../types";
 import { toast } from "../kit";
 import ProcessList, { fetchProcess, toEntries } from "./ProcessList";
@@ -123,6 +125,7 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
   const [undo, setUndo] = useState<RunCheckpoint | null>(null);
   const { anchorRef, floatingRef } = useDismissable<HTMLButtonElement, HTMLDivElement>(menu, () => setMenu(false));
   const { summary, runId } = process;
+  const commands = useUnfinishedCommands(runId, summary.commands);
   const quiet = latest ? "" : "opacity-0 group-hover/reply:opacity-100 focus-within:opacity-100";
   const downloadHtml = () => {
     const root = rowRef.current?.closest("[data-reply]")?.querySelector("[data-md-root]");
@@ -171,6 +174,11 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
         <span className="flex-1" />
         <ModelUsage summary={summary} />
       </div>
+      {/* v0.1.69: the app's own line for each command of this turn that didn't end by itself, whatever the reply says */}
+      {commands.map((c) => <div key={c.id} data-testid="reply-unfinished" className="mt-1 flex min-w-0 gap-1.5 text-[11px] text-muted-foreground">
+        <code className="min-w-0 truncate font-mono" title={c.command}>{c.command}</code>
+        <span className="max-w-[80%] shrink-0">· {endedLine(c, t)}</span>
+      </div>)}
       {!!learned?.length && <div className="mt-1 flex flex-col items-start gap-0.5" data-testid="reply-learned">
         {learned.map((m) => m.learned && <LearnedLine key={m.id} id={m.learned.id} text={m.text} status={m.learned.status}
           notInEffect={m.learned.notInEffect} />)}

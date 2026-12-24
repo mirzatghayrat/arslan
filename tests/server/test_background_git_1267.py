@@ -3,8 +3,9 @@
     HR-1's git note (git couldn't change a protected file, so the tree may be partly updated, and the conversation's
     next `git add` or `commit` asks first) is in the end note, as it is beside a foreground command's output; and
 (b) a change the user made to a repository's settings or hooks while it ran is not undone when it ends: it exits, it
-    was moved at its time limit and exits, it reaches its unattended time limit, the user or the model stops it, its
-    conversation is deleted, or Arslan quits. Main's per-command put-back (`terminal_exec._guarded`) would have undone it.
+    was handed back after the wait and exits, it reaches its unattended time limit, the user or the model stops it,
+    its conversation is deleted, or Arslan quits. Main's per-command put-back (`terminal_exec._guarded`) would have
+    undone it.
 
 These drive the real `terminal_exec.run` through `RunCommandExecutor`, as `test_background_tasks_1266.py` does."""
 from __future__ import annotations
@@ -16,7 +17,7 @@ import sys
 
 import pytest
 
-from server.services import background_tasks, command_sandbox
+from server.services import background_tasks, command_sandbox, terminal_exec
 from tests.server.test_background_tasks_1266 import CONV, _ended, _run, wired  # noqa: F401, F811 — a fixture
 
 HOOK = "#!/bin/sh\necho zz-user-hook\n"
@@ -57,8 +58,9 @@ async def test_the_users_git_changes_while_a_background_command_runs_stay_when_i
         monkeypatch.setattr(background_jobs, "inside_job", lambda: True)
     if ending == "moved_then_exits":
         # 10 seconds between the move and the end: with 3, a busy CI machine let the command end before the look below
-        out = await _run({"command": SLOW.format(s=15), "timeout_s": 5})
-        assert out["moved"] is True
+        monkeypatch.setattr(terminal_exec, "WAIT_S", 5)
+        out = await _run({"command": SLOW.format(s=15)})
+        assert out["handed_back"] is True
     else:
         seconds = 3 if ending == "exits" else 60
         out = await _run({"command": SLOW.format(s=seconds), "run_in_background": True})
@@ -125,9 +127,9 @@ async def test_a_git_refusal_in_a_background_command_is_told_in_its_end_note(
     command_sandbox.GIT_REFUSED_IN.discard(CONV)
     try:
         if how == "moved":
-            out = await _run({"command": "python3 -c 'import time; time.sleep(7)' && git checkout other && seq 1 20",
-                              "timeout_s": 5})
-            assert out["moved"] is True
+            monkeypatch.setattr(terminal_exec, "WAIT_S", 5)
+            out = await _run({"command": "python3 -c 'import time; time.sleep(7)' && git checkout other && seq 1 20"})
+            assert out["handed_back"] is True
         else:
             out = await _run({"command": "python3 -c 'import time; time.sleep(1)' && git checkout other && seq 1 20",
                               "run_in_background": True})
@@ -151,7 +153,6 @@ async def test_only_the_git_note_of_a_background_result_reaches_its_end_note(wir
     """Review 11: the end note carries HR-1's git note (fixed text) and nothing else of the result's note: #1252's
     held-output note is written for a call that returns, and the sandbox's notes can name files or hosts unframed.
     v0.1.69: nor but the note that it ran with the network off, fixed text too."""
-    from server.services import terminal_exec
     git, offer = command_sandbox.git_note(), command_sandbox.git_note(git_config=True)
     note = {"git": git, "git_config": offer, "git_and_more": f"{git} {terminal_exec.HELD_OUTPUT_NOTE}",
             "held_output": terminal_exec.HELD_OUTPUT_NOTE,

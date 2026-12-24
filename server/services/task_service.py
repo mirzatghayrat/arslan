@@ -1523,6 +1523,39 @@ def answer_only() -> bool:
     return _answer_only.get()
 
 
+async def record_waiting(task_id: str, conversation_id: str, instruction: str, acceptance: list[dict]) -> None:
+    """A background job that has no slot yet gets its row now, `queued`: one the process takes with it is found at the next
+    start. It holds what that start tells, under the strictest settings; the job's own row replaces it (`run_turn`), so
+    nothing the conversation is set to is read before the job starts. Not for a temporary conversation, which keeps none.
+    SUB5a: with a summary turn's, a restart is that turn's from here on, not its sub-sessions'."""
+    from server.services import sub_sessions, task_context
+    if await task_context.is_temporary(conversation_id):
+        return
+    spec = TaskSpec.model_validate({
+        "id": task_id, "scope": {"kind": "task", "owner_id": "local", "task_id": task_id}, "instruction": instruction,
+        "locale": "en", "memory_mode": "disabled", "acceptance": acceptance})
+    async with repository() as repo:
+        await repo.create(spec, conversation_id, privacy={
+            "no_learning": True, "cloud_memory_allowed": False, "allow_sensitive": False,
+            "driver": checked_driver({"kind": "background"})})
+        await sub_sessions.summing(task_id, repo.db)
+
+
+def forget_waiting(task_id: str) -> asyncio.Task:
+    """The job was stopped, or failed, before it began: no later start tells of it. Goes on when its caller doesn't wait, and
+    tries again, as `_record_cancel`, while another program holds the database."""
+    async def drop():
+        for attempt in range(1, CANCEL_RECORD_TRIES + 1):
+            try:
+                async with repository() as repo:
+                    return await repo.drop_waiting(task_id)
+            except TaskError as exc:
+                if exc.code != "task_version_conflict" or attempt == CANCEL_RECORD_TRIES:
+                    raise
+            await asyncio.sleep(CANCEL_RECORD_PAUSE_S)
+    return _kept(drop(), "the row of a job that no longer waits was not removed")
+
+
 async def run_turn(function, conversation_id: str, user_message: str, emit, *args, _driver=None,
                    _acceptance: list[dict] | None = None, _budget: Budget | None = None,
                    _goal_row: str | None = None, _goal_resume: tuple[int, str] | None = None, **kwargs):
@@ -1581,6 +1614,8 @@ async def run_turn(function, conversation_id: str, user_message: str, emit, *arg
         try:
             # One transaction: a refused start rolls the create back too, so a retry starts clean.
             async with repository() as repo:
+                if _driver is not None:                 # a background job: the row it waited under goes with this start
+                    await repo.drop_waiting(spec.id)
                 created = await repo.create(spec, conversation_id, budget_snapshot=budget.snapshot(), privacy={
                     "no_learning": ctx.no_learning,
                     "cloud_memory_allowed": ctx.cloud_memory_allowed and not ctx.model_is_local,

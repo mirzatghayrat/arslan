@@ -348,7 +348,9 @@ def evaluate(check, text: str, artifacts: list[dict], trace: list[dict], context
             and item.get("args", {}).get("argv") == list(rule.argv)]
         if not executed:
             return {**base, "status": "not_run", "code": "command_not_executed"}
-        result = executed[-1].get("result") or {}
+        result = _ended(executed[-1].get("result") or {}, trace)
+        if result.get("background_task") and type(result.get("exit_code")) is not int:
+            return {**base, "status": "not_run", "code": "command_still_running"}
         if goal and type(result.get("exit_code")) is not int:
             # L7-5g: the host's run never started (the command gate refused it, its card was declined, or no time was
             # left): the check is not run, never a failed assertion.
@@ -369,6 +371,19 @@ def evaluate(check, text: str, artifacts: list[dict], trace: list[dict], context
         return {**base, "status": "not_run", "code": f"{rule.kind}_validator_unavailable"}
     return {**base, "status": "passed" if passed else "failed", "code": f"{rule.kind}_assertion",
             **({"measure": measure} if goal and measure is not None else {})}
+
+
+def _ended(result: dict, trace: list[dict]) -> dict:
+    """v0.1.69: a command that was handed back ends in a later `process` step: its exit code there, and all it
+    printed. Its result as it was while no step saw its end."""
+    task_id = result.get("background_task")
+    seen = [later for item in trace if task_id and item.get("tool") == "process"
+            and (later := item.get("result") or {}).get("id") == task_id]
+    code = next((later["exit_code"] for later in reversed(seen) if type(later.get("exit_code")) is int), None)
+    if code is None:
+        return result
+    output = "".join([str(result.get("stdout") or ""), *(str(later.get("output") or "") for later in seen)])
+    return {**result, "ok": code == 0, "exit_code": code, "stdout": output, "stderr": ""}
 
 
 async def validate_output(runtime, text: str, trace: list[dict], *, model_adapter=None, goal=None,

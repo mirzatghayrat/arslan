@@ -22,7 +22,7 @@ export function showUndone(detail: TurnUndoneDetail | undefined, openConversatio
 
 const SKIPS = new Set(["too_large", "low_disk", "other_volume", "unreadable"]);
 const KNOWN = new Set(["none", "job", "not_own_turn", "already", "summarised", "running", "finishing",
-  "not_finished", "changed"]);
+  "not_finished", "changed", "commands"]);
 
 /** What could not be put back, from a files result ("both" refused with files_failed). v0.1.66: a path whose version
  *  went to the Trash and couldn't come back says the name it has there. #1161: so does one that went to the Trash
@@ -160,11 +160,14 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
   const turned = new Set(pairs([...certainRows, ...changedRows]).map((p) => `${p.folder}\u0000${p.path}`));
   const named = { ...kept,
     over: kept?.over?.filter((one) => one.later || turned.has(`${one.folder}\u0000${one.tick ?? one.path}`) === !!one.waits) };
+  // v0.1.69: its commands that still run. What they changed since the turn ended is recorded when they stop, so the files
+  // can be undone with none listed yet: else the conversation would go alone, and with it the way back to them.
+  const going = info.commands ?? [];
   // Nothing would go back: every certain row unticked (and none past the listed ones), no other row ticked.
-  const nothingTicked = !!shown && pairs(changedRows).length === 0
+  const nothingTicked = !!shown && !going.length && pairs(changedRows).length === 0
     && (info.counts?.certain ?? 0) <= shown.certain.length && certainRows.every((row) => flipped.has(row.key));
   // Nothing has a box: a button that can never be pressed isn't offered, and the conversation can go alone.
-  const undoable = files && !(shown && (info.counts?.certain ?? 0) + (info.counts?.changed ?? 0) === 0);
+  const undoable = files && !(shown && !going.length && (info.counts?.certain ?? 0) + (info.counts?.changed ?? 0) === 0);
   // The "Files:" line follows the ticks: the server's counts are the default (the certain paths), each flipped row moves
   // its own paths in or out (a large new folder its `count` new files, the repository one changed item).
   const tally = { changed: info.changed ?? 0, created: info.created ?? 0 };
@@ -203,7 +206,8 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
     try {
       const keep = what === "conversation" ? [] : pairs(certainRows);
       const add = what === "conversation" ? [] : pairs(changedRows);
-      const out = await api.undoTurn(runId, what, info.last_message_id, keep, add);
+      const stop: [string[]?] = going.length ? [going.map((one) => one.id)] : [];
+      const out = await api.undoTurn(runId, what, info.last_message_id, keep, add, ...stop);
       // v0.1.66: the result says where every replaced version went; the toast says how many are in the Trash.
       const now = out.runs ?? out.files?.runs ?? [];
       const runs = withEarlier(what, now);
@@ -260,6 +264,9 @@ export default function UndoTurnSheet({ runId, info, onClose }: {
           <p className="text-[14px] font-semibold text-warning" data-testid="undo-later-turns">
             {t("process.undoLater", { count: info.later_turns })}</p>
         )}
+        {going.length > 0 && (undoable || conversation) && <p className="text-[13.5px] leading-normal text-warning"
+          data-testid="undo-commands">
+          {t("process.undoCommands", { names: isolate(going.map((one) => one.command || one.id).join(", ")) })}</p>}
         {conversation ? <>
           <p className={line}>{t("process.undoMessages", { count: info.messages_after ?? 0 })}</p>
           {(info.facts ?? 0) > 0 && <p className={line} data-testid="undo-facts">{t("process.undoFacts", { count: info.facts })}</p>}

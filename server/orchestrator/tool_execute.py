@@ -66,6 +66,11 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                               "note": "Ask the user again if it is still needed."}
 
         async def execute(admitted_args):
+            # v0.1.69 (rule 3): read again as the call starts: a command may have started alone while it waited
+            from server.services import background_tasks
+            refused = background_tasks.beside(tool_key, conversation_id)
+            if refused is not None:
+                return refused | {"not_started": True}          # no grant used
             grant_use["invoked"] = True            # the executor is invoked now (no await before this line)
             # A tool that waits for the user's card or a slow app declares its own limit
             # (`timeout_s`): the default cut a Notes look mid-card on a real Mac (0.1.53).
@@ -147,7 +152,11 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             if by_grant and not ran_outside and not read_only and not not_started and isinstance(result, dict):
                 result["grant_note"] = ("this conversation's permission to run commands outside the sandbox was "
                                         "taken back; it ran in the sandbox")
-            if tool_key in ("run_command", "verify") and isinstance(result, dict) and result.get("net_refused"):
+            # v0.1.69: a command that was handed back names the sites when `process` reads its end
+            ended, unread = (result.pop("net_refused_by", ""), result.pop("net_unread", False)) \
+                if tool_key == "process" and isinstance(result, dict) else ("", plan.unread_online)
+            if (tool_key in ("run_command", "verify") or ended) and isinstance(result, dict) \
+                    and result.get("net_refused"):
                 # NET-a: the proxy refused sites this run reached (a command's, or verify's smoke test: Codex round 1,
                 # F8, named by its own command); the user is asked once whether commands in this conversation may
                 # reach them (net_policy.offer), and the model reads the answer.
@@ -155,8 +164,8 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 from server.services import net_policy
                 asked = set(network.get("preflight_refused") or ())
                 answer = await net_policy.offer([host for host in result.pop("net_refused") if host not in asked],
-                                                command or result.get("command", ""), conversation_id,
-                                                unread=plan.unread_online)
+                                                ended or command or result.get("command", ""), conversation_id,
+                                                unread=unread)
                 if answer:
                     result["network_note"] = f"{result.get('network_note') or ''} {answer}".strip()
         # A stop goes back to the model with its note, to find another way (the calibration of 2026-11-07).

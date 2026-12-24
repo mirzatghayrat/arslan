@@ -15,7 +15,7 @@ from arslan.execution_budget import BudgetExceeded, governed, wall_clock_expired
 from server.orchestrator import run_trace
 from contextvars import ContextVar
 
-from server.services import checkpoints, execution_context, run_recorder, run_registry, run_temp
+from server.services import background_tasks, checkpoints, execution_context, run_recorder, run_registry, run_temp
 
 # K8a: a failure the run's answer did not end with an `error` frame for (a holder per run: a child task
 # writes into the same dict).
@@ -40,6 +40,18 @@ def note_failure(kind: str, text: str = "") -> None:
     if holder is not None:
         holder.setdefault("kind", kind)
         holder.setdefault("text", text or kind)
+
+
+# v0.1.69: set once the model's own final text is the run's reply; nothing else is an answer (background_tasks.over).
+_accepted: ContextVar[dict | None] = ContextVar("host_run_accepted", default=None)
+
+
+def note_answered() -> None:
+    """The model's own final text was accepted as this run's reply (`turn_answer.finish`, the one caller). A text of
+    Arslan's own that closes a turn never says so, so a new kind of it counts as no answer by itself."""
+    holder = _accepted.get()
+    if holder is not None:
+        holder["answer"] = True
 
 
 # A chat turn the tool loop stopped short of its answer (its `stop_reason`: the work limit, the no-progress breaker,
@@ -81,6 +93,8 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
     summary_id = None
     error = None
     failure: dict = {}
+    accepted: dict = {}
+    answered = False
 
     def capture(event: dict) -> None:
         nonlocal summary_id, error
@@ -114,8 +128,9 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
         )
 
     async def run() -> str | None:
-        nonlocal error
+        nonlocal error, answered
         _failure.set(failure)
+        _accepted.set(accepted)
         from server.services import personal_context
         ctx = personal_context.current()
         memory_scope = personal_context.bind(replace(ctx, run_id=f"run:{recorder.run_id}",
@@ -126,12 +141,18 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
             try:
                 output = await body(capture)
                 await finalize(output or "".join(chunks))
+                answered = bool(accepted) and not error      # an error after it: its text was not the reply
                 return output
             except asyncio.CancelledError:
                 # The turn's own time limit cancels it as the user's stop does: a limit is a failure, as a budget stop
                 # in the loop is, with the code the window is sent for it.
                 if limit := wall_clock_expired():
                     error = "task_budget_exhausted"
+                # v0.1.69: what it had handed back stops with it, as a command its call still waited for does
+                try:
+                    await background_tasks.stop_run(recorder.run_id)
+                except asyncio.CancelledError:
+                    pass                    # stopped twice: the record below is still written
                 await finalize("".join(chunks), cancelled=not limit)
                 tee({"type": "run_cancelled", "run_id": recorder.run_id})
                 raise
@@ -140,6 +161,8 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                 await finalize("".join(chunks))
                 raise
             finally:
+                # v0.1.69: a command whose end a wait of this run returned is told by the model's answer, or now
+                background_tasks.over(recorder.run_id, answered=answered)
                 # 0.1.63 S3: how the run left its folder, however it ended, while its id is bound.
                 await checkpoints.finish(recorder.run_id)
                 # SBX-3 §1a: the run's own temp folder goes with it, unless a process it started is left (#1263: also

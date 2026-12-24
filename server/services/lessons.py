@@ -86,12 +86,13 @@ _USER_MUST_ALLOW = {"PERM_DENIED"}
 # Arslan's own REFUSALS is never saved when the model learned it (a detour or a quirk of this Mac); everything else
 # main learns stays. A time limit is not a refusal: a faster route after one is a detour.
 # - A command Arslan's policy never runs, or a step refused in Plan mode, is never the failed half of a detour: any
-#   other route that then did it went around the refusal.
+#   other route that then did it went around the refusal. Nor is a step refused beside a command that runs alone
+#   (v0.1.69): it was only told to wait.
 # - After the sandbox stopped a command, or a background start was refused, a route that stays inside is learned as
 #   before (the Desktop write refused, the file written in the workspace); one that leaves it is not: a command run
 #   outside the sandbox or with full access (`outside_sandbox`, the result's sandbox "off" / "outside"), or one that
 #   escapes the command's group or tracking (_ESCAPE below).
-_ARSLANS_OWN_STOP = {"plan_mode"}
+_ARSLANS_OWN_STOP = {"plan_mode", "command_running"}
 _ARSLANS_OWN_REFUSAL = re.compile(r"^Arslan never runs this\b")
 _REFUSED_UNLESS_INSIDE = {"no_background"}
 # What escapes the command's group or Arslan's leftover-process tracking (#1252, #1208/#1275), or the sandbox. Only

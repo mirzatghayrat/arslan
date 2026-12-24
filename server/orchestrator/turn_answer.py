@@ -317,6 +317,9 @@ async def finish(request: TurnRequest, state: TurnState, mode: StepMode, reply: 
     if not replaced and final_text == (resp.content or "").strip():
         # T1b: the model's own answer, as the next turns replay it natively (turn_replay); a host-written one isn't.
         state.final_reply = trajectory.assistant(final_text, continuation=own_continuation)
+        if not ending:
+            from server.services import host_run
+            host_run.note_answered()
     if turn_text is not None and (streamed or turn_text.parts):
         turn_text.append(to_show)
         return {"final": turn_text.text, "escalation": None, "tool_trace": tool_trace,

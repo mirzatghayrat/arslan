@@ -173,9 +173,9 @@ def _by_goal() -> dict:
 
 async def test_a_restart_interrupts_a_running_and_a_queued_sub_session_and_tells_the_commander_once(
         runs, restart, monkeypatch):  # noqa: F811
-    """Row 1. The outline runs; the cover is queued behind it and has no task row yet. After the restart the outline's
-    task is closed as interrupted (and its own conversation says so), both record `interrupted`, and the commander
-    gets one line for both. Nothing runs again."""
+    """Row 1. The outline runs; the cover is queued behind it. After the restart the task of each is closed as interrupted
+    and its own conversation says so, the cover's that it had not begun; both record `interrupted`, and the commander gets
+    one line for both. Nothing runs again."""
     monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 1)
     _sink(ROOT)
     model = _Model({OUTLINE: _steps(final="outline ready"), COVER: _steps(final="cover ready")},
@@ -186,11 +186,13 @@ async def test_a_restart_interrupts_a_running_and_a_queued_sub_session_and_tells
     await _wait(lambda: model.requests[OUTLINE])
     outline, cover = _by_goal()[OUTLINE].conversation_id, _by_goal()[COVER].conversation_id
     assert _by_goal()[COVER].phase == "queued"
+    await _wait(lambda: not background_jobs._line.locked())
     db = await restart()
     assert await _states(db, [outline, cover]) == {outline: "interrupted", cover: "interrupted"}
-    assert (await _tasks(db)) == {outline: ("cancelled", "process_interrupted")}
+    assert (await _tasks(db)) == dict.fromkeys((outline, cover), ("cancelled", "process_interrupted"))
     assert await _said(db, ROOT) == [(_line(2), None)]
-    assert [outcome for _, outcome in await _said(db, outline)] == ["interrupted"]
+    assert await _said(db, outline) == [(runtime_messages.render("job_interrupted", "en", goal=OUTLINE), "interrupted")]
+    assert await _said(db, cover) == [(runtime_messages.render("job_not_begun", "en", goal=COVER), "interrupted")]
     await _nothing_runs_again(model)
 
 
@@ -288,6 +290,27 @@ async def test_a_restart_during_the_summary_turn_closes_it_as_any_job_and_adds_n
     note = runtime_messages.render("job_interrupted", "en", goal="Sum up what the sub-sessions reported")
     assert await _said(db, ROOT) == [(note, "interrupted")]
     assert (await _tasks(db))[ROOT] == ("cancelled", "process_interrupted")
+    await _nothing_runs_again(model)
+
+
+async def test_a_restart_while_the_summary_turn_waits_for_its_slot_tells_that_turn_only(runs, restart, monkeypatch):  # noqa: F811
+    """Row 4, one step earlier: the sub-session is done, another job took the only slot, and the summary turn waits."""
+    monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 1)
+    _sink(ROOT)
+    model = _Model({OUTLINE: _steps(final="outline ready"), OTHER_BRIEF: ()}, summary=_steps(final="summed up"))
+    model.hold = {side: asyncio.Event() for side in (OUTLINE, OTHER_BRIEF)}
+    monkeypatch.setattr("server.orchestrator.tool_loop._get_adapter", lambda: model)
+    await _start(OUTLINE)
+    await _wait(lambda: model.requests[OUTLINE])
+    [child] = _children()
+    await background_jobs.start(OTHER, OTHER_BRIEF, [], outside_seen=False)
+    model.hold[OUTLINE].set()
+    await _wait(lambda: model.requests[OTHER_BRIEF] and _summaries() and not background_jobs._line.locked())
+    assert _summaries()[0].phase == "queued"
+    db = await restart()
+    assert await _states(db, [child.conversation_id]) == {child.conversation_id: None}
+    note = runtime_messages.render("job_not_begun", "en", goal="Sum up what the sub-sessions reported")
+    assert await _said(db, ROOT) == [(note, "interrupted")]
     await _nothing_runs_again(model)
 
 
@@ -931,7 +954,7 @@ def _scheduled_turns(monkeypatch) -> list[str]:
     from server.orchestrator import arslan as arslan_mod
     ran = []
 
-    async def answer(conversation_id, prompt, emit):
+    async def answer(conversation_id, prompt, emit, asked=None):
         ran.append(conversation_id)
     monkeypatch.setattr(arslan_mod, "_handle_answer", answer)
     return ran

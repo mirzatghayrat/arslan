@@ -295,14 +295,15 @@ async def test_b_with_no_save_a_path_that_cant_be_checked_asks_the_card(monkeypa
 @pytest.mark.parametrize("chosen", ["ask_risky", "full_access"])
 async def test_a_a_command_moved_to_the_background_hears_before_its_first_change(monkeypatch, tmp_path, windows,
                                                                                  chosen):
-    """After #1271 (L6): a command still running at its time limit is moved to the background and makes its first
-    change only after the move. The windows heard that undo is off at the gate, before it started, and a later
+    """After #1271 (L6): a command still running after the wait is handed back and makes its first
+    change only after that. The windows heard that undo is off at the gate, before it started, and a later
     save-checking read while it runs sends nothing new."""
     import asyncio
     import time
     from server.registry.executors import RunCommandExecutor
-    from server.services import background_tasks, command_sandbox, tool_outputs
+    from server.services import background_tasks, command_sandbox, terminal_exec, tool_outputs
     monkeypatch.setattr("server.config.data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 5)
     (tmp_path / "data").mkdir()
     background_tasks._reset_for_tests()
 
@@ -329,8 +330,8 @@ async def test_a_a_command_moved_to_the_background_hears_before_its_first_change
             assert not await command_gate._asks_for_everything()            # the gate's save-checking read
             windows.events.append(("start", None))
             sandbox(False)
-            out = await RunCommandExecutor().execute({"command": command, "timeout_s": 5})
-            assert out.get("moved") is True and not late.exists(), out       # moved before its first change
+            out = await RunCommandExecutor().execute({"command": command})
+            assert out.get("handed_back") is True and not late.exists(), out     # handed back before its first change
             sandbox(True)
             assert (await permissions.mode_for(CONV, check_save=True)).undo_off is True
         end = time.monotonic() + 20

@@ -134,6 +134,9 @@ export interface RunCheckpoint {
   kept_counts?: Record<"renamed" | "maybe" | "over", number>;
   /** What the delete tool moved to the Trash, in this turn and in the later ones that go back with it. */
   to_trash?: TrashedItem[];
+  /** v0.1.69: commands of what goes back that still run. The undo stops those it is sent (by `id`) first, and refuses
+   *  (`commands`) while another one runs. */
+  commands?: { id: string; command: string }[];
   conversation: boolean;
   /** Why the conversation can't be undone: none | job | not_own_turn | already | summarised | running | finishing. */
   reason: string | null;
@@ -245,6 +248,22 @@ export interface ProcessSummary {
    *  its failed steps the sandbox stopped (named apart: "1 步被沙盒拦下"). Older backends omit both. */
   tools?: { tool: string; failed: boolean; sandbox: boolean }[];
   sandboxed?: number;
+  /** v0.1.69: the turn's commands that still run, or were stopped before they ended by themselves. */
+  commands?: UnfinishedCommand[];
+}
+
+/** v0.1.69 (slow commands, rule 6): a command its turn's reply can't be complete without (server
+ *  `background_tasks.fact`): what the app's own line under the reply says, from what the server stored. */
+export interface UnfinishedCommand {
+  id: string;
+  command: string;
+  state: "running" | BackgroundEnd["state"];
+  stopped_by: BackgroundEnd["stopped_by"];
+  exit_code: null;
+  /** Seconds since the epoch. */
+  started: number;
+  /** null: it still runs, or nobody saw when it ended. */
+  ran_s: number | null;
 }
 
 /** One scope's slice of a conversation's cumulative usage (spawn/answer/router/…). */
@@ -891,8 +910,12 @@ export interface BackgroundEnd {
   command: string;
   state: "exited" | "failed" | "stopped" | "time_limit";
   exit_code: number | null;
-  stopped_by: "user" | "model" | "conversation" | "app_quit" | null;
-  ran_s: number;
+  /** next_start, app_gone: found at Arslan's next start, still running then, or gone with nobody having seen its end. */
+  stopped_by: "user" | "model" | "conversation" | "undo" | "run_end" | "app_quit" | "next_start" | "app_gone" | null;
+  /** Seconds since the epoch; none on a notice from before v0.1.69. */
+  started?: number;
+  /** null: nobody saw when it ended. */
+  ran_s: number | null;
   /** Where its output was saved; null: nothing was saved. */
   log: string | null;
 }
@@ -951,6 +974,8 @@ export type ArslanServerMessage =
   // S3-M2 reattach: sent between the history push and the journal replay when the
   // conversation has an in-flight run — arms the stop button before any stream frame.
   | { type: "run_in_progress"; run_id: number }
+  // v0.1.69: a turn's unfinished commands as they are now: once its reply is stored, and when one of them ends.
+  | { type: "unfinished_commands"; run_id: number; commands: UnfinishedCommand[] }
   // L7-5h: `/goal` is drafting its checks (one model request, which can take minutes). The run's own stop cancels it.
   | { type: "goal_drafting"; run_id?: number }
   // stream_end may carry an HTML deliverable packaged by the backend spawn-output

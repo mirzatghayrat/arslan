@@ -416,13 +416,14 @@ def _supervise(coro) -> asyncio.Task:
     return task
 
 
-async def run_arslan_turn(conversation_id: str, prompt: str) -> None:
+async def run_arslan_turn(conversation_id: str, prompt: str, *, asked: str | None = None) -> None:
     """One Arslan turn with no socket behind it (P2 §1.1).
 
     Frames go to run_registry's fan-out: a tab open on this conversation sees
     it live, no tab means they simply drop. The turn records a host run
     (host_run.execute), linked to the fire's task; the fire keeps its id
-    (INB6). Never an exception for want of a listener.
+    (INB6). Never an exception for want of a listener. `asked`: what the run's
+    record shows as asked, when the prompt is Arslan's own.
 
     🔴 Every confirm callback is deliberately omitted, and no card surface is
     bound (permissions.asking_with): that omission IS the safety property. It
@@ -451,7 +452,7 @@ async def run_arslan_turn(conversation_id: str, prompt: str) -> None:
     from server.services.task_service import current as current_task
     runtime = current_task()
     emit = runtime.capture if runtime else run_registry.make_emit(conversation_id)
-    await arslan_mod._handle_answer(conversation_id, prompt, emit)
+    await arslan_mod._handle_answer(conversation_id, prompt, emit, **({} if asked is None else {"asked": asked}))
 
 
 async def _fire(task: ScheduledTask) -> None:
@@ -577,7 +578,9 @@ async def _fire_body(task: ScheduledTask) -> None:
             made = runtime.run_ids - before if runtime else set()
             return max(made) if made else None
         try:
-            await run_arslan_turn(cid, prompt)
+            from server.services import heartbeat
+            own = {"asked": await heartbeat.checklist()} if name == heartbeat.TASK_NAME else {}
+            await run_arslan_turn(cid, prompt, **own)
         except Exception as exc:  # noqa: BLE001 — a failed fire is an error outcome, not a crash
             if current_task():
                 current_task().saw_error = True

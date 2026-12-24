@@ -25,7 +25,8 @@
   `already` (undone before), `summarised` (the user message is folded
   into the conversation's summary, which would go on saying it), `running` (a run, a turn, a background
   job, or a task those turns started is still going or paused), `finishing` (the post-turn job, which
-  saves facts, has not ended after FINISH_WAIT_S; ⓪Plan's answer to the S3 plan's Q5).
+  saves facts, has not ended after FINISH_WAIT_S; ⓪Plan's answer to the S3 plan's Q5), `commands` (v0.1.69: a
+  command one of those turns started still runs; the undo sheet offers to stop it first).
 - **The turn clock** (`memory.user_turn_count`, which ages temporary grants) never runs backwards: the
   undo records how many user turns it removed in a `turn_undone` event (also what `already` reads), and
   the clock adds them (Q6).
@@ -60,7 +61,7 @@ class PartlyDone(Exception):
 
 
 class Refused(Exception):
-    """`code`: none, job, not_own_turn, already, summarised, running, finishing, changed (the module
+    """`code`: none, job, not_own_turn, already, summarised, running, finishing, commands, changed (the module
     docstring says when)."""
 
     def __init__(self, code: str) -> None:
@@ -163,6 +164,16 @@ async def preview(run_id: int) -> dict:
             "later_turns": turn.turns - 1, "facts": facts, "last_message_id": turn.last}
 
 
+async def check(run_id: int, last: int | None) -> set[int]:
+    """The runs this undo takes back, for a caller that stops their commands next. Raises Refused as `undo` would."""
+    async with db_session.AsyncSessionLocal() as db:
+        turn = await _find(db, int(run_id))
+    _busy(turn)
+    if last is not None and turn.last != last:
+        raise Refused("changed")
+    return turn.runs
+
+
 async def undo(run_id: int, *, last: int | None = None, first=None) -> dict:
     """Take the turn back (the module docstring says what that covers). Raises Refused.
 
@@ -171,6 +182,7 @@ async def undo(run_id: int, *, last: int | None = None, first=None) -> dict:
     under the turn lock, before the conversation goes; what it raises stops the undo with nothing taken
     back, and what it returns is the result's `files`. Once it has put files back, a refusal or failure of
     the conversation raises PartlyDone."""
+    from server.services import background_tasks
     from server.ws import arslan as ws_arslan
     run_id = int(run_id)
     async with db_session.AsyncSessionLocal() as db:
@@ -195,6 +207,8 @@ async def undo(run_id: int, *, last: int | None = None, first=None) -> dict:
             raise Refused("finishing")
         if last is not None and turn.last != last:
             raise Refused("changed")
+        if background_tasks.of_runs(turn.runs):
+            raise Refused("commands")
         if first is None:
             out = await _commit_take_back(run_id, turn.last)
             return out

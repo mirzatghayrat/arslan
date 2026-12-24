@@ -7,7 +7,7 @@ export interface BackgroundTask {
   command: string;
   state: "starting" | "running" | "exited" | "failed" | "stopped" | "time_limit";
   origin: "model" | "moved";
-  stopped_by: "user" | "model" | "conversation" | "app_quit" | null;
+  stopped_by: "user" | "model" | "conversation" | "undo" | "run_end" | "app_quit" | null;
   exit_code: number | null;
   started: number;
   ended: number | null;

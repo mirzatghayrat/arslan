@@ -739,6 +739,19 @@ markers = 3
 cases = 3
 xfail = 0
 
+# v0.1.69 (slow commands, rule 3): a command Arslan can't read, handed back through its real gate and seatbelt.
+["server/test_slow_commands.py"]
+markers = 1
+cases = 1
+xfail = 0
+
+# v0.1.69 (slow commands, rule 6): a restart, with a command that outlived the server, one whose call still waited for
+# it, and one whose group id was reused.
+["server/test_slow_commands_restart.py"]
+markers = 3
+cases = 3
+xfail = 0
+
 # 0.1.64 SMART-1: the PATH an interactive zsh gives, read with real rc files (zsh is the Mac's shell).
 ["server/test_smart1_interactive_path.py"]
 markers = 9
