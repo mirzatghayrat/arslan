@@ -515,6 +515,8 @@ STARTERS = {
     "server/services/capability_install.py": (1, "npm/pip with scripts off, for an install the user clicked"),
     "server/services/code_sandbox.py": (4, "run_python and skill scripts: the computation profile; dev-only pip"),
     "server/services/command_sandbox.py": (2, "fixed probes of seatbelt itself"),
+    "server/services/document_reader.py": (1, "this program again, reading one document read_file was asked for: a "
+                                              "default-deny profile of its own (no network, write, service or program)"),
     "server/services/file_reader.py": (1, "textutil on a file: a fixed tool"),
     "server/services/git_changes.py": (4, "git readers with hooks and fsmonitor off; gh"),
     "server/services/git_read.py": (1, "the push card's git readers: read-only seatbelt, a scratch folder (#1266)"),

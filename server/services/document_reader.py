@@ -97,7 +97,7 @@ def profile(exe: Path, program: list[Path]) -> str:
     rules = Profile("deny")                 # after the base, the last rule wins
     rules.deny("file-read* file-read-data file-write* file-write-data file-ioctl", *TTY_DEVICES)
     rules.deny("pseudo-tty")
-    rules.deny("mach-lookup")
+    rules.deny("mach-lookup", '(global-name-regex #"")')      # every name: a bare deny leaves the base's two open
     rules.deny("user-preference-read")
     rules.deny("process-fork")
     rules.deny("process-exec")

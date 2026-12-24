@@ -3,6 +3,7 @@
 Every document here is invented and built in the test. A test marked `macos` starts the real child; the others stand in
 for it with the same readers in this process (`here`), so the paging, the words and the write rule run on every platform."""
 import asyncio
+import errno
 import io
 import json
 import os
@@ -537,11 +538,12 @@ def test_the_child_reaches_nothing_but_the_program(tmp_path):
         "run": "__import__('subprocess').run(['/usr/bin/true'], check=True)",
         "fork": "__import__('os').fork() or __import__('os')._exit(0)",
         "service": "look_up(b'com.apple.FSEvents')",
+        "service-2": "look_up(b'com.apple.bsd.dirhelper')",
     }
     code = ("import ctypes, json, sys\ndef look_up(name):\n    c, port = ctypes.CDLL(None), ctypes.c_uint(0)\n"
             "    if c.bootstrap_look_up(ctypes.c_uint.in_dll(c, 'bootstrap_port'), name, ctypes.byref(port)):\n"
             "        raise OSError(1, 'no')\nout = {}\nfor name, step in json.loads(sys.argv[1]).items():\n"
-            "    try:\n        eval(step); out[name] = True\n    except OSError as exc:\n        out[name] = exc.errno\n"
+            "    try:\n        eval(step); out[name] = 'done'\n    except OSError as exc:\n        out[name] = exc.errno\n"
             "print(json.dumps(out))")
     run = [*argv[:argv.index("-c")], "-c", code, json.dumps(steps)]
     free = subprocess.run(run, env=document_reader._env(), capture_output=True, text=True, timeout=30)
@@ -549,8 +551,20 @@ def test_the_child_reaches_nothing_but_the_program(tmp_path):
                           env=document_reader._env(), capture_output=True, text=True, timeout=30)
     Path("/private/tmp/arslan-test-read-documents").unlink(missing_ok=True)
     server.close()
-    assert json.loads(free.stdout) == dict.fromkeys(steps, True), free.stderr
-    assert json.loads(held.stdout) == dict.fromkeys(steps, 1), held.stderr                   # EPERM, each
+    assert json.loads(free.stdout) == dict.fromkeys(steps, "done"), free.stderr
+    assert json.loads(held.stdout) == dict.fromkeys(steps, errno.EPERM), held.stderr
+
+
+@MAC
+@pytest.mark.macos
+def test_the_child_becomes_no_other_program():
+    argv, program = document_reader._program()
+    run = [*argv[:argv.index("-c")], "-c", "import os; os.execv('/bin/echo', ['echo', 'ran'])"]
+    clean = document_reader._env()
+    assert subprocess.run(run, env=clean, capture_output=True, text=True, timeout=30).stdout == "ran\n"         # CONTROL
+    held = subprocess.run(["/usr/bin/sandbox-exec", "-p", document_reader.profile(Path(argv[0]), program), *run],
+                          env=clean, capture_output=True, text=True, timeout=30)
+    assert held.stdout == "" and "PermissionError" in held.stderr
 
 
 @MAC
