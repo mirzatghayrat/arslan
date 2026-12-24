@@ -1010,17 +1010,23 @@ def _idle(conversation_id: str) -> bool:
     return sub_sessions._idle(conversation_id)
 
 
+#: What a woken turn is to do. For the model only: the job's goal, which the window shows, is `command_ended_goal`.
+WOKEN = ("A background command ended. Look at how it went and tell the user briefly; start nothing again unless the user "
+         "asked for it to keep running.")
+
+
 async def _wake(task: Task, note: str) -> None:
     """One ordinary turn, as a background job of the conversation: what it starts in the background is unattended
-    (it is inside a job), so its end wakes nothing."""
-    from server.services import background_jobs
-    goal = ("A background command ended. Look at how it went and tell the user briefly; start nothing again unless the "
-            "user asked for it to keep running.")
+    (it is inside a job), so its end wakes nothing. One a restart takes before it began is not told of: the command's
+    end is, already."""
+    from server.services import background_jobs, runtime_messages
     tail = task.log.tail_text()
     if tail:
         note = f"{note}\n\nIts last lines:\n{_framed(task, tail)}"
     try:
-        await background_jobs.start(task.conversation_id, goal, [], outside_seen=_online(task), aside=note, by_run=task.run_id)
+        goal = runtime_messages.render("command_ended_goal", await runtime_messages.selected_locale())
+        await background_jobs.start(task.conversation_id, goal, [], outside_seen=_online(task), aside=f"{WOKEN}\n\n{note}",
+                                    by_run=task.run_id, wait_told=False)
     except Exception:  # noqa: BLE001 — the note is posted; the user's next message reads it
         logger.warning("background task %s: no turn was woken", task.id, exc_info=True)
 

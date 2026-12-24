@@ -15,10 +15,10 @@ from sqlalchemy import select
 from sqlalchemy.dialects.sqlite.aiosqlite import AsyncAdapt_aiosqlite_connection as Driver
 
 from server.db.companion_models import ConversationContext
-from server.db.models import CompanionTask, ProactiveItem, TaskAttempt, TaskRevision
+from server.db.models import CompanionTask, ProactiveItem, Run, TaskAttempt, TaskRevision
 from server.registry.task_tools import StartBackgroundWorkExecutor
 from server.services import (background_jobs, background_tasks, conversation_busy, desktop_status, execution_context, permissions,
-                             personal_context, phone_reads, phone_stats, proactive_service, progress, runtime_messages,
+                             personal_context, phone_reads, phone_stats, proactive_service, progress, run_registry, runtime_messages,
                              sub_sessions, task_context, task_service)
 from server.services.task_repository import TaskRepository
 from tests.server.test_proactive_service import cand, found, ingest
@@ -93,7 +93,7 @@ async def _by_the_phone(db, monkeypatch):
     return background_jobs._jobs[(await phone_reads.start_task(GOAL, ["It is tidy"]))["job_id"]]
 
 
-@pytest.mark.parametrize("starts", [_by_the_tool, _by_a_commands_end, _by_an_accepted_suggestion, _by_the_phone])
+@pytest.mark.parametrize("starts", [_by_the_tool, _by_an_accepted_suggestion, _by_the_phone])
 async def test_a_job_that_waited_for_a_slot_when_the_server_went_is_told_once_and_never_started(
         runs, full, restart, monkeypatch, starts):  # noqa: F811
     job = await _waits(await starts(runs, monkeypatch))
@@ -110,6 +110,47 @@ async def test_a_job_that_waited_for_a_slot_when_the_server_went_is_told_once_an
     assert await _said(again, job.conversation_id) == [_note(job.goal)]
     await asyncio.sleep(0.1)
     assert background_jobs._jobs == {} and full.requests[GOAL] == []
+
+
+async def test_a_woken_turn_that_waited_is_not_told_of_since_the_commands_end_is(runs, full, restart, monkeypatch):  # noqa: F811
+    job = await _waits(await _by_a_commands_end(runs, monkeypatch))
+    pushed = []
+    monkeypatch.setattr(desktop_status, "push", lambda kind, **kw: kw["summary"] and pushed.append(kw["conversation_id"]))
+    db = await restart()
+    assert (await _said(db, HOLDER), await _said(db, CHAT)) == ([_note(HOLDS, "job_interrupted")], [])
+    assert pushed == [HOLDER] and await _mine(db, job) == []
+
+
+@pytest.mark.parametrize("locale", runtime_messages.MESSAGES)
+async def test_what_a_woken_turn_is_to_do_is_told_to_the_model_and_shown_nowhere(runs, restart, monkeypatch, locale):  # noqa: F811
+    """Its card, the island, the run list, the budget note and the note of a restart that cut it name it in his language."""
+    async def his_language():
+        return locale
+    monkeypatch.setattr(runtime_messages, "selected_locale", his_language)
+    title, frames, shown = runtime_messages.render("command_ended_goal", locale), [], []
+    model = _Model({title: _steps(final="It failed.")})
+    model.hold[title] = asyncio.Event()
+    monkeypatch.setattr("server.orchestrator.tool_loop._get_adapter", lambda: model)
+    monkeypatch.setattr(desktop_status, "push", lambda kind, **kw: shown.append(kw.get("title")))
+    real = desktop_status.working
+    monkeypatch.setattr(desktop_status, "working", lambda cid, **kw: shown.append(kw["title"]) or real(cid, **kw))
+    run_registry.attach_sink(CHAT, frames.append)
+    try:
+        job = await _by_a_commands_end(runs, monkeypatch)
+        await _wait(lambda: model.requests[title])
+        asked = str(model.requests[title][0]["user"])
+        assert background_tasks.WOKEN in asked and "It ended." in asked
+        db = await restart()                                                    # it had begun, so it is told
+        assert await _said(db, CHAT) == [
+            (runtime_messages.render("job_interrupted", locale, goal=title), "interrupted")]
+        [run], [spec] = await _rows(db, Run, Run.conversation_id == CHAT), await _rows(
+            db, TaskRevision, TaskRevision.task_id == job.job_id)
+        assert (run.user_message, spec.spec["instruction"], job.goal) == (title, title, title)
+        assert title in await background_jobs._budget_note(job) and shown and set(shown) == {title}
+        assert any(frame.get("goal") == title for frame in frames)
+        assert background_tasks.WOKEN not in str(frames)
+    finally:
+        run_registry.detach_sink(CHAT, frames.append)
 
 
 async def test_an_accepted_suggestion_stays_accepted_and_its_conversation_says_what_became_of_it(runs, full, restart, monkeypatch):  # noqa: F811

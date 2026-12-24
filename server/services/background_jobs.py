@@ -101,8 +101,9 @@ class Job:
     # SUB4: a summary turn's reports, each framed as outside content: given to the model after the goal, never stored
     # as the goal (the card and the task show the goal).
     reports: str | None = field(default=None, repr=False)
-    # What a tool said (a background command's end), given to the model after the goal like `reports`: never stored.
+    # What only the model is told (how a background command ended), after the goal like `reports`: never stored.
     aside: str | None = field(default=None, repr=False)
+    wait_told: bool = field(default=True, repr=False)     # a restart while it waits is told of (`_write_down`)
     runs: set[int] = field(default_factory=set, repr=False)       # every run it made, the first to the one at work
     results: dict = field(default_factory=dict)   # check_id -> status
     # INB9-a: its last validation report (codes, the file a check found), for the acceptance sheet.
@@ -301,7 +302,8 @@ def sub_session_turns(conversation_id: str) -> set[asyncio.Task]:
 
 async def start(conversation_id: str, goal: str, criteria: list[dict], *,
                 outside_seen: bool | Callable[[], bool], origin: str = "mac", parent_id: str | None = None,
-                reports: str | None = None, aside: str | None = None, by_run: int | None = None) -> Job:
+                reports: str | None = None, aside: str | None = None, by_run: int | None = None,
+                wait_told: bool = True) -> Job:
     """S64-0: the job runs in a clean context, but its goal is someone's words, and every caller
     says whether they may carry outside content. A turn passes `untrusted.turn_so_far()`, asked
     when the job gets its slot: a queued job reads the history after that turn may have read more.
@@ -310,12 +312,13 @@ async def start(conversation_id: str, goal: str, criteria: list[dict], *,
     summary turn (`sub_sessions`), its id marked so its spend counts in its tree after a restart too. SUB5b: any job
     in a sub-session is the sub-session's, whoever starts it (an accepted Inbox follow-up): its parent is read from
     the stored kind (`sub_sessions.placement`). `by_run`: the run this is started for, None when a person or the app
-    starts it; from `execution_context` or that run's own record, never from a text."""
+    starts it; from `execution_context` or that run's own record, never from a text. `goal` is shown to the user as it
+    is, so what only the model is to read goes in `aside`."""
     _goal(goal)                     # refused before the placement read writes anything
     from server.services import sub_sessions
     placed = await sub_sessions.placement(conversation_id)
     return start_placed(conversation_id, goal, criteria, placed, outside_seen=outside_seen, origin=origin,
-                        parent_id=parent_id, reports=reports, aside=aside, by_run=by_run)
+                        parent_id=parent_id, reports=reports, aside=aside, by_run=by_run, wait_told=wait_told)
 
 
 def _goal(goal: str) -> str:
@@ -327,7 +330,8 @@ def _goal(goal: str) -> str:
 
 def start_placed(conversation_id: str, goal: str, criteria: list[dict], placed: tuple[str | None, str | None], *,
                  outside_seen: bool | Callable[[], bool], origin: str = "mac", parent_id: str | None = None,
-                 reports: str | None = None, aside: str | None = None, by_run: int | None = None) -> Job:
+                 reports: str | None = None, aside: str | None = None, by_run: int | None = None,
+                 wait_told: bool = True) -> Job:
     """`start` once its `sub_sessions.placement` is read. Not async, so nothing can come between a caller's last
     check and the job's registration: SUB5a's `sub_sessions.start` reads the placement, checks the stop, then calls
     this, so a stop either refuses it or finds its job (`stop_tree`)."""
@@ -339,7 +343,8 @@ def start_placed(conversation_id: str, goal: str, criteria: list[dict], placed: 
               conversation_id=conversation_id, goal=goal, acceptance=criteria_to_acceptance(criteria),
               origin="phone" if origin == "phone" else "mac",
               outside_seen=True if outside_seen is None else outside_seen,   # None: nobody knows
-              parent_id=parent_id or stored_parent, commander=commander, reports=reports, aside=aside)
+              parent_id=parent_id or stored_parent, commander=commander, reports=reports, aside=aside,
+              wait_told=wait_told)
     _forget_old_finished()
     _jobs[job.job_id] = job
     # A clean context: the job must not inherit the starting turn's task,
@@ -464,7 +469,8 @@ async def _run(job: Job) -> None:
     try:
         if job.goal_spec is None:
             async with _line:
-                await _write_down(job)
+                if job.wait_told:
+                    await _write_down(job)
             if job.stopped_at is not None:      # a second stop can end that write with the database's own error
                 raise asyncio.CancelledError
         async with _slots:

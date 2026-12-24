@@ -500,7 +500,7 @@ async def test_a_result_is_marked_the_same_in_its_call_and_after_a_hand_back(
     monkeypatch.setattr(background_tasks, "_wake", WAKE)
     woken = []
 
-    async def job(_conversation, _goal, _files, *, outside_seen, aside, by_run):
+    async def job(_conversation, _goal, _files, *, outside_seen, aside, **_kw):
         woken.append({"outside": outside_seen, "framed": untrusted.DELIM_OPEN in aside,
                       "offline": f"{how}." in aside if how else "network off" in aside})
     monkeypatch.setattr(background_jobs, "start", job)
