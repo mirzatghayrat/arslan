@@ -608,6 +608,15 @@ async def _shutdown_services(app: FastAPI) -> None:
         logger.warning("proactive loop stop failed (non-fatal): %s", exc)
 
     try:
+        from server.services import background_tasks as _background_tasks
+
+        await _background_tasks.stop_all()      # L6 (#1266): before the proxy they reach out through, and
+        #   before the supervisor, or a server on trial would seem to have failed it
+    except Exception as exc:  # noqa: BLE001 — must never block shutdown
+        cleanup_complete = False
+        logger.warning("background commands not stopped (non-fatal): %s", exc)
+
+    try:
         from server.mcp.supervisor import supervisor as _mcp_supervisor
 
         await _mcp_supervisor.stop()          # before aclose_all: no retry may reopen a session
@@ -617,13 +626,6 @@ async def _shutdown_services(app: FastAPI) -> None:
 
     from server.api import browser as _browser_api
     await _browser_api.shutdown()
-    try:
-        from server.services import background_tasks as _background_tasks
-
-        await _background_tasks.stop_all()      # L6 (#1266): before the proxy they reach out through
-    except Exception as exc:  # noqa: BLE001 — must never block shutdown
-        cleanup_complete = False
-        logger.warning("background commands not stopped (non-fatal): %s", exc)
     from server.services import sandbox_proxy as _sandbox_proxy
     await _sandbox_proxy.shutdown()          # SBX-6: the commands' local proxy
     from server.mcp.session import manager as _mcp_manager

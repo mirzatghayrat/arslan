@@ -322,6 +322,41 @@ async def test_one_that_had_failed_when_the_server_died_is_told_as_failed(adding
     assert await _off() and record() == []
 
 
+async def test_a_quit_in_the_trial_stops_it_before_the_supervisor(adding, monkeypatch):
+    """Stopped after it, the trial saw its server go, and that was recorded as a trial it failed."""
+    from types import SimpleNamespace
+
+    from server import main
+    from server.api import browser
+    from server.mcp.session import manager
+    from server.services import proactive_service, sandbox_proxy, scheduler
+    gone = asyncio.Event()
+
+    async def trial(_server_id):
+        await gone.wait()
+        return StartResult("failed", last_error="Connection closed")
+
+    async def stop():
+        gone.set()
+
+    async def slow():
+        await asyncio.sleep(0.3)
+
+    async def nothing():
+        return None
+    monkeypatch.setattr(supervisor, "restart", trial)
+    monkeypatch.setattr(supervisor, "stop", stop)
+    monkeypatch.setattr(browser, "shutdown", slow)
+    for owner, name in ((scheduler, "stop"), (proactive_service, "stop"), (sandbox_proxy, "shutdown"),
+                        (manager, "aclose_all")):
+        monkeypatch.setattr(owner, name, nothing)
+    monkeypatch.setattr(main, "engine", SimpleNamespace(dispose=nothing))
+    await _turn(adding, Model([PROPOSE]))
+    await main._shutdown_services(SimpleNamespace(state=SimpleNamespace(shutdown_complete=False)))
+    [row] = await _all(db_session.AsyncSessionLocal, CapabilitySource)
+    assert row.error == "interrupted" and await _gone()
+
+
 async def test_erasing_the_runs_details_takes_its_words_and_leaves_the_capability(adding):
     await _reply(adding, Model([PROPOSE]))
     task = background_tasks.get("b1")
