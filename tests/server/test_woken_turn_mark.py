@@ -11,14 +11,16 @@ from sqlalchemy import select
 
 from server.db import session as db_session
 from server.db.models import ArslanMessage, Run
-from server.orchestrator import memory, turn_tools, untrusted
+from server.orchestrator import arslan, memory, tool_loop, turn_tools, untrusted
 from server.registry import executors
-from server.services import background_jobs, background_tasks, host_run, net_policy, run_registry
+from server.services import (background_jobs, background_tasks, host_run, judgment, net_policy, run_registry,
+                             sub_sessions)
 from tests.server.test_background_tasks_1266 import CONV, _ended, wired  # noqa: F401 — a fixture
 from tests.server.test_slow_commands import Model, quick, results, turn  # noqa: F401 — a fixture
 
 #: `wired` replaces them.
 REAL = {name: getattr(background_tasks, name) for name in ("_post", "_wake", "_idle", "begin")}
+START_JOB = background_jobs.start
 READ = ("web_extract", {"url": "https://ferry.test/a"})
 SITE = "tideline.example.net"
 ECHO = f"echo {SITE}"
@@ -246,6 +248,73 @@ async def test_in_a_job_or_a_sub_session_it_is_the_same_and_nothing_is_woken(cha
     finally:
         background_jobs._inside_job.reset(token)
     assert background_tasks.get("b1").unattended and marked(await told()) is outside and chat == []
+
+
+# ── a job's answer is no reply yet: its report is posted after the goal's check, or never ──────────────────────────
+
+@pytest.fixture
+def judged(chat, monkeypatch):
+    """Real jobs, held where their answer is there and the check of their goal is not."""
+    background_jobs._reset_for_tests()
+    reached, go = asyncio.Event(), asyncio.Event()
+
+    async def judge(point, *_args, **_kwargs):
+        if point.startswith("job.accomplished"):
+            reached.set()
+            await go.wait()
+
+    async def tools():
+        return [{"key": key, "description": key} for key in ("run_command", "process", "web_extract")]
+    monkeypatch.setattr(judgment, "judge", judge)
+    monkeypatch.setattr(arslan, "_background_tools", tools)
+    monkeypatch.setattr(arslan, "_sub_session_tools", tools)
+
+    async def start(kind, *replies):
+        monkeypatch.setattr(tool_loop, "_get_adapter", lambda *_a: Model(*replies))
+        if kind == "job":
+            job = await START_JOB(CONV, "Look the timetable up", [], outside_seen=False)
+        else:
+            child = await sub_sessions.start(CONV, "Look the timetable up", outside_seen=False)
+            [job] = background_jobs.jobs_for(child)
+        for _ in range(1000):
+            if reached.is_set() or job.task.done():
+                break
+            await asyncio.sleep(0.01)
+        assert reached.is_set() and not job.task.done(), (job.outcome, job.detail)
+        return job
+    start.go = go
+    yield start
+    go.set()
+    background_jobs._reset_for_tests()
+
+
+async def _next(conversation_id, *replies):
+    history = (await memory.assemble_working_context(conversation_id))["history"]
+    return await turn(Model(*replies), history=history, conversation_id=conversation_id)
+
+
+@pytest.mark.parametrize("kind", ["job", "sub-session"])
+@pytest.mark.parametrize("steps, outside", [([[READ], [command(f"{ECHO}; sleep 30")]], True),
+                                            ([[command(f"{ECHO}; sleep 30")]], False)], ids=["marked", "clean"])
+async def test_a_chat_turn_while_a_jobs_answer_is_checked_reads_its_command_by_the_jobs_mark(
+        judged, kind, steps, outside):
+    job = await judged(kind, *steps, "It runs.")
+    for _ in range(200):
+        if SITE in background_tasks._tail(background_tasks.get("b1")):
+            break
+        await asyncio.sleep(0.01)
+    out = await _next(job.conversation_id, [("process", {"action": "read", "id": "b1"})], "Seen.")
+    assert SITE in str(results(out, "process")) and out["external_seen"] is outside
+
+
+@pytest.mark.parametrize("kind", ["job", "sub-session"])
+@pytest.mark.parametrize("steps, outside", [([[READ], [command()]], True), ([[command()]], False)], ids=["marked", "clean"])
+async def test_a_job_stopped_while_its_answer_is_checked_leaves_its_mark_on_its_command(judged, kind, steps, outside):
+    job = await judged(kind, *steps, "It runs.")
+    assert background_jobs.stop(job.conversation_id, job.job_id)
+    await asyncio.wait({job.task}, timeout=10)
+    assert job.task.done() and marked(await told()) is outside
+    assert (await _next(job.conversation_id, "Hello."))["external_seen"] is outside
 
 
 # ── a restart ───────────────────────────────────────────────────────────────────────────────────────────────────────

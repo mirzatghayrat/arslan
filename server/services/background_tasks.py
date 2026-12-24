@@ -869,10 +869,12 @@ def over(run_id: int, *, answered: bool) -> None:
     """This run is over. A command whose end one of its waits returned was told by its answer; with none (an error, a
     stop, Arslan's own closing text), nobody was told, so the message is posted after all, once, and wakes no turn.
     Until here it stays on record, so a crash loses it neither (`tell_left`). And what this run started is from outside
-    or not from now on (`Task.outside`); an end that was told meanwhile is framed as that says."""
+    or not from now on (`Task.outside`); an end that was told meanwhile is framed as that says. A job's answer carries
+    no mark yet: it is posted once its goal was checked, and never when the job is stopped before."""
+    from server.services import background_jobs
     if mine := [task for task in _tasks.values() if task.run_id == run_id and task.outside is None]:
         for task in mine:
-            task.outside = not answered and task.seen()
+            task.outside = (not answered or background_jobs.inside_job()) and task.seen()
             if task.said is not None and task.said[1] != task.outside:
                 _apart(_frame_again(task))
         _write_records()
