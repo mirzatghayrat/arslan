@@ -29,6 +29,7 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
                        "budget_closing_changed": {"files"},
                        "budget_closing_changed_only": {"reason", "files", "sources"},
                        "turn_long": {"minutes"},   # K4b
+                       "budget_wrap_up": {"reason"},
                        "basic_mode": {"options", "provider"},   # v0.1.66: a 403 on newer request options
                        "model_access_named": {"model", "provider"},
                        "model_missing_named": {"model", "provider"}, "provider_said": {"text"},

@@ -6,6 +6,8 @@
   to a few hundred tokens, a thinking model spent them on reasoning, and the answer came back empty).
 - How large the current context is never stops a run (it only decides compaction, K2).
 """
+from dataclasses import asdict
+
 import httpx
 
 from arslan import execution_budget as eb
@@ -13,14 +15,14 @@ from arslan.llm import usage_sink
 from arslan.llm.usage_weight import charged_tokens
 from tests.llm.test_k1b_anthropic_context import END
 
-STANDARD = eb.Limits(model_requests=120, tool_calls=80, tokens=600_000, wall_seconds=1800)
+STANDARD = eb.Limits(model_requests=120, tool_calls=80, tokens=1_200_000, wall_seconds=1800)
 
 
 def test_chat_turns_and_background_jobs_get_one_set_of_limits():
     budget = eb.run_budget()
     assert budget.soft == eb.tier_limits("standard") == eb.Limits() == STANDARD
     assert (budget.limits.model_requests, budget.limits.tool_calls, budget.limits.tokens,
-            budget.limits.wall_seconds) == (180, 120, 900_000, 2700)
+            budget.limits.wall_seconds) == (180, 120, 1_800_000, 2700)
     with eb.scope() as scoped:
         assert scoped.soft == STANDARD and scoped.limits == budget.limits
     for gone in ("turn_budget", "job_budget", "job_limits", "configured_limits", "JOB_TIERS"):
@@ -31,6 +33,40 @@ def test_a_task_made_through_the_api_gets_the_same_default_limits():
     """Q10: BudgetSpec (a task created through the API) mirrors the one set of limits."""
     from arslan.companion.contracts import BudgetSpec
     assert BudgetSpec().to_native() == eb.Limits() == STANDARD
+
+
+def _saved_before(**used):
+    """A standard run's budget as v0.1.68 saved it: 600k tokens, 900k the hard stop."""
+    soft = {**asdict(STANDARD), "tokens": 600_000}
+    hard = {**soft, "model_requests": 180, "tool_calls": 120, "tokens": 900_000, "wall_seconds": 2700.0}
+    return {"id": "old", "limits": hard, "soft_limits": soft, "stop_reason": None,
+            "used": {"model_requests": 5, "tool_calls": 4, "tokens": 0, "artifact_bytes": 0, "wall_seconds": 9.0, **used}}
+
+
+def test_a_budget_saved_before_the_token_limits_doubled_keeps_its_own():
+    from arslan.companion.contracts import BudgetSpec
+    saved = _saved_before(tokens=600_000)
+    spec = BudgetSpec.model_validate(saved["limits"])            # its task row's own, saved with every number
+    for restored in (eb.Budget.from_snapshot(saved), eb.Budget.from_snapshot(saved, limits=spec.to_native()),
+                     eb.Budget.from_snapshot(saved, limits=eb.run_budget().limits)):
+        assert (restored.soft.tokens, restored.limits.tokens) == (600_000, 900_000)
+        assert restored.soft_limit_reached() == "tokens"
+        restored.check_request()                                 # wrapping up, not stopped
+        assert restored.snapshot()["limits"] == saved["limits"]
+
+
+def test_a_lower_ceiling_lowers_the_wrap_up_point_with_it():
+    """A goal set before the token limits doubled and resumed after gets a new budget under its task's own ceiling
+    (900k): it must still wrap up before that stops it."""
+    old = eb.Limits(**_saved_before()["limits"])
+    resumed = eb.Budget.from_snapshot(eb.run_budget().snapshot(), limits=old)
+    assert resumed.limits.tokens == 900_000 and resumed.soft.tokens == 600_000
+    assert (resumed.soft.model_requests, resumed.soft.tool_calls, resumed.soft.wall_seconds) == (120, 80, 1800)
+    least = eb.Budget.from_snapshot(eb.run_budget().snapshot(), limits=eb.Limits(tool_calls=1))
+    assert least.soft.tool_calls == 1                            # never a limit of zero
+    same = eb.run_budget("ample")
+    kept = eb.Budget.from_snapshot(same.snapshot(), limits=same.limits)
+    assert kept.soft == same.soft and kept.limits == same.limits
 
 
 def test_every_tier_is_a_wrap_up_point_with_a_hard_stop_half_again_above_it():

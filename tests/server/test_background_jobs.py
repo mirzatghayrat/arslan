@@ -13,11 +13,11 @@ from sqlalchemy import select
 
 from arslan.execution_budget import current as current_budget
 from arslan.models import LLMResponse
-from server.db.models import ArslanMessage, CompanionTask
+from server.db.models import ArslanMessage, CompanionTask, RunStep
 from server.orchestrator import tool_loop
 from server.registry.task_tools import StartBackgroundWorkExecutor
-from server.services import (approvals, background_jobs, permissions, desktop_status, personal_context as pc, run_registry,
-                             runtime_messages,
+from server.services import (approvals, background_jobs, permissions, desktop_status, personal_context as pc, run_process,
+                             run_registry, runtime_messages,
                              task_context, task_service)
 
 CID = "conv-bg"
@@ -552,7 +552,7 @@ def test_one_set_of_tiers_for_turns_and_jobs_and_unknown_falls_back_to_standard(
     from arslan.execution_budget import Limits, tier_limits
     standard = tier_limits("standard")
     assert (standard.model_requests, standard.tool_calls, standard.tokens, standard.wall_seconds) == (
-        120, 80, 600_000, 1800)
+        120, 80, 1_200_000, 1800)
     assert Limits() == standard                            # K4a: a chat turn gets the same limits
     assert tier_limits("lean").tool_calls < standard.tool_calls < tier_limits("ample").tool_calls
     assert tier_limits("bogus") == standard
@@ -612,6 +612,12 @@ async def test_reaching_the_tier_wraps_up_and_delivers_instead_of_stopping(execu
     assert job.outcome == "done" and job.budget_stop is None
     await _wait(lambda: any(f.get("type") == "message" for f in frames))
     assert PHRASE in next(f for f in frames if f.get("type") == "message")["content"]
+    # Its steps say once that it reached the budget and which limit, live and in the stored run.
+    line = runtime_messages.render("budget_wrap_up", "en", reason="tool calls")
+    assert [f["text"] for f in frames if f.get("type") == "note"] == [line]
+    async with execution_db() as db:
+        steps = (await db.scalars(select(RunStep).where(RunStep.run_id == job.run_id).order_by(RunStep.seq))).all()
+    assert [e["text"] for e in run_process.entries(steps, raw=False) if e["kind"] == "note"] == [line]
 
 
 async def test_a_job_that_will_not_wrap_up_is_stopped_by_the_hard_limit_and_says_so(execution_db, active,

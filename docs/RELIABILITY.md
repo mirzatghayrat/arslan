@@ -28,7 +28,7 @@ app ignores them and runs on the tier chosen in Settings):
 | `ARSLAN_RUN_MAX_MODEL_REQUESTS` | 120 | Actual provider HTTP attempts, retries included |
 | `ARSLAN_RUN_MAX_TOOL_CALLS` | 80 | Tool admission attempts across all child work |
 | `ARSLAN_RUN_MAX_WALL_SECONDS` | 1800 | Whole-run deadline (a card waiting for you pauses it) |
-| `ARSLAN_RUN_MAX_TOKENS` | 600000 | Charged usage (cache reads at 0.1) gates the **next** request |
+| `ARSLAN_RUN_MAX_TOKENS` | 1200000 | Charged usage (cache reads at 0.1) gates the **next** request |
 | `ARSLAN_RUN_MAX_OUTPUT_TOKENS` | 131072 | Runaway guard on the output ceiling per request |
 | `ARSLAN_RUN_MAX_ARTIFACT_BYTES` | 104857600 | Cumulative exported artifact bytes |
 
