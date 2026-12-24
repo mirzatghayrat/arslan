@@ -63,7 +63,7 @@ def test_a_task_id_as_a_number_or_a_string_still_passes_the_check_before_dispatc
 
 
 def test_schemas_match_the_executors_required_arguments():
-    for key, required in {"search_files": ["query"], "schedule_task": ["name", "prompt", "when"],
+    for key, required in {"search_files": [], "schedule_task": ["name", "prompt", "when"],
                           "cancel_task": ["task_id"], "read_skill": ["key"], "ssh_probe": ["host"],
                           "ssh_run": ["host", "user", "command"], "enroll_node": ["host", "user", "name"],
                           "edit_file": ["path", "old_string", "new_string"]}.items():

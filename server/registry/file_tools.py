@@ -27,8 +27,10 @@ import re
 import subprocess
 import threading
 import time
+import unicodedata
 
 import logging
+from collections import deque
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -1192,8 +1194,11 @@ class ListDirExecutor:
 
 
 class SearchFilesExecutor:
-    """Plain-substring search, as Claude Code's Grep: in `path` (a folder or a file), else in the conversation's
-    working folder only; `glob` keeps the file names that match. The result always names what was searched.
+    """Two searches in one tool: for a text inside files (`query`), and for files and folders by their name (`glob`
+    alone: `_find_names`), which opens no file and, with no path, looks in every folder Arslan may read.
+
+    The text: a plain-substring search, as Claude Code's Grep: in `path` (a folder or a file), else in the
+    conversation's working folder only; `glob` keeps the file names that match. The result always names what was searched.
 
     beta.4: with no path it used to walk Desktop, Documents and Downloads before the working folder, under one global
     cap of 4000 files, so a big ~/Documents used the cap up and a string that is in the working folder came back as no
@@ -1208,10 +1213,10 @@ class SearchFilesExecutor:
 
     async def execute(self, args: dict) -> dict:
         query = (args.get("query") or "").strip()
-        if not query:
-            return {"ok": False, "error": "query is required"}
         glob = args.get("glob")
         glob = glob.strip() if isinstance(glob, str) and glob.strip() else None
+        if not query and not glob:
+            return {"ok": False, "error": "give glob (a part of a file's name) or query (a text inside files)"}
         if glob and (bad := _glob_error(_glob_patterns(glob))):
             return {"ok": False, "error": bad}
         roots, base = await _read_ctx()
@@ -1231,18 +1236,55 @@ class SearchFilesExecutor:
                 return _refusal(exc)
             if not top.exists():
                 return {"ok": False, "error": f"not found: {_home_rel(top)}"}
+            if not query and not top.is_dir():
+                return {"ok": False, "error": f"{_home_rel(top)} is a file; path is the folder to look in"}
+        elif not query:
+            top = None                                       # every readable folder, the working folder first
         elif base is not None:
             top = base                                       # the working folder only, as Claude Code's Grep
         else:
             return {"ok": False, "error": "there is no working folder to search; pass path (e.g. ~/Documents)"}
+        if not query:
+            tops = [top] if top else list(dict.fromkeys([*([base] if base else []), *roots]))
+            stop = threading.Event()
+            try:
+                return {"ok": True, "glob": glob,
+                        **await asyncio.to_thread(_find_names, glob, tops, roots, app_data, own, stop)}
+            finally:
+                stop.set()                                   # the call was stopped: its walk ends too
         result = await asyncio.to_thread(_search, query, glob, top, roots, app_data, own)
         return {"ok": True, "query": query, **({"glob": glob} if glob else {}), **result}
 
 
+_WILDCARD = re.compile(r"[*?\[{]")
+#: Left out or made plain when names are compared: the mark that asks for an emoji's colour form, and curly quotes.
+_PLAIN = {0xFE0E: None, 0xFE0F: None, 0x2018: "'", 0x2019: "'", 0x201C: '"', 0x201D: '"'}
+
+
+def _folded(path: str) -> str:
+    """A name, or a path of names, as names are compared: no difference of letter case, of the two forms an accent is
+    stored in, of full-width and ordinary characters. A `/` inside a name (the Finder shows a stored `:` as one, and a
+    full-width one folds to it) is `:` here, so a `/` always parts two names."""
+    if path.isascii():
+        return path.lower()
+    return "/".join(unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", name.translate(_PLAIN)).casefold())
+                    .replace("/", ":") for name in path.split("/"))
+
+
+def _holds(path: str, words: str) -> bool:
+    """Whether the name at the end of `path` holds `words`, or, when they have a `/`, the path does with their last part
+    in that name (both `_folded`)."""
+    if words.replace("/", ":") in path.rsplit("/", 1)[-1]:
+        return True
+    return "/" in words and path.rfind(words) + len(words) > path.rfind("/") and words in path
+
+
 def _glob_patterns(glob: str) -> list[str]:
-    """`*.{py,ts}` → `*.py`, `*.ts` (one level of braces, as people write them); several may be given with spaces."""
+    """`*.{py,ts}` → `*.py`, `*.ts` (one level of braces, as people write them). The whole of it is a pattern, spaces
+    included (`Q3 deck*`); several may be given with spaces when each has a wildcard (`*.py *.ts`)."""
     out: list[str] = []
-    for part in glob.split():
+    parts = glob.split()
+    for part in [glob, *(parts if len(parts) > 1 and all(map(_WILDCARD.search, parts)) else [])]:
         head, sep, rest = part.partition("{")
         body, sep2, tail = rest.partition("}")
         if sep and sep2:
@@ -1254,10 +1296,12 @@ def _glob_patterns(glob: str) -> list[str]:
 
 def _glob_error(patterns: list[str]) -> str | None:
     """Why a glob can't be used, or None. fnmatch reads any pattern (an empty range like `[z-a]` matches nothing), so
-    only what no file name could match is refused: an empty pattern or segment (`a//b`)."""
+    only what no file name could match is refused: an empty pattern or segment (`a//b`), a whole path."""
+    if patterns[0].startswith(("~/", "/Users/")):
+        return "glob is a name, not a place: pass the folder as path"
     for pat in patterns:
         body = pat.lstrip("/")
-        if not body or "" in body.rstrip("/").split("/"):
+        if not _folded(body) or "" in body.rstrip("/").split("/"):
             return f"invalid glob {pat!r}: an empty folder name"
     return None
 
@@ -1288,12 +1332,15 @@ def _segments_match(pats: list[str], parts: list[str]) -> bool:
 
 def _glob_ok(patterns: list[str] | None, rel: str) -> bool:
     """ripgrep's rule: a pattern with no `/` matches the file name anywhere; one with `/` the path from the top
-    (a leading `/` or `**/` included)."""
+    (a leading `/` or `**/` included). One with no wildcard is a part of the name (`_holds`)."""
     if not patterns:
         return True
     name = rel.rsplit("/", 1)[-1]
     for pat in patterns:
-        if "/" in pat:
+        if not _WILDCARD.search(pat):
+            if _holds(_folded(rel), _folded(pat.strip("/"))):
+                return True
+        elif "/" in pat:
             if _segments_match(pat.strip("/").split("/"), rel.split("/")):
                 return True
         elif fnmatch.fnmatchcase(name, pat):
@@ -1390,7 +1437,8 @@ def _rg_candidates(rg: str, query: str, top: Path, patterns, deadline: float, sk
             continue
         if rel.parts:
             cmd.append(f"--glob=!/{_glob_escape(rel.as_posix())}/")
-    cmd += [f"--glob={pat}" for pat in patterns or ()]
+    if all(map(_WILDCARD.search, patterns or ())):       # else `_rg_admitted` alone keeps the names that match
+        cmd += [f"--glob={pat}" for pat in patterns or ()]
     cmd += [f"--regexp={query}", "--", "."]
     seen: set[Path] = set()
     try:
@@ -1490,7 +1538,8 @@ def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> di
     rg = _rg_binary()
     creds = workspace_paths.CredentialList()        # #1113: read once for the whole search
     matches: list[dict] = []
-    files = read = 0
+    files = read = named = 0
+    words = _folded(query) if glob is None and rg is None else ""       # rule 7: names, only where the walk goes anyway
     stopped: str | None = None                   # why it stopped early: "matches" or "budget"
     if not top.is_dir():                         # `path` named one file (resolved: never a link)
         why = _not_searched(top)
@@ -1507,6 +1556,9 @@ def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> di
             if path is None or read >= MAX_SEARCH_BYTES or time.monotonic() > deadline:
                 stopped = "budget"
                 break
+            if (words and _holds(_folded(path.name), words) and not is_refused_name(path.name)
+                    and not path.is_symlink() and not creds.masked(path)):
+                named += 1
             found = _search_file(path, query, roots, app_data, creds)
             if found is None:
                 continue
@@ -1534,7 +1586,152 @@ def _search(query: str, glob: str | None, top: Path, roots, app_data, own) -> di
                        "not evidence of absence; pass a narrower path or a glob.")
     elif not matches:
         out["note"] = f"searched only {where}; pass path to search elsewhere."
+        if named:
+            out["note"] += (f" {named} file {'names there hold' if named > 1 else 'name there holds'} it: to see "
+                            f"{'them' if named > 1 else 'it'}, pass it as glob without query.")
     return out
+
+
+# ── search_files by name ─────────────────────────────────────────────────────
+
+MAX_NAMES = 100
+#: <sys/stat.h> SF_DATALESS: the file or folder is only in the cloud, and macOS fetches it when it is opened.
+_ONLY_IN_CLOUD = 0x40000000
+#: Folders the Finder shows as one file.
+_PACKAGE = re.compile(r"\.(app|bundle|plugin|kext|pkg|mpkg|prefpane|component|vst3?|saver|workflow|xcodeproj|xcworkspace"
+                      r"|playground|xcarchive|photoslibrary|photolibrary|aplibrary|tvlibrary|musiclibrary|imovielibrary"
+                      r"|fcpbundle|logicx|band|pages|numbers|key|rtfd|scriv|sparsebundle)$", re.I)
+
+
+def _find_names(glob: str, tops: list[Path], roots, app_data, own, stop: threading.Event) -> dict:
+    """Files and folders under `tops` whose name matches `glob`, the newest first. Off the event loop; no file is
+    opened. What list_dir may show, and no more: each top goes through its gate (`resolve_for_read`), each name through
+    `_listed`, and a closed folder (Arslan's own data, another app's, a listed credential) is neither named nor looked
+    in, by its identity. A folder is opened with no link on the way and must be the one that was listed. The nearest
+    folders first, each once, until `SEARCH_SECONDS` are over or `stop` is set."""
+    words = _folded(glob.strip("/"))
+    wild = [pat for pat in map(_folded, _glob_patterns(glob)) if _WILDCARD.search(pat)]
+    creds = workspace_paths.CredentialList()
+    apps = [folder for _, folder in app_data]
+    closed = workspace_paths.own_identities([*own, *apps]) | creds.ids | creds.identities
+    deadline = time.monotonic() + SEARCH_SECONDS
+    found: list[tuple[float, str, str, int | None]] = []           # last changed, path, kind, size
+    seen: set[tuple[int, int]] = set()
+    looked: list[str] = []
+    late: list[str] = []                                           # not reached in time
+    missed: list[str] = []
+    shut = cloud = 0
+
+    def over() -> bool:
+        return stop.is_set() or time.monotonic() > deadline
+
+    def look_in(fd: int, folder: Path, rel: str) -> list[tuple[Path, str, os.stat_result]] | None:
+        """The names in one open folder: what matches goes to `found`; the folders to look in next, None out of time."""
+        inner = []
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if over():
+                    return None
+                name, path = rel + _folded(entry.name), folder / entry.name
+                below = name.split("/", 1)[1]                      # `name` starts with the top folder's own
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                    package = is_dir and _PACKAGE.search(entry.name) is not None
+                    if ((_holds(name, words) or wild and (_glob_ok(wild, below) or _glob_ok(wild, name))) and not is_refused_name(entry.name)
+                            and not (is_dir and entry.name.startswith("."))
+                            and (shown := _listed(fd, entry.name, roots, own, closed, apps)) is not None):
+                        link = entry.is_symlink()                  # named, never followed: no kind or size of its target
+                        found.append((entry.stat(follow_symlinks=False).st_mtime, str(path),
+                                      "link" if link else "package" if package else shown["type"],
+                                      None if link else shown["size"]))
+                    if is_dir and not package and not _skipped_dir(entry.name):
+                        st = entry.stat(follow_symlinks=False)
+                        if (st.st_dev, st.st_ino) not in closed:
+                            inner.append((path, name + "/", st))
+                except OSError:                                    # gone since
+                    continue
+        return inner
+
+    for top in tops:
+        where = _home_rel(top)
+        try:
+            resolve_for_read(str(top), roots, app_data=app_data)
+            queue = deque([(top, _folded(top.name) + "/", os.stat(top, follow_symlinks=False))])
+        except (PathEscape, SecretFile):
+            continue                                               # a closed place: not even named
+        except OSError:
+            missed.append(f"{where} (couldn't be opened)")
+            continue
+        looked.append(where)
+        while queue:
+            folder, rel, listed = queue.popleft()
+            this = (listed.st_dev, listed.st_ino)
+            if this in seen:
+                if folder is top:
+                    looked.pop()                                   # inside a folder that was looked through
+                continue
+            if over():
+                late.append(where if folder is top else f"part of {where}")
+                if folder is top:
+                    looked.pop()
+                break
+            if getattr(listed, "st_flags", 0) & _ONLY_IN_CLOUD:
+                cloud += 1
+                continue
+            try:
+                fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | workspace_paths._NOFOLLOW_OPEN)
+                try:
+                    opened = os.fstat(fd)
+                    if (opened.st_dev, opened.st_ino) != this:
+                        continue                                   # not the folder that was listed
+                    seen.add(this)
+                    inner = look_in(fd, folder, rel)
+                finally:
+                    os.close(fd)
+            except OSError as exc:
+                if folder is top:
+                    looked.pop()
+                    missed.append(f"{where} (couldn't be opened)")
+                elif exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):          # gone or replaced since
+                    shut += 1
+                continue
+            if inner is None:
+                late.append(f"part of {where}")
+                break
+            queue.extend(inner)
+
+    if late:
+        missed.insert(0, f"{', '.join(late)} (out of time: pass path to look there)")
+    if shut:
+        missed.append(f"{shut} folder{'s' if shut > 1 else ''} that couldn't be opened")
+    if cloud:
+        missed.append(f"{cloud} folder{'s' if cloud > 1 else ''} kept only in the cloud")
+    note = "; ".join([*missed, "hidden, build and dependency folders, Library, private data, inside apps."])
+    return _newest(found, {"searched": looked, "complete": not missed, "note": f"Not looked in: {note}"})
+
+
+def _newest(found: list[tuple[float, str, str, int | None]], about: dict) -> dict:
+    """The result of a search by name: `MAX_NAMES` at most, and as many as one result holds for this turn's model, so
+    it isn't cut again on its way there (`tool_loop`); the note says how many there are when some are left out."""
+    from server.orchestrator import context_window
+    found.sort(key=lambda one: (-one[0], one[1]))
+    room = context_window.current().result_chars - len(json.dumps(about, ensure_ascii=False)) - 400
+    entries: list[dict] = []
+    for changed, path, kind, size in found[:MAX_NAMES]:
+        try:
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(changed))
+        except (OverflowError, ValueError, OSError):               # a time no calendar holds
+            when = None
+        entry = {"path": _home_rel(Path(path)), "type": kind, "size": size, "modified": when}
+        room -= len(json.dumps(entry, ensure_ascii=False)) + 2
+        if room < 0:
+            break
+        entries.append(entry)
+    cut = len(entries) < len(found)
+    if cut:
+        about["note"] = (f"The {len(entries)} newest of {len(found)}: a longer part of the name, or path, narrows it. "
+                         + about["note"])
+    return {"entries": entries, **about, "truncated": cut}
 
 
 class WriteFileExecutor:

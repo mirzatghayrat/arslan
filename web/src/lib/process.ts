@@ -195,6 +195,7 @@ const nameOf = (tool: string) => (tool.startsWith("mcp_") ? mcpName(tool) : tool
 function argOf(entry: Pick<ProcessEntry, "tool" | "argsSummary">): string {
   const word = WORDS[entry.tool ?? ""];
   let x = entry.tool === "run_command" ? liveCommand(entry.argsSummary) : word?.arg ? argValue(entry.argsSummary, word.arg) : "";
+  if (!x && entry.tool === "search_files") x = argValue(entry.argsSummary, "glob");      // a search by name
   if (x && word?.host) x = hostOf(x);
   x = x.split("\n")[0];
   return x.length > 60 ? `${x.slice(0, 57)}…` : x;

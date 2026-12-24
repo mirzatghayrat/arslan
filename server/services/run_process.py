@@ -140,7 +140,8 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
         if not unkept and not {"old_string", "new_string"} & args.keys():
             del out["diff"]["added"], out["diff"]["removed"]    # erased: how much it changed isn't known, which is not 0
     elif tool == "search_files":
-        out = {"view": "find", "query": _short(args.get("query") or "", 200), "count": _len(result, "matches")}
+        out = {"view": "find", "query": _short(args.get("query") or args.get("glob") or "", 200),
+               "count": _len(result, "matches", "entries")}
     elif tool in ("run_command", "ssh_run"):
         output = "\n".join(x for x in (result.get("stdout"), result.get("stderr"), result.get("output")) if x)
         out = {"view": "command", "command": _short(_shell(args), TEXT_CAP),

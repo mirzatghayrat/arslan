@@ -99,12 +99,12 @@ async def test_the_file_tools_the_rule_names_are_in_every_request_and_reach_the_
     assert GREEN_SUBDIRS                                     # the folders, not whether this machine has them
     for name in GREEN_SUBDIRS:
         assert name in answer_rules.WORK_TERMINAL and name in _run_command_description(), name
-    assert "glob" in tool_defs.SCHEMAS["search_files"]["properties"] and "(path, glob)" in answer_rules.WORK_TERMINAL
+    assert "glob" in tool_defs.SCHEMAS["search_files"]["properties"]
 
 
 def test_the_shell_stays_for_files_outside_the_file_tools_and_for_downloads():
     for text in (_run_command_description(), answer_rules.WORK_TERMINAL):
-        assert "find files by name" in text or "finding files by name" in text
+        assert "files by name" not in text                       # search_files finds them, in the folders it reads
         assert "outside those folders" in text or "files elsewhere" in text
         assert "downloads" in text and "APIs" in text
 

@@ -834,6 +834,18 @@ OPENERS = {
         'metadata of the path before the judged open, which decides; nothing of it is shown',
     ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.exists'):
         "whether the judged `path` is there, for a readable 'not found' (metadata only)",
+    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.is_dir'):
+        "whether the judged `path` is a folder, to look at names in it (metadata only)",
+    ('server/registry/file_tools.py', '_find_names', 'os.open'):
+        "held: O_NOFOLLOW(_ANY), folders only, and the one its judged parent listed (device and inode)",
+    ('server/registry/file_tools.py', '_find_names', 'os.stat'):
+        "the judged top folder's identity, which the opened one must have (metadata only)",
+    ('server/registry/file_tools.py', '_find_names.look_in', '.is_dir'):
+        "an entry's kind from scandir, no link followed (metadata only)",
+    ('server/registry/file_tools.py', '_find_names.look_in', '.stat'):
+        "an entry's time and identity from the judged folder's descriptor, no link followed (metadata only)",
+    ('server/registry/file_tools.py', '_find_names.look_in', 'os.scandir'):
+        "held: names from the folder's descriptor, opened and checked in _find_names",
     ('server/registry/file_tools.py', '_not_searched', '.stat'):
         "the judged named file's kind and size, to say why it is not searched (metadata only)",
     ('server/registry/file_tools.py', '_rg_candidates', 'subprocess.Popen'):
