@@ -52,27 +52,33 @@ that found it.
 
 8. A presentation is not a key. `*.key` is the name of a private key and of a Keynote file, and a name on that
    list is left out of every listing, so his decks are not found. One function, used by `list_dir` and by this
-   search alike, says that a `*.key` is a presentation and is listed, by what the folder says about it:
+   search alike, says that a `*.key` is a presentation and is listed, by what the folder says about it and with
+   nothing opened:
    - it is a folder (a package), or
-   - it is an ordinary file of 256 KB or more, which no private key is, or
-   - it is a smaller ordinary file that is on this Mac and begins with the four bytes every zip archive begins
-     with, as a Keynote file does and no key file in any usual form does. Those four bytes are all that is read,
-     through the listed folder, following no link; a file kept only in the cloud is not opened, since that would
-     fetch it.
+   - it is an ordinary file of 256 KB or more, which no private key is.
 
-   Anything else under that name stays out: a link, a small file that is no archive or cannot be opened, a small
-   file kept only in the cloud. Reading and writing stay closed under the name for all of them, and undo's
-   checkpoint still copies none, so nothing such a file holds comes out if the guess is wrong; its name does.
-   The refusal to read one that is listed says that Arslan cannot read a Keynote file, not that it is a secret.
-   SECURITY.md says it in one line.
+   It holds only when `*.key` is the one pattern of the list that the name matches, on the name as the list
+   compares it: `id_rsa_deck.key` stays out. Anything else under that name stays out too: a link, and an ordinary
+   file under 256 KB. So a small deck is still not found; the note of every search says, in fixed words, that
+   names a key file has are not shown, so the answer is "none shown" and not "there is none". The same function
+   gives both tools the kind, "package" for the folder.
 
-Tests, on an invented tree: a `*.key` folder, a large one and a small archive are listed and found, and a small
-one that begins as a key does, a link under that name and a small one marked as only in the cloud are not, the
-last without being opened; `read_file` refuses every one of them; a name found by a part of it, in another case,
-and in the other stored form; the newest first; the cap and its note; a closed folder, another app's data and
-Arslan's own data never listed; a link named and not followed; the budget's end names what was not reached;
-nothing is opened but under rule 8 (a file that cannot be read is still listed); the two calls of rule 6 set the
-record alike; the schema refuses a call with neither `query` nor `glob`.
+   What stays closed: reading and writing a `*.key` file, and undo's checkpoint copies none, so nothing such a
+   file holds comes out if the guess is wrong; its name does. A folder was never closed below its name, since
+   only the last name of a path is judged, and is not now: closing everything under a listed name would close a
+   Python environment in a folder called `.env`. The refusal to read a listed file says that Arslan cannot read
+   a Keynote file, not that it is a secret; that text is chosen only after every check of a closed place, and
+   only for a file that is listed, so it never tells whether a file exists where Arslan may not look.
+   SECURITY.md says it in one line. Not in this cut: Arslan's own window, the Changes view and attaching a file
+   still hide such a deck.
+
+Tests, on an invented tree: a `*.key` folder and a large file are listed and found by both tools with the same
+kind, and a small file, a link under that name and `id_rsa_deck.key` at any size are not; `read_file` refuses
+every file of them, with the Keynote text only for a listed one inside a readable folder; a name found by a part
+of it, in another case, and in the other stored form; the newest first; the cap and its note; a closed folder,
+another app's data and Arslan's own data never listed; a link named and not followed; the budget's end names
+what was not reached; nothing is opened (a file that cannot be read is still listed); the two calls of rule 6
+set the record alike; the schema refuses a call with neither `query` nor `glob`.
 
 ## 4. PR B: `read_file` reads a PDF and an Office file
 
