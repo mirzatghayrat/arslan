@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { fileToImagePayload, type ImagePayload } from "../lib/imagePayload";
-import { Plus, X, Loader2, FileText } from "lucide-react";
+import { Plus, X, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { INPUT_ACCEPT, INPUT_FORMATS, documentInputSupported, inputKind } from "../lib/inputFormats";
 import type { MessageAttachment } from "../types";
 import type { AttachmentDraft } from '../lib/composerDrafts';
+import FileIcon from './workbench/FileIcon';
 
 /**
  * In-composer attach UX (replaces the old AttachBar-above-input).
@@ -452,11 +453,11 @@ export function AttachChips({
   return (
     <div className="attach-chips">
       {attachments.map((a, i) => (
-        <span key={i} className={`attach-chip${a.kind === "image" ? " attach-chip--image" : ""}`}>
+        <span key={i} className="attach-chip">
           {a.kind === "image" && a.previewUrl ? (
             <img src={a.previewUrl} alt={a.name} className="attach-chip__thumb" />
           ) : (
-            <FileText className="w-3 h-3 shrink-0" />
+            <FileIcon name={a.name} size={18} />
           )}
           <span className="attach-chip__details">
           <span className="attach-chip__name" title={a.name}>{a.name}</span>
@@ -466,11 +467,11 @@ export function AttachChips({
                 // The disclosure the spec requires at the feed entry point: the
                 // user is about to send a picture to a CLOUD model and may well
                 // assume a local-first app reads it locally.
-                ? `· ${t("attach.image_goes_to_model")}`
+                ? t("attach.image_goes_to_model")
                 : a.ocr === "pending"
-                  ? `· ${t("attach.image_ocr_wait")}`
-                  : `· ${t("attach.image_unsendable")}`
-              : `· ${t("attach.chars", { n: a.chars })}${a.truncated ? t("attach.truncated") : ""}${a.inputKind === "video" ? ` · ${a.images?.length ? t("inputs.videoSamples", { count: a.images.length }) : t("inputs.videoMetadataOnly")}` : a.inputKind === "spreadsheet" ? ` · ${t("inputs.cachedValues")}` : a.inputKind === "presentation" ? ` · ${t("inputs.slideTextOnly")}` : ""}`}
+                  ? t("attach.image_ocr_wait")
+                  : t("attach.image_unsendable")
+              : `${t("attach.chars", { n: a.chars })}${a.truncated ? t("attach.truncated") : ""}${a.inputKind === "video" ? ` · ${a.images?.length ? t("inputs.videoSamples", { count: a.images.length }) : t("inputs.videoMetadataOnly")}` : a.inputKind === "spreadsheet" ? ` · ${t("inputs.cachedValues")}` : a.inputKind === "presentation" ? ` · ${t("inputs.slideTextOnly")}` : ""}`}
           </span>
           {a.inputKind === "video" && !a.images?.length && a.videoFrameStatus && (
             <span className="attach-chip__meta">
@@ -506,7 +507,7 @@ export function SentAttachments({ attachments }: { attachments?: MessageAttachme
           <img key={`${a.name}-${i}`} src={a.previewUrl} alt={a.name} className="sent-attachment__img" />
         ) : (
           <span key={`${a.name}-${i}`} className="sent-attachment__chip" title={a.name}>
-            <FileText className="w-3 h-3 shrink-0" />
+            <FileIcon name={a.name} size={10} />
             <span className="sent-attachment__details">
               <span className="sent-attachment__name">{a.name}</span>
               {a.extractionStatus && <span className="sent-attachment__status">{t(`attach.delivery_${a.extractionStatus}`)}</span>}
