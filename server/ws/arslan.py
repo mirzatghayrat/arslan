@@ -167,9 +167,9 @@ def message_source(frame: dict) -> str | None:
 
 
 def _files_apart(frame: dict) -> dict:
-    """A message as what the user said, with the lines about files from the phone in front of the attached material
-    (`arslan.split_files`): a file's name is outside content, whoever chose it. The window's too: its retry sends a
-    phone's message again as its own. `_whole`: the message as it came, to store and show."""
+    """A message as what the user said, with the first line about a file and everything after it in front of the attached
+    material (`arslan.split_files`): a file's name is outside content, whoever chose it. The window's too: its retry
+    sends a stored message again as its own. `_whole`: the message as it came, to store and show."""
     content = frame.get("content")
     said, files = arslan.split_files(content) if isinstance(content, str) else (content, "")
     if not files:

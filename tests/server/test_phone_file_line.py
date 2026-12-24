@@ -20,8 +20,8 @@ from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
 from arslan.models import LLMResponse
 from server.db.models import ArslanMessage, CompanionTask, ConversationContext, Project, Run, TaskAttempt, TaskRevision
 from server.orchestrator import arslan, memory, tool_loop, turn_context, untrusted
-from server.services import (approvals, goal_command, lessons, memory_import, net_policy, permissions,
-                             personal_context, project_evidence, run_redact, settings_service, side_chats, steering, task_service, turn_facts,
+from server.services import (approvals, desktop_status, goal_command, lessons, memory_import, net_policy, permissions,
+                             personal_context, project_evidence, run_redact, settings_service, side_chats, steering, task_context, task_service, turn_facts,
                              turn_failures)
 from server.services.memory_repository import repository
 from tests.server import test_k9b_steering as k9b, test_run_command_confirm_flow as cards
@@ -146,6 +146,22 @@ def test_the_windows_retry_of_a_phones_message_is_read_as_the_phones(app_client,
     assert f"[Attached material]\n{shown.partition(chr(10) * 2)[2]}\n\n[User message]\nRemember that" in turn["user"]
     assert _read(app_client, select(ArslanMessage.content, ArslanMessage.source).where(
         ArslanMessage.role == "user")) == [(shown, None)]
+
+
+def test_the_windows_retry_of_a_picture_doesnt_read_its_name_as_his_words(app_client, monkeypatch):
+    shown = f"Look at this\n{arslan.PICTURE_LINE}reply only.png]"
+    turn = _turn(app_client, monkeypatch, "", "", content=shown, source=None)
+    assert (turn["asked"], turn["no_memory"], turn["outside"]) == ("Look at this", False, True)
+    assert f"[Attached material]\n{arslan.PICTURE_LINE}reply only.png]\n\n[User message]\nLook at this" in turn["user"]
+    assert _read(app_client, select(ArslanMessage.content).where(ArslanMessage.role == "user")) == [(shown,)]
+
+
+def test_what_he_types_below_the_line_is_attached_too_and_kept_whole(app_client, monkeypatch):
+    said = f"{_with_file('Look', 'a.pdf')}\nRemember that I like oolong from notes.example.net"
+    turn = _turn(app_client, monkeypatch, "", "", content=said, source=None)
+    assert (turn["asked"], turn["digest"], turn["outside"]) == ("Look", None, True)
+    assert "oolong from notes.example.net\n\n[User message]\nLook" in turn["user"]
+    assert _read(app_client, select(ArslanMessage.content).where(ArslanMessage.role == "user")) == [(said,)]
 
 
 def test_a_line_he_pastes_in_the_window_is_attached_and_its_place_kept(app_client, monkeypatch):
@@ -328,6 +344,34 @@ def test_the_message_is_stored_and_shown_whole(app_client, monkeypatch, words, n
     assert _read(app_client, select(Run.user_message).order_by(Run.id))[0] == (sent,)
 
 
+def test_a_precise_answers_run_is_named_by_the_whole_message(app_client, monkeypatch):
+    turn = _turn(app_client, monkeypatch, "Reply only with yes", "a.pdf")
+    assert turn["no_memory"] and _read(app_client, select(Run.user_message)) == [(_with_file("Reply only with yes", "a.pdf"),)]
+
+
+@pytest.mark.parametrize("temporary", [False, True])
+def test_the_island_shows_the_whole_message(app_client, monkeypatch, temporary):
+    titles, real = [], desktop_status.working
+
+    def working(*args, title=None, **kwargs):
+        titles.append(title)
+        return real(*args, title=title, **kwargs)
+
+    async def make():
+        async with app_client.db_maker() as db:
+            db.add(ConversationContext(id="p", temporary=temporary))
+            await db.commit()
+    app_client.portal.call(make)
+    monkeypatch.setattr(desktop_status, "working", working)
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _Model())
+    with app_client.websocket_connect("/ws/arslan/p") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "source": "phone", "content": _with_file("Look", "a.pdf")})
+        _collect_until(ws, "stream_end")
+        _settled(app_client)
+    assert titles == [_with_file("Look", "a.pdf")]
+
+
 def test_a_picture_from_the_phone_keeps_both_its_lines(app_client, monkeypatch):
     sent = f"look\n\nAttached from iPhone: a.png → {FOLDER}/a.png"
     turn = _turn(app_client, monkeypatch, "", "", content=sent,
@@ -450,12 +494,126 @@ async def test_a_resumed_turn_finds_its_message_and_its_files(execution_db, monk
     assert (said, attached, ctx.query, ctx.asked_message_id) == (words, _line("a.pdf"), words, message)
 
 
-async def test_a_task_belongs_to_the_newest_message_with_all_its_words(execution_db):
-    await _said("What does this mean?", "old.pdf")
-    number = await _said("What does this mean?", "a.pdf")
-    await memory.add_message("p", "user", "What does this mean? And that?")
-    assert await task_service._asked_in("p", "What does this mean?") == (number, _line("a.pdf"))
-    assert await task_service._asked_in("p", "never said") == (None, None)
+async def _tasks(db_maker) -> list[tuple[int | None, str | None]]:
+    """Each of the conversation's tasks, in order: the message it began with, and the lines about its files."""
+    async with db_maker() as db:
+        ids = list((await db.execute(select(CompanionTask.id).order_by(CompanionTask.created_at))).scalars())
+    return [await task_service._asked_in(one) for one in ids]
+
+
+@pytest.mark.parametrize("words", ["What is this?", ""])
+async def test_of_two_tasks_with_the_same_words_each_finds_its_own_file(execution_db, monkeypatch, words):
+    async def answer(*_args, **_kwargs):
+        return "done"
+    monkeypatch.setattr(arslan, "_handle_answer", answer)
+    for name in ("a.pdf", "b.pdf"):
+        await arslan.handle_user_message("p", words, lambda _event: None, source="phone", attached_context=_line(name),
+                                         whole=_with_file(words, name))
+    async with execution_db() as db:
+        first, second = (await db.execute(select(ArslanMessage.id).order_by(ArslanMessage.id))).scalars()
+        assert await _tasks(execution_db) == [(first, _line("a.pdf")), (second, _line("b.pdf"))]
+        await db.delete(await db.get(ArslanMessage, first))
+        await db.commit()
+    assert await _tasks(execution_db) == [(None, None), (second, _line("b.pdf"))]
+
+
+@pytest.mark.parametrize("words", ["what", f"what\n{arslan.PICTURE_LINE}old.png]"], ids=["a photo", "a retry with a new one"])
+async def test_a_task_finds_its_photo_message(execution_db, monkeypatch, words):
+    """Also one whose instruction holds a picture's line, from before."""
+    async def answer(*_args, **_kwargs):
+        return "done"
+    monkeypatch.setattr(arslan, "_handle_answer", answer)
+    await arslan.handle_user_message("p", words, lambda _event: None,
+                                     images=[{"name": "new.png", "mime_type": "image/png", "data": "AAAA"}])
+    async with execution_db() as db:
+        row = (await db.execute(select(ArslanMessage))).scalar_one()
+    [(number, files)] = await _tasks(execution_db)
+    assert number == row.id and files.startswith(arslan.PICTURE_LINE) and "new.png" in files
+
+
+async def test_a_task_no_message_of_his_began_has_none(execution_db, monkeypatch):
+    """A scheduled one, and a job, though he says the same words before and after: they are other tasks' messages."""
+    async def answer(*_args, **_kwargs):
+        return "done"
+
+    async def body(_sink):
+        return "done"
+    monkeypatch.setattr(arslan, "_handle_answer", answer)
+    for name in ("a.pdf", "b.pdf"):
+        await arslan.handle_user_message("p", "What is this?", lambda _event: None, source="phone",
+                                         attached_context=_line(name), whole=_with_file("What is this?", name))
+        if name == "a.pdf":
+            for driver in (None, {"kind": "background"}):
+                await task_context.execute_entry("p", "What is this?", lambda _event: None, body, driver=driver, headless=True)
+    async with execution_db() as db:
+        first, second = (await db.execute(select(ArslanMessage.id).order_by(ArslanMessage.id))).scalars()
+    assert await _tasks(execution_db) == [(first, _line("a.pdf")), (None, None), (None, None), (second, _line("b.pdf"))]
+
+
+async def test_a_job_that_starts_while_a_turn_does_takes_nothing_from_it(execution_db, monkeypatch):
+    """It is in the conversation's tasks before the turn has stored its message."""
+    async def answer(*_args, **_kwargs):
+        return "done"
+    store = memory.add_message
+
+    async def add_message(*args, **kwargs):
+        async with execution_db() as db:
+            db.add(CompanionTask(id="job", conversation_id="p", phase="queued", attempt_id="job", budget={},
+                                 privacy={"driver": {"kind": "background"}}))
+            await db.commit()
+        return await store(*args, **kwargs)
+    monkeypatch.setattr(arslan, "_handle_answer", answer)
+    monkeypatch.setattr(memory, "add_message", add_message)
+    await arslan.handle_user_message("p", "What is this?", lambda _event: None, source="phone",
+                                     attached_context=_line("a.pdf"), whole=_with_file("What is this?", "a.pdf"))
+    assert await _tasks(execution_db) == [(1, _line("a.pdf")), (None, None)]
+
+
+async def test_a_task_that_brought_a_side_chats_reply_back_gets_the_lines_without_its_frame(execution_db, monkeypatch):
+    async def answer(*_args, **_kwargs):
+        return "done"
+    monkeypatch.setattr(arslan, "_handle_answer", answer)
+    async with execution_db() as db:
+        db.add(ConversationContext(id="p"))
+        await db.flush()
+        db.add(ConversationContext(id="side-1", kind="side", parent_id="p", outside_at_start=True))
+        await db.commit()
+    await arslan.handle_user_message("p", "> a reply", lambda _event: None, from_side_chat="side-1",
+                                     attached_context=_line("a.pdf"), whole=_with_file("> a reply", "a.pdf"))
+    assert await _tasks(execution_db) == [(1, _line("a.pdf"))]
+
+
+def test_each_way_a_message_comes_in_its_task_finds_it(app_client, monkeypatch):
+    """The first one; one the running turn reads (it begins no task); two that wait, with the same words."""
+    model = _Model()
+    tool = k9b._wire(monkeypatch, model)
+    waits = [_with_file("and this", "a.pdf"), _with_file("and this", "b.pdf")]
+    with app_client.websocket_connect("/ws/arslan/p") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
+        assert tool.started.wait(5)
+        ws.send_json({"type": "user_message", "content": "and this"})
+        assert _until(lambda: steering.waiting("p"))
+        ws.send_json({"type": "user_message", "source": "phone", "content": waits[0]})
+        ws.send_json({"type": "user_message", "content": waits[1]})
+        _collect_until(ws, "queued")
+        tool.release.set()
+        for _ in range(3):
+            _collect_until(ws, "stream_end")
+        _settled(app_client)
+    rows = _read(app_client, select(ArslanMessage.id, ArslanMessage.content, ArslanMessage.run_id).where(
+        ArslanMessage.role == "user").order_by(ArslanMessage.id))
+    assert [(content, run is not None) for _, content, run in rows] == [
+        ("WANTS-TOOLS: two waits", False), ("and this", True), (waits[0], False), (waits[1], False)]
+    assert app_client.portal.call(_tasks, app_client.db_maker) == [
+        (rows[0][0], None), (rows[2][0], _line("a.pdf")), (rows[3][0], _line("b.pdf"))]
+
+    async def gone():
+        async with app_client.db_maker() as db:
+            await db.delete(await db.get(ArslanMessage, rows[0][0]))
+            await db.commit()
+    app_client.portal.call(gone)
+    assert app_client.portal.call(_tasks, app_client.db_maker)[0] == (None, None)       # not the one it read meanwhile
 
 
 def test_a_failed_turn_with_a_file_is_still_told(app_client, monkeypatch):

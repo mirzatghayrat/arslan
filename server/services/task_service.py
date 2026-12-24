@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import asdict, replace
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from arslan import execution_checkpoint
 from arslan.companion.action_policy import ACCOUNT_ACTION_EFFECTS
@@ -25,7 +25,7 @@ from arslan.companion.contracts import ResourceRef, TaskSpec
 from arslan.execution_budget import Budget, BudgetExceeded, current as current_budget, run_budget, scope
 from arslan.execution_budget import paused as paused_budgets, running_clock
 from server.db import session as db_session
-from server.db.models import ArslanMessage, Run, Setting, TaskAttempt
+from server.db.models import ArslanMessage, CompanionTask, Run, Setting, TaskAttempt
 from server.registry import tool_defs
 from server.services import personal_context
 from server.services.task_repository import Progress, TaskError, encoded_action, repository
@@ -1485,8 +1485,9 @@ async def _launch(value, emit, body, *, progress=None, context=None):
             _active.pop(task_id, None)
 
 
-#: The instruction of a turn whose message was only files, without a word: a task needs one, and a file's name is none.
-ONLY_FILES = "The user sent only files, with no words."
+#: The instruction of a turn whose message has no words before its files' lines: a task needs one, and a file's name, or
+#: what stands below it, is none.
+ONLY_FILES = "The message has no words of its own beside its files."
 ANSWER_DELIVERED = {"id": "answer-delivered", "description": "An answer was delivered",
                     "evaluator": "deterministic", "rule": {"kind": "text", "minimum": 1}}
 
@@ -1738,19 +1739,28 @@ async def resume_entry(task_id, expected_version, conversation_id, instruction, 
         return await _launch(value, emit, body, progress=progress, context=ctx)
 
 
-async def _asked_in(conversation_id: str, instruction: str) -> tuple[int | None, str | None]:
-    """The newest stored message a task's instruction was typed in, and the lines about its files from the phone, if it
-    had any."""
-    from server.orchestrator.arslan import split_files, typed_text
+async def _asked_in(task_id: str) -> tuple[int | None, str | None]:
+    """The stored message a chat turn's task began with, and what of it is attached material (`arslan.split_files`), if
+    anything. Found by when it was stored, not by its words, which another task's message can have too: a turn stores its
+    message after its task starts and before the conversation's next turn does; one the turn read while it worked has a
+    `run_id`. (None, None) for a job and a scheduled run, which no message began, and when it is gone."""
+    from server.orchestrator.arslan import split_files
+    from server.services.side_chats import BACK_SOURCE
+    chat = CompanionTask.privacy["driver"]["kind"].as_string() == "host"
     async with db_session.AsyncSessionLocal() as db:
-        rows = (await db.execute(select(ArslanMessage.id, ArslanMessage.content).where(
-            ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user")
-            .order_by(ArslanMessage.id.desc()))).all()
-    for number, content in rows:
-        words = typed_text(content)
-        if instruction in (content, words) or (instruction == ONLY_FILES and not words.strip()):
-            return number, split_files(content)[1] or None
-    return None, None
+        task = (await db.execute(select(CompanionTask.conversation_id, CompanionTask.created_at).where(
+            CompanionTask.id == task_id, chat))).first()
+        if task is None:
+            return None, None
+        following = await db.scalar(select(func.min(CompanionTask.created_at)).where(
+            CompanionTask.conversation_id == task.conversation_id, CompanionTask.created_at > task.created_at, chat))
+        said = (await db.execute(select(ArslanMessage).where(
+            ArslanMessage.conversation_id == task.conversation_id, ArslanMessage.role == "user",
+            ArslanMessage.run_id.is_(None), ArslanMessage.timestamp >= task.created_at,
+            *([ArslanMessage.timestamp < following] if following else [])).limit(1))).scalar()
+    if said is None:
+        return None, None
+    return said.id, split_files(said.display_content if said.source == BACK_SOURCE else said.content)[1] or None
 
 
 async def resume_turn(task_id: str, expected_version: int, conversation_id: str, emit,
@@ -1762,7 +1772,7 @@ async def resume_turn(task_id: str, expected_version: int, conversation_id: str,
     spec = TaskSpec.model_validate(value["spec"])
     # Retrieval can use the original task text without recreating its old
     # explicit-save authority. load() above intentionally received no user text.
-    asked, files = await _asked_in(conversation_id, spec.instruction)
+    asked, files = await _asked_in(task_id)
     words = "" if spec.instruction == ONLY_FILES else arslan.split_files(spec.instruction)[0]
     ctx = replace(ctx, query=words, asked_message_id=asked)
     # Reference-only recovery: never treat a prior model's output as fresh user
