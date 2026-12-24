@@ -268,9 +268,32 @@ One store for lessons and experience notes instead of two goes on the W6 list.
 - **A spoken message** is read like a typed one: how a message came in is a field of its own and not the message's
   source, so nothing here changes when voice arrives.
 
-Open for cut 2, on this page before it is built: text he pasted into a message is read as his words today, before
-and after this cut. Once the field for how a message came in exists, only typed and spoken words are a source and
-pasted text is context; a message that holds both is the point still to settle.
+**For cut 2: whose words a message holds** (the field is built in v0.1.69 and read by nothing until cut 2). Text he
+pasted into a message is read as his words today, before and after cut 1. The rule from cut 2 on: his typed and spoken
+words are the source. Pasted text can be remembered only when his own words ask for it; it can never ask for itself.
+So "remember this address" with the address pasted under it saves the address as his, and a pasted page that says
+"remember" or "from now on" teaches nothing.
+
+What a message says of itself, stored with it:
+
+- *Typed*: all of it came from the keyboard. *Spoken*: it came from the speech button or a call; edited by keyboard
+  afterwards it stays spoken. Both are his words.
+- *Mixed*: his words with pieces that were put in: a paste, a drop, a quote or a path the app itself inserted. The
+  places of the pieces are stored as numbers, so no second copy of his words exists. The pieces are shown to the
+  reading as quoted material, the rest as his message. Every piece must have a place of its own in the final text; if
+  one has none, because he edited inside it, the whole message is pasted. A place is found by comparing the text
+  before and after, so a paste over a selection marks only the letters that differ ("8090" over "8080" marks the "9").
+  Cut 2 widens each place to the whole run of letters and digits it stands in before the text is shown to the reading,
+  so that no half word reads as his.
+- *Pasted*, and *not known*, which counts the same: context only. Older messages, a suggestion he sent as it was, and
+  what an undo brought back are on this side, also where the words were his.
+
+Limits, on purpose and named: a message from the iPhone counts as his words as today, until its app says how the text
+came in. Text he pasted and then changed counts as pasted, whole message. Whose voice a spoken message was is the
+question of the voice page, not of this field. And *typed* is believed only after a check in the real window: the
+system's dictation, its writing tools and a tool that types the clipboard for him may all look like a keyboard, which
+is the unsafe direction; that check is the first item of cut 2. A file or a picture sent along is never a source: its
+text is not part of the stored message.
 
 ## 10. Measured before each cut merges
 

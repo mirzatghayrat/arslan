@@ -300,6 +300,7 @@ export default function App() {
       ...(attached?.images?.length ? { images: attached.images } : {}),
       // SIDE-2 follow-up (PR 952): a quote brought back from this side chat is in it.
       ...sideChatField(opts),
+      ...opts?.cameIn,
     });
   }, [wsSend]);
 

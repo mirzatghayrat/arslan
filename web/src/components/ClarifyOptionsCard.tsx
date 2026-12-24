@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MessageCircleQuestion } from "lucide-react";
+import { noteInput, takeCameIn, type CameIn } from "../lib/cameIn";
 import { CardTile } from "./kit/CardTile";
 
 interface Props {
@@ -10,8 +11,8 @@ interface Props {
   options: { label: string; hint?: string }[];
   /** True once the user picked: the card folds into one line (one-shot; a re-click never re-sends). */
   answered?: boolean;
-  /** Called with the picked option's LABEL, or with the person's own words, sent as a normal user_message. */
-  onPick: (text: string) => void;
+  /** Called with the picked option's LABEL, or with the person's own words and how they came in, sent as a normal user_message. */
+  onPick: (text: string, cameIn?: CameIn) => void;
 }
 
 const ROW = "flex min-h-11 w-full items-center gap-3.5 rounded-[10px] px-2 py-1 text-left";
@@ -33,7 +34,8 @@ export default function ClarifyOptionsCard({ question, options, answered, onPick
   const titleId = useId();
   const [own, setOwn] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
-  const pick = (text: string) => { setPicked(text); onPick(text); };
+  const pick = (label: string) => { setPicked(label); onPick(label); };
+  const sendOwn = () => { const text = own.trim(); setPicked(text); onPick(text, takeCameIn(titleId, own)); };
 
   if (answered) {
     return (
@@ -65,9 +67,9 @@ export default function ClarifyOptionsCard({ question, options, answered, onPick
             </span>
           </button>
         ))}
-        <form className={`group ${ROW} focus-within:bg-fill`} onSubmit={(e) => { e.preventDefault(); if (own.trim()) pick(own.trim()); }}>
+        <form className={`group ${ROW} focus-within:bg-fill`} onSubmit={(e) => { e.preventDefault(); if (own.trim()) sendOwn(); }}>
           <Letter i={options.length} />
-          <input data-testid="clarify-own" value={own} onChange={(e) => setOwn(e.target.value)} placeholder={t("cards.question.own")}
+          <input data-testid="clarify-own" value={own} onChange={(e) => { noteInput(titleId, own, e); setOwn(e.target.value); }} placeholder={t("cards.question.own")}
             aria-label={t("cards.question.own")} enterKeyHint="send"
             // Enter that ends an input method's composition picks a word; it does not send.
             onKeyDown={(e) => { if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault(); }}

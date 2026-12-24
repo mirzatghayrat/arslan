@@ -59,7 +59,7 @@ describe("ClarifyOptionsCard (PA-3)", () => {
     expect(fireEvent.keyDown(own, { key: "Enter", isComposing: true })).toBe(false);     // held back, so the form is not submitted
     expect(fireEvent.keyDown(own, { key: "Enter" })).toBe(true);
     fireEvent.click(screen.getByTestId("clarify-own-send"));
-    expect(onPick.mock.calls).toEqual([["两个都要"]]);
+    expect(onPick.mock.calls.map(([text]) => text)).toEqual(["两个都要"]);
   });
 
   test("a letter answers from inside the card only, never while typing or with a modifier", () => {
