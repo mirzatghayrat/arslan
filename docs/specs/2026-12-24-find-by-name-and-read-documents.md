@@ -50,11 +50,29 @@ that found it.
    hold the query, if any, and how to ask for them. One line, no second walk when ripgrep listed the candidates:
    then it is left out.
 
-Tests, on an invented tree: a name found by a part of it, in another case, and in the other stored form; the
-newest first; the cap and its note; a closed folder, another app's data and Arslan's own data never listed; a
-link named and not followed; the budget's end names what was not reached; nothing is opened (a file that cannot
-be read is still listed); the two calls of rule 6 set the record alike; the schema refuses a call with neither
-`query` nor `glob`.
+8. A presentation is not a key. `*.key` is the name of a private key and of a Keynote file, and a name on that
+   list is left out of every listing, so his decks are not found. One function, used by `list_dir` and by this
+   search alike, says that a `*.key` is a presentation and is listed, by what the folder says about it:
+   - it is a folder (a package), or
+   - it is an ordinary file of 256 KB or more, which no private key is, or
+   - it is a smaller ordinary file that is on this Mac and begins with the four bytes every zip archive begins
+     with, as a Keynote file does and no key file in any usual form does. Those four bytes are all that is read,
+     through the listed folder, following no link; a file kept only in the cloud is not opened, since that would
+     fetch it.
+
+   Anything else under that name stays out: a link, a small file that is no archive or cannot be opened, a small
+   file kept only in the cloud. Reading and writing stay closed under the name for all of them, and undo's
+   checkpoint still copies none, so nothing such a file holds comes out if the guess is wrong; its name does.
+   The refusal to read one that is listed says that Arslan cannot read a Keynote file, not that it is a secret.
+   SECURITY.md says it in one line.
+
+Tests, on an invented tree: a `*.key` folder, a large one and a small archive are listed and found, and a small
+one that begins as a key does, a link under that name and a small one marked as only in the cloud are not, the
+last without being opened; `read_file` refuses every one of them; a name found by a part of it, in another case,
+and in the other stored form; the newest first; the cap and its note; a closed folder, another app's data and
+Arslan's own data never listed; a link named and not followed; the budget's end names what was not reached;
+nothing is opened but under rule 8 (a file that cannot be read is still listed); the two calls of rule 6 set the
+record alike; the schema refuses a call with neither `query` nor `glob`.
 
 ## 4. PR B: `read_file` reads a PDF and an Office file
 
