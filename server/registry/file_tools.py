@@ -54,6 +54,7 @@ from server.services.workspace_paths import (
 
 logger = logging.getLogger(__name__)
 
+THERE_NOW_CHARS = 2_000        # the lines a failed edit_file returns
 MAX_READ_CHARS = 40_000        # one file into context, tail-truncated
 MAX_ENTRIES = 400              # directory listing
 MAX_MATCHES = 60               # search hits
@@ -592,6 +593,38 @@ def _shown_part(text: str, limit: int) -> tuple[str, bool]:
     if cut != -1 and shown.find("\u27e9", cut) >= limit:
         return shown[:cut], True
     return shown[:limit], True
+
+
+def _line_of(text: str, at: int) -> int:
+    """The line (from 0, as read_file's `offset` counts them) that position `at` is on."""
+    return len((text[:at] + "x").splitlines()) - 1
+
+
+def _there_now(text: str, old: str, rel: str) -> dict:
+    """edit_file's answer when `old` isn't in the file: the lines that are there now, around the longest of its own that
+    is, for the next call to copy; none is there: read the file again."""
+    failed = f"'old_string' does not appear in {rel}"
+    wanted = old.splitlines()
+    for index in sorted(range(len(wanted)), key=lambda i: -len(wanted[i].strip()))[:20]:
+        at = text.find(wanted[index].strip()) if wanted[index].strip() else -1
+        if at >= 0:
+            lines = text.splitlines(keepends=True)
+            start = max(0, _line_of(text, at) - index - 3)
+            end = min(len(lines), start + len(wanted) + 6)
+            shown, cut = _shown_part("".join(lines[start:end]), THERE_NOW_CHARS)
+            return {"ok": False, "there_now": shown,
+                    "error": f"{failed}. `there_now` is what lines {start + 1}-{end} of {len(lines)} hold"
+                             f"{' (cut)' if cut else ''}: copy old_string from it, spaces and line endings included"}
+    return {"ok": False, "error": f"{failed}, nor does any line of it: read the file again with read_file"}
+
+
+def _which_lines(text: str, old: str, hits: int) -> str:
+    """"on lines 3, 40, 77": where `old`'s `hits` matches start, the first eight."""
+    found, at = [], -len(old)
+    for _ in range(min(hits, 8)):
+        at = text.index(old, at + len(old))
+        found.append(str(_line_of(text, at) + 1))
+    return f"on lines {', '.join(found)}" + (f" and {hits - 8} more" if hits > 8 else "")
 
 
 def _unshown(text: str) -> str:
@@ -1640,10 +1673,11 @@ class EditFileExecutor:
                 old, new = _unshown(old), _unshown(new)
             hits = text.count(old)
             if hits == 0:
-                return {"ok": False, "error": f"'old_string' does not appear in {_rel(path, root)}"}
+                return await asyncio.to_thread(_there_now, text, old, _rel(path, root))
             if hits > 1:
                 return {"ok": False,
-                        "error": f"'old_string' appears {hits} times in {_rel(path, root)}; "
+                        "error": f"'old_string' appears {hits} times in {_rel(path, root)}, "
+                                 f"{_which_lines(text, old, hits)}; "
                                  "give a longer, unique snippet so the right one is edited"}
             at = text.index(old)
             updated = text[:at] + new + text[at + len(old):]
