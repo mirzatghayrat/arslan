@@ -1170,6 +1170,31 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
     return result
 
 
+async def _store_end(conversation_id: str, result: dict, text: str, *, shown: str | None = None,
+                     asks: bool = False) -> int:
+    """The message a chat turn ends with: stored here only, from what the loop returned, so no ending forgets the mark
+    of a turn that read outside content. K2: the block with it and the turn's tools rides after the text in `content`
+    (the model's history); display_content keeps what the user saw (`shown`, or `text`). None for an empty reply: readers
+    fall back to `content` when display_content is empty, and would show it. A turn that ends on a question (`asks`)
+    keeps the mark alone, and no run."""
+    outside, columns = result.get("external_seen") is True, {}
+    if asks:
+        block = turn_tools.MARK_ALONE if outside else ""
+    else:
+        from server.services import execution_context
+        block = turn_tools.block(result.get("tool_trace"), outside=outside) if text else ""
+        # from the first: a stop right after this commit leaves the row tied
+        columns["run_id"] = execution_context.current_run_id()
+        if block:   # T1: what the calls returned, which the next turns' history replays while it fits (turn_tools.results)
+            columns["tool_results"] = turn_tools.results(result.get("tool_trace"), outside=outside)
+        if text and result.get("native_turn"):      # T1b: the same turn as the model saw it (turn_replay)
+            columns["native_turn"] = result["native_turn"]
+    if block:
+        text, shown = f"{text}\n\n{block}", shown or text
+    return await memory.add_message(conversation_id, "arslan", text, **({"display_content": shown} if shown else {}),
+                                    **columns)
+
+
 async def _answer_clarify(conversation_id: str, emit: EventSink, result: dict) -> str | None:
     """The choice card the turn ended with, stored and shown; None when it ended without one."""
     # PA-3: the model asked for a structured user choice — ask_user_choice is a
@@ -1183,8 +1208,8 @@ async def _answer_clarify(conversation_id: str, emit: EventSink, result: dict) -
         compact = clarify["question"] + "\n" + "\n".join(
             f"- {o['label']}" for o in clarify["options"])
         shown = result.get("final")     # K8a: text that went out before the choice card: kept, in its bubble
-        msg_id = await memory.add_message(conversation_id, "arslan", f"{shown}\n\n{compact}" if shown else compact,
-                                          **({"display_content": shown} if shown else {}))
+        msg_id = await _store_end(conversation_id, result, f"{shown}\n\n{compact}" if shown else compact, shown=shown,
+                                  asks=True)
         emit({"type": "stream_end", "message_id": msg_id if shown else None,
               "usage": _usage_frame(usage_sink.detail())})
         emit(protocol.clarify_options(clarify["question"], clarify["options"]))
@@ -1240,22 +1265,7 @@ async def _answer_reply(conversation_id: str, user_message: str, emit: EventSink
     # promise correction, the source footer) goes as text, so the next turns see what the user saw.
     if full != (result.get("final") or ""):
         result["native_turn"] = None
-    # K2: the turn's tool summary rides after the reply in `content` (the model's history);
-    # display_content keeps the reply alone. No block for an empty reply: readers fall back to
-    # `content` when display_content is empty, and would show it.
-    tools_block = turn_tools.block(result.get("tool_trace"), outside=result.get("external_seen") is True) if full else ""
-    from server.services import execution_context
-    run_id = execution_context.current_run_id()     # from the first: a stop right after this commit leaves the row tied
-    if tools_block:
-        # T1: and what the calls returned, which the next turns' history replays while it fits (turn_tools.results).
-        msg_id = await memory.add_message(
-            conversation_id, "arslan", f"{full}\n\n{tools_block}", display_content=full, run_id=run_id,
-            tool_results=turn_tools.results(result.get("tool_trace"), outside=result.get("external_seen") is True),
-            native_turn=result.get("native_turn"))     # T1b: the same turn as the model saw it (turn_replay)
-    else:
-        native = result.get("native_turn") if full else None
-        msg_id = await memory.add_message(conversation_id, "arslan", full, run_id=run_id,
-                                          **({"native_turn": native} if native else {}))
+    msg_id = await _store_end(conversation_id, result, full)
     # S3-M3 Task 5 seam choice: the answer turn's usage rides the stream_end the body
     # ALREADY emits (one frame shape for dispatch + answer, no extra answer_usage frame).
     # _handle_answer_body runs inside the host Run's usage_sink.collecting()
