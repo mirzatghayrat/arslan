@@ -625,6 +625,26 @@ async def test_a_folder_that_doesnt_answer_is_named_and_what_was_found_is_given(
     assert over.wait(5)
 
 
+async def test_searches_still_at_work_dont_keep_another_from_beginning(env, monkeypatch):  # noqa: F811
+    _put(env / "ws/a deck.txt")
+    real, gate, begun = os.open, threading.Event(), []
+
+    def slow(path, *a, **k):
+        if str(path) == str(env / "Documents"):
+            begun.append(1)
+            gate.wait(5)
+        return real(path, *a, **k)
+    monkeypatch.setattr(file_tools.os, "open", slow)
+    three = [asyncio.ensure_future(_find("deck", path="~/Documents")) for _ in range(3)]
+    try:
+        while len(begun) < 3:
+            await asyncio.sleep(0.01)
+        assert _paths(await _find("deck", path="~/ws")) == ["~/ws/a deck.txt"]
+    finally:
+        gate.set()
+    assert all(out["complete"] for out in await asyncio.gather(*three))
+
+
 def test_the_search_ends_before_the_calls_own_limit():
     assert file_tools.SEARCH_SECONDS + file_tools.ANSWER_SECONDS < file_tools.SearchFilesExecutor.timeout_s
 
