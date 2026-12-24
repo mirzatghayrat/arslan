@@ -1633,12 +1633,12 @@ def _find_names(glob: str, tops: list[Path], roots, app_data, own, stop: threadi
                 if over():
                     return None
                 name, path = rel + _folded(entry.name), folder / entry.name
-                below = name.split("/", 1)[1]                      # `name` starts with the top folder's own
+                # `name` starts with the top folder's own; a pattern may leave that out
+                wanted = _holds(name, words) or wild and (_glob_ok(wild, name.split("/", 1)[1]) or _glob_ok(wild, name))
                 try:
                     is_dir = entry.is_dir(follow_symlinks=False)
                     package = is_dir and _PACKAGE.search(entry.name) is not None
-                    if ((_holds(name, words) or wild and (_glob_ok(wild, below) or _glob_ok(wild, name))) and not is_refused_name(entry.name)
-                            and not (is_dir and entry.name.startswith("."))
+                    if (wanted and not is_refused_name(entry.name) and not (is_dir and entry.name.startswith("."))
                             and (shown := _listed(fd, entry.name, roots, own, closed, apps)) is not None):
                         link = entry.is_symlink()                  # named, never followed: no kind or size of its target
                         found.append((entry.stat(follow_symlinks=False).st_mtime, str(path),
