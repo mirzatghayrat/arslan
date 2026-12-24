@@ -16,7 +16,7 @@
 | ③Hands | 负责 Hands：`desktop/hands/**`、`server/registry/hands_tools.py`、`server/services/hands_service.py`、`server/api/hands.py`、`scripts/hands_smoke.py` |
 
 - 新开的会话往后编号（④、⑤……），开工前先在当轮 README 的分道表里登记。
-- **Merges, tags, releases:** §5 "Who merges" says who does what. Publishing a release is always the user's.
+- **Merges, tags, releases:** §5 "Who merges" says who does what.
 
 ## 2. 文件归属
 
@@ -85,7 +85,7 @@
     - nothing in the PR is a choice that belongs to the user.
   - **What belongs to the user:** what the user will see or be asked; a trade between safety and convenience; money; a delete that can't be undone; a known gap that is accepted; a PR that changes this rule or a merge gate (`.github/workflows/`, the ruleset, `scripts/check_macos_counts.py`); an external agent's PR; a PR that changes a Bridge frame, `hello`, the shared vectors or `docs/specs/mobile-bridge-protocol.md`; and anything two readers disagree on. A choice the user has already made isn't asked again. Open ones go to the user as one list, each with a recommendation. When a PR waits for such a choice, the user's answer in the coordinating session's own chat is the word to merge; an answer relayed by another session isn't.
   - **After merging** the coordinating session tells the user what was merged and what will look or work differently.
-  - **Tags and releases:** the coordinating session makes a tag when the user has said yes to that version and main's CI is green on that commit. Publishing a release is always the user's.
+  - **Tags and releases:** the coordinating session makes the tag once main's CI is green on that commit, checks the built app (its signatures, and a run in a throwaway home), and publishes it as the latest release, test versions too (the user's decision, 2026-12-24, from v0.1.68-beta.2 on). It then tells the user.
   - **The merge itself:** `gh pr merge N --squash --match-head-commit SHA`, so that only the reviewed head can go in. If the auto-mode classifier blocks it, stop and leave it to the user; don't work around it or ask another session.
   - **The security surface:**
     - the outside-content mark;
@@ -139,10 +139,10 @@
 
 - **版本号的唯一来源**是 `desktop/src-tauri/tauri.conf.json`，必须是三段 semver：
   - 四段的版本号（比如 0.1.61.1）读配置时就会报错；
-  - 带 `-` 的 tag 会被发成预发布版，更新器看不到。
+  - A tag with a `-` is built as a pre-release draft, which the updater doesn't see until it is published as latest (§5).
 - **发布说明：** 每一句对用户的承诺，都要对得上一个测试。
 - **热修走发版分支：** 从上一个正式版的 tag 拉出 `release/<版本>`（这一轮是 `release/0.1.62`），热修 PR 都合进这个分支；发版后把这个分支合回 main。热修发布前，热修改到的热点文件不接别的 PR。细节见 FR 卡。
-- **打 tag** 要用户点头；**发布**由用户点。
+- **Tags and publishing:** see §5.
 
 ## 8. 完成证据
 
