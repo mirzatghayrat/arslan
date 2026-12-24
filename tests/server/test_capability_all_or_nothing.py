@@ -380,6 +380,23 @@ async def test_a_crash_while_a_skills_files_go_in_leaves_no_skill(execution_db, 
     assert (await _skill())["state"] == "on" and await _before_or_finished(execution_db) is True
 
 
+async def test_a_folder_edited_since_the_crash_is_not_thrown_away(execution_db, world, monkeypatch):
+    async def stops(*_a, **_k):
+        raise Crash
+    with monkeypatch.context() as patch:
+        patch.setattr(skill_import, "_install_row", stops)
+        patch.setattr(capability_install, "to_trash", lambda *_a, **_k: None)
+        patch.setattr(agent_skills, "forget", lambda _key: None)
+        with pytest.raises(Crash):
+            await _skill()
+    file = agent_skills.folder("csv-tidy") / "SKILL.md"
+    file.write_text(file.read_text() + "\nMy own line.\n")
+    await _next_start()
+    assert "My own line." in file.read_text()
+    [pack] = await _all(execution_db, SkillPack)
+    assert pack.enabled is False                            # read as any folder Arslan didn't make
+
+
 async def test_another_tools_folder_under_the_same_name_stays_as_it_is(execution_db, world):
     theirs = agent_skills.folder("csv-tidy")
     theirs.mkdir(parents=True)
