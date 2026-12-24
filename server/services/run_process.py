@@ -130,10 +130,15 @@ def plain(tool: str, args: dict, result: dict, *, ok: bool, summary: str = "") -
                "old": _short(args.get("old_string") or "", TEXT_CAP),
                "new": _short(args.get("new_string") or "", TEXT_CAP),
                "artifact": result.get("artifact"),
-               "diff": diff(str(args.get("old_string") or ""), str(args.get("new_string") or ""),
-                            result.get("line") if isinstance(result.get("line"), int) else None)}
-        if not {"old_string", "new_string"} & args.keys():      # erased: how much it changed isn't known, which is not 0
-            del out["diff"]["added"], out["diff"]["removed"]
+               # A credential file's text isn't kept: the counts, with every line folded. By Arslan's own record of the
+               # change (`tool_review.capture`), never by the call's arguments, which the model writes.
+               "diff": {"lines": [["fold", None, None, str(unkept["added"] + unkept["removed"])]], "more": 0,
+                        "numbered": False, "added": unkept["added"], "removed": unkept["removed"]}
+               if (unkept := result.get("_left_out"))
+               else diff(str(args.get("old_string") or ""), str(args.get("new_string") or ""),
+                         result.get("line") if isinstance(result.get("line"), int) else None)}
+        if not unkept and not {"old_string", "new_string"} & args.keys():
+            del out["diff"]["added"], out["diff"]["removed"]    # erased: how much it changed isn't known, which is not 0
     elif tool == "search_files":
         out = {"view": "find", "query": _short(args.get("query") or "", 200), "count": _len(result, "matches")}
     elif tool in ("run_command", "ssh_run"):
@@ -296,6 +301,7 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
         if s.kind != "tool_call":
             continue
         ref, detail = s.ref or {}, s.detail or {}
+        review = detail.get("review") or {}
         tool, ok = ref.get("tool") or "", bool(ref.get("ok"))
         if tool in JOB_TOOLS and ok:
             continue
@@ -308,7 +314,8 @@ def entries(steps: list, *, raw: bool) -> list[dict]:
                  "args_summary": detail.get("args_summary") or "", "summary": detail.get("summary") or "",
                  "detail": plain(tool, _args(detail), _result(detail) | kept | ({"_plan": detail["plan"]} if isinstance(
                      detail.get("plan"), list) else {}) | ({"sandbox_denied": True} if detail.get("sandbox_denied")
-                                                          else {}), ok=ok, summary=detail.get("summary") or "")}
+                     else {}) | ({"_left_out": review} if review.get("left_out") == "name" else {}),
+                                 ok=ok, summary=detail.get("summary") or "")}
         if isinstance(detail.get("call"), int):
             entry["call"] = detail["call"]                  # v0.1.66 reply area: the step's key (run_trace serial)
         if ref.get("refused"):

@@ -291,6 +291,9 @@ export default function App() {
     wsSend({
       type: 'user_message',
       content: text,
+      // When it was sent: with no connection it waits in the outbox, and a memory deleted meanwhile must not come back
+      // from it (server: presence.said_at).
+      sent_at: new Date().toISOString(),
       ...(attached?.context ? { attached_context: attached.context, attached_names: attached.names } : {}),
       // Real image blocks, not text. D4 (v0.1.66 beta.4): the server saves them with the conversation
       // and sends the newest ones again on later turns; the transcript shows the file's name.

@@ -161,8 +161,8 @@ export interface ProgressRunDetail extends ProgressRow {
     deleted: ProgressItems<ProgressChange & { copy: boolean | null }>;
     /** Changed, and no copy was kept of what it was. */
     no_copy: ProgressItems<{ run_id: number; folder: string; path: string }>;
-    /** None until the delete tool exists. */
-    trashed: ProgressItems<never>;
+    /** What the delete tool moved, by its whole path, a folder's ending in "/"; `in_trash`: whether it is there now. */
+    trashed: ProgressItems<{ run_id: number; path: string; in_trash: "there" | "gone" | "unknown" }>;
     /** `sandbox_off`: a command ran with the sandbox off; null: not known. */
     outside: ProgressItems<ProgressOutside> & { sandbox_off: boolean | null };
   };

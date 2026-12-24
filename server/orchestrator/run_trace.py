@@ -25,6 +25,9 @@ _outside: ContextVar[dict | None] = ContextVar("run_outside", default=None)
 # carries it as `call`, the key of the step's row (a card drawn at its step).
 _call: ContextVar[int | None] = ContextVar("run_call", default=None)
 _serial = itertools.count(1)
+#: Whether the text of the write or edit being handled is kept nowhere but in the call and the file
+#: (`file_tools.never_kept`), as its line found it. A dict, as `_denial` is; new for each call.
+_unkept: ContextVar[dict | None] = ContextVar("run_unkept", default=None)
 
 
 #: The tools that start a program for the model, each marked with where that program ran (`note_ran`). Not among them:
@@ -41,6 +44,8 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     buf = _trace.get()
     if buf is None:
         return
+    from server.services import tool_review
+    args = tool_review.shown_args(tool, args, result if isinstance(result, dict) else None)
     try:
         args_full = json.dumps(args, ensure_ascii=False, default=str)
     except Exception:  # noqa: BLE001
@@ -99,15 +104,26 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
 @contextmanager
 def handling_call():
     """RL1: one call of a reply, from its first gate to its recorded result (`tool_batch`'s loop)."""
-    token = _call.set(next(_serial))
+    token, unkept = _call.set(next(_serial)), _unkept.set({})
     try:
         yield
     finally:
         _call.reset(token)
+        _unkept.reset(unkept)
 
 
 def current_call() -> int | None:
     return _call.get()
+
+
+def note_unkept(left_out: bool) -> None:
+    held = _unkept.get()
+    if held is not None:
+        held["text"] = left_out
+
+
+def unkept() -> bool:
+    return bool((_unkept.get() or {}).get("text"))
 
 
 def note_denial(code: str) -> None:

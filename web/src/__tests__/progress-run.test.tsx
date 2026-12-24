@@ -111,6 +111,17 @@ describe("what it changed", () => {
     expect(document.body).toHaveTextContent("1 file was changed or deleted and no copy could be made. Undo cannot bring it back.");
   });
 
+  it("lists what went to the Trash with where it was, and what is no longer there", () => {
+    show(task({ changed: { ...task().changed, trashed: { count: 2, items: [
+      { run_id: 5, path: "/work/old/", in_trash: "there" }, { run_id: 5, path: "/work/a/b.txt", in_trash: "gone" }] } } }));
+    expect(screen.getByTestId("progress-count-trashed")).toHaveTextContent("Moved to the Trash 2");
+    fireEvent.click(screen.getByTestId("progress-count-trashed"));
+    const [folder, file] = within(screen.getByTestId("progress-count-list")).getAllByRole("listitem");
+    expect(folder).toHaveTextContent(/^old\/\/work$/);
+    expect(folder.title).toBe("/work/old/");
+    expect(file).toHaveTextContent(/^b\.txt\/work\/ano longer in the Trash$/);
+  });
+
   it("has no line for deleted files when there are none", () => {
     show(task());
     expect(screen.queryByTestId("progress-count-deleted")).toBeNull();

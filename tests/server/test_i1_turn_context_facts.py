@@ -2,8 +2,7 @@
 
 The user's previous chat turn failed and why, in Arslan's fixed words and never the stored text; nobody is
 at the Mac on a phone turn; the macOS permissions Arslan Hands reports off, in the status block only when it
-renders anyway. A fact that can't be read is left out and the turn goes on. `ARSLAN_I1_OFF` leaves any of
-them out for I2's comparison (H10). Examples are synthetic.
+renders anyway. A fact that can't be read is left out and the turn goes on. Examples are synthetic.
 """
 import asyncio
 import json
@@ -423,26 +422,3 @@ async def test_a_quiet_line_never_turns_the_status_block_on(monkeypatch):
     worked = await _loop(monkeypatch, [golden._Resp(None, [golden._tc("web_search", {"query": "q"}, "s1")]),
                                        golden._Resp("Done.")], quiet_notes=[quiet])
     assert quiet not in worked[0] and quiet in worked[1]
-
-
-# the switch (H10)
-
-async def test_each_fact_switches_off(execution_db, monkeypatch):
-    _hands(monkeypatch, {"screen_recording": False})
-    await _read()
-
-    async def turn():
-        await _run(execution_db, "c-5", "failed", "HostError", PAYMENT)
-        seen = _capture(monkeypatch)
-        await arslan._handle_answer("c-5", "topped up", lambda e: None, source="phone")
-        return seen["notes"] + "\n" + seen["quiet"]
-
-    shown = await turn()
-    assert all(text in shown for text in ("no credit left", facts.PHONE_STEPS, "Arslan Hands"))
-    monkeypatch.setenv("ARSLAN_I1_OFF", "failed_turn, mac_permissions")
-    shown = await turn()
-    assert facts.PHONE_STEPS in shown and "no credit left" not in shown and "Arslan Hands" not in shown
-    monkeypatch.setenv("ARSLAN_I1_OFF", "all")
-    shown = await turn()
-    assert arslan.PHONE_NOTE in shown
-    assert not any(text in shown for text in ("no credit left", facts.PHONE_STEPS, "Arslan Hands"))

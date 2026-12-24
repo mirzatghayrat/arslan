@@ -28,14 +28,14 @@ describe("the ask slot", () => {
     expect(screen.getAllByRole("alertdialog")).toHaveLength(2);
     expect(at(0).getByTestId("runcmd-card")).toBeInTheDocument();
     expect(at(1).getByTestId("action-card")).toBeInTheDocument();
-    // 0.1.61: a frame without expires_at waits the Mac's 30 minutes (approvals.TIMEOUT_S), not 5.
-    expect(at(0).getByTestId("ask-countdown")).toHaveAccessibleName(/^(30:00|29:\d\d)$/);
+    // 0.1.61: a frame without expires_at waits the Mac's 30 minutes (approvals.TIMEOUT_S), not 5: no time is said yet (v0.1.68).
+    expect(screen.queryByTestId("ask-time-left")).toBeNull();
     act(() => { vi.advanceTimersByTime(500); });                         // c1 came up where none was: it answers once the guard has run out
     fireEvent.keyDown(window, { key: "Enter", metaKey: true });
     expect(send).toHaveBeenCalledWith({ type: "confirm_run_command", call_id: "c1" });
     // the next one moves up; its risk line is read from the script
     expect(screen.getByTestId("action-card")).toBeInTheDocument();
-    expect(screen.getByTestId("ask-risk")).toHaveTextContent("kit.riskLine");
+    expect(screen.getByTestId("ask-risk")).toHaveTextContent("cards.script.will");
     act(() => { vi.advanceTimersByTime(500); });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(send).toHaveBeenLastCalledWith({ type: "cancel_action", call_id: "a1" });

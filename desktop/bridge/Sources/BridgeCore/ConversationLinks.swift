@@ -543,7 +543,8 @@ public actor ConversationLinks {
                     break
                 }
                 let started = try await backend.post("/api/v1/phone/tasks", body: [
-                    "goal": body["goal"] as? String ?? "", "criteria": body["criteria"] as? [String] ?? []])
+                    "goal": body["goal"] as? String ?? "", "criteria": body["criteria"] as? [String] ?? [],
+                    "sent_at": received.envelope["ts"] as? String ?? ""])
                 guard let conversation = started["conversation_id"] as? String, let job = started["job_id"] as? String else {
                     throw BridgeError.code("mac_busy")
                 }

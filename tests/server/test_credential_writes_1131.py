@@ -86,7 +86,7 @@ async def _mode(mode):
 
 def _args(tool, path):
     return ({"path": path, "content": "changed"} if tool == "write_file"
-            else {"path": path, "old_string": "original", "new_string": "changed"})
+            else {"path": path, "old_string": "original", "new_string": "changed\nand more"})
 
 
 async def _call(tool, path, home, asker):
@@ -247,6 +247,30 @@ async def test_npmrc_keeps_its_run_later_card(home):
     await _call("write_file", str(home / ".npmrc"), home, asker)
     [frame] = asker.frames
     assert "Another program runs it or loads it as settings later" in str(frame)
+
+
+@pytest.mark.parametrize("answer, shown", [(None, False), ({"by": None, "away": True}, False), ({"by": None}, True),
+                                           ({"by": "mac", "approved": False}, True)])
+@pytest.mark.parametrize("rel, listed", [(".npmrc", True), (".aws/credentials", True), (".vscode/tasks.json", False)])
+@pytest.mark.parametrize("tool, size", [("write_file", "Size: 7 bytes"), ("edit_file", "Lines added: 2, removed: 1")])
+async def test_a_card_nobody_saw_leaves_only_the_path_and_size(home, answer, shown, rel, listed, tool, size):
+    """Nobody to ask (a scheduled run), or a card that never opened: the ledger row holds a credential file's path and
+    size. A card that was shown leaves what it showed, and another file's row keeps the text the Inbox shows."""
+    from sqlalchemy import select
+
+    from server.db.models import ApprovalEvent
+
+    async def asker(frame):
+        assert "changed" in frame["detail"]
+        return answer
+    assert (await _call(tool, str(home / rel), home, answer and asker))["ok"] is False
+    async with db_session.AsyncSessionLocal() as db:
+        [row] = (await db.execute(select(ApprovalEvent))).scalars()
+    assert row.kind == "run_later" and row.detail.startswith(f"{home / rel}\n")
+    if listed and not shown:
+        assert row.detail == f"{home / rel}\n{size}"
+    else:
+        assert "changed" in row.detail
 
 
 # ── the commands' list: every user_secrets() name, and the per-mode table ────────────────────────────────────────

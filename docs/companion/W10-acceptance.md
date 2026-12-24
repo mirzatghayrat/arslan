@@ -18,8 +18,7 @@ Critical checks cannot bypass verification that way.
 The containing task can succeed automatically only when the declared checks pass
 (or are explicitly non-applicable), files pass, and no runtime pause/error or
 uncertain external action remains. Model-only votes cannot complete a task.
-Manual review preserves existing deterministic evidence rather than replacing
-it, and file hashes are checked again at acceptance. A wrapper that changes an
+A wrapper that changes an
 already checked answer causes another verification pass.
 
 ## Evidence implemented in this checkpoint
@@ -34,7 +33,6 @@ already checked answer causes another verification pass.
 | Research source count | Successful extraction receipts, not snippets or URLs in prose; this does not prove claim support |
 | Build/test command | Exact admitted command and argument list, actual zero exit code, optional required output value; no command is launched by the verifier |
 | Model assessment | Same admitted adapter and task budget, no tools, non-critical text criteria only; malformed/unavailable assessment stays not run |
-| Human review | Authenticated explicit review, retaining the other checks and blocking changed files/uncertain effects |
 
 Factual file/source/build/readback rules cannot choose a model evaluator. A
 text-only assessor cannot judge screenshot layout. Deterministic language,

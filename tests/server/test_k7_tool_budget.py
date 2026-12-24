@@ -27,7 +27,9 @@ from tests.server.tool_json import rendered_tool_json_chars
 # tools loaded; find_tools found a tool in 15 of 45 real calls), their descriptions shortened; run_command's opening
 # names the file tools, the folders they reach and what stays the shell's (files elsewhere, finding by name, downloads
 # and APIs); remember's enums cut to what its executor takes: measured 14,959 (13,211 on main). For review to confirm.
-BUDGET = 14_959
+# Spec 8.9 (the owner, 2026-12-22): move_to_trash resident, or a delete goes by `rm`, which is always at hand: measured
+# 15,537. For review to confirm.
+BUDGET = 15_537
 
 
 async def test_the_fixture_is_the_size_the_card_describes(mac_with_mcp):  # noqa: F811

@@ -147,11 +147,11 @@ def test_args_summary_is_the_arguments_as_given(args):
 
 
 def test_every_tool_call_event_builds_args_summary_this_way():
-    """Each place a `tool_call` event is emitted takes `card_purpose.args_summary`, none its own `json.dumps`."""
-    for name in ("server/orchestrator/tool_loop.py", "server/orchestrator/tool_batch.py"):
-        source = (ROOT / name).read_text(encoding="utf-8")
-        assert '"args_summary": json.dumps' not in source, name
-        assert "card_purpose.args_summary(args)" in source, name
+    """The one place that makes a `tool_call` event takes `card_purpose.args_summary`, not its own `json.dumps`
+    (`test_shown_line_secrets` pins that there is one)."""
+    source = (ROOT / "server/orchestrator/tool_loop.py").read_text(encoding="utf-8")
+    assert '"args_summary": json.dumps' not in source
+    assert '"type": "tool_call", "tool": tool_key, "args_summary": card_purpose.args_summary(shown)' in source
 
 
 @pytest.mark.parametrize("text", [

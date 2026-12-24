@@ -54,6 +54,8 @@ export interface MemoryEntry extends Omit<MemoryWrite, "sensitivity" | "use_poli
   active_copies?: MemoryEntry[];
   /** The copies differ in use or in view. */
   copies_differ?: boolean;
+  /** v0.1.68: the upgrade put it back in use (0112) and nothing has changed it since. */
+  brought_back?: boolean;
   /** B1 provenance: `reference` names the conversation, message, run, task and tool it came from; `observed_at` is when. */
   sources: { id: string; revision_id: string; kind: string; author: string; reference: Record<string, unknown>; observed_at: string | null }[];
   /** How it became active: user_form, explicit_user_request, auto_noticed, arslan_note (null while proposed). */
@@ -146,6 +148,12 @@ export const companionApi = {
   // I5: the row's copies all go, and the server refuses if that is no longer how many (the confirmation said it).
   deleteMemory: (entry: MemoryEntry) => request(`/memory/entries/${encodeURIComponent(entry.id)}?expected_version=${entry.version}&expected_copies=${entry.copies ?? 1}`,
     { method: "DELETE" }),
+  /** The notes the v0.1.68 upgrade put back in use, however old, until they are kept, deleted or changed. */
+  broughtBack: () => request<MemoryEntry[]>("/memory/entries?limit=500&brought_back=true"),
+  keepBroughtBack: () => request<{ kept: number }>("/memory/brought-back/keep", { method: "POST" }),
+  /** Several rows at once, each as `deleteMemory` takes one. `left`: the ids changed since the page showed them. */
+  deleteMemories: (entries: MemoryEntry[]) => request<{ deleted: string[]; left: string[] }>("/memory/entries/delete",
+    json("POST", { entries: entries.map(entry => ({ id: entry.id, expected_version: entry.version, expected_copies: entry.copies ?? 1 })) })),
   history: (entryId: string) => request<MemoryRevision[]>(`/memory/entries/${encodeURIComponent(entryId)}/history`),
   proposals: (offset = 0) => request<MemoryProposal[]>(`/memory/proposals?limit=100&offset=${offset}`),
   /** 0.1.52: facts noticed before memory took effect at once, waiting for the user's choice. */

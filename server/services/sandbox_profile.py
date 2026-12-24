@@ -79,6 +79,16 @@ def literal(path) -> str:
     return f"(literal {sbpl_string(str(path))})"
 
 
+def path_of(rule: str) -> tuple[str, bool] | None:
+    """The path of a `literal` or a `subpath` as written above, and whether the rule covers what is below it too; None
+    for any other rule."""
+    found = re.fullmatch(r'\((literal|subpath) "(.*)"\)', rule, re.DOTALL)
+    if found is None:
+        return None
+    text = re.sub(r"\\(x[0-9a-f]{2}|.)", lambda one: chr(int(one[1][1:], 16)) if len(one[1]) == 3 else one[1], found[2])
+    return text, found[1] == "subpath"
+
+
 def file_or_folder(path: Path) -> str:
     """`literal` for an existing file, `subpath` for a folder or a path that does not exist (yet)."""
     return literal(path) if path.is_file() else subpath(path)

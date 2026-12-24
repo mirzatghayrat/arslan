@@ -402,7 +402,9 @@ them. Read on 2026-12-19 through subagent summaries; the design session did not 
      shows, by test, what happens in Full access with the sandbox off to a command that reads a credential store and
      to one that reads outside the working folder and sends to the network. D1 must not turn either into "runs
      without a card".
-2. **The classifier (W7) takes the published shape.**
+2. **The classifier (W7) takes the published shape.** (2026-12-23: `2026-12-23-read-record-and-sandbox-shape.md`
+   replaces this point: the classifier is put off, and the cards for leaving the sandbox are taken away by
+   opening inside it what sent commands out.)
    - Three steps in order: read-only tools and the user's standing grants run; writes inside the working folder run
      (with undo); everything else goes to the classifier. The list of 6.2 never reaches it.
    - It is shown the user's words and the bare action. Not the model's prose, not its stated intent (today's

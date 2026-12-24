@@ -317,7 +317,10 @@ For "I'm out, the Mac is at home": glance, review fast, hand over a whole task.
   `terminal {command, exit, lines[]}` (the last ≤ 60 lines, colour codes removed); `diff {path, added,
   removed, new_file, lines[[op, old_no, new_no, text]]}` with `op` `" "`/`"-"`/`"+"`/`"fold"` (a fold's
   text is the number of unchanged lines hidden; two lines of context around each change; ≤ 160 rows;
-  line numbers are within the edited snippet); `file_id` for a new file (fetch with `file.get`).
+  line numbers are within the edited snippet; a fold with the text `…`: the rest isn't sent, and for a file with a name
+  like `.env` or `.npmrc`, or one of the user's credential files, that is every line, with the true `added` and
+  `removed`);
+  `file_id` for a new file (fetch with `file.get`).
   The Mac records this review data when each tool finishes, bounded (a few KB per step).
 - **`task.start`**: the Mac gives the task its own conversation (`task-…`), stores the goal as the
   phone's message, and runs a background job with the criteria as its acceptance checks; replies

@@ -29,7 +29,7 @@ export const proactiveMessages = {
     evidence: {
       job: { goal: "What you asked", reason: { task_budget_exhausted: "It used up its budget before finishing.",
         task_validation_failed: "Its result did not pass the checks.", task_checks_not_run: "Some checks could not be run.",
-        task_reconciliation_required: "An action's outcome is unclear and needs your confirmation.", process_interrupted: "It was interrupted when Arslan closed.",
+        task_reconciliation_required: "An action's outcome is unclear. Check it yourself.", process_interrupted: "It was interrupted when Arslan closed.",
         task_input_required: "It needs something from you to continue.", task_no_progress: "It stopped making progress.",
         execution_failed: "It hit an error.", task_execution_failed: "It hit an error.", other: "It stopped before finishing." } },
       sched: { state: { failing: "“{{name}}” has failed {{failures}} times in a row.", paused: "“{{name}}” failed {{failures}} times in a row and was paused." },
@@ -78,7 +78,7 @@ export const proactiveMessages = {
     evidence: {
       job: { goal: "你当时的要求", reason: { task_budget_exhausted: "额度用完了，还没做完。",
         task_validation_failed: "结果没通过检查。", task_checks_not_run: "有些检查没能运行。",
-        task_reconciliation_required: "某个动作的结果不明，需要你确认。", process_interrupted: "Arslan 关闭时被打断了。",
+        task_reconciliation_required: "某个动作的结果不明，请你自己核实。", process_interrupted: "Arslan 关闭时被打断了。",
         task_input_required: "需要你提供些东西才能继续。", task_no_progress: "没有进展了。",
         execution_failed: "遇到了错误。", task_execution_failed: "遇到了错误。", other: "没做完就停下了。" } },
       sched: { state: { failing: "「{{name}}」已连续失败 {{failures}} 次。", paused: "「{{name}}」已连续失败 {{failures}} 次，并被暂停。" },
@@ -127,7 +127,7 @@ export const proactiveMessages = {
     evidence: {
       job: { goal: "ご依頼の内容", reason: { task_budget_exhausted: "完了前に上限を使い切りました。",
         task_validation_failed: "結果が確認を通りませんでした。", task_checks_not_run: "実行できなかった確認があります。",
-        task_reconciliation_required: "ある操作の結果が不明で、確認が必要です。", process_interrupted: "Arslan の終了で中断されました。",
+        task_reconciliation_required: "ある操作の結果が不明です。ご自身で確認してください。", process_interrupted: "Arslan の終了で中断されました。",
         task_input_required: "続けるにはあなたからの入力が必要です。", task_no_progress: "進まなくなりました。",
         execution_failed: "エラーが発生しました。", task_execution_failed: "エラーが発生しました。", other: "完了前に止まりました。" } },
       sched: { state: { failing: "「{{name}}」が {{failures}} 回連続で失敗しています。", paused: "「{{name}}」が {{failures}} 回連続で失敗し、一時停止されました。" },
@@ -176,7 +176,7 @@ export const proactiveMessages = {
     evidence: {
       job: { goal: "Lo que pediste", reason: { task_budget_exhausted: "Agotó su presupuesto antes de terminar.",
         task_validation_failed: "Su resultado no pasó las comprobaciones.", task_checks_not_run: "Algunas comprobaciones no se pudieron ejecutar.",
-        task_reconciliation_required: "El resultado de una acción no está claro y necesita tu confirmación.", process_interrupted: "Se interrumpió al cerrar Arslan.",
+        task_reconciliation_required: "El resultado de una acción no está claro. Compruébalo tú.", process_interrupted: "Se interrumpió al cerrar Arslan.",
         task_input_required: "Necesita algo de ti para continuar.", task_no_progress: "Dejó de avanzar.",
         execution_failed: "Se encontró con un error.", task_execution_failed: "Se encontró con un error.", other: "Se detuvo antes de terminar." } },
       sched: { state: { failing: "«{{name}}» ha fallado {{failures}} veces seguidas.", paused: "«{{name}}» falló {{failures}} veces seguidas y se pausó." },
@@ -225,7 +225,7 @@ export const proactiveMessages = {
     evidence: {
       job: { goal: "Was du verlangt hast", reason: { task_budget_exhausted: "Das Budget war aufgebraucht, bevor er fertig wurde.",
         task_validation_failed: "Das Ergebnis hat die Prüfungen nicht bestanden.", task_checks_not_run: "Einige Prüfungen konnten nicht ausgeführt werden.",
-        task_reconciliation_required: "Das Ergebnis einer Aktion ist unklar und braucht deine Bestätigung.", process_interrupted: "Er wurde beim Beenden von Arslan unterbrochen.",
+        task_reconciliation_required: "Das Ergebnis einer Aktion ist unklar. Prüf es selbst.", process_interrupted: "Er wurde beim Beenden von Arslan unterbrochen.",
         task_input_required: "Er braucht etwas von dir, um weiterzumachen.", task_no_progress: "Er kam nicht mehr voran.",
         execution_failed: "Es ist ein Fehler aufgetreten.", task_execution_failed: "Es ist ein Fehler aufgetreten.", other: "Er ist vor dem Ende stehen geblieben." } },
       sched: { state: { failing: "„{{name}}“ ist {{failures}}-mal hintereinander fehlgeschlagen.", paused: "„{{name}}“ ist {{failures}}-mal hintereinander fehlgeschlagen und wurde pausiert." },
@@ -274,7 +274,7 @@ export const proactiveMessages = {
     evidence: {
       job: { goal: "Ce que tu avais demandé", reason: { task_budget_exhausted: "Elle a épuisé son budget avant de finir.",
         task_validation_failed: "Son résultat n’a pas passé les vérifications.", task_checks_not_run: "Certaines vérifications n’ont pas pu être lancées.",
-        task_reconciliation_required: "Le résultat d’une action est incertain et demande ta confirmation.", process_interrupted: "Elle a été interrompue à la fermeture d’Arslan.",
+        task_reconciliation_required: "Le résultat d’une action est incertain. Vérifie-le toi-même.", process_interrupted: "Elle a été interrompue à la fermeture d’Arslan.",
         task_input_required: "Elle a besoin de quelque chose de ta part pour continuer.", task_no_progress: "Elle n’avançait plus.",
         execution_failed: "Elle a rencontré une erreur.", task_execution_failed: "Elle a rencontré une erreur.", other: "Elle s’est arrêtée avant la fin." } },
       sched: { state: { failing: "« {{name}} » a échoué {{failures}} fois de suite.", paused: "« {{name}} » a échoué {{failures}} fois de suite et a été mise en pause." },

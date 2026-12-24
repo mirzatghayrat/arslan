@@ -81,7 +81,7 @@ def _plain(text: str) -> str:
 def _clip(text, limit: int) -> str | None:
     if not isinstance(text, str):
         return None
-    one_line = " ".join(_plain(text).split())
+    one_line = " ".join(_plain(text).split()).encode("utf-8", "replace").decode()     # no half of a character pair
     return (one_line[: limit - 1] + "…" if len(one_line) > limit else one_line) or None
 
 
@@ -183,10 +183,16 @@ def step_target(tool: str, args: dict) -> str | None:
     if not isinstance(args, dict):
         return None
     if tool in ("web_extract", "browser_open"):
-        host = urlsplit(str(args.get("url") or "")).hostname or ""
+        try:
+            host = urlsplit(str(args.get("url") or "")).hostname or ""
+        except ValueError:                  # not an address: the tool says so, and this line never quotes it
+            return None
         return host[4:] if host.startswith("www.") else (host or None)
     if tool in ("read_file", "write_file", "edit_file", "list_dir"):
-        return PurePosixPath(str(args.get("path") or "")).name or None
+        path = args.get("path")
+        return PurePosixPath(path).name or None if isinstance(path, str) else None
+    if tool == "move_to_trash" and isinstance(args.get("paths"), list):
+        return _clip(" · ".join(PurePosixPath(str(path)).name for path in args["paths"]), TARGET_CHARS) or None
     if tool == "web_search":
         return _clip(args.get("query") or args.get("q"), TARGET_CHARS)
     if tool == "run_command":

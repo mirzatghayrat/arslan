@@ -616,13 +616,15 @@ async def test_what_he_asks_is_not_lost_on_a_card_already_folded_into_the_note(s
     assert await _in_use(store) == [entry_id] and await _review(store, entry_id) is None and await _sent(text)
 
 
-async def test_words_he_deleted_stay_deleted(store):
+async def test_words_he_deleted_come_back_only_when_he_asks_after_the_delete(store):
     text = SAYS[0][1]
-    entry_id = await _arslans(store, text)
+    entry_id, early = await _arslans(store, text), await _asked(f"Remember that {text}")
     async with repository() as repo:
         await repo.delete_entry(entry_id, 1, USER)
     with pytest.raises(AssertionError, match="memory_previously_deleted"):
-        await _keep(await _asked(f"Remember that {text}"), text)
+        await _keep(early, text)
+    kept = await _keep(await _asked(f"Remember that {text}"), text)
+    assert await _in_use(store) == [kept] and await _review(store, kept) is None
 
 
 # ── 3. what Arslan says again ──────────────────────────────────────────────────────────────────────────────────────

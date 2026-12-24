@@ -132,6 +132,8 @@ export interface RunCheckpoint {
   kept?: Record<"renamed" | "maybe" | "over",
     { folder: string; path: string; from: string | null; later?: boolean; waits?: boolean; tick?: string }[]>;
   kept_counts?: Record<"renamed" | "maybe" | "over", number>;
+  /** What the delete tool moved to the Trash, in this turn and in the later ones that go back with it. */
+  to_trash?: TrashedItem[];
   conversation: boolean;
   /** Why the conversation can't be undone: none | job | not_own_turn | already | summarised | running | finishing. */
   reason: string | null;
@@ -161,6 +163,11 @@ export interface TurnUndone {
   runs?: UndoneRun[];
 }
 
+/** One item the delete tool moved to the Trash, by its whole path. `in_trash`: whether it is there now. `undo`: how much of it
+ *  the saved copy brings back; "older": an earlier version of it, and the newest is in the Trash. */
+export interface TrashedItem { path: string; trash: string; is_folder: boolean; at: string;
+  in_trash: "there" | "gone" | "unknown"; undo: "whole" | "older" | "part" | "none" }
+
 /** v0.1.66: one run an undo put back. `trash`: every version it moved to the Trash, by its name there. */
 export interface UndoneRun { run_id: number; trash?: Record<string, string>; left?: string[]; failed?: string[];
   /** a version that couldn't come back: its place in the Trash */
@@ -177,6 +184,8 @@ export interface UndoneRun { run_id: number; trash?: Record<string, string>; lef
   again?: string[];
   /** a version in the Trash (by its name there) that may be the only copy of a file that wasn't saved */
   only_copy?: Record<string, string | null>;
+  /** what the delete tool moved in it */
+  to_trash?: TrashedItem[];
   kept_whole?: { paths: string[]; changed_since: string[]; copy_changed: string[] }[] }
 
 /** INB7-c3: GET /runs/{id}/changes. `state`: running (not ended), finishing (ended, not recorded yet), kept (`paths` an undo can
@@ -1244,7 +1253,10 @@ export interface SshAuditEntry {
 /** What a confirmation card for an action asks about (0.1.45 browser / Mac;
  * 0.1.53 Mac apps through Arslan Hands; 0.1.61: looking at an app and acting in it is one
  * `desktop_app` card, for this task, the conversation or always; a risky button every time). */
-export type ActionKind = "browser_site" | "mac_shortcut" | "mac_script" | "desktop_app" | "desktop_risky";
+export type ActionKind = "browser_site" | "mac_shortcut" | "mac_script" | "desktop_app" | "desktop_risky" | "trash";
+
+/** One line of the delete tool's card. `changing`: a yes covers the folder, whatever is in it then. `unread`: part of it can't be read. */
+export interface TrashItem { size: string; date: string; path: string; changing?: boolean; unread?: boolean }
 
 /** 0.1.61 §A4: what a card from the permission layer carries (server permissions._ask). All absent
  *  on an old frame, which is shown and answered exactly as before. `expires_at` is Unix seconds. */
@@ -1261,6 +1273,8 @@ export interface CardV2Fields {
   still_asks?: string;
   /** The detail is code that the yes runs on this Mac: drawn as code, all of it. */
   runs_code?: boolean;
+  /** The delete tool's card: every item a yes moves to the Trash, as the card shows it (sizes in the user's words). */
+  items?: TrashItem[];
   /** The model's one-line reason, if any: for a kind the card has no words for, it is the question (spec §A4). */
   why?: string;
   expires_at?: number;
