@@ -9,9 +9,12 @@ import io
 import json
 import os
 import re
+import signal
 import socket
+import struct
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import zipfile
@@ -103,6 +106,14 @@ def here(monkeypatch):
                 sys.modules["Vision"] = kept[2]
     monkeypatch.setattr(document_reader, "_run", run)
     return SimpleNamespace(parsed=parsed)
+
+
+def tarred(name: str, body: bytes) -> bytes:
+    out, entry_ = io.BytesIO(), tarfile.TarInfo(name)
+    entry_.size = len(body)
+    with tarfile.open(fileobj=out, mode="w") as archive:
+        archive.addfile(entry_, io.BytesIO(body))
+    return out.getvalue()
 
 
 DOCUMENTS = {
@@ -217,6 +228,24 @@ async def test_a_few_documents_are_kept_and_go_with_their_reader(ws, here, monke
     assert len(last_read._documents) == 1
 
 
+async def test_a_deleted_conversation_leaves_no_text_behind(ws, here):  # noqa: F811
+    from sqlalchemy import select
+
+    from server.api.conversations import delete_conversation
+    from server.db import session as db_session
+    from server.db.models import ArslanMessage
+    (ws / "a.docx").write_bytes(DOCUMENTS["letter.docx"][0])
+    for name in ("goes", "stays"):
+        with chat(name):
+            assert "Dear reader" in (await read("a.docx"))["content"]
+    async with db_session.AsyncSessionLocal() as db:
+        db.add(ArslanMessage(conversation_id="goes", role="user", content="words"))
+        await db.commit()
+        assert (await delete_conversation("goes", sub_sessions=None, sub_session=False, side_chat=False, db=db))["ok"]
+        assert not (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == "goes"))).all()
+    assert {reader[0] for reader, _ in last_read._documents} == {reader[0] for reader in last_read._read} == {"stays"}
+
+
 async def test_a_document_saved_between_two_parts_is_read_anew_and_says_so(ws, here):  # noqa: F811
     (ws / "a.docx").write_bytes(word_bytes([f"old {n}" for n in range(9)]))
     with chat():
@@ -321,12 +350,38 @@ async def test_more_text_than_is_kept_says_so(ws, here, monkeypatch):  # noqa: F
     ("a.tgz", b"\x1f\x8b\x08\0" + b"\x01" * 60, "This is a gzip archive ("),
     ("a.tbz", b"BZh91AY&SY" + b"\x01" * 60, "This is a bzip2 archive ("),
     ("a.bin", bytes(range(256)) * 8, "This is a binary file ("),
+    ("a.plist", b"bplist00\xd1\x01\x02Tnamewords, invented" + b"plain " * 90, "This is a binary property list ("),
+    ("a.db", b"SQLite format 3\0" + b"CREATE TABLE notes(words) " * 40, "This is a SQLite database ("),
+    ("a.tar", tarred("notes.txt", b"plain " * 900), "This is a tar archive ("),
 ])
 async def test_a_kind_that_stays_unread_says_what_it_is(ws, here, name, data, said):  # noqa: F811
     (ws / name).write_bytes(data)
     result = await read(name)
     assert result["ok"] and "content" not in result and result["note"].startswith(said), result
     assert "which read_file doesn't read; a command may convert it" in result["note"] and not here.parsed
+
+
+@pytest.mark.parametrize("words", ["\x1b[31mred\x1b[0m", "a\x0cb", "\x1b]0;title\x07$ ls", "ab\b", "dir\r\n\x1a",
+                                   "x\x1e", " " * 257 + "ustar is a format"], ids=repr)
+async def test_a_short_text_with_a_control_character_stays_text(ws, here, words):  # noqa: F811
+    (ws / "a.txt").write_bytes(words.encode())
+    with chat():
+        assert (await read("a.txt"))["content"] == words
+        assert (await write("a.txt", "new words"))["ok"]
+
+
+async def test_a_document_that_grows_past_the_limit_while_it_is_opened(ws, here, monkeypatch):  # noqa: F811
+    path = ws / "a.docx"
+    path.write_bytes(DOCUMENTS["letter.docx"][0])
+    monkeypatch.setattr(document_reader, "MAX_BYTES", path.stat().st_size + 10)
+    real = last_read.document
+
+    def grows(key):
+        with path.open("ab") as more:                       # after its size was looked at, before its bytes are read
+            more.write(b"x" * 100)
+        return real(key)
+    monkeypatch.setattr(last_read, "document", grows)
+    assert "is too large to read" in (await read("a.docx"))["note"] and not here.parsed
 
 
 async def test_a_document_over_the_size_limit_is_never_parsed(ws, here, monkeypatch):  # noqa: F811
@@ -554,12 +609,43 @@ def test_the_child_reaches_nothing_but_the_program(tmp_path):
         "fork": "__import__('os').fork() or __import__('os')._exit(0)",
         "service": "look_up(b'com.apple.FSEvents')",
         "service-2": "look_up(b'com.apple.bsd.dirhelper')",
+        "terminal": "__import__('os').open('/dev/ptmx', 2)",
+        "checkout": f"open({str(Path(document_reader.__file__).parents[2] / 'pyproject.toml')!r}).read(1)",
+        # this test's own process, standing for another program of his
+        "programs": "told(c.proc_listpids(1, 0, room, size))",
+        "program's path": f"told(c.proc_pidpath({os.getpid()}, room, 4096))",
+        "program's folder": f"told(c.proc_pidinfo({os.getpid()}, 9, zero, room, 2352))",
+        "program's files": f"told(c.proc_pidinfo({os.getpid()}, 1, zero, room, 8192))",
+        "table of programs": "table(1, 14, 0)",
+        "program's arguments": f"table(1, 49, {os.getpid()})",
+        "itself": "told(c.proc_pidpath(__import__('os').getpid(), room, 4096))",
     }
-    code = ("import ctypes, json, sys\ndef look_up(name):\n    c, port = ctypes.CDLL(None), ctypes.c_uint(0)\n"
-            "    if c.bootstrap_look_up(ctypes.c_uint.in_dll(c, 'bootstrap_port'), name, ctypes.byref(port)):\n"
-            "        raise OSError(1, 'no')\nout = {}\nfor name, step in json.loads(sys.argv[1]).items():\n"
-            "    try:\n        eval(step); out[name] = 'done'\n    except OSError as exc:\n        out[name] = exc.errno\n"
-            "print(json.dumps(out))")
+    code = """if True:
+        import ctypes, json, sys
+        c, size, zero = ctypes.CDLL(None, use_errno=True), 1 << 20, ctypes.c_uint64(0)
+        room = ctypes.create_string_buffer(size)
+
+        def look_up(name):
+            port = ctypes.c_uint(0)
+            if c.bootstrap_look_up(ctypes.c_uint.in_dll(c, "bootstrap_port"), name, ctypes.byref(port)):
+                raise OSError(1, "no")
+
+        def told(got):
+            if got <= 0:
+                raise OSError(ctypes.get_errno(), "no")
+
+        def table(*name):
+            told(1 - (c.sysctl((ctypes.c_int * len(name))(*name), len(name), room,
+                               ctypes.byref(ctypes.c_size_t(size)), None, 0) != 0))
+
+        out = {}
+        for name, step in json.loads(sys.argv[1]).items():
+            try:
+                eval(step)
+                out[name] = "done"
+            except OSError as exc:
+                out[name] = exc.errno
+        print(json.dumps(out))"""
     run = [*argv[:argv.index("-c")], "-c", code, json.dumps(steps)]
     free = subprocess.run(run, env=document_reader._env(), capture_output=True, text=True, timeout=30)
     held = subprocess.run(["/usr/bin/sandbox-exec", "-p", document_reader.profile(Path(argv[0]), program), *run],
@@ -567,7 +653,7 @@ def test_the_child_reaches_nothing_but_the_program(tmp_path):
     Path("/private/tmp/arslan-test-read-documents").unlink(missing_ok=True)
     server.close()
     assert json.loads(free.stdout) == dict.fromkeys(steps, "done"), free.stderr
-    assert json.loads(held.stdout) == dict.fromkeys(steps, errno.EPERM), held.stderr
+    assert json.loads(held.stdout) == {**dict.fromkeys(steps, errno.EPERM), "itself": "done"}, held.stderr
 
 
 @MAC
@@ -615,21 +701,158 @@ async def test_ten_documents_at_once_run_two_at_a_time(ws, monkeypatch):  # noqa
     assert [f"number {n}" in r["content"] for n, r in enumerate(results)] == [True] * 6 and most[0] == 2
 
 
+def stand_in(monkeypatch, code: str) -> None:
+    """The child runs `code` in the readers' place, in the same sandbox."""
+    argv, program = document_reader._program()
+    monkeypatch.setattr(document_reader, "_program", lambda: ([*argv[:argv.index("-c")], "-c", code], program))
+
+
+#: A child that sends pictures without end and never listens; `size`: of each.
+def pictures(size: int) -> str:
+    return ("import struct, sys\nbody = b'\\x89PNG\\r\\n\\x1a\\n\\0\\0\\0\\rIHDR' + struct.pack('>II', 100, 100)\n"
+            f"body = body.ljust({size}, b'x')\nwhile True:\n    sys.stdout.buffer.write(b'P' + struct.pack('>I', {size}) + body)")
+
+
+@MAC
+@pytest.mark.macos
+@pytest.mark.parametrize("how", ["slow", "stop"])
+async def test_a_child_that_floods_ends_with_the_call_and_leaves_its_place(ws, monkeypatch, started, how):  # noqa: F811
+    """Killed while a picture is still coming in: the pipe is held then, and the call must not wait for its end."""
+    (ws / "a.docx").write_bytes(DOCUMENTS["letter.docx"][0])
+    looking = asyncio.Event()
+
+    async def looks(*_):
+        looking.set()
+        await asyncio.sleep(60)
+    with monkeypatch.context() as flood:
+        flood.setattr(document_reader, "SECONDS", 2.0 if how == "slow" else 60.0)
+        flood.setattr(document_reader, "_recognise", looks)
+        stand_in(flood, pictures(1_000_000))
+        calls = [asyncio.ensure_future(read("a.docx")) for _ in range(document_reader.AT_ONCE)]
+        if how == "stop":
+            await asyncio.wait_for(looking.wait(), 20)
+            await asyncio.sleep(0.5)                        # what the pipe holds before it is paused has come in
+            for call in calls:
+                call.cancel()
+        _, hang = await asyncio.wait(calls, timeout=10)
+        assert not hang
+        for call in calls:
+            assert call.cancelled() if how == "stop" else "wasn't read within 2 seconds" in call.result()["error"]
+    assert len(started) == 2 and all(gone(pid) for pid, *_ in started)
+    assert "Dear reader" in (await asyncio.wait_for(read("a.docx"), 20))["content"]
+
+
+@MAC
+@pytest.mark.macos
+async def test_a_picture_past_the_limit_ends_the_document_and_the_memory_comes_back(ws, monkeypatch):  # noqa: F811
+    (ws / "a.docx").write_bytes(DOCUMENTS["letter.docx"][0])
+    looked = []
+
+    async def looks(png, *_):
+        looked.append(len(png))
+        return "", ocr_vision.NO_TEXT
+    monkeypatch.setattr(document_reader, "_recognise", looks)
+    stand_in(monkeypatch, pictures(20_000_000))
+    before = document_reader.footprint(os.getpid())
+    assert "can't be read" in (await read("a.docx"))["note"]
+    assert looked == [20_000_000] * ingest.VISION_PDF_MAX_PAGES
+    assert document_reader.footprint(os.getpid()) - before < 200_000_000           # of 720 MB of pictures
+
+
+@MAC
+@pytest.mark.macos
+async def test_a_frame_larger_than_its_kind_may_be_is_refused_by_its_length(ws, monkeypatch):  # noqa: F811
+    """The rest never comes: waiting for it would end as "slow"."""
+    (ws / "a.docx").write_bytes(DOCUMENTS["letter.docx"][0])
+    monkeypatch.setattr(document_reader, "SECONDS", 5.0)
+    for head in (b"P" + struct.pack(">I", entry.MAX_PAGE + 1), b"R" + struct.pack(">I", entry.MAX_RESULT + 1)):
+        stand_in(monkeypatch, f"import sys, time; sys.stdout.buffer.write({head!r}); sys.stdout.flush(); time.sleep(60)")
+        assert "can't be read" in (await read("a.docx")).get("note", "slow")
+
+
+@MAC
+@pytest.mark.macos
+def test_a_recognised_picture_leaves_no_memory_behind():
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (400, 400), "white").save(out, "PNG")
+    pad = b"\0" * 30_000_000                                # a PNG chunk no reader looks into
+    png = out.getvalue()
+    png = png[:33] + struct.pack(">I", len(pad)) + b"prVt" + pad + struct.pack(">I", zlib.crc32(b"prVt" + pad)) + png[33:]
+    languages = ocr_vision.supported_languages()[:1]
+    held = []
+    for _ in range(12):
+        assert ocr_vision.recognize(png, languages=languages) == ("", ocr_vision.NO_TEXT)
+        held.append(document_reader.footprint(os.getpid()))
+    assert held[-1] - held[3] < 60_000_000                  # of 240 MB
+
+
+def test_a_child_that_never_stops_working_is_ended_by_the_kernel():
+    """Its server may be gone, with nothing left to watch it: started alone here."""
+    code = ("import server.document_reader_entry as entry\nentry.CPU_SECONDS = 1\n"
+            "def works(*_):\n    while True:\n        pass\nentry._result = works\nentry.run()")
+    alone = subprocess.run([sys.executable, "-B", "-c", code], cwd=Path(entry.__file__).parents[1],
+                           input=entry.frame(b"H", b"{}") + entry.frame(b"D", b"x"), capture_output=True, timeout=30)
+    assert alone.returncode in (-signal.SIGXCPU, -signal.SIGKILL), alone.stderr[-300:]
+
+
+@MAC
+@pytest.mark.macos
+def test_the_child_loads_no_recogniser():
+    code = ("import sys\nif sys.argv[1] == 'child':\n    import server.document_reader_entry as entry\n"
+            "    data = sys.stdin.buffer.read()\n"
+            "    assert 'Dear reader' in entry._result({'name': 'a.docx', 'recognise': True}, data, None)['text']\n"
+            "else:\n    import server.services.ocr_vision\nprint('objc' in sys.modules)")
+    for who, loaded in (("server", b"True"), ("child", b"False")):                  # the first is the CONTROL
+        ran = subprocess.run([sys.executable, "-B", "-c", code, who], cwd=Path(entry.__file__).parents[1],
+                             input=DOCUMENTS["letter.docx"][0], capture_output=True, timeout=30)
+        assert ran.stdout.split()[-1:] == [loaded], ran.stderr[-300:]
+
+
+async def test_a_document_of_nothing_but_spaces_has_no_text(ws, monkeypatch):  # noqa: F811
+    async def run(*_):
+        return {"text": " \n\t ", "truncated": False, "of_chars": 4}
+    monkeypatch.setattr(document_reader, "_run", run)
+    (ws / "a.docx").write_bytes(DOCUMENTS["letter.docx"][0])
+    result = await read("a.docx")
+    assert result["note"].startswith("No text was found in this Word document") and "content" not in result
+
+
+def test_half_of_a_character_never_leaves_the_child(monkeypatch):
+    for name in ("is_available", "read_locally"):           # `_result` replaces them, for good in the child
+        owner = ocr_vision if name == "is_available" else ocr_fallback
+        monkeypatch.setattr(owner, name, getattr(owner, name))
+    monkeypatch.setitem(sys.modules, "Vision", None)
+    monkeypatch.setattr(extract, "read_document", lambda *_: ("a\ud800b \ud83d\ude00", False, None))
+    out = entry._result({"name": "a.docx", "recognise": False}, b"", None)
+    assert out["text"] == "a\ufffdb \U0001f600" and out["of_chars"] == 5
+
+
+def test_the_tool_waits_longer_than_the_reader():
+    """Else its own limit ends the call first, and "wasn't read within 60 seconds" is never said."""
+    assert file_tools.ReadFileExecutor.timeout_s >= document_reader.SECONDS + 10
+
+
 @MAC
 @pytest.mark.macos
 async def test_an_answer_that_is_no_answer_is_a_document_not_read(ws, monkeypatch):  # noqa: F811
     """A child taken over by a document says what it likes: only frames of the known kinds and sizes are taken."""
     (ws / "a.docx").write_bytes(DOCUMENTS["letter.docx"][0])
-    real = document_reader._program()
     good = {"text": "his words", "truncated": False, "of_chars": 9}
     for says, taken in ((b"R\xff\xff\xff\xff", False), (b"X\0\0\0\1x", False), (b"", False), (b"R\0\0\0\x09[", False),
+                        (entry.frame(b"R", json.dumps(good).encode() + b" ")[:-1], False),      # ends before its length
                         (entry.frame(b"R", b"null"), False), (entry.frame(b"R", b"{}"), False),
                         (entry.frame(b"R", b"[" * 65536), False), (entry.frame(b"R", json.dumps(good).encode()), True),
                         (entry.frame(b"R", json.dumps({**good, "text": "\ud800"}).encode()), False),
-                        (entry.frame(b"R", json.dumps({**good, "pages": {"count": 1, "blank": ["x"]}}).encode()), False)):
-        code = f"import sys; sys.stdin.buffer.read(20); sys.stdout.buffer.write({says!r}); sys.stdout.flush()"
-        monkeypatch.setattr(document_reader, "_program", lambda r=real, c=code: (
-            [*r[0][:r[0].index("-c")], "-c", c], r[1]))
+                        (entry.frame(b"R", json.dumps({**good, "pages": {"count": 1, "blank": ["x"]}}).encode()), False),
+                        *((entry.frame(b"R", json.dumps({**good, **odd}).encode()), False) for odd in (
+                            {"of_chars": float("inf")}, {"of_chars": -1}, {"pages": {"count": float("inf")}},
+                            {"pages": {"count": 1_000_001}}, {"pages": {"count": -1}},
+                            {"pages": {"count": 3, "listed": [0]}}, {"pages": {"count": 3, "blank": [4]}},
+                            {"pages": {"count": 3, "unread": [2, 1]}}, {"pages": {"count": 3, "past": [2, 2]}})),
+                        (entry.frame(b"R", json.dumps({**good, "pages": {"count": 3, "listed": [1, 3]}}).encode()), True)):
+        stand_in(monkeypatch, f"import sys; sys.stdin.buffer.read(20); sys.stdout.buffer.write({says!r}); "
+                              "sys.stdout.flush()")
         result = await read("a.docx")
         assert result.get("content") == "his words" if taken else "can't be read" in result["note"], says
 

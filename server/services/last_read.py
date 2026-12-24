@@ -11,7 +11,7 @@ what the other read. After a restart, or past the bounds below, a file reads as 
 silent write. It outlives a compacted context: the version is still the last one the conversation was shown.
 
 The text of the documents (PDF, Office) a conversation read last is kept beside it, by the file's version, so its next
-part isn't parsed again (`keep_document`). Never on disk, and dropped with the reader.
+part isn't parsed again (`keep_document`). Never on disk, and dropped with the reader, or with its conversation.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import hashlib
 import os
 import unicodedata
 from collections import OrderedDict
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -146,6 +147,8 @@ def last(path: Path) -> Seen | None:
     return None if reader is None else _read.get(reader, {}).get(_key(path), NEVER)
 
 
-def forget() -> None:
-    _read.clear()
-    _documents.clear()
+def forget(conversations: Collection[str] | None = None) -> None:
+    """What these conversations and their background jobs read, their documents' text with it; None: everyone."""
+    for kept, whose in ((_read, lambda key: key), (_documents, lambda key: key[0])):
+        for key in [k for k in kept if conversations is None or whose(k)[0] in conversations]:
+            del kept[key]

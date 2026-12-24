@@ -21,7 +21,8 @@ import sys
 MAX_CHARS = 5_000_000
 #: A frame's length, as the server takes it (`document_reader`): a page's picture; the result.
 MAX_PAGE, MAX_RESULT = 64_000_000, 64_000_000
-#: The processor time after which the kernel ends this process, should the server that watches it be gone.
+#: The processor time after which the kernel ends this process, should the server that watches it be gone. It counts work
+#: only: asleep, a process uses none.
 CPU_SECONDS = 90
 _LONE = re.compile("[\ud800-\udfff]")
 

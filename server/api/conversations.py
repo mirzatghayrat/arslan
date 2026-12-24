@@ -311,6 +311,9 @@ async def delete_conversation(
     # So do the pictures connected servers' tools returned in it; its runs' other files stay.
     from server.mcp import pictures
     await pictures.forget(db, ids)
+    # And the text of the documents it read, kept in memory.
+    from server.services import last_read
+    last_read.forget(ids)
     return {"ok": True, "deleted": deleted, **({"kept": kept} if kept else {})}
 
 

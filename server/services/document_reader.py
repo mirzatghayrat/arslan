@@ -10,8 +10,10 @@ server starts itself with `--read-document`, a source checkout starts its own Py
   own files; so what a document names (a template, a picture, a link) is out of its reach even if a parser asked for it;
 - an environment with no secret in it (`_env`), and no key file to look for.
 
-It ends with the call, whatever happens: past `SECONDS`, past `MAX_MEMORY`, when the turn is stopped, and after its
-answer it is killed with everything in its process group. A processor limit of its own ends it should the server die.
+It ends with the call: past `SECONDS`, past `MAX_MEMORY`, when the turn is stopped, and after its answer it is killed with
+everything in its process group. Should the server die first, its end of the pipes closes, and a child that reads or
+writes them ends; one that is busy ends by its processor limit (`entry.CPU_SECONDS`). Nothing ends one that only sleeps,
+which no reader does and a child taken over by a document could.
 
 What the readers themselves refuse stays theirs (`input_formats`): a file over 30 MB, an Office file that unpacks to more
 than 64 MB in all or 8 MB in one part (the sizes the archive declares; Python's zipfile gives no more than those), a
@@ -91,14 +93,18 @@ def _program() -> tuple[list[str], list[Path]]:
 
 
 def profile(exe: Path, program: list[Path]) -> str:
-    """Default-deny, reading the system's libraries and `program`, writing nothing, starting nothing but `exe`."""
+    """Default-deny, reading the system's libraries and `program`, writing no file, starting nothing but `exe`. What it
+    could still leave: a System V shared memory, queue or semaphore, which macOS makes under any rule and keeps until it
+    restarts."""
     system = [Path("/System/Library"), Path("/System/Volumes/Preboot/Cryptexes/OS"), Path("/usr/lib"), Path("/usr/share")]
     text = default_deny_profile((), readable=[*system, *program], terminals=False)
     rules = Profile("deny")                 # after the base, the last rule wins
     rules.deny("file-read* file-read-data file-write* file-write-data file-ioctl", *TTY_DEVICES)
-    rules.deny("pseudo-tty")
     rules.deny("mach-lookup", '(global-name-regex #"")')      # every name: a bare deny leaves the base's two open
-    rules.deny("user-preference-read")
+    # his other programs: their paths, folders and open files; and, only with both rules, their arguments and environment
+    rules.deny("process-info*")
+    rules.allow("process-info*", "(target self)")
+    rules.deny("sysctl-read", '(sysctl-name-prefix "kern.proc")')
     rules.deny("process-fork")
     rules.deny("process-exec")
     for path in dict.fromkeys([exe, exe.resolve()]):
@@ -152,7 +158,13 @@ async def _frame(stream: asyncio.StreamReader) -> tuple[bytes, bytes]:
     letter, size = head[:1], struct.unpack(">I", head[1:])[0]
     if size > {b"P": entry.MAX_PAGE, b"R": entry.MAX_RESULT}.get(letter, 0):
         raise NotRead("unreadable")
-    return letter, await stream.readexactly(size)
+    pieces, left = [], size     # not `readexactly`: the buffer it grows left each large picture's memory with the server
+    while left:
+        if not (piece := await stream.read(left)):
+            raise asyncio.IncompleteReadError(b"", size)
+        pieces.append(piece)
+        left -= len(piece)
+    return letter, b"".join(pieces)
 
 
 async def _watch(pid: int) -> None:
@@ -171,8 +183,9 @@ async def _talk(process, request: dict, data: bytes, ui_language: str | None, oc
         if letter == b"R":
             return json.loads(body)
         asked += 1
-        text, status = (await _recognise(body, ui_language, ocr_languages) if asked <= ingest.VISION_PDF_MAX_PAGES
-                        else ("", ocr_vision.ERROR))
+        if asked > ingest.VISION_PDF_MAX_PAGES:
+            raise NotRead("unreadable")             # the readers never ask for more
+        text, status = await _recognise(body, ui_language, ocr_languages)
         process.stdin.write(entry.frame(b"A", json.dumps({"text": text, "status": status}).encode()))
         await process.stdin.drain()
 
@@ -203,7 +216,7 @@ async def _run(kind: str, data: bytes, ui_language: str | None, ocr_languages: s
         for task in (talk, watch):
             task.cancel()
         await asyncio.gather(talk, watch, return_exceptions=True)
-        await process.wait()
+        await process.communicate()     # not wait(): on Python 3.11 that waits for a paused pipe for good (#1252)
 
 
 _slots: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
@@ -223,10 +236,13 @@ async def read(kind: str, data: bytes, *, ui_language: str | None, ocr_languages
     try:                                    # a document could have taken the child over: only the known shape is taken
         text, pages = answer["text"][:entry.MAX_CHARS], answer.get("pages") or {}
         text.encode()
-        return Document(text if text.strip() else "", bool(answer["truncated"]),
-                        int(answer["of_chars"]), int(pages.get("count", 0)),
-                        *(tuple(int(n) for n in pages.get(name, ())) for name in ("listed", "blank", "unread", "past")))
-    except (AttributeError, KeyError, TypeError, ValueError):
+        count, of_chars = int(pages.get("count", 0)), int(answer["of_chars"])
+        lists = [tuple(int(n) for n in pages.get(name, ())) for name in ("listed", "blank", "unread", "past")]
+        if not 0 <= count <= 1_000_000 or of_chars < 0 or any(
+                a >= b for pages_ in lists for a, b in zip((0, *pages_), (*pages_, count + 1))):
+            raise ValueError                # page numbers rise, from 1 to the count
+        return Document(text if text.strip() else "", bool(answer["truncated"]), of_chars, count, *lists)
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
         raise NotRead("unreadable") from None
 
 

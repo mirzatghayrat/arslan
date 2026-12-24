@@ -488,7 +488,8 @@ _IMAGES_NOT_SHOWN = frozenset({"ico", "tiff"})
 _BMP_HEADERS = {12, 40, 52, 56, 64, 108, 124}          # the BITMAPINFOHEADER family's sizes
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 # A share of control bytes (not tab, newlines, form feed, backspace, escape, nor NUL) above which a head is binary.
-# NUL alone never decides it: a log padded with NULs is still text (#1135 review L2).
+# NUL alone never decides it: a log padded with NULs is still text (#1135 review L2). Nor does a single one of the
+# others: a short text can end in one (the end mark of an old DOS file).
 _CONTROL = frozenset(range(32)) - {8, 9, 10, 11, 12, 13, 27} | {127}
 _BINARY_SHARE = 0.05
 # The neutral label the image travels under, in every rendering: a file's name is never written outside the framed
@@ -501,12 +502,20 @@ MAX_IMAGE_BYTES = 3_700_000
 
 
 # Archives, and what is built as one (an Office file, a Pages document), by their first bytes: one whose parts aren't
-# compressed starts almost as text does. The older Office files' container is the last.
+# compressed starts almost as text does. The older Office files' container is among them, and two kinds of file that
+# hold mostly words between their marks.
 _CONTAINER_MAGIC = ((b"PK\x03\x04", "ZIP archive"), (b"PK\x05\x06", "ZIP archive"), (b"\x1f\x8b", "gzip archive"),
                     *((b"BZh%d1AY&SY" % n, "bzip2 archive") for n in range(1, 10)),
                     (b"\xfd7zXZ\0", "compressed xz archive"), (b"7z\xbc\xaf\x27\x1c", "7-Zip archive"),
                     (b"Rar!\x1a\x07", "RAR archive"), (b"\x28\xb5\x2f\xfd", "Zstandard archive"),
-                    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "older Office file"))
+                    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "older Office file"),
+                    (b"bplist00", "binary property list"), (b"SQLite format 3\0", "SQLite database"))
+
+
+def _container(head: bytes) -> str | None:
+    if head[257:262] == b"ustar" and b"\0" in head[:257]:      # a tar begins with a name, filled up with NULs
+        return "tar archive"
+    return next((what for magic, what in _CONTAINER_MAGIC if head.startswith(magic)), None)
 
 
 def _sniff(head: bytes) -> str | None:
@@ -524,7 +533,7 @@ def _sniff(head: bytes) -> str | None:
         return "ico"
     if head.startswith(b"%PDF-"):
         return "pdf"
-    if any(head.startswith(magic) for magic, _ in _CONTAINER_MAGIC):
+    if _container(head) is not None:
         return "binary"
     if head.startswith(_UTF16_BOMS):
         return None                     # UTF-16 text: NUL bytes, but text
@@ -532,7 +541,7 @@ def _sniff(head: bytes) -> str | None:
     if head and not rest:
         return "binary"                 # nothing but NUL
     controls = sum(byte in _CONTROL for byte in rest)
-    return "binary" if rest and controls / len(rest) > _BINARY_SHARE else None
+    return "binary" if controls > 1 and controls / len(rest) > _BINARY_SHARE else None
 
 
 #: What a file with one of these endings is, when its first bytes are a container's: the kinds read_file doesn't read.
@@ -566,7 +575,7 @@ def _what_it_is(head: bytes, name: str) -> str | None:
         return None
     if kind != "binary":
         return _a(f"{kind.upper()} image")
-    container = next((what for magic, what in _CONTAINER_MAGIC if head.startswith(magic)), None)
+    container = _container(head)
     ending = Path(name).suffix.lower().removeprefix(".")
     if container is None:
         return "a binary file"
