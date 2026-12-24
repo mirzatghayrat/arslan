@@ -207,5 +207,27 @@
     "draft_file": "docs/releases/v0.1.67-beta.6.md",
     "title": "A short prompt for Fable 5.2, Claude's 1M windows, one network rule",
     "summary": "Public beta before 0.1.67, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.68-beta.1",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-24T02:39:27Z",
+    "published_at_shanghai": "2026-12-24T10:39:27+08:00",
+    "tagged_commit": "1aaac0cd6cc4ef4386447116ced4cb76e454630d",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.68-beta.1",
+    "draft_file": "docs/releases/v0.1.68-beta.1.md",
+    "title": "A test release: deletes go to the Trash, an undo that says what it can't bring back, memory that keeps your words",
+    "summary": "Public beta before 0.1.68, not marked as a prerelease on GitHub."
+  },
+  {
+    "version": "v0.1.68-beta.2",
+    "status": "published_prerelease",
+    "published_at_utc": "2026-12-24T03:03:16Z",
+    "published_at_shanghai": "2026-12-24T11:03:16+08:00",
+    "tagged_commit": "9ffce11e63ac400371a04da637f693baf38cc55c",
+    "evidence_url": "https://github.com/mirzatghayrat/arslan/releases/tag/v0.1.68-beta.2",
+    "draft_file": "docs/releases/v0.1.68-beta.2.md",
+    "title": "A test release: deletes go to the Trash, an undo that says what it can't bring back, memory that keeps your words",
+    "summary": "Public beta before 0.1.68, not marked as a prerelease on GitHub."
   }
 ]
