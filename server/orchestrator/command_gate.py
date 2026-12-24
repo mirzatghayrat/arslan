@@ -1079,6 +1079,13 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
                 "error": "a sub-session's commands run only in the sandbox, and this one can't work there "
                          f"({', '.join(routed)}). Nothing ran.",
                 "note": "Say in your report what the commander should run."}
+    from server.services import command_sandbox, terminal_exec
+    if program := await asyncio.to_thread(command_sandbox.cant_work_outside, command):
+        # v0.1.69 (W7 6.3): a card whose yes changes nothing isn't shown
+        return {"ok": False, "external": False, "executed": False,
+                "error": command_sandbox.CANT_START_NOTE.format(program=program),
+                **({"note": command_sandbox.RUNNING_NOTE}
+                   if program in command_sandbox.LISTERS and terminal_exec.PROCESS_USABLE.get() else {})}
     if confirm_command is None:
         from server.services import card_purpose, permissions
         result = {"ok": False, "error": await _unattended(

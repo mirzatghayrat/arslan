@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -43,6 +44,7 @@ from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 
+from server.mcp.spawn_env import merged_path
 from server.services import root_pin, run_later
 from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash,
                                              default_deny_profile, file_or_folder, literal, mach_services, path_of,
@@ -1775,6 +1777,128 @@ def pty_refused(result: dict) -> bool:
     """v0.1.66: a failed sandboxed run whose stderr shows another terminal refused (`_PTY_DEVICE`)."""
     return (result.get("sandbox") == "workspace" and result.get("exit_code") not in (0, None)
             and bool(_PTY_DEVICE.search(str(result.get("stderr") or ""))))
+
+
+#: v0.1.69: how a program is named that something in the run couldn't start (EPERM), as measured: a shell, `env` or
+#: make ("/bin/bash: /bin/ps: Operation not permitted", "build.sh: line 3: …"), zsh, Ruby, Python (only beside its
+#: subprocess frame: the same words are an open() of a file) and Node. Perl names none.
+_NOT_STARTED = (
+    re.compile(r"^(?:\S+: line \d+|(?:\S*/)?(?:(?:ba|da|k)?sh|env|make|nice|nohup|time|xargs)): "
+               r"([^:]+): Operation not permitted$"),
+    re.compile(r"^\S+:\d+: operation not permitted: (.+)$"),
+    re.compile(r": Operation not permitted - (\S+) \(Errno::EPERM\)$"),
+    re.compile(r"\bspawn(?:Sync)? (\S+) EPERM\b"))
+_PYTHON_NOT_STARTED = re.compile(r"^PermissionError: \[Errno 1\] Operation not permitted: '([^']+)'$")
+_PYTHON_STARTING = re.compile(r"\b_execute_child\b|\bposix_spawnp?\b")
+
+
+def _not_started(line: str, whole: str) -> str | None:
+    """The program `line` of the output `whole` says couldn't be started, as it names it, or None."""
+    for form in _NOT_STARTED:
+        if found := form.search(line):
+            return found.group(1)
+    found = _PYTHON_NOT_STARTED.search(line)
+    return found.group(1) if found and _PYTHON_STARTING.search(whole) else None
+
+
+#: v0.1.69 (W7 6.2): a command that asked what is running and can't be told: ps and top, which no profile starts, or
+#: the process list's service, closed in the sandbox (pgrep, pkill). The note names what was wanted, by whatever program.
+_NO_PROCESS_LIST = re.compile(r"^(?:sysmon request failed\b|\w+: Cannot get process list$)", re.M)
+LISTERS = ("ps", "top")
+RUNNING_NOTE = ('To see what is running on this Mac, with its CPU, memory and ports, use process with action "running" '
+                "(sort: cpu, memory or port; name: part of a name). It shows the user no card.")
+
+
+_SYSTEM_FOLDER = re.compile(r"(?<![^\s;&|(])/(?:usr/)?s?bin/(?=\w)")
+
+
+def _by_name(command: str):
+    """`command` as the shell reader has it, `/bin/ps` read as `ps`: the reader takes no path as a program."""
+    from server.services import shell_grammar
+    return shell_grammar.read(_SYSTEM_FOLDER.sub("", command))
+
+
+def asked_what_runs(result: dict, command: str) -> bool:
+    """Read on stderr at any exit code: `ps aux | grep x` exits as grep does, with nothing found. And in the text, where
+    Arslan reads it: with `2>/dev/null` the refusal isn't printed, and "nothing found" reads as "not running"."""
+    if result.get("sandbox") not in ("workspace", "outside"):
+        return False
+    said = str(result.get("stderr") or "")
+    closed = ("pgrep", "pkill") if result["sandbox"] == "workspace" else ()
+    if any(words[0] in closed or words[0] in LISTERS and never_starts(words[0])
+           for words in _by_name(command).commands):
+        return True
+    return bool(_NO_PROCESS_LIST.search(said)) or any(
+        os.path.basename(_not_started(line, said) or "") in LISTERS for line in said.splitlines())
+
+
+#: v0.1.69 (W7 6.3): what is said in place of the offer to leave the sandbox, or of its card.
+CANT_START_NOTE = ("macOS starts {program} for no command of Arslan's, inside the sandbox or outside it (its file carries "
+                   "the setuid or setgid bit), so running {program} outside the sandbox wouldn't help.")
+
+
+def never_starts(program: str) -> bool:
+    """Whether no profile of a command starts `program` (a path, or a name on the commands' PATH): its file carries the
+    setuid or setgid bit, which macOS refuses under any sandbox profile (measured: the kernel's rule, not ours). Not for
+    a file this user may write: the same EPERM line is then also a write to it refused, which leaving allows."""
+    if "/" in program and not os.path.isabs(program):
+        return False
+    try:
+        found = shutil.which(program, path=merged_path())
+        mode = os.stat(found).st_mode if found else 0
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(mode) and bool(mode & (stat.S_ISUID | stat.S_ISGID)) and not os.access(found, os.W_OK)
+
+
+def only_cant_start(result: dict) -> str | None:
+    """The program because of which leaving the sandbox wouldn't have helped a failed command: every EPERM line of its
+    output says that a program couldn't be started, and `never_starts` says it of each. None when anything else was
+    refused, or can't be told: then the way out stays. A line on stdout counts only at exit code 126, the shell's own for
+    this (`2>&1`): elsewhere it may be a file that quotes one."""
+    said, printed = str(result.get("stderr") or ""), str(result.get("stdout") or "")
+    if result.get("ok") or (_DENIED.search(printed) and result.get("exit_code") != 126):
+        return None
+    if _NO_PROCESS_LIST.search(said) or trust_check_failed(result) or proxy_refused(result) or heredoc_refused(result):
+        return None
+    whole, first = f"{said}\n{printed}", None
+    for line in whole.splitlines():
+        if _DENIED.search(line):
+            program = _not_started(line, whole)
+            if program is None or not never_starts(program):
+                return None
+            first = first or os.path.basename(program)
+    return first
+
+
+#: What reads only the text piped to it, by the words it is given (each ending in NUL): grep with one pattern that is no
+#: path and that the shell can't widen, the rest with plain options. A number counts only where an option takes it: any
+#: other word may name a file.
+_GREP = re.compile(r"(?:-[cinovwxEF]+\0)*(?:[^\0/~$*?{-][^\0/~$*?{]*\0)?")
+_PLAIN = r"-[bcghklnruw]*[\d.,nr+]*\0"
+_CUTS = {**dict.fromkeys(("cat", "uniq", "wc"), re.compile(f"(?:{_PLAIN})*")),
+         **dict.fromkeys(("head", "tail"), re.compile(rf"(?:-[cn]\0\+?\d+\0|{_PLAIN})*")),
+         "sort": re.compile(rf"(?:-[bghnru]*k\0\d[\d.,bnr]*\0|{_PLAIN})*")}
+_ONLY_PIPED = {**dict.fromkeys(("grep", "egrep", "fgrep"), _GREP), **_CUTS}
+
+
+def cant_work_outside(command: str) -> str | None:
+    """Before the card to leave: the program for which leaving wouldn't help, when that is sure from the text. Arslan
+    reads all of it, and it runs only such programs (`never_starts`), `cd`, and what reads only their output.
+    Anything else keeps its card: one he didn't need costs less than one missing."""
+    if not available():
+        return None                     # no profile here: the command would run with none, and start it
+    reading = _by_name(command)
+    if not reading.understood or "<" in command or ">" in command.replace("2>&1", "").replace("2>/dev/null", ""):
+        return None
+    first = None
+    for name, *args in reading.commands:
+        if name == "cd" or (name in _ONLY_PIPED and _ONLY_PIPED[name].fullmatch("".join(f"{arg}\0" for arg in args))):
+            continue
+        if not never_starts(name):
+            return None
+        first = first or name
+    return first
 
 
 # ── "for the rest of this conversation" (memory only) ─────────────────────────

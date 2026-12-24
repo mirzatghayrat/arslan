@@ -256,10 +256,7 @@ class Task:
     @property
     def summary(self) -> str:
         from server.services import terminal_exec
-        if self.erased:
-            return ""
-        one = " ".join(self.command.split())
-        return terminal_exec._cleaned(one if len(one) <= 120 else one[:117] + "…", 200)
+        return "" if self.erased else terminal_exec.brief(self.command)
 
     @property
     def facts(self) -> dict:

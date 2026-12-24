@@ -460,6 +460,12 @@ markers = 7
 cases = 14
 xfail = 0
 
+# v0.1.69 (W7 6.3): setuid and setgid programs start under no profile, and one that only the sandbox refuses starts outside.
+["server/test_cant_leave_0169.py"]
+markers = 3
+cases = 8
+xfail = 0
+
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
 ["server/test_cap10_verify.py"]
 markers = 2
@@ -700,6 +706,12 @@ xfail = 0
 ["server/test_read_root_spellings_1131.py"]
 markers = 4
 cases = 5
+xfail = 0
+
+# v0.1.69 (W7 6.2): what is running, read by Arslan from libproc, against processes the test starts.
+["server/test_running_now_0169.py"]
+markers = 17
+cases = 29
 xfail = 0
 
 ["server/test_s2a1_sandbox.py"]

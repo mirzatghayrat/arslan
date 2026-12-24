@@ -72,11 +72,16 @@ TERMINAL = (
     # L6 (#1266): the commands this conversation runs in the background (`background_tasks`), as Claude Code's task
     # output and stop tools. Offered with run_command. Its own conversation's tasks only; `read`'s output counts as
     # outside content as the command's would (`untrusted.counts_as_external`).
+    # v0.1.69 (W7 6.2): `running`, what runs on this Mac (`running_now`), since no command can run ps or top. An action
+    # here, not a tool of its own: this one is resident, so it costs a few words and no other name to choose from.
     Tool("process",
-         f"This conversation's background commands: list, read new output, wait ({background_tasks.WAIT_S} s at most), stop.",
+         f"This conversation's background commands: list, read new output, wait ({background_tasks.WAIT_S} s at most), "
+         "stop. running: what runs on this Mac (CPU, memory, ports); ps and top can't run in a command.",
          {"type": "object",
-          "properties": {"action": {"type": "string", "enum": ["list", "read", "wait", "stop"]},
-                         "id": {"type": "string"}},
+          "properties": {"action": {"type": "string", "enum": ["list", "read", "wait", "stop", "running"]},
+                         "id": {"type": "string"},
+                         "sort": {"type": "string", "enum": ["cpu", "memory", "port"]},
+                         "name": {"type": "string"}},
           "required": ["action"], "additionalProperties": False},
          offered=lambda offer: offer.shell and (offer.fire or not offer.nobody_to_ask),
          traits=Traits(effect="local_write", parallel=False, outside=False, saves=False)),

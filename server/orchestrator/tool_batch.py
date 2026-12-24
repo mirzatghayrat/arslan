@@ -514,6 +514,7 @@ async def _execute(request: TurnRequest, state: TurnState, batch: StepBatch, ind
     wrap_up, name, args = batch.wrap_up, call.name, call.args
     from server.services import terminal_exec
     offline = terminal_exec.OFFLINE.set(True) if wrap_up and name == "run_command" else None
+    usable = terminal_exec.PROCESS_USABLE.set("process" in state.wired_keys)
     try:
         turn = _tool_turn(request, state)
         if reads is not None and reads.launchable(index):
@@ -526,6 +527,7 @@ async def _execute(request: TurnRequest, state: TurnState, batch: StepBatch, ind
         else:
             result = await _run_tool(name, args, assistant_content, turn)
     finally:
+        terminal_exec.PROCESS_USABLE.reset(usable)
         if offline is not None:
             terminal_exec.OFFLINE.reset(offline)
     return result

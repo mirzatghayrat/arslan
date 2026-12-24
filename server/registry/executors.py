@@ -1048,7 +1048,7 @@ class RunCommandExecutor:
 
 class ProcessExecutor:
     """L6 (#1266): this conversation's background commands (`background_tasks`): list, read, wait, stop. Another
-    conversation's task reads as no such task."""
+    conversation's task reads as no such task. v0.1.69: `running`, what runs on this Mac (`running_now`)."""
 
     key = "process"
     timeout_s = _CALL_S      # the longest wait (`background_tasks.WAIT_S`), and time to see one end
@@ -1061,8 +1061,10 @@ class ProcessExecutor:
             return {"ok": True, "tasks": [{k: row[k] for k in ("id", "command", "state", "origin", "exit_code", "ran_s",
                                                                 "stopped_by", "log")}
                                           for row in background_tasks.listed(conversation)["tasks"]]}
+        if action == "running":
+            return await self._running(args, conversation)
         if action not in ("read", "wait", "stop"):
-            return {"ok": False, "error": "action is one of list, read, wait, stop"}
+            return {"ok": False, "error": "action is one of list, read, wait, stop, running"}
         task = background_tasks.get(str(args.get("id") or ""), conversation or "")
         if task is None:
             return {"ok": False, "error": f"no background task {args.get('id')!r} in this conversation (list shows them)"}
@@ -1081,6 +1083,18 @@ class ProcessExecutor:
         note = (f"it had already ended: {background_tasks.how_it_ended(task)}" if not stopped else
                 f"stopped. {task.left_note}" if task.left_note else "stopped")
         return {"ok": True, "id": task.id, "state": task.state, "note": note}
+
+    @staticmethod
+    async def _running(args: dict, conversation: str | None) -> dict:
+        from arslan.aio import within
+        from server.services import running_now
+        sort = args.get("sort") or "cpu"
+        if sort not in running_now.SORTS:
+            return {"ok": False, "error": f"sort is one of {', '.join(running_now.SORTS)}"}
+        try:
+            return await within(asyncio.to_thread(running_now.read, sort, str(args.get("name") or ""), conversation), 10)
+        except Exception:  # noqa: BLE001 — its text would reach the model and the run's record: none of it is passed on
+            return {"ok": False, "error": "Arslan couldn't read what is running"}
 
 
 class VerifyExecutor:

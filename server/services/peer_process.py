@@ -144,7 +144,8 @@ _FD_SOCKET, _TCP = 2, 2                                                 # PROX_F
 _SHORT_INFO_SIZE, _PARENT = 64, 4
 #: struct proc_bsdinfo (PROC_PIDTBSDINFO): 136 bytes, pbi_start_tvsec and pbi_start_tvusec (uint64 each) at 120.
 _BSD_INFO, _BSD_INFO_SIZE, _START = 3, 136, 120
-_SOCKET_INFO_SIZE, _KIND, _PORTS, _FOREIGN, _LOCAL = 792, 256, 264, 296, 312
+_SOCKET_INFO_SIZE, _KIND, _PORTS, _FOREIGN, _LOCAL, _STATE = 792, 256, 264, 296, 312, 344
+LISTEN = 1                      # TSI_S_LISTEN, a TCP socket's state (tcpsi_state)
 
 
 @functools.cache
@@ -153,6 +154,7 @@ def _libproc():
     lib.proc_listpids.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_int]
     lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
     lib.proc_pidfdinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+    lib.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
     return lib
 
 
@@ -175,28 +177,31 @@ def _darwin_table() -> dict[int, tuple[int, int]]:
     return table
 
 
-def _darwin_holds(pids, port: int, server_port: int) -> bool:
-    """Whether one of `pids` holds a TCP socket from 127.0.0.1:`port` to 127.0.0.1:`server_port`."""
+def tcp_sockets(pid: int):
+    """The TCP sockets process `pid` holds, each (its state, foreign port, local port, the socket_fdinfo). Nothing where
+    it can't be read (gone, or another user's)."""
     lib = _libproc()
     info = ctypes.create_string_buffer(_SOCKET_INFO_SIZE)
-    for pid in pids:
-        size = lib.proc_pidinfo(pid, _LIST_FDS, 0, None, 0)
-        if size <= 0:
+    size = lib.proc_pidinfo(pid, _LIST_FDS, 0, None, 0)
+    if size <= 0:
+        return
+    fds = ctypes.create_string_buffer(size + 64 * 8)                   # room for files it opened meanwhile
+    size = lib.proc_pidinfo(pid, _LIST_FDS, 0, fds, len(fds))
+    for fd, kind in struct.iter_unpack("=iI", fds.raw[:max(size, 0) // 8 * 8]):         # struct proc_fdinfo
+        if (kind != _FD_SOCKET
+                or lib.proc_pidfdinfo(pid, fd, _SOCKET_INFO, info, _SOCKET_INFO_SIZE) != _SOCKET_INFO_SIZE):
             continue
-        fds = ctypes.create_string_buffer(size + 64 * 8)               # room for files it opened meanwhile
-        size = lib.proc_pidinfo(pid, _LIST_FDS, 0, fds, len(fds))
-        for fd, kind in struct.iter_unpack("=iI", fds.raw[:max(size, 0) // 8 * 8]):     # struct proc_fdinfo
-            if (kind != _FD_SOCKET
-                    or lib.proc_pidfdinfo(pid, fd, _SOCKET_INFO, info, _SOCKET_INFO_SIZE) != _SOCKET_INFO_SIZE):
-                continue
-            raw = info.raw
-            if struct.unpack_from("=i", raw, _KIND)[0] != _TCP:
-                continue
+        raw = info.raw
+        if struct.unpack_from("=i", raw, _KIND)[0] == _TCP:
             foreign, local = (socket.ntohs(value & 0xFFFF) for value in struct.unpack_from("=ii", raw, _PORTS))
-            if ((local, foreign) == (port, server_port) and _is_loopback(raw[_FOREIGN:_FOREIGN + 16])
-                    and _is_loopback(raw[_LOCAL:_LOCAL + 16])):
-                return True
-    return False
+            yield struct.unpack_from("=i", raw, _STATE)[0], foreign, local, raw
+
+
+def _darwin_holds(pids, port: int, server_port: int) -> bool:
+    """Whether one of `pids` holds a TCP socket from 127.0.0.1:`port` to 127.0.0.1:`server_port`."""
+    return any((local, foreign) == (port, server_port) and _is_loopback(raw[_FOREIGN:_FOREIGN + 16])
+               and _is_loopback(raw[_LOCAL:_LOCAL + 16])
+               for pid in pids for _state, foreign, local, raw in tcp_sockets(pid))
 
 
 # ── Linux: /proc ─────────────────────────────────────────────────────────────

@@ -411,6 +411,8 @@ def counts_as_external(tool_key: str, args: dict | None, result: dict | None = N
     if tool_key in _OUTSIDE_TOOLS or tool_key.startswith(("browser_", "mcp_")):
         return True
     if tool_key == "process":       # L6 (#1266): a background command's output, judged as its `run_command` was
+        if (args or {}).get("action") == "running":     # v0.1.69: a process chooses its own name
+            return True
         told, tool, args, result = _background(args, result)
         return told and (args is None or counts_as_external(tool, args, result))
     if tool_key == "run_command":
