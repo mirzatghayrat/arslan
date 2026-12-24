@@ -202,6 +202,7 @@ async def _erase_told(db, ids: set[int] | None) -> None:
     too. What the user typed stays: a goal one of his messages there holds, with the criteria he gave from the phone
     (`phone_reads.start_task`), and a `/goal`. A job at work still needs its own; it goes when that ends."""
     from server.orchestrator import untrusted
+    from server.orchestrator.arslan import typed_text
     from server.services import (background_jobs, desktop_status, net_policy, phone_reads, runtime_messages, side_chats,
                                  sub_sessions)
     live = background_jobs.live()
@@ -225,7 +226,8 @@ async def _erase_told(db, ids: set[int] | None) -> None:
         mine, notes = [row for row in rows if row.role == "user"], [row for row in rows if row.role != "user"]
         first = net_policy._brief_id(conversation, [message.id for message in mine])
         briefs = [message for message in mine if message.id == first or message.source == sub_sessions.BRIEF_SOURCE]
-        said = [_line(message) for message in mine if message not in briefs and message.source != side_chats.BACK_SOURCE]
+        said = [" ".join(typed_text(message.display_content or message.content).split()) for message in mine
+                if message not in briefs and message.source != side_chats.BACK_SOURCE]
         for task_id, runs in jobs.items():
             for run in (await db.execute(select(Run).where(Run.id.in_(runs)))).scalars():
                 if not any(" ".join(run.user_message.split()) in one for one in said):

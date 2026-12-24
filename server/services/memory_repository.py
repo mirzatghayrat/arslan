@@ -225,13 +225,14 @@ class MemoryRepository:
         what the user asks to remember, in the message's own words or in others that name the same thing (what the model
         adds on its own comes from all it read). None for any other write, and when it isn't known."""
         from arslan.companion.memory_relevance import terms
+        from server.orchestrator.arslan import typed_text
         from server.services.memory_history import sent_before_a_delete
         asked = actor.origin == "host" and actor.explicit_save_ref is not None
         if actor.source_message_id is None or not (asked or actor.origin == "extractor"):
             return None
         said = (await self.db.execute(select(ArslanMessage.timestamp, ArslanMessage.content).where(
             ArslanMessage.id == actor.source_message_id, ~sent_before_a_delete()))).first()
-        if said is None or (asked and not terms(write.content) & terms(said.content)):
+        if said is None or (asked and not terms(write.content) & terms(typed_text(said.content))):
             return None
         return said.timestamp
 

@@ -259,6 +259,9 @@ def build_user_blocks(
 #: How `persisted_user_text` starts each picture's line, after the message: this, the file's name, then "]" or, for a
 #: saved picture, where it was saved (`pasted_images.reference`).
 PICTURE_LINE = pasted_images.PICTURE_LINE
+#: How the Bridge starts the line it puts after a message for each file from the iPhone (ConversationLinks.attach):
+#: this, the file's name, " → " and where it was saved.
+PHONE_FILE_LINE = "Attached from iPhone: "
 
 
 def persisted_user_text(user_message: str, images: list[dict] | None, saved: list[dict | None] | None = None) -> str:
@@ -278,11 +281,19 @@ def persisted_user_text(user_message: str, images: list[dict] | None, saved: lis
 
 def typed_text(stored: str) -> str:
     """NET-a (Codex round 1, F3): what the user typed of a stored user message, without the file names
-    `persisted_user_text` put after it. A file's name is not the user's words. Cut at the first line that starts as a
-    picture's does, so nothing of a name stays, whatever it holds (a newline too); a line the user typed so goes with
-    it."""
+    `persisted_user_text` and the Bridge put after it. A file's name is not the user's words. Cut at the first line that
+    starts as a picture's or a phone file's does, so nothing of a name stays, whatever it holds (a newline too); a line
+    the user typed so goes with it. In the window too: the row can't tell, since a phone's message sent again from there
+    has no `source`."""
     text = str(stored or "")
-    return "" if text.startswith(PICTURE_LINE) else text.partition(f"\n{PICTURE_LINE}")[0]
+    return split_files("" if text.startswith(PICTURE_LINE) else text.partition(f"\n{PICTURE_LINE}")[0])[0]
+
+
+def split_files(text: str) -> tuple[str, str]:
+    """What the user said in a message from the phone, and what follows it: from the first line that starts as a file's
+    does (`PHONE_FILE_LINE`) everything, also past a line break in a name."""
+    at = f"\n{text}".find(f"\n{PHONE_FILE_LINE}")
+    return (text, "") if at < 0 else (text[:at].removesuffix("\n").removesuffix("\n"), text[at:])
 
 
 @governed
@@ -299,9 +310,12 @@ async def handle_user_message(
     from_side_chat: str | None = None,
     said_at: datetime | None = None,
     came_in: tuple[str | None, str | None] = (None, None),
+    whole: str | None = None,
 ) -> None:
     """Process one user turn end-to-end, emitting event dicts for the transport layer.
-    `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone.
+    `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone. `whole`: that message with the
+    lines about its files, when it has any: what is stored and shown. `user_message` is without them, and
+    `attached_context` has them (`split_files`).
     `from_side_chat`: the window's "Bring back to main" (SIDE-2) quoted that side chat's reply. When it carries outside
     content (`side_chats.brought_back`), the message is stored as `side_chats.BACK_SOURCE`, so the hosts it names are
     never the user's (`net_policy._named`), and framed (`untrusted.brought_back`), so every later turn reading it
@@ -315,8 +329,8 @@ async def handle_user_message(
     # 1. persist the user turn. D4: its pictures are saved with the conversation first, and the model's copy names
     #    where (`persisted_user_text`); the window's copy names the files only. Never base64 in the Text column.
     saved = await asyncio.to_thread(pasted_images.save, conversation_id, images) if images else []
-    stored_text = persisted_user_text(user_message, images)
-    context_text = persisted_user_text(user_message, images, saved)
+    stored_text = persisted_user_text(whole or user_message, images)
+    context_text = persisted_user_text(whole or user_message, images, saved)
     framed = untrusted.brought_back(context_text) if back else None
     try:
         source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,
@@ -349,7 +363,7 @@ async def handle_user_message(
             await _handle_answer(conversation_id, user_message, emit, attached_context=attached_context,
                                  images=images, confirm_command=confirm_command,
                                  confirm_workspace_write=confirm_workspace_write, confirm_schedule=confirm_schedule,
-                                 source=source, steerable=True)
+                                 source=source, steerable=True, asked=whole)
         return
 
     # 0.1.48: one Arslan, one loop. Every message goes straight to the agent and its
@@ -369,7 +383,7 @@ async def handle_user_message(
         await _handle_answer(conversation_id, user_message, watch, attached_context=attached_context,
                              images=images, confirm_command=confirm_command,
                              confirm_workspace_write=confirm_workspace_write, confirm_schedule=confirm_schedule,
-                             source=source, steerable=True)
+                             source=source, steerable=True, asked=whole)
     # Durable facts, noticed after the answer (the router used to do this before it), and
     # compaction: both after the turn, outside its lock (K2b). The budget is the turn's, noted on
     # the turn's run as before.
@@ -724,7 +738,8 @@ async def _handle_answer(
 ) -> str | None:
     """`steerable` (K9b): this turn holds the conversation's turn lock with its steering box open (a socket's
     chat turn or a resumed task), so it reads what the user sends meanwhile; a scheduled run never does.
-    `asked`: what the run's record, which the user sees, says was asked, when the message is Arslan's own text."""
+    `asked`: what the run's record, which the user sees, says was asked, when that isn't `user_message`: that is Arslan's
+    own text, or only the words of a message with a line about a file (`handle_user_message`, `whole`)."""
     from server.services import host_run
 
     async def body(run_emit):
@@ -897,7 +912,7 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     system = _build_answer_system(route=BACKGROUND_SYSTEM)
     rules, rule_files = await folder_rules.for_turn(conversation_id)
     context = _turn_context(facts=facts, summary=ctx["summary"], kb_block=kb_block,
-                            language=await _turn_language_line(asked if isinstance(asked, str) else goal),
+                            language=await _turn_language_line(typed_text(asked) if isinstance(asked, str) else goal),
                             mcp_line=await _mcp_status_line(),
                             environment=await env_snapshot.for_turn(conversation_id), rules=rules)
     run_trace.record_prompt(system_prompt=f"{system}\n\n{context}", injected_kb=kb_block or None)

@@ -42,7 +42,7 @@ def _append(conversation_id: str, role: str, content: str):
     _sessions[conversation_id] = (time.monotonic(), rows)
 
 
-async def execute(conversation_id, user_message, emit, *, attached_context=None, images=None, **_kwargs):
+async def execute(conversation_id, user_message, emit, *, attached_context=None, images=None, whole=None, **_kwargs):
     from server.orchestrator import arslan, tool_loop
     from server.orchestrator.tool_caller import ToolCaller
     if run_registry.active_for(conversation_id):
@@ -51,7 +51,7 @@ async def execute(conversation_id, user_message, emit, *, attached_context=None,
     run_id = next(_ids)
     _live_tokens[conversation_id] = run_id
     prior = history(conversation_id)
-    _append(conversation_id, "user", user_message)
+    _append(conversation_id, "user", whole or user_message)
 
     async def no_tools():
         return []
