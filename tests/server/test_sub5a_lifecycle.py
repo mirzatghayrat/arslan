@@ -954,7 +954,7 @@ def _scheduled_turns(monkeypatch) -> list[str]:
     from server.orchestrator import arslan as arslan_mod
     ran = []
 
-    async def answer(conversation_id, prompt, emit):
+    async def answer(conversation_id, prompt, emit, asked=None):
         ran.append(conversation_id)
     monkeypatch.setattr(arslan_mod, "_handle_answer", answer)
     return ran
