@@ -103,6 +103,8 @@ def _outcome(tool: str, result: dict) -> str:
                                  f"exit {code}" if code is not None else "timed out" if timed_out else "error")
         reason = str(result.get("code") or result.get("error") or "error")
         return "failed: " + ("<credential omitted>" if contains_credential(reason) else _clip(reason, 80))
+    if tool == "run_command" and result.get("background_task"):
+        return f"not finished in the call: it went on in the background as {result['background_task']}"
     exit_code = f" (exit {result['exit_code']})" if isinstance(result.get("exit_code"), int) else ""
     saved = result.get("full_output_path")
     if saved:

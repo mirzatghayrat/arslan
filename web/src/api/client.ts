@@ -316,12 +316,14 @@ export const api = {
   /** v0.1.66: `full`, every path named (the undo box's "and N more"). */
   runCheckpoint: (runId: number, full = false) => request<RunCheckpoint>(`/runs/${runId}/checkpoint${full ? "?full=1" : ""}`),
   /** S3b: `lastMessageId` is the newest message the box counted; a conversation that moved on is refused. */
-  /** D1 (2026-12-12): what the turn certainly wrote goes back, minus `keep` (unticked) plus `add` (other paths ticked). */
+  /** D1 (2026-12-12): what the turn certainly wrote goes back, minus `keep` (unticked) plus `add` (other paths ticked).
+   *  v0.1.69: `stop`, the commands the box named as still running, by id: stopped first. */
   undoTurn: (runId: number, what: "files" | "conversation" | "both", lastMessageId?: number,
-    keep: { folder: string; path: string }[] = [], add: { folder: string; path: string }[] = []) =>
+    keep: { folder: string; path: string }[] = [], add: { folder: string; path: string }[] = [], stop: string[] = []) =>
     request<TurnUndone>(`/runs/${runId}/checkpoint/restore`, { method: "POST",
       body: JSON.stringify({ what, ...(what === "files" ? {} : { last_message_id: lastMessageId }),
-        ...(keep.length ? { keep } : {}), ...(add.length ? { add } : {}) }) }),
+        ...(keep.length ? { keep } : {}), ...(add.length ? { add } : {}),
+        ...(stop.length ? { stop_commands: stop } : {}) }) }),
   /** Deterministic threshold-rule findings, severity-sorted (diagnosis dashboard). */
   /** Bucketed run-rate + error overlay + duration heatmap (diagnosis vitals). */
   getRunVitals: (range: string) => request<RunVitalsDto>(`/runs/vitals?range=${range}`),

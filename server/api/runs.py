@@ -478,6 +478,8 @@ class CheckpointRestoreIn(BaseModel):
     #: or `.git` goes whole. Neither sent (an older client, the iPhone, a script): the certain paths only.
     keep: list[PickedPath] = Field(default_factory=list, max_length=5000)
     add: list[PickedPath] = Field(default_factory=list, max_length=5000)
+    #: v0.1.69 (slow commands, rule 7): the commands the box named as still running, by handle: stopped first.
+    stop_commands: list[str] = Field(default_factory=list, max_length=1000)
 
     @model_validator(mode="after")
     def _shown_range(self):
@@ -507,7 +509,32 @@ async def run_checkpoint(run_id: int, full: bool = Query(False), db: AsyncSessio
     saved = checkpoints.summary(run_id, checkpoints.not_before(run), full)
     # The later runs' too: undoing this one undoes them first.
     moved = await move_to_trash.rows(db, (run_id, *saved.get("later", ())), copy_kept=bool(saved.get("saved")))
-    return {**saved, "to_trash": moved, **await turn_undo.preview(run_id)}
+    commands = _named(await _still_running(run_id, files=bool(saved.get("saved")), conversation=True))
+    return {**saved, "to_trash": moved, **await turn_undo.preview(run_id),
+            **({"commands": commands} if commands else {})}
+
+
+async def _still_running(run_id: int, *, files: bool, conversation: bool, last: int | None = None,
+                         check: bool = False) -> list:
+    """v0.1.69: the commands that still run of the runs an undo of `run_id` takes back. `check`: a Refused of either
+    half is raised, as the undo itself would."""
+    from server.services import background_tasks, checkpoints, turn_undo
+    runs = {run_id}
+    if files:
+        if check:
+            await checkpoints.check_restore(run_id, commands=False)
+        runs.update(await asyncio.to_thread(checkpoints.undone_with, run_id))
+    if conversation:
+        try:
+            runs |= await turn_undo.check(run_id, last)
+        except turn_undo.Refused:
+            if check:
+                raise
+    return background_tasks.of_runs(runs)
+
+
+def _named(tasks: list) -> list[dict]:
+    return [{"id": task.id, "command": task.summary} for task in tasks]
 
 
 @router.get("/runs/{run_id}/changes")
@@ -682,8 +709,11 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
     or both: every check of both first, so a refusal of either changes nothing; then the files, then the
     conversation, under the conversation's turn lock. A file that could not be put back keeps the
     conversation (409 files_failed with what was done; ⓪Plan's review 🟠4); a conversation that fails after
-    the files went back is reported with them (409 conversation_failed, 🟡13)."""
-    from server.services import checkpoints, move_to_trash, turn_undo
+    the files went back is reported with them (409 conversation_failed, 🟡13).
+
+    v0.1.69: a command of what goes back that still runs is stopped first when `stop_commands` names it, after every
+    check of both, so what it changed is in the record; one that isn't named refuses it all (409 `commands`)."""
+    from server.services import background_tasks, checkpoints, move_to_trash, turn_undo
     run = await db.get(Run, run_id)
     if run is None:
         raise HTTPException(404, detail={"code": "run_not_found"})
@@ -699,6 +729,12 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
             for one in out["runs"]:       # what the delete tool moved: what came back, and where the rest is
                 one["to_trash"] = await move_to_trash.rows(db, (one["run_id"],), copy_kept=True)
             return out
+        running = await _still_running(run_id, files=files, conversation=body.what != "files",
+                                       last=body.last_message_id, check=True)
+        if unasked := [task for task in running if task.id not in body.stop_commands]:
+            raise HTTPException(409, detail={"code": "commands", "commands": _named(unasked)})
+        await background_tasks.stop_for_undo(
+            running, taken_back=None if body.what == "files" else run.conversation_id)
         if body.what == "files":
             return await put_back()
         if body.what == "conversation":

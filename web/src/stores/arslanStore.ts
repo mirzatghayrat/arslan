@@ -5,7 +5,7 @@ import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
 import { createSpeaker } from "../lib/speech";
 import { soleRunningStepKey, stepAtKey, turnsIn, useCardRecords, type CardOutcome } from "./cardRecords";
-import type { ActionKind, ArslanServerMessage, BackgroundEnd, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
+import type { ActionKind, ArslanServerMessage, BackgroundEnd, UnfinishedCommand, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
 import type { MessageAttachment } from "../types";
 
 let _cardSeq = 0;
@@ -115,6 +115,8 @@ interface ArslanState {
   activeRunId: number | null;
   // L7-5h: `/goal` is drafting its checks; `runId` is the run to stop for Cancel. Cleared when anything answers.
   goalDrafting: { runId: number | null } | null;
+  /** v0.1.69: by run, its unfinished commands as last sent; a run not here shows what its history row says. */
+  unfinishedCommands: Record<number, UnfinishedCommand[]>;
   taskState: import("../api/tasks").TaskFrame | null;
   taskSequences: Record<string, number>;
   // The Web Speech speaker owes the engine at least one utterance end. Conversation
@@ -403,6 +405,7 @@ function initialData() {
     cardExpiredKind: null as "ask" | "enroll" | null,
     activeRunId: null as number | null,
     goalDrafting: null as { runId: number | null } | null,
+    unfinishedCommands: {} as Record<number, UnfinishedCommand[]>,
     taskState: null as import("../api/tasks").TaskFrame | null,
     taskSequences: {} as Record<string, number>,
     speaking: false,
@@ -604,7 +607,7 @@ function makeActions(set: SetState, get: GetState) {
           // half copy of the answer plus a "working" row whose timer never stopped.
           if (state.streaming) _voiceStop();
           set({
-            items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null,
+            items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null, unfinishedCommands: {},
             streaming: false, streamingText: "", streamingDrafts: [], thinking: false, workStartedAt: null, lastStepAt: null,
             queued: false, inserted: false, streamSource: null,
           });
@@ -641,6 +644,9 @@ function makeActions(set: SetState, get: GetState) {
         case "goal_drafting":
           set({ goalDrafting: { runId: frame.run_id ?? null }, thinking: true,
                 workStartedAt: state.workStartedAt ?? at, activeRunId: frame.run_id ?? state.activeRunId });
+          break;
+        case "unfinished_commands":
+          set({ unfinishedCommands: { ...state.unfinishedCommands, [frame.run_id]: frame.commands } });
           break;
         case "run_in_progress":
           // S3-M2 reattach: the server announces an in-flight run right after the

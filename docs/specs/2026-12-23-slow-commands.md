@@ -32,24 +32,42 @@ model.
    the model with what it has printed and its handle, and keeps running. The wait is one number for every
    command, measured before it is fixed (start at 30 seconds).
 2. **`timeout_s` becomes a limit, where the model gave one.** New: a command that was handed back is stopped, with
-   its output kept, at the `timeout_s` the model gave. A command started without one has no limit, as a moved
-   command has none today. `run_in_background` keeps its own rule.
+   its output kept, at the `timeout_s` the model gave, and so is one started with `run_in_background`. A command
+   started without one has no limit, as a moved command has none today, but for the kinds that run alone (rule 3).
 3. **Every kind is handed back.** For the kinds that are held today, the permission's life is tied to the command
    and ends with it, and nothing else starts in that conversation while such a command runs. Each reason in code
    is read before its kind is changed. Where one cannot be made safe, that kind gets a hard cap at which it is
    stopped with its output, and section 5 names it. A command Arslan cannot read is to be solved and not capped:
    a long script is what people run.
-4. **Waiting is one step.** The process tool gets a wait on a handle, itself capped, so that a build the model
-   wants to see finish costs one step per cap and never a loop of asking.
-5. **A slow command is announced.** When a command the model started is still running after a longer mark (start
-   at two minutes), the app tells the model once, in its own words: which command, and that it is still running.
-6. **An unfinished command cannot be hidden.** If a reply is written while a command of that turn is still
-   running, or after one was stopped by a limit, by the app or by the run's end, the app puts its own line under
-   the reply, from stored facts, naming the command. A command the model stopped itself and replaced gets no line.
-7. **Undo keeps up.** The run's record stays open until its commands have ended. For a command that never ends (a
-   server), undoing the turn meanwhile offers to stop the command first, then undoes with the record closed at
-   that moment. One rule for a handed-back command and for one started with `run_in_background`, unless the brief
-   finds a reason against it in how a run's record is finished.
+   As built: three kinds run alone (a command that may change the repository's settings, one that opens an app's own
+   folder, and one Arslan cannot read), and each is stopped an hour after its start or at an earlier `timeout_s`; the
+   hand-back says so, with the reason. For the first two the hour is the design: what a click opened does not outlive
+   the reason for the click. For a command Arslan cannot read it is only the bound it had before, kept because it
+   loses nothing, and it is not settled: the first real command of his that dies at that hour, or a run of the release
+   gate that shows one, reopens it.
+4. **Waiting is one step.** The process tool gets a wait on a handle, itself capped (two minutes), so that a build the
+   model wants to see finish costs one step per cap and never a loop of asking. An end that only a wait saw is told by
+   that turn's answer; if the turn ends without one, the end is posted in the conversation once, and wakes no turn.
+5. **A slow command is announced.** When a command the model started is still running after a longer mark (two
+   minutes), the app tells the model once, in its own words: which command, and that it is still running. A turn is
+   also told, once, of a command that ended while it was doing other steps, and to read what it printed before it says
+   how it went.
+6. **An unfinished command cannot be hidden.** If a reply is written while a command of that turn is still running, or
+   after one was stopped by a limit, by the app or by the run's end, the app puts its own line under the reply, from
+   stored facts, naming the command. A command that ended by itself or that the model stopped gets no line. A command
+   is on record from its launch, not from its hand-back. When Arslan quits, its commands are stopped with it. After a
+   crash, what is still found at the next start is stopped then, and what is no longer found is said to be just that:
+   nobody saw it stop, and it may have finished or left something running. Either way the app says so once, in that
+   command's conversation, with its handle and how long it had run, and the model reads the same at its next turn
+   there; it is never left to find out from a missing handle.
+7. **Undo keeps up.** As built: what a turn changed is recorded at the turn's end, and its folders are released then.
+   While a command of the turn still runs, its run stays open: an undo meanwhile is refused with the commands named,
+   and the sheet offers to stop them first. When the last command ends, the record is amended once, for the paths that
+   changed while such a command ran and never for what another run says it wrote; an existing file that is known only
+   at that end to be the command's is then put back by default too, and a new file a command made is listed and left,
+   as always. After a crash the record of the turn's end stands. A command that is stopped for an undo is told in
+   every conversation but the one that is taken back, where it would be a new message about something that is no
+   longer there. One rule for a handed-back command and for one started with `run_in_background`.
 
 Not built: running the commands of one reply at the same time. With rule 1, three slow commands cost the model
 three waits.
@@ -63,20 +81,37 @@ three waits.
 - A command with `timeout_s` given is stopped at it after a hand-back, with its output; one without is not.
 - A wait on a handle returns when the command ends or at its cap, as one step.
 - The announcement of rule 5 arrives once. The line of rule 6 is there for a command still running and for one
-  stopped by a limit, and absent for one the model stopped and replaced.
+  stopped by a limit, and absent for one the model stopped.
 - A file changed by a command after the reply was written is taken back by undo; undoing a turn whose command is
   still running offers to stop it first.
+- What is known of a command in its own call is known of it after a hand-back: where it ran and whether offline,
+  that its output holds outside content, that it reached a site. One test compares every place that says it.
 
 ## 5. What the owner was promised
 
 Exactly this, and each holds whatever the model does, tested on every change:
 
-- No command holds the model past the wait, or past the cap named for its kind.
+- No command holds the model past the wait, and no wait on a handle past its cap.
 - A slow command is announced to the model.
 - A reply cannot look complete while a command of its turn is unfinished.
+
+**Nothing holds the model longer than two minutes, and a command thirty seconds.** A tool that waits for his click
+is outside this: that time is his. The rule is met for commands. It is not yet met for every tool, and this page
+says so instead of promising it: the tool that runs a project's check holds the model until that check's own limit,
+which is minutes. Before v0.1.69 is final, one small cut closes it: that tool is handed back like a command, and one
+test walks every tool Arslan has and fails when one may hold the model longer than two minutes, unless it stands on
+a short list with its reason. A card's wait is the only entry granted in advance; a tool that tries more than once
+counts all its tries; the tools that drive the screen, the browser and connected servers are measured before their
+numbers are written. A known fault beside it, on the list for later: a command on another machine is cut at the
+loop's short default before its own limit is reached.
+
+**Not seen.** After a stop the app says what a command left running. A process that left the command's group is not
+seen, and so not named, when its environment cannot be read, which macOS refuses for its own programs, or no longer
+carries the command's mark.
 
 The release gate is a measurement on his own Mac and not part of the promise, since the model, its provider and
 his machine are in the number: the request of section 1 three times in the beta; each time an answer within ten
 minutes, and every figure in it from a command that finished that day. If one of the three fails, the beta is
-not released as final. What nobody can promise is a model's single choice; the three rules are there so that a
-poor one costs a minute and is seen.
+not released as final. In the same three runs it is counted how often a command died at a limit the model gave it
+or at the hour of rule 3, and how often a tool other than a command held the model. What nobody can promise is a
+model's single choice; the three rules are there so that a poor one costs a minute and is seen.

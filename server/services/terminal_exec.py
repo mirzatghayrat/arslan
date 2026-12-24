@@ -36,6 +36,9 @@ OFFLINE: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_offline
 UNREAD_LEFT_NOTE = ("What this command left running in the background was stopped when it ended: Arslan can't fully "
                     "read it, so nothing it started outlives it. Run a job that must keep going in the foreground, "
                     "within this command.")
+#: v0.1.69: the same for a command under a once-only app-data card (`OPEN_ONCE`): the folder is open to it alone.
+APP_DATA_LEFT_NOTE = ("What this command left running was stopped when it ended: the app's folder the user opened "
+                      "was open to this command only.")
 #: #1194: what the model is told when a command left a process running; the user sees it on the step (run_process).
 LEFT_NOTE = ("This command left {what} running: {which}. Arslan didn't stop it; it can go on doing what this command "
              "could. The user sees this on the step; mention it if they didn't ask for something to keep running. A "
@@ -95,7 +98,11 @@ SHELL = ("/bin/bash", "-p")
 SANDBOX_PYTHON = Path(__file__).resolve().parent.parent / "resources" / "sandbox_python"
 DEFAULT_TIMEOUT_S = 120
 MIN_TIMEOUT_S = 5
-MAX_TIMEOUT_S = 3600        # run_command's: the model's to set, never past what the run has left (`executors._command_seconds`)
+MAX_TIMEOUT_S = 3600        # the most `timeout_s` may give a command
+#: v0.1.69 (docs/specs/2026-12-23-slow-commands.md, rule 1): how long a foreground command may hold the model. One
+#: still running then goes on in the background and the call returns what it printed so far. One number for every
+#: command; to be measured before it is final.
+WAIT_S = 30
 #: Ten minutes, for what isn't run_command's own limit: verify's test run, and how long a background start's shell may
 #: leave something holding its output. Also what a command may always ask for near a run's wrap-up.
 SHORT_MAX_TIMEOUT_S = 600
@@ -131,9 +138,13 @@ HELD_OUTPUT_NOTE = ("Something this command started in the background still hold
                     "this call's time limit would have stopped the command. To keep a server or watcher running and "
                     "read its output, use run_in_background.")
 # L6 (#1266): set by `background_tasks` only, never by the model, for a command it may keep running: where its output
-# also goes as it comes (`background_tasks.Log`), and who is told its process group once it has started.
+# also goes as it comes (`background_tasks.Log`), and who is told, once it has started, its process group, its sandbox,
+# whether it is offline and the proxy's record of it (`net_policy.Run`, None with no proxy).
 OUTPUT_LOG: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_output_log", default=None)
 ON_SPAWN: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_on_spawn", default=None)
+#: v0.1.69: the same, for a command that is stopped in the background: called then, it gives where to note what the
+#: stop left running (`_tell_left`), since a stop has no result to say it. None: its call still waited, so nobody is.
+LEFT_BY_STOP: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_left_by_stop", default=None)
 #: #1252: the reads left draining a pipe that outlived its command (`_execute`), held so they aren't collected.
 _draining: set = set()
 
@@ -166,13 +177,20 @@ def fold_repeats(text: str, min_run: int = 3) -> str:
     return "\n".join(out)
 
 
-def timeout_of(value) -> int:
-    """run_command's limit for what the model asked, before what the run has left."""
+def limit_of(value) -> int | None:
+    """The limit `timeout_s` gives a command, counted from its start; None where the model gave none: then nothing but
+    its end, a stop or an unattended run's life ends it (rule 2)."""
     try:
         seconds = int(value)
-    except (TypeError, ValueError):
-        return DEFAULT_TIMEOUT_S
+    except (TypeError, ValueError, OverflowError):
+        return None
     return max(MIN_TIMEOUT_S, min(seconds, MAX_TIMEOUT_S))
+
+
+def timeout_of(value) -> int:
+    """The time a call may run for what the model asked: a command that is held until it ends, and what a returned
+    call left holding its output."""
+    return limit_of(value) or DEFAULT_TIMEOUT_S
 
 
 class _Capped:
@@ -594,7 +612,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     run_trace.note_ran("sandbox" if mode == "workspace" else
                        "allowed" if OUTSIDE_SANDBOX.get() and not SANDBOX_SWITCHED_OFF.get() else "sandbox_off")
     if (spawned := ON_SPAWN.get()) is not None:     # L6: its group, for the task list and a stop
-        spawned(proc.pid, mode, offline)
+        spawned(proc.pid, mode, offline, net_run)
     # 0.1.62 F1: output is read while the command runs (it used to be read in one go at the
     # end), so a time limit keeps what was already printed instead of losing it with the read.
     out_buf, err_buf = _Capped(), _Capped()
@@ -603,6 +621,10 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
              asyncio.ensure_future(_pump(proc.stderr, err_buf, log))]
     timed_out = held = False
     pending: set = set()
+    # What a permission or a reason holds for this command alone ends with it, however it ends and wherever it ran by
+    # then (v0.1.69: it may have been handed back), so its whole group does.
+    app_data = OPEN_ONCE.get() is not None
+    ends_group = git_config_ok or end_group or UNREAD.get() or HOST_CHECK.get() or app_data
     try:
         # #1252: the shell's own exit ends the wait (`timeout_s` None: no limit, a background task's), then its output
         # gets PIPE_GRACE_S to arrive; a pipe still open after that is held by something the command left running
@@ -612,7 +634,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
             if pending and not _group_alive(proc.pid):
                 # L6 review: no process of its group is left, so a slow loop, not a leftover, kept the output back
                 _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
-            if pending and log is not None and getattr(log, "path", None) is not None:
+            if pending and log is not None and getattr(log, "path", None) is not None and not ends_group:
                 # L6 review: a background task's command ends when its output does (a server it started with `&`
                 # keeps it running, listed and stoppable), within the task's own limit. Only while a process of its
                 # group is left: one that moved to a session of its own isn't Arslan's to stop, and once the group is
@@ -628,8 +650,10 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         # children included, instead of running on where nobody sees it.
         _kill_group(proc)
         await asyncio.shield(_reap_then_cancel(tasks))
-        if git_config_ok or end_group:
+        if ends_group:
             await asyncio.shield(_end_group(proc))       # HR-1b: nothing runs on under the lift; #1188
+        if (told := LEFT_BY_STOP.get()) is not None and (left := told()) is not None:
+            await asyncio.shield(_tell_left(left, proc.pid, env.get("ARSLAN_COMMAND_ID"), began))
         raise
     if not done:
         timed_out = True
@@ -637,7 +661,6 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         _, pending = await asyncio.wait(tasks, timeout=DRAIN_AFTER_KILL_S)
         await _cancel(pending)
         pending = set()
-    ends_group = git_config_ok or end_group or UNREAD.get() or HOST_CHECK.get()
     if pending and not ends_group:
         held = True                 # #1252: told below; stopped at the call's limit (#1208 names what was left)
         _keep_draining(pending, out_buf, err_buf)
@@ -655,6 +678,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         # L6 review: a goal's check leaves nothing running in its group, which could change what is verified next
         # (before #1252's fix the call waited, and its time limit ended it, before the host verified)
         await _end_group(proc)
+    app_data_left = await _end_group(proc) if app_data and not (git_config_ok or UNREAD.get() or end_group) else False
     # #1188: a verify run leaves nothing running in its group, which could keep writing its area while it is removed.
     # One that moves to a group or session of its own escapes this; it keeps the run's profile (its area, offline).
     private_left = await _end_group(proc) if end_group and not git_config_ok else False
@@ -696,6 +720,8 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         result["ended_left_running"] = True
     if unread_left and not timed_out:       # #1149 round 2: told what was ended
         result["note"] = f"{result.get('note') or ''} {UNREAD_LEFT_NOTE}".strip()
+    if app_data_left and not timed_out:
+        result["note"] = f"{result.get('note') or ''} {APP_DATA_LEFT_NOTE}".strip()
     if left_running and not timed_out:
         result["note"] = f"{result.get('note') or ''} {GIT_CONFIG_LEFT_NOTE}".strip()
         result["git_config_note"] = GIT_CONFIG_LEFT_NOTE          # on the step too, as on main
@@ -752,8 +778,9 @@ async def _tell_left(result: dict, group: int, marker: str | None, began: float)
     """#1194: what this command left running, on its result (the step shows it, `run_process`; the model gets
     LEFT_NOTE). Detect only: nothing is signalled. A check that fails or takes too long never fails or delays the
     command beyond its bound: the result says it couldn't check (`left_check`), never that nothing was left. Not told:
-    on a stop the command's group is ended and the stop is raised, with no result to carry it, so a process that left
-    the group then isn't reported (a time limit returns its result, so it is)."""
+    on a stop while its call waited, the command's group is ended and the stop is raised, with no result to carry it,
+    so a process that left the group then isn't reported. A time limit returns its result, and a stop in the
+    background is told in its end note (`LEFT_BY_STOP`), so there it is."""
     from server.services import leftover_processes
     try:
         left = await _in_pool(leftover_processes.left_by, group, marker, began)
@@ -816,12 +843,18 @@ _SERVICE_FAILED = re.compile(
 _SOCKET_CALL = re.compile(r"\b(?:socket|connect|bind)\b", re.I)
 #: v0.1.69: how it ran, for a background command's end note. A result carries the same as `sandbox` and `offline`.
 RAN_OFFLINE_OUTSIDE = "This command ran outside the sandbox with the network off"
+RAN_OFFLINE_INSIDE = "This command ran in the sandbox with the network off"
 #: v0.1.69: what the model reads then. It says how the command ran, which is known, and never that this is why it
 #: failed. The second form where the user can be asked for the network (`ASK_NETWORK`). The output's patterns decide
 #: only whether this note is added: that it ran this way is on every result, whatever it printed.
 NETWORK_OFF_NOTE = f"{RAN_OFFLINE_OUTSIDE}, so it could reach neither the network nor other apps' services."
 NETWORK_OFF_ASK_NOTE = (NETWORK_OFF_NOTE[:-1] + "; if it needs them, run it again with network: true and a why, "
                         "which shows the user a card.")
+
+
+def ran_offline(result: dict) -> str | None:
+    """The sentence for a result that says `offline`, or None. Offline is always one of the two profiles (`_execute`)."""
+    return (RAN_OFFLINE_OUTSIDE if result["sandbox"] == "outside" else RAN_OFFLINE_INSIDE) if result.get("offline") else None
 
 
 def _silent_tool_eperm(result: dict) -> bool:

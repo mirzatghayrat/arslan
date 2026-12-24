@@ -33,7 +33,8 @@ async def _post(monkeypatch, task) -> list[dict]:
 
 async def test_the_stored_notice_and_its_live_frame_carry_the_programs_record(maker, monkeypatch):  # noqa: F811
     frames = await _post(monkeypatch, _task())
-    record = {"id": "b7", "run_id": None, "command": "npm test", "state": "exited", "exit_code": 2, "stopped_by": None, "ran_s": 4.0,
+    record = {"id": "b7", "run_id": None, "command": "npm test", "state": "exited", "exit_code": 2,
+              "stopped_by": None, "started": 1000.0, "ran_s": 4.0,
               "log": None}
     (stored,) = await _history(CONV)
     assert stored["background_end"] == record and frames[0]["background_end"] == record
@@ -84,7 +85,7 @@ async def test_a_stopped_task_records_who_stopped_it_and_its_log(maker, monkeypa
     task.log.path = log
     (frame,) = await _post(monkeypatch, task)
     assert frame["background_end"] == {"id": "b7", "run_id": None, "command": "npm test", "state": "stopped", "exit_code": None,
-                                           "stopped_by": "user", "ran_s": 4.0, "log": str(log)}
+                                           "stopped_by": "user", "started": 1000.0, "ran_s": 4.0, "log": str(log)}
     assert json.loads(json.dumps(frame["background_end"])) == frame["background_end"]
 
 

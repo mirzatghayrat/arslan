@@ -350,16 +350,20 @@ async def summaries(db, run_ids: list[int]) -> dict[int, dict]:
     from sqlalchemy import select
     from server.api.usage import item_usd
     from server.db.models import Run, RunStep
+    from server.services import background_tasks
     ids = [i for i in {*run_ids} if isinstance(i, int)]
     if not ids:
         return {}
     runs = {r.id: r for r in (await db.execute(select(Run).where(Run.id.in_(ids)))).scalars()}
     per: dict[int, list[tuple[str | None, bool]]] = {}
     walled: dict[int, list[bool]] = {}
+    commands: dict[int, list[dict]] = {}
     for run_id, ref in (await db.execute(select(RunStep.run_id, RunStep.ref).where(
             RunStep.run_id.in_(ids), RunStep.kind == "tool_call").order_by(RunStep.run_id, RunStep.seq))).all():
         per.setdefault(run_id, []).append(((ref or {}).get("tool"), bool((ref or {}).get("ok"))))
         walled.setdefault(run_id, []).append(bool((ref or {}).get("sandbox_denied")))
+        if unfinished := background_tasks.as_read(run_id, (ref or {}).get("unfinished")):
+            commands.setdefault(run_id, []).append(unfinished)
     out: dict[int, dict] = {}
     for run_id, run in runs.items():
         steps, failed = counts(per.get(run_id, []))
@@ -374,6 +378,8 @@ async def summaries(db, run_ids: list[int]) -> dict[int, dict]:
             "tools": used, "sandboxed": sandboxed,
             # v0.1.66: the turn kept a plan, so its reply opens with the plan card showing (the approved mock)
             "plan": any(tool == "update_plan" and ok for tool, ok in per.get(run_id, [])),
+            # v0.1.69 (slow commands, rule 6): the turn's commands that run on, or were stopped before they ended
+            **({"commands": commands[run_id]} if run_id in commands else {}),
             "usage": {"tokens_in": run.tokens_in, "tokens_out": run.tokens_out, "tokens_total": run.task_tokens or 0,
                       "estimated": bool(run.tokens_estimated), "usd": usd,
                       "models": [{"model": run.model, "provider": run.provider}] if run.model else []},

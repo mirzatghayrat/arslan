@@ -58,6 +58,16 @@ describe("what the window keeps of a notice's mark", () => {
 });
 
 describe("the line", () => {
+  it("names a command found at the next start by its handle, also where its words weren't stored", () => {
+    exists();
+    const left: BackgroundEnd = { ...END, state: "stopped", exit_code: null, stopped_by: "app_gone", started: 1, ran_s: null };
+    render(<BackgroundEndLine end={left} />);
+    expect(screen.getByText("b7 npm test")).toBeTruthy();
+    cleanup();
+    render(<BackgroundEndLine end={{ ...left, command: "" }} />);
+    expect(screen.getByText("b7")).toBeTruthy();
+  });
+
   it("says which command, how it ended and for how long, from the record alone", async () => {
     exists();
     render(<BackgroundEndLine end={END} />);

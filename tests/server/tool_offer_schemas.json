@@ -174,7 +174,7 @@
  ],
  "my_status": [],
  "process": [
-  "action: string required enum=list|read|stop",
+  "action: string required enum=list|read|wait|stop",
   "id: string"
  ],
  "progress_report": [],

@@ -491,6 +491,14 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 — reaper must never block boot
         logger.warning("run reaper failed (non-fatal): %s", exc)
 
+    # v0.1.69 (slow commands, rule 6): the background commands the last start left behind are told in their
+    # conversations. Before the sweep below, which finishes waiting erases and takes the marks this reads.
+    try:
+        from server.services import background_tasks
+        await background_tasks.tell_left()
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("commands of the last start were not told at boot (non-fatal): %s", exc)
+
     # Privacy retention sweep: redact sensitive/bulky run debug detail
     # (system_prompt, injected_kb, per-step args_full/result_raw) for runs older
     # than the configured retention window (default 30 days). Best-effort — a

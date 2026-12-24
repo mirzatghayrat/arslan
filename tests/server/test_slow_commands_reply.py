@@ -1,0 +1,165 @@
+"""v0.1.69, docs/specs/2026-12-23-slow-commands.md, rule 6: an unfinished command cannot be hidden.
+
+A whole run (`host_run.execute`) with a scripted model and real commands; what the window shows is read as it reads it
+after a reload, from the conversation's history."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from server.db import session as db_session
+from server.orchestrator import memory, run_trace
+from server.services import background_tasks, host_run, run_recorder, run_redact, run_registry
+from server.ws import arslan as ws_arslan
+from tests.server.test_background_tasks_1266 import CONV, _ended, wired  # noqa: F401 — a fixture
+from tests.server.test_slow_commands import Model, quick, turn  # noqa: F401 — a fixture
+
+
+@pytest.fixture
+def frames(quick):  # noqa: F811
+    """What an open window is sent about unfinished commands."""
+    seen = []
+
+    def sink(event):
+        if event.get("type") == "unfinished_commands":
+            seen.append(event)
+    run_registry.attach_sink(CONV, sink)
+    yield seen
+    run_registry.detach_sink(CONV, sink)
+
+
+async def reply(model: Model) -> None:
+    """One chat turn, its answer stored as the chat stores it."""
+    async def body(emit):
+        out = await turn(model, emit=emit)
+        emit({"type": "stream_end", "message_id": await memory.add_message(CONV, "arslan", out["final"])})
+        return out["final"]
+    await host_run.execute(CONV, "question", lambda _e: None, body)
+
+
+async def line() -> list[dict]:
+    """The commands named under the last reply, after a reload."""
+    rows = [row for row in await ws_arslan._history(CONV) if row.get("process")]
+    return rows[-1]["process"].get("commands", [])
+
+
+def told(commands: list[dict]) -> list[tuple]:
+    return [(c["command"], c["state"], c["stopped_by"]) for c in commands]
+
+
+async def test_a_reply_names_a_command_that_still_runs_until_it_ends(frames):
+    await reply(Model([("run_command", {"command": "sleep 4"}), ("run_command", {"command": "true"})], "All done."))
+    assert told(await line()) == [("sleep 4", "running", None)]
+    [now] = frames
+    assert told(now["commands"]) == [("sleep 4", "running", None)] and now["run_id"]
+    await _ended("b1")
+    assert await line() == [] and frames[-1] == {**now, "commands": []}
+
+
+async def test_one_started_in_the_background_is_named_too(frames):
+    await reply(Model([("run_command", {"command": "sleep 30", "run_in_background": True})]))
+    assert told(await line()) == [("sleep 30", "running", None)]
+
+
+async def test_a_reply_names_a_command_its_limit_stopped(frames):
+    await reply(Model([("run_command", {"command": "sleep 60", "timeout_s": 5})]))
+    await _ended("b1")
+    [stopped] = await line()
+    assert told([stopped]) == [("sleep 60", "time_limit", None)] and 4 < stopped["ran_s"] < 12
+    assert frames[-1]["commands"] == [stopped]
+
+
+async def test_and_one_stopped_at_its_limit_before_it_was_handed_back(frames, monkeypatch):
+    from server.services import terminal_exec
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 20)
+    await reply(Model([("run_command", {"command": "sleep 60", "timeout_s": 5})]))
+    assert told(await line()) == [("sleep 60", "time_limit", None)]
+
+
+async def test_a_command_the_model_stopped_and_replaced_gets_no_line(frames):
+    await reply(Model([("run_command", {"command": "sleep 60"})], [("process", {"action": "stop", "id": "b1"})],
+                      [("run_command", {"command": "true"})]))
+    assert background_tasks.get("b1").state == "stopped" and await line() == []
+
+
+async def test_a_command_the_user_stopped_is_named(frames):
+    await reply(Model([("run_command", {"command": "sleep 60"})]))
+    await background_tasks.stop(background_tasks.get("b1"), by="user")
+    await _ended("b1")
+    assert told(await line()) == [("sleep 60", "stopped", "user")]
+
+
+async def test_a_command_that_ends_while_the_steps_are_written_is_not_left_running(frames, monkeypatch):
+    """Its end found no step yet to write itself on."""
+    real = run_recorder.RunRecorder._merge_tool_trace
+
+    def merge(self, steps):
+        real(self, steps)
+        background_tasks.get("b1").state = "exited"
+    monkeypatch.setattr(run_recorder.RunRecorder, "_merge_tool_trace", merge)
+    await reply(Model([("run_command", {"command": "sleep 60"})]))
+    background_tasks._tasks.clear()                       # only what is stored counts
+    assert await line() == []
+
+
+async def _steps() -> list[dict]:
+    from sqlalchemy import select
+
+    from server.db.models import RunStep
+    async with db_session.AsyncSessionLocal() as db:
+        return [step.ref for step in (await db.execute(select(RunStep).where(
+            RunStep.kind == "tool_call").order_by(RunStep.id))).scalars()]
+
+
+async def test_stopping_the_turn_stops_what_it_handed_back_and_leaves_what_was_meant_to_run_on(frames, monkeypatch):
+    from server.services import terminal_exec
+
+    async def stop(_request):
+        monkeypatch.setattr(terminal_exec, "WAIT_S", 20)
+        asyncio.get_running_loop().call_later(1.5, run_registry.cancel, run_registry.active_for(CONV)[0])
+        return [("run_command", {"command": "sleep 62"})]
+    await reply(Model([("run_command", {"command": "sleep 60"}),
+                       ("run_command", {"command": "sleep 61", "run_in_background": True})], stop))
+    assert background_tasks.get("b1").stopped_by == "run_end" and background_tasks.get("b2").state == "running"
+    assert told([ref["unfinished"] for ref in await _steps()]) == [
+        ("sleep 60", "stopped", "run_end"), ("sleep 61", "running", None), ("sleep 62", "stopped", "run_end")]
+
+
+async def test_erasing_the_runs_details_takes_the_line(frames):
+    await reply(Model([("run_command", {"command": "sleep 60"})]))
+    assert await line()
+    await run_redact.redact_run(frames[0]["run_id"])
+    assert await line() == [] and "sleep 60" not in str(await _steps())
+
+
+async def test_a_command_of_a_server_that_is_gone_is_never_shown_as_running(frames):
+    await reply(Model([("run_command", {"command": "sleep 60"})]))
+    task = background_tasks._tasks.pop("b1")
+    background_tasks._tasks["b1"] = background_tasks.Task("b1", CONV, "another", ".", 999, False, state="running")
+    try:
+        assert told(await line()) == [("sleep 60", "stopped", "app_gone")]
+    finally:
+        background_tasks._tasks["b1"] = task
+
+
+async def test_how_a_handed_back_command_ended_is_never_put_on_a_later_call(quick):  # noqa: F811
+    """What the runner notes for the progress page as a command ends belongs to that command's call alone."""
+    from server.registry.executors import RunCommandExecutor
+    from server.services import terminal_exec
+    real = terminal_exec.explain
+
+    def explain(result, **kw):
+        run_trace.note_denial("eperm")
+        return real(result, **kw)
+    with pytest.MonkeyPatch.context() as patch, run_trace.collecting():
+        patch.setattr(terminal_exec, "explain", explain)
+        await RunCommandExecutor().execute({"command": "sleep 3"})
+        run_trace.record(tool="run_command", args={}, result={}, ok=True, error=None, ms=1)
+        await _ended("b1")
+        run_trace.record(tool="read_file", args={}, result={}, ok=True, error=None, ms=1)
+        await RunCommandExecutor().execute({"command": "true"})
+        run_trace.record(tool="run_command", args={}, result={}, ok=True, error=None, ms=1)
+        first, second, third = run_trace.snapshot()
+    assert first["unfinished"]["state"] == "running" and "denial" not in first and "denial" not in second
+    assert third["denial"] == "eperm" and third["ran_in"] and first["ran_in"]

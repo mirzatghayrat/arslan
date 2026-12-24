@@ -1,4 +1,4 @@
-"""L6 (#1266): background commands, as Claude Code's (run_in_background, a move at the time limit, a list with Stop,
+"""L6 (#1266): background commands, as Claude Code's (run_in_background, a hand-back after the wait, a list with Stop,
 a note and one woken turn at the end), and #1252 (`cmd &` returns when the shell ends).
 
 These drive the real `terminal_exec.run` through `RunCommandExecutor` (in the sandbox where seatbelt is there, as a
@@ -191,30 +191,25 @@ async def test_the_users_stop_ends_its_group_and_the_model_is_told_without_a_tur
     assert "the user stopped it" in wired["posted"][0][1] and wired["woken"] == []
 
 
-# ── the move at the time limit ───────────────────────────────────────────────────────────────────────────────────────
+# ── handed back after the wait (tests/server/test_slow_commands.py has the rules of v0.1.69) ────────────────────────
 
-async def test_a_command_still_running_at_its_time_limit_moves_to_the_background(wired):
+async def test_a_command_still_running_after_the_wait_goes_on_in_the_background(wired, monkeypatch):
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 5)
     command = ("python3 -c \"import time\nprint('started', flush=True)\ntime.sleep(7)\nprint('finished', "
                "flush=True)\"")
     began = time.monotonic()
-    out = await _run({"command": command, "timeout_s": 5})
+    out = await _run({"command": command})
     assert 4.5 < time.monotonic() - began < 9
-    assert out["ok"] is True and out["moved"] is True and "started" in out["stdout"]
-    assert out["note"].startswith("Command did not complete within its 5 s time limit and was moved to the "
-                                  f"background as {out['background_task']}.")
+    assert out["ok"] is True and out["handed_back"] is True and "started" in out["stdout"]
+    assert out["note"].startswith("The command hasn't finished after 5 s. It is still running, in the background, as "
+                                  f"{out['background_task']}.")
     task = await _ended(out["background_task"])
     assert task.state == "exited" and task.exit_code == 0 and task.origin == "moved"
     assert "finished" in open(out["log"]).read()
     assert wired["woken"] == [task.id]
 
 
-async def test_sleep_is_stopped_at_its_time_limit_not_moved(wired):
-    out = await _run({"command": "sleep 8", "timeout_s": 5})
-    assert out.get("code") == "time_limit" and "background_task" not in out
-    assert background_tasks.listed(CONV)["tasks"] == []
-
-
-async def test_a_stopped_turn_stops_its_foreground_command_before_any_move(wired):
+async def test_a_stopped_turn_stops_its_foreground_command_before_any_hand_back(wired):
     marker = wired["ws"] / "pid"
     call = asyncio.ensure_future(_run({"command": f"echo $$ > {marker}; sleep 30", "timeout_s": 20}))
     for _ in range(100):
@@ -228,18 +223,13 @@ async def test_a_stopped_turn_stops_its_foreground_command_before_any_move(wired
     assert _group_gone(pid) and background_tasks.listed(CONV)["tasks"] == []
 
 
-@pytest.mark.parametrize("hold", ["git_config", "unread", "open_once", "host_check"])
-async def test_nothing_outlives_the_call_under_git_config_or_when_unread(wired, hold, tmp_path):
-    var, value = {"git_config": (terminal_exec.GIT_CONFIG, True), "unread": (terminal_exec.UNREAD, True),
-                  "open_once": (terminal_exec.OPEN_ONCE, tmp_path),        # review round 1: SBX-5b's once-only grant
-                  "host_check": (terminal_exec.HOST_CHECK, True)}[hold]    # review round 1: a goal's own check
-    token = var.set(value)
+async def test_a_goals_own_check_is_never_started_in_the_background(wired):
+    token = terminal_exec.HOST_CHECK.set(True)                               # review round 1
     try:
         refused = await _run({"command": "sleep 30", "run_in_background": True})
-        assert refused["ok"] is False and refused["code"] == "no_background" and refused["not_started"] is True
-        assert background_tasks.movable("python3 -c 1") is False
     finally:
-        var.reset(token)
+        terminal_exec.HOST_CHECK.reset(token)
+    assert refused["ok"] is False and refused["code"] == "no_background" and refused["not_started"] is True
 
 
 # ── unattended ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -262,7 +252,7 @@ async def test_quitting_stops_every_task_without_notes(wired):
     group = task.group
     await background_tasks.stop_all()
     assert task.state == "stopped" and task.stopped_by == "app_quit" and _group_gone(group)
-    assert wired["posted"] == [] and not background_tasks._record_file().exists()
+    assert wired["posted"] == []                # the next start says it (test_slow_commands_restart.py)
 
 
 MAC = pytest.mark.skipif(sys.platform != "darwin", reason="start times come from macOS's libproc")
@@ -298,7 +288,8 @@ async def test_a_running_task_is_recorded_and_its_end_removes_the_record(wired):
     out = await _run({"command": "sleep 60", "run_in_background": True})
     task = background_tasks.get(out["background_task"])
     rows = json.loads(background_tasks._record_file().read_text())
-    assert rows == [{"id": task.id, "group": task.group, "started": task.group_started}]
+    assert rows == [{"id": task.id, "group": task.group, "started": task.group_started, "conversation_id": CONV,
+                     "run_id": None, "began": task.started, "log": task.log.path.name}]
     await background_tasks.stop(task, by="user")
     await _ended(task.id)
     assert not background_tasks._record_file().exists()
@@ -373,7 +364,7 @@ def test_process_read_of_an_online_command_is_framed_as_web_content():
                                                                      unattended=False)
         assert untrusted.from_the_web("process", {"action": "read", "id": "b2"}) is True
         assert untrusted.from_the_web("process", {"action": "read", "id": "b1"}) is False
-        assert untrusted.from_the_web("process", {"action": "stop", "id": "b2"}) is False
+        assert untrusted.from_the_web("process", {"action": "stop", "id": "b2"}, {"note": "stopped"}) is False
     finally:
         background_tasks._reset_for_tests()
 
@@ -395,14 +386,15 @@ def test_reading_bytes_that_arent_utf8_moves_on(tmp_path):
 
 
 async def test_a_log_that_cant_be_written_still_leaves_the_task_listed_and_stoppable(wired, monkeypatch, tmp_path):
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 3)
     shut = tmp_path / "read-only"
     shut.mkdir()
     shut.chmod(0o500)
     monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: shut)
     try:
-        out = await _run({"command": "echo so-far; sleep 60", "timeout_s": 5})
+        out = await _run({"command": "echo so-far; sleep 60"})
         task = background_tasks.get(out["background_task"], CONV)
-        assert task is not None and task.state == "running" and out["moved"] is True
+        assert task is not None and task.state == "running" and out["handed_back"] is True
         assert out["log"] is None and task.log.path is None and "so-far" in out["stdout"]
         assert list(shut.iterdir()) == []
         # #1275 (1): `process read` gives what is kept in memory and says the output wasn't saved, not "" with no note

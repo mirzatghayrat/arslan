@@ -23,7 +23,7 @@ both, never neither. `journal_snapshots` therefore stays synchronous.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Callable
 
 _tasks: dict[int, asyncio.Task] = {}
@@ -61,6 +61,12 @@ def unregister(run_id: int, conversation_id: str) -> None:
 
 def get(run_id: int) -> asyncio.Task | None:
     return _tasks.get(run_id)
+
+
+def began(run_id: int | None) -> float | None:
+    """When a run still going started: before it read its conversation. None for one that isn't registered."""
+    recorder = _recorders.get(run_id)
+    return recorder.started_at.replace(tzinfo=UTC).timestamp() if recorder is not None else None
 
 
 def active_for(conversation_id: str) -> list[int]:

@@ -586,7 +586,7 @@ async def _background(command: str, tmp_path, *, offline: bool = True, stop: boo
     background_tasks.launch(task, lambda: terminal_exec.run(command, cwd=tmp_path, offline=offline, timeout_s=20))
     await task.spawned.wait()
     background_tasks.to_background(task, moved=False)
-    started = background_tasks.started_result(task, limit=20, moved=False)
+    started = background_tasks.started_result(task, wait=20, moved=False)
     if stop:
         await background_tasks.stop(task, by="model")
     await asyncio.gather(task.future, return_exceptions=True)
@@ -614,7 +614,8 @@ async def test_a_background_command_says_so_when_it_starts_is_read_and_ends(tmp_
 
 
 async def test_one_that_is_offline_in_the_sandbox_is_not_said_to_be_outside(tmp_path, monkeypatch):
-    """`offline` alone isn't the outside floor: in the sandbox the mode already says where it ran."""
+    """`offline` alone isn't the outside floor: each result names the mode beside it, as the command's own call does,
+    and its end says which of the two it was."""
     monkeypatch.setattr("server.config.data_dir", lambda: tmp_path / "data")
     (tmp_path / "data").mkdir()
     background_tasks._reset_for_tests()
@@ -622,11 +623,13 @@ async def test_one_that_is_offline_in_the_sandbox_is_not_said_to_be_outside(tmp_
         task = background_tasks.begin("zz", conversation_id="", cwd=tmp_path, run_id=None, unattended=False,
                                       background=True)
         task.offline = True
-        for mode, said in (("workspace", False), ("outside", True)):
+        inside, outside = terminal_exec.RAN_OFFLINE_INSIDE, terminal_exec.RAN_OFFLINE_OUTSIDE
+        for mode, says, never in (("workspace", inside, outside), ("outside", outside, inside)):
             task.mode = mode
-            started, read = background_tasks.started_result(task, limit=20, moved=False), background_tasks.read(task)
-            assert ("offline" in started, "offline" in read) == (said, said), mode
-            assert (terminal_exec.RAN_OFFLINE_OUTSIDE in background_tasks.ended_note(task)) == said, mode
+            started, read = background_tasks.started_result(task, wait=20, moved=False), background_tasks.read(task)
+            assert [(result["sandbox"], result["offline"]) for result in (started, read)] == [(mode, True)] * 2
+            note = background_tasks.ended_note(task)
+            assert note.count(f"{says}.") == 1 and never not in note, note
     finally:
         background_tasks._reset_for_tests()
 

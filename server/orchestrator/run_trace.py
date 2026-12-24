@@ -76,6 +76,9 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     if tool in COMMAND_TOOLS:
         # v0.1.68 (`note_ran`). A call that started nothing says so too: with neither, a step is from before the mark.
         entry |= {"ran_in": ran_in} if ran_in else {"not_started": True}
+    unfinished = held.pop("unfinished", None) if held is not None else None
+    if unfinished:
+        entry["unfinished"] = unfinished             # v0.1.69 (`note_unfinished`)
     if isinstance(result, dict) and isinstance(result.get("exit_code"), int):
         entry["exit_code"] = result["exit_code"]
     if isinstance(result, dict) and result.get("sandbox_denied"):
@@ -159,6 +162,38 @@ def ran_unrecorded() -> str | None:
     """`note_ran` of a call that was stopped before its result was recorded: its step has no entry."""
     held = _denial.get()
     return held.get("ran_in") if held is not None else None
+
+
+def note_unfinished(fact: dict) -> None:
+    """v0.1.69: the command being run had not ended by itself when its call returned or was stopped: what the line
+    under the reply is drawn from (`background_tasks.fact`). Like the marks above it goes on that call's entry and the
+    run step's `ref`, never into what the model reads."""
+    held = _denial.get()
+    if held is not None:
+        held["unfinished"] = fact
+
+
+def unfinished_unrecorded() -> dict | None:
+    """`note_unfinished` of a call that was stopped before its result was recorded: its step has no entry."""
+    held = _denial.get()
+    return held.get("unfinished") if held is not None else None
+
+
+def marks_apart() -> dict:
+    """v0.1.69: for a command that may outlive its call, in the task that runs it: its marks go into a holder of its
+    own. `join_marks` gives the call those there are by then; a later one (how it ended) belongs to no call any more,
+    and in the turn's holder it would land on the next one."""
+    _denial.set(held := {})
+    return held
+
+
+def join_marks(marks: dict) -> None:
+    held = _denial.get()
+    if held is None:
+        return
+    if marks.get("ran_in"):
+        note_ran(marks["ran_in"])
+    held.update({key: marks[key] for key in ("code", "offline") if marks.get(key)})
 
 
 def note_card_wait(ms: int) -> None:

@@ -19,7 +19,7 @@ from sqlalchemy import case, update
 from arslan.llm import usage_sink
 from server.db import session as db_session
 from server.db.models import ArslanMessage, Run, RunStep
-from server.services import memory_snapshot_guard, run_redact
+from server.services import background_tasks, memory_snapshot_guard, run_redact
 
 RUN_RAW_CAP = 2000   # per-tool args_full / result_raw truncation cap
 RUN_ERR_CAP = 2000   # error_text truncation cap
@@ -473,6 +473,9 @@ class RunRecorder:
                 if persist.done():
                     raise
                 cancelled_from_outside = True
+        if any((s.get("ref") or {}).get("unfinished") for s in steps):
+            # v0.1.69 (rule 6): one that ended while this was written is brought up to date, and the window told
+            await background_tasks.settle(self.run_id)
         if cancelled_from_outside:
             raise asyncio.CancelledError()
         from server.services.task_service import current as current_task
@@ -514,7 +517,9 @@ class RunRecorder:
                 if id(s) == getattr(self, "_cut_step", None) and s["ref"].get("tool") in run_trace.COMMAND_TOOLS:
                     # v0.1.68: stopped while its program ran, or before it started one (run_trace.note_ran)
                     ran_in = run_trace.ran_unrecorded()
-                    s["ref"] = {**s["ref"], **({"ran_in": ran_in} if ran_in else {})}
+                    cut = run_trace.unfinished_unrecorded()
+                    s["ref"] = {**s["ref"], **({"ran_in": ran_in} if ran_in else {}),
+                                **({"unfinished": cut} if cut else {})}
                     s["detail"] = {**s["detail"], **({} if ran_in else {"not_started": True})}
                 continue
             taken.add(at)
@@ -546,6 +551,10 @@ class RunRecorder:
             if entry.get("not_started") and same:
                 s["detail"]["not_started"] = True           # v0.1.68: run_trace.record
             ran_in = entry.get("ran_in") if same else None
+            # v0.1.69 (slow commands, rule 6): as the command is now, which may have ended since its call returned
+            unfinished = (background_tasks.as_now(self.run_id, entry["unfinished"])
+                          if same and entry.get("unfinished") else None)
             s["ref"] = {**s["ref"], "ok": entry["ok"], **({"ran_in": ran_in} if ran_in else {}), **({"denial": denial} if denial else {}),
                         **({"sandbox_denied": True} if sandboxed else {}),
-                        **({"offline": offline} if offline else {}), **({"refused": refused} if refused else {})}
+                        **({"offline": offline} if offline else {}), **({"refused": refused} if refused else {}),
+                        **({"unfinished": unfinished} if unfinished else {})}
