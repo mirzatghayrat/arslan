@@ -1059,7 +1059,8 @@ async def test_a_plugins_last_commit_inside_a_stop_switches_nothing_on(execution
     let_go.set()
     await stops[0]
     assert not any(seen) and await _on(execution_db) == []
-    assert out["ok"] is False and "refresh" not in out and "It stays off" in out["note"]
+    assert out["ok"] is False and "refresh" not in out and "error" not in out
+    assert out["note"].startswith("Added (`added`), but it is off: the tools of one of its connections changed")
     parent = next(s for s in await _rows_of(execution_db, CapabilitySource) if s.kind == "plugin")
     assert parent.state == "installed" and parent.test["stopped"]["connection"] == "tools"
 

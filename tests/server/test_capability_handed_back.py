@@ -189,6 +189,26 @@ async def test_one_that_fails_its_trial_says_so_and_stays_off(adding, monkeypatc
     assert await _off()
 
 
+STOPPED = ("but it is off: the tools of one of its connections changed while it went in, and the user has to look at it "
+           "in Capabilities")
+
+
+async def test_a_plugin_stopped_while_it_went_in_is_told_as_added_and_off(adding, monkeypatch):
+    async def stopped(*_a, **_k):
+        await adding["go"].wait()
+        return {"state": "stopped", "stage": "tools_changed", "source_id": "p"}
+    monkeypatch.setattr(capability_flow, "_install", stopped)
+    await _reply(adding, Model([PROPOSE]))
+    adding["go"].set()
+    await _ended("b1")
+    [end] = await ends()
+    assert end["content"].startswith(f"Adding b1 (`{NAME}`): it was added, after ") and f", {STOPPED}." in end["content"]
+    assert "did not pass" not in end["content"] and "isn't on" not in end["content"]
+    assert end["background_end"]["capability"]["state"] == "stopped"
+    read = background_tasks.read(background_tasks.get("b1"))
+    assert STOPPED in read["ended"] and STOPPED in read["note"] and "error" not in read and NAME.split()[0] not in read["note"]
+
+
 async def test_a_program_that_runs_two_minutes_is_announced_as_being_added(adding):
     await _turn(adding, Model([PROPOSE]))
     background_tasks.get("b1").started -= 200
@@ -406,7 +426,8 @@ async def test_after_a_crash_a_plugin_is_told_as_it_is(adding, monkeypatch):
 @pytest.mark.parametrize("ended", [{}, ENDED_BADLY])
 async def test_after_a_crash_a_stopped_plugin_isnt_told_as_on(adding, monkeypatch, ended):
     end = await _left_by_a_crash(monkeypatch, _plugin(test={"ok": True, "stopped": {"connection": "tools"}}), **ended)
-    assert "it isn't on" in end["content"] and "switched on" not in end["content"]
+    assert end["content"].startswith("Adding b1 (`kit 1`): it was added") and f", {STOPPED}." in end["content"]
+    assert "did not pass" not in end["content"] and "switched on" not in end["content"]
     assert end["background_end"]["capability"]["state"] == "stopped"
 
 

@@ -598,6 +598,11 @@ def _answer(cand: dict, result: dict) -> dict:
                 "note": "Added (`added`), but it stays off until the user signs in to it: in Capabilities, open it and "
                         "choose Authorize. Its tools aren't available yet, so don't retry the step. Say this in your "
                         "answer."}
+    if result["state"] == "stopped":
+        _outside_text(cand.get("name"))
+        return {"ok": False, "tools_changed": True, "added": outside_label(cand.get("name")),
+                "note": f"Added (`added`), {background_tasks.STOPPED}. Its tools aren't available, so don't retry the step "
+                        "or propose it again. Say this in your answer."}
     if result["state"] == "blocked":
         rules = ", ".join(f["rule"] for f in result["scan"]["findings"] if f["level"] == "high")
         return {"ok": False, "error": f"the scan found dangerous patterns ({rules}); it was removed again"}

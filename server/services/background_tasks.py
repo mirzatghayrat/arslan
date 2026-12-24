@@ -532,10 +532,10 @@ async def _tell_added(db, task: Task, source_id: str) -> None:
                            "tools": sum(len((each or {}).get("tools") or []) for each in (test, *(p.test for p in parts)))}
     elif stopped or (task.state == "exited" and task.exit_code) or (
             source is not None and source.state == "failed" and source.error != "interrupted"):
-        # In, but a connection's tools changed meanwhile; or tried, and not passed
+        # In, but a connection's tools changed meanwhile (`STOPPED`); or tried, and not passed
         why = source.error if source is not None else None
         task.state, task.stopped_by, task.exit_code = "exited", None, 1
-        task.outcome = {"error": "it did not pass" + (" (tools_changed)" if stopped else ""), "detail": why}
+        task.outcome = {"tools_changed": True} if stopped else {"error": "it did not pass", "detail": why}
         task.capability = {"state": "stopped" if stopped else "failed", "source_id": source_id, "stage": "install",
                            "tools": 0, **({"name": source.name, "detail": why} if source is not None else
                                           {"name": task.command, "code": "skill_import"})}      # only a skill leaves none
@@ -1015,11 +1015,18 @@ def _tail(task: Task) -> str:
     return _words(task) if task.adds else task.log.tail_text()
 
 
+#: Of a plugin that went in, and was stopped as it did (`plugin_package.stop_for`).
+STOPPED = ("but it is off: the tools of one of its connections changed while it went in, and the user has to look at it "
+           "in Capabilities")
+
+
 def _how_adding_ended(task: Task) -> str:
     ran = _duration(task.ended - task.started) if task.ended is not None else None
     after = f", after {ran}" if ran else ""
     if task.state == "exited" and task.erased:
         return f"it ended{after}"
+    if task.state == "exited" and task.outcome.get("tools_changed"):
+        return f"it was added{after}, {STOPPED}"
     if task.state == "exited" and task.exit_code:
         return f"it isn't on: {task.outcome.get('error')}{after}"
     if task.state == "exited":
