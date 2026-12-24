@@ -283,7 +283,7 @@ async def test_a_reused_number_is_not_this_conversations(wired, start):  # noqa:
 async def test_a_group_one_made_for_itself_after_it_was_kept_is_not_the_commands(wired, tmp_path):  # noqa: F811
     code = ("import os,subprocess,sys,time;from pathlib import Path;b=Path(sys.argv[1]);(b/'late').write_text(f'{os.getpid()}\\n')\n"
             "while not (b/'go').exists(): time.sleep(0.05)\n"
-            "os.setsid();c=subprocess.Popen([sys.executable,'-c','import time; time.sleep(8)'])\n"
+            "os.setsid();c=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)'])\n"
             "(b/'born').write_text(f'{c.pid}\\n');c.wait()")
     box = wired["ws"]
     (box / "late.py").write_text(code)
