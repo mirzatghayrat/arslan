@@ -1771,20 +1771,33 @@ class _NameSearch:
         if self.cloud:
             missed.append(f"{self.cloud} folder{'s' if self.cloud > 1 else ''} kept only in the cloud")
         note = "; ".join([*missed, "hidden, build and dependency folders, Library, private data, inside apps. "
-                                   "Names that key files have (.key, .pem, id_rsa) are not shown."])
+                                   "Names that key files have (.key, .pem, id_rsa) may be left out."])
         return _newest([*self.found], {"searched": looked, "complete": not missed, "note": f"Not looked in: {note}"})
+
+
+#: The searches by name whose thread hasn't ended; one whose call is over (`stop`) is held by a folder.
+_searching: list[_NameSearch] = []
+HELD_MOST = 3
 
 
 async def _find_names(search: _NameSearch) -> dict:
     """`search`, until it is done or `ANSWER_SECONDS` after its time was up."""
+    held = [earlier for earlier in _searching if earlier.stop.is_set()]
+    if len(held) >= HELD_MOST:
+        where = ", ".join(dict.fromkeys(earlier.at or "a folder" for earlier in held))
+        return {"ok": False, "error": f"{len(held)} earlier searches still wait for {where}, which doesn't answer, so no "
+                                      "new search by name was begun. list_dir still shows a folder that answers."}
     loop, done = asyncio.get_running_loop(), asyncio.Event()
     failed: list[BaseException] = []
 
     def work() -> None:
+        _searching.append(search)
         try:
             search.run()
         except BaseException as exc:  # noqa: BLE001 - raised below, in the call
             failed.append(exc)
+        finally:
+            _searching.remove(search)
         with contextlib.suppress(RuntimeError):                    # the loop is gone
             loop.call_soon_threadsafe(done.set)
     # not the loop's own threads: one that a disk holds would be missing there for as long as it does

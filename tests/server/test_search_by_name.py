@@ -19,7 +19,7 @@ from server.services import command_sandbox, run_process, workspace_paths
 from tests.server.test_file_tools_tilde_search import env  # noqa: F401 (the scratch home: ws, Documents, Desktop)
 
 ALWAYS = ("hidden, build and dependency folders, Library, private data, inside apps. "
-          "Names that key files have (.key, .pem, id_rsa) are not shown.")
+          "Names that key files have (.key, .pem, id_rsa) may be left out.")
 
 
 def _clock(monkeypatch, monotonic):
@@ -643,10 +643,46 @@ async def test_a_slow_path_doesnt_hold_the_loop(env, monkeypatch):  # noqa: F811
     assert held and not any(held)
 
 
-async def test_an_error_of_the_search_reaches_the_call(env, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(file_tools, "_folded", lambda text: 1 / 0)
+async def test_an_error_inside_the_search_is_never_a_complete_answer(env, monkeypatch):  # noqa: F811
+    """Raised in the search's own thread, after a name was found."""
+    _put(env / "ws/a deck.txt")
+    threads = []
+
+    def breaks(*args):
+        threads.append(threading.current_thread().name)
+        raise ZeroDivisionError
+    monkeypatch.setattr(file_tools, "_walked", breaks)
+    (env / "ws/z").mkdir()
     with pytest.raises(ZeroDivisionError):
         await _find("deck")
+    assert threads == ["search-names"] and file_tools._searching == []
+
+
+async def test_no_new_search_while_three_wait_for_a_folder_that_doesnt_answer(env, monkeypatch):  # noqa: F811
+    _put(env / "ws/a deck.txt")
+    real, gate, begun = os.open, threading.Event(), []
+
+    def hangs(path, *a, **k):
+        if str(path) == str(env / "Documents"):
+            begun.append(1)
+            gate.wait(30)
+        return real(path, *a, **k)
+    monkeypatch.setattr(file_tools.os, "open", hangs)
+    monkeypatch.setattr(file_tools, "SEARCH_SECONDS", 0.2)
+    monkeypatch.setattr(file_tools, "ANSWER_SECONDS", 0.1)
+    try:
+        for _ in range(3):
+            assert "~/ws/a deck.txt" in _paths(await _find("deck"))               # each still gives what it found
+        refused = await _find("deck")
+        assert refused["ok"] is False and "entries" not in refused and len(begun) == 3, refused
+        assert "3 earlier searches still wait for ~/Documents, which doesn't answer" in refused["error"]
+    finally:
+        gate.set()
+    for _ in range(100):
+        if not file_tools._searching:
+            break
+        time.sleep(0.05)
+    assert (await _find("deck"))["complete"] is True                              # it answers again
 
 
 async def test_one_huge_folder_is_held_to_the_time_too(env, monkeypatch):  # noqa: F811

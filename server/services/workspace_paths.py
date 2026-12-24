@@ -191,8 +191,7 @@ def _listed_keynote(asked: Path, resolved: Path, refuse_closed) -> bool:
         refuse_closed()
         if masked(resolved):
             return False
-        names = {asked.name, resolved.name, name_on_disk(resolved) or resolved.name}
-        return all(is_keynote(name, st) for st in (os.lstat(asked), os.lstat(resolved)) for name in names)
+        return all(is_keynote(resolved.name, os.lstat(path)) for path in (asked, resolved))      # `asked`: not a link
     except (PathEscape, OSError):
         return False
 

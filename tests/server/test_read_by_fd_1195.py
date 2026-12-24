@@ -832,20 +832,24 @@ OPENERS = {
         "held: names from the judged folder's descriptor",
     ('server/registry/file_tools.py', 'ReadFileExecutor._read', '.is_file'):
         'metadata of the path before the judged open, which decides; nothing of it is shown',
-    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.exists'):
+    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute.look', '.exists'):
         "whether the judged `path` is there, for a readable 'not found' (metadata only)",
-    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.is_dir'):
+    ('server/registry/file_tools.py', 'SearchFilesExecutor.execute.look', '.is_dir'):
         "whether the judged `path` is a folder, to look at names in it (metadata only)",
-    ('server/registry/file_tools.py', '_find_names', 'os.open'):
-        "held: O_NOFOLLOW(_ANY), folders only, and the one its judged parent listed (device and inode)",
-    ('server/registry/file_tools.py', '_find_names', 'os.stat'):
-        "the judged top folder's identity, which the opened one must have (metadata only)",
-    ('server/registry/file_tools.py', '_find_names.look_in', '.is_dir'):
+    ('server/registry/file_tools.py', '_NameSearch.run', 'os.open'):
+        "held: O_NOFOLLOW(_ANY), folders only, and only the one whose device and inode were listed: a top folder's by the "
+        "stat after its gate, any other's by the scan of its parent, which leaves out the closed ones",
+    ('server/registry/file_tools.py', '_NameSearch.run', 'os.stat'):
+        "a judged top folder's identity, no link followed, which the opened one must have (metadata only)",
+    ('server/registry/file_tools.py', '_NameSearch.run.look_in', '.is_dir'):
         "an entry's kind from scandir, no link followed (metadata only)",
-    ('server/registry/file_tools.py', '_find_names.look_in', '.stat'):
+    ('server/registry/file_tools.py', '_NameSearch.run.look_in', '.stat'):
         "an entry's time and identity from the judged folder's descriptor, no link followed (metadata only)",
-    ('server/registry/file_tools.py', '_find_names.look_in', 'os.scandir'):
-        "held: names from the folder's descriptor, opened and checked in _find_names",
+    ('server/registry/file_tools.py', '_NameSearch.run.look_in', 'os.scandir'):
+        "held: names from the descriptor that `run` opened and checked; each is shown only through _listed",
+    ('server/registry/file_tools.py', '_found_by_name', '.lstat'):
+        "NOT HELD: by path, no link followed: a file's kind and size, to count it or not in the hint about names (a number, "
+        "never a name or a byte)",
     ('server/registry/file_tools.py', '_not_searched', '.stat'):
         "the judged named file's kind and size, to say why it is not searched (metadata only)",
     ('server/registry/file_tools.py', '_rg_candidates', 'subprocess.Popen'):
