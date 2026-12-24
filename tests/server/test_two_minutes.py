@@ -316,6 +316,19 @@ async def test_a_takeover_the_user_paused_waits_for_him(monkeypatch, clock):  # 
     assert result["code"] == "takeover_resumed" and clock() >= 1500
 
 
+async def test_a_commands_wait_ends_before_the_cut_whatever_came_before_its_start(clock):  # noqa: F811
+    """A slow save for undo, say: its call hands it back in the time left, so the cut never meets a running command."""
+    from server.registry import executors
+
+    async def call(before):
+        await asyncio.sleep(before)
+        return executors._wait_seconds(None)
+    for before, wait in ((0, 30), (70, 30), (90, 15), (110, 0)):
+        given = await execution_budget.own_work(lambda b=before: call(b), executors.RunCommandExecutor.timeout_s)
+        assert wait - 1 < given <= wait
+    assert executors._wait_seconds(None) == 30          # outside the loop
+
+
 # ── desktop_batch ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture

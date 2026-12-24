@@ -45,7 +45,7 @@ model.
    the reason for the click. For a command Arslan cannot read it is only the bound it had before, kept because it
    loses nothing, and it is not settled: the first real command of his that dies at that hour, or a run of the release
    gate that shows one, reopens it.
-4. **Waiting is one step.** The process tool gets a wait on a handle, itself capped (two minutes), so that a build the
+4. **Waiting is one step.** The process tool gets a wait on a handle, itself capped (100 seconds), so that a build the
    model wants to see finish costs one step per cap and never a loop of asking. An end that only a wait saw is told by
    that turn's answer; if the turn ends without one, the end is posted in the conversation once, and wakes no turn.
 5. **A slow command is announced.** When a command the model started is still running after a longer mark (two
@@ -95,15 +95,17 @@ Exactly this, and each holds whatever the model does, tested on every change:
 - A slow command is announced to the model.
 - A reply cannot look complete while a command of its turn is unfinished.
 
-**Nothing holds the model longer than two minutes, and a command thirty seconds.** A tool that waits for his click
-is outside this: that time is his. The rule is met for commands. It is not yet met for every tool, and this page
-says so instead of promising it: the tool that runs a project's check holds the model until that check's own limit,
-which is minutes. Before v0.1.69 is final, one small cut closes it: that tool is handed back like a command, and one
-test walks every tool Arslan has and fails when one may hold the model longer than two minutes, unless it stands on
-a short list with its reason. A card's wait is the only entry granted in advance; a tool that tries more than once
-counts all its tries; the tools that drive the screen, the browser and connected servers are measured before their
-numbers are written. A known fault beside it, on the list for later: a command on another machine is cut at the
-loop's short default before its own limit is reached.
+**Nothing holds the model longer than two minutes of its own work but the tools on the short list, each with its
+bound, and the test that keeps the list from growing.** A command holds it thirty seconds. A tool that waits for his
+click is outside this: that time is his, and the loop's clock stands still for it. The list is `HOLDS_LONGER`
+(`server/registry/tool_time.py`), with the reason for each entry and what removes it.
+
+One thing the sentence does not cover, found while this was built and open: what the loop answers itself, with no
+tool behind it, has no limit. Those only read or change what Arslan holds, but for one: a proposal to add a
+capability installs, starts and tries a program inside its call, which can take minutes.
+
+A known fault beside it, on the list for later: a command on another machine is cut at the loop's short default
+before its own limit is reached.
 
 **Not seen.** After a stop the app says what a command left running. A process that left the command's group is not
 seen, and so not named, when its environment cannot be read, which macOS refuses for its own programs, or no longer

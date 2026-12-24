@@ -857,6 +857,12 @@ markers = 12
 cases = 21
 xfail = 0
 
+# v0.1.69 (slow commands, section 6): a handed-back check stopped, quit and swept after a crash, its copy with it.
+["server/test_verify_handed_back.py"]
+markers = 2
+cases = 4
+xfail = 0
+
 # v0.1.66 (#1182): the literal grant, measured on real seatbelt with a sandboxed attacker; mounts and hdiutil.
 ["server/test_verify_literal_grant_1182.py"]
 markers = 11
