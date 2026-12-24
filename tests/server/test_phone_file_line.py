@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -16,7 +18,7 @@ from arslan.companion.content_policy import normalized_memory
 from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
 from arslan.models import LLMResponse
 from server.db.models import ArslanMessage, CompanionTask, ConversationContext, Project, Run, TaskAttempt, TaskRevision
-from server.orchestrator import arslan, memory, tool_loop, untrusted
+from server.orchestrator import arslan, memory, tool_loop, turn_context, untrusted
 from server.services import (approvals, goal_command, lessons, memory_import, net_policy, permissions,
                              personal_context, project_evidence, run_redact, settings_service, steering, task_service, turn_facts,
                              turn_failures)
@@ -241,6 +243,25 @@ def test_a_file_waits_for_a_turn_of_its_own(app_client, monkeypatch):
     assert model.turns[-1]["asked"] == "and this" and model.turns[-1]["outside"]
 
 
+def test_a_message_of_only_files_recalls_no_lesson_by_a_name(app_client, monkeypatch):
+    asked = []
+
+    async def recall(text):
+        asked.append(text)
+        return []
+    monkeypatch.setattr(lessons, "recall", recall)
+    _turn(app_client, monkeypatch, "", "how to sort the notes.pdf")
+    assert asked == [""]
+
+
+async def test_a_stopped_turn_of_only_files_says_what_was_sent_without_the_hosts_block():
+    ctx = personal_context.TaskMemoryContext(task_id="t", run_id="r", conversation_id="p")
+    request = SimpleNamespace(user_content=f"{turn_context.OPEN}\nhost facts\n{turn_context.CLOSE}\n\n{_line('a.pdf')}")
+    with personal_context.bind(ctx):
+        closing = await tool_loop._stop_records(request, SimpleNamespace(tool_trace=[], plan=None))
+    assert _line("a.pdf") in closing and "host facts" not in closing
+
+
 # -- what is stored ----------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("words, name", [("What does this say?", "invoice.pdf"), ("", "invoice.pdf"),
@@ -271,6 +292,11 @@ def test_a_picture_from_the_phone_keeps_both_its_lines(app_client, monkeypatch):
         ArslanMessage.role == "user"))
     assert turn["asked"] == "look" and (display or content) == f"{sent}\n{arslan.PICTURE_LINE}a.png]"
     assert arslan.typed_text(content) == arslan.typed_text(display or content) == "look"
+
+
+def test_the_bridge_starts_the_line_as_the_server_reads_it():
+    bridge = Path(__file__).parents[2] / "desktop/bridge/Sources/BridgeCore/ConversationLinks.swift"
+    assert f'"{arslan.PHONE_FILE_LINE}\\(file.name) \u2192 ' in bridge.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("stored, words", [
