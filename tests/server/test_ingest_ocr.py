@@ -48,8 +48,8 @@ async def _collection(Session) -> int:
 
 
 async def test_no_text_layer_goes_to_the_vision_path_not_ocr(memdb, monkeypatch):
-    """CONTRACT CHANGE (vision round): a scan without a text layer is now READ BY
-    THE MODEL, not handed to tesseract. The old assertion described the
+    """Where there is no system recogniser (Linux; test_scans_read_here.py has the Mac's way), a scan without a text
+    layer is READ BY THE MODEL, not handed to tesseract (the vision round). The old assertion described the
     behaviour this round deliberately replaced — tesseract is not in the
     packaged app at all, which is why scanned PDFs were unreadable in every
     shipped build."""
@@ -67,6 +67,7 @@ async def test_no_text_layer_goes_to_the_vision_path_not_ocr(memdb, monkeypatch)
     async def _describe(data: bytes, mime: str) -> str:
         return "MODEL READ THIS SCAN"
 
+    monkeypatch.setattr(ingest.ocr_vision, "is_available", lambda: False)
     monkeypatch.setattr(ingest, "describe_image", _describe)
     # Deliberately NOT stubbing _ocr_pdf: if the implementation still reached
     # for it, this test would fail rather than quietly exercise a stub.

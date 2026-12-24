@@ -1134,7 +1134,7 @@
     "paste_source": "貼り付け",
     "nothing_read": "{{name}}:このファイルから内容を読み取れず、保存されませんでした",
     "image_not_readable": "{{name}}:画像を読み取れませんでした — モデルが設定済みで画像に対応しているか確認してください",
-    "image_goes_to_model": "画像とスキャンした PDF は、読み取りのため設定中のモデルに送信されます"
+    "image_goes_to_model": "追加した画像と、スキャンのうちこの Mac で読み取れないページは、設定中のモデルに送信されます"
   },
   "updater": {
     "available": "Arslan {{version}} が利用可能です",

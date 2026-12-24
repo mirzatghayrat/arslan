@@ -759,6 +759,12 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.69: a scan added to a project or a collection, a letter, a photo and an empty page, read by the real recogniser.
+["server/test_scans_read_here.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # v0.1.69: a folder kept only in the cloud (a macOS file flag) is named and not opened.
 ["server/test_search_by_name.py"]
 markers = 1

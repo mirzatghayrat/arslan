@@ -420,14 +420,17 @@ async def as_html(path: Path, data: bytes) -> str:
 def pdf_page(data: bytes, page: int) -> tuple[bytes, int]:
     """One PDF page as PNG (the fallback when WebKit cannot show the PDF itself)."""
     import pypdfium2 as pdfium
-    doc = pdfium.PdfDocument(data)
-    try:
-        count = len(doc)
-        if not 0 <= page < min(count, PDF_PAGES):
-            raise NotReadable("no_page")
-        image = doc[page].render(scale=1.6).to_pil()
-        buf = io.BytesIO()
-        image.save(buf, format="PNG")
-        return buf.getvalue(), count
-    finally:
-        doc.close()
+
+    from server.services.ingest import PDFIUM
+    with PDFIUM:
+        doc = pdfium.PdfDocument(data)
+        try:
+            count = len(doc)
+            if not 0 <= page < min(count, PDF_PAGES):
+                raise NotReadable("no_page")
+            image = doc[page].render(scale=1.6).to_pil()
+            buf = io.BytesIO()
+            image.save(buf, format="PNG")
+            return buf.getvalue(), count
+        finally:
+            doc.close()

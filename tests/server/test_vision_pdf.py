@@ -1,5 +1,9 @@
 """Stage 5: a scanned PDF is rasterised and read by the model, under a cap.
 
+Every page of it where there is no system text recognition, which the tests
+below stand for (`_no_recogniser`); on a Mac only the pages it finds nothing
+on (test_scans_read_here.py).
+
 The cap exists because every page is a separately billed image. The number is
 NOT arbitrary and NOT about money — see VISION_PDF_MAX_PAGES for the arithmetic
 that chose it. Over the cap the result SAYS what was skipped: silent truncation
@@ -84,7 +88,7 @@ def _one_page_pdf(pages: int = 1) -> bytes:
 def test_a_scanned_page_rasterises_to_png_bytes():
     from server.services import ingest
 
-    pages = ingest.rasterize_pdf(_one_page_pdf(2), max_pages=5)
+    pages = list(ingest.rasterize_pdf(_one_page_pdf(2), max_pages=5))
     assert len(pages) == 2
     # PNG magic — proves we produced an actual image, not an empty buffer.
     assert all(p.startswith(b"\x89PNG\r\n\x1a\n") for p in pages)
@@ -93,7 +97,7 @@ def test_a_scanned_page_rasterises_to_png_bytes():
 def test_rasterising_obeys_the_cap():
     from server.services import ingest
 
-    assert len(ingest.rasterize_pdf(_one_page_pdf(5), max_pages=3)) == 3
+    assert len(list(ingest.rasterize_pdf(_one_page_pdf(5), max_pages=3))) == 3
 
 
 import pytest_asyncio  # noqa: E402
@@ -115,8 +119,13 @@ async def maker(tmp_path, monkeypatch):
     return m
 
 
+@pytest.fixture
+def _no_recogniser(monkeypatch):
+    monkeypatch.setattr(ingest.ocr_vision, "is_available", lambda: False)
+
+
 @pytest.mark.asyncio
-async def test_a_scanned_pdf_is_described_page_by_page(maker, monkeypatch):
+async def test_a_scanned_pdf_is_described_page_by_page(maker, monkeypatch, _no_recogniser):
     from sqlalchemy import text as sa_text
 
     from server.services import ingest
@@ -139,7 +148,7 @@ async def test_a_scanned_pdf_is_described_page_by_page(maker, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_over_the_cap_the_stored_text_says_so(maker, monkeypatch):
+async def test_over_the_cap_the_stored_text_says_so(maker, monkeypatch, _no_recogniser):
     from sqlalchemy import text as sa_text
 
     from server.services import ingest

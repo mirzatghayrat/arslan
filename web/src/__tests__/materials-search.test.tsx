@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-it("says where he adds a file that pictures and scans go to the model", () => {
+it("says where he adds a file what of it goes to the model", () => {
   render(<Materials />);
   expect(screen.getByTestId("materials-pictures")).toHaveTextContent("feed.image_goes_to_model");
 });
