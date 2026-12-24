@@ -7,7 +7,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import select
 
@@ -262,6 +262,8 @@ PICTURE_LINE = pasted_images.PICTURE_LINE
 #: How the Bridge starts the line it puts after a message for each file from the iPhone (ConversationLinks.attach):
 #: this, the file's name, " → " and where it was saved.
 PHONE_FILE_LINE = "Attached from iPhone: "
+#: What a later turn is given for such a line (`later_texts`): this, then where the files are, when that is known.
+PHONE_FILES_NOTE = "[Files from the user's iPhone came with this message."
 
 
 def persisted_user_text(user_message: str, images: list[dict] | None, saved: list[dict | None] | None = None) -> str:
@@ -289,9 +291,45 @@ def typed_text(stored: str) -> str:
 def split_files(text: str) -> tuple[str, str]:
     """What the user said in a message, and the rest: from the first line that starts as a phone file's or a picture's
     does, that line and everything after it, so nothing of a name counts as his words, whatever it holds (a newline too).
-    What he typed or pasted below such a line goes with it."""
-    at = min((i for mark in (PHONE_FILE_LINE, PICTURE_LINE) if (i := f"\n{text}".find(f"\n{mark}")) >= 0), default=-1)
+    What he typed or pasted below such a line goes with it. The host's note in a phone file's line's place too."""
+    at = min((i for mark in (PHONE_FILE_LINE, PICTURE_LINE, PHONE_FILES_NOTE)
+              if (i := f"\n{text}".find(f"\n{mark}")) >= 0), default=-1)
     return (text, "") if at < 0 else (text[:at].removesuffix("\n").removesuffix("\n"), text[at:])
+
+
+async def later_texts(stored: list[str]) -> list[str]:
+    """The user's stored messages as a model gets them after their own turn (the history, a summary, a side chat's start, a
+    title): each phone file's line, up to its newline, is one fixed sentence instead, said once a message, so a file's
+    name never stands there as his words. Only for what a model is given: never stored, shown or compared."""
+    if not any(f"\n{PHONE_FILE_LINE}" in f"\n{text}" for text in stored):
+        return stored
+    from server.services import settings_service
+    async with db_session.AsyncSessionLocal() as db:
+        work_folder = await settings_service.workspace_dir(db)
+    given = []
+    for text in stored:
+        lines: list[str] = []
+        for line in text.split("\n"):
+            note = _files_note(line, work_folder) if line.startswith(PHONE_FILE_LINE) else None
+            if note is None or note not in lines:
+                lines.append(note or line)
+        given.append("\n".join(lines))
+    return given
+
+
+def _files_note(line: str, work_folder) -> str:
+    """The sentence for a phone file's line. It names the folder only when the line's path is one name in this work folder's
+    Inbox/iPhone/<date>/ (`api/phone.save_inbox_file`), and from the folder and the date as read, not from the line."""
+    inbox = f"{work_folder}/Inbox/iPhone"
+    name, _, saved = line.partition(f" → {inbox}/")
+    day, _, file = saved.partition("/")
+    try:
+        parsed = date.fromisoformat(day).isoformat()
+    except ValueError:
+        parsed = None
+    if work_folder is None or parsed != day or not file or "/" in name + file:
+        return f"{PHONE_FILES_NOTE}]"
+    return f"{PHONE_FILES_NOTE} They are in the folder {inbox}/{parsed}. List it when you need them.]"
 
 
 @governed

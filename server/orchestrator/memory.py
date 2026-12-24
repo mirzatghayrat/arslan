@@ -203,8 +203,8 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
     """Return {summary, history} for the router/answer prompt, within `budget` estimated tokens
     (turn_budget; without one, today's fixed budget).
 
-    `history` is the CONTEXT copy (arslan_messages.content) of turns AFTER the latest
-    compaction point, newest last. `summary` is the rolling compaction summary ("" if none).
+    `history` is the CONTEXT copy (arslan_messages.content; the user's by `arslan.later_texts`) of turns AFTER the
+    latest compaction point, newest last. `summary` is the rolling compaction summary ("" if none).
     SIDE-1: a side chat's are its parent's summary and messages up to the branch, then its own messages.
     """
     from server.services import side_chats
@@ -219,11 +219,13 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
         )
         msgs = [*(side.messages if side is not None else ()), *rows.scalars().all()]
     from server.orchestrator import turn_tools
+    from server.orchestrator.arslan import later_texts
     history = []
+    said = iter(await later_texts([m.content for m in msgs if m.role == "user"]))
     carried: list[tuple[int, list[dict]]] = []
     for index, m in enumerate(msgs):
         if m.role == "user":
-            history.append({"role": "user", "content": m.content})
+            history.append({"role": "user", "content": next(said)})
             continue
         # arslan's own turns pass through verbatim (0103 turned the old `spawn_summary` rows into these), with their
         # tool results (T1) where they are stored
@@ -374,7 +376,9 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         prior = summ.summary if summ else ""
         # Folded by their outcome lines (`content`), not their results (T1): the summary stays short, and outside
         # content in a result never ends up in it unmarked.
-        body = "\n".join(f"{m.role}: {m.content}" for m in to_fold)
+        from server.orchestrator.arslan import later_texts
+        said = iter(await later_texts([m.content for m in to_fold if m.role == "user"]))
+        body = "\n".join(f"{m.role}: {next(said) if m.role == 'user' else m.content}" for m in to_fold)
         summary_cap = _summary_token_cap()     # unchanged by K2; assembly clips the summary to budget // 2
         # Sync-or-awaitable, the same shape router.py uses. This seam has always
         # accepted a plain object from a test stub; making it await-only would have been

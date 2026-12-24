@@ -18,10 +18,11 @@ from sqlalchemy import select
 from arslan.companion.content_policy import normalized_memory
 from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
 from arslan.models import LLMResponse
+from server.db import session as db_session
 from server.db.models import ArslanMessage, CompanionTask, ConversationContext, Project, Run, TaskAttempt, TaskRevision
-from server.orchestrator import arslan, memory, tool_loop, turn_context, untrusted
+from server.orchestrator import arslan, memory, tool_loop, turn_context, turn_replay, untrusted
 from server.services import (approvals, desktop_status, goal_command, lessons, memory_import, net_policy, permissions,
-                             personal_context, project_evidence, run_redact, settings_service, side_chats, steering, task_context, task_service, turn_facts,
+                             personal_context, progress, project_evidence, run_redact, settings_service, side_chats, steering, task_context, task_service, titler, turn_facts,
                              turn_failures)
 from server.services.memory_repository import repository
 from tests.server import test_k9b_steering as k9b, test_run_command_confirm_flow as cards
@@ -327,7 +328,7 @@ async def test_a_stopped_turn_of_only_files_says_what_was_sent_without_the_hosts
 @pytest.mark.parametrize("words, name", [("What does this say?", "invoice.pdf"), ("", "invoice.pdf"),
                                          ("two\nlines", "a\nb.pdf")])
 def test_the_message_is_stored_and_shown_whole(app_client, monkeypatch, words, name):
-    k9b._wire(monkeypatch, model := _Model())
+    k9b._wire(monkeypatch, _Model())
     sent = _with_file(words, name)
     with app_client.websocket_connect("/ws/arslan/p") as window, app_client.websocket_connect("/ws/arslan/p") as phone:
         window.receive_json(), phone.receive_json()
@@ -340,7 +341,6 @@ def test_the_message_is_stored_and_shown_whole(app_client, monkeypatch, words, n
     assert [frame["content"] for frame in shown if frame.get("type") == "message"] == [sent]
     assert _read(app_client, select(ArslanMessage.content, ArslanMessage.display_content).where(
         ArslanMessage.role == "user").order_by(ArslanMessage.id))[0] == (sent, None)
-    assert model.turns[-1]["history"][0] == sent                       # the later turn learns the path from there
     assert _read(app_client, select(Run.user_message).order_by(Run.id))[0] == (sent,)
 
 
@@ -427,8 +427,13 @@ async def test_the_same_words_are_the_same_with_or_without_a_file(execution_db):
     assert turn_facts.own_words(_with_file("", "I like oolong")) == ""
 
 
-async def test_a_jobs_language_is_that_of_his_words(execution_db, monkeypatch):
+@pytest.mark.parametrize("words", ["Bitte lies das und sag mir was wichtig ist", ""], ids=["his words", "the window's"])
+async def test_a_jobs_language_is_that_of_his_words(execution_db, monkeypatch, words):
     seen = []
+
+    async def german():
+        return "de"
+    monkeypatch.setattr(arslan, "_ui_locale", german)
 
     async def run_native(*, user_content, **_kwargs):
         seen.append(str(user_content))
@@ -437,7 +442,7 @@ async def test_a_jobs_language_is_that_of_his_words(execution_db, monkeypatch):
     class Nobody:
         command = workspace_write = schedule = None
     monkeypatch.setattr(tool_loop, "run_native", run_native)
-    await _said("Bitte lies das und sag mir was wichtig ist", "the plan for you and what is in it for that and this")
+    await _said(words, "the plan for you and what is in it for that and this")
     await arslan.background_body("p", "read the file", lambda _event: None, Nobody())
     assert "Reply language for this turn: German." in seen[0]
 
@@ -633,7 +638,7 @@ def test_a_failed_turn_with_a_file_is_still_told(app_client, monkeypatch):
     assert [one["outcome"] for one in app_client.portal.call(told).values()] == ["failed"]
 
 
-def test_a_temporary_conversation_keeps_the_line_for_its_next_turn(app_client, monkeypatch):
+def test_a_temporary_conversation_gives_its_next_turn_no_name(app_client, monkeypatch):
     seen = []
 
     class Says:
@@ -653,4 +658,133 @@ def test_a_temporary_conversation_keeps_the_line_for_its_next_turn(app_client, m
             ws.send_json({"type": "user_message", "source": "phone", "content": content})
             _collect_until(ws, "stream_end")
     assert f"[Attached material]\n{_line('a.pdf')}\n\n[User message]\n" in seen[0][0]
-    assert seen[1][1][0] == _with_file("", "a.pdf")
+    assert seen[1][1][0] == NOTE
+
+
+# -- later turns --------------------------------------------------------------------------------------------------------
+
+NOTE = "[Files from the user's iPhone came with this message.]"
+ODD = "ZZQ\u2028ZZQ\rZZQ\x85ZZQ\x0b.pdf"
+
+
+async def _inbox() -> str:
+    async with db_session.AsyncSessionLocal() as db:
+        return f"{await settings_service.workspace_dir(db)}/Inbox/iPhone"
+
+
+def _saved(name: str, folder: str) -> str:
+    return f"Attached from iPhone: {name} → {folder}/{name}"
+
+
+def _in(folder: str) -> str:
+    return (f"[Files from the user's iPhone came with this message. They are in the folder {folder}. List it when you need "
+            "them.]")
+
+
+@pytest.mark.parametrize("name", ["ZZQ.pdf", ODD, "ZZQ → ZZQ.pdf", "ZZQ (its text could not be read).pdf"])
+def test_the_next_turn_is_told_of_files_and_not_their_names(app_client, monkeypatch, name):
+    folder = f"{app_client.portal.call(_inbox)}/2026-12-24"
+    sent = f"What does this say?\n\n{_saved(name, folder)}{UNREAD}"
+    k9b._wire(monkeypatch, model := _Model())
+    with app_client.websocket_connect("/ws/arslan/p") as ws:
+        ws.receive_json()
+        for content in (sent, "And who wrote it?"):
+            ws.send_json({"type": "user_message", "source": "phone", "content": content})
+            _collect_until(ws, "stream_end")
+        _settled(app_client)
+    carrying, later = model.turns
+    assert name in carrying["user"] and carrying["outside"] is True
+    assert later["history"][0] == f"What does this say?\n\n{_in(folder)}"
+    assert "ZZQ" not in f"{later['history']}{later['user']}" and later["outside"] is False
+    with app_client.websocket_connect("/ws/arslan/p") as window:
+        assert window.receive_json()["messages"][0]["content"] == sent
+
+
+@pytest.mark.parametrize("path", [
+    "/etc/2026-12-24/a.pdf", "{inbox}/2026-12-24/sub/a.pdf", "{inbox}/2026-12-24/", "{inbox}/2026-13-24/a.pdf",
+    "{inbox}/20261224/a.pdf", "{inbox}/2026-W52-4/a.pdf", "{inbox}/../iPhone/2026-12-24/a.pdf", "{inbox}/2026-12-24", "{inbox}x/2026-12-24/a.pdf",
+    "/x → {inbox}/2026-12-24/a.pdf", "{inbox}/2026-12-24/a.pdf → {inbox}/2026-12-24/a.pdf", ""])
+async def test_a_path_that_is_not_the_phones_own_folder_gives_none(execution_db, path):
+    line = f"Attached from iPhone: a.pdf → {path.format(inbox=await _inbox())}"
+    assert await arslan.later_texts([f"Look\n\n{line}"]) == [f"Look\n\n{NOTE}"]
+
+
+async def test_everything_else_of_the_message_stays(execution_db):
+    folder = await _inbox()
+    first, second = f"{folder}/2026-12-24", f"{folder}/2026-12-25"
+    text = "\n".join(["Look", "", _saved("a.pdf", first), _saved("b.pdf", first), "and my own words below", _saved("c.png", second),
+                      "> " + _saved("q.pdf", first), f"{arslan.PICTURE_LINE}c.png]"])
+    given = "\n".join(["Look", "", _in(first), "and my own words below", _in(second), "> " + _saved("q.pdf", first),
+                       f"{arslan.PICTURE_LINE}c.png]"])
+    assert await arslan.later_texts([text, "hello\n\n", ""]) == [given, "hello\n\n", ""]
+    assert arslan.typed_text(given) == "Look"
+
+
+async def test_without_a_work_folder_the_sentence_names_none(execution_db, monkeypatch):
+    line = _saved("a.pdf", f"{await _inbox()}/2026-12-24")
+
+    async def gone(_db):
+        return None
+    monkeypatch.setattr(settings_service, "workspace_dir", gone)
+    assert await arslan.later_texts([line, _saved("a.pdf", "None/Inbox/iPhone/2026-12-24")]) == [NOTE, NOTE]
+
+
+async def test_a_summary_is_made_without_the_names(execution_db, monkeypatch):
+    asked = []
+
+    async def summarize(_adapter, text):
+        asked.append(text)
+        return "short"
+    monkeypatch.setattr(memory, "_summarize", summarize)
+    monkeypatch.setattr(memory, "_get_adapter", lambda _cid: object())
+    await memory.add_message("p", "user", f"{_with_file('Read it', ODD)}\nand this below", source="phone")
+    await memory.add_message("p", "arslan", "Here:\nAttached from iPhone: nothing")
+    for _ in range(memory.KEEP_TURNS + 1):
+        await memory.add_message("p", "user", "and then? " * 50)
+    await memory.maybe_compact("p", budget=300)
+    assert f"user: Read it\n\n{NOTE}\nand this below\narslan: Here:\nAttached from iPhone: nothing\n" in asked[0] and "ZZQ" not in asked[0]
+
+
+async def test_a_side_chat_starts_without_the_names(execution_db):
+    message = await memory.add_message("p", "user", _with_file("Read it", ODD), source="phone")
+    async with execution_db() as db:
+        db.add(ConversationContext(id="p"))
+        await db.flush()
+        db.add(ConversationContext(id="side-1", kind="side", parent_id="p", branch_message_id=message, outside_at_start=False))
+        await db.commit()
+    assert [row["content"] for row in (await memory.assemble_working_context("side-1"))["history"]] == [f"Read it\n\n{NOTE}"]
+
+
+async def test_a_turn_replayed_as_it_was_sent_stays_so(execution_db):
+    """`turn_replay`: found by its message's id, and kept byte for byte; it starts the next turn marked."""
+    message = await memory.add_message("p", "user", _with_file("Read it", "a.pdf"), source="phone")
+    native = {"v": turn_replay.VERSION, "protocol": "anthropic", "endpoint": "e", "receipt": {"user_message_id": message},
+              "outside": True, "off_list": False, "messages": [{"role": "user", "content": _line("a.pdf")}]}
+    await memory.add_message("p", "arslan", "ok", native_turn=json.dumps(native))
+    first = (await memory.assemble_working_context("p"))["history"][0]
+    assert first["content"] == f"Read it\n\n{NOTE}" and first[turn_replay.NATIVE] == native
+
+
+async def test_the_title_model_is_not_given_the_name(execution_db, monkeypatch):
+    seen = []
+
+    class Titles:
+        async def chat(self, _system, user):
+            seen.append(user)
+            return LLMResponse(content="A title", tool_calls=[], usage={})
+
+    async def adapter(_cid):
+        return Titles()
+    monkeypatch.setattr(titler, "_adapter", adapter)
+    assert await titler.generate_title(_with_file("Read it", ODD), "p") == "A title"
+    assert seen == [f"Read it\n\n{NOTE}"]
+
+
+async def test_a_progress_report_is_not_given_the_name(execution_db):
+    await _said("Read it", ODD)
+    units = [progress.Waiting(conversations={"p"})]
+    async with execution_db() as db:
+        told = await progress._titles(db, units, for_model=True)
+        shown = await progress._titles(db, units)
+    assert told == {("conversation", "p"): f"Read it {NOTE}"[:progress.TITLE_CHARS]}
+    assert "ZZQ" in shown[("conversation", "p")]

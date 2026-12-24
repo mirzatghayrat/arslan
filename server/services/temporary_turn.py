@@ -60,6 +60,7 @@ async def execute(conversation_id, user_message, emit, *, attached_context=None,
         with usage_sink.collecting():
             emit({"type": "stream_start", "source": "arslan", "run_id": run_id, "temporary": True})
             try:
+                given = await arslan.later_texts([row["content"] for row in prior])
                 result = await tool_loop.run_native(
                     system="You are Arslan. Reply in the language of the current user message. "
                            "This is a temporary conversation: use only this conversation and its explicit attachments. "
@@ -67,7 +68,8 @@ async def execute(conversation_id, user_message, emit, *, attached_context=None,
                            "Do not claim to have searched, saved files, or performed actions. "
                            "If the request needs those capabilities, explain that limitation briefly.",
                     user_content=arslan.build_user_blocks(user_message, attached_context, images),
-                    history=prior, emit=emit, on_chunk=lambda chunk: emit({"type": "stream_chunk", "content": chunk})
+                    history=[{**row, "content": text} if row["role"] == "user" else row for row, text in zip(prior, given)],
+                    emit=emit, on_chunk=lambda chunk: emit({"type": "stream_chunk", "content": chunk})
                     if _live_tokens.get(conversation_id) == run_id and not asyncio.current_task().cancelling() else None,
                     resolve_tools=no_tools, allow_escalation=False, log_events=False,
                     caller=ToolCaller(actor="host", spawn_id=None, conversation_id=conversation_id),
