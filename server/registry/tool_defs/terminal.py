@@ -2,7 +2,7 @@
 reads and when the tool is offered."""
 from server.orchestrator import command_gate
 from server.registry.tool import Tool, Traits
-from server.services import terminal_exec
+from server.services import background_tasks, terminal_exec
 
 TERMINAL = (
     Tool("run_command",
@@ -73,7 +73,7 @@ TERMINAL = (
     # output and stop tools. Offered with run_command. Its own conversation's tasks only; `read`'s output counts as
     # outside content as the command's would (`untrusted.counts_as_external`).
     Tool("process",
-         "This conversation's background commands: list, read new output, wait (2 min at most), stop.",
+         f"This conversation's background commands: list, read new output, wait ({background_tasks.WAIT_S} s at most), stop.",
          {"type": "object",
           "properties": {"action": {"type": "string", "enum": ["list", "read", "wait", "stop"]},
                          "id": {"type": "string"}},

@@ -35,7 +35,7 @@ from server.services.command_confirm import Confirmations
 from server.ws import protocol
 from arslan.aio import within
 
-TIMEOUT_S = 1800                   # 30 minutes (0.1.61 §A4); hands_tools.CARD_S follows it
+TIMEOUT_S = 1800                   # 30 minutes (0.1.61 §A4)
 #: Where an answer may come from, besides a Mac window ("mac").
 SOURCES = ("phone", "inbox", "island")
 #: An answer that names a source Arslan doesn't know.

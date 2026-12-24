@@ -74,7 +74,7 @@ READ_CHARS = 30_000                  # one `process read`, as terminal_exec.MAX_
 NOTE_LINES = 5
 NOTE_CHARS = 1500
 KEEP_ENDED = 20                      # ended tasks listed per conversation
-WAIT_S = 120                         # rule 4: the longest one `process wait` lasts
+WAIT_S = 100                         # rule 4: the longest one `process wait` lasts; its end too is within two minutes
 ALONE_LIFE_S = 60 * 60               # the kinds of `ALONE`: what they were held for at most before v0.1.69
 ANNOUNCE_S = 120                     # rule 5: after this long, counted from its start, the model is told once
 STOP_ALL_S = 10.0
@@ -199,6 +199,8 @@ class Task:
     cwd: str
     run_id: int | None
     unattended: bool
+    tool: str = "run_command"        # or `verify`, a project's check (`project_verify.run`)
+    about: dict = field(default_factory=dict)       # what `verify` says of its run before it starts, for `facts`
     log: Log = field(default_factory=Log)
     origin: str = "model"            # model (run_in_background) | moved (handed back after the wait)
     state: str = "starting"          # starting | running | exited | failed | stopped | time_limit
@@ -254,8 +256,12 @@ class Task:
         one source for the hand-back, `read` and `wait`, the message of its end (`ended_note`) and the turn that wakes,
         and for the framing of its output wherever the model reads it (`untrusted`). What else a result says of that
         joins here."""
+        about = self.about
+        if self.fell and "network" in about:        # `verify`, allowed online: its result says it ran offline after all
+            from server.services import project_verify
+            about = about | {"network": project_verify.FELL_BACK}
         return {"sandbox": self.mode, **({"offline": True} if self.offline else {}),
-                **({"net_reached": sorted(self.net.reached)} if self.net is not None else {})}
+                **({"net_reached": sorted(self.net.reached)} if self.net is not None else {}), **about}
 
     @property
     def ran_s(self) -> float | None:
@@ -538,7 +544,7 @@ def started_result(task: Task, *, wait: int, moved: bool) -> dict:
              if task.alone else "")
     life = (f" It is stopped {_duration(task.limit_s)} after its start, so split work that takes longer."
             if task.hour else
-            f" It is stopped {task.limit_s} s after its start, the timeout_s you gave." if task.limit_s else
+            f" It is stopped {task.limit_s} s after its start, {_given(task, 'you gave')}." if task.limit_s else
             f" It stops after {UNATTENDED_LIFE_S // 60} min in the background: nobody sent this run, so nobody is "
             "watching it." if task.unattended else "")
     where = (f"Its output goes to {task.log.path}. With the process tool, wait for it (action wait) if the next step "
@@ -550,7 +556,41 @@ def started_result(task: Task, *, wait: int, moved: bool) -> dict:
     return {"ok": True, "exit_code": None, "background_task": task.id, "state": "running", "handed_back": moved,
             "log": str(task.log.path) if task.log.path is not None else None,
             "stdout": terminal_exec.fold_repeats(so_far), "stderr": "", "cwd": task.cwd,
-            **task.facts, **({"fell_offline": True} if task.fell else {}), "note": note}
+            **task.facts, **({"fell_offline": True} if task.fell else {}), "note": note,
+            "summary": f"`{brief(task.command)}` → running in the background ({task.id})"}
+
+
+def brief(command: str) -> str:
+    """A command on its step's line."""
+    return command if len(command) <= 80 else command[:77] + "…"
+
+
+async def run(task: Task, start, *, wait: float | None) -> dict:
+    """The call of a command that may outlive it: what `start()` returns when it ends within `wait` seconds, else the
+    hand-back. None: started with `run_in_background`, handed back once it runs. A stop meanwhile stops it too."""
+    from server.orchestrator import run_trace
+    future = launch(task, start)
+    try:
+        if wait is None:
+            await task.spawned.wait()       # started, or ended before it could
+        else:
+            await asyncio.wait({future}, timeout=wait)
+    except BaseException:
+        future.cancel()
+        await asyncio.shield(asyncio.gather(future, return_exceptions=True))
+        run_trace.note_unfinished(cut(task, "stopped", by="run_end"))
+        raise
+    finally:
+        run_trace.join_marks(task.marks)
+    if future.done():
+        result = future.result()
+        task.log.discard()                  # ended in its call: its output is in the result
+        if result.get("code") == "time_limit":
+            run_trace.note_unfinished(cut(task, "time_limit"))
+        return result
+    to_background(task, moved=wait is not None)
+    run_trace.note_unfinished(fact(task))
+    return started_result(task, wait=round(wait or 0), moved=wait is not None)
 
 
 def launch(task: Task, start) -> asyncio.Future:
@@ -559,8 +599,9 @@ def launch(task: Task, start) -> asyncio.Future:
     def spawned(pid: int, mode: str, offline: bool, fell: bool, net) -> None:
         task.group, task.mode, task.offline, task.fell, task.net = pid, mode, offline, fell, net
         task.group_started = _start_time(pid)
-        task.in_call = True
-        _in_call[task.id] = task
+        if task.background_at is None:      # else it was handed back before it started: on record already
+            task.in_call = True
+            _in_call[task.id] = task
         _write_records()
         task.spawned.set()
 
@@ -751,6 +792,14 @@ async def _say(task: Task) -> str | None:
     return note
 
 
+def _outcome(task: Task, result: dict) -> dict:
+    """What its call would have said, for `read` and `wait`: `verify`'s whole result but for what is the call's alone."""
+    if task.tool == "verify":
+        from server.services import project_verify
+        return {key: value for key, value in result.items() if key not in project_verify.IN_CALL_ONLY and value is not None}
+    return {key: result[key] for key in OUTCOME if result.get(key) is not None}
+
+
 async def _tell(task: Task) -> None:
     from server.services import run_redact, tool_outputs
     future = task.future
@@ -768,7 +817,7 @@ async def _tell(task: Task) -> None:
         task.left_note = left_told(result, logged=task.log.path is not None)
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
-        task.outcome = {key: result[key] for key in OUTCOME if result.get(key) is not None}
+        task.outcome = _outcome(task, result)
     task.log.close()
     # Rule 4: a `wait` that is on it now returns this end to the model, so no message says it again, once that run has
     # answered (`over`)
@@ -784,7 +833,8 @@ async def _tell(task: Task) -> None:
     _changed(task.conversation_id)
     from server.services import checkpoints
     try:
-        if task.run_id is not None:     # the folder changes its whole life may have made (undo), while its run is live
+        # The folder changes its whole life may have made (undo), while its run is live; `verify` writes only its copy
+        if task.run_id is not None and task.tool != "verify":
             await checkpoints.note_command(task.run_id, task.cwd, task.started, task.ended, task.command)
     except Exception:  # noqa: BLE001 — never stops the note
         logger.warning("background task %s: its window wasn't noted", task.id, exc_info=True)
@@ -859,6 +909,10 @@ def forget(gone: Callable[[int | None], bool]) -> None:
     _write_records()                    # of one still running, its process group alone is left there
 
 
+def _given(task: Task, by: str) -> str:
+    return "the check's own limit" if task.tool == "verify" else f"the timeout_s {by}"
+
+
 def how_it_ended(task: Task) -> str:
     if task.ended is None:      # the server's end isn't known, so no length: the Mac may have been off meanwhile
         since = time.strftime("%Y-%m-%d %H:%M", time.localtime(task.started))
@@ -876,7 +930,7 @@ def how_it_ended(task: Task) -> str:
         return (f"it was stopped at its time limit ({_duration(task.limit_s)}), which every command that runs alone "
                 "has")
     if task.state == "time_limit" and task.limit_s:
-        return f"it was stopped at its time limit, the timeout_s it was given ({_duration(task.limit_s)})"
+        return f"it was stopped at its time limit, {_given(task, 'it was given')} ({_duration(task.limit_s)})"
     if task.state == "time_limit":
         return (f"it was stopped after reaching its background time limit "
                 f"({_duration(task.life_s or 0)} in the background), after {ran}")
@@ -964,14 +1018,14 @@ def _duration(seconds: float) -> str:
 
 
 def _online(task: Task) -> bool:
-    """Whether its output counts as outside content, as its `run_command` result would."""
+    """Whether its output counts as outside content, as its own call's result would."""
     from server.orchestrator import untrusted
-    return untrusted.counts_as_external("run_command", {"command": task.command}, task.facts)
+    return untrusted.counts_as_external(task.tool, {"command": task.command}, task.facts)
 
 
 def _framed(task: Task, text: str) -> str:
     from server.orchestrator import untrusted
-    web = untrusted.from_the_web("run_command", {"command": task.command}, task.facts)
+    web = untrusted.from_the_web(task.tool, {"command": task.command}, task.facts)
     return untrusted.wrap_external(text) if web else untrusted.wrap_tool_output(text)
 
 

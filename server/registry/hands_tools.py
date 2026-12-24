@@ -35,8 +35,9 @@ import time
 import uuid
 from pathlib import Path
 
+from arslan import execution_budget
 from arslan.aio import within
-from server.services import approvals
+from server.registry import tool_time
 
 logger = logging.getLogger(__name__)
 
@@ -128,11 +129,9 @@ def _bad_request(error: str) -> dict:
     return _not_run({"ok": False, "external": False, "code": "bad_request", "error": error})
 
 
-# The tool loop stops a tool after TOOL_TIMEOUT_S (20 s) unless the tool declares `timeout_s`.
-# These tools wait for the user's card (approvals.TIMEOUT_S each) and for slow apps, so 20 s cut
-# them off mid-card. Measured on the user's Mac, 2026-10-05: a Notes look died twice while its
-# card was open; an unanswered AppleScript card expired after 20 s and the model asked again.
-CARD_S = approvals.TIMEOUT_S       # the card window (30 min, 0.1.61); a test pins the two equal
+# The tool loop stops a tool after TOOL_TIMEOUT_S (20 s) unless the tool declares `timeout_s`: these work with slow
+# apps. Their own work only (v0.1.69): the loop's clock stands still while a card of the call waits for the user. A
+# bound over two minutes needs its entry in `tool_time.HOLDS_LONGER`.
 RUN_S = 120                        # _run's default; a Hands call is 60 s, a read is tried twice
 
 
@@ -319,7 +318,7 @@ _IN_USE = {"ok": False, "external": False, "code": "browser_in_use",
 class _BrowserTool:
     action = ""
     acts = False
-    timeout_s = CARD_S + 2 * RUN_S     # one card; the first use sets the browser up (1–2 min)
+    timeout_s = 2 * RUN_S              # the first use sets the browser up (1–2 min)
 
     async def execute(self, args: dict) -> dict:
         from server.services import agent_browser
@@ -511,7 +510,7 @@ async def _input_shown(text: str) -> str:
 
 class MacRunShortcutExecutor:
     key = "mac_run_shortcut"
-    timeout_s = CARD_S + RUN_S + 30
+    timeout_s = RUN_S + 30
 
     async def execute(self, args: dict) -> dict:
         name = str((args or {}).get("name") or "").strip()
@@ -545,7 +544,7 @@ class MacRunShortcutExecutor:
 
 class MacAppleScriptExecutor:
     key = "mac_applescript"
-    timeout_s = CARD_S + RUN_S + 30
+    timeout_s = RUN_S + 30
 
     async def execute(self, args: dict) -> dict:
         script = str((args or {}).get("script") or "")
@@ -931,7 +930,7 @@ class DesktopAppsExecutor:
 
 class DesktopLookExecutor:
     key = "desktop_look"
-    timeout_s = CARD_S + 2 * RUN_S        # one card; window lookup + the look, tried twice
+    timeout_s = 2 * RUN_S                 # window lookup + the look, tried twice
 
     async def execute(self, args: dict) -> dict:
         from server.services import hands_contract, hands_service, look_diff
@@ -1085,22 +1084,23 @@ async def _wait_for_the_user(job_id: str | None) -> dict:
     """A takeover paused because the user touched the keyboard or mouse (§6.4): the job waits —
     the island offers continue / I'll do it / stop — up to 30 minutes."""
     from server.services import hands_client, hands_service
-    deadline = time.monotonic() + TAKEOVER_WAIT_S
-    while time.monotonic() < deadline:
-        if job_id is not None and hands_service.stopped(job_id):
-            break
-        try:
-            reply = await hands_client.call("takeover_status", {}, timeout=5, start=False)
-        except hands_client.HandsUnavailable:
-            break
-        state = reply.get("takeover") or {}
-        if state.get("active") and not state.get("paused"):
-            return {"ok": False, "external": False, "code": "takeover_resumed",
-                    "error": "The user paused the takeover and has now let you continue. The screen may have "
-                             "changed: look again (desktop_look) before the next action."}
-        if not state.get("active"):
-            break
-        await asyncio.sleep(0.5)
+    with execution_budget.paused():         # his time, as a card's wait is: not the call's, nor the run's
+        deadline = time.monotonic() + TAKEOVER_WAIT_S
+        while time.monotonic() < deadline:
+            if job_id is not None and hands_service.stopped(job_id):
+                break
+            try:
+                reply = await hands_client.call("takeover_status", {}, timeout=5, start=False)
+            except hands_client.HandsUnavailable:
+                break
+            state = reply.get("takeover") or {}
+            if state.get("active") and not state.get("paused"):
+                return {"ok": False, "external": False, "code": "takeover_resumed",
+                        "error": "The user paused the takeover and has now let you continue. The screen may have "
+                                 "changed: look again (desktop_look) before the next action."}
+            if not state.get("active"):
+                break
+            await asyncio.sleep(0.5)
     _takeovers.discard(job_id or "")
     await _end_takeover()
     return {"ok": False, "external": False, "code": "takeover_ended",
@@ -1129,7 +1129,7 @@ class DesktopTakeoverExecutor:
     """Take the screen over for long foreground work (§6.4): background work only, a card every
     time (answered in Arslan, never from the island), the edge glows, and the user's first touch pauses it."""
     key = "desktop_takeover"
-    timeout_s = CARD_S + 30
+    timeout_s = RUN_S
 
     async def execute(self, args: dict) -> dict:
         from server.services import hands_client, hands_contract
@@ -1223,7 +1223,7 @@ _CONTENT_ROLES = frozenset({"row", "cell", "treeitem", "textfield"})
 
 class _DesktopAct:
     op = ""
-    timeout_s = 2 * CARD_S + 2 * RUN_S    # the app card and a risky-action card; describe, act, Return
+    timeout_s = 2 * RUN_S                 # describe, act, Return
 
     def _risky(self, args: dict, target: dict, app: dict) -> str | None:
         """Why this action asks every time, or None."""
@@ -1495,6 +1495,7 @@ BATCH_MAX = 8
 # one run: a step that changed the window's structure makes Hands refuse the next (`changed`),
 # which stops the batch. Anything else stops it at once.
 _BATCH_GOES_ON = {"done", "sent_unconfirmed"}
+_BATCH_ANSWER_S = 5             # kept of the batch's bound for its answer, whatever its look does
 
 
 class DesktopBatchExecutor:
@@ -1502,7 +1503,8 @@ class DesktopBatchExecutor:
     risky labels, password fields, the structural-change check), stop at the first step that did
     not go through, and end with one look (screenshot and changes included)."""
     key = "desktop_batch"
-    timeout_s = BATCH_MAX * (2 * CARD_S + 2 * RUN_S) + CARD_S + 2 * RUN_S
+    #: v0.1.69: no step starts once two minutes of its own work are used, and one started just before gets its time.
+    timeout_s = tool_time.MOST_S + 2 * RUN_S
 
     async def execute(self, args: dict) -> dict:
         args = dict(args or {})
@@ -1518,6 +1520,11 @@ class DesktopBatchExecutor:
         nothing_ran = False                 # H2: the batch stopped before its first step reached the app
         for number, step in enumerate(steps, 1):
             action = str(step.get("action") or "") if isinstance(step, dict) else ""
+            if execution_budget.work_left(self.timeout_s) <= self.timeout_s - tool_time.MOST_S:
+                rest = ", ".join(f"{n} {str(s.get('action') or '')[:40] if isinstance(s, dict) else ''}".strip()
+                                 for n, s in enumerate(steps[number - 1:], number))
+                stopped = f"two minutes of work were used, so these steps were not started: {rest}"
+                break
             executor = _BATCH_STEPS.get(action)
             if executor is None:
                 stopped = f"step {number}: unknown action “{action[:40]}” ({', '.join(_BATCH_STEPS)})"
@@ -1533,7 +1540,11 @@ class DesktopBatchExecutor:
                 nothing_ran = done == 0 and result.get("executed") is False
                 break
             done += 1
-        look = await DesktopLookExecutor().execute({"app": name})     # after Stop it sends nothing either (H3)
+        try:        # after Stop it sends nothing either (H3). In what is left of the call, so the steps are always told
+            look = await execution_budget.own_work(lambda: DesktopLookExecutor().execute({"app": name}),
+                                                   execution_budget.work_left(self.timeout_s) - _BATCH_ANSWER_S)
+        except TimeoutError:
+            look = {"error": "not read: no time was left for it. Look again (desktop_look) before the next step."}
         head = (f"Batch in {name}: {done} of {len(steps)} steps went through"
                 + (f"; {stopped}" if stopped else "") + ".\n")
         out = {"ok": stopped is None, "external": True,
@@ -1940,7 +1951,7 @@ class DesktopOpenExecutor:
     grant, mode or Full access answers (`hard_rules.never_auto`) and whose yes keeps no grant. What runs when it is
     opened, and an app that runs commands, are refused on any card: run_command asks for those."""
     key = "desktop_open"
-    timeout_s = CARD_S + 30
+    timeout_s = RUN_S
 
     async def execute(self, args: dict) -> dict:
         from server.services import hands_contract, hands_service
@@ -2193,7 +2204,7 @@ class DesktopAccessExecutor:
     Allow = looking at each in this conversation, and acting in each in this piece of work (a chat
     reply, or the background job); apps on the never-list are left out and said."""
     key = "desktop_access"
-    timeout_s = CARD_S + 2 * RUN_S
+    timeout_s = 2 * RUN_S
 
     async def execute(self, args: dict) -> dict:
         from server.services import hands_contract, hands_service, permissions

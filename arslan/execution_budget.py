@@ -19,6 +19,8 @@ from contextvars import ContextVar, copy_context
 from dataclasses import asdict, dataclass, replace
 from functools import wraps
 
+from arslan.aio import within
+
 
 class BudgetExceeded(RuntimeError):
     #: What a background job's turn did, what was blocked and what is left, written by the host from the turn's own
@@ -293,7 +295,7 @@ class _WallClock:
     for the user pauses it (`paused`, 0.1.61): the deadline moves out and the budget is credited
     by the time waited. Overlapping waits (two tasks, one clock) pause it once."""
 
-    def __init__(self, budget: Budget, timeout: asyncio.Timeout):
+    def __init__(self, budget: Budget | Work, timeout: asyncio.Timeout):
         self.budget, self.timeout = budget, timeout
         self.pauses, self.paused_at, self.deadline = 0, 0.0, None
 
@@ -319,7 +321,21 @@ class _WallClock:
                 self.timeout.reschedule(deadline + waited)
 
 
-#: The wall clocks the current code runs under, outermost first (an entry point's, a task's).
+class Work:
+    """One tool call's own work: its seconds since the call started, but for those in which a card of it waited for the
+    user. `limit` ends it. Both run on time.monotonic, which stands still while the Mac sleeps."""
+
+    def __init__(self, seconds: float):
+        self.seconds, self.started = seconds, time.monotonic()
+        self.limit = asyncio.timeout(seconds)
+        self.clock = _WallClock(self, self.limit)
+
+    def left(self) -> float:
+        now = self.clock.paused_at if self.clock.pauses else time.monotonic()
+        return self.seconds - (now - self.started)
+
+
+#: The wall clocks the current code runs under, outermost first (an entry point's, a task's, a tool call's).
 _clocks: ContextVar[tuple[_WallClock, ...]] = ContextVar("execution_wall_clocks", default=())
 
 
@@ -334,10 +350,35 @@ def running_clock(budget: Budget, timeout: asyncio.Timeout):
         _clocks.reset(token)
 
 
+class OverTime(TimeoutError):
+    """`own_work` cut it: no TimeoutError of the work's own."""
+
+
+async def own_work(start: Callable[[], Awaitable], seconds: float):
+    """`await start()`, cut after `seconds` of its own work (`within` a clock that every card opened under it, at any
+    depth, stops with the others: `paused`)."""
+    work = Work(seconds)
+    token = _clocks.set(_clocks.get() + (work.clock,))
+    try:
+        return await within(start(), seconds, limit=work.limit)
+    except TimeoutError as exc:
+        if work.limit.expired():
+            raise OverTime from exc
+        raise
+    finally:
+        _clocks.reset(token)
+
+
+def work_left(otherwise: float) -> float:
+    """The seconds of its own work the running tool call has left; `otherwise` outside a tool call."""
+    return next((clock.budget.left() for clock in reversed(_clocks.get()) if isinstance(clock.budget, Work)), otherwise)
+
+
 def wall_clock_expired() -> bool:
-    """True once a wall clock this code runs under has run out: its timeout fired and is cancelling the work
-    (a cancellation from anything else, such as the user's stop, leaves this False)."""
-    return any(clock.timeout.expired() for clock in _clocks.get())
+    """True once a wall clock of the run this code is in has run out: its timeout fired and is cancelling the work
+    (a cancellation from anything else, such as the user's stop, leaves this False). A tool call's clock ends that
+    call, never the run."""
+    return any(clock.timeout.expired() for clock in _clocks.get() if isinstance(clock.budget, Budget))
 
 
 @contextmanager

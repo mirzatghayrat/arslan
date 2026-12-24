@@ -14,6 +14,7 @@ import logging
 
 import httpx
 
+from arslan import execution_budget
 from server.db.session import AsyncSessionLocal
 from server.registry.memory_executors import (
     ConversationSearchExecutor,
@@ -38,7 +39,6 @@ from server.registry.net_pin import _BlockedHost
 from server.registry.search_providers import (AnthropicNativeProvider, DeepSeekNativeProvider, DuckDuckGoHtmlProvider,
                                               SearchBlocked, deepseek_native_base, get_provider)
 from server.services import terminal_exec as _terminal_exec
-from server.registry import hands_tools as _hands_tools
 from server.services import chart_echarts, settings_service
 
 logger = logging.getLogger(__name__)
@@ -800,6 +800,20 @@ def _shortened_note(asked, limit: int | None) -> str | None:
             "work leave it out: if the command has a limit even then, its result says so.")
 
 
+#: What a call that hands its command back may take in all: what it does before the command starts, the wait, and the
+#: hand-back.
+_CALL_S = 115
+_HAND_BACK_S = 10
+
+
+def _wait_seconds(budget) -> float:
+    """How long this call waits for its command before it hands it back (`terminal_exec.WAIT_S`): less near the end of
+    the run, or where what came before the start left less of the call's own time, so the loop never cuts a call whose
+    command is running."""
+    wait = min(_terminal_exec.WAIT_S, execution_budget.work_left(_CALL_S) - _HAND_BACK_S)
+    return max(0, wait if budget is None else min(wait, _command_seconds(budget)))
+
+
 class RunCommandExecutor:
     """Arslan's terminal (0.1.48): one shell command in the user's folder.
 
@@ -809,14 +823,14 @@ class RunCommandExecutor:
     loop wraps them as untrusted, like web pages."""
 
     key = "run_command"
-    # 0.1.62 F1: the tool loop's 20 s default doesn't apply. The call returns after `terminal_exec.WAIT_S` (v0.1.69),
-    # or for a goal's own check, at its limit. This is only the loop's backstop, kept for good: if
-    # terminal_exec itself hangs (a read that never ends), it brings the turn back. Not an old path; it has no removal
-    # version.
-    timeout_s = _terminal_exec.MAX_TIMEOUT_S + 15
+    # 0.1.62 F1: the tool loop's 20 s default doesn't apply. The call returns after `terminal_exec.WAIT_S` (v0.1.69).
+    # This is only the loop's backstop, kept for good: if terminal_exec itself hangs (a read that never ends), it
+    # brings the turn back. Not an old path; it has no removal version.
+    timeout_s = _CALL_S
+    #: The same for a goal's own check, which ends in its call: the host waits for it, not the model.
+    check_s = _terminal_exec.MAX_TIMEOUT_S + 15
 
     async def execute(self, args: dict) -> dict:
-        from arslan import execution_budget
         from server.db import session as db_session
         from server.services import settings_service, terminal_exec, terminal_policy
         command = terminal_policy.as_shell(args.get("command"), args.get("argv"))
@@ -827,17 +841,16 @@ class RunCommandExecutor:
         # `stops_at`: the model's `timeout_s`, which ends the command wherever it runs by then; else None.
         # `held`: how long a goal's own check may last, and what a returned call's leftovers may hold its output
         # (HELD_LIMIT_S); 0.1.62 F1: never past what the turn or job has left, so it ends with its output.
-        # `wait`: how long the call holds the model.
+        # `wait`: how long the call holds the model (`_wait_seconds`, once it is about to start).
         stops_at = terminal_exec.limit_of(args.get("timeout_s"))
         held = terminal_exec.timeout_of(args.get("timeout_s"))
         background = args.get("run_in_background") is True
         if background:
             held = min(held, terminal_exec.SHORT_MAX_TIMEOUT_S)
-        wait = terminal_exec.WAIT_S
         budget = execution_budget.current()
         if budget is not None:
             left = budget.remaining_seconds()
-            held, wait = min(held, _command_seconds(budget)), min(wait, _command_seconds(budget))
+            held = min(held, _command_seconds(budget))
             if held < terminal_exec.MIN_TIMEOUT_S:
                 return {"ok": False, "code": "time_limit", "executed": False,
                         "error": f"not started: {int(left)} s are left in this run, too little "
@@ -955,7 +968,6 @@ class RunCommandExecutor:
         # started with run_in_background returns once it runs; one still running after the wait goes on there. Where
         # nobody sent this run (a job, a woken turn, a scheduled run) it is unattended: 30 min in the background at
         # most. Elsewhere only the model's own `timeout_s` limits it, and an hour one that runs alone.
-        from server.orchestrator import run_trace
         from server.services import background_jobs
         unattended = background_jobs.inside_job() or permissions.current_asker() is None
         # Rule 3, again, as this call's own command starts: another may have started alone while this one waited (a
@@ -965,6 +977,7 @@ class RunCommandExecutor:
             return refused | {"not_started": True}
         task = None
         if background_tasks.kept_from_background() is None:
+            wait = _wait_seconds(budget)
             task = background_tasks.begin(command, conversation_id=whose, cwd=cwd,
                                           run_id=run_id, unattended=unattended, background=background)
             life = ((background_tasks.UNATTENDED_LIFE_S if background else wait + background_tasks.UNATTENDED_LIFE_S)
@@ -1004,28 +1017,7 @@ class RunCommandExecutor:
                 if task is None:
                     result = await start()
                 else:
-                    future = background_tasks.launch(task, start)
-                    try:
-                        if background:
-                            await task.spawned.wait()       # started, or ended before it could
-                        else:
-                            await asyncio.wait({future}, timeout=wait)
-                    except BaseException:       # the turn was stopped first: the command stops with it, as before
-                        future.cancel()
-                        await asyncio.shield(asyncio.gather(future, return_exceptions=True))
-                        run_trace.note_unfinished(background_tasks.cut(task, "stopped", by="run_end"))
-                        raise
-                    finally:
-                        run_trace.join_marks(task.marks)
-                    if future.done():
-                        result = future.result()
-                        task.log.discard()          # ended in the foreground: its output is in the result
-                        if result.get("code") == "time_limit":
-                            run_trace.note_unfinished(background_tasks.cut(task, "time_limit"))
-                    else:
-                        background_tasks.to_background(task, moved=not background)
-                        result = background_tasks.started_result(task, wait=wait, moved=not background)
-                        run_trace.note_unfinished(background_tasks.fact(task))
+                    result = await background_tasks.run(task, start, wait=None if background else wait)
         finally:
             # v0.1.66: the process's own window, one record for both readers (agreed with Exec): the step's run time
             # against its wait for a click, and which of the folder's changes it may have made (checkpoints.note_command).
@@ -1038,11 +1030,9 @@ class RunCommandExecutor:
         result["ran"] = {"started": started, "ended": ended}     # kept out of what the model reads (tool_loop)
         if read_only:           # B5: for the tool loop (no outside grant used, not out of the sandbox); taken off there
             result["read_only"] = True
-        head = command if len(command) <= 80 else command[:77] + "…"
-        result["summary"] = (f"`{head}` → running in the background ({result['background_task']})"
-                             if result.get("background_task") else
-                             f"`{head}` → exit {result['exit_code']}" if not result.get("error", "").startswith("stopped")
-                             else f"`{head}` → {result['error']}")
+        if not result.get("background_task"):
+            result["summary"] = f"`{background_tasks.brief(command)}` → " + (
+                result["error"] if result.get("error", "").startswith("stopped") else f"exit {result['exit_code']}")
         if result.get("git_config_note"):
             result["summary"] += f" · {result['git_config_note']}"    # HR-1b: the user sees it on the step
         if folder_notes:     # #1193: a project folder left out says why, and how the user chooses it again
@@ -1061,7 +1051,7 @@ class ProcessExecutor:
     conversation's task reads as no such task."""
 
     key = "process"
-    timeout_s = 150          # the longest wait (`background_tasks.WAIT_S`), and time to end one
+    timeout_s = _CALL_S      # the longest wait (`background_tasks.WAIT_S`), and time to see one end
 
     async def execute(self, args: dict) -> dict:
         from server.services import background_tasks, execution_context, tool_outputs
@@ -1079,7 +1069,6 @@ class ProcessExecutor:
         if action == "read":
             return {"ok": True, **background_tasks.read(task)}
         if action == "wait":
-            from arslan import execution_budget
             budget = execution_budget.current()
             left = max(0, _command_seconds(budget)) if budget else background_tasks.WAIT_S
             seconds = min(background_tasks.WAIT_S, left)
@@ -1096,11 +1085,9 @@ class VerifyExecutor:
     (server/services/project_verify.py). It never runs outside the sandbox: there is no switch for that."""
 
     key = "verify"
-    # One network card at most, the copy, then the run under its own limit.
-    timeout_s = _hands_tools.CARD_S + _terminal_exec.SHORT_MAX_TIMEOUT_S + 60
+    timeout_s = _CALL_S      # v0.1.69: handed back as a command is; its own limit is the run's, not the call's
 
     async def execute(self, args: dict) -> dict:
-        from arslan import execution_budget
         from server.db import session as db_session
         from server.services import background_jobs, personal_context, project_verify, terminal_exec, workspace_paths
         async with db_session.AsyncSessionLocal() as db:
@@ -1117,12 +1104,10 @@ class VerifyExecutor:
         limit = min(terminal_exec.timeout_of(args.get("timeout_s") or project_verify.DEFAULT_TIMEOUT_S),
                     terminal_exec.SHORT_MAX_TIMEOUT_S)
         budget = execution_budget.current()
-        if budget is not None:     # as run_command: the run's own limit stops it before the turn's does
-            left = budget.remaining_seconds()
-            limit = min(limit, int(left - _COMMAND_TURN_RESERVE_S))
-            if limit < terminal_exec.MIN_TIMEOUT_S:
-                return {"ok": False, "code": "time_limit", "executed": False,
-                        "error": f"not started: {int(left)} s are left in this run, too little for a test run"}
+        if budget is not None and _command_seconds(budget) < terminal_exec.MIN_TIMEOUT_S:       # as run_command
+            return {"ok": False, "code": "time_limit", "executed": False,
+                    "error": f"not started: {int(budget.remaining_seconds())} s are left in this run, too little for a "
+                             "test run"}
         closed, readable = [], []
         if not default_read:       # 0.1.59: closed Desktop/Documents/Downloads stay closed to the run too
             closed = workspace_paths.green_roots()
@@ -1133,7 +1118,8 @@ class VerifyExecutor:
                                           why=str(args.get("why") or "").strip()[:300], timeout_s=limit,
                                           closed=closed, readable=readable, workspace=root,
                                           conversation_id=ctx.conversation_id if ctx else None,
-                                          job_id=background_jobs._inside_job.get())
+                                          job_id=background_jobs._inside_job.get(),
+                                          wait=lambda: _wait_seconds(budget))
         if not default_read and folder_notes:
             result["folder_notes"] = folder_notes
         return result

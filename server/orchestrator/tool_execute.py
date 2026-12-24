@@ -3,11 +3,14 @@ settled, under its limit, and turn what can go wrong into what the model is told
 from __future__ import annotations
 
 import asyncio
+import logging
 
-from arslan.aio import within
-from arslan.execution_budget import BudgetExceeded
+from arslan.execution_budget import BudgetExceeded, OverTime, own_work
 from server.orchestrator import command_gate, parallel_reads
 from server.orchestrator.turn_state import TOOL_TIMEOUT_S, ToolTurn
+from server.registry import tool_time
+
+logger = logging.getLogger(__name__)
 
 # 0.1.62 F1: run_command's backstop stops this much before the turn's own timeout, so the order
 # is fixed: the command's limit first (with its output), this backstop next, the turn last.
@@ -72,20 +75,27 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             if refused is not None:
                 return refused | {"not_started": True}          # no grant used
             grant_use["invoked"] = True            # the executor is invoked now (no await before this line)
-            # A tool that waits for the user's card or a slow app declares its own limit
-            # (`timeout_s`): the default cut a Notes look mid-card on a real Mac (0.1.53).
+            # v0.1.69: the one cut. A call has its own work's time, `tool_time.most` at the longest; a card of it that
+            # waits for the user stops that clock (`own_work`). A tool that works with something slow declares its own
+            # limit (`timeout_s`): the default cut a Notes look on a real Mac (0.1.53).
             own = getattr(executor, "timeout_s", None)
-            if tool_key == "run_command" and isinstance(own, (int, float)):
-                # 0.1.62 F1: the command's own limit decides, not the loop's 20 s default.
-                timeout = (max(0.0, min(float(own), budget.remaining_seconds() - _RUN_COMMAND_BACKSTOP_RESERVE_S))
-                           if budget else float(own))
+            if turn.host_check:             # the host waits for it, not the model
+                timeout = float(executor.check_s)
             else:
                 # v0.1.66 (7): a tool's own limit wins over the user's setting, as Settings says; the setting is for the
                 # rest. Its floor is the loop's limit capped at the built-in default: a tool's own limit under it gets
                 # that, as before, and a raised setting doesn't stretch a tool that declares less.
                 timeout = (max(min(tool_timeout_s, TOOL_TIMEOUT_S), float(own)) if isinstance(own, (int, float))
                            else tool_timeout_s)
-            return await within(executor.execute(admitted_args), timeout=timeout)
+                timeout = min(timeout, float(tool_time.most(tool_key)))
+            if tool_key == "run_command" and budget:
+                timeout = max(0.0, min(timeout, budget.remaining_seconds() - _RUN_COMMAND_BACKSTOP_RESERVE_S))
+            try:
+                return await own_work(lambda: executor.execute(admitted_args), timeout)
+            except OverTime:
+                logger.error("tool %s hung: cut after %.0f s of its own work, it should have answered by itself",
+                             tool_key, timeout)
+                raise
         runtime = current_task()
 
         async def run_once(outside: bool) -> dict:
@@ -198,8 +208,11 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
         raise
     except TimeoutError:
         # M2 counts the run_command wording (0.1.62 F1): keep it as it is.
+        from server.services.task_service import effect_of
         result = ({"ok": False, "code": "time_limit", "error": "stopped by the time limit; no output was captured"}
-                  if tool_key == "run_command" else {"ok": False, "error": f"tool '{tool_key}' timed out"})
+                  if tool_key == "run_command" else {"ok": False, "error": f"tool '{tool_key}' timed out" + (
+                      "" if await effect_of(tool_key, args) == "read" else
+                      ". It isn't known whether it finished: check what it did before you call it again")})
     except Exception as exc:  # noqa: BLE001
         result = {"ok": False, "error": f"tool '{tool_key}' failed: {exc}"}
     finally:
