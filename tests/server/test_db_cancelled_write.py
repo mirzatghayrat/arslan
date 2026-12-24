@@ -13,13 +13,13 @@ cancelled, the transaction is rolled back before the connection is closed. The r
 behind the cancelled statement on aiosqlite's worker thread, so the lock is free as soon as that
 statement ends, with no garbage collection.
 
-A SECOND CANCEL (fix round 1). If the task is cancelled again while that rollback waits (Stop
-pressed twice, Stop then the socket closing, or an anyio scope, which re-delivers its cancel at
-every await), SQLAlchemy skips the close and checks the connection back in, with the cancelled
-statement still alive. A statement that read a TABLE keeps its read snapshot open: every later
-session on that connection would read frozen data, and its writes would fail at once with
-"database is locked". So the connection is soft-invalidated: it is recycled at its next checkout
-and never handed out again. The tests that pin this read a table; `SELECT held()` reads none.
+A SECOND CANCEL (Stop pressed twice, Stop then the socket closing, or an anyio scope, which
+re-delivers its cancel at every await) finds nothing to interrupt: the rollback and the close are
+queued together and nobody waits for them (v0.1.69; test_db_cancelled_anywhere.py). So a connection
+with the cancelled statement still alive is never checked back in. A statement that read a TABLE
+keeps its read snapshot open: every later session on that connection would read frozen data, and
+its writes would fail at once with "database is locked". The tests that pin this read a table;
+`SELECT held()` reads none.
 
 The cancelled statement here is a SELECT that waits on a gate the test holds, so the cancel lands
 inside it for certain, and the test decides when it ends. The garbage collector is off throughout:
@@ -41,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from server.db import session as db_session
 from server.db.models import Base
-from server.db.session import build_engine, install_cancel_rollback
+from server.db.session import build_engine
 from server.services import permission_store
 
 
@@ -144,12 +144,10 @@ async def test_a_write_cancelled_mid_select_frees_the_lock_at_once_without_gc(db
     assert rows == ["committed", "after"]
 
 
-async def test_a_second_cancel_while_the_rollback_waits_still_frees_the_lock(db, no_gc):
-    """Stop, then the socket closes: the task is cancelled again while the rollback waits behind
-    the statement. The rollback is already queued on the worker thread, so the lock is still freed,
-    and the task still ends cancelled (main ended it with ValueError "Connection closed"). Nothing
-    is left checked out for the garbage collector; the connection itself is soft-invalidated and
-    recycled at its next checkout (the table-reading tests below pin what that prevents)."""
+async def test_a_second_cancel_while_the_statement_runs_still_frees_the_lock(db, no_gc):
+    """Stop, then the socket closes: the task is cancelled again while the rollback stands behind
+    the statement in the worker thread's queue. The lock is still freed, the task still ends
+    cancelled, and nothing is left checked out for the garbage collector."""
     path, engine, maker, gate = db
     await _cancel_inside_the_select(maker, gate, cancels=2)
     assert await _lock_within(path, 0.5) == "free"
@@ -195,23 +193,23 @@ async def test_a_commit_already_on_its_way_is_kept_when_its_task_is_cancelled(db
 
 @pytest.mark.parametrize("cancels", [1, 2])
 async def test_no_connection_is_closed_twice(db, no_gc, monkeypatch, cancels):
-    """One cancel: the invalidated connection is closed once. Two: it is recycled at the next
-    checkout, also closed once. Then `dispose` closes the rest, each once."""
+    """The cancelled connection is closed once, however often its task is cancelled. Then `dispose` closes the rest,
+    each once. Both of aiosqlite's ways to close go through its `stop`."""
     path, engine, maker, gate = db
     closes: dict[int, int] = {}
-    real_close = aiosqlite.Connection.close
+    real_stop = aiosqlite.Connection.stop
 
-    async def counting_close(self):
+    def counting_stop(self):
         closes[id(self)] = closes.get(id(self), 0) + 1
-        return await real_close(self)
+        return real_stop(self)
 
-    monkeypatch.setattr(aiosqlite.Connection, "close", counting_close)
+    monkeypatch.setattr(aiosqlite.Connection, "stop", counting_stop)
     await _cancel_inside_the_select(maker, gate, cancels=cancels)
     assert await _lock_within(path, 0.5) == "free"
     async with maker() as session:
         await session.execute(text("SELECT 1"))
     await engine.dispose()
-    assert closes and set(closes.values()) == {1}, closes
+    assert len(closes) == 2 and set(closes.values()) == {1}, closes
 
 
 async def test_the_busy_timeout_stays_five_seconds(db):
@@ -305,30 +303,17 @@ async def test_a_rule_removed_after_a_doubly_cancelled_read_is_gone_for_the_next
         assert await permission_store.find_rule(session, "app", "com.apple.Notes") is None
 
 
-# ── fix round 1 (R3): every engine the app runs on in the tests has the rollback too ──────────
+# ── fix round 1 (R3): every engine the app runs on in the tests ends its connections as production does ──
 
-def _has_rollback(engine) -> bool:
-    return event.contains(engine.sync_engine, "invalidate", db_session._roll_back_a_cancelled_transaction)
-
-
-async def test_installing_the_rollback_twice_installs_it_once(tmp_path):
-    from sqlalchemy.ext.asyncio import create_async_engine
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'plain.db'}")
-    try:
-        assert not _has_rollback(engine)
-        assert install_cancel_rollback(install_cancel_rollback(engine)) is engine
-        listeners = list(engine.sync_engine.pool.dispatch.invalidate)
-        assert listeners.count(db_session._roll_back_a_cancelled_transaction) == 1, listeners
-        assert _has_rollback(build_engine(f"sqlite+aiosqlite:///{tmp_path / 'built.db'}"))
-    finally:
-        await engine.dispose()
+def _survives_cancels(engine) -> bool:
+    return (engine.dialect.do_terminate, engine.dialect.do_rollback) == (db_session._end, db_session._roll_back)
 
 
-async def test_the_api_tests_engine_runs_the_rollback(client):
-    assert _has_rollback(client.db_maker.kw["bind"])
+async def test_the_api_tests_engine_survives_cancels(client):
+    assert _survives_cancels(client.db_maker.kw["bind"])
 
 
-def test_the_window_tests_engine_runs_the_rollback(portal, tmp_path, monkeypatch):
+def test_the_window_tests_engine_survives_cancels(portal, tmp_path, monkeypatch):
     from tests.server.conftest import build_ws_client
     app_client = build_ws_client(portal, tmp_path, monkeypatch, db_name="rollback.db")
-    assert _has_rollback(app_client.db_maker.kw["bind"])
+    assert _survives_cancels(app_client.db_maker.kw["bind"])

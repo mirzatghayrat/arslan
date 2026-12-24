@@ -377,13 +377,20 @@ def _background(args: dict | None, result: dict | None) -> tuple[bool, str, dict
     """L6 (#1266): what a `process` call returned, judged as its command's own result: whether it holds a command's
     output (whichever action gave it; before there is a result, whether it names a command), then the tool that started
     that command (`run_command`, `verify`), its arguments and what its result says of the network now
-    (`background_tasks.Task.facts`). No arguments for a command that can't be found: outside content, in doubt."""
+    (`background_tasks.Task.facts`). No arguments for a command that can't be found, or whose text itself is from outside
+    (`background_tasks.from_outside`; one in a list too): outside content."""
+    from server.services import background_tasks, execution_context
+    run_id = execution_context.current_run_id()
+    if any(one and background_tasks.from_outside(one, run_id) for one in map(
+            background_tasks.get, (row["id"] for row in (result or {}).get("tasks") or ()))):
+        return True, "", None, None
     if not ("output" in result if result else (args or {}).get("id")):
         return False, "", None, None
-    from server.services import background_tasks
     task = background_tasks.get(str((args or {}).get("id") or ""))
     # An installation (`adds`): what it says is a server's names or a program's error
-    return (True, "", None, None) if task is None or task.adds else (True, task.tool, {"command": task.command}, task.facts)
+    if task is None or task.adds or background_tasks.from_outside(task, run_id):
+        return True, "", None, None
+    return (True, task.tool, {"command": task.command}, task.facts)
 
 
 # ── 0.1.52: did this turn read outside content? ─────────────────────────────────

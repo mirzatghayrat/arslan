@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.util.concurrency import in_greenlet
 
 from server.config import settings
 
@@ -42,51 +41,46 @@ def build_engine(db_url: str, *, poolclass=None) -> AsyncEngine:
         cursor.execute("PRAGMA secure_delete=ON")
         cursor.close()
 
-    return install_cancel_rollback(engine)
-
-
-def install_cancel_rollback(engine: AsyncEngine) -> AsyncEngine:
-    """Give an engine the rollback below (`build_engine` does; so do the tests' own engines, so
-    the app under test behaves as it does in production). Installing it twice is a no-op."""
-    if not event.contains(engine.sync_engine, "invalidate", _roll_back_a_cancelled_transaction):
-        event.listen(engine.sync_engine, "invalidate", _roll_back_a_cancelled_transaction)
+    _survive_cancels(engine.dialect)
     return engine
 
 
-def _roll_back_a_cancelled_transaction(dbapi_conn, record, exception) -> None:  # noqa: ANN001
-    """A task cancelled mid-statement frees SQLite's write lock at once, not when GC runs.
+def _survive_cancels(dialect) -> None:  # noqa: ANN001
+    """A connection goes back to its pool whole or closed, however often its task is cancelled and wherever that lands.
 
-    On the cancel SQLAlchemy invalidates the connection and closes it, without a rollback. But
-    Python's sqlite3 close is `sqlite3_close_v2`: while the cancelled statement's cursor is still
-    alive (the CancelledError's traceback holds it in a reference cycle) the connection lives on
-    as a zombie with its transaction open, and a transaction that has written holds the write
-    lock. Every other write then waits `busy_timeout` and fails with "database is locked" until
-    the garbage collector finalizes that cursor (0.1.61 PR 2c; PR 2's CI report, F1).
+    SQLAlchemy runs both of these in the middle of the pool's bookkeeping, and as it has them, both wait. A cancel in such
+    a wait left the bookkeeping half done: the connection stayed checked out for good, or a closed one went back and failed
+    the next write with "no active connection". So the close waits for nothing, and a rollback that is cut takes its
+    connection back first, which has no wait either."""
+    dialect.do_terminate = _end
+    dialect.do_rollback = _roll_back
 
-    So the transaction is rolled back here, before the close. The rollback queues on aiosqlite's
-    worker thread behind the cancelled statement, and the close SQLAlchemy queues next comes after
-    it, so the lock is free as soon as that statement ends. Nothing committed is touched: a COMMIT
-    already queued runs first, and the rollback then finds no transaction. An invalidated
-    connection never commits, so nothing is lost that the close would have kept.
 
-    If the task is cancelled again while the rollback waits (Stop pressed twice, Stop then the
-    socket closing, or an anyio scope, which re-delivers its cancel at every await), that
-    CancelledError goes up as it is. The rollback is already queued and still frees the lock, but
-    SQLAlchemy then skips the close and checks the connection back in with the cancelled statement
-    alive until GC: a statement that read a table keeps its read snapshot, so the next sessions on
-    that connection would read stale rows and their writes would fail at once ("database is
-    locked"). So it is soft-invalidated first: recycled (closed, once) at its next checkout, never
-    handed out again (PR 2c fix round 1). Outside a greenlet (the garbage collector's cleanup) no
-    IO is possible, and nothing is done."""
-    if not isinstance(exception, asyncio.CancelledError) or not in_greenlet():
-        return
+def _end(connection) -> None:  # noqa: ANN001
+    """Ends a connection nobody will use again: its rollback and its close are put in its worker thread's queue, and that is
+    all.
+
+    The rollback comes first, since Python's sqlite3 close is `sqlite3_close_v2`: while the cancelled statement's cursor
+    lives (the CancelledError's traceback holds it in a reference cycle) a closed connection lives on as a zombie with its
+    transaction, and with it the write lock, until the garbage collector runs; every other write would wait `busy_timeout`
+    and fail with "database is locked". In the queue both come after the statement that was cut, so the lock is free as soon
+    as that ends. A COMMIT already queued runs first, and the rollback finds no transaction.
+
+    `stop` is aiosqlite's own end without a wait (0.22.1). Its close() beside it would never return. `_tx` is its queue, a
+    private name that SQLAlchemy's dialect uses too: tests/server/test_db_cancelled_anywhere.py fails when it is gone."""
+    driver = connection.driver_connection
+    driver._tx.put_nowait((None, lambda: driver._conn.rollback()))
+    driver.stop()
+
+
+def _roll_back(connection) -> None:  # noqa: ANN001
+    """The pool rolls a connection back as it returns, and a cancel there leaves it checked out: SQLAlchemy lets the
+    CancelledError out before the check-in. `invalidate` ends the connection and checks it in."""
     try:
-        dbapi_conn.rollback()
-    except asyncio.CancelledError:
-        record.invalidate(soft=True)           # cancelled again: recycle it at its next checkout
+        connection.rollback()
+    except asyncio.CancelledError as exc:
+        connection.invalidate(exc)
         raise
-    except Exception:  # noqa: BLE001 — the close that follows still runs, as before
-        logger.warning("rollback of a cancelled transaction failed", exc_info=True)
 
 
 async def drop_index_pieces(session: AsyncSession) -> bool:

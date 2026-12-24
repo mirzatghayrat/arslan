@@ -17,7 +17,8 @@ import WorkbenchTabs, { TABS } from "./WorkbenchTabs";
 import WorkDock from "../WorkDock";
 import FilesTab from "./FilesTab";
 import OverviewTab, { type OverviewModels } from "./OverviewTab";
-import ProgressTab, { type Job } from "./ProgressTab";
+import BackgroundPage, { runningCount, type Job } from "../background/BackgroundPage";
+import { useBackgroundTasks } from "../background/useBackgroundTasks";
 import DiffReader from "./DiffReader";
 import Reader from "./Reader";
 
@@ -74,7 +75,7 @@ function MoreMenu({ onClose }: { onClose: () => void }) {
 
 /**
  * The right-hand workbench (0.1.58 §3, decision 7; WB1 in v0.1.64): one panel with a fixed row —
- * Working folder (the conversation's folder, and for now the files it made), Progress (what runs,
+ * Working folder (the conversation's folder, and for now the files it made), Background (what runs,
  * with stop) and Browser (the user's URL reader) — and the reader sliding over them. Resizable from
  * its left edge; the reader widens it while open. It never opens by itself.
  */
@@ -127,13 +128,14 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
     return () => { alive = false; clearInterval(timer); };
   }, [open, conversationId, items.length]);
 
-  // The job poll lives here (it was Task's), so Progress shows its count while another tab is selected.
+  // The job poll lives here (it was Task's), so the Background tab shows its count while another is selected.
   const storeJobs = useArslanStore((s) => s.jobs);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const tasks = useBackgroundTasks(conversationId);
   const loadJobs = useCallback(async () => {
     try {
       const r = await backgroundJobsApi.list(conversationId);
-      setJobs(r.jobs.filter((j) => j.phase !== "finished") as Job[]);
+      setJobs(r.jobs);
     } catch { /* keep the last list */ }
   }, [conversationId]);
   useEffect(() => {
@@ -194,7 +196,7 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
         }}
         {...drag} />
       <header className="flex items-center justify-between gap-2 px-2.5 py-2">
-        <WorkbenchTabs chosen={reader ? null : shownTab} onShow={show} running={jobs.length}
+        <WorkbenchTabs chosen={reader ? null : shownTab} onShow={show} running={runningCount(jobs, tasks)}
           sides={openSides.map((id) => { const n = sides.findIndex((c) => c.conversation_id === id) + 1; return { id, label: sideName(t, n > 0 ? n : sides.length + 1) }; })}
           onSide={(id) => useWorkbench.getState().openSide(conversationId, id)} onCloseSide={(id) => useWorkbench.getState().closeSide(conversationId, id)} />
         <span className="flex shrink-0 items-center">
@@ -212,7 +214,7 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
           {shownTab === "overview" && <OverviewTab conversationId={conversationId} files={files} home={home.path} models={models}
             onOpenCapabilities={onOpenCapabilities} onOpenSettings={onOpenSettings} />}
           {shownTab === "files" && <FilesTab home={home.path} touched={touched} />}
-          {shownTab === "progress" && <ProgressTab jobs={jobs} reload={() => void loadJobs()} />}
+          {shownTab === "progress" && <BackgroundPage key={conversationId} conversationId={conversationId} jobs={jobs} tasks={tasks} reload={loadJobs} />}
           {shownTab === "browser" && <WorkDock embedded open onOpen={() => {}} onClose={close} conversationId={conversationId} taskId={taskId} temporary={temporary} />}
           {sideChat && <SideChatTab key={sideChat.conversation_id} chat={sideChat} />}
         </div>

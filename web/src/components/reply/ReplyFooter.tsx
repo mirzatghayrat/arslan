@@ -10,7 +10,7 @@ import { fmtDuration, type ProcessEntry } from "../../lib/process";
 import CopyButton from "../CopyButton";
 import { buildStandaloneHtml, exportMarkdown, triggerDownload } from "../MessageBody";
 import LearnedLine from "../LearnedLine";
-import { endedLine } from "../BackgroundProcesses";
+import { endedLine } from "../background/words";
 import type { Message } from "../../types";
 import { toast } from "../kit";
 import ProcessList, { fetchProcess, toEntries } from "./ProcessList";

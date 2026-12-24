@@ -982,8 +982,10 @@ async def _plan(folder: Path, *, network: bool, why: str, closed: list[Path], co
     allowed, refusal = await _network_allowed(plan, folder, why, conversation_id, job_id)
     if not allowed:
         return {**_refused("network_refused", refusal, command=plan.command), **approvals.unanswered()}, plan, False
+    no_proxy = "Arslan's sandbox proxy can't start"
     if await sandbox_proxy.port() is None:      # terminal_exec would run it offline: say so, don't run it
-        return _refused("no_proxy", "the network was allowed, but Arslan's sandbox proxy can't start, so the run "
+        return _refused("no_proxy", "the network was allowed, but "
+                                    f"{sandbox_proxy.HELD if sandbox_proxy.held() else no_proxy}, so the run "
                                     "would have no network: nothing was run", command=plan.command), plan, False
     return None, plan, True
 

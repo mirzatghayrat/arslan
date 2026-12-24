@@ -33,6 +33,15 @@ async def wired(tmp_path, monkeypatch):
     background_tasks._reset_for_tests()
     monkeypatch.setattr(tool_outputs, "_given", {})        # the copies given in an earlier test's data folder
     seen = {"posted": [], "woken": []}
+    begin = background_tasks.begin
+
+    def answered(*args, run_id, **kwargs):
+        """Most of these tests call the tool with no run: such a command is as one of a turn that answered."""
+        task = begin(*args, run_id=run_id, **kwargs)
+        if run_id is None:
+            task.outside = False
+        return task
+    monkeypatch.setattr(background_tasks, "begin", answered)
 
     async def post(task, note):
         seen["posted"].append((task.id, note))
@@ -289,7 +298,7 @@ async def test_a_running_task_is_recorded_and_its_end_removes_the_record(wired):
     task = background_tasks.get(out["background_task"])
     rows = json.loads(background_tasks._record_file().read_text())
     assert rows == [{"id": task.id, "group": task.group, "started": task.group_started, "conversation_id": CONV,
-                     "run_id": None, "began": task.started, "log": task.log.path.name}]
+                     "run_id": None, "began": task.started, "log": task.log.path.name, "outside": False}]
     await background_tasks.stop(task, by="user")
     await _ended(task.id)
     assert not background_tasks._record_file().exists()
