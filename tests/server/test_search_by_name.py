@@ -4,9 +4,11 @@ import asyncio
 import json
 import os
 import stat
+import sys
 import threading
 import time
 import unicodedata
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,7 +18,14 @@ from server.registry.tool_defs import SCHEMAS
 from server.services import command_sandbox, run_process, workspace_paths
 from tests.server.test_file_tools_tilde_search import env  # noqa: F401 (the scratch home: ws, Documents, Desktop)
 
-ALWAYS = "hidden, build and dependency folders, Library, private data, inside apps."
+ALWAYS = ("hidden, build and dependency folders, Library, private data, inside apps. "
+          "Names that key files have (.key, .pem, id_rsa) are not shown.")
+
+
+def _clock(monkeypatch, monotonic):
+    """The tool's own clock; the event loop keeps the real one."""
+    monkeypatch.setattr(file_tools, "time", SimpleNamespace(monotonic=monotonic, strftime=time.strftime,
+                                                            localtime=time.localtime))
 
 
 def _put(path, text="x", at=None):
@@ -267,7 +276,8 @@ async def test_closed_and_masked_places_are_not_named_and_not_opened(env, monkey
     opened = _watch_scandir(monkeypatch)
     out = await _find("marker")
     assert _paths(out) == ["~/ws/marker visible.txt"], out
-    said = json.dumps(out)
+    assert out["note"] == f"Not looked in: {ALWAYS}"                              # the same words whatever is there
+    said = json.dumps({**out, "note": ""})
     for word in ("ChatApp", "ArslanData", "creds", "credentials", "ssh", "pem"):
         assert word not in said, (word, said)
     assert out["complete"] is True                                                # nothing hints that they are there
@@ -288,12 +298,102 @@ async def test_of_names_that_mark_a_credential_it_shows_what_list_dir_shows(env)
     assert "~/ws/.env" in _paths(out) and "~/ws/id_rsa" not in _paths(out)
 
 
+async def test_a_folder_whose_name_isnt_shown_isnt_looked_in(env):  # noqa: F811
+    """The paths of what lies in it would give its name."""
+    for name in ("certs.pem", "id_rsa_backup", "old.p12", "id_rsa_deck.key"):
+        _put(env / "ws" / name / "acme notes.txt")
+    _put(env / "ws/certs/acme.txt")
+    os.chmod(env / "ws/certs.pem", 0)
+    try:
+        out = await _find("acme")
+        assert _paths(out) == ["~/ws/certs/acme.txt"] and out["note"] == f"Not looked in: {ALWAYS}", out
+        assert out["complete"] is True
+    finally:
+        os.chmod(env / "ws/certs.pem", 0o755)
+
+
+async def test_a_second_name_of_a_listed_secret_isnt_named(env, monkeypatch):  # noqa: F811
+    token = _put(env / "creds/token")
+    os.link(token, env / "ws/deck twin")
+    _put(env / "ws/deck.txt")
+    monkeypatch.setattr(command_sandbox, "user_secrets", lambda: [env / "creds"])
+    assert _paths(await _find("deck")) == ["~/ws/deck.txt"]
+
+
+# ── a Keynote file and a private key share an ending (rule 8) ─────────────────
+
+BIG = 256 * 1024
+
+
+def _decks(folder):
+    """Every kind of `*.key`: what a listing shows, and what it doesn't."""
+    _put(folder / "Pitch deck.key/Index.zip")
+    for name, size in (("Large deck.KEY", BIG), ("Small deck.key", BIG - 1), ("id_rsa_deck.key", 4 * BIG),
+                       ("deck.pem", 4 * BIG), ("id_rsa deck.pages", 4 * BIG)):
+        with open(folder / name, "wb") as f:
+            f.truncate(size)
+    (folder / "id_ed25519_deck.key").mkdir()
+    (folder / "Link deck.key").symlink_to("Large deck.KEY")
+    return {"Pitch deck.key": "package", "Large deck.KEY": "file"}
+
+
+async def test_a_keynote_file_is_listed_by_both_tools_as_the_same_kind(env, monkeypatch):  # noqa: F811
+    shown = _decks(env / "ws")
+    opened, real = [], os.open
+    monkeypatch.setattr(file_tools.os, "open", lambda path, *a, **k: opened.append(str(path)) or real(path, *a, **k))
+    listed = (await file_tools.ListDirExecutor().execute({"path": "~/ws"}))["entries"]
+    found = (await _find("deck", path="~/ws"))["entries"]
+    assert {e["name"]: e["type"] for e in listed if "deck" in e["name"].lower()} == shown
+    assert {e["path"].removeprefix("~/ws/"): e["type"] for e in found} == shown
+    assert not [p for p in opened if "deck" in p.lower()]                                   # told by the folder alone
+    assert _paths(await _find("index.zip")) == []                                           # nor looked in
+
+
+async def test_every_package_is_the_same_kind_in_both_tools(env):  # noqa: F811
+    for name in ("My.app", "Notes.pages", "plain", "Photos.photoslibrary"):
+        (env / "ws" / name).mkdir()
+    _put(env / "ws/File.pages")
+    listed = (await file_tools.ListDirExecutor().execute({"path": "~/ws"}))["entries"]
+    kinds = {e["name"]: e["type"] for e in listed}
+    assert kinds == {"My.app": "package", "Notes.pages": "package", "plain": "dir", "Photos.photoslibrary": "package",
+                     "File.pages": "file", "notes.md": "file"}
+    assert {e["path"].removeprefix("~/ws/"): e["type"] for e in (await _find("*", path="~/ws"))["entries"]} == kinds
+
+
+KEYNOTE = "Arslan can't read a Keynote file"
+
+
+async def test_every_key_file_stays_closed_and_only_a_listed_deck_is_called_one(env, monkeypatch, tmp_path):  # noqa: F811
+    shown = _decks(env / "ws")
+    reads = file_tools.ReadFileExecutor().execute
+    for name in [p.name for p in (env / "ws").iterdir() if "deck" in p.name.lower()] + ["No such deck.key"]:
+        for refused in (await reads({"path": f"~/ws/{name}"}), await file_tools.ListDirExecutor().execute(
+                {"path": f"~/ws/{name}"}), await _find("x", path=f"~/ws/{name}")):
+            assert refused["ok"] is False and (KEYNOTE in refused["error"]) is (name in shown), (name, refused)
+        wrote = await file_tools.WriteFileExecutor().execute({"path": name, "content": "x"})
+        assert wrote["ok"] is False and KEYNOTE not in wrote["error"]
+    # in a closed place it is the refusal of any key's name, there or not
+    for place in ("own", "chat", "creds"):
+        _decks(env / "Documents" / place)
+    _decks(tmp_path / "outside")
+    monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [env / "Documents/own"])
+    monkeypatch.setattr(command_sandbox, "app_data_folders", lambda: [("Chat", env / "Documents/chat")])
+    monkeypatch.setattr(command_sandbox, "user_secrets", lambda: [env / "Documents/creds"])
+    for place in ("own", "chat", "creds"):
+        there, not_there = [(await reads({"path": f"~/Documents/{place}/{name}"}))["error"].replace(name, "NAME")
+                            for name in ("Large deck.KEY", "No such deck.key")]
+        assert there == not_there and KEYNOTE not in there, place
+    outside = await reads({"path": str(tmp_path / "outside/Large deck.KEY")})
+    assert outside["ok"] is False and KEYNOTE not in outside["error"]
+
+
 async def test_a_working_folder_inside_arslans_own_data_is_not_looked_in(env, monkeypatch):  # noqa: F811
     _put(env / "own/inner/deck.txt")
     monkeypatch.setattr(command_sandbox, "arslan_protected", lambda: [env / "own"])
     await _working_folder(monkeypatch, env / "own/inner")
     out = await _find("deck")
-    assert _paths(out) == [] and "own" not in json.dumps(out), out
+    assert _paths(out) == [] and out["searched"] == ["~/Desktop", "~/Documents"], out
+    assert out["note"] == f"Not looked in: {ALWAYS}"
 
 
 async def test_a_build_folder_is_named_and_not_walked(env):  # noqa: F811
@@ -390,6 +490,7 @@ async def test_a_folder_that_cant_be_opened_is_said(env):  # noqa: F811
         os.chmod(env / "Documents/shut", 0o755)
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="a macOS file flag")
 @pytest.mark.macos
 async def test_a_folder_kept_only_in_the_cloud_is_named_and_not_opened(env, monkeypatch):  # noqa: F811
     """macOS fills in a cloud folder when it is opened. The system's own flag can't be set by a program, so a flag that
@@ -415,7 +516,7 @@ async def test_out_of_time_it_names_what_it_did_not_reach(env, monkeypatch):  # 
     _put(env / "ws/a deck.txt")
     _put(env / "ws/deep/b deck.txt")
     clock = [1000.0]
-    monkeypatch.setattr(file_tools.time, "monotonic", lambda: clock[0])
+    _clock(monkeypatch, lambda: clock[0])
 
     def tick():
         clock[0] += file_tools.SEARCH_SECONDS * 0.6
@@ -440,7 +541,7 @@ async def test_a_folder_already_looked_through_is_not_called_unreached(env, monk
     await _working_folder(monkeypatch, env)
     _put(env / "Documents/a.txt")
     clock, count = [1000.0], []
-    monkeypatch.setattr(file_tools.time, "monotonic", lambda: clock[0])
+    _clock(monkeypatch, lambda: clock[0])
     folders = len([p for p in env.rglob("*") if p.is_dir()]) + 1
 
     def tick():
@@ -494,6 +595,60 @@ async def test_a_stopped_call_ends_its_walk_and_the_loop_stays_free(env, monkeyp
     assert len(opened) <= at + 1 < 200, (at, len(opened))
 
 
+@pytest.mark.parametrize("slow, note", [
+    ("Documents/slow", "Not looked in: part of ~/Documents (out of time: pass path to look there); ~/Documents/slow "
+                       "(didn't answer); "),
+    ("Desktop", "Not looked in: ~/Documents (out of time: pass path to look there); ~/Desktop (didn't answer); ")])
+async def test_a_folder_that_doesnt_answer_is_named_and_what_was_found_is_given(env, monkeypatch, slow, note):  # noqa: F811
+    """A network disk that is gone holds the open for as long as macOS likes."""
+    _put(env / "ws/a deck.txt")
+    _put(env / "Documents/b deck.txt")
+    (env / "Documents/slow").mkdir()
+    real, gate, over = os.open, threading.Event(), threading.Event()
+
+    def hangs(path, *a, **k):
+        if str(path) == str(env / slow):
+            gate.wait(30)
+            over.set()
+        return real(path, *a, **k)
+    monkeypatch.setattr(file_tools.os, "open", hangs)
+    monkeypatch.setattr(file_tools, "SEARCH_SECONDS", 0.3)
+    monkeypatch.setattr(file_tools, "ANSWER_SECONDS", 0.2)
+    try:
+        begun = time.perf_counter()
+        out = await _find("deck")
+        assert time.perf_counter() - begun < 3
+        assert "~/ws/a deck.txt" in _paths(out) and out["complete"] is False
+        assert out["note"] == note + ALWAYS and (slow != "Desktop" or out["searched"] == ["~/ws"]), out
+    finally:
+        gate.set()
+    assert over.wait(5)
+
+
+def test_the_search_ends_before_the_calls_own_limit():
+    assert file_tools.SEARCH_SECONDS + file_tools.ANSWER_SECONDS < file_tools.SearchFilesExecutor.timeout_s
+
+
+async def test_a_slow_path_doesnt_hold_the_loop(env, monkeypatch):  # noqa: F811
+    from pathlib import Path
+    held, real, main = [], Path.exists, threading.get_ident()
+
+    def exists(self, **k):
+        if self.name == "Documents":
+            held.append(threading.get_ident() == main)
+        return real(self, **k)
+    monkeypatch.setattr(Path, "exists", exists)
+    for args in ({"glob": "x"}, {"query": "x"}):
+        await file_tools.SearchFilesExecutor().execute({**args, "path": "~/Documents"})
+    assert held and not any(held)
+
+
+async def test_an_error_of_the_search_reaches_the_call(env, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(file_tools, "_folded", lambda text: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        await _find("deck")
+
+
 async def test_one_huge_folder_is_held_to_the_time_too(env, monkeypatch):  # noqa: F811
     for i in range(300):
         _put(env / f"ws/f{i}.txt")
@@ -502,7 +657,7 @@ async def test_one_huge_folder_is_held_to_the_time_too(env, monkeypatch):  # noq
     def later():
         clock[0] += file_tools.SEARCH_SECONDS / 100
         return clock[0]
-    monkeypatch.setattr(file_tools.time, "monotonic", later)
+    _clock(monkeypatch, later)
     out = await _find("f", path="~/ws")
     assert 0 < len(out["entries"]) < 150 and out["complete"] is False
     assert "part of ~/ws (out of time" in out["note"]
@@ -517,6 +672,9 @@ async def test_a_call_needs_a_name_or_a_text(env):  # noqa: F811
     missing = await file_tools.SearchFilesExecutor().execute({"path": "~/ws"})
     assert missing["error"] == "give glob (a part of a file's name) or query (a text inside files)"
     assert tool_loop._schema_problem({"glob": "x"}, SCHEMAS["search_files"]) is None
+    for query in (["x"], {"a": 1}, 7):
+        assert await file_tools.SearchFilesExecutor().execute({"query": query, "glob": "notes"}) == {
+            "ok": False, "error": "query must be a string (a text inside files)"}
     empty = await file_tools.SearchFilesExecutor().execute({"query": "", "glob": "notes"})
     assert _paths(empty) == ["~/ws/notes.md"]
 
@@ -540,13 +698,27 @@ async def test_a_text_that_is_nowhere_but_is_in_names_says_how_to_ask_for_them(e
     monkeypatch.undo()
 
 
+async def test_the_names_it_tells_of_are_those_the_search_by_name_shows(env):  # noqa: F811
+    for hidden in ("Foo.app/Contents/zubrimo.txt", "certs.pem/zubrimo.txt", "zubrimo.key", "id_rsa zubrimo"):
+        _put(env / "ws" / hidden, "zip")
+    search = file_tools.SearchFilesExecutor().execute
+    assert "hold" not in (await search({"query": "zubrimo"}))["note"]
+    _put(env / "ws/a/zubrimo.txt", "zip")
+    assert "1 file name there holds it" in (await search({"query": "zubrimo"}))["note"]
+    assert _paths(await _find("zubrimo", path="~/ws")) == ["~/ws/a/zubrimo.txt"]
+
+
 async def test_ripgreps_list_makes_no_second_walk_for_names(env, tmp_path, monkeypatch):  # noqa: F811
     from tests.server.test_file_tools_tilde_search import _fake_rg
     _put(env / "ws/zubrimo.txt", "zip")
     rg = _fake_rg(tmp_path, ["./zubrimo.txt"])              # listed, and changed before it is read here
     monkeypatch.setattr(file_tools, "_rg_binary", lambda: rg)
     out = await file_tools.SearchFilesExecutor().execute({"query": "zubrimo"})
-    assert out["matches"] == [] and out["note"] == "searched only ~/ws; pass path to search elsewhere."
+    assert out["matches"] == [] and out["note"] == (
+        "searched only ~/ws; pass path to search elsewhere. It looked at texts, not at names: to find a file by its name, "
+        "pass it as glob without query.")                   # the same words whatever is there
+    with_glob = await file_tools.SearchFilesExecutor().execute({"query": "zubrimo", "glob": "*.txt"})
+    assert with_glob["note"] == "searched only ~/ws; pass path to search elsewhere."
 
 
 # ── the record of what was read (rule 6) ─────────────────────────────────────
