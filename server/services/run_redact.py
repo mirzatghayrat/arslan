@@ -200,20 +200,25 @@ async def _erase_told(db, ids: set[int] | None) -> None:
     criteria or a sub-session's brief that a tool wrote is a tool's text, in the note of a job that was cut or out of budget
     too. What the user typed stays: a goal one of his messages there holds, with the criteria he gave from the phone
     (`phone_reads.start_task`), and a `/goal`. A job at work still needs its own; it goes when that ends."""
-    from server.services import background_jobs, net_policy, phone_reads, runtime_messages, side_chats, sub_sessions
+    from server.orchestrator import untrusted
+    from server.services import (background_jobs, desktop_status, net_policy, phone_reads, runtime_messages, side_chats,
+                                 sub_sessions)
     live = background_jobs.live()
     there = set((await db.execute(select(Run.id))).scalars()) if ids is None else ids
-    starts = [texts[note].split("{goal}")[0] for texts in runtime_messages.MESSAGES.values()
-              for note in ("job_interrupted", "job_out_of_budget")]
+    around = [texts[note].split("{what}")[0].split("{goal}") for texts in runtime_messages.MESSAGES.values()
+              for note in ("job_interrupted", "job_not_begun", "job_out_of_budget")]
     chats: dict[str, dict[str, set[int]]] = defaultdict(lambda: defaultdict(set))       # each chat is read once
     driver = CompanionTask.privacy["driver"]
-    for task_id, conversation, runs in await db.execute(select(
-            CompanionTask.id, CompanionTask.conversation_id, TaskAttempt.run_ids).join(
+    for task_id, conversation, runs, phase in await db.execute(select(      # also one a restart cut before it began: no attempt
+            CompanionTask.id, CompanionTask.conversation_id, TaskAttempt.run_ids, CompanionTask.phase).outerjoin(
             TaskAttempt, TaskAttempt.task_id == CompanionTask.id).where(
             driver["kind"].as_string() == "background", driver["goal"].as_boolean().is_(None))):
-        if task_id not in live and there.isdisjoint({*(runs or ()), background_jobs.started_by(task_id)}) == (ids is None):
+        # With None also one that waits, started by no run whose end would erase it: it holds what it was told itself.
+        if (task_id not in live or ids is None and phase == "queued") and there.isdisjoint(
+                {*(runs or ()), background_jobs.started_by(task_id)}) == (ids is None):
             chats[conversation][task_id].update(runs or ())
     for conversation, jobs in chats.items():
+        desktop_status.forget_jobs(conversation)            # also where none had a run (`_commit_erase`)
         rows = (await db.execute(select(ArslanMessage).where(ArslanMessage.conversation_id == conversation, or_(
             ArslanMessage.role == "user", ArslanMessage.job_outcome.in_(("interrupted", "out_of_budget")))))).scalars().all()
         mine, notes = [row for row in rows if row.role == "user"], [row for row in rows if row.role != "user"]
@@ -234,10 +239,12 @@ async def _erase_told(db, ids: set[int] | None) -> None:
                     if not his and _line(brief)[:4000] == goal:         # not when another job there was erased
                         _erase_brief(brief)
                 for note in notes if not his else ():
-                    for start in starts:
-                        note.content = note.content.replace(start + goal[:200], start + ERASED)
-                        note.display_content = note.display_content and note.display_content.replace(
-                            start + goal[:200], start + ERASED)
+                    for start, end in around:               # with its end: another job's goal can begin with this one's
+                        told, erased = f"{start}{goal[:200]}{end}", f"{start}{ERASED}{end}"
+                        if told in (note.display_content or ""):        # and framed again: a marker in it was stored altered
+                            note.display_content = note.display_content.replace(told, erased)
+                            note.content = untrusted.job_result(note.display_content)
+                        note.content = note.content.replace(told, erased)
     # A sub-session that never began has no job on record: the call that started it names it. With None each goes that isn't
     # being started now.
     going = {job.conversation_id for job in background_jobs.unreported()}
@@ -276,8 +283,8 @@ async def started(db, runs: set[int]) -> tuple[set[int], dict]:
     from server.services import background_jobs
     live = background_jobs.live()
     jobs: dict[str, set[int]] = {job.job_id: set(job.runs) for job in background_jobs.unreported()}
-    for job_id, made in await db.execute(select(TaskAttempt.task_id, TaskAttempt.run_ids).where(
-            TaskAttempt.task_id.startswith(background_jobs.BY_RUN))):
+    for job_id, made in await db.execute(select(CompanionTask.id, TaskAttempt.run_ids).outerjoin(
+            TaskAttempt, TaskAttempt.task_id == CompanionTask.id).where(CompanionTask.id.startswith(background_jobs.BY_RUN))):
         jobs.setdefault(job_id, set()).update(made or ())
     by: dict[int | None, list[str]] = defaultdict(list)
     for job_id in jobs:
@@ -308,9 +315,12 @@ async def redact_run(run_id: int) -> dict:
 
 async def redact_all() -> tuple[int, str]:
     """The same for every run, in batches, each finished with its files and marks, and for what names no run there is. One
-    that begins after the last batch loses nothing. Returns how many, and how their files stand."""
-    from server.services import tool_outputs
+    that begins after the last batch loses nothing, but for a job's that waited for its slot at the click: it is erased when
+    it ends. Returns how many, and how their files stand."""
+    from server.services import background_jobs, tool_outputs
     last, count, failed = 0, 0, False
+    for job in background_jobs.unreported():
+        job.erased = True
     while True:                                 # by id, so one that began meanwhile is reached too
         async with db_session.AsyncSessionLocal() as db:
             batch = set((await db.execute(select(Run.id).where(Run.id > last).order_by(Run.id).limit(_BATCH))).scalars())
@@ -328,7 +338,8 @@ async def redact_all() -> tuple[int, str]:
     tool_outputs.wait({_INDEX})                 # before the merge: one that is cut or fails is finished by `tidy`
     failed |= _INDEX not in tool_outputs.waiting()
     await resume()
-    return count, "failed" if failed else "later" if tool_outputs.waiting() else "erased"
+    waits = tool_outputs.waiting() or any(job.erased for job in background_jobs.unreported())
+    return count, "failed" if failed else "later" if waits else "erased"
 
 
 def _busy() -> set[int]:

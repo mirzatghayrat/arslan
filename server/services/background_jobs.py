@@ -29,8 +29,13 @@ logger = logging.getLogger(__name__)
 
 MAX_CONCURRENT = 3
 MAX_CRITERIA = 5
+#: A second stop this soon does nothing more: a cancel in the clean-up of the first one can hang the job for good (the
+#: database driver never answers), or be lost, and the job works on. A later one counts, should the first have been lost.
+STOP_AGAIN_S = 1.0
+FORGET_WAIT_S = 1.0             # how long the end of a job that never began waits for its row to go
 _inside_job: contextvars.ContextVar[str | None] = contextvars.ContextVar("background_job", default=None)
 _slots: asyncio.Semaphore | None = None
+_line: asyncio.Lock | None = None               # jobs are written down, and wait for a slot, in the order they were started
 #: The id of a job a run started names that run: `start_placed` writes it, `started_by` reads it. Nothing else does.
 BY_RUN = "job-by-run"
 _BY_RUN = re.compile(BY_RUN + r"([0-9]+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -104,6 +109,8 @@ class Job:
     report: dict | None = field(default=None, repr=False)
     started_at: float = field(default_factory=time.time)
     task: asyncio.Task | None = field(default=None, repr=False)
+    stopped_at: float | None = field(default=None, repr=False)     # by `stop`: any other cancel is the process ending
+    erased: bool = field(default=False, repr=False)       # "Erase all" came: a run it begins after that is erased when it ends
     # L7-3: a goal job's spec (`goal_mode.GoalSpec`); None for every other job. Only `start_goal` sets it, from the
     # user's Start: `start_background_work`'s goal string never does.
     goal_spec: object = field(default=None, repr=False)
@@ -390,7 +397,10 @@ def stop(conversation_id: str, job_id: str) -> bool:
     job = _jobs.get(job_id)
     if job is None or job.conversation_id != conversation_id or job.phase == "finished" or job.task is None:
         return False
-    job.task.cancel()
+    now = time.monotonic()
+    if job.stopped_at is None or now - job.stopped_at > STOP_AGAIN_S:
+        job.stopped_at = now
+        job.task.cancel()
     return True
 
 
@@ -422,16 +432,41 @@ def _job_sink(job: Job, downstream, *, counts_steps: bool = True):
     return sink
 
 
+async def _write_down(job: Job) -> None:
+    """Before the job waits for a slot: its task row, by which the next start tells of it if this process goes first
+    (`report_interrupted`). A goal has its row already, which says it is not started, or where it stopped."""
+    from server.services import task_service
+    try:
+        await task_service.record_waiting(job.job_id, job.conversation_id, job.goal, job.acceptance)
+    except Exception as exc:  # noqa: BLE001 — the job runs all the same
+        logger.warning("background job %s waits unrecorded: %s", job.job_id, getattr(exc, "code", type(exc).__name__))
+
+
+async def _never_began(job: Job) -> None:
+    from server.services import task_service
+    try:
+        await asyncio.wait({task_service.forget_waiting(job.job_id)}, timeout=FORGET_WAIT_S)
+    except asyncio.CancelledError:              # it goes on by itself, and logs a failure
+        pass
+
+
 async def _run(job: Job) -> None:
     from server.orchestrator import untrusted
-    global _slots
+    global _slots, _line
     if _slots is None:
         _slots = asyncio.Semaphore(MAX_CONCURRENT)
+    if _line is None:
+        _line = asyncio.Lock()
     token = _inside_job.set(job.job_id)
     from server.services import terminal_exec
     terminal_exec.PYCACHE_APART.set(job.goal_spec is not None)    # L7-5: this job's task only (its own context)
     final_text, phase, reason = "", "failed", "task_execution_failed"
     try:
+        if job.goal_spec is None:
+            async with _line:
+                await _write_down(job)
+            if job.stopped_at is not None:      # a second stop can end that write with the database's own error
+                raise asyncio.CancelledError
         async with _slots:
             job.phase = "running"
             if job.goal_spec is not None:   # L7-6: a resumed goal's card shows its round and receipts so far
@@ -460,6 +495,8 @@ async def _run(job: Job) -> None:
         _inside_job.reset(token)
         from server.registry import hands_tools
         hands_tools.forget_job(job.job_id)      # approvals never outlive their job
+        if job.goal_spec is None and not job.runs and (job.stopped_at is not None or phase != "cancelled"):
+            await _never_began(job)
         outcome = outcome_of(phase, job.results, reason, glances=job_glances(job))
         # Judged before the job reads as finished, so nothing shows "done" in between.
         if outcome == "done" and await _goal_not_reached(job, final_text):
@@ -581,7 +618,7 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
     from arslan.execution_budget import BudgetExceeded, run_budget
     from server.db import session as db_session
     from server.services import (approvals, execution_context, host_run, permissions, personal_context, settings_service,
-                                 steering, sub_sessions, task_context, task_service)
+                                 steering, sub_sessions, task_context, task_service, tool_outputs)
     from server.services.task_repository import repository
     async with db_session.AsyncSessionLocal() as db:
         tier = await settings_service.background_job_budget(db)
@@ -597,7 +634,9 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
         async def body(sink):
             job.run_id = job.run_id or execution_context.current_run_id()       # also of one that calls no tool
             job.runs.add(execution_context.current_run_id())
-            if job.reports is not None:                  # SUB5a: its task row is written; a restart is this turn's
+            if job.erased:
+                tool_outputs.wait(job.runs)
+            if job.reports is not None:                  # SUB5a: also here, when it waited unrecorded
                 await sub_sessions.summing(job.job_id)
             goal = instruction
             if job.parent_id and job.outside_seen is not False:
@@ -649,6 +688,8 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
                 steering.close_box(job.job_id)  # a note it never read goes back to the job's own queue
     async with repository() as repo:
         row = await repo.get(job.job_id)
+        if row.phase == "queued":               # its start was refused: this is still the row it waited under
+            return "", "failed", "task_execution_failed"
         for result in row.results or ():
             job.results[result.get("check_id")] = result.get("status")
         if row.results:
@@ -815,9 +856,10 @@ async def report_interrupted() -> int:
     """Boot pass, after `task_service.recover_interrupted`: jobs never survive a
     restart (they live in this process). Each one the restart cut short is
     closed as cancelled and its conversation is told, once, in plain words —
-    a job that silently vanished would look like it was still coming. SUB5a: then
-    each sub-session's parent that was still waiting is told, also for one whose job
-    never had a slot (`sub_sessions.report_restart`)."""
+    a job that silently vanished would look like it was still coming. One that still
+    waited for its slot (`_write_down`) is told that it had not begun. None is started
+    again. SUB5a: then each sub-session's parent that was still waiting is told
+    (`sub_sessions.report_restart`)."""
     from server.services import sub_sessions
     try:
         return await _report_interrupted_jobs()
@@ -833,7 +875,7 @@ async def _report_interrupted_jobs() -> int:
 
     from arslan.companion.memory import MemoryError
     from server.db import session as db_session
-    from server.db.models import CompanionTask
+    from server.db.models import CompanionTask, TaskAttempt
     from server.orchestrator import memory, untrusted
     from server.services import runtime_messages
     from server.services.task_repository import repository
@@ -851,9 +893,10 @@ async def _report_interrupted_jobs() -> int:
         async with repository() as repo:
             row = await repo.get(task_id, owner_id=owner_id)
             goal = (await repo.spec(row)).instruction[:200]
+            began = await repo.db.get(TaskAttempt, row.attempt_id) is not None
             await repo.cancel(task_id, owner_id=owner_id, reason="process_interrupted")   # INB7: not the user's cancel
         # S64-0b: the note names the goal, and nothing here knows whether it carries outside content.
-        note = runtime_messages.render("job_interrupted", locale, goal=goal)
+        note = runtime_messages.render("job_interrupted" if began else "job_not_begun", locale, goal=goal)
         try:
             await memory.add_message(conversation_id, "arslan", untrusted.job_result(note), display_content=note,
                                      job_outcome="interrupted")
@@ -896,9 +939,9 @@ async def _post_completed_goals() -> int:
 
 
 def _reset_for_tests() -> None:
-    global _slots
+    global _slots, _line
     for job in _jobs.values():
         if job.task is not None and not job.task.done():
             job.task.cancel()
     _jobs.clear()
-    _slots = None
+    _slots = _line = None

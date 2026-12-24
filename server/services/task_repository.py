@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from pydantic import Field, model_serializer
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from arslan.companion.content_policy import contains_credential_data, contains_secret_data
@@ -169,6 +169,13 @@ class TaskRepository:
         self.db.add(TaskRevision(task_id=spec.id, revision=spec.revision, spec=spec.model_dump(mode="json")))
         await self.db.flush()
         return await self.present(row)
+
+    async def drop_waiting(self, task_id: str) -> None:
+        """The row of a job that waited for its slot (`task_service.record_waiting`) goes: the job starts now and writes
+        its own, or it never will. A row that began stays."""
+        waits = select(CompanionTask.id).where(CompanionTask.id == task_id, CompanionTask.phase == "queued")
+        await self.db.execute(delete(TaskRevision).where(TaskRevision.task_id.in_(waits)))
+        await self.db.execute(delete(CompanionTask).where(CompanionTask.id.in_(waits)))
 
     async def _advance(self, row: CompanionTask, kind: str, *, changes=None, payload=None):
         old_version, sequence = row.version, row.sequence + 1
@@ -536,9 +543,11 @@ class TaskRepository:
         ).values(status="uncertain", version=TaskAction.version + 1, updated_at=datetime.utcnow()))
 
     async def recover_interrupted(self) -> int:
-        """Exclusive boot pass. Never launches, retries or grants anything."""
-        rows = (await self.db.execute(select(CompanionTask).where(
-            CompanionTask.phase.in_(("running", "verifying"))))).scalars().all()
+        """Exclusive boot pass. Never launches, retries or grants anything. A background job that still waited for its slot
+        (`task_service.record_waiting`) was interrupted too."""
+        waited = (CompanionTask.phase == "queued") & (CompanionTask.privacy["driver"]["kind"].as_string() == "background")
+        rows = (await self.db.execute(select(CompanionTask).where(or_(
+            CompanionTask.phase.in_(("running", "verifying")), waited)))).scalars().all()
         for row in rows:
             await self._mark_uncertain(row.id)
             await self._advance(row, "process_interrupted", changes={

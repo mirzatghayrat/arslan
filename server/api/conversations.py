@@ -125,7 +125,7 @@ async def conversation_list(db: AsyncSession, *, quick: bool = False, sub: bool 
         [c.conversation_id for c in out if kinds.get(c.conversation_id) == "sub"])))).all() if sub else []
     parents = {cid: parent for cid, parent, _ in sub_rows}
     from server.services import background_jobs, sub_sessions
-    # SUB5c (#819's list): one a restart found queued has no job of its own to say so; its row says interrupted.
+    # SUB5c (#819's list): one whose job a restart found with no task row has nothing else to say so; its row says interrupted.
     cut_short = {cid for cid, _, state in sub_rows if state == sub_sessions.INTERRUPTED}
     # SUB5d: a sub-session whose job has finished but whose report isn't delivered yet still counts as at work (the
     # delete refuses it with 409 `sub_sessions_running`), so its row reads working, marked `reporting`.

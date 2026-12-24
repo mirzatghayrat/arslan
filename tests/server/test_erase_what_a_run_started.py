@@ -19,7 +19,7 @@ from server.db.models import (ArslanMessage, CompanionTask, Judgment, Run, RunSt
                               TaskRevision)
 from server.orchestrator import memory, run_trace, tool_loop, untrusted
 from server.registry import task_tools
-from server.services import (approvals, background_jobs, background_tasks, checkpoints, execution_context, hands_service, judgment, lessons, permissions,
+from server.services import (approvals, background_jobs, background_tasks, checkpoints, desktop_status, execution_context, hands_service, judgment, lessons, permissions,
                              personal_context, phone_reads, proactive_detectors, run_reaper, run_recorder, run_redact, runtime_messages, scheduler,
                              sub_sessions, task_service, tool_outputs)
 from tests.server import test_erase_every_column as columns
@@ -241,6 +241,128 @@ async def test_what_an_erased_run_starts_after_the_click_goes_too_whatever_ends_
     assert await _said(client) == []
 
 
+@pytest.mark.parametrize("tool", ["start_sub_session", "start_background_work"])
+@pytest.mark.parametrize("how", ["one", "all"])
+@pytest.mark.parametrize("click", ["while it waits", "after the restart"])
+async def test_what_an_erased_run_started_goes_too_when_the_app_went_before_it_began(client, model, monkeypatch, tool, how, click):
+    monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 0)                          # none gets its turn
+    run_id, _ = await _turn(_args(tool, f"Never {TOLD}"))
+    job = _job(TOLD)
+    await _until(lambda: not background_jobs._line.locked())
+
+    async def erase():
+        return (await client.post("/api/v1/runs/redact-all" if how == "all" else f"/api/v1/runs/{run_id}/redact")).json()
+    if click == "while it waits":
+        assert (await erase())["outputs"] == "later"
+    async with _killed():
+        if click == "after the restart":
+            got = await erase()
+            assert got["outputs"] == "erased"
+            if how == "one":                                                               # it has a record, that never ran
+                assert got["started"] == NONE | {"ended": 1}
+        assert await _said(client) == []
+        [note] = await _rows(client, ArslanMessage, ArslanMessage.job_outcome == "interrupted")
+        assert note.conversation_id == job.conversation_id
+        assert f"when Arslan restarted: {run_redact.ERASED}. Nothing was done" in note.content
+    background_jobs._slots.release()                                                       # for the turn that sums up
+
+
+@pytest.mark.parametrize("then", ["the app goes while it waits", "it ends", "it is stopped", "the app goes while it runs"])
+async def test_erase_all_takes_a_waiting_job_that_no_run_started(client, model, monkeypatch, then):
+    """An accepted suggestion's: no run's end would erase it later. What it is told stays with it until its own run ends."""
+    monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 0)
+    await _turn()
+    job = await background_jobs.start("c", goal := f"Follow up {TOLD}", [], outside_seen=True)
+    await asyncio.sleep(0.01)
+    await _until(lambda: not background_jobs._line.locked())
+    assert (await client.post("/api/v1/runs/redact-all")).json() == {"redacted": 1, "outputs": "later"}
+    assert await _said(client) == [job.job_id]                                         # only this process still knows it
+    if "it waits" in then:
+        async with _killed():
+            assert await _said(client) == []
+            [note] = await _rows(client, ArslanMessage, ArslanMessage.job_outcome == "interrupted")
+            assert f"when Arslan restarted: {run_redact.ERASED}. Nothing was done" in note.content
+        return
+    if then != "it ends":
+        model.hold[goal] = asyncio.Event()
+    background_jobs._slots.release()
+    if then != "it ends":
+        await _until(lambda: goal in str(model.asked))
+    if "it runs" in then:
+        async with _killed():
+            [note] = await _rows(client, ArslanMessage, ArslanMessage.job_outcome == "interrupted")
+            assert f"before it finished: {run_redact.ERASED}. Nothing more" in note.content
+    else:
+        if then == "it is stopped":
+            background_jobs.stop("c", job.job_id)
+        await _over()
+        assert job.outcome == ("done" if then == "it ends" else "stopped") and goal in str(model.asked)
+        await run_redact.tidy()                                                        # the next minute
+    [run] = await _runs_of(client, job.job_id)
+    [row] = await _rows(client, TaskRevision, TaskRevision.task_id == job.job_id)
+    assert (run.user_message, row.spec["instruction"]) == (run_redact.ERASED,) * 2
+    assert await _said(client) == [] and tool_outputs.waiting() == set()
+
+
+async def test_a_job_started_after_erase_all_keeps_its_details(client, model):
+    await _turn()
+    assert (await client.post("/api/v1/runs/redact-all")).json()["outputs"] == "erased"
+    job = await background_jobs.start("c", f"Follow up {TOLD}", [], outside_seen=True)
+    await _over()
+    await run_redact.tidy()
+    assert (await _runs_of(client, job.job_id))[0].user_message == job.goal
+
+
+def _cut_note(key, goal):
+    note = runtime_messages.render(key, "en", goal=goal[:200], what="tokens", used=2, limit=1, steps=3)
+    return note, ("out_of_budget" if key == "job_out_of_budget" else "interrupted")
+
+
+@pytest.mark.parametrize("key", ["job_interrupted", "job_not_begun", "job_out_of_budget"])
+async def test_an_erase_leaves_the_note_of_another_run_whose_goal_begins_the_same(client, model, key):
+    first, _ = await _turn(_args("start_background_work", "Translate chapter 1"))
+    await _turn(_args("start_background_work", "Translate chapter 12"))
+    await _over()
+    for goal in ("Translate chapter 1", "Translate chapter 12"):
+        note, outcome = _cut_note(key, goal)
+        await memory.add_message("c", "arslan", untrusted.job_result(note), display_content=note, job_outcome=outcome)
+        await memory.add_message("c", "arslan", note, job_outcome=outcome)             # of a job known clean
+    await _erase(client, first)
+    [erased, other] = [_cut_note(key, goal)[0] for goal in (run_redact.ERASED, "Translate chapter 12")]
+    assert [(row.content, row.display_content) for row in await _rows(client, ArslanMessage, ArslanMessage.job_outcome == outcome)] == [
+        (untrusted.job_result(erased), erased), (erased, None), (untrusted.job_result(other), other), (other, None)]
+
+
+@pytest.mark.parametrize("key", ["job_interrupted", "job_not_begun", "job_out_of_budget"])
+@pytest.mark.parametrize("word", [untrusted._MARKER_KEYWORD, untrusted._TOOL_KEYWORD])
+async def test_a_goal_that_holds_a_marker_goes_from_what_later_turns_read_too(client, model, key, word):
+    goal = f"Find who writes {word} {TOLD}"
+    run_id, _ = await _turn(_args("start_background_work", goal))
+    await _over()
+    note, outcome = _cut_note(key, goal)
+    closing = f"{word} stays outside content"
+    await memory.add_message("c", "arslan", untrusted.job_result(f"{note}\n\n{closing}"), display_content=f"{note}\n\n{closing}",
+                             job_outcome=outcome)
+    await _erase(client, run_id)
+    [row] = await _rows(client, ArslanMessage, ArslanMessage.job_outcome == outcome)
+    assert row.display_content == f"{_cut_note(key, run_redact.ERASED)[0]}\n\n{closing}"
+    assert row.content == untrusted.job_result(row.display_content) and await _said(client) == []
+
+
+@pytest.mark.parametrize("tool", ["start_sub_session", "start_background_work"])
+@pytest.mark.parametrize("how", ["one", "all"])
+async def test_the_islands_list_forgets_the_goal_of_a_job_that_never_began(client, model, monkeypatch, tool, how):
+    desktop_status._reset_for_tests()
+    monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 0)
+    run_id, _ = await _turn(_args(tool, f"Never {TOLD}"))
+    await _until(lambda: not background_jobs._line.locked())
+    async with _killed():
+        assert TOLD in str(desktop_status.island_feed()["events"])
+        await client.post("/api/v1/runs/redact-all" if how == "all" else f"/api/v1/runs/{run_id}/redact")
+        assert TOLD not in str(desktop_status.island_feed()["events"])
+    background_jobs._slots.release()                                                   # for the turn that sums up
+
+
 @pytest.mark.parametrize("how", ["one", "all"])
 @pytest.mark.parametrize("stopped", ["before the click", "after it"])
 async def test_the_brief_of_a_sub_session_that_never_began_goes_and_no_other(client, model, monkeypatch, stopped, how):
@@ -250,10 +372,10 @@ async def test_the_brief_of_a_sub_session_that_never_began_goes_and_no_other(cli
     run_id, [begun] = await _turn(("start_sub_session", {"brief": f"Never {TOLD}"}))
     job = _job(TOLD)
     if how == "one":                                                                   # cut as well, but not this run's
-        theirs.task.cancel()
+        background_jobs.stop(theirs.conversation_id, theirs.job_id)
         await _over("Another one's brief")
     if stopped == "before the click":
-        job.task.cancel()
+        background_jobs.stop(job.conversation_id, job.job_id)
         await _over(TOLD)
     got = (await client.post("/api/v1/runs/redact-all" if how == "all" else f"/api/v1/runs/{run_id}/redact")).json()
     assert got["outputs"] == ("erased" if stopped == "before the click" and how == "one" else "later")
@@ -261,7 +383,7 @@ async def test_the_brief_of_a_sub_session_that_never_began_goes_and_no_other(cli
         assert got["started"] == NONE | ({"going": 1} if stopped == "after it" else {"older_unknown": True})
     if stopped == "after it":
         assert TOLD in str([row.content for row in await _rows(client, ArslanMessage)])
-        job.task.cancel()
+        background_jobs.stop(job.conversation_id, job.job_id)
         await _over(TOLD)
         await run_redact.tidy()
     assert [name for name in await _said(client) if not name.isdigit()] == []

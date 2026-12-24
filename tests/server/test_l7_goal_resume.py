@@ -245,6 +245,38 @@ async def test_boot_leaves_a_paused_blocked_budget_limited_or_not_started_goal_u
     assert background_jobs.active() == [] and turns == []            # Q0, Q5: nothing runs after a restart
 
 
+@pytest.mark.parametrize("how", ["start", "resume"])
+async def test_a_goal_that_waited_for_a_slot_when_the_app_quit_is_as_it_was_and_can_be_started_again(
+        execution_db, active, model, disk, turns, monkeypatch, how):
+    """Its row says so by itself, on its card: not started, or where it stopped. No message, as for one that was cut."""
+    if how == "resume":
+        row = await _blocked(execution_db, model)
+    else:
+        model.draft = NOTES
+        await _say(f"/goal {PROMPT}")
+        row = await _row(execution_db)
+    ran = len(turns)
+    background_jobs._reset_for_tests()
+    monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 0)                   # no slot is free
+    await _say(f"/goal {how}")
+    job = background_jobs.goal_job(row.id)
+    await asyncio.sleep(0.1)
+    assert job.phase == "queued"
+    background_jobs._reset_for_tests()                                          # the process and its memory are gone
+    await asyncio.gather(job.task, return_exceptions=True)
+    await _boot()
+    after = await _row(execution_db)
+    assert (after.phase, after.pause_reason) == (row.phase, row.pause_reason)
+    async with execution_db() as db:
+        assert (await db.scalars(select(ArslanMessage).where(ArslanMessage.job_outcome == "interrupted"))).all() == []
+    assert background_jobs.active() == [] and len(turns) == ran
+    monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 3)
+    (disk / "notes.md").write_text("Reconciled INV-07")
+    await _say(f"/goal {how}")
+    await _finish(row.id)
+    assert (await _row(execution_db)).phase == "succeeded"
+
+
 async def test_a_goal_completed_but_not_posted_is_posted_once_on_boot(execution_db, active, model, disk, turns):
     model.draft = NOTES
     (disk / "notes.md").write_text("Reconciled INV-07")

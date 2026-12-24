@@ -18,7 +18,7 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
         for key, text in messages.items():
             assert text.strip()
             fields = {field for _, field, _, _ in Formatter().parse(text) if field}
-            allowed = {"job_interrupted": {"goal"},   # 0.1.42
+            allowed = {"job_interrupted": {"goal"}, "job_not_begun": {"goal"},   # 0.1.42
                        "job_out_of_budget": {"goal", "what", "used", "limit", "steps"},   # 0.1.43
                        "sub_sessions_interrupted": {"count"}, "sub_sessions_stopped_reports": {"count"},   # SUB5a
                        "proactive_goal_followup": {"goal"}, "proactive_goal_scheduled": {"name", "prompt"},   # 0.1.47
