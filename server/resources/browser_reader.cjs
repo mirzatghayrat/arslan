@@ -10,6 +10,15 @@ const { validUrl, installPolicy } = require('./browser_reader_policy.cjs');
 const drawn = page => Promise.race([new Promise(resolve => setTimeout(resolve, 1000)),
   page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))]);
 
+// At two picture px to one of the page's, or at one where that is too large (a page full of photographs).
+async function picture(page) {
+  for (const scale of ['device', 'css']) {
+    const screenshot = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 5000, scale });
+    if (screenshot.length <= 2_000_000) return screenshot;
+  }
+  throw new Error('browser.frame_too_large');
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.argv[3], headless: true,
     chromiumSandbox: true, proxy: { server: process.argv[4], bypass: '<-loopback>' },
@@ -17,7 +26,8 @@ const drawn = page => Promise.race([new Promise(resolve => setTimeout(resolve, 1
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
   const context = await browser.newContext({ acceptDownloads: false, ignoreHTTPSErrors: false,
-    serviceWorkers: 'block', permissions: [], viewport: { width: 1000, height: 700 } });
+    serviceWorkers: 'block', permissions: [], viewport: { width: 1000, height: 700 },
+    deviceScaleFactor: 2 });       // sharp text on a Retina screen; the page's own px stay as asked
   process.once('SIGTERM', async () => { await browser.close().catch(() => {}); process.exit(0); });
   await installPolicy(context);
   const page = await context.newPage();
@@ -74,8 +84,7 @@ const drawn = page => Promise.race([new Promise(resolve => setTimeout(resolve, 1
       const nextLinks = candidates.filter(link => validUrl(link.url)).slice(0, 100)
         .map((link, index) => ({ ...link, id: `link-${index}` }));
       const text = (await page.locator('body').innerText()).slice(0, 32000);
-      const screenshot = await page.screenshot({ type: 'jpeg', quality: 70, timeout: 5000 });
-      if (screenshot.length > 2_000_000) throw new Error('browser.frame_too_large');
+      const screenshot = await picture(page);
       const title = (await page.title()).slice(0, 240);
       const scrollY = await page.evaluate(() => window.scrollY);
       const currentUrl = page.url();
