@@ -30,8 +30,8 @@ export type BackgroundJobBudget = 'lean' | 'standard' | 'ample';
 // pins the same numbers, so the two cannot drift silently.
 export const JOB_TIER_NUMBERS: Record<BackgroundJobBudget, { requests: number; tools: number; tokens: string; minutes: number }> = {
   lean: { requests: 60, tools: 40, tokens: '300k', minutes: 15 },
-  standard: { requests: 120, tools: 80, tokens: '600k', minutes: 30 },
-  ample: { requests: 240, tools: 160, tokens: '1.2M', minutes: 60 },
+  standard: { requests: 120, tools: 80, tokens: '1.2M', minutes: 30 },
+  ample: { requests: 240, tools: 160, tokens: '2.4M', minutes: 60 },
 };
 
 export interface AdvancedSectionProps {

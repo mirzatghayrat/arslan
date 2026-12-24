@@ -27,13 +27,25 @@ class BudgetExceeded(RuntimeError):
     closing: str = ""
 
 
+# K4a (v0.1.63): one stop policy. A chat turn and a background job get the same limits: the tier the
+# user picked in Settings (standard by default). Before, a chat turn had its own, smaller limits
+# (32 requests / 24 tools / 128k / 600 s) and cut longer work off halfway; background jobs got these
+# tiers from 0.1.43. v0.1.69: standard and ample got twice the tokens; a run saved before keeps the limits it has.
+TIERS = {
+    "lean": dict(model_requests=60, tool_calls=40, tokens=300_000, wall_seconds=900),
+    "standard": dict(model_requests=120, tool_calls=80, tokens=1_200_000, wall_seconds=1800),
+    "ample": dict(model_requests=240, tool_calls=160, tokens=2_400_000, wall_seconds=3600),
+}
+DEFAULT_TIER = "standard"
+
+
 @dataclass(frozen=True)
 class Limits:
     # K4a (v0.1.63): the "standard" tier's soft limits, for a chat turn and a background job alike.
-    model_requests: int = 120
-    tool_calls: int = 80
-    tokens: int = 600_000
-    wall_seconds: float = 1800
+    model_requests: int = TIERS[DEFAULT_TIER]["model_requests"]
+    tool_calls: int = TIERS[DEFAULT_TIER]["tool_calls"]
+    tokens: int = TIERS[DEFAULT_TIER]["tokens"]
+    wall_seconds: float = TIERS[DEFAULT_TIER]["wall_seconds"]
     # Runaway guard only (0.1.49 S5): the per-endpoint opening budget lives in
     # arslan/llm/output_budget.py; a flat 8192 here silently truncated thinking
     # models' work (kernel sample T5).
@@ -45,16 +57,6 @@ class Limits:
             raise ValueError("execution budget limits must be positive")
 
 
-# K4a (v0.1.63): one stop policy. A chat turn and a background job get the same limits: the tier the
-# user picked in Settings (standard by default). Before, a chat turn had its own, smaller limits
-# (32 requests / 24 tools / 128k / 600 s) and cut longer work off halfway; background jobs got these
-# tiers from 0.1.43.
-TIERS = {
-    "lean": dict(model_requests=60, tool_calls=40, tokens=300_000, wall_seconds=900),
-    "standard": dict(model_requests=120, tool_calls=80, tokens=600_000, wall_seconds=1800),
-    "ample": dict(model_requests=240, tool_calls=160, tokens=1_200_000, wall_seconds=3600),
-}
-DEFAULT_TIER = "standard"
 # Completion first: the tier is a SOFT limit. Reaching it switches the run to wrap-up (deliver from
 # what it has); the hard limit, 1.5x, only stops a run that cannot stop itself.
 HARD_OVER_SOFT = 1.5
@@ -102,6 +104,8 @@ class Budget:
     # True when the last model_request granted fewer output tokens than were
     # asked for: a "length" cut then means "budget", not "raise the limit".
     last_output_clamped = False
+    # The user was told that this run reached its wrap-up point (tool_loop._step_notes): once a run, not saved.
+    wrap_up_told = False
 
     def __init__(self, limits: Limits | None = None, *, soft: Limits | None = None):
         self.limits = limits or tier_limits()
@@ -149,6 +153,10 @@ class Budget:
             if not isinstance(soft_saved, dict) or set(soft_saved) != set(asdict(Limits())):
                 raise ValueError("invalid execution budget soft limits")
             soft = Limits(**soft_saved)
+            # A ceiling lowered here (`limits`) keeps its wrap-up point below it: a goal set before the token limits
+            # doubled gets a new budget when it is resumed, under its task's old ceiling.
+            soft = replace(soft, **{key: min(getattr(soft, key), math.ceil(getattr(ceiling, key) / HARD_OVER_SOFT))
+                                    for key, value in saved.items() if getattr(ceiling, key) < value})
         budget = cls(ceiling, soft=soft)
         identity = snapshot.get("id")
         if not isinstance(identity, str) or not identity or len(identity) > 200:
@@ -183,13 +191,18 @@ class Budget:
         budget.usd, budget.unpriced_requests = float(usd), unpriced
         return budget
 
-    def soft_reached(self) -> bool:
-        """True once a soft limit (background jobs and conversational turns) is met:
+    def soft_limit_reached(self) -> str | None:
+        """The soft limit (background jobs and conversational turns) this run has met, None while it has met none:
         time to wrap up."""
-        soft = self.soft
-        return soft is not None and (
-            self.model_requests >= soft.model_requests or self.tool_calls >= soft.tool_calls
-            or self.tokens >= soft.tokens or time.monotonic() - self.started >= soft.wall_seconds)
+        if self.soft is None:
+            return None
+        for name in ("model_requests", "tool_calls", "tokens"):
+            if getattr(self, name) >= getattr(self.soft, name):
+                return name
+        return "wall_seconds" if self.elapsed() >= self.soft.wall_seconds else None
+
+    def soft_reached(self) -> bool:
+        return self.soft_limit_reached() is not None
 
     def remaining_seconds(self) -> float:
         return max(0.0, self.limits.wall_seconds - self.elapsed())

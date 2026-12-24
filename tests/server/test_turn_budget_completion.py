@@ -14,7 +14,7 @@ def test_a_run_wraps_up_at_its_tier_and_stops_half_again_above_it():
     b = run_budget()
     soft = tier_limits()
     assert b.soft == soft
-    assert b.limits.tool_calls == 120 and b.limits.tokens == 900_000 and b.limits.model_requests == 180
+    assert b.limits.tool_calls == 120 and b.limits.tokens == 1_800_000 and b.limits.model_requests == 180
     assert b.limits.output_tokens_per_request == soft.output_tokens_per_request
     assert b.limits.artifact_bytes == soft.artifact_bytes
 
