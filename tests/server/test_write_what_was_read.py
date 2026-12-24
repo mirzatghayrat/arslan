@@ -71,10 +71,50 @@ async def test_his_own_edit_in_between(ws):  # noqa: F811
         await read("notes.md")
         (ws / "notes.md").write_text(his)
         left_alone(await write("notes.md", "all new\n"), ws / "notes.md", his)
-        left_alone(await edit("notes.md", "hello", "bye"), ws / "notes.md", his)
         await read("notes.md")
-        assert (await edit("notes.md", "hello", "bye"))["ok"]
-    assert (ws / "notes.md").read_text() == "bye world\nsecond line, by hand\n"
+        assert (await write("notes.md", "all new\n"))["ok"]
+
+
+# ── an edit of a changed file: made where its text still stands, once ──────
+
+async def test_an_edit_keeps_his_change_elsewhere_byte_for_byte(ws):  # noqa: F811
+    (ws / "mix.txt").write_bytes(b"one\r\ntwo\nthree\n")
+    his = b"\xffone, mine\r\n\ttwo \nthree\r\nand four"
+    with chat():
+        await read("mix.txt")
+        (ws / "mix.txt").write_bytes(his)
+        done = await edit("mix.txt", "three", "3")
+        assert done["ok"] and "had changed since this conversation last read it" in done["note"]
+        now = his.replace(b"three", b"3")
+        assert (ws / "mix.txt").read_bytes() == now
+        # what else changed was never shown: a whole write is refused, and a second edit goes the same way, until a read
+        assert (await write("mix.txt", "x"))["code"] == "changed_file" and (ws / "mix.txt").read_bytes() == now
+        again = await edit("mix.txt", "3", "three")
+        assert again["ok"] and again["note"] == done["note"] and (ws / "mix.txt").read_bytes() == his
+        assert (await write("mix.txt", "x"))["code"] == "changed_file" and (ws / "mix.txt").read_bytes() == his
+        await read("mix.txt")
+        assert "note" not in await edit("mix.txt", "three", "3")
+        assert (await write("mix.txt", "x"))["ok"]
+
+
+async def test_an_edit_of_the_very_place_he_changed_writes_nothing(ws):  # noqa: F811
+    his = "hello, dear world\nsecond line\n"
+    with chat():
+        await read("notes.md")
+        (ws / "notes.md").write_text(his)
+        refused = await edit("notes.md", "hello world\nsecond line", "bye")
+        assert not refused["ok"] and refused["there_now"] == his and "had changed" in refused["note"]
+        assert (ws / "notes.md").read_text() == his
+
+
+async def test_an_edit_whose_text_he_copied_writes_nothing(ws):  # noqa: F811
+    his = "hello world\nhello world\n"
+    with chat():
+        await read("notes.md")
+        (ws / "notes.md").write_text(his)
+        refused = await edit("notes.md", "hello world", "bye")
+        assert "appears 2 times" in refused["error"] and "had changed" in refused["note"]
+        assert (ws / "notes.md").read_text() == his
 
 
 # ── what is refused, and its ordinary twin ─────────────────────────────────
@@ -153,7 +193,8 @@ async def test_an_edit_of_text_a_command_showed_goes_through_but_the_file_still_
     with chat():
         assert (await edit("notes.md", "second line", "2nd line"))["ok"]
         assert (await edit("notes.md", "2nd line", "line 2"))["ok"]
-        left_alone(await write("notes.md", "x"), ws / "notes.md", "hello world\nline 2\n", "unread_file")
+        assert "note" not in await edit("notes.md", "hello", "Hello")
+        left_alone(await write("notes.md", "x"), ws / "notes.md", "Hello world\nline 2\n", "unread_file")
 
 
 async def test_a_picture_or_a_binary_can_be_replaced_once_looked_at(ws):  # noqa: F811
@@ -330,8 +371,8 @@ async def test_no_card_asks_for_a_write_that_is_refused_anyway(ws, asked):  # no
         assert await asked.gate("write_file", path="notes.md", content="x") is None
         (ws / "notes.md").write_text("by hand\n")
         assert (await asked.gate("write_file", path="notes.md", content="x"))["code"] == "changed_file"
-        assert (await asked.gate("edit_file", path="notes.md", old_string="b", new_string="c"))["code"] == "changed_file"
         assert asked.cards == ["notes.md"]
+        assert await asked.gate("edit_file", path="notes.md", old_string="b", new_string="c") is None
         assert await asked.gate("write_file", path="new.md", content="x") is None
         assert await asked.gate("edit_file", path="sub/code.py", old_string="b", new_string="c") is None
 

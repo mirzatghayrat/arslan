@@ -259,11 +259,6 @@ class NotAsRead(Exception):
         self.code = code
 
 
-def _changed(path: Path) -> NotAsRead:
-    return NotAsRead(path.name, "changed_file", "has changed since this conversation last read it, so nothing was "
-                     "written. Read it again with read_file, keep what changed, then make your change.")
-
-
 def _refused_unread(exc: NotAsRead) -> dict:
     return {"ok": False, "executed": False, "code": exc.code, "error": str(exc)}
 
@@ -299,7 +294,10 @@ def _check_as_read(folder: int, path: Path, seen: str | None, edit: bool) -> Non
         raise NotAsRead(name, "unread_file", "already exists and this conversation hasn't read it, so nothing was "
                                              "written. Read it with read_file first, then make your change; or use a "
                                              "new file name.")
-    raise _changed(path)
+    raise NotAsRead(name, "changed_file", "changed while the edit was being made, so nothing was written. Read it again "
+                                          "with read_file, then make your change." if edit else
+                    "has changed since this conversation last read it, so nothing was written. Read it again with "
+                    "read_file, keep what changed, then make your change.")
 
 
 def _check_now(pin: root_pin.Pin, path: Path, seen: str | None) -> None:
@@ -315,22 +313,20 @@ def _check_now(pin: root_pin.Pin, path: Path, seen: str | None) -> None:
         os.close(folder)
 
 
-async def not_as_read(tool_key: str, args: dict, run_later: Path | None = None) -> dict | None:
-    """The refusal this write or edit would get for a file this conversation hasn't read as it is now, before any card
+async def not_as_read(args: dict, run_later: Path | None = None) -> dict | None:
+    """The refusal this write_file would get for a file this conversation hasn't read as it is now, before any card
     asks for it; None: none, or another refusal, which the executor reports. `run_later`: the path its card would name.
     The executor checks again: the file can change while a card waits."""
     try:
-        root, _walk, pin, path, err = await _pinned(args, for_write=True, make_parents=tool_key == "write_file",
+        root, _walk, pin, path, err = await _pinned(args, for_write=True, make_parents=True,
                                                     run_later_ok=run_later)
     except Exception:  # noqa: BLE001 — a folder that can't be read or a path that can't be checked: the executor's too
         return None
     if err is not None:
         return None
     try:
-        seen = last_read.last(path)
-        if (tool_key == "edit_file" and not seen) or _hidden(path, args.get("path"), root):
-            return None                 # an edit is matched on the text itself; a masked file has its own refusal
-        await asyncio.to_thread(_check_now, pin, path, seen)
+        if not _hidden(path, args.get("path"), root):          # a masked file has its own refusal
+            await asyncio.to_thread(_check_now, pin, path, last_read.last(path))
         return None
     except NotAsRead as exc:
         return _refused_unread(exc)
@@ -1670,10 +1666,12 @@ class EditFileExecutor:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
-        # Never read here is no refusal for an edit: an `old_string` that appears exactly once is text this conversation was
-        # shown (by a command, a search, an attachment), and the rest of the file stays as it is.
-        if seen and now[0] != seen:
-            return _refused_unread(_changed(path))
+        # An `old_string` that appears exactly once is text this conversation was shown (by read_file, a command, a search,
+        # an attachment), and every other byte stays: so an edit is made in a file that changed since, or was never read.
+        # Neither then counts as read (below): write_file would replace what the model hasn't seen.
+        known = now[0] == seen
+        changed = {"note": "The file had changed since this conversation last read it. Read it again before you rely on "
+                           "the rest of it."} if seen and not known else {}
         # #1317 review: read as read_file shows it (the file's own encoding; a byte no codec reads as its marker) and
         # written back the same way, so every byte outside the edit stays as it was.
         text, about, found = _decoded(raw, raw[:_SNIFF_BYTES])
@@ -1702,9 +1700,9 @@ class EditFileExecutor:
                 old, new = _unshown(old), _unshown(new)
             hits = text.count(old)
             if hits == 0:
-                return await asyncio.to_thread(_there_now, text, old, _rel(path, root))
+                return {**await asyncio.to_thread(_there_now, text, old, _rel(path, root)), **changed}
             if hits > 1:
-                return {"ok": False,
+                return {"ok": False, **changed,
                         "error": f"'old_string' appears {hits} times in {_rel(path, root)}, "
                                  f"{_which_lines(text, old, hits)}; "
                                  "give a longer, unique snippet so the right one is edited"}
@@ -1734,7 +1732,7 @@ class EditFileExecutor:
         artifact = _snapshot_write(root, path, data) if keep else None    # #1113: never a credential file's copy
         try:
             left = _write_inside(pin, path, data, approved, walk, other_app, seen=now[0], edit=True)
-            if seen:        # an edit of a file never read here doesn't make the rest of it read
+            if known:
                 last_read.note(path, left)
         except NotAsRead as exc:
             return _refused_unread(exc)
@@ -1742,7 +1740,7 @@ class EditFileExecutor:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot write {_rel(path, root)}: {exc}"}
-        return {"ok": True, "path": _rel(path, root), "line": line, **about,
+        return {"ok": True, "path": _rel(path, root), "line": line, **about, **changed,
                 **({"artifact": artifact} if artifact else {})}
 
 

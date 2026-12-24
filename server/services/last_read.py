@@ -1,5 +1,5 @@
-"""Which version of each file a conversation last read, so write_file and edit_file never replace one it hasn't seen
-(another conversation's, or the user's own edit in between).
+"""Which version of each file a conversation last read, so write_file never replaces one it hasn't seen (another
+conversation's, or the user's own edit in between) and edit_file says when the file had changed.
 
 A version is the content's SHA-256, never a time: a file saved again with the same text, or by a program that swaps in
 a new file, is the same version. What Arslan's own tool wrote is known by the version it left. Commands (`sed -i`, `>`)

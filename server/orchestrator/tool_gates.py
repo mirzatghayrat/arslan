@@ -438,8 +438,8 @@ async def workspace_write(tool_key, args, turn: ToolTurn) -> dict | None:
         # call; closed: no card, no write.
         return {"ok": False, "error": f"cannot check {args.get('path')}: {exc}"}
     # A file this conversation hasn't read as it is now: said before a card asks for a write that is refused anyway.
-    unread = await file_tools.not_as_read(tool_key, args, held.path if held is not None else None)
-    if unread is not None:
+    if tool_key == "write_file" and (unread := await file_tools.not_as_read(
+            args, held.path if held is not None else None)) is not None:
         return unread
     if held is not None:
         # #1285 review round 2: the run-later card stands in for the folder's card, so the windows hear that undo is

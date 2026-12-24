@@ -14,6 +14,7 @@ from server.registry import file_tools
 from server.services import checkpoints, execution_context, workspace_paths
 from tests.server.test_file_tools import ws  # noqa: F401 — the workspace fixture
 from tests.server.test_undo_new_and_renamed import SECRET, _checkpoints, _from, _paths, _run, top  # noqa: F401
+from tests.server.test_write_what_was_read import chat
 from tests.server.undo_tools import tool_write
 
 
@@ -324,6 +325,36 @@ async def test_a_saved_file_the_user_saved_again_is_named_once_the_model_edits_i
     assert _paths(info["kept"]["over"]) == ([] if when == "never" else ["notes.md"])
     await checkpoints.restore_files(16)
     assert (top / "notes.md").read_text() == "teh older words"
+
+
+@pytest.mark.usefixtures("disk")
+async def test_undoing_an_edit_of_a_file_changed_since_its_read_keeps_the_change(top):  # noqa: F811
+    """The save is of the moment of the edit, not of the version the conversation last read."""
+    his = b"\xffteh user's\r\nnewer words, no line end"
+    with chat("undo"):
+        assert (await file_tools.ReadFileExecutor().execute({"path": "notes.md"}))["ok"]
+        (top / "notes.md").write_bytes(his)
+        await _edit(124, "notes.md", "teh", "the")
+        await _edit(124, "notes.md", "newer", "NEWER")
+    assert (top / "notes.md").read_bytes() == his.replace(b"teh", b"the").replace(b"newer", b"NEWER")
+    await _end(124)
+    await checkpoints.restore_files(124)
+    assert (top / "notes.md").read_bytes() == his
+
+
+@pytest.mark.usefixtures("disk")
+async def test_a_change_made_after_the_turns_save_is_named_and_goes_to_the_trash(top, tmp_path):  # noqa: F811
+    """The folder is saved once, at the turn's first change: undo goes back to that, but says so first and keeps his."""
+    with chat("undo later"):
+        await file_tools.ReadFileExecutor().execute({"path": "notes.md"})
+        await _write(125, "first.txt", "the model's")
+        _user(top / "notes.md", "teh user's newer words")
+        await _edit(125, "notes.md", "teh", "the")
+    info = await _end(125)
+    assert _paths(info["kept"]["over"]) == ["notes.md"]
+    [out] = (await checkpoints.restore_files(125))["runs"]
+    assert (top / "notes.md").read_text() == "the user's notes"
+    assert (tmp_path / "home" / ".Trash" / out["trash"]["notes.md"]).read_text() == "the user's newer words"
 
 
 @pytest.mark.parametrize("text", ["teh newer words", "teh older words"])
