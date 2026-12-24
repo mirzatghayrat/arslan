@@ -348,7 +348,7 @@ def test_whatever_is_cut_says_where_the_whole_is_and_how_to_page_it(monkeypatch,
     shown = _record(big)
     assert "characters omitted" in shown and "read it with read_file" in shown
     (saved,) = (tmp_path / "tool_outputs").iterdir()
-    assert saved.read_text() == json.dumps(big, ensure_ascii=False)
+    assert json.loads(saved.read_text(), strict=False) == big           # whole, with real line breaks
     assert str(saved) in shown
     exact = {"ok": True, "exit_code": 0, "stdout": "y" * (limits.result_chars - payload_overhead)}
     assert "characters omitted" not in _record(exact)                    # at the limit: whole, no note
