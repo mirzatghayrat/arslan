@@ -24,6 +24,8 @@ MAX_PAGE, MAX_RESULT = 64_000_000, 64_000_000
 #: The processor time after which the kernel ends this process, should the server that watches it be gone. It counts work
 #: only: asleep, a process uses none.
 CPU_SECONDS = 90
+#: The server's answer about a page when a call's time for recognition is over: the page wasn't looked at.
+NO_TIME = "no_time"
 _LONE = re.compile("[\ud800-\udfff]")
 
 
@@ -54,21 +56,26 @@ def _take(stream, letter: bytes) -> bytes:
 def pages_of(layer, statuses: list[str], text: str, truncated: bool) -> dict:
     """What the readers did with each page of a PDF, as page numbers from 1: `listed` have a place mark in the text;
     `blank` have nothing on them; `unread` hold something no text was read from; `past` too, because they come after the
-    last page the recogniser takes. `statuses`: its answers, in the order the readers asked."""
+    last page the recogniser takes; and `late`: there was no time for them (`NO_TIME`). `statuses`: its answers, in the
+    order the readers asked."""
     from server.services import ingest
     count, looked = len(layer.pages), len(statuses)
     native = {n for n, page in enumerate(layer.pages, 1) if page.strip()}
     pictures = [i + 1 for i in layer.ocr_pages]
     blank = {*range(1, count + 1)} - native - {*pictures}
-    listed, unread, past = native, set(), set()
+    listed, unread, past, late = native, set(), set(), set()
     if layer.has_text and pictures:
         listed = native | {*pictures}
         if truncated:       # the readers' own last line (`_mixed_pdf_text`), there exactly when a page wasn't read
             unread = {*json.loads(text.rstrip().rsplit("\n", 1)[-1])["unread_pages"]}
             past = unread & {*pictures[ingest.VISION_PDF_MAX_PAGES:]}
+            if NO_TIME in statuses:     # the last ones asked about; one that couldn't be drawn may be among them
+                not_drawn = min(len(pictures), ingest.VISION_PDF_MAX_PAGES) - looked
+                late = {*sorted(unread - past)[-(statuses.count(NO_TIME) + not_drawn):]}
     elif not layer.has_text:
         # a scan: the recogniser was asked about every page, from the first one
         unread = {n for n in range(1, looked + 1) if statuses[n - 1] != "ok"} - blank if looked else {*pictures}
+        late = {n for n in unread if looked and statuses[n - 1] == NO_TIME}
         after = {n for n in pictures if n > looked} if looked else set()
         if looked >= ingest.VISION_PDF_MAX_PAGES:
             past = after
@@ -76,8 +83,8 @@ def pages_of(layer, statuses: list[str], text: str, truncated: bool) -> dict:
             unread |= after
         if "ok" in statuses:
             listed = {*range(1, looked + 1)}
-    return {"count": count, "listed": sorted(listed), "blank": sorted(blank), "unread": sorted(unread - past),
-            "past": sorted(past)}
+    return {"count": count, "listed": sorted(listed), "blank": sorted(blank), "unread": sorted(unread - past - late),
+            "past": sorted(past), "late": sorted(late)}
 
 
 def _result(request: dict, data: bytes, ask) -> dict:

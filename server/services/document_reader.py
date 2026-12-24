@@ -20,7 +20,8 @@ than 64 MB in all or 8 MB in one part (the sizes the archive declares; Python's 
 DOCTYPE or an entity in its XML. What a PDF unpacks to is held by pypdf's own limits and by `MAX_MEMORY`.
 
 Text recognition stays in the server: macOS Vision doesn't run in this sandbox. The child sends a page as a picture and
-gets its text (`_recognise`), one page at a time, so a stop leaves at most the page being looked at to finish.
+gets its text (`_recognise`), one page at a time, so a stop leaves at most the page being looked at to finish. The pages
+there was no time for are named, and the next call goes on with them (`Document.late`).
 
 Only on a Mac: with no sandbox there is no child, and read_file says so.
 """
@@ -35,7 +36,8 @@ import signal
 import struct
 import sys
 import weakref
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from arslan.aio import within
@@ -45,8 +47,13 @@ from server.services.input_formats import REGISTRY
 from server.services.sandbox_profile import (TTY_DEVICES, Profile, close_private, close_trash, default_deny_profile,
                                              literal)
 
-#: What one document may take, from the call to its text: half of what a tool may be given (`settings_service`).
+#: What one document may take, from its place among the `AT_ONCE` to its text.
 SECONDS = 60.0
+#: Of those, when no further page is recognised: the rest is for the child to draw what is left and to finish.
+RECOGNISE_S = 45.0
+#: The wait for a place. It and `SECONDS` end inside read_file's own limit, which is under what any tool may take
+#: (`tool_time.MOST_S`), so it can't be as long as the `SECONDS` that both places may be taken for.
+WAIT = 40.0
 MAX_MEMORY = 1_500_000_000
 _WATCH_S = 0.1
 #: Children at once: a reply that reads ten decks reads them two at a time.
@@ -68,11 +75,15 @@ class Document:
     blank: tuple[int, ...] = ()
     unread: tuple[int, ...] = ()
     past: tuple[int, ...] = ()
+    late: tuple[int, ...] = ()          # no time was left to recognise them
+    #: With `late` pages: the line (from 0) of the first one's mark, and what the recogniser said of the pages before it.
+    goes_on: int = 0
+    answers: tuple[tuple[str, str], ...] = ()
 
 
 class NotRead(Exception):
-    """The document gave no text; `code` says why: `slow`, `memory`, `no_sandbox`, `locked`, `unreadable`, or a reader's
-    own (`inputs.limit`, `inputs.invalid`)."""
+    """The document gave no text; `code` says why: `busy`, `slow`, `memory`, `no_sandbox`, `locked`, `unreadable`, or a
+    reader's own (`inputs.limit`, `inputs.invalid`)."""
 
     def __init__(self, code: str):
         super().__init__(code)
@@ -101,10 +112,13 @@ def profile(exe: Path, program: list[Path]) -> str:
     rules = Profile("deny")                 # after the base, the last rule wins
     rules.deny("file-read* file-read-data file-write* file-write-data file-ioctl", *TTY_DEVICES)
     rules.deny("mach-lookup", '(global-name-regex #"")')      # every name: a bare deny leaves the base's two open
-    # his other programs: their paths, folders and open files; and, only with both rules, their arguments and environment
+    # his other programs: their paths, folders and open files; and, only with both rules, their arguments and
+    # environment; their open sockets, with the paths of those
     rules.deny("process-info*")
     rules.allow("process-info*", "(target self)")
-    rules.deny("sysctl-read", '(sysctl-name-prefix "kern.proc")')
+    rules.deny("sysctl-read", '(sysctl-name-prefix "kern.proc")', '(sysctl-name-prefix "net.local")')
+    # it also keeps the document's place: a second process, in a session of its own, would outlive the kill and hold the
+    # pipes that `_run` waits for
     rules.deny("process-fork")
     rules.deny("process-exec")
     for path in dict.fromkeys([exe, exe.resolve()]):
@@ -142,7 +156,7 @@ def footprint(pid: int) -> int:
     return usage.footprint
 
 
-async def _recognise(png: bytes, ui_language: str | None, ocr_languages: str | None) -> tuple[str, str]:
+async def _recognise(png: bytes | bytearray, ui_language: str | None, ocr_languages: str | None) -> tuple[str, str]:
     """A page the child asks about, read by this Mac. Only a PNG of a page's size goes to the recogniser."""
     if png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
         return "", ocr_vision.ERROR
@@ -153,18 +167,20 @@ async def _recognise(png: bytes, ui_language: str | None, ocr_languages: str | N
                                    chosen_languages=ocr_languages)
 
 
-async def _frame(stream: asyncio.StreamReader) -> tuple[bytes, bytes]:
+async def _frame(stream: asyncio.StreamReader) -> tuple[bytes, bytearray]:
     head = await stream.readexactly(5)
     letter, size = head[:1], struct.unpack(">I", head[1:])[0]
     if size > {b"P": entry.MAX_PAGE, b"R": entry.MAX_RESULT}.get(letter, 0):
         raise NotRead("unreadable")
-    pieces, left = [], size     # not `readexactly`: the buffer it grows left each large picture's memory with the server
-    while left:
-        if not (piece := await stream.read(left)):
+    # One buffer of the frame's size, filled in place. `readexactly` grows one, and left each large picture's memory with
+    # the server; a list of the pieces takes many times their size when they are very small.
+    body, at = bytearray(size), 0
+    while at < size:
+        if not (piece := await stream.read(size - at)):
             raise asyncio.IncompleteReadError(b"", size)
-        pieces.append(piece)
-        left -= len(piece)
-    return letter, b"".join(pieces)
+        body[at:at + len(piece)] = piece
+        at += len(piece)
+    return letter, body
 
 
 async def _watch(pid: int) -> None:
@@ -172,8 +188,13 @@ async def _watch(pid: int) -> None:
         await asyncio.sleep(_WATCH_S)
 
 
-async def _talk(process, request: dict, data: bytes, ui_language: str | None, ocr_languages: str | None) -> dict:
+async def _talk(process, request: dict, data: bytes, ui_language: str | None, ocr_languages: str | None,
+                answers: list[tuple[str, str]]) -> dict:
+    """The child's result. `answers`: what the recogniser said of the document's first pictures in calls before this
+    one, each call asks about the same ones in the same order; this call's are added."""
     from server.services import ingest
+    clock, known = asyncio.get_running_loop().time, len(answers)
+    until = clock() + RECOGNISE_S
     process.stdin.write(entry.frame(b"H", json.dumps(request).encode()))
     process.stdin.write(entry.frame(b"D", data))
     await process.stdin.drain()
@@ -185,12 +206,21 @@ async def _talk(process, request: dict, data: bytes, ui_language: str | None, oc
         asked += 1
         if asked > ingest.VISION_PDF_MAX_PAGES:
             raise NotRead("unreadable")             # the readers never ask for more
-        text, status = await _recognise(body, ui_language, ocr_languages)
+        if asked > len(answers):
+            left = until - clock()
+            try:
+                answers.append(await within(_recognise(body, ui_language, ocr_languages), left))
+            except TimeoutError:
+                until = 0.0                                     # no further page is begun
+                if len(answers) == known and left > RECOGNISE_S / 2:
+                    answers.append(("", ocr_vision.ERROR))      # it had a call to itself: the next one passes it over
+        text, status = answers[asked - 1] if asked <= len(answers) else ("", entry.NO_TIME)
         process.stdin.write(entry.frame(b"A", json.dumps({"text": text, "status": status}).encode()))
         await process.stdin.drain()
 
 
-async def _run(kind: str, data: bytes, ui_language: str | None, ocr_languages: str | None) -> dict:
+async def _run(kind: str, data: bytes, ui_language: str | None, ocr_languages: str | None,
+               answers: list[tuple[str, str]]) -> dict:
     argv, program = _program()
     wrapper = code_sandbox._seatbelt_wrapper(profile(Path(argv[0]), program))
     if wrapper is None:
@@ -199,7 +229,7 @@ async def _run(kind: str, data: bytes, ui_language: str | None, ocr_languages: s
         *wrapper, *argv, cwd="/", env=_env(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
     talk = asyncio.ensure_future(_talk(process, {"name": f"document.{kind}", "recognise": ocr_vision.is_available()},
-                                       data, ui_language, ocr_languages))
+                                       data, ui_language, ocr_languages, answers))
     watch = asyncio.ensure_future(_watch(process.pid))
     try:
         await asyncio.wait({talk, watch}, return_when=asyncio.FIRST_COMPLETED)
@@ -222,28 +252,61 @@ async def _run(kind: str, data: bytes, ui_language: str | None, ocr_languages: s
 _slots: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
 
 
-async def read(kind: str, data: bytes, *, ui_language: str | None, ocr_languages: str | None) -> Document:
-    """The text of `data`, a document of `kind` (`KINDS`), or NotRead. `SECONDS` counts the wait for a free slot too."""
-    async def one() -> dict:
-        async with _slots.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(AT_ONCE)):
-            return await _run(kind, data, ui_language, ocr_languages)
+def marks(lines: list[str], listed: tuple[int, ...]) -> Iterator[tuple[int, int]]:
+    """(line from 0, page) of each place mark (`[page 3]`, a line of its own after an empty one) of the `listed` pages.
+    A mark counts only where the next one is due, so a page whose own text looks like one can move the count by a page,
+    never make up a number."""
+    due = iter(listed)
+    expected = next(due, None)
+    for i, line in enumerate(lines):
+        if expected is None:
+            return
+        if line.strip() == f"[page {expected}]" and (i == 0 or not lines[i - 1].strip()):
+            yield i, expected
+            expected = next(due, None)
+
+
+def _goes_on(text: str, listed: tuple[int, ...], late: tuple[int, ...]) -> int:
+    return next((i for i, page in marks(text.splitlines(), listed) if page == late[0]), 0)
+
+
+async def read(kind: str, data: bytes, *, ui_language: str | None, ocr_languages: str | None,
+               before: Document | None = None) -> Document:
+    """The text of `data`, a document of `kind` (`KINDS`), or NotRead. `before`: what a call before this one gave of the
+    same bytes, with `late` pages: they are read now, and nothing it recognised is looked at again. So each call gets
+    further, by a page at least, and the lines before `before.goes_on` stay as they were."""
+    slots = _slots.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(AT_ONCE))
+    answers = [*before.answers] if before else []
+
+    async def give_back(_) -> None:
+        slots.release()
     try:
-        answer = await within(one(), SECONDS)
+        await within(slots.acquire(), WAIT, dispose=give_back)
+    except TimeoutError:
+        raise NotRead("busy") from None
+    try:
+        answer = await within(_run(kind, data, ui_language, ocr_languages, answers), SECONDS)
     except TimeoutError:
         raise NotRead("slow") from None
+    finally:
+        slots.release()
     if isinstance(answer, dict) and "error" in answer:
         raise NotRead(str(answer["error"]))
     try:                                    # a document could have taken the child over: only the known shape is taken
         text, pages = answer["text"][:entry.MAX_CHARS], answer.get("pages") or {}
         text.encode()
         count, of_chars = int(pages.get("count", 0)), int(answer["of_chars"])
-        lists = [tuple(int(n) for n in pages.get(name, ())) for name in ("listed", "blank", "unread", "past")]
+        lists = [tuple(int(n) for n in pages.get(name, ())) for name in ("listed", "blank", "unread", "past", "late")]
         if not 0 <= count <= 1_000_000 or of_chars < 0 or any(
                 a >= b for pages_ in lists for a, b in zip((0, *pages_), (*pages_, count + 1))):
             raise ValueError                # page numbers rise, from 1 to the count
-        return Document(text if text.strip() else "", bool(answer["truncated"]), of_chars, count, *lists)
+        doc = Document(text if text.strip() else "", bool(answer["truncated"]), of_chars, count, *lists)
     except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
         raise NotRead("unreadable") from None
+    if not doc.late:
+        return doc
+    goes_on = await asyncio.to_thread(_goes_on, doc.text, doc.listed, doc.late)
+    return replace(doc, goes_on=goes_on, answers=tuple(answers))
 
 
 def _ranges(pages: tuple[int, ...]) -> str:
@@ -266,6 +329,9 @@ def left_out(kind: str, doc: Document) -> str:
         return f"page{'s' if len(pages) > 1 else ''} {_ranges(pages)}"
 
     said = []
+    if doc.late:
+        said.append(f"Not read yet: the pictures or scans on {on(doc.late)}. The time one call has for them was over; "
+                    f"call read_file again with offset {doc.goes_on} to go on with them.")
     if doc.past:
         said.append(f"Not read: the pictures or scans on {on(doc.past)}; text recognition reads "
                     f"{ingest.VISION_PDF_MAX_PAGES} pages of a document.")
@@ -284,6 +350,9 @@ def left_out(kind: str, doc: Document) -> str:
 def why_not(kind: str, code: str, size: str) -> str:
     """What read_file says of a document that gave no text; `size` as it writes one."""
     what = f"This {KINDS[kind]} ({size})"
+    if code == "busy":
+        return (f"{what} wasn't read: two other documents were being read, and neither was done within {WAIT:.0f} "
+                "seconds. Read this one again.")
     if code == "slow":
         return f"{what} wasn't read within {SECONDS:.0f} seconds, so reading it was stopped."
     if code == "memory":

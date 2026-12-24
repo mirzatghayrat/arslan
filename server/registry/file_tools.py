@@ -540,8 +540,9 @@ def _sniff(head: bytes) -> str | None:
     rest = head.replace(b"\0", b"")
     if head and not rest:
         return "binary"                 # nothing but NUL
+    # one alone is a text's (a terminal's bell, an old file's end), but not beside a NUL
     controls = sum(byte in _CONTROL for byte in rest)
-    return "binary" if controls > 1 and controls / len(rest) > _BINARY_SHARE else None
+    return "binary" if (controls > 1 or controls and b"\0" in head) and controls / len(rest) > _BINARY_SHARE else None
 
 
 #: What a file with one of these endings is, when its first bytes are a container's: the kinds read_file doesn't read.
@@ -679,15 +680,11 @@ def _json_chars(text: str) -> int:
 
 
 def _on_pages(lines: list[str], start: int, end: int, pages: tuple[int, tuple[int, ...]]) -> str:
-    """" (pages 3-12 of 80)" for these lines of a PDF's text; `pages`: how many it has, and those with a place mark
-    (`[page 3]`, a line of its own after an empty one). A mark counts only where the next one is due, so a page whose own
-    text looks like one can move the count by a page, never make up a number."""
+    """" (pages 3-12 of 80)" for these lines of a PDF's text; `pages`: how many it has, and those with a place mark."""
     count, listed = pages
-    due, first, last, at = iter(listed), None, None, 0
-    expected = next(due, None)
+    first, last, at, marks = None, None, 0, dict(document_reader.marks(lines, listed))
     for i in range(end):
-        if expected is not None and lines[i].strip() == f"[page {expected}]" and (i == 0 or not lines[i - 1].strip()):
-            at, expected = expected, next(due, None)
+        at = marks.get(i, at)
         if i >= start and at:
             first, last = first or at, at
     if first is None:
@@ -1091,7 +1088,9 @@ _CHANGED_SINCE = ("The file changed since this conversation last read it: read i
 class ReadFileExecutor:
     """Read a text file, an image, a PDF or an Office file from any readable folder (green ring + workspace)."""
     key = "read_file"
-    timeout_s = document_reader.SECONDS + 15        # the document's own bound ends it first, with words of its own
+    # The two bounds of a document end it first, with words of their own. Longer than it was (60 s and 15): with 15 s to
+    # wait, a reply that reads ten documents would have some of them refused.
+    timeout_s = document_reader.WAIT + document_reader.SECONDS + 15
 
     async def execute(self, args: dict) -> dict:
         seen: list = []
@@ -1216,7 +1215,11 @@ async def _read_document(handle, head: bytes, info: os.stat_result, kind: str, p
     size = _size_text(info.st_size)
     out = {"ok": True, "path": rel, "kind": kind}
     languages = await ocr_fallback._ocr_settings()
-    doc = last_read.document(key := (seen[1], kind, *languages))
+    doc, before = last_read.document(key := (seen[1], kind, *languages)), None
+    # Pages there was no time for are read by the call that starts at them, as the note tells the model, or at the start:
+    # the lines after the first one move then, so a call for any other part gets the text its offset counts in.
+    if doc is not None and doc.late and (args.get("offset") or 0) in (0, doc.goes_on):
+        doc, before = None, doc
     if doc is None:
         most = document_reader.MAX_BYTES
         data = b"" if info.st_size > most else head + await asyncio.to_thread(handle.read, most + 1 - len(head))
@@ -1224,11 +1227,12 @@ async def _read_document(handle, head: bytes, info: os.stat_result, kind: str, p
             return {**out, "note": f"This {document_reader.KINDS[kind]} is too large to read ({size}; read_file reads "
                                    f"documents up to {_size_text(most)})."}
         try:
-            doc = await document_reader.read(kind, data, ui_language=languages[0], ocr_languages=languages[1])
+            doc = await document_reader.read(kind, data, ui_language=languages[0], ocr_languages=languages[1],
+                                             before=before)
         except document_reader.NotRead as exc:
             why = document_reader.why_not(kind, exc.code, size)
-            # stopped, or not possible here: nothing was learnt of the file, so it doesn't count as read
-            return {"ok": False, "path": rel, "error": why} if exc.code in ("slow", "memory", "no_sandbox") else \
+            # its turn didn't come, stopped, or not possible here: nothing was learnt of the file, so it isn't read
+            return {"ok": False, "path": rel, "error": why} if exc.code in ("busy", "slow", "memory", "no_sandbox") else \
                 {**out, "note": why}
         if await asyncio.to_thread(last_read.version_of, data, info) == seen[1]:    # not one saved in between
             last_read.keep_document(key, doc)
@@ -1236,7 +1240,8 @@ async def _read_document(handle, head: bytes, info: os.stat_result, kind: str, p
     if doc.pages:
         out["pages"] = doc.pages
     if not doc.text:
-        no_text = f"No text was found in this {document_reader.KINDS[kind]} ({size}{f', {doc.pages} pages' * bool(doc.pages)})."
+        no_text = (f"No text was {'read yet from' if doc.late else 'found in'} this {document_reader.KINDS[kind]} "
+                   f"({size}{f', {doc.pages} pages' * bool(doc.pages)}).")
         return {**out, "note": f"{no_text} {missing}".strip()}
     return await _part(doc.text, {**out, **({"note": missing} if missing else {})}, path, args, seen,
                        (doc.pages, doc.listed))

@@ -35,7 +35,6 @@ KEEP_DOCUMENTS = 3                  # of each reader
 KEEP_CHARS = 20_000_000
 
 
-
 @dataclass(frozen=True)
 class Seen:
     """A version, and its first `shown` lines of `of`: what this conversation was shown of it without a gap. `long`: the
@@ -60,6 +59,12 @@ def _reader() -> tuple[str, str | None] | None:
     from server.services import background_jobs, personal_context
     ctx = personal_context.current()
     return None if ctx is None else (ctx.conversation_id or ctx.task_id, background_jobs._inside_job.get())
+
+
+def _deleted(reader: tuple[str, str | None]) -> bool:
+    """Whether its conversation was deleted (`forget`) while the read went on: nothing is kept of it again."""
+    from server.services import sub_sessions
+    return sub_sessions.deleted(reader[0])
 
 
 def _key(path: Path) -> str:
@@ -104,7 +109,7 @@ def note(path: Path, seen: str, start: int = 0, end: int = 0, of: int = 0, long:
     (resolved); `long`: and only the start of the line after them. Without them: all there is to see of it (a picture, "a
     binary file"), or its own tool wrote it."""
     reader = _reader()
-    if reader is None:
+    if reader is None or _deleted(reader):
         return
     files = _read.setdefault(reader, OrderedDict())
     files[_key(path)] = _after(files.get(_key(path), NEVER), seen, start, end, of, long) if of else Seen(seen)
@@ -121,7 +126,7 @@ def note(path: Path, seen: str, start: int = 0, end: int = 0, of: int = 0, long:
 def keep_document(key: tuple, document) -> None:
     """`document` (`document_reader.Document`), read by this conversation; `key` holds the file's version."""
     reader = _reader()
-    if reader is None:
+    if reader is None or _deleted(reader):
         return
     _documents[reader, key] = document
     _documents.move_to_end((reader, key))

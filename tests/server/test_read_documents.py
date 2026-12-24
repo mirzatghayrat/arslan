@@ -26,7 +26,7 @@ import pytest
 
 from server import document_reader_entry as entry
 from server.orchestrator import context_window
-from server.registry import file_tools
+from server.registry import file_tools, tool_time
 from server.services import document_reader, extract, ingest, last_read, ocr_fallback, ocr_vision
 from tests.server.test_file_tools import ws  # noqa: F401
 from tests.server.test_file_tools_tilde_search import env  # noqa: F401 (the scratch home: ws, Documents, Desktop)
@@ -91,7 +91,7 @@ def here(monkeypatch):
         looked.append(1)
         return f"words of picture {len(looked)}", ocr_vision.OK
 
-    async def run(kind, data, ui_language, ocr_languages):
+    async def run(kind, data, ui_language, ocr_languages, _answers):
         parsed.append(kind)
         looked.clear()
         kept = ocr_vision.is_available, ocr_fallback.read_locally, sys.modules.get("Vision")
@@ -246,6 +246,21 @@ async def test_a_deleted_conversation_leaves_no_text_behind(ws, here):  # noqa: 
     assert {reader[0] for reader, _ in last_read._documents} == {reader[0] for reader in last_read._read} == {"stays"}
 
 
+async def test_a_read_that_ends_after_its_conversation_was_deleted_keeps_nothing(ws, here, monkeypatch):  # noqa: F811
+    from server.services import sub_sessions
+    (ws / "letter.docx").write_bytes(DOCUMENTS["letter.docx"][0])
+    real = document_reader._run
+
+    async def run(*args):
+        monkeypatch.setattr(sub_sessions, "_deleted", {"one"})
+        last_read.forget(["one"])
+        return await real(*args)
+    monkeypatch.setattr(document_reader, "_run", run)
+    with chat():
+        assert "Dear reader" in (await read("letter.docx"))["content"]
+    assert not last_read._documents and not last_read._read
+
+
 async def test_a_document_saved_between_two_parts_is_read_anew_and_says_so(ws, here):  # noqa: F811
     (ws / "a.docx").write_bytes(word_bytes([f"old {n}" for n in range(9)]))
     with chat():
@@ -287,6 +302,20 @@ def test_a_page_that_couldnt_be_drawn_isnt_one_past_the_recognisers_limit():
     scan = SimpleNamespace(pages=["", "", ""], ocr_pages=[0, 1, 2], has_text=False)
     found = entry.pages_of(scan, ["ok"], "words", False)
     assert (found["listed"], found["unread"], found["past"]) == ([1], [2, 3], [])
+
+
+@pytest.mark.parametrize("scan, statuses, late, unread", [
+    (True, ["ok", "no_text", "no_time", "no_time"], [3, 4], [2]),
+    (False, ["ok", "no_text", "no_time", "no_time"], [4, 5], [3]),
+    # one of the pictures couldn't be drawn, and nobody says which: the first page there was no time for is among them
+    (False, ["ok", "no_time", "no_time"], [3, 4, 5], []),
+    (False, ["ok", "ok", "ok", "ok"], [], [3, 4, 5])])
+def test_a_page_there_was_no_time_for_isnt_an_unread_one(scan, statuses, late, unread):
+    layer = SimpleNamespace(pages=[""] * 4 if scan else ["Native words"] + [""] * 4, has_text=not scan,
+                            ocr_pages=[0, 1, 2, 3] if scan else [1, 2, 3, 4])
+    said = "words" if scan else "words\n" + json.dumps({"unread_pages": [3, 4, 5]})
+    found = entry.pages_of(layer, statuses, said, not scan)
+    assert (found["late"], found["unread"], found["past"]) == (late, unread, [])
 
 
 # ── what was left out ──────────────────────────────────────────────────────
@@ -368,6 +397,12 @@ async def test_a_short_text_with_a_control_character_stays_text(ws, here, words)
     with chat():
         assert (await read("a.txt"))["content"] == words
         assert (await write("a.txt", "new words"))["ok"]
+
+
+@pytest.mark.parametrize("head, binary", [(b"a\x01" + b"b" * 30, False), (b"a\x01\0" + b"b" * 9, True),
+                                          (b"a\0" + b"b" * 30, False)])
+def test_one_control_character_beside_an_empty_byte_is_no_text(head, binary):
+    assert (file_tools._sniff(head) == "binary") is binary
 
 
 async def test_a_document_that_grows_past_the_limit_while_it_is_opened(ws, here, monkeypatch):  # noqa: F811
@@ -618,6 +653,7 @@ def test_the_child_reaches_nothing_but_the_program(tmp_path):
         "program's files": f"told(c.proc_pidinfo({os.getpid()}, 1, zero, room, 8192))",
         "table of programs": "table(1, 14, 0)",
         "program's arguments": f"table(1, 49, {os.getpid()})",
+        "open sockets": "table_of(b'net.local.stream.pcblist')",
         "itself": "told(c.proc_pidpath(__import__('os').getpid(), room, 4096))",
     }
     code = """if True:
@@ -637,6 +673,9 @@ def test_the_child_reaches_nothing_but_the_program(tmp_path):
         def table(*name):
             told(1 - (c.sysctl((ctypes.c_int * len(name))(*name), len(name), room,
                                ctypes.byref(ctypes.c_size_t(size)), None, 0) != 0))
+
+        def table_of(name):
+            told(1 - (c.sysctlbyname(name, room, ctypes.byref(ctypes.c_size_t(size)), None, 0) != 0))
 
         out = {}
         for name, step in json.loads(sys.argv[1]).items():
@@ -829,8 +868,206 @@ def test_half_of_a_character_never_leaves_the_child(monkeypatch):
 
 
 def test_the_tool_waits_longer_than_the_reader():
-    """Else its own limit ends the call first, and "wasn't read within 60 seconds" is never said."""
-    assert file_tools.ReadFileExecutor.timeout_s >= document_reader.SECONDS + 10
+    """Else its own limit ends the call first, and the reader's words are never said."""
+    assert document_reader.WAIT + document_reader.SECONDS + 10 <= file_tools.ReadFileExecutor.timeout_s \
+        <= tool_time.MOST_S
+    assert document_reader.RECOGNISE_S + 10 <= document_reader.SECONDS
+
+
+# ── the two places, and the time ───────────────────────────────────────────
+
+async def test_with_both_places_taken_by_slow_documents_a_third_is_told_to_try_again(ws, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(document_reader, "WAIT", 0.3)
+    monkeypatch.setattr(document_reader, "SECONDS", 1.5)
+    monkeypatch.setattr(file_tools.ReadFileExecutor, "timeout_s", 2.5)
+    parsed = []
+
+    async def run(kind, data, *_):
+        parsed.append(data)
+        await asyncio.sleep(60)
+    monkeypatch.setattr(document_reader, "_run", run)
+    for n in range(3):
+        (ws / f"{n}.docx").write_bytes(word_bytes([f"number {n}"]))
+    async with asyncio.timeout(file_tools.ReadFileExecutor.timeout_s):              # what the tool loop puts around it
+        results = await asyncio.gather(*(read(f"{n}.docx") for n in range(3)))
+    third, *others = sorted((r["error"] for r in results if not r["ok"]), key=lambda said: "two other" not in said)
+    assert len(others) == 2 == len(parsed) and all("wasn't read within 2 seconds, so" in said for said in others)
+    assert third.endswith("wasn't read: two other documents were being read, and neither was done within "
+                                   "0 seconds. Read this one again.")
+
+
+async def test_the_time_of_a_document_starts_when_it_has_a_place(ws, here, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(document_reader, "SECONDS", 0.6)
+    monkeypatch.setattr(document_reader, "AT_ONCE", 1)
+    real = document_reader._run
+
+    async def run(*args):
+        await asyncio.sleep(0.4)
+        return await real(*args)
+    monkeypatch.setattr(document_reader, "_run", run)
+    for n in range(3):
+        (ws / f"{n}.docx").write_bytes(word_bytes([f"number {n}"]))
+    results = await asyncio.gather(*(read(f"{n}.docx") for n in range(3)))
+    assert [f"number {n}" in r.get("content", "") for n, r in enumerate(results)] == [True] * 3
+
+
+async def test_a_stop_while_it_waits_takes_no_place(ws, here, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(document_reader, "AT_ONCE", 1)
+    monkeypatch.setattr(document_reader, "WAIT", 0.5)
+    go, real = asyncio.Event(), document_reader._run
+
+    async def run(*args):
+        await go.wait()
+        return await real(*args)
+    monkeypatch.setattr(document_reader, "_run", run)
+    (ws / "a.docx").write_bytes(word_bytes(["words"]))
+    holds, waits = (asyncio.ensure_future(read("a.docx")) for _ in range(2))
+    await asyncio.sleep(0.1)
+    waits.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waits
+    go.set()
+    assert "words" in (await holds)["content"] and "words" in (await read("a.docx"))["content"]
+
+
+async def test_a_stop_just_as_a_place_comes_free_gives_it_back(ws, here):  # noqa: F811
+    class Late(asyncio.Semaphore):
+        async def acquire(self):
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(60)
+            return await super().acquire()
+    place = document_reader._slots[asyncio.get_running_loop()] = Late(1)
+    (ws / "a.docx").write_bytes(word_bytes(["words"]))
+    call = asyncio.ensure_future(read("a.docx"))
+    await asyncio.sleep(0.2)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert not place.locked() and here.parsed == []
+
+
+def test_a_place_mark_comes_after_an_empty_line():
+    lines = ["[page 1]", "see", "[page 2]", "", "[page 2]", "", "[page 1]"]
+    assert [*document_reader.marks(lines, (1, 2))] == [(0, 1), (4, 2)]
+
+
+@pytest.fixture
+def recogniser(monkeypatch):
+    """The recogniser: it reads "words of page N" (by the size of the page's picture), and never ends on a page of
+    `stuck`. `looked`: the pages it was given."""
+    from PIL import Image
+    state = SimpleNamespace(stuck=set(), looked=[])
+
+    async def looks(png, *_):
+        page = Image.open(io.BytesIO(png)).width - 400
+        state.looked.append(page)
+        if page in state.stuck:
+            await asyncio.sleep(60)
+        return f"words of page {page}\nand a second line", ocr_vision.OK
+    monkeypatch.setattr(document_reader, "_recognise", looks)
+    monkeypatch.setattr(document_reader, "RECOGNISE_S", 1.0)
+    monkeypatch.setattr(ocr_vision, "is_available", lambda: True)
+    return state
+
+
+def numbered(*kinds: str) -> bytes:
+    """`drawn`, with each page a little wider than the one before."""
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import RectangleObject
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(drawn(*kinds))))
+    for n, page in enumerate(writer.pages, 1):
+        page.mediabox = page.cropbox = RectangleObject((0, 0, 200 + n / 2, 300))
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+@MAC
+@pytest.mark.macos
+@pytest.mark.parametrize("kinds", ["#####", "N####", "N##N#"])
+async def test_a_scan_there_is_no_time_for_gives_its_pages_and_goes_on(ws, recogniser, kinds):  # noqa: F811
+    pages = numbered(*(k if k == "#" else "Native words on this page, enough to be a text" for k in kinds))
+    (ws / "scan.pdf").write_bytes(pages)
+    scans = [n for n, k in enumerate(kinds, 1) if k == "#"]
+    late = scans[2:]
+    recogniser.stuck = {late[0]}
+    with chat():
+        first = await read("scan.pdf")
+        assert all((f"words of page {n}\n" in first["content"]) is (n not in late) for n in scans)
+        assert first["ok"] and recogniser.looked == scans[:3]                       # one was begun, none after it
+        said = "s 4-5" if late == [4, 5] else "s 3-5" if late == [3, 4, 5] else " 5"
+        at = int(first["note"].rsplit("offset ", 1)[1].split()[0])
+        assert first["note"] == (f"Not read yet: the pictures or scans on page{said}. The time one call has for them "
+                                 f"was over; call read_file again with offset {at} to go on with them.")
+        lines = first["content"].splitlines(keepends=True)
+        assert lines[at].strip() == f"[page {late[0]}]"
+        recogniser.stuck, recogniser.looked = {late[-1]} if len(late) > 1 else set(), []
+        if len(late) > 1:                                                           # the same call again goes on as well
+            again = await read("scan.pdf")
+            assert f"words of page {late[0]}\n" in again["content"] and recogniser.looked == late
+            at, lines = int(again["note"].rsplit("offset ", 1)[1].split()[0]), again["content"].splitlines(keepends=True)
+            first, late = again, late[-1:]
+            recogniser.stuck, recogniser.looked = set(), []
+        other = await read("scan.pdf", offset=at + 1)                               # any other part: the text it has
+        assert other["note"] == first["note"] and recogniser.looked == []
+        second = await read("scan.pdf", offset=at)
+        assert recogniser.looked == late and "note" not in second                   # and none a second time
+        assert all(f"words of page {n}\n" in second["content"] for n in late)
+        whole = await read("scan.pdf")
+        assert recogniser.looked == late and "".join(lines[:at]) + second["content"] == whole["content"]
+
+
+@MAC
+@pytest.mark.macos
+async def test_a_page_that_came_too_late_to_be_looked_at_isnt_passed_over(ws, recogniser, monkeypatch):  # noqa: F811
+    real, frames = document_reader._frame, []
+
+    async def late(stream):
+        frames.append(1)
+        got = await real(stream)
+        if len(frames) == 1:
+            await asyncio.sleep(0.8)                        # of the one second for recognition
+        return got
+    monkeypatch.setattr(document_reader, "_frame", late)
+    recogniser.stuck = {1}
+    (ws / "scan.pdf").write_bytes(numbered(*"##"))
+    assert "Not read yet: the pictures or scans on pages 1-2." in (await read("scan.pdf"))["note"]
+
+
+@MAC
+@pytest.mark.macos
+async def test_the_same_call_again_goes_on_too_and_no_page_holds_up_the_rest(ws, recogniser):  # noqa: F811
+    (ws / "scan.pdf").write_bytes(numbered(*"###"))
+    recogniser.stuck = {1, 2}
+    with chat():
+        first = await read("scan.pdf")                      # its first page took all the time: passed over from now on
+        assert first["ok"] and "content" not in first and first["pages"] == 3
+        assert first["note"].startswith("No text was read yet from this PDF (") and "on pages 2-3. The" in first["note"]
+        assert "read from the pictures or scans on page 1." in first["note"]
+        second = await read("scan.pdf")
+        assert "on page 3. The" in second["note"]
+        third = await read("scan.pdf")
+        assert "words of page 3" in third["content"] and recogniser.looked == [1, 2, 3]
+        assert third["note"] == "No text was read from the pictures or scans on pages 1-2."
+
+
+async def test_a_frame_in_very_small_pieces_takes_its_own_size():
+    """Not the many times more that an object for each piece takes."""
+    import tracemalloc
+    size = 400_000
+
+    class Trickle:
+        async def readexactly(self, _):
+            return b"P" + struct.pack(">I", size)
+
+        async def read(self, _):
+            return bytes(bytearray(b"xx"))              # an object of its own each time
+    tracemalloc.start()
+    try:
+        letter, body = await document_reader._frame(Trickle())
+        assert (letter, bytes(body)) == (b"P", b"x" * size) and tracemalloc.get_traced_memory()[1] < 4 * size
+    finally:
+        tracemalloc.stop()
 
 
 @MAC
