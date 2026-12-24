@@ -158,7 +158,7 @@ def footprint(pid: int) -> int:
 
 async def _recognise(png: bytes | bytearray, ui_language: str | None, ocr_languages: str | None) -> tuple[str, str]:
     """A page the child asks about, read by this Mac. Only a PNG of a page's size goes to the recogniser."""
-    if png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
+    if len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
         return "", ocr_vision.ERROR
     width, height = struct.unpack(">II", png[16:24])
     if width * height > _MAX_PIXELS:
@@ -270,11 +270,16 @@ def _goes_on(text: str, listed: tuple[int, ...], late: tuple[int, ...]) -> int:
     return next((i for i, page in marks(text.splitlines(), listed) if page == late[0]), 0)
 
 
+def settled(doc: Document) -> Document:
+    """`doc` with its `late` pages as unread ones: another call would get no further, so none is asked for."""
+    return replace(doc, late=(), unread=tuple(sorted({*doc.unread, *doc.late})))
+
+
 async def read(kind: str, data: bytes, *, ui_language: str | None, ocr_languages: str | None,
                before: Document | None = None) -> Document:
     """The text of `data`, a document of `kind` (`KINDS`), or NotRead. `before`: what a call before this one gave of the
-    same bytes, with `late` pages: they are read now, and nothing it recognised is looked at again. So each call gets
-    further, by a page at least, and the lines before `before.goes_on` stay as they were."""
+    same bytes, with `late` pages: they are read now, and nothing it recognised is looked at again. The lines before
+    `before.goes_on` stay as they were. A call that gets no page further than `before` leaves none for later."""
     slots = _slots.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(AT_ONCE))
     answers = [*before.answers] if before else []
 
@@ -305,6 +310,8 @@ async def read(kind: str, data: bytes, *, ui_language: str | None, ocr_languages
         raise NotRead("unreadable") from None
     if not doc.late:
         return doc
+    if before and len(answers) == len(before.answers):
+        return settled(doc)
     goes_on = await asyncio.to_thread(_goes_on, doc.text, doc.listed, doc.late)
     return replace(doc, goes_on=goes_on, answers=tuple(answers))
 

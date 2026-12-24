@@ -1220,23 +1220,32 @@ async def _read_document(handle, head: bytes, info: os.stat_result, kind: str, p
     # the lines after the first one move then, so a call for any other part gets the text its offset counts in.
     if doc is not None and doc.late and (args.get("offset") or 0) in (0, doc.goes_on):
         doc, before = None, doc
+    why = ""
     if doc is None:
         most = document_reader.MAX_BYTES
         data = b"" if info.st_size > most else head + await asyncio.to_thread(handle.read, most + 1 - len(head))
         if info.st_size > most or len(data) > most:
             return {**out, "note": f"This {document_reader.KINDS[kind]} is too large to read ({size}; read_file reads "
                                    f"documents up to {_size_text(most)})."}
+        same = await asyncio.to_thread(last_read.version_of, data, info) == seen[1]   # not one saved in between
+        if not same:
+            before = None
         try:
             doc = await document_reader.read(kind, data, ui_language=languages[0], ocr_languages=languages[1],
                                              before=before)
         except document_reader.NotRead as exc:
             why = document_reader.why_not(kind, exc.code, size)
-            # its turn didn't come, stopped, or not possible here: nothing was learnt of the file, so it isn't read
-            return {"ok": False, "path": rel, "error": why} if exc.code in ("busy", "slow", "memory", "no_sandbox") else \
-                {**out, "note": why}
-        if await asyncio.to_thread(last_read.version_of, data, info) == seen[1]:    # not one saved in between
+            if before is None:
+                # its turn didn't come, stopped, or not possible here: nothing was learnt of the file, so it isn't read
+                return {"ok": False, "path": rel, "error": why} if exc.code in ("busy", "slow", "memory", "no_sandbox") \
+                    else {**out, "note": why}
+            # what the call before read is still there; only one whose turn didn't come is worth a third
+            why = f"This is what an earlier call read. {why} "
+            doc = before if exc.code == "busy" else document_reader.settled(before)
+            same = last_read.document(key) is before        # another call may have got further meanwhile
+        if same:
             last_read.keep_document(key, doc)
-    missing = document_reader.left_out(kind, doc)
+    missing = why + document_reader.left_out(kind, doc)
     if doc.pages:
         out["pages"] = doc.pages
     if not doc.text:

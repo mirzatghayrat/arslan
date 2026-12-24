@@ -1036,6 +1036,103 @@ async def test_a_page_that_came_too_late_to_be_looked_at_isnt_passed_over(ws, re
 
 @MAC
 @pytest.mark.macos
+@pytest.mark.parametrize("kinds", ["##", "N##"])
+async def test_a_second_call_that_reads_no_page_stops_asking_for_a_third(ws, recogniser, started, monkeypatch, kinds):  # noqa: F811
+    """The first picture comes after the time for recognition is over, each time."""
+    real, on = document_reader._frame, "1-2" if kinds == "##" else "2-3"
+
+    async def late(stream):
+        got = await real(stream)
+        await asyncio.sleep(0.3)
+        return got
+    monkeypatch.setattr(document_reader, "_frame", late)
+    monkeypatch.setattr(document_reader, "RECOGNISE_S", 0.2)
+    (ws / "scan.pdf").write_bytes(numbered(*(k if k == "#" else "Native words on this page, enough of them" for k in kinds)))
+    with chat():
+        first = await read("scan.pdf")
+        assert f"Not read yet: the pictures or scans on pages {on}." in first["note"] and "read_file again" in first["note"]
+        for _ in range(2):
+            again = await read("scan.pdf")
+            assert again["ok"] and again["note"].endswith(f"No text was read from the pictures or scans on pages {on}.")
+            assert "again" not in again["note"] and "yet" not in again["note"]
+            assert again.get("content") == first.get("content")
+        assert len(started) == 2 and recogniser.looked == []            # the third call has nothing left to try
+
+
+@MAC
+@pytest.mark.macos
+async def test_a_child_that_claims_pages_for_later_is_asked_twice_at_most(ws, monkeypatch, started):  # noqa: F811
+    (ws / "a.docx").write_bytes(DOCUMENTS["letter.docx"][0])
+    says = entry.frame(b"R", json.dumps({"text": "his words", "truncated": False, "of_chars": 9,
+                                         "pages": {"count": 1, "late": [1]}}).encode())
+    stand_in(monkeypatch, f"import sys; sys.stdin.buffer.read(20); sys.stdout.buffer.write({says!r}); sys.stdout.flush()")
+    with chat():
+        notes = [(await read("a.docx"))["note"] for _ in range(4)]
+    assert "read_file again" in notes[0] and not any("again" in note for note in notes[1:]) and len(started) == 2
+
+
+@MAC
+@pytest.mark.macos
+@pytest.mark.parametrize("ends", ["busy", "slow"])
+async def test_a_second_try_that_fails_still_gives_what_there_is(ws, recogniser, monkeypatch, ends):  # noqa: F811
+    (ws / "scan.pdf").write_bytes(numbered(*"####"))
+    recogniser.stuck = {3}
+    with chat():
+        first = await read("scan.pdf")
+        at = int(first["note"].rsplit("offset ", 1)[1].split()[0])
+        recogniser.stuck, places = set(), document_reader._slots[asyncio.get_running_loop()]
+        with monkeypatch.context() as failing:
+            if ends == "busy":
+                failing.setattr(document_reader, "WAIT", 0.2)
+                await places.acquire(), await places.acquire()
+            else:
+                failing.setattr(document_reader, "SECONDS", 0.05)
+            second = await read("scan.pdf")
+        assert second["ok"] and second["content"] == first["content"]
+        if ends == "busy":                                  # nothing was tried: the next call may still go on
+            places.release(), places.release()
+            assert "two other documents were being read" in second["note"] and second["note"].endswith(first["note"])
+            assert "words of page 4" in (await read("scan.pdf", offset=at))["content"]
+        else:
+            assert "wasn't read within" in second["note"] and "again" not in second["note"]
+            assert second["note"].endswith("No text was read from the pictures or scans on pages 3-4.")
+            assert (await read("scan.pdf"))["content"] == first["content"] and recogniser.looked == [1, 2, 3]
+
+
+async def test_a_failed_second_try_leaves_what_another_call_read_meanwhile(ws, monkeypatch):  # noqa: F811
+    (ws / "scan.pdf").write_bytes(numbered(*"##"))
+    some = document_reader.Document("some", pages=2, late=(1, 2))
+    more = document_reader.Document("some and more", pages=2)
+
+    async def reads(*_, before=None, **__):
+        if before is None:
+            return some
+        last_read._documents[next(iter(last_read._documents))] = more           # by the other call, just now
+        raise document_reader.NotRead("slow")
+    monkeypatch.setattr(document_reader, "read", reads)
+    with chat():
+        assert [(await read("scan.pdf"))["content"] for _ in range(3)] == ["some", "some", "some and more"]
+
+
+@MAC
+@pytest.mark.macos
+async def test_what_was_recognised_is_never_put_into_a_file_saved_since(ws, recogniser, monkeypatch):  # noqa: F811
+    (ws / "scan.pdf").write_bytes(numbered(*"###"))
+    recogniser.stuck = {2}
+    with chat():
+        await read("scan.pdf")
+        recogniser.stuck, recogniser.looked, real = set(), [], last_read.version
+
+        def version(fd):
+            seen = real(fd)
+            (ws / "scan.pdf").write_bytes(numbered(*"##"))              # saved just after its version was taken
+            return seen
+        monkeypatch.setattr(last_read, "version", version)
+        assert "words of page 1\n" in (await read("scan.pdf"))["content"] and recogniser.looked == [1, 2]
+
+
+@MAC
+@pytest.mark.macos
 async def test_the_same_call_again_goes_on_too_and_no_page_holds_up_the_rest(ws, recogniser):  # noqa: F811
     (ws / "scan.pdf").write_bytes(numbered(*"###"))
     recogniser.stuck = {1, 2}
@@ -1086,7 +1183,8 @@ async def test_an_answer_that_is_no_answer_is_a_document_not_read(ws, monkeypatc
                             {"of_chars": float("inf")}, {"of_chars": -1}, {"pages": {"count": float("inf")}},
                             {"pages": {"count": 1_000_001}}, {"pages": {"count": -1}},
                             {"pages": {"count": 3, "listed": [0]}}, {"pages": {"count": 3, "blank": [4]}},
-                            {"pages": {"count": 3, "unread": [2, 1]}}, {"pages": {"count": 3, "past": [2, 2]}})),
+                            {"pages": {"count": 3, "unread": [2, 1]}}, {"pages": {"count": 3, "past": [2, 2]}},
+                            {"pages": {"count": 3, "late": [2, 1]}})),
                         (entry.frame(b"R", json.dumps({**good, "pages": {"count": 3, "listed": [1, 3]}}).encode()), True)):
         stand_in(monkeypatch, f"import sys; sys.stdin.buffer.read(20); sys.stdout.buffer.write({says!r}); "
                               "sys.stdout.flush()")
@@ -1149,7 +1247,7 @@ async def test_only_a_picture_of_a_page_goes_to_the_recogniser(monkeypatch):
     head = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
     fine = head + (1000).to_bytes(4, "big") * 2
     assert await document_reader._recognise(fine, None, None) == ("words", "ok")
-    for bad in (b"GIF89a" + b"\0" * 40, head + (50_000).to_bytes(4, "big") * 2):
+    for bad in (b"GIF89a" + b"\0" * 40, head + (50_000).to_bytes(4, "big") * 2, head, fine[:23], b""):
         assert await document_reader._recognise(bad, None, None) == ("", "error")
     assert seen == [fine]
 
