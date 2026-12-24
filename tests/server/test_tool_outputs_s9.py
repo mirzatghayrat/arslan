@@ -66,7 +66,7 @@ async def test_read_file_pages_a_saved_output_without_widening_other_reads(ws): 
     path = tool_outputs.save("".join(f"line {i}\n" for i in range(100)), label="command")
     page = await file_tools.ReadFileExecutor().execute({"path": str(path), "offset": 10, "limit": 3})
     assert page["ok"] and page["content"] == "line 10\nline 11\nline 12\n"
-    assert page["total_lines"] == 100 and page["truncated"] is True
+    assert page["pages_read"] == "lines 11-13 of 100; offset 13 goes on" and page["truncated"] is True
     for bad_args in ({"offset": -1}, {"limit": 0}, {"limit": "3"}):
         bad = await file_tools.ReadFileExecutor().execute({"path": str(path), **bad_args})
         assert not bad["ok"], bad_args

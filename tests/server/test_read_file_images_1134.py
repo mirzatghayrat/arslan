@@ -351,7 +351,7 @@ async def test_a_noisy_image_is_kept_under_the_providers_size_limit(ws):  # noqa
         assert shown.size == (result["width"], result["height"])
 
 
-@pytest.mark.parametrize("data", [b"2026-12-03 started\n" + b"\0" * 3000 + b"2026-12-03 stopped\n",
+@pytest.mark.parametrize("data", [b"2026-12-03 started\n" + b"\0" * 1000 + b"2026-12-03 stopped\n",
                                   b"log line one\n\0\0\0\0log line two\n" * 50],
                          ids=["padded", "sprinkled"])
 async def test_a_log_with_nul_padding_still_reads_as_text(ws, data):  # noqa: F811

@@ -4,6 +4,8 @@ Reuses the same extraction internals as ingest (OCR-capable file parse) and the
 SSRF-guarded web fetch executor. Caps output to a configurable limit."""
 from __future__ import annotations
 
+import re
+
 from server.config import settings
 from server.services import ingest
 from server.services.input_formats import kind, read_structured, video_metadata
@@ -42,6 +44,7 @@ async def extract_text(
 ) -> tuple[str, bool]:
     """Return (text, truncated). Raises ValueError on fetch failure / private URL."""
     source_truncated = False
+    of_pages = 0
     preserve_source = False
     if url:
         # 🔒 SSRF: only via the guarded WebExtractExecutor (per-hop host revalidation).
@@ -79,7 +82,9 @@ async def extract_text(
                 text = await asyncio.to_thread(ingest._extract_file,
                     filename or "file.pdf", data, ui_language=language,
                     ocr_languages=languages)
-            text = _pdf_inventory(text, layer)
+                # a long scan: only its first pages were read (`_extract_file` says so in the text)
+                source_truncated = bool(note := ingest.pdf_page_plan(len(layer.pages))[1]) and note in text
+            text, of_pages = _pdf_inventory(text, layer), len(layer.pages)
             preserve_source = True
         else:
             text = ingest._extract_file(
@@ -97,18 +102,24 @@ async def extract_text(
 
     limit = settings.attach_extract_char_limit
     if len(text) > limit:
-        return text[:limit] + _cut_note(limit, len(text), page=data is None,
+        return text[:limit] + _cut_note(limit, len(text), _up_to_page(text[:limit], of_pages), page=data is None,
                                         readable=kind(filename or "") == "text"), True
     return text, source_truncated
 
 
-def _cut_note(kept: int, total: int, *, page: bool, readable: bool) -> str:
+def _up_to_page(kept: str, of_pages: int) -> str:
+    """", up to page 20 of 80" for a PDF's kept text: the last page marker in it (`PDFTextLayer.located_text`)."""
+    marks = [int(n) for n in re.findall(r"^\[page (\d+)\]$", kept, re.M) if int(n) <= of_pages]
+    return f", up to page {marks[-1]} of {of_pages}" if marks else ""
+
+
+def _cut_note(kept: int, total: int, where: str, *, page: bool, readable: bool) -> str:
     """D9 (v0.1.63): the model is told the attachment was cut, so it does not answer from the start
     as if it were all. A phone attachment's original is saved, and its message says where (the
     Bridge's "Attached from iPhone: name → path"); a window attachment is never stored. read_file
     reads text only (②Main's review of #302: a saved PDF, Word or Office file comes back as noise),
     so it is offered for a plain-text file alone."""
-    head = f"\n\n[Only the first {kept:,} of {total:,} characters of this {'page' if page else 'file'} are included"
+    head = f"\n\n[Only the first {kept:,} of {total:,} characters of this {'page' if page else 'file'} are included{where}"
     if page:
         return head + "; tell the user that only the beginning was read.]"
     if readable:

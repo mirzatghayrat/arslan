@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 import server.db.session as db_session
 from server.db.models import Base, Setting
+from server.orchestrator import context_window
 from server.registry import file_tools
 
 
@@ -57,11 +58,11 @@ async def test_read_file_returns_content(ws):
 
 async def test_read_file_truncates_and_says_so(ws):
     big = ws / "big.txt"
-    big.write_text("x" * (file_tools.MAX_READ_CHARS + 500))
+    big.write_text("x" * 40_500)
     out = await file_tools.ReadFileExecutor().execute({"path": "big.txt"})
     assert out["ok"] is True
     assert out["truncated"] is True
-    assert len(out["content"]) <= file_tools.MAX_READ_CHARS
+    assert len(out["content"]) <= context_window.current().result_chars
 
 
 async def test_read_file_outside_workspace_is_a_readable_refusal(ws):

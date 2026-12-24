@@ -17,6 +17,7 @@ import errno
 import base64
 import codecs
 import io
+import json
 import os
 import hashlib
 import secrets
@@ -55,7 +56,6 @@ from server.services.workspace_paths import (
 logger = logging.getLogger(__name__)
 
 THERE_NOW_CHARS = 2_000        # the lines a failed edit_file returns
-MAX_READ_CHARS = 40_000        # one file into context, tail-truncated
 MAX_ENTRIES = 400              # directory listing
 MAX_MATCHES = 60               # search hits
 MAX_SEARCH_FILE_BYTES = 2_000_000
@@ -595,6 +595,44 @@ def _shown_part(text: str, limit: int) -> tuple[str, bool]:
     return shown[:limit], True
 
 
+def _json_chars(text: str) -> int:
+    return len(json.dumps(text, ensure_ascii=False)) - 2
+
+
+def _pages_read(text: str, start: int, limit: int | None, about: dict) -> dict:
+    """read_file's result for the lines from `start` (from 0), `limit` of them: as many whole lines as one result holds
+    for this turn's model, so the result isn't cut again on its way there (`tool_loop`). `pages_read` says which part of
+    how much it is, and is there exactly when something was left out. The room is counted as the JSON it is sent as."""
+    from server.orchestrator import context_window
+    room = context_window.current().result_chars - len(json.dumps(about, ensure_ascii=False)) - 300     # `pages_read`
+    lines = text.splitlines(keepends=True)
+    stop = len(lines) if limit is None else min(len(lines), start + limit)
+    shown, end, left = [], start, room
+    while end < stop:
+        piece, cut = _shown_part(lines[end], left)
+        if cut or (size := _json_chars(piece)) > left:
+            break
+        shown.append(piece)
+        left -= size
+        end += 1
+    count, long = len(lines), not shown and end < stop
+    if long:                                    # not even one line fits: its start, and on with the next
+        piece, _ = _shown_part(lines[end], room)
+        while (size := _json_chars(piece)) > room:
+            piece, _ = _shown_part(lines[end], len(piece) * room // size)
+        shown, end = [piece], end + 1
+        part = (f"the start of line {end} of {count}, which has {len(lines[start].splitlines()[0]):,} characters: "
+                f"read_file can't show the rest of it{'' if about.get('masked') else ', a command can'}")
+    elif start and start >= count:
+        part = f"nothing: line {count} is the last"
+    else:
+        part = f"lines {start + 1}-{end} of {count}"
+    if end < count:
+        part += f"; offset {end} goes on"
+    cut = long or end < count
+    return {**about, **({"pages_read": part} if start or cut else {}), "content": "".join(shown), "truncated": cut}
+
+
 def _line_of(text: str, at: int) -> int:
     """The line (from 0, as read_file's `offset` counts them) that position `at` is on."""
     return len((text[:at] + "x").splitlines()) - 1
@@ -1020,20 +1058,11 @@ class ReadFileExecutor:
         else:
             text, about = _decode_text(raw, head)                    # #1141
         offset, limit = args.get("offset"), args.get("limit")
-        if offset is not None or limit is not None:
-            if (offset is not None and (type(offset) is not int or offset < 0)) or \
-                    (limit is not None and (type(limit) is not int or limit < 1)):
-                return {"ok": False, "error": "offset must be an integer >= 0 and limit an integer >= 1"}
-            lines = text.splitlines(keepends=True)
-            start = offset or 0
-            end = len(lines) if limit is None else start + limit
-            page, truncated = _shown_part("".join(lines[start:end]), MAX_READ_CHARS)
-            return {"ok": True, "path": _home_rel(path), "content": page,
-                    "offset": start, "lines_returned": len(lines[start:end]), "total_lines": len(lines),
-                    "truncated": truncated or end < len(lines), **about}
-        content, truncated = _shown_part(text, MAX_READ_CHARS)
-        return {"ok": True, "path": _home_rel(path),
-                "content": content, "truncated": truncated, **about}
+        if (offset is not None and (type(offset) is not int or offset < 0)) or \
+                (limit is not None and (type(limit) is not int or limit < 1)):
+            return {"ok": False, "error": "offset must be an integer >= 0 and limit an integer >= 1"}
+        # off the loop: the lines of the whole file are counted
+        return await asyncio.to_thread(_pages_read, text, offset or 0, limit, {"ok": True, "path": rel, **about})
 
 
 def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set, apps: list[Path]) -> dict | None:
