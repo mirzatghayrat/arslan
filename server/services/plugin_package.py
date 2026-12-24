@@ -720,35 +720,40 @@ async def install(candidate: dict, prepared: dict, keys: dict, owner_id: str = "
         "warn" if any(s["scan"]["level"] != "clean" for s in prepared["skills"]) else "clean")
     if prepared.get("hook_rows"):       # HOOK-1: every hook as its card showed it, kept on its row (none runs)
         candidate = {**candidate, "hooks": prepared["hooks"], "hook_rows": prepared["hook_rows"]}
-    async with db_session.AsyncSessionLocal() as db:
-        db.add(CapabilitySource(
-            id=source_id, owner_id=owner_id, kind="plugin", name=str(candidate.get("name"))[:120],
-            candidate_id=str(candidate.get("id"))[:300], source_url=candidate.get("source_url"),
-            repo=candidate.get("repo"), version=untrusted.clean_name(manifest.get("version") or prepared["commit"][:12], 80),
-            commit_sha=prepared["commit"], license_spdx=spdx, license_path=read_from, stars=candidate.get("stars"),
-            pushed_days=candidate.get("pushed_days"), checked_at=now, runtime="plugin",
-            needs={"keys": card_fields(prepared)["keys"], "network": None}, grants={}, candidate=candidate,
-            scan={"level": worst, "findings": [f for s in prepared["skills"] for f in s["scan"]["findings"]]},
-            files=prepared["files"], state="proposed", created_at=now))
-        await db.commit()
     done: list[str] = []
     written: list[str] = []
     tools: list[str] = []
     waiting: list[str] = []
 
     async def failed(result: dict) -> dict:
+        async with db_session.AsyncSessionLocal() as db:        # unfinished again, should the server die in here
+            await db.execute(update(CapabilitySource).where(CapabilitySource.id == source_id).values(state="proposed"))
+            await db.commit()
         # The skills by their rows, not `written`: a stop right after a row commits never reaches the list.
         await _undo([*done, *[child.id for child in await _children(source_id) if child.id not in done]],
                     await _skill_keys(source_id))
         discard(prepared)
         async with db_session.AsyncSessionLocal() as db:
             row = await db.get(CapabilitySource, source_id)
+            if row is None:                     # stopped before it was stored
+                return result
             row.state, row.error = "failed", f"{result.get('part')}: {result.get('stage') or result['state']}"[:1000]
             await db.commit()
         return {**result, "source_id": source_id}
 
     part_name = str(candidate.get("name"))
     try:
+        async with db_session.AsyncSessionLocal() as db:
+            db.add(CapabilitySource(
+                id=source_id, owner_id=owner_id, kind="plugin", name=str(candidate.get("name"))[:120],
+                candidate_id=str(candidate.get("id"))[:300], source_url=candidate.get("source_url"),
+                repo=candidate.get("repo"), version=untrusted.clean_name(manifest.get("version") or prepared["commit"][:12], 80),
+                commit_sha=prepared["commit"], license_spdx=spdx, license_path=read_from, stars=candidate.get("stars"),
+                pushed_days=candidate.get("pushed_days"), checked_at=now, runtime="plugin",
+                needs={"keys": card_fields(prepared)["keys"], "network": None}, grants={}, candidate=candidate,
+                scan={"level": worst, "findings": [f for s in prepared["skills"] for f in s["scan"]["findings"]]},
+                files=prepared["files"], state="proposed", created_at=now))
+            await db.commit()
         for connection in prepared["connections"]:
             part_name = connection["candidate"]["name"]
             part = {**connection["candidate"], "id": f"plugin:{source_id}:{part_name}"}
@@ -771,6 +776,11 @@ async def install(candidate: dict, prepared: dict, keys: dict, owner_id: str = "
             row.state, row.installed_at = "installed", datetime.utcnow()
             row.test = {**(row.test or {}), "ok": True, "stage": "parts", "at": datetime.utcnow().isoformat() + "Z"}
             stopped = row.test.get("stopped")
+            if not stopped:                     # every part was off until now: they go on with the whole, or not at all
+                on = [child.mcp_server_id for child in await _children(source_id)
+                      if child.mcp_server_id and not (child.test or {}).get("needs_sign_in")]
+                await db.execute(update(MCPServer).where(MCPServer.id.in_(on)).values(host_allowed=True))
+                await db.execute(update(SkillPack).where(SkillPack.source_id == source_id).values(enabled=True))
             await db.commit()
         if stopped:                             # the parts that went in after the stop stop with the rest
             await _switch_parts(source_id, False)
@@ -835,14 +845,20 @@ async def remove(source_id: str) -> bool:
 
 async def finish_interrupted() -> None:
     """At boot, before any server starts. A plain Quit kills the server, so an install it cut short ran no undo: its
-    row is still `proposed`, its finished parts are on, and only a group's switch and delete reach them, which a row
-    that never finished doesn't have. They go now. One that can't is tried again at the next boot, and until then its
-    parts are off: they're switched off first, in one commit, before the supervisor reads them."""
+    row is still `proposed`, and only a group's switch and delete reach a plugin's finished parts, which a row
+    that never finished doesn't have. They go now, and so does a server of its own (`capability_install.undo`). One
+    that can't is tried again at the next boot, and until then it is off, a plugin's parts too: they're switched off
+    first, in one commit, before the supervisor reads them."""
     async with db_session.AsyncSessionLocal() as db:
-        ids = (await db.execute(select(CapabilitySource.id).where(CapabilitySource.kind == "plugin",
-                                                                  CapabilitySource.state == "proposed"))).scalars().all()
-    for source_id in ids:
+        rows = (await db.execute(select(CapabilitySource).where(CapabilitySource.state == "proposed"))).scalars().all()
+    for row in rows:
+        source_id = row.id
+        if row.kind == "mcp" and parent_of(row.candidate_id):
+            continue                            # it goes with its plugin
         try:
+            if row.kind != "plugin":
+                await capability_install.undo(source_id)
+                continue
             servers = [child.mcp_server_id for child in await _children(source_id) if child.mcp_server_id]
             async with db_session.AsyncSessionLocal() as db:
                 await db.execute(update(MCPServer).where(MCPServer.id.in_(servers)).values(host_allowed=False))
@@ -854,7 +870,7 @@ async def finish_interrupted() -> None:
                 row.state, row.error = "failed", "interrupted"
                 await db.commit()
         except Exception as exc:  # noqa: BLE001 — never a reason to stop the boot, or the next one
-            logger.warning("a plugin install cut short was not undone at boot (%s): %s", source_id, exc)
+            logger.warning("an install cut short was not undone at boot (%s): %s", source_id, exc)
 
 
 async def hooks_added(source_id: str, event: str, code: str = "hooks") -> None:

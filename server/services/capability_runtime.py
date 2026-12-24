@@ -47,7 +47,7 @@ PINS = {
                 "node-v24.21.0-darwin-arm64", ("bin/node", "bin/npm")),
 }
 
-_locks: dict[str, asyncio.Lock] = {}
+_getting: dict[str, asyncio.Future] = {}       # one download of each at a time
 
 
 class RuntimeFailure(Exception):
@@ -107,34 +107,41 @@ async def _download(url: str, out: Path) -> str:
 
 
 async def ensure(name: str) -> Path:
-    """The runtime's main binary, downloading and verifying it on first need."""
+    """The runtime's main binary, downloading and verifying it on first need. The download is shared, and goes on when
+    the call that wanted it is cut (v0.1.69: what comes before a card has a limit), so the next one finds it."""
     if name not in PINS:
         raise RuntimeFailure("unknown_runtime", name)
     if not available():
         raise RuntimeFailure("unsupported_platform", f"{platform.system()} {platform.machine()}")
-    lock = _locks.setdefault(name, asyncio.Lock())
-    async with lock:
-        if ready(name):
-            return binary(name)
-        pin = PINS[name]
-        root().mkdir(parents=True, exist_ok=True)
-        part = root() / f".{pin.name}-{pin.version}.tar.gz.part"
-        try:
-            got = await _download(pin.url, part)
-            if got != pin.sha256:
-                raise RuntimeFailure("checksum_mismatch", f"{pin.name} {pin.version}: {got}")
-            staging = root() / f".{pin.name}-{pin.version}.staging"
-            shutil.rmtree(staging, ignore_errors=True)
-            staging.mkdir()
-            with tarfile.open(part, "r:gz") as archive:
-                archive.extractall(staging, members=list(_safe_members(archive, staging)))  # noqa: S202 — members checked
-            shutil.rmtree(home(name), ignore_errors=True)
-            staging.rename(home(name))
-        except httpx.HTTPError as exc:
-            raise RuntimeFailure("download_failed", type(exc).__name__) from exc
-        finally:
-            part.unlink(missing_ok=True)
-        if not ready(name):
-            raise RuntimeFailure("archive_unexpected", f"{pin.name}: {pin.binaries} not found")
-        logger.info("runtime %s %s ready", pin.name, pin.version)
+    getting = _getting.get(name)
+    if getting is None or getting.done():
+        getting = _getting[name] = asyncio.ensure_future(_get(name))
+        getting.add_done_callback(lambda done: None if done.cancelled() else done.exception())      # it may be nobody's
+    return await asyncio.shield(getting)
+
+
+async def _get(name: str) -> Path:
+    if ready(name):
         return binary(name)
+    pin = PINS[name]
+    root().mkdir(parents=True, exist_ok=True)
+    part = root() / f".{pin.name}-{pin.version}.tar.gz.part"
+    try:
+        got = await _download(pin.url, part)
+        if got != pin.sha256:
+            raise RuntimeFailure("checksum_mismatch", f"{pin.name} {pin.version}: {got}")
+        staging = root() / f".{pin.name}-{pin.version}.staging"
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir()
+        with tarfile.open(part, "r:gz") as archive:
+            archive.extractall(staging, members=list(_safe_members(archive, staging)))  # noqa: S202 — members checked
+        shutil.rmtree(home(name), ignore_errors=True)
+        staging.rename(home(name))
+    except httpx.HTTPError as exc:
+        raise RuntimeFailure("download_failed", type(exc).__name__) from exc
+    finally:
+        part.unlink(missing_ok=True)
+    if not ready(name):
+        raise RuntimeFailure("archive_unexpected", f"{pin.name}: {pin.binaries} not found")
+    logger.info("runtime %s %s ready", pin.name, pin.version)
+    return binary(name)

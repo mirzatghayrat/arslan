@@ -60,6 +60,12 @@ describe("the line under a reply", () => {
     expect(lines()).toEqual([]);
   });
 
+  it("says a capability is being added, not that it runs", () => {
+    history([{ ...RUNNING, command: "excel-mcp-server 1.1.2", adding: true }]);
+    show();
+    expect(lines()).toEqual(["excel-mcp-server 1.1.2· capabilityList.import_adding"]);
+  });
+
   it("says how each one was stopped", () => {
     const t = (key: string) => key;
     const by = (stopped_by: UnfinishedCommand["stopped_by"]) => endedLine({ ...LIMIT, state: "stopped", stopped_by }, t);

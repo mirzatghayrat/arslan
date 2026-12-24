@@ -39,6 +39,11 @@ settled for good:
 functions: its task carries what its call says of the run (`Task.about`) and tells its end in the call's own words
 (`_outcome`). Its own limit stays, and the copy it runs on goes with it.
 
+So is adding a capability, from the user's yes on (`capability_flow.propose`; `Task.adds`). It keeps no log, so what
+it says is what its call would have said, and the names and texts in that from outside are shown framed (`_words`).
+Stopped, or cut by a quit or a crash, it adds nothing: the installation undoes itself, at the latest at the next start
+(`plugin_package.finish_interrupted`), and only then is its end told.
+
 Never handed back: a goal's own check (`goal_checks`). The host runs it, not the model, and its verdict is how it
 ended; it is stopped, its output kept, at `terminal_exec.DEFAULT_TIMEOUT_S`.
 
@@ -203,7 +208,9 @@ class Task:
     cwd: str
     run_id: int | None
     unattended: bool
-    tool: str = "run_command"        # or `verify`, a project's check (`project_verify.run`)
+    tool: str = "run_command"        # or `verify` (`project_verify.run`), or `propose_capability` (`adds`)
+    source_id: str | None = None     # `adds`: the capability's row, which says at the next start how it ended
+    capability: dict | None = None   # `adds`: how it ended, as the window's line about a capability shows it
     about: dict = field(default_factory=dict)       # what `verify` says of its run before it starts, for `facts`
     log: Log = field(default_factory=Log)
     origin: str = "model"            # model (run_in_background) | moved (handed back after the wait)
@@ -268,6 +275,11 @@ class Task:
                 **({"net_reached": sorted(self.net.reached)} if self.net is not None else {}), **about}
 
     @property
+    def adds(self) -> bool:
+        """The installation of a capability, after its card."""
+        return self.tool == "propose_capability"
+
+    @property
     def ran_s(self) -> float | None:
         """How long it ran; None while it runs, and where nobody saw its end."""
         return round(self.ended - self.started, 1) if self.ended is not None and self.state not in ACTIVE else None
@@ -289,7 +301,17 @@ class Task:
                 "started": self.started, "ended": self.ended, "unattended": self.unattended,
                 "stops_at": deadline, "ran_s": round((self.ended or now) - self.started, 1),
                 "log": str(self.log.path) if self.log.path else None,
-                "last_lines": self.log.tail_text() if self.state not in ACTIVE else None}
+                "last_lines": self.log.tail_text() if self.state not in ACTIVE else None, **_adding(self),
+                **_added(self)}
+
+
+def _adding(task: Task) -> dict:
+    """For the window, which says "adding" where it says "running" of a command."""
+    return {"adding": True} if task.adds else {}
+
+
+def _added(task: Task) -> dict:
+    return {"capability": task.capability} if task.capability else {}
 
 
 _tasks: dict[str, Task] = {}
@@ -354,6 +376,8 @@ def _row(task: Task) -> dict | None:
         row["in_call"] = True
     if task.offline:
         row["offline"] = task.mode
+    if task.adds:
+        row["adds"] = task.source_id
     return row if task.state in ACTIVE else row | {key: getattr(task, key) for key in ENDED}
 
 
@@ -465,6 +489,8 @@ async def _tell_left(row: dict) -> None:
         task.mode, task.offline = row.get("offline"), bool(row.get("offline"))
         for key in ENDED:
             setattr(task, key, row.get(key))
+        if "adds" in row:
+            await _tell_added(db, task, row["adds"])
         if row.get("log") and (log := tool_outputs.outputs_dir() / row["log"]).is_file():
             task.log.path = log
         ends = (await db.execute(select(ArslanMessage.background_end).where(
@@ -478,6 +504,24 @@ async def _tell_left(row: dict) -> None:
         if step is not None:
             _put(step, fact(task))
             await db.commit()
+
+
+async def _tell_added(db, task: Task, source_id: str) -> None:
+    """How an installation the last start left ended: by its row, once what was unfinished has been undone."""
+    from server.db.models import CapabilitySource
+    task.tool = "propose_capability"
+    source = await db.get(CapabilitySource, source_id)
+    if source is not None and source.state == "installed":
+        test = source.test or {}
+        waits = bool(test.get("needs_sign_in"))
+        task.state, task.stopped_by, task.exit_code = "exited", None, 0
+        task.outcome = {"needs_sign_in": True} if waits else {}
+        task.capability = {"state": "needs_sign_in" if waits else "on", "source_id": source_id, "name": source.name,
+                           "tools": len(test.get("tools") or [])}
+    elif task.state == "exited" and task.exit_code:
+        task.outcome = {"error": (source.error if source is not None else None) or "it did not pass"}
+    elif task.stopped_by == "app_gone":
+        task.stopped_by = "next_start"
 
 
 def _same(told: dict | None, row: dict) -> bool:
@@ -520,9 +564,8 @@ def beside(tool: str, conversation_id: str | None) -> dict | None:
     task = _alone.get(conversation_id or "")
     if task is None or tool in STARTS_NOTHING or task.future is None or task.future.done():
         return None
-    which = f"{task.id} (`{task.summary}`)" if task.summary else task.id
     return {"ok": False, "executed": False, "external": False, "code": "command_running",
-            "error": f"not started: {which} is still running, and while it does nothing else starts in this "
+            "error": f"not started: {_which(task)} is still running, and while it does nothing else starts in this "
                      f"conversation, because {ALONE[task.alone]}. Look at it with the process tool, or stop it there "
                      "if it isn't needed; then call this again."}
 
@@ -530,6 +573,14 @@ def beside(tool: str, conversation_id: str | None) -> dict | None:
 def started_result(task: Task, *, wait: int, moved: bool) -> dict:
     """What the call returns once its command runs in the background."""
     from server.services import terminal_exec
+    if task.adds:
+        return {"ok": True, "background_task": task.id, "state": "running", "handed_back": moved, "adding": task.command,
+                "note": f"The user said yes, and it (`adding`) is still being added after {wait} s. That goes on in the "
+                        f"background, as {task.id}: it is installed, scanned and tried before it is switched on, so it "
+                        "isn't available yet. Don't say it is added, and don't propose it again. If the next step needs "
+                        "it, wait for it with the process tool (action wait); you'll get a message when it ends. "
+                        "Stopping it (action stop) adds nothing.",
+                "summary": f"adding `{brief(task.command)}` in the background ({task.id})"}
     so_far = ""
     if moved and task.log.path is not None and task.log.path.is_file():
         try:
@@ -647,7 +698,8 @@ def to_background(task: Task, *, moved: bool) -> None:
     _tasks[task.id] = task
     task.future.add_done_callback(lambda _f: _ending(task))
     try:
-        task.log.spill()
+        if not task.adds:
+            task.log.spill()
     except OSError as exc:      # its log stays in memory (head and tail), shown in the end note
         logger.warning("background task %s: its log couldn't be written (%s)", task.id, type(exc).__name__)
     try:
@@ -663,7 +715,8 @@ def fact(task: Task) -> dict | None:
     if task.erased or task.state == "exited" or task.stopped_by == "model":
         return None
     return {"id": task.id, "command": task.summary, "state": "running" if task.state in ACTIVE else task.state,
-            "stopped_by": task.stopped_by, "exit_code": None, "started": task.started, "ran_s": task.ran_s}
+            "stopped_by": task.stopped_by, "exit_code": None, "started": task.started, "ran_s": task.ran_s,
+            **_adding(task)}
 
 
 def cut(task: Task, state: str, *, by: str | None = None) -> dict | None:
@@ -802,6 +855,8 @@ def _outcome(task: Task, result: dict) -> dict:
         from server.services import project_verify
         return {key: value for key, value in result.items()
                 if key not in project_verify.IN_CALL_ONLY and value is not None}
+    if task.adds:
+        return {key: value for key, value in result.items() if key not in ("ok", "refresh")}
     return {key: result[key] for key in OUTCOME if result.get(key) is not None}
 
 
@@ -823,6 +878,8 @@ async def _tell(task: Task) -> None:
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
         task.outcome = _outcome(task, result)
+        if task.adds:
+            task.state, task.exit_code = "exited", 0 if result.get("ok") or result.get("needs_sign_in") else 1
     task.log.close()
     # Rule 4: a `wait` that is on it now returns this end to the model, so no message says it again, once that run has
     # answered (`over`)
@@ -838,8 +895,9 @@ async def _tell(task: Task) -> None:
     _changed(task.conversation_id)
     from server.services import checkpoints
     try:
-        # The folder changes its whole life may have made (undo), while its run is live; `verify` writes only its copy
-        if task.run_id is not None and task.tool != "verify":
+        # The folder changes its whole life may have made (undo), while its run is live; `verify` writes only its copy,
+        # and an installation only Arslan's own folders
+        if task.run_id is not None and task.tool == "run_command":
             await checkpoints.note_command(task.run_id, task.cwd, task.started, task.ended, task.command)
     except Exception:  # noqa: BLE001 — never stops the note
         logger.warning("background task %s: its window wasn't noted", task.id, exc_info=True)
@@ -906,7 +964,7 @@ def forget(gone: Callable[[int | None], bool]) -> None:
     One still running stays, so it can be seen and stopped, and one whose end is being told until that is done (`_ended`)."""
     for task in [task for task in _tasks.values() if gone(task.run_id) and task.state not in ACTIVE]:
         task.erased, task.note, task.left_note, task.log.path = True, None, None, None
-        task.outcome, task.left = {}, {}
+        task.outcome, task.left, task.capability = {}, {}, None
         task.log.discard()
         if not task.going:
             del _tasks[task.id]
@@ -918,7 +976,48 @@ def _given(task: Task, by: str) -> str:
     return "the check's own limit" if task.tool == "verify" else f"the timeout_s {by}"
 
 
+def _said_outside(task: Task) -> dict:
+    """What the outcome of an installation says in words from outside: names, a program's error."""
+    return {key: value for key, value in task.outcome.items()
+            if value and (isinstance(value, list) or key in ("skill", "detail"))}
+
+
+def _words(task: Task) -> str:
+    """The same, one a line."""
+    return "\n".join(f"{key}: {', '.join(map(str, value)) if isinstance(value, list) else value}"
+                     for key, value in _said_outside(task).items())
+
+
+def _tail(task: Task) -> str:
+    return _words(task) if task.adds else task.log.tail_text()
+
+
+def _how_adding_ended(task: Task) -> str:
+    ran = _duration(task.ended - task.started) if task.ended is not None else None
+    after = f", after {ran}" if ran else ""
+    if task.state == "exited" and task.erased:
+        return f"it ended{after}"
+    if task.state == "exited" and task.exit_code:
+        return f"it isn't on: {task.outcome.get('error')}{after}"
+    if task.state == "exited":
+        return ("it was added, but it stays off until the user signs in to it" if task.outcome.get("needs_sign_in") is True
+                else "it was added, tested and switched on") + after
+    if ran is None:
+        return "Arslan stopped while it was being added, and nothing was added"
+    if task.state == "stopped":
+        return f"{_who_stopped(task)} after {ran}, and nothing was added"
+    return f"it couldn't be added, after {ran}, and nothing of it stays"
+
+
+def _who_stopped(task: Task) -> str:
+    return {"user": "the user stopped it", "model": "you stopped it",
+            "run_end": "it was stopped with the turn that started it",
+            "app_quit": "it was stopped when Arslan closed,"}.get(task.stopped_by or "", "it was stopped")
+
+
 def how_it_ended(task: Task) -> str:
+    if task.adds:
+        return _how_adding_ended(task)
     if task.ended is None:      # the server's end isn't known, so no length: the Mac may have been off meanwhile
         since = time.strftime("%Y-%m-%d %H:%M", time.localtime(task.started))
         return ("it was still running when Arslan stopped, and it was stopped when Arslan started again. "
@@ -927,10 +1026,7 @@ def how_it_ended(task: Task) -> str:
                 f"finished, or left something running. It had started at {since}")
     ran = _duration((task.ended or time.time()) - task.started)
     if task.state == "stopped":
-        who = {"user": "the user stopped it", "model": "you stopped it",
-               "run_end": "it was stopped with the turn that started it",
-               "app_quit": "it was stopped when Arslan closed,"}.get(task.stopped_by or "", "it was stopped")
-        return f"{who} after {ran}"
+        return f"{_who_stopped(task)} after {ran}"
     if task.state == "time_limit" and task.hour:
         return (f"it was stopped at its time limit ({_duration(task.limit_s)}), which every command that runs alone "
                 "has")
@@ -995,6 +1091,8 @@ def left_told(result: dict, *, logged: bool) -> str | None:
 
 
 def ended_note(task: Task) -> str:
+    if task.adds:
+        return f"Adding {_which(task)}: {how_it_ended(task)}." + (f" {ERASED}" if task.erased else "")
     if task.erased:
         return f"Background command {task.id}: {how_it_ended(task)}. {ERASED}"
     whole = "Its whole output" if task.ended is not None else "What it printed until then"
@@ -1003,10 +1101,13 @@ def ended_note(task: Task) -> str:
     from server.services import terminal_exec
     off = terminal_exec.ran_offline(task.facts)     # v0.1.69: said however it ended and whatever it printed
     fact = f"{off}." if off and off not in (task.note or "") else None
-    named = f"{task.id} (`{task.summary}`)" if task.summary else task.id
     said = "".join(f" {told}" for told in (fact, task.note, task.left_note) if told)
     kind = "Command" if task.in_call else "Background command"      # one its call still waited for, in a crash
-    return f"{kind} {named}: {how_it_ended(task)}.{said} {where}"
+    return f"{kind} {_which(task)}: {how_it_ended(task)}.{said} {where}"
+
+
+def _which(task: Task) -> str:
+    return f"{task.id} (`{task.summary}`)" if task.summary else task.id
 
 
 #: In place of a background command's own words, once its run's details were erased.
@@ -1025,12 +1126,12 @@ def _duration(seconds: float) -> str:
 def _online(task: Task) -> bool:
     """Whether its output counts as outside content, as its own call's result would."""
     from server.orchestrator import untrusted
-    return untrusted.counts_as_external(task.tool, {"command": task.command}, task.facts)
+    return task.adds or untrusted.counts_as_external(task.tool, {"command": task.command}, task.facts)
 
 
 def _framed(task: Task, text: str) -> str:
     from server.orchestrator import untrusted
-    web = untrusted.from_the_web(task.tool, {"command": task.command}, task.facts)
+    web = task.adds or untrusted.from_the_web(task.tool, {"command": task.command}, task.facts)
     return untrusted.wrap_external(text) if web else untrusted.wrap_tool_output(text)
 
 
@@ -1040,7 +1141,7 @@ async def _post(task: Task, note: str, tail: str | None = None) -> None:
     from server.orchestrator import memory, untrusted
     from server.services import run_registry
     from server.ws import protocol
-    tail = task.log.tail_text() if tail is None else tail
+    tail = _tail(task) if tail is None else tail
     shown = f"{note}\n\n```\n{tail}\n```" if tail else note
     if _online(task):
         # Review round 1: framed as a job's result is (S64-0b), so a later turn, and a summary folding it, count it
@@ -1061,7 +1162,8 @@ def ended_record(task: Task) -> dict:
     """The program's own record of how a task ended, as the window's quiet line shows it (never model text)."""
     return {"id": task.id, "run_id": task.run_id, "command": task.summary, "state": task.state, "exit_code": task.exit_code,
             "stopped_by": task.stopped_by, "started": task.started, "ran_s": task.ran_s,
-            "log": str(task.log.path) if task.log.path else None}
+            "log": str(task.log.path) if task.log.path else None,
+            **_adding(task), **_added(task)}
 
 
 def _idle(conversation_id: str) -> bool:
@@ -1072,6 +1174,8 @@ def _idle(conversation_id: str) -> bool:
 #: What a woken turn is to do. For the model only: the job's goal, which the window shows, is `command_ended_goal`.
 WOKEN = ("A background command ended. Look at how it went and tell the user briefly; start nothing again unless the user "
          "asked for it to keep running.")
+WOKEN_ADDED = ("Adding a capability ended. Tell the user briefly how it went. If it is on, the step it was added for can be "
+               "done now.")
 
 
 async def _wake(task: Task, note: str) -> None:
@@ -1079,15 +1183,21 @@ async def _wake(task: Task, note: str) -> None:
     (it is inside a job), so its end wakes nothing. One a restart takes before it began is not told of: the command's
     end is, already."""
     from server.services import background_jobs, runtime_messages
-    tail = task.log.tail_text()
+    tail = _tail(task)
     if tail:
         note = f"{note}\n\nIts last lines:\n{_framed(task, tail)}"
     try:
         goal = runtime_messages.render("command_ended_goal", await runtime_messages.selected_locale())
-        await background_jobs.start(task.conversation_id, goal, [], outside_seen=_online(task), aside=f"{WOKEN}\n\n{note}",
+        await background_jobs.start(task.conversation_id, goal, [], outside_seen=_online(task), aside=f"{WOKEN_ADDED if task.adds else WOKEN}\n\n{note}",
                                     by_run=task.run_id, wait_told=False)
     except Exception:  # noqa: BLE001 — the note is posted; the user's next message reads it
         logger.warning("background task %s: no turn was woken", task.id, exc_info=True)
+
+
+def added(conversation_id: str | None, since: float) -> set[str]:
+    """The installations handed back here that switched something on since then: a turn's tools are read again."""
+    return {task.id for task in for_conversation(conversation_id)
+            if task.adds and task.state == "exited" and task.exit_code == 0 and task.ended >= since}
 
 
 def _prune(conversation_id: str) -> None:
@@ -1192,18 +1302,23 @@ def announce(conversation_id: str | None, run_id: int | None = None, *, since: f
         ran = time.time() - task.started
         if task.run_id not in (None, run_id) and run_registry.get(task.run_id) is not None:
             continue
-        which = f"{task.id} (`{task.summary}`)" if task.summary else task.id
+        which = f"{'Adding' if task.adds else 'Command'} {_which(task)}"
         if task.state not in ACTIVE:
             unread = since is not None and (task.said_at is None or task.said_at >= since)
             if unread and run_id not in task.heard and task.stopped_by not in SILENT:
                 task.heard.add(run_id)
-                said.append(f"Command {which} isn't running any more: {how_it_ended(task)}. Read what it printed "
+                said.append(f"{which} isn't running any more: {how_it_ended(task)}. Read what it printed "
                             "(process, action read) before you say how it went.")
             continue
         if task.announced or task.state != "running" or ran < ANNOUNCE_S:
             continue
         task.announced = True
-        said.append(f"Command {which} started {_duration(ran)} ago and is still running. Wait for it (process, "
+        if task.adds:
+            said.append(f"{which} started {_duration(ran)} ago and is still going on. Wait for it (process, action "
+                        "wait) if the next step needs it. Until it ends, don't say it is added: say it is still being "
+                        "added.")
+            continue
+        said.append(f"{which} started {_duration(ran)} ago and is still running. Wait for it (process, "
                     "action wait) if you need its result, or stop it if it isn't needed. Until it ends, don't say it "
                     "is done: say it is still running.")
     return said
@@ -1220,6 +1335,11 @@ def read(task: Task) -> dict:
         out |= {"ended": how_it_ended(task), **task.outcome}
         if task.outcome.pop("net_refused", None):       # for one card (`tool_execute`), as after a foreground run
             out |= {"net_refused_by": task.command, "net_unread": task.alone == "unread"}
+    if task.adds:
+        if task.state in ACTIVE:
+            return out | {"note": "It is still being added, and isn't available yet."}
+        return {key: value for key, value in out.items() if key not in ("installed", "added", "log", "sandbox", *(
+            _said_outside(task)))} | {"output": _words(task)}
     path = task.log.path
     if path is None:
         # #1275: its log couldn't be written; what it printed is kept in memory (its head and its end), as the moved

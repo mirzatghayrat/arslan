@@ -3,6 +3,7 @@ import { Square, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { backgroundTasksApi, isRunning, type BackgroundTask, type BackgroundTaskList } from "../api/backgroundTasks";
 import type { BackgroundEnd, UnfinishedCommand } from "../api/client.types";
+import CapabilityResultLine, { shownResult } from "./capabilities/CapabilityResultLine";
 import DotMark from "./kit/DotMark";
 import { usePickerPlacement } from "./models/ConversationModelChip";
 
@@ -19,8 +20,8 @@ export function duration(seconds: number): string {
   return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
 }
 
-export function endedLine(task: Pick<BackgroundEnd | UnfinishedCommand, "state" | "exit_code" | "stopped_by" | "started" | "ran_s">, t: (key: string, vars?: Record<string, string>) => string): string {
-  if (task.state === "running") return t("running.still");
+export function endedLine(task: Pick<BackgroundEnd | UnfinishedCommand, "state" | "exit_code" | "stopped_by" | "started" | "ran_s"> & { adding?: boolean }, t: (key: string, vars?: Record<string, string>) => string): string {
+  if (task.state === "running") return t(task.adding ? "capabilityList.import_adding" : "running.still");
   const ran = duration(task.ran_s ?? 0);
   // v0.1.69: how long it ran isn't known where nobody saw its end, so it says from when
   const since = new Date((task.started ?? 0) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -100,7 +101,7 @@ export function BackgroundProcesses({ conversationId }: { conversationId: string
             </button>
           </div>
           <div className="mt-1 text-muted-foreground">
-            {duration(now - task.started)} · {task.stops_at ? t("running.stopsIn", { left: duration(task.stops_at - now) }) : t("running.noLimit")}
+            {task.adding && <>{t("capabilityList.import_adding")} · </>}{duration(now - task.started)} · {task.stops_at ? t("running.stopsIn", { left: duration(task.stops_at - now) }) : t("running.noLimit")}
             {task.origin === "moved" && <> · {t("running.moved")}</>}
             {task.unattended && <> · {t("running.unattended")}</>}
           </div>
@@ -110,7 +111,9 @@ export function BackgroundProcesses({ conversationId }: { conversationId: string
       {ended.length > 0 && <div className="mt-3">
         <div className="mb-1 text-muted-foreground">{t("running.endedRecently")}</div>
         <ul className="space-y-1">
-          {ended.map((task) => <li key={task.id} data-testid="running-ended" className="flex gap-2">
+          {ended.map((task) => task.capability ? <li key={task.id} data-testid="running-ended">
+            <CapabilityResultLine result={shownResult(task.capability)} />
+          </li> : <li key={task.id} data-testid="running-ended" className="flex gap-2">
             <code className="min-w-0 flex-1 truncate font-mono" title={task.command}>{task.command}</code>
             <span className="shrink-0 text-muted-foreground">{endedLine(task as BackgroundEnd, t)}</span>
           </li>)}

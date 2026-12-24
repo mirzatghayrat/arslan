@@ -1634,6 +1634,23 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     return StepReply(resp=resp, stream=stream, tool_calls=tool_calls)
 
 
+async def read_tools_again(request: TurnRequest, state: TurnState) -> None:
+    """A capability was added: its tools (or read_skill's list) are there for the rest of this turn."""
+    state.wired = await state.resolve_tools()
+    state.wired_keys = {t["key"] for t in state.wired}
+    state.schemas = _native_tool_schemas(state.wired, allow_escalation=request.allow_escalation)
+    state.params_by_key = {t["key"]: _tool_params(t) for t in state.wired}
+
+
+async def _added_meanwhile(request: TurnRequest, state: TurnState) -> None:
+    """v0.1.69: one that was handed back ended since this turn's last look, and is on."""
+    from server.services import background_tasks, tool_outputs
+    added = background_tasks.added(tool_outputs.conversation.get() or request.conversation_id, state.started)
+    if added - state.added:
+        state.added |= added
+        await read_tools_again(request, state)
+
+
 async def _run_native(request: TurnRequest, state: TurnState) -> dict:
     """Canonical native tool loop. Its core return shape
     ({"final": str|None, "escalation": dict|None, "tool_trace": list}).
@@ -1664,6 +1681,7 @@ async def _run_native(request: TurnRequest, state: TurnState) -> dict:
         mode = _step_mode(request, state, step)
         if mode.no_progress and state.no_progress is None:
             await _record_no_progress(state)
+        await _added_meanwhile(request, state)
         notes, wrap_up = await _step_notes(request, state, mode)
         at = len(notes)
         _fit_history(state, notes)

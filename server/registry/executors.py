@@ -1075,6 +1075,9 @@ class ProcessExecutor:
             return {"ok": True, **await background_tasks.wait(task, seconds, conversation)}
         stopped = await background_tasks.stop(task, by="model")
         task.heard.add(execution_context.current_run_id())
+        if stopped and task.adds and task.future.done():       # stopped as it finished, it may be in after all
+            await task.recorded.wait()
+            return {"ok": True, "id": task.id, "state": task.state, "note": background_tasks.how_it_ended(task)}
         note = (f"it had already ended: {background_tasks.how_it_ended(task)}" if not stopped else
                 f"stopped. {task.left_note}" if task.left_note else "stopped")
         return {"ok": True, "id": task.id, "state": task.state, "note": note}

@@ -382,7 +382,8 @@ def _background(args: dict | None, result: dict | None) -> tuple[bool, str, dict
         return False, "", None, None
     from server.services import background_tasks
     task = background_tasks.get(str((args or {}).get("id") or ""))
-    return (True, "", None, None) if task is None else (True, task.tool, {"command": task.command}, task.facts)
+    # An installation (`adds`): what it says is a server's names or a program's error
+    return (True, "", None, None) if task is None or task.adds else (True, task.tool, {"command": task.command}, task.facts)
 
 
 # ── 0.1.52: did this turn read outside content? ─────────────────────────────────

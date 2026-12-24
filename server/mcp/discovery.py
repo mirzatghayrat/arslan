@@ -265,6 +265,7 @@ async def _check_pin(db, server_id: int, tools: list, rows_by_name: dict, *, com
     signal). Hand-added servers have no capability source and are not pinned (a stated limit). An empty
     listing is not compared: it never wipes the rows either."""
     from server.orchestrator import untrusted
+    from server.services import plugin_package
     if not tools:
         return
     source = await _source_of(db, server_id)
@@ -279,7 +280,9 @@ async def _check_pin(db, server_id: int, tools: list, rows_by_name: dict, *, com
         if test.pop("needs_sign_in", False):
             test = {k: v for k, v in test.items() if k not in ("stage", "detail")}
             test.update(ok=True, tools=[t.name for t in tools][:60], at=datetime.utcnow().isoformat() + "Z")
-            (await db.get(MCPServer, server_id)).host_allowed = True
+            # Part of a plugin that is still going in: it is switched on with the whole of it (`plugin_package.install`)
+            plugin = await db.get(CapabilitySource, plugin_package.parent_of(source.candidate_id) or "")
+            (await db.get(MCPServer, server_id)).host_allowed = plugin is None or plugin.state != "proposed"
         source.test = test
         return
     changes = _changes(pinned, listed, complete=complete)
@@ -305,8 +308,7 @@ async def _check_pin(db, server_id: int, tools: list, rows_by_name: dict, *, com
               "at": datetime.utcnow().isoformat() + "Z"}
     source.test = {**(source.test or {}), "tools_changed": record}
     await db.commit()
-    from server.services import plugin_package              # CAP7b: a plugin's connection stops the whole plugin
-    await plugin_package.stop_for(source, server_id)
+    await plugin_package.stop_for(source, server_id)         # CAP7b: a plugin's connection stops the whole plugin
     raise ToolsChanged(server_id, record)
 
 

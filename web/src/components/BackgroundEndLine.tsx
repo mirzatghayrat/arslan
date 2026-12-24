@@ -5,6 +5,7 @@ import { filesApi, type PathStat } from "../api/files";
 import type { BackgroundEnd } from "../api/client.types";
 import { useWorkbench } from "../stores/workbenchStore";
 import { endedLine } from "./BackgroundProcesses";
+import CapabilityResultLine, { shownResult } from "./capabilities/CapabilityResultLine";
 import { statPath } from "./PathChip";
 
 const SHOWN_CHARS = 60;
@@ -21,6 +22,8 @@ export default function BackgroundEndLine({ end }: { end: BackgroundEnd }) {
     if (end.log) void statPath(end.log).then((s) => { if (alive) setStat(s); });
     return () => { alive = false; };
   }, [end.log]);
+  // v0.1.69: a capability added in the background ends with the line it has when it is added at once
+  if (end.capability) return <CapabilityResultLine result={shownResult(end.capability)} />;
   // Found at the next start: with its handle, by which the model may still ask, and alone where its words weren't stored
   const named = end.ran_s === null || end.stopped_by === "app_quit" ? `${end.id} ${end.command}`.trim() : end.command;
   const command = named.length > SHOWN_CHARS ? `${named.slice(0, SHOWN_CHARS - 1)}…` : named;
@@ -31,7 +34,7 @@ export default function BackgroundEndLine({ end }: { end: BackgroundEnd }) {
       <Terminal size={11} className="shrink-0" aria-hidden />
       <code className="min-w-0 truncate font-mono" title={end.command}>{command}</code>
       <span className="max-w-[80%] shrink-0">· {endedLine(end, t)}</span>
-      {!end.log ? <span className="shrink-0">· {t("running.noLog")}</span>
+      {!end.log && end.adding ? null : !end.log ? <span className="shrink-0">· {t("running.noLog")}</span>
         : stat === undefined ? null
         : stat?.exists ? <button type="button" onClick={open} className="shrink-0 underline underline-offset-2 hover:text-foreground">{t("running.viewLog")}</button>
         : <span className="shrink-0">· {t("running.logGone")}</span>}

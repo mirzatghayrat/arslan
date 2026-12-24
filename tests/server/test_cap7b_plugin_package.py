@@ -1488,7 +1488,8 @@ async def test_a_hard_stop_midway_is_finished_at_the_next_boot(execution_db, wor
     with pytest.raises(_HardStop):
         await _propose(ask=_ask(keys=TYPED))
     parent = next(s for s in await _rows_of(execution_db, CapabilitySource) if s.kind == "plugin")
-    assert parent.state == "proposed" and all(s.host_allowed for s in await _rows_of(execution_db, MCPServer))
+    servers = await _rows_of(execution_db, MCPServer)
+    assert parent.state == "proposed" and servers and not any(s.host_allowed for s in servers)      # v0.1.69
     assert [p.source_id for p in await _rows_of(execution_db, SkillPack)] == [parent.id]     # one commit with its row
     assert world.installed_folders()
 

@@ -264,6 +264,8 @@ export interface UnfinishedCommand {
   started: number;
   /** null: it still runs, or nobody saw when it ended. */
   ran_s: number | null;
+  /** A capability being added, not a command. */
+  adding?: boolean;
 }
 
 /** One scope's slice of a conversation's cumulative usage (spawn/answer/router/…). */
@@ -905,6 +907,9 @@ export interface ArslanThreadItem {
 
 /** 0110: the program's own record of a background command that ended (server `background_tasks.ended_record`), kept on
  *  the notice of its end and sent with it live and in the history: the window draws one quiet line from it. */
+export interface AddedCapability { state: CapabilityResult["state"]; source_id?: string | null; name: string; tools: number;
+  stage?: string; code?: string; detail?: string }
+
 export interface BackgroundEnd {
   id: string;
   command: string;
@@ -918,6 +923,10 @@ export interface BackgroundEnd {
   ran_s: number | null;
   /** Where its output was saved; null: nothing was saved. */
   log: string | null;
+  /** A capability that was being added, not a command. */
+  adding?: boolean;
+  /** How adding a capability ended (`capability_result`'s fields); absent for a command, and where nothing was added. */
+  capability?: AddedCapability;
 }
 
 /** A row from the server `history` frame. */
