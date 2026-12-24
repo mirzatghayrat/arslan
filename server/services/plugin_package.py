@@ -809,6 +809,14 @@ async def install(candidate: dict, prepared: dict, keys: dict, owner_id: str = "
     return {"state": "on", "source_id": source_id, "tools": tools, "skills": written, "needs_sign_in": waiting}
 
 
+async def _all_off(db, source_id: str, *, except_server: int | None = None) -> None:
+    """Every part's switch, in the caller's commit. What runs is `_switch_parts`'s, after it."""
+    servers = [child.mcp_server_id for child in await _children(source_id)
+               if child.mcp_server_id and child.mcp_server_id != except_server]
+    await db.execute(update(MCPServer).where(MCPServer.id.in_(servers)).values(host_allowed=False))
+    await db.execute(update(SkillPack).where(SkillPack.source_id == source_id).values(enabled=False))
+
+
 async def _switch_parts(source_id: str, on: bool, *, except_server: int | None = None) -> None:
     from server.services import mcp_service
     for child in await _children(source_id):
@@ -874,10 +882,8 @@ async def finish_interrupted() -> None:
             if row.kind != "plugin":
                 await capability_install.undo(source_id)
                 continue
-            servers = [child.mcp_server_id for child in await _children(source_id) if child.mcp_server_id]
             async with db_session.AsyncSessionLocal() as db:
-                await db.execute(update(MCPServer).where(MCPServer.id.in_(servers)).values(host_allowed=False))
-                await db.execute(update(SkillPack).where(SkillPack.source_id == source_id).values(enabled=False))
+                await _all_off(db, source_id)
                 await db.commit()
             await remove(source_id)
             async with db_session.AsyncSessionLocal() as db:
@@ -1122,8 +1128,9 @@ async def finish_swaps() -> None:
 
 async def stop_for(child: CapabilitySource, server_id: int) -> None:
     """CAP5a's pin found a changed tool list on this connection: if it belongs to a plugin, the whole plugin stops. The
-    connection itself is parked by the pin raising; the rest are switched off, here. The mark is stored first: a plugin
-    still going in reads it in its last commit, which would switch everything on after this had switched it off."""
+    connection itself is parked by the pin raising; the rest are switched off, here. The mark and the switches are one
+    commit, so a crash leaves both or neither; a plugin still going in reads the mark in its last commit, which would
+    otherwise switch everything on after this. Then what runs is stopped."""
     source_id = parent_of(child.candidate_id)
     if source_id is None or await _plugin(source_id) is None:
         return
@@ -1131,5 +1138,6 @@ async def stop_for(child: CapabilitySource, server_id: int) -> None:
         stored = await _held(db, source_id)
         stored.test = {**(stored.test or {}), "stopped": {"connection": child.name,
                                                           "at": datetime.utcnow().isoformat() + "Z"}}
+        await _all_off(db, source_id, except_server=server_id)
         await db.commit()
     await _switch_parts(source_id, False, except_server=server_id)
