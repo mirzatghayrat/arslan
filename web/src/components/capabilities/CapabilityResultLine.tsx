@@ -1,5 +1,8 @@
 import { useTranslation } from "react-i18next";
-import type { CapabilityResult } from "../../api/client.types";
+import type { AddedCapability, CapabilityResult } from "../../api/client.types";
+
+/** The same fields as the server keeps them of one added in the background (v0.1.69). */
+export const shownResult = ({ source_id, ...rest }: AddedCapability): CapabilityResult => ({ ...rest, sourceId: source_id ?? null });
 
 /** Why a plugin was refused, by its code (plugin_package.Refused), where one line says it better than the code. */
 const REFUSED: Record<string, string> = {

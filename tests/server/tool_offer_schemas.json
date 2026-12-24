@@ -174,8 +174,10 @@
  ],
  "my_status": [],
  "process": [
-  "action: string required enum=list|read|wait|stop",
-  "id: string"
+  "action: string required enum=list|read|wait|stop|running",
+  "id: string",
+  "name: string",
+  "sort: string enum=cpu|memory|port"
  ],
  "progress_report": [],
  "propose_capability": [

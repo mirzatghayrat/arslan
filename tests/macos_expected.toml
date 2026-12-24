@@ -460,10 +460,21 @@ markers = 7
 cases = 14
 xfail = 0
 
+# v0.1.69 (W7 6.3): setuid and setgid programs start under no profile, and one that only the sandbox refuses starts outside.
+["server/test_cant_leave_0169.py"]
+markers = 3
+cases = 8
+xfail = 0
+
 # v0.1.64 CAP10: verify runs a small project's tests in the commands sandbox; its network and writes outside are refused.
 ["server/test_cap10_verify.py"]
 markers = 2
 cases = 2
+xfail = 0
+
+["server/test_capability_handed_back.py"]
+markers = 1
+cases = 1
 xfail = 0
 
 # 2026-10-09 (0.1.57 P2): an installed capability's MCP server profile (deny by default):
@@ -697,6 +708,12 @@ markers = 4
 cases = 5
 xfail = 0
 
+# v0.1.69 (W7 6.2): what is running, read by Arslan from libproc, against processes the test starts.
+["server/test_running_now_0169.py"]
+markers = 18
+cases = 30
+xfail = 0
+
 ["server/test_s2a1_sandbox.py"]
 markers = 5
 cases = 6
@@ -855,6 +872,12 @@ xfail = 0
 ["server/test_verify_copy_r1_1177.py"]
 markers = 12
 cases = 21
+xfail = 0
+
+# v0.1.69 (slow commands, section 6): a handed-back check stopped, quit and swept after a crash, its copy with it.
+["server/test_verify_handed_back.py"]
+markers = 2
+cases = 4
 xfail = 0
 
 # v0.1.66 (#1182): the literal grant, measured on real seatbelt with a sandboxed attacker; mounts and hdiutil.

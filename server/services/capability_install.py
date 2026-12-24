@@ -15,7 +15,10 @@ install:
   the app (capability_runtime: pinned version, its SHA-256 in the repository, checked before use).
 - runs no package code while installing: wheels only (`--only-binary :all:`) for Python,
   `--ignore-scripts` for npm, so nothing executes before the sandbox exists;
-- leaves the server switched OFF (`host_allowed` False): the first test decides (P3).
+- leaves the server switched OFF (`host_allowed` False): the first test decides (P3);
+- is on record before it writes anything (v0.1.69): the row is `proposed` until the scan and the test have passed, and
+  one commit then finishes it (`capability_flow.install_mcp`). A stop, an error or, at the next start, a crash in
+  between takes all of it away (`undo`, `plugin_package.finish_interrupted`).
 
 The server then starts under capability_sandbox: its own folder, the folders granted to it,
 Arslan's runtimes read-only, and the network only when it needs a key for a service.
@@ -35,6 +38,7 @@ from datetime import datetime
 from pathlib import Path
 
 import httpx
+from sqlalchemy import update
 
 from server.db import session as db_session
 from server.db.models import CapabilitySource, MCPServer
@@ -66,14 +70,20 @@ def _sha256(path: Path) -> str:
 
 
 async def _run(argv: list[str], *, cwd: Path, env: dict) -> str:
-    """One install step, bounded; its output tail goes into the failure."""
+    """One install step, bounded; its output tail goes into the failure. Its process group is its own and ends with it:
+    at the limit, at a stop, and at the start after a crash (`terminal_exec.ON_SPAWN`: who keeps it for that)."""
+    from server.services import terminal_exec
     proc = await asyncio.create_subprocess_exec(*argv, cwd=str(cwd), env=env, stdout=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.STDOUT)
+                                                stderr=asyncio.subprocess.STDOUT, start_new_session=True)
     try:
+        if (spawned := terminal_exec.ON_SPAWN.get()) is not None:
+            spawned(proc.pid, None, False, False, None)
         out, _ = await within(proc.communicate(), STEP_TIMEOUT_S)
     except TimeoutError:
-        proc.kill()
         raise InstallFailure("step_timeout", " ".join(argv[:3])) from None
+    finally:                                    # also what it left behind: a child can outlive its own process
+        terminal_exec._kill_group(proc)
+        await asyncio.shield(proc.wait())
     text = (out or b"").decode("utf-8", "replace")
     if proc.returncode != 0:
         raise InstallFailure("step_failed", f"{Path(argv[0]).name} {' '.join(argv[1:3])}: {text}")
@@ -470,12 +480,13 @@ def lock_summary(prepared: dict | None) -> dict | None:
 async def install(candidate: dict, *, folders: list[str], keys: dict[str, str] | None = None,
                   owner_id: str = "local", prepared: dict | None = None) -> CapabilitySource:
     """Install one MCP server candidate (as the search returned it), from what `prepare` resolved before the
-    card (prepared here when no card was shown, as the dossier's reinstall). Returns its dossier row in state
-    `installed` with the server registered and switched OFF, or `failed` with why."""
+    card (prepared here when no card was shown, as the dossier's reinstall). Returns its dossier row, still
+    `proposed`, with the server registered and switched OFF; raises with the row `failed` and why. `prepared` may name
+    the row (`source_id`)."""
     if prepared is None:
         prepared = await prepare(candidate)
     spdx, license_path = prepared["license"]
-    source_id = uuid.uuid4().hex
+    source_id = prepared.get("source_id") or uuid.uuid4().hex
     needs = candidate.get("needs") or {"keys": [], "network": None}
     grants = grants_for(folders, needs)
     row = CapabilitySource(
@@ -488,6 +499,9 @@ async def install(candidate: dict, *, folders: list[str], keys: dict[str, str] |
         needs=needs, grants=grants, candidate=candidate, state="proposed", created_at=datetime.utcnow())
     root = capabilities_root() / source_id
     try:
+        async with db_session.AsyncSessionLocal() as db:       # before its folder: what a crash leaves is found by it
+            db.add(row)
+            await db.commit()
         if candidate["runtime"] == "remote":
             spec = {"transport": "http", "url": (candidate.get("remote") or {}).get("url"), "command": "", "args": []}
         else:
@@ -522,17 +536,21 @@ async def install(candidate: dict, *, folders: list[str], keys: dict[str, str] |
                 server.secrets = crypto.encrypt(json.dumps(prepared["secrets"]))
             db.add(server)
             await db.flush()
-            row.mcp_server_id, row.state, row.installed_at = server.id, "installed", datetime.utcnow()
+            row.mcp_server_id, row.installed_at = server.id, datetime.utcnow()      # its server's from here (the pin)
             db.add(row)
             await db.commit()
         return row
     except (InstallFailure, capability_runtime.RuntimeFailure) as exc:
+        shutil.rmtree(root, ignore_errors=True)
+        discard(prepared)
         row.state, row.error = "failed", f"{exc.code}: {getattr(exc, 'detail', '')}"[:1000]
         async with db_session.AsyncSessionLocal() as db:
             db.add(row)
             await db.commit()
-        shutil.rmtree(root, ignore_errors=True)
+        raise
+    except (Exception, asyncio.CancelledError):
         discard(prepared)
+        await asyncio.shield(undo(source_id))
         raise
 
 
@@ -550,6 +568,23 @@ def to_trash(path: Path, prefix: str = "Arslan capability") -> Path | None:
         target = trash / f"{prefix} {path.name} {n}"
     shutil.move(str(path), str(target))
     return target
+
+
+async def undo(source_id: str) -> None:
+    """An installation that was stopped, or cut short by the server's end: all of it goes. It is unfinished and off
+    again first, in one commit, so that a crash in here is taken up at the next start; its row says so last."""
+    async with db_session.AsyncSessionLocal() as db:
+        row = await db.get(CapabilitySource, source_id)
+        if row is None or row.state == "removed":
+            return
+        row.state = "proposed"
+        await db.execute(update(MCPServer).where(MCPServer.id == row.mcp_server_id).values(host_allowed=False))
+        await db.commit()
+    await remove(source_id)
+    async with db_session.AsyncSessionLocal() as db:
+        row = await db.get(CapabilitySource, source_id)
+        row.state, row.error = "failed", "interrupted"
+        await db.commit()
 
 
 async def remove(source_id: str) -> None:

@@ -198,6 +198,17 @@ def test_only_a_whole_marker_line_counts(monkeypatch):
 
 
 
+def test_the_path_so_far_never_starts_the_shell_and_has_its_additions_once_read(monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin")
+    asked = []
+    monkeypatch.setattr(spawn_env, "_shell_output", lambda argv, env: asked.append(argv) or "")
+    assert spawn_env.path_so_far().split(":")[0] == "/usr/bin" and asked == []
+    monkeypatch.setattr(spawn_env, "_shell_output", lambda argv, env: "\n".join(
+        part for part in argv[-1].split('"')[1].replace("%s", "/zz-login/bin").split("\\n") if part))
+    assert "/zz-login/bin" not in spawn_env.path_so_far()
+    assert "/zz-login/bin" in spawn_env.merged_path().split(":") and spawn_env.path_so_far() == spawn_env.merged_path()
+
+
 def test_only_absolute_folders_reach_the_merged_path(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", f".{os.pathsep}/usr/bin{os.pathsep}rel/bin")

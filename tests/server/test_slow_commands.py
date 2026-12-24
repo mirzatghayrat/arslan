@@ -74,8 +74,8 @@ def test_the_shipped_numbers():
     from server.registry.executors import ProcessExecutor
     assert terminal_exec.WAIT_S == 30
     assert background_tasks.ALONE_LIFE_S == 3600
-    assert background_tasks.WAIT_S == 120 and background_tasks.ANNOUNCE_S == 120
-    assert ProcessExecutor.timeout_s >= background_tasks.WAIT_S + 15      # the wait's own end always comes first
+    assert background_tasks.WAIT_S == 100 and background_tasks.ANNOUNCE_S == 120
+    assert background_tasks.WAIT_S + 15 <= ProcessExecutor.timeout_s <= 120      # the wait's own end always comes first
 
 
 # ── rules 1 and 2: a short wait, and `timeout_s` a limit only where the model gave one ──────────────────────────────

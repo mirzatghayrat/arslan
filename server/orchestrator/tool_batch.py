@@ -12,21 +12,26 @@ table. Values the turn stored when it opened stay as stored."""
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, replace
 
 from arslan.companion.content_policy import contains_secret
+from arslan.execution_budget import OverTime, own_work
 from arslan.llm import trajectory
 
 from server.orchestrator import on_demand, parallel_reads, run_trace
 from server.orchestrator.command_gate import refuses_commands
 from server.orchestrator.model_step import _SENT_IS_FINAL
 from server.orchestrator.tool_loop import (  # tool_loop imports this module when a batch runs, not at its own import
-    FINISH_TOOLS, WRAP_UP_TOOLS, _claim_results, _link_check_note, _native_tool_schemas, _parse_arguments,
+    FINISH_TOOLS, WRAP_UP_TOOLS, _claim_results, _link_check_note, _parse_arguments,
     _can_change, _parse_clarify_args, _progress_note, _propose_plan_change, _record_tool_result, _run_tool,
-    _schema_problem, _start_call, _tool_params, _tool_turn, _unrun_args, _web_read_feedback)
+    _schema_problem, _start_call, _tool_params, _tool_turn, _unrun_args, _web_read_feedback, read_tools_again)
 from server.orchestrator.turn_state import StepMode, StepReply, TurnRequest, TurnState
 from server.orchestrator.turn_stream import _progress_updates, _shown
+from server.registry import tool_time
 from server.services import steering
+
+logger = logging.getLogger(__name__)
 
 # K9b: a call of the batch not started when the user sent a message (it is read right after these results).
 SKIPPED_FOR_MESSAGE = ("Not run: the user sent a message while you were working. It comes right after these "
@@ -369,9 +374,8 @@ async def _plan_change(request: TurnRequest, state: TurnState, call: Call, assis
 async def _capability_card(request: TurnRequest, state: TurnState, call: Call,
                            assistant_content: str) -> Call | Handled:
     """The install, save-a-skill and memory import cards, asked in this window only."""
-    emit, allow_escalation, confirm_command, conversation_id = (
-        request.emit, request.allow_escalation, request.confirm_command, request.conversation_id)
-    tool_trace, convo, policy, resolve_tools = state.tool_trace, state.convo, state.policy, state.resolve_tools
+    emit, confirm_command, conversation_id = request.emit, request.confirm_command, request.conversation_id
+    tool_trace, convo, policy = state.tool_trace, state.convo, state.policy
     name, args, on_demand_call = call.name, call.args, call.on_demand_call
     if name in ("propose_capability", "create_skill", "import_memories") and (name in state.wired_keys
                                                                                or on_demand_call):
@@ -396,15 +400,19 @@ async def _capability_card(request: TurnRequest, state: TurnState, call: Call,
         elif name == "import_memories":
             outcome = await memory_import.propose(args, conversation_id=conversation_id, ask=ask)
         else:
-            outcome = await capability_flow.propose(args, conversation_id=conversation_id, ask=ask,
-                                                    emit=emit)
+            # The one of the loop's own answers that works for long: under every tool's clock, which stands still
+            # while its card waits, and handed back well before that (`capability_flow.propose`)
+            try:
+                outcome = await own_work(lambda: capability_flow.propose(args, conversation_id=conversation_id, ask=ask,
+                                                                         emit=emit), tool_time.MOST_S)
+            except OverTime:
+                logger.error("propose_capability hung: cut after %d s of its own work", tool_time.MOST_S)
+                outcome = {"ok": False, "code": "time_limit", "error": "it took too long and was stopped; nothing was "
+                                                                       "added"}
         refresh = bool(outcome.pop("refresh", False))
         _record_tool_result(name, args, outcome, emit, tool_trace, assistant_content, convo)
         if refresh:
-            state.wired = await resolve_tools()
-            state.wired_keys = {t["key"] for t in state.wired}
-            state.schemas = _native_tool_schemas(state.wired, allow_escalation=allow_escalation)
-            state.params_by_key = {t["key"]: _tool_params(t) for t in state.wired}
+            await read_tools_again(request, state)
         return HANDLED
     return call
 
@@ -506,6 +514,7 @@ async def _execute(request: TurnRequest, state: TurnState, batch: StepBatch, ind
     wrap_up, name, args = batch.wrap_up, call.name, call.args
     from server.services import terminal_exec
     offline = terminal_exec.OFFLINE.set(True) if wrap_up and name == "run_command" else None
+    usable = terminal_exec.PROCESS_USABLE.set("process" in state.wired_keys)
     try:
         turn = _tool_turn(request, state)
         if reads is not None and reads.launchable(index):
@@ -518,6 +527,7 @@ async def _execute(request: TurnRequest, state: TurnState, batch: StepBatch, ind
         else:
             result = await _run_tool(name, args, assistant_content, turn)
     finally:
+        terminal_exec.PROCESS_USABLE.reset(usable)
         if offline is not None:
             terminal_exec.OFFLINE.reset(offline)
     return result

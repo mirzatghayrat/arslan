@@ -35,12 +35,10 @@ USE = ("use_tool", {"name": "start_sub_session", "arguments": {"brief": BRIEF}})
 def _fresh(monkeypatch):
     monkeypatch.setattr(sub_sessions, "ended", lambda job, text: None)   # SUB4's summary turn: test_sub4_report
     assert not run_registry._sinks.get(ROOT), f"an earlier test left a window sink on {ROOT}"
-    for reset in (background_jobs._reset_for_tests, approvals._reset_for_tests, sub_sessions._reset_for_tests,
-                  on_demand._used.clear):
+    for reset in (background_jobs._reset_for_tests, approvals._reset_for_tests, sub_sessions._reset_for_tests):
         reset()
     yield
-    for reset in (background_jobs._reset_for_tests, approvals._reset_for_tests, sub_sessions._reset_for_tests,
-                  on_demand._used.clear):
+    for reset in (background_jobs._reset_for_tests, approvals._reset_for_tests, sub_sessions._reset_for_tests):
         reset()
 
 

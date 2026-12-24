@@ -110,6 +110,24 @@ describe("the line", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("a capability added in the background ends with the line it has when it is added at once", () => {
+    const capability = { state: "on", source_id: "s1", name: "excel-mcp-server", tools: 3 } as const;
+    render(<BackgroundEndLine end={{ ...END, command: "excel-mcp-server 1.1.2", exit_code: 0, log: null, adding: true, capability }} />);
+    expect(screen.getByTestId("capability-result")).toHaveTextContent("discover.result_on:excel-mcp-server,3");
+    expect(screen.queryByTestId("background-end")).toBeNull();
+    cleanup();
+    render(<BackgroundEndLine end={{ ...END, exit_code: 1, log: null, adding: true,
+      capability: { ...capability, state: "failed", tools: 0, stage: "test", detail: "Connection closed" } }} />);
+    expect(screen.getByTestId("capability-result")).toHaveTextContent("discover.result_failed:excel-mcp-server,test,Connection closed");
+  });
+
+  it("one that was stopped says so, and nothing about a log it never had", () => {
+    render(<BackgroundEndLine end={{ ...END, command: "excel-mcp-server 1.1.2", state: "stopped", stopped_by: "user", exit_code: null,
+      log: null, adding: true }} />);
+    expect(screen.getByTestId("background-end")).toHaveTextContent("excel-mcp-server 1.1.2· running.ended.stoppedUser:4 s");
+    expect(screen.queryByText(/running\.noLog/)).toBeNull();
+  });
+
   it("shows the command as plain text, shortened, whole on hover", () => {
     const command = `echo <b>bold</b> [x](http://evil.example) ${"y".repeat(100)}`;
     render(<BackgroundEndLine end={{ ...END, command, log: null }} />);

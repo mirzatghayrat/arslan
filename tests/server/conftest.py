@@ -547,3 +547,11 @@ def _no_run_erased_while_going():
     from server.services import run_redact
     run_redact._going.clear()
     run_redact._erased.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_used_tool_carried_over():
+    """K7 keeps the tools a conversation used on demand in memory by its id, and shows them from its next turn on:
+    another test's "c1" would show them too."""
+    from server.orchestrator import on_demand
+    on_demand._used.clear()

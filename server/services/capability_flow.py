@@ -24,15 +24,17 @@ import httpx
 from datetime import datetime
 
 from server.db import session as db_session
-from server.db.models import CapabilitySource, MCPServer, SkillPack
+from server.db.models import CapabilitySource, MCPServer
 from server.orchestrator import untrusted
-from server.services import (capability_allowlist, capability_install, capability_runtime, capability_scan,
+from server.services import (background_tasks, capability_allowlist, capability_install, capability_runtime, capability_scan,
                              capability_search, osv_check, plugin_hooks, plugin_package)
+from arslan import execution_budget
 from arslan.aio import within
 
 logger = logging.getLogger(__name__)
 
 TEST_TIMEOUT_S = 90
+PREPARE_S = 100              # what comes before the card, so that the call has time left after it (`tool_time.MOST_S`)
 SIGN_IN_CHECK_S = 20         # the whole check: `oauth_flow`'s own timeout is per read, and a chat turn waits on this
 
 
@@ -150,6 +152,23 @@ async def _source(source_id: str) -> CapabilitySource:
         return await db.get(CapabilitySource, source_id)
 
 
+async def _finish(source_id: str, test: dict, *, on: bool) -> bool:
+    """An MCP server's trial is over: its result, its row's last state and, with `on`, its switch, in one commit, so
+    that no moment has it on and unfinished. False: it was removed meanwhile."""
+    async with db_session.AsyncSessionLocal() as db:
+        row = await db.get(CapabilitySource, source_id)
+        server = await db.get(MCPServer, row.mcp_server_id) if row.mcp_server_id else None
+        if server is None or row.state == "removed":
+            return False
+        # CAP5a: the trial's listing pinned the tools (discovery._check_pin, in `test`); the result is added to it.
+        row.test = {**(row.test or {}), **test}
+        row.state, row.error = (("installed", None) if test["ok"] or test.get("needs_sign_in") else
+                                ("failed", f"test: {test['stage']}"))
+        server.host_allowed = on and test["ok"]
+        await db.commit()
+    return True
+
+
 async def _update(source_id: str, **fields) -> None:
     async with db_session.AsyncSessionLocal() as db:
         row = await db.get(CapabilitySource, source_id)
@@ -174,9 +193,8 @@ async def _waits_for_sign_in(server_id: int, line: str) -> bool:
 
 
 async def test_mcp(source_id: str) -> dict:
-    """Start it in its sandbox and list its tools; on success switch it on (0.1.61: through the
-    supervisor, so the row is `ready` and its tools are offered in the same reply, spec §B3). A
-    start that does not pass leaves it `off`, its process stopped. One that asks the user to sign in
+    """Start it in its sandbox and list its tools (0.1.61: through the supervisor, so the row is `ready` and its
+    tools are offered in the same reply once `_finish` has switched it on, spec §B3). A start that does not pass leaves it `off`, its process stopped. One that asks the user to sign in
     is off too, but it hasn't failed: `discovery._check_pin` switches it on and pins its tools at the
     first listing after the sign-in."""
     from server.mcp.supervisor import SIGN_IN_LINE, supervisor
@@ -202,20 +220,25 @@ async def test_mcp(source_id: str) -> dict:
     if not names:
         await supervisor.set_enabled(row.mcp_server_id, False)
         return {"ok": False, "stage": "tools", "detail": "started, but listed no tools", "at": at}
-    async with db_session.AsyncSessionLocal() as db:
-        server = await db.get(MCPServer, row.mcp_server_id)
-        server.host_allowed = True
-        await db.commit()
     return {"ok": True, "tools": names[:60], "at": at}
 
 
 async def install_mcp(c: dict, *, folders: list[str], keys: dict, prepared: dict | None = None) -> dict:
     """`prepared`: what the card showed (capability_install.prepare, CAP4a-2); without it (the dossier's
-    reinstall, no card) the install prepares first."""
+    reinstall, no card) the install prepares first. Stopped or failing unforeseen, it leaves nothing (`undo`)."""
     try:
         row = await capability_install.install(c, folders=folders, keys=keys, prepared=prepared)
     except (capability_install.InstallFailure, capability_runtime.RuntimeFailure) as exc:
         return {"state": "failed", "stage": "install", "code": exc.code, "detail": getattr(exc, "detail", "")[-400:]}
+    try:
+        return await _try(c, row)
+    except (Exception, asyncio.CancelledError):
+        await asyncio.shield(capability_install.undo(row.id))
+        raise
+
+
+async def _try(c: dict, row: CapabilitySource) -> dict:
+    """The scan and the trial of a server just installed, and its end."""
     if row.runtime != "remote":
         scan = await asyncio.to_thread(capability_scan.scan_install, capability_install.capabilities_root() / row.id)
         await _update(row.id, scan=scan)
@@ -227,12 +250,12 @@ async def install_mcp(c: dict, *, folders: list[str], keys: dict, prepared: dict
     else:
         scan = None
     test = await test_mcp(row.id)
-    # CAP5a: the test's listing pinned the tools (discovery._check_pin, in `test`); the result is added to it.
-    test = {**((await _source(row.id)).test or {}), **test}
+    # A plugin's connection waits for the rest of it: its last commit switches them on together
+    if not await _finish(row.id, test, on=plugin_package.parent_of(c.get("id")) is None):
+        await capability_install.undo(row.id)       # its server went meanwhile: so does the rest of it
+        return {"state": "failed", "stage": "install", "code": "removed", "source_id": row.id}
     if test.get("needs_sign_in"):
-        await _update(row.id, test=test)
         return {"state": "needs_sign_in", "source_id": row.id, "scan": scan}
-    await _update(row.id, test=test, **({} if test["ok"] else {"state": "failed", "error": f"test: {test['stage']}"}))
     if not test["ok"]:
         return {"state": "failed", "stage": "test", "source_id": row.id, "detail": test["detail"]}
     return {"state": "on", "source_id": row.id, "tools": test["tools"], "scan": scan}
@@ -254,34 +277,27 @@ async def prepare_skill(c: dict) -> tuple[dict, dict]:
 async def install_skill(c: dict, owner_id: str = "local", *, prepared: dict | None = None,
                         scan: dict | None = None) -> dict:
     """Write the skill the card showed: exactly the files `prepare_skill` fetched and scanned (no second fetch),
-    then its capability source. Without them (a caller that showed no card), prepared and scanned here first; a
-    blocked scan writes nothing."""
+    with its capability source, in one commit. Without them (a caller that showed no card), prepared and scanned here
+    first; a blocked scan writes nothing."""
     from server.services import skill_import
     try:
         if prepared is None:
             prepared, scan = await prepare_skill(c)
         if scan["level"] == "blocked":
             return {"state": "blocked", "source_id": None, "scan": scan}
-        out = await skill_import.install_prepared(prepared)
+        at = datetime.utcnow()
+        source = CapabilitySource(
+            id=prepared.get("source_id") or uuid.uuid4().hex, owner_id=owner_id, kind="skill",
+            name=prepared["info"]["name"][:120], candidate_id=c["id"][:300], source_url=c.get("source_url"),
+            repo=c.get("repo"), version=prepared["commit"][:12], commit_sha=prepared["commit"],
+            license_spdx=prepared["license"], license_path=prepared.get("license_source"), stars=c.get("stars"),
+            pushed_days=c.get("pushed_days"), checked_at=at, runtime="skill", needs={}, grants={}, scan=scan,
+            test={"ok": True, "stage": "scan", "at": at.isoformat() + "Z"}, files=prepared["files"], state="installed",
+            skill_key=prepared["key"], created_at=at, installed_at=at)
+        await skill_import.install_prepared(prepared, dossier=source)
     except ValueError as exc:
         return {"state": "failed", "stage": "install", "code": "skill_import", "detail": str(exc)[:400]}
-    key = out["key"]
-    source_id = uuid.uuid4().hex
-    async with db_session.AsyncSessionLocal() as db:
-        pack = await db.get(SkillPack, key)
-        state = "installed"
-        pack.source_id = source_id
-        db.add(CapabilitySource(
-            id=source_id, owner_id=owner_id, kind="skill", name=out["name"][:120], candidate_id=c["id"][:300],
-            source_url=c.get("source_url"), repo=c.get("repo"), version=out["commit"][:12], commit_sha=out["commit"],
-            license_spdx=out["license"], license_path=out.get("license_source"), stars=c.get("stars"),
-            pushed_days=c.get("pushed_days"), checked_at=datetime.utcnow(), runtime="skill", needs={}, grants={},
-            scan=scan, test={"ok": state == "installed", "stage": "scan", "at": datetime.utcnow().isoformat() + "Z"},
-            files=out["files"], state=state, skill_key=key if state == "installed" else None,
-            error=None if state == "installed" else "scan", created_at=datetime.utcnow(),
-            installed_at=datetime.utcnow() if state == "installed" else None))
-        await db.commit()
-    return {"state": "on", "source_id": source_id, "skill": key, "scan": scan}
+    return {"state": "on", "source_id": source.id, "skill": prepared["key"], "scan": scan}
 
 
 def _ledger_request(cand: dict, why: str):
@@ -340,37 +356,37 @@ def _outside_text(*texts) -> None:
     untrusted.mark_external("\n".join(str(text) for text in texts if text))
 
 
-async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict:
-    """The model's `propose_capability`. Returns the tool result (and `refresh: True` when
-    a new capability is on, so the loop re-reads its tools)."""
-    cand = capability_search.seen(conversation_id, str(args.get("candidate_id") or ""))
-    if cand is None:
-        return {"ok": False, "error": "unknown candidate: call find_capability first and use one of its ids"}
-    problem = installable(cand)
-    if problem:
-        return {"ok": False, "error": f"cannot be added: {problem}"}
-    why = str(args.get("why") or "").strip()
-    retry = str(args.get("retry") or "").strip()
-    folders = _folders(args.get("folders"))
-    card = card_for(cand, why=why, retry=retry, folders=folders)
-    from server.services import background_jobs, permissions
-    request = _ledger_request(cand, why)
-    context = permissions.Context(conversation_id, job_id=background_jobs._inside_job.get())
-    if ask is None:
-        if permissions.current_asker() is None:
-            # S1 (U14 c, ⓪Plan): a scheduled run: listed in the Inbox too, the one list a user checks after one.
-            # A background job writes no row: it has a card surface, so it is not "nobody to ask", and
-            # no card was shown (⓪Plan, S7).
-            await permissions.refuse_unattended(request, context)
-        _outside_text(cand.get("name"))
-        return {"ok": False, "not_added": True, "missing": outside_label(cand.get("name")),
-                "note": "Nobody to ask here (a background job or a scheduled run), so nothing was added. Say in "
-                        "your answer that the capability you proposed (`missing`) is not there and that the user "
-                        "can add it by asking for it in a conversation."}
-    prepared = scan = locked = plugin = None
+#: The installations running now, by what they add whatever its version (`_key`): one of each at a time.
+_adding: dict[str, background_tasks.Task] = {}
+
+
+def _key(cand: dict) -> str:
+    id_ = str(cand.get("id"))
+    return id_.rsplit("@", 1)[0] if id_.startswith("registry:") else id_
+
+
+def _busy(cand: dict) -> dict | None:
+    """The refusal of a second one of what is being added now, or None."""
+    task = _adding.get(_key(cand))
+    if task is None or task.future is None or task.future.done():
+        return None
+    return {"ok": False, "code": "being_added",
+            "error": f"not started: it is being added already, as {task.id}",
+            "note": "Nothing more is needed: the user said yes to it. If it was started in this conversation, wait for it "
+                    "with the process tool; don't propose it again."}
+
+
+def _discard(ready: dict) -> None:
+    capability_install.discard(ready.get("locked"))
+    plugin_package.discard(ready.get("plugin"))
+
+
+async def _ready(cand: dict, card: dict, emit) -> dict:
+    """Everything the card shows, fetched, pinned and checked before it: what the installation then takes as it is, or
+    why there is no card (`refused`)."""
     if cand["kind"] == "plugin":
         # CAP7b: read and prepared whole before the card; a part it can't take refuses it, with nothing kept. After the
-        # "nobody to ask" answer above: a run that cannot install fetches nothing.
+        # "nobody to ask" answer: a run that cannot install fetches nothing.
         try:
             plugin = await plugin_package.prepare(cand)
         except plugin_package.Refused as exc:
@@ -386,17 +402,19 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
                                note="The user's one-click list does not cover this part of the plugin (`part`), so "
                                     "nothing was installed and only the user can add it: by hand, in Capabilities "
                                     "(Connections, add by hand). Say so; do not propose it again.")
-            return refused
+            return {"refused": refused}
         card.update(plugin_package.card_fields(plugin))
-    elif cand["kind"] == "mcp":
+        return {"cand": cand, "plugin": plugin}
+    if cand["kind"] == "mcp":
         # CAP4a-3c: the user's one-click list as it is now (it may have changed since the search), and a listed GitHub
         # organization still the one the list names. Off the list, only the user adds it, by hand.
         allow = await capability_allowlist.current()
         by_hand = capability_allowlist.verdict(cand, allow) or await capability_allowlist.confirm_account(cand, allow)
         if by_hand:
-            return {"ok": False, "error": "cannot be added: add_by_hand", "by_hand": by_hand,
-                    "note": "The user's one-click list does not cover this one, so only the user can add it: by hand, "
-                            "in Capabilities (Connections, add by hand). Say so; do not propose it again."}
+            return {"refused": {
+                "ok": False, "error": "cannot be added: add_by_hand", "by_hand": by_hand,
+                "note": "The user's one-click list does not cover this one, so only the user can add it: by hand, in "
+                        "Capabilities (Connections, add by hand). Say so; do not propose it again."}}
         pin = capability_allowlist.account_pin(cand, allow)     # #584 re-check: kept on the installed source
         if pin:
             cand = {**cand, "account_pin": pin}
@@ -406,7 +424,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
         try:
             locked = await capability_install.prepare(cand)
         except (capability_install.InstallFailure, capability_runtime.RuntimeFailure) as exc:
-            return {"ok": False, "error": f"cannot be added: {exc.code}"}
+            return {"refused": {"ok": False, "error": f"cannot be added: {exc.code}"}}
         # CAP4a-3: the license the gate read, at the version being installed (`<file>@<ref>`), not the search's.
         spdx, read_from = locked["license"]
         card.update(lock=capability_install.lock_summary(locked), license={"spdx": spdx, "read_from": read_from})
@@ -418,27 +436,69 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
         except BaseException:
             capability_install.discard(locked)
             raise
-    elif cand["kind"] == "skill":
-        # CAP4a-1: fetched whole at one pinned commit, scanned and hashed before the card; a blocked scan gets none.
-        # After the "nobody to ask" answer above: a run that cannot install fetches nothing.
-        try:
-            prepared, scan = await prepare_skill(cand)
-        except ValueError as exc:
-            return {"ok": False, "error": f"cannot be added: {_plain(str(exc))[:200]}"}
-        except httpx.HTTPError:                     # #539 review 8: a 404, a 5xx, a timeout
-            return {"ok": False, "error": "cannot be added: GitHub could not be reached or has no such skill"}
-        if scan["level"] == "blocked":
-            rules = ", ".join(f["rule"] for f in scan["findings"] if f["level"] == "high")
-            return {"ok": False, "error": f"the scan found dangerous patterns ({rules}); nothing was added"}
-        card.update(commit=prepared["commit"], files=prepared["files"], sizes=prepared["sizes"],
-                    skipped=prepared["skipped"], scan=scan,
-                    # CAP8-2's hook rule: the frontmatter hooks (a blocking one refused it above). None runs.
-                    hooks=prepared.get("hooks") or [],
-                    hook_rows=plugin_hooks.card_rows(prepared.get("hook_rows") or []),      # HOOK-1
-                    # UNI1b (#586 review F2, F4): under D2 this card is the guard, so it says how many characters of
-                    # the skill's text and its references show nothing, as the import panel does.
-                    hidden=untrusted.hidden_summary("\n".join([prepared["info"]["body"],
-                                                                 *(prepared.get("references") or {}).values()])))
+        return {"cand": cand, "locked": locked}
+    # CAP4a-1: fetched whole at one pinned commit, scanned and hashed before the card; a blocked scan gets none.
+    # After the "nobody to ask" answer: a run that cannot install fetches nothing.
+    try:
+        prepared, scan = await prepare_skill(cand)
+    except ValueError as exc:
+        return {"refused": {"ok": False, "error": f"cannot be added: {_plain(str(exc))[:200]}"}}
+    except httpx.HTTPError:                     # #539 review 8: a 404, a 5xx, a timeout
+        return {"refused": {"ok": False, "error": "cannot be added: GitHub could not be reached or has no such skill"}}
+    if scan["level"] == "blocked":
+        rules = ", ".join(f["rule"] for f in scan["findings"] if f["level"] == "high")
+        return {"refused": {"ok": False, "error": f"the scan found dangerous patterns ({rules}); nothing was added"}}
+    card.update(commit=prepared["commit"], files=prepared["files"], sizes=prepared["sizes"],
+                skipped=prepared["skipped"], scan=scan,
+                # CAP8-2's hook rule: the frontmatter hooks (a blocking one refused it above). None runs.
+                hooks=prepared.get("hooks") or [],
+                hook_rows=plugin_hooks.card_rows(prepared.get("hook_rows") or []),      # HOOK-1
+                # UNI1b (#586 review F2, F4): under D2 this card is the guard, so it says how many characters of
+                # the skill's text and its references show nothing, as the import panel does.
+                hidden=untrusted.hidden_summary("\n".join([prepared["info"]["body"],
+                                                             *(prepared.get("references") or {}).values()])))
+    return {"cand": cand, "prepared": prepared, "scan": scan}
+
+
+async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict:
+    """The model's `propose_capability`. Returns the tool result (and `refresh: True` when
+    a new capability is on, so the loop re-reads its tools), or the hand-back of an installation that takes longer."""
+    cand = capability_search.seen(conversation_id, str(args.get("candidate_id") or ""))
+    if cand is None:
+        return {"ok": False, "error": "unknown candidate: call find_capability first and use one of its ids"}
+    problem = installable(cand)
+    if problem:
+        return {"ok": False, "error": f"cannot be added: {problem}"}
+    why = str(args.get("why") or "").strip()
+    retry = str(args.get("retry") or "").strip()
+    folders = _folders(args.get("folders"))
+    card = card_for(cand, why=why, retry=retry, folders=folders)
+    from server.registry import executors
+    from server.services import background_jobs, permissions
+    request = _ledger_request(cand, why)
+    context = permissions.Context(conversation_id, job_id=background_jobs._inside_job.get())
+    if ask is None:
+        if permissions.current_asker() is None:
+            # S1 (U14 c, ⓪Plan): a scheduled run: listed in the Inbox too, the one list a user checks after one.
+            # A background job writes no row: it has a card surface, so it is not "nobody to ask", and
+            # no card was shown (⓪Plan, S7).
+            await permissions.refuse_unattended(request, context)
+        _outside_text(cand.get("name"))
+        return {"ok": False, "not_added": True, "missing": outside_label(cand.get("name")),
+                "note": "Nobody to ask here (a background job or a scheduled run), so nothing was added. Say in "
+                        "your answer that the capability you proposed (`missing`) is not there and that the user "
+                        "can add it by asking for it in a conversation."}
+    if (busy := _busy(cand)) is not None:
+        return busy
+    try:
+        ready = await within(_ready(cand, card, emit), PREPARE_S)
+    except TimeoutError:
+        return {"ok": False, "error": f"cannot be added now: it wasn't ready after {PREPARE_S} s", "code": "time_limit",
+                "note": "Reading and checking it took too long, so the user wasn't asked and nothing was added. You may "
+                        "propose it once more; if it fails again, say so."}
+    if "refused" in ready:
+        return ready["refused"]
+    cand = ready["cand"]
     from server.services import approvals
     approvals.LAST_OUTCOME.set(None)          # S7 review F2: only this card's own outcome may read as expired
     card["phone"] = phone_fields(card)        # CAP11: what the phone's view-only card shows
@@ -447,15 +507,13 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
     try:
         decision = await ask(card)
     except BaseException:
-        capability_install.discard(locked)
-        plugin_package.discard(plugin)
+        _discard(ready)
         raise
     # S7: the card's answer in the ledger (§5.4) — never the key or the folders it carried back.
     await permissions.record_card_outcome(request, context, approved=bool(decision.get("approved")),
                                           expired=approvals.LAST_OUTCOME.get() == "expired")
     if not decision.get("approved"):
-        capability_install.discard(locked)
-        plugin_package.discard(plugin)
+        _discard(ready)
         outcome = approvals.LAST_OUTCOME.get() or "declined"
         # CAP11a: the user's typed reason for the no, bounded as every card's "No" note is (permissions.decide), and
         # in the sentence as a declined permission card's is: the model reads why in this same turn.
@@ -463,17 +521,57 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
         return {"ok": False, "declined": True, "executed": False, **approvals.unanswered(),
                 "note": f"The user did not add it ({outcome}). Do the task another way or say what is missing; do not "
                         "propose it again now." + (f" They said: {said}" if said else "")}
+    # Asked again now: another card for it may have been answered first, or a command that runs alone begun. Nothing is
+    # awaited between this and the start.
+    if (busy := _busy(cand) or background_tasks.beside("propose_capability", conversation_id)) is not None:
+        _discard(ready)
+        return busy
+    task = _task(cand, conversation_id)
+
+    async def add() -> dict:
+        result = await _install(cand, ready, decision, task.source_id)
+        task.capability = {**{k: v for k, v in result.items() if k in ("state", "source_id", "stage", "code", "detail")},
+                           "name": cand["name"], "tools": len(result.get("tools") or [])}
+        return _answer(cand, result)
+
+    wait, key = executors._wait_seconds(execution_budget.current()), _key(cand)
+    _adding[key] = task
+    try:
+        out = await background_tasks.run(task, add, wait=wait)
+    except BaseException:
+        _discard(ready)                         # stopped before it took what was prepared
+        raise
+    finally:
+        task.future.add_done_callback(lambda _done: _adding.pop(key, None) if _adding.get(key) is task else None)
+    if task.background_at is None:
+        emit({"type": "capability_result", "call_id": decision.get("call_id"), **task.capability})
+    else:                                       # its end is told as a command's is, with the window's line about it
+        _outside_text(cand.get("name"))
+    return out
+
+
+def _task(cand: dict, conversation_id: str | None) -> background_tasks.Task:
+    from server.services import execution_context, tool_outputs
+    name = background_tasks.named(cand.get("name"), cand.get("version"), cand["kind"])
+    task = background_tasks.begin(name, conversation_id=tool_outputs.conversation.get() or conversation_id, cwd="",
+                                  run_id=execution_context.current_run_id(), unattended=False, background=False)
+    task.tool, task.source_id = "propose_capability", uuid.uuid4().hex
+    return task
+
+
+async def _install(cand: dict, ready: dict, decision: dict, source_id: str) -> dict:
+    """What the user said yes to, whole or not at all."""
+    keys = decision.get("keys") or {}
     if cand["kind"] == "plugin":
-        result = await plugin_package.install(cand, plugin, decision.get("keys") or {})
-    elif cand["kind"] == "mcp":
-        result = await install_mcp(cand, folders=decision.get("folders") or [], keys=decision.get("keys") or {},
-                                   prepared=locked)
-    else:
-        result = await install_skill(cand, prepared=prepared, scan=scan)
-    emit({"type": "capability_result", "call_id": decision.get("call_id"), **{k: v for k, v in result.items()
-                                                                            if k in ("state", "source_id", "stage",
-                                                                                     "code", "detail")},
-          "name": cand["name"], "tools": len(result.get("tools") or [])})
+        return await plugin_package.install(cand, ready["plugin"], keys, source_id=source_id)
+    if cand["kind"] == "mcp":
+        return await install_mcp(cand, folders=decision.get("folders") or [], keys=keys,
+                                 prepared={**ready["locked"], "source_id": source_id})
+    return await install_skill(cand, prepared={**ready["prepared"], "source_id": source_id}, scan=ready["scan"])
+
+
+def _answer(cand: dict, result: dict) -> dict:
+    """What the model is told of how it went, in its call or at its end in the background."""
     if result["state"] == "on":
         # ③Hands' review of #449: the names are the server's and the source's own text, so they go in their own
         # fields, and the sentence Arslan tells the model stays Arslan's.
@@ -500,6 +598,11 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
                 "note": "Added (`added`), but it stays off until the user signs in to it: in Capabilities, open it and "
                         "choose Authorize. Its tools aren't available yet, so don't retry the step. Say this in your "
                         "answer."}
+    if result["state"] == "stopped":
+        _outside_text(cand.get("name"))
+        return {"ok": False, "tools_changed": True, "added": outside_label(cand.get("name")),
+                "note": f"Added (`added`), {background_tasks.STOPPED}. Its tools aren't available, so don't retry the step "
+                        "or propose it again. Say this in your answer."}
     if result["state"] == "blocked":
         rules = ", ".join(f["rule"] for f in result["scan"]["findings"] if f["level"] == "high")
         return {"ok": False, "error": f"the scan found dangerous patterns ({rules}); it was removed again"}

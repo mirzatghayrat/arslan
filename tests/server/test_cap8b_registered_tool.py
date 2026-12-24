@@ -38,14 +38,6 @@ USE = _tc("use_tool", {"name": "import_memories", "arguments": WHY})
 LINES = ["Works mostly in Python and Swift", "Prefers the result first, then the reasons", "Has a cat called Miso"]
 
 
-@pytest.fixture(autouse=True)
-def tools_used_this_conversation():
-    """K7 keeps them in this process: a tool used on demand joins the table for the conversation's next turn."""
-    on_demand._used.clear()
-    yield
-    on_demand._used.clear()
-
-
 class _Model:
     """The turn's model, native as a real one is: it makes its calls and reads the loop's answers."""
     _provider = None

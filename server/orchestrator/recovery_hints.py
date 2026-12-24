@@ -183,6 +183,9 @@ def hint_for(tool_key: str, result: dict) -> str | None:
         if re.search(r"\b(401|403|429|451)\b|blocked|forbidden|rejected|paywall", text, re.I):
             return _WEB_BLOCKED
         return None
+    from server.services import command_sandbox
+    if tool_key == "run_command" and command_sandbox.only_cant_start(result):
+        return None                     # v0.1.69: a program macOS doesn't start, not a location; the note says so
     for pattern, hint in _HINTS:
         if pattern.search(text):
             return hint

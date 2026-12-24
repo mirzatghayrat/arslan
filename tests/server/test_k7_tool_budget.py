@@ -29,7 +29,9 @@ from tests.server.tool_json import rendered_tool_json_chars
 # and APIs); remember's enums cut to what its executor takes: measured 14,959 (13,211 on main). For review to confirm.
 # Spec 8.9 (the owner, 2026-12-22): move_to_trash resident, or a delete goes by `rm`, which is always at hand: measured
 # 15,537. For review to confirm.
-BUDGET = 15_537
+# v0.1.69 (W7 6.2): `process` also says what runs on this Mac (`running`, with `sort` and `name`), +185, where a tool of
+# its own would add its name and description too: measured 15,722. For review to confirm.
+BUDGET = 15_722
 
 
 async def test_the_fixture_is_the_size_the_card_describes(mac_with_mcp):  # noqa: F811

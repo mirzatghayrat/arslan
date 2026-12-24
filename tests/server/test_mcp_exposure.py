@@ -186,10 +186,9 @@ async def test_a_call_timeout_says_so_with_its_duration(db, monkeypatch):
 
 
 def test_the_executor_bounds_a_call_just_past_the_sdk_read_timeout_and_the_loop_waits_longer():
-    # S1: the card's window first, then 130 s, which CALL_BOUND_S ends first for a stuck call, then its pictures
+    # 130 s, which CALL_BOUND_S ends first for a stuck call, then its pictures
     from server.mcp import pictures
-    assert executor.MCPProxyExecutor.timeout_s == (
-        executor.CARD_S + 130 + pictures.MAX_PICTURES * pictures.READ_BOUND_S)
+    assert executor.MCPProxyExecutor.timeout_s == 130 + pictures.MAX_PICTURES * pictures.READ_BOUND_S
     assert 130 > executor.CALL_BOUND_S > session.CALL_TIMEOUT_S
 
 

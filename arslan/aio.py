@@ -23,7 +23,7 @@ def disposing() -> set[asyncio.Task]:
 
 
 async def within(awaitable: Awaitable[T], timeout: float | None, *,
-                 dispose: Callable[[T], Awaitable[Any]] | None = None) -> T:
+                 dispose: Callable[[T], Awaitable[Any]] | None = None, limit: asyncio.Timeout | None = None) -> T:
     """`asyncio.wait_for` without its Python 3.11 flaw (gh-86296): wait_for returns what it awaited and drops a
     cancellation that lands just as that completes, so a stop on a turn's path could be lost (#377).
 
@@ -39,6 +39,9 @@ async def within(awaitable: Awaitable[T], timeout: float | None, *,
     stop). So does a stop the work swallowed or turned into an error. What it still ended with is never
     returned: a value goes to `dispose` when one is given (a session or a connection to close), an error is
     logged, and neither replaces the stop.
+
+    `limit`: the caller's own `asyncio.timeout(timeout)`, not entered yet, for a caller that moves the limit while the
+    work runs (`execution_budget.own_work`).
     """
     if timeout is None:
         return await awaitable
@@ -46,7 +49,7 @@ async def within(awaitable: Awaitable[T], timeout: float | None, *,
     if timeout <= 0:
         return await _past_the_limit(task, dispose)
     try:
-        async with asyncio.timeout(timeout) as limit:
+        async with (limit or asyncio.timeout(timeout)) as limit:
             return await asyncio.shield(task)
     except asyncio.CancelledError:
         # asyncio.timeout turns only its own cancel into TimeoutError: this one is the caller's stop.

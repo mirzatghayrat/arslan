@@ -30,7 +30,6 @@ from server.db.models import MCPServer, Tool
 from server.mcp import pictures
 from server.mcp.session import CALL_TIMEOUT_S, NotStarted, is_dropped_error, manager
 from server.services import permission_store
-from server.services.approvals import TIMEOUT_S as CARD_S
 
 logger = logging.getLogger(__name__)
 
@@ -226,9 +225,9 @@ async def _has_tool(key: str) -> bool:
 
 
 class MCPProxyExecutor:
-    # The tool loop's backstop. S1: a call may first wait on its card (approvals.TIMEOUT_S), as Hands'
-    # do; then 130 s, which CALL_BOUND_S ends first for a stuck call (0.1.61 §B1); then its pictures' reading.
-    timeout_s = CARD_S + 130 + pictures.MAX_PICTURES * pictures.READ_BOUND_S
+    # The tool loop's backstop: 130 s, which CALL_BOUND_S ends first for a stuck call (0.1.61 §B1), then its pictures'
+    # reading. Its card's wait is not in it (`execution_budget.paused`).
+    timeout_s = 130 + pictures.MAX_PICTURES * pictures.READ_BOUND_S
 
     def __init__(self, server_id: int, external_name: str, *, key: str | None = None,
                  annotations: dict | None = None) -> None:

@@ -173,7 +173,8 @@ async def test_an_install_is_pinned_switched_off_and_sandboxed(execution_db, dat
     monkeypatch.setattr(ci, "lock_pypi", _fake_lock)
     monkeypatch.setattr(ci, "install_pypi", _fake_pypi)
     row = await ci.install(CAND, folders=[str(grant)])
-    assert row.state == "installed" and row.version == "1.1.2" and row.lock_sha256 == "f" * 64
+    assert row.state == "proposed"                           # v0.1.69: until its scan and its trial have passed
+    assert row.version == "1.1.2" and row.lock_sha256 == "f" * 64
     assert row.license_spdx == "MIT" and row.license_path == "LICENSE"
     async with execution_db() as db:
         server = await db.get(MCPServer, row.mcp_server_id)

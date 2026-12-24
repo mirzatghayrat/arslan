@@ -45,7 +45,7 @@ model.
    the reason for the click. For a command Arslan cannot read it is only the bound it had before, kept because it
    loses nothing, and it is not settled: the first real command of his that dies at that hour, or a run of the release
    gate that shows one, reopens it.
-4. **Waiting is one step.** The process tool gets a wait on a handle, itself capped (two minutes), so that a build the
+4. **Waiting is one step.** The process tool gets a wait on a handle, itself capped (100 seconds), so that a build the
    model wants to see finish costs one step per cap and never a loop of asking. An end that only a wait saw is told by
    that turn's answer; if the turn ends without one, the end is posted in the conversation once, and wakes no turn.
 5. **A slow command is announced.** When a command the model started is still running after a longer mark (two
@@ -95,15 +95,16 @@ Exactly this, and each holds whatever the model does, tested on every change:
 - A slow command is announced to the model.
 - A reply cannot look complete while a command of its turn is unfinished.
 
-**Nothing holds the model longer than two minutes, and a command thirty seconds.** A tool that waits for his click
-is outside this: that time is his. The rule is met for commands. It is not yet met for every tool, and this page
-says so instead of promising it: the tool that runs a project's check holds the model until that check's own limit,
-which is minutes. Before v0.1.69 is final, one small cut closes it: that tool is handed back like a command, and one
-test walks every tool Arslan has and fails when one may hold the model longer than two minutes, unless it stands on
-a short list with its reason. A card's wait is the only entry granted in advance; a tool that tries more than once
-counts all its tries; the tools that drive the screen, the browser and connected servers are measured before their
-numbers are written. A known fault beside it, on the list for later: a command on another machine is cut at the
-loop's short default before its own limit is reached.
+**Nothing holds the model longer than two minutes of its own work but the tools on the short list, each with its
+bound, and the test that keeps the list from growing.** A command holds it thirty seconds. A tool that waits for his
+click is outside this: that time is his, and the loop's clock stands still for it. The list is `HOLDS_LONGER`
+(`server/registry/tool_time.py`), with the reason for each entry and what removes it.
+
+It covers what the loop answers itself too, with no tool behind it. Those only read or change what Arslan holds, but
+for one, a proposal to add a capability, which is under the same clock and handed back (section 6).
+
+A known fault beside it, on the list for later: a command on another machine is cut at the loop's short default
+before its own limit is reached.
 
 **Not seen.** After a stop the app says what a command left running. A process that left the command's group is not
 seen, and so not named, when its environment cannot be read, which macOS refuses for its own programs, or no longer
@@ -115,3 +116,28 @@ minutes, and every figure in it from a command that finished that day. If one of
 not released as final. In the same three runs it is counted how often a command died at a limit the model gave it
 or at the hour of rule 3, and how often a tool other than a command held the model. What nobody can promise is a
 model's single choice; the three rules are there so that a poor one costs a minute and is seen.
+
+## 6. Adding a capability is handed back (for the builder)
+
+A proposal to add a capability waits for his click, and from his yes on it installs, scans, starts and tries a
+program. That now runs as a command does: after the same wait the call returns the handle, `process` lists it, reads
+it, waits for it and stops it, and its end is told once. What is asked, checked, pinned and recorded is unchanged.
+
+- **What comes before the card** (fetching, locking, the license, the known vulnerabilities) has 100 s, so that time
+  is left in the call after it. Past that nothing is asked and nothing is added. A runtime that was being downloaded
+  goes on downloading, so the next proposal finds it.
+- **Whole or not at all.** The capability is on record as unfinished before anything of it is written, and one last
+  commit makes it finished and switches it on. Until then it is off, no switch turns it on, and the model isn't
+  offered it. A plugin's parts all wait for the plugin's last commit. A stop, a quit, an error or a deleted
+  conversation takes everything away again; after a crash the next start does, before any server starts. Two more ends
+  leave something in Capabilities, both as before. A server that went in and didn't pass its trial is there as failed,
+  and off. A plugin that went in while the tools of one of its connections changed is there, but stopped, with all its
+  parts off, until he looks at it.
+- **One of each at a time.** A second proposal for what is being added now, in whatever version, is refused, before
+  its card and again after it. Different ones go in side by side.
+- **What is said.** The window says "Adding" where it says "Still running" of a command, and its end is the line a
+  capability has when it is added in its call. The model is told that it isn't available yet, and the turn's tools
+  are read again when it is. An installation is on record from its start, so after a crash it is said whether it was
+  added, also of one cut off in its first 30 seconds; a skill cut off that early is told by its handle, without its
+  name. The stopped plugin's line tells him which capability it is, that it is off, and that it is in Capabilities to
+  look at; the model is told that it was added but is off, and why.

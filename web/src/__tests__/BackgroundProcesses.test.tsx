@@ -55,6 +55,17 @@ describe("BackgroundProcesses (L6, #1266)", () => {
     await waitFor(() => expect(api.stop).toHaveBeenCalledWith("b2"));
   });
 
+  it("says a capability is being added, not that a command runs", async () => {
+    api.list.mockResolvedValue({ tasks: [
+      task({ command: "excel-mcp-server 1.1.2", origin: "moved", log: null, adding: true }),
+      task({ id: "b2", command: "pdf 2.0", state: "exited", exit_code: 1, log: null, adding: true,
+             capability: { state: "failed", name: "pdf", tools: 0, stage: "test", detail: "closed" } })], other_conversations: [] });
+    render(<BackgroundProcesses conversationId="main" />);
+    fireEvent.click(await screen.findByText("running.chip:1"));
+    expect(screen.getByTestId("running-row")).toHaveTextContent("capabilityList.import_adding · 2 min");
+    expect(screen.getByTestId("running-ended")).toHaveTextContent("discover.result_failed:pdf,test,closed");
+  });
+
   it("is a small chip with no show/hide text, and its panel is moved in from the window's edge", async () => {
     api.list.mockResolvedValue({ tasks: [task({})], other_conversations: [] });
     const w = window.innerWidth;

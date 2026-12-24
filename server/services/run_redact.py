@@ -171,6 +171,7 @@ def erase_notice(notice: ArslanMessage) -> None:
         return
     notice.display_content = f"Background command {record.get('id')} ended. {background_tasks.ERASED}"
     notice.content = _framed(notice.content, notice.display_content)
+    record.pop("capability", None)
     notice.background_end = json.dumps({**record, "command": "", "log": None})
 
 

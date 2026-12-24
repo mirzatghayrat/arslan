@@ -69,8 +69,8 @@ def from_the_web(tool_key: str, args: dict | None, result: dict | None = None) -
     if tool_key in _WEB_TOOLS or tool_key.startswith(("browser_", "mcp_")):
         return True
     if tool_key == "process":       # L6 review: a background command's output, framed as its run_command's was
-        told, args, result = _background(args, result)
-        return told and (args is None or _command_online(args, result))
+        told, tool, args, result = _background(args, result)
+        return told and (args is None or from_the_web(tool, args, result))
     return tool_key == "run_command" and _command_online(args, result)
 
 
@@ -373,16 +373,17 @@ def _reached_sites(result: dict | None) -> bool:
     return isinstance(reached, list) and bool(reached)
 
 
-def _background(args: dict | None, result: dict | None) -> tuple[bool, dict | None, dict | None]:
+def _background(args: dict | None, result: dict | None) -> tuple[bool, str, dict | None, dict | None]:
     """L6 (#1266): what a `process` call returned, judged as its command's own result: whether it holds a command's
-    output (whichever action gave it; before there is a result, whether it names a command), then that command's
-    arguments and what its result says of the network now (`background_tasks.Task.facts`). No arguments for a command
-    that can't be found: outside content, in doubt."""
+    output (whichever action gave it; before there is a result, whether it names a command), then the tool that started
+    that command (`run_command`, `verify`), its arguments and what its result says of the network now
+    (`background_tasks.Task.facts`). No arguments for a command that can't be found: outside content, in doubt."""
     if not ("output" in result if result else (args or {}).get("id")):
-        return False, None, None
+        return False, "", None, None
     from server.services import background_tasks
     task = background_tasks.get(str((args or {}).get("id") or ""))
-    return (True, None, None) if task is None else (True, {"command": task.command}, task.facts)
+    # An installation (`adds`): what it says is a server's names or a program's error
+    return (True, "", None, None) if task is None or task.adds else (True, task.tool, {"command": task.command}, task.facts)
 
 
 # ── 0.1.52: did this turn read outside content? ─────────────────────────────────
@@ -410,10 +411,11 @@ def counts_as_external(tool_key: str, args: dict | None, result: dict | None = N
     if tool_key in _OUTSIDE_TOOLS or tool_key.startswith(("browser_", "mcp_")):
         return True
     if tool_key == "process":       # L6 (#1266): a background command's output, judged as its `run_command` was
-        told, args, result = _background(args, result)
-        if not told or args is None:
-            return told
-    if tool_key in ("run_command", "process"):
+        if (args or {}).get("action") == "running":     # v0.1.69: a process chooses its own name
+            return True
+        told, tool, args, result = _background(args, result)
+        return told and (args is None or counts_as_external(tool, args, result))
+    if tool_key == "run_command":
         # #1299 audit P3: a site the proxy recorded raises the mark whatever the command's text; never lowers it
         return _reached_sites(result) or bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
     return False

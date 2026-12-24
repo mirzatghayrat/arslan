@@ -291,11 +291,14 @@ async def set_host_allowed(server_id: int, allowed: bool) -> None:
     """The revocable face of the server-level host consent. 0.1.61 §B1: off stops the server and
     its retries; on starts it. Committed first — a background plan reads it to respect the switch.
     A delete that lands between the read and the write is "not found" (final review M-3), never a 500."""
+    from server.mcp.discovery import _source_of
     try:
         async with db_session.AsyncSessionLocal() as db:
             srv = await db.get(MCPServer, server_id)
             if srv is None:
                 raise ValueError(f"mcp server {server_id} not found")
+            if allowed and (source := await _source_of(db, server_id)) is not None and source.state == "proposed":
+                raise ValueError(f"mcp server {server_id} is still being added")     # its trial decides
             srv.host_allowed = allowed
             await db.commit()
     except StaleDataError as exc:          # the UPDATE matched no row: deleted meanwhile

@@ -982,7 +982,7 @@ async def effect_of(tool_key: str, arguments: dict) -> str:
     """
     if tool_key in ACCOUNT_ACTION_EFFECTS:
         return ACCOUNT_ACTION_EFFECTS[tool_key]
-    if tool_key in _READ_TOOLS:
+    if tool_key in _READ_TOOLS or (tool_key == "process" and arguments.get("action") == "running"):
         return "read"
     if tool_key in _LOCAL_WRITE_TOOLS:
         return "local_write"

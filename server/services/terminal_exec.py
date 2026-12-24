@@ -56,6 +56,10 @@ OUTSIDE_SANDBOX: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal
 # the user can be asked for it (not while a run wraps up, nor with nobody to ask): a failure may say so (`explain`).
 ASK_NETWORK: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_ask_network", default=False)
 
+# v0.1.69: set by the tool loop only: whether this step may call `process` (a sub-session has no such tool). Only
+# then does a note name it.
+PROCESS_USABLE: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_process_usable", default=True)
+
 # S2a-1 piece 4 (U11): set by the tool loop only, for one call whose Apple Events or Shortcuts card
 # the user approved and whose command is one plain call (task_service.unwrapped_once): no wrapper.
 UNWRAPPED: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_unwrapped", default=False)
@@ -612,6 +616,9 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     from server.orchestrator import run_trace
     run_trace.note_ran("sandbox" if mode == "workspace" else
                        "allowed" if OUTSIDE_SANDBOX.get() and not SANDBOX_SWITCHED_OFF.get() else "sandbox_off")
+    from server.services import execution_context, peer_process, running_now, tool_outputs
+    whose = (tool_outputs.conversation.get(), execution_context.current_run_id(), command)      # v0.1.69: for `process`
+    running_now.keep(*whose, [(proc.pid, peer_process.started_at(proc.pid))])
     if (spawned := ON_SPAWN.get()) is not None:     # L6: its group, for the task list and a stop
         spawned(proc.pid, mode, offline or fell, fell, net_run)
     # 0.1.62 F1: output is read while the command runs (it used to be read in one go at the
@@ -635,6 +642,9 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
             if pending and not _group_alive(proc.pid):
                 # L6 review: no process of its group is left, so a slow loop, not a leftover, kept the output back
                 _, pending = await asyncio.wait(pending, timeout=DRAIN_AFTER_KILL_S)
+            if pending and _group_alive(proc.pid):
+                with contextlib.suppress(Exception):        # not kept: those show their name only
+                    await _in_pool(running_now.keep_group, *whose, proc.pid)
             if pending and log is not None and getattr(log, "path", None) is not None and not ends_group:
                 # L6 review: a background task's command ends when its output does (a server it started with `&`
                 # keeps it running, listed and stoppable), within the task's own limit. Only while a process of its
@@ -654,7 +664,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
         if ends_group:
             await asyncio.shield(_end_group(proc))       # HR-1b: nothing runs on under the lift; #1188
         if (told := LEFT_BY_STOP.get()) is not None and (left := told()) is not None:
-            await asyncio.shield(_tell_left(left, proc.pid, env.get("ARSLAN_COMMAND_ID"), began))
+            await asyncio.shield(_tell_left(left, proc.pid, env.get("ARSLAN_COMMAND_ID"), began, command))
         raise
     if not done:
         timed_out = True
@@ -729,7 +739,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     if held:
         result["output_held"] = True
         result["note"] = f"{result.get('note') or ''} {HELD_OUTPUT_NOTE}".strip()
-    await _tell_left(result, proc.pid, env.get("ARSLAN_COMMAND_ID"), began)
+    await _tell_left(result, proc.pid, env.get("ARSLAN_COMMAND_ID"), began, command)
     return result
 
 
@@ -775,7 +785,15 @@ def _cleaned(command: str, limit: int) -> str:
     return "".join(" " if unicodedata.category(c) in ("Cc", "Cf") else c for c in clean)[:limit]
 
 
-async def _tell_left(result: dict, group: int, marker: str | None, began: float) -> None:
+def brief(command: str) -> str:
+    """A command's first 120 characters on one line, as the task list and `running_now` show it. Cleaned before it is
+    cut, and up to a whole word: a key that the cut goes through isn't one the screens know."""
+    one = " ".join(command.split())
+    clean = _cleaned(one if len(one) <= 400 else one[:400].rsplit(" ", 1)[0], 400)
+    return clean if len(one) <= 400 and len(clean) <= 120 else clean[:117] + "…"
+
+
+async def _tell_left(result: dict, group: int, marker: str | None, began: float, command: str) -> None:
     """#1194: what this command left running, on its result (the step shows it, `run_process`; the model gets
     LEFT_NOTE). Detect only: nothing is signalled. A check that fails or takes too long never fails or delays the
     command beyond its bound: the result says it couldn't check (`left_check`), never that nothing was left. Not told:
@@ -791,6 +809,10 @@ async def _tell_left(result: dict, group: int, marker: str | None, began: float)
         return
     if not left:
         return
+    from server.services import execution_context, running_now, tool_outputs
+    for words in (command, None):       # its group is what it started; one found by its marker alone only descends from it
+        running_now.keep(tool_outputs.conversation.get(), execution_context.current_run_id(), words,
+                         [(p.pid, p.started) for p in left if (p.pgid == group) is (words is not None)])
     shown = left[:5]
     result["left_running"] = [{"pid": p.pid, "command": _cleaned(p.command, 200)} for p in shown]
     if len(left) > len(shown):
@@ -916,6 +938,10 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     # HR-1b: refused on the repository's config only, in the sandbox, without the grant: the note offers it.
     offer = (result.get("sandbox") == "workspace" and not git_config and not read_only
              and command_sandbox.git_config_only(held, cwd))
+    # v0.1.69 (W7 6.3): leaving wouldn't help: what the gate would refuse to ask for (`_outside_card`) is never offered;
+    # nor one whose output says so, unless a network or a macOS service is missing too
+    stuck = command_sandbox.cant_work_outside(command) or (None if _went_offline(result) or _SERVICE_FAILED.search(
+        f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}") else command_sandbox.only_cant_start(result))
     if command_sandbox.stopped_by_sandbox(result) and _reads_a_saved_output(result):
         # S2a-1 piece 5: a saved tool output this conversation was not given. read_file reads it;
         # running the command outside the sandbox would open far more than one copy, so no card.
@@ -936,7 +962,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         if git or proxy or not trust:
             from server.orchestrator import run_trace
             run_trace.note_denial("proxy" if proxy else "eperm")
-        result["note"] = (command_sandbox.git_note(git_config=offer) if git else net if net and proxy
+        result["note"] = (command_sandbox.CANT_START_NOTE.format(program=stuck) if stuck
+                          else command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer,
                                                     read_only=read_only, temp=temp,
                                                     terminal=command_sandbox.pty_refused(result),
@@ -979,6 +1006,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         result["note"] = command_sandbox.git_note(git_config=offer)
     elif _network_off_showed(result):       # v0.1.69: before the floor's own note, which names files
         result["note"] = _network_off_note()
+    elif mode == "outside" and stuck:
+        result["note"] = command_sandbox.CANT_START_NOTE.format(program=stuck)
     elif (mode == "outside" and not result["ok"] and command_sandbox.refused_outside(result)
           and not (no_launchctl and _launchctl_eperm(result, only=True))
           and not (no_launchctl and command_sandbox.floor_terminal_refused(result, only=True))):
@@ -997,6 +1026,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
     if command_sandbox.pty_refused(result):         # v0.1.66: a terminal refused; any other note stays
         result["note"] = f"{result.get('note') or ''} {command_sandbox.TERMINAL_NOTE}".strip()
+    if PROCESS_USABLE.get() and command_sandbox.asked_what_runs(result, command):   # v0.1.69: any other note stays
+        result["note"] = f"{result.get('note') or ''} {command_sandbox.RUNNING_NOTE}".strip()
     if read_only and not timed_out and (command_sandbox.stopped_by_sandbox(result) or _went_offline(result)):
         from server.orchestrator import command_gate        # B5: added to the other notes, which stay
         result["note"] = f"{result.get('note') or ''} {command_gate.PLAN_RAN_NOTE}".strip()

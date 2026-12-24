@@ -191,7 +191,7 @@ async def test_nobody_to_ask_resolves_nothing(monkeypatch, _world):
 async def test_a_reinstall_with_no_card_prepares_first(_world, tmp_path):
     """The dossier's reinstall shows no card: install() resolves the lock itself, then installs from it."""
     row = await capability_install.install(PYPI, folders=[])
-    assert row.state == "installed" and _world == [("uv", "pip", "compile"), ("uv", "venv", "venv"), ("uv", "pip", "install")]
+    assert row.state == "proposed" and _world == [("uv", "pip", "compile"), ("uv", "venv", "venv"), ("uv", "pip", "install")]
 
 
 def test_the_lock_summary_lists_at_most_forty_packages():

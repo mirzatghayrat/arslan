@@ -102,6 +102,7 @@ class TurnState:
     wired_keys: set[str] = field(default_factory=set)
     schemas: list[dict] = field(default_factory=list)
     params_by_key: dict = field(default_factory=dict)
+    added: set[str] = field(default_factory=set)     # the capabilities handed back whose end the table has seen
     convo: list[dict] = field(default_factory=list)  # rebound when the history is fitted (`_fit_history`)
     pending_feedback: int = 0                        # the newest batch's records, delivered whole once
     history_compacted: bool = False
