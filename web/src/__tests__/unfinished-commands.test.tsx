@@ -11,7 +11,7 @@ vi.mock("react-i18next", () => ({
 }));
 import { toUiMessages } from "../api/adapters";
 import type { UnfinishedCommand } from "../api/client.types";
-import { endedLine } from "../components/BackgroundProcesses";
+import { endedLine } from "../components/background/words";
 import ReplyFooter from "../components/reply/ReplyFooter";
 import { runningMessages } from "../locales/running";
 import { initialArslanState, useArslanStore } from "../stores/arslanStore";

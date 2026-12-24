@@ -28,7 +28,6 @@ import OrchestratorChat from './components/OrchestratorChat';
 import { composerDrafts, discardComposerDraft } from './lib/composerDrafts';
 import SettingsScreen from './components/SettingsScreen';
 import Capabilities from './components/Capabilities';
-import { PanelRight } from 'lucide-react';
 import { ThemeApplier } from './components/ThemeApplier';
 import ActivityView from './components/ActivityView';
 import MemorySection from './components/companion/MemorySection';
@@ -42,7 +41,7 @@ import { UndoResultHost } from './components/reply/UndoResult';
 import FirstRunWizard from './components/FirstRunWizard';
 import UpdatePill from './components/UpdatePill';
 import Workbench from './components/workbench/Workbench';
-import { useWorkbench } from './stores/workbenchStore';
+import PanelButton from './components/background/PanelButton';
 import { useRecency } from './stores/recencyStore';
 import { useSidebar } from './stores/sidebarStore';
 import { resolveSection, type SettingsSectionId } from './components/settings/sectionRegistry';
@@ -56,7 +55,6 @@ import { useConversationIndex } from './hooks/useConversationIndex';
 import { useNotificationRoutes } from './hooks/useNotificationRoutes';
 import ConversationStage from './components/conversation/ConversationStage';
 import ScheduledPage from './components/scheduled/ScheduledPage';
-import DotMark from './components/kit/DotMark';
 import { useWaiting } from './hooks/useWaiting';
 import { useScheduledAttention } from './hooks/useScheduledAttention';
 
@@ -438,9 +436,6 @@ export default function App() {
       .catch(() => { /* offline: keep the last list */ });
   }, [activeSection]);
   const [openProjectId, setOpenProjectId] = useState<string | null>(null);
-  // 0.1.58 §3: the workbench, and how many background jobs run in this conversation ("后台 N").
-  const workbench = useWorkbench();
-  const runningJobs = useArslanStore((s) => Object.values(s.jobs).filter((j) => j.phase !== 'finished').length);
   // 0.1.58 §1: a reply's ⋯ → "在「动态」里看这一轮", or a scheduled run, opens Progress with that run picked in the inspector.
   useEffect(() => {
     const open = (e: Event) => {
@@ -719,29 +714,7 @@ export default function App() {
             <div className={`flex shrink-0 items-center gap-3 ${activeSection === 'settings' ? 'hidden' : ''}`}>
 
 
-              {/* 0.1.58 §3, WB1: one workbench (Working folder / Progress / Browser) — a "后台 N" mark while a job runs here opens Progress. */}
-              {activeSection === 'arslan' && runningJobs > 0 && (
-                <button type="button" data-testid="workbench-bg" onClick={() => workbench.show('progress')}
-                  className="flex items-center gap-1.5 rounded-full bg-fill px-2.5 py-1 text-[11.5px] font-semibold text-foreground">
-                  <DotMark mark="think" size={14} />{t('workbench.bg', { count: runningJobs })}
-                </button>
-              )}
-              {activeSection === 'arslan' && (
-                <button
-                  id="toggle-control-panel"
-                  data-testid="workbench-toggle"
-                  aria-label={t('workbench.toggle')}
-                  aria-expanded={workbench.open}
-                  onClick={() => workbench.toggle()}
-                  className={`flex items-center px-2 py-1.5 rounded-lg border transition-colors ${
-                    workbench.open
-                      ? 'border-primary/30 bg-primary/5 text-primary-text'
-                      : 'border-border text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <PanelRight className="w-3.5 h-3.5" />
-                </button>
-              )}
+              {activeSection === 'arslan' && <PanelButton conversationId={activeThreadId} />}
               {/* WB1 (user, 2026-10-30: leave only one button in the title bar): the globe button is gone; Browser is a fixed tab in the workbench. */}
             </div>
           </div>

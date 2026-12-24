@@ -11,7 +11,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import JobCard, { JobResultLabel } from './JobCard';
 import { GoalChip, GoalDraftingChip } from './GoalCard';
-import { BackgroundProcesses } from './BackgroundProcesses';
 import RememberedLine from './RememberedLine';
 import BackgroundEndLine from './BackgroundEndLine';
 import CapabilityResultLine from './capabilities/CapabilityResultLine';
@@ -1045,8 +1044,8 @@ export default function OrchestratorChat({
                 className="block w-full bg-transparent text-xs text-foreground placeholder-subtle-foreground focus:outline-none resize-none font-sans leading-relaxed px-1 py-1.5"
               />
               <div className="composer-row flex-wrap gap-2">
-                {/* Wrapped upwards: in a narrow window the "N running" chip takes a line of its own when a command starts,
-                    and it must not push the mode button, with its menu open, under a press aimed at another mode. */}
+                {/* Wrapped upwards: where a control takes a line of its own it must not push the mode button, with its menu
+                    open, under a press aimed at another mode. */}
                 <div data-testid="composer-input-tools" className="flex flex-wrap-reverse items-center gap-2 min-w-0 flex-1">
                   <AttachControl busy={attach.busy} onPickFiles={attach.addFiles} />
                   {micControl}
@@ -1054,7 +1053,6 @@ export default function OrchestratorChat({
                   <ConversationModelChip bare conversationId={conversationId ?? 'main'} configs={providerConfigs ?? []}
                     llmProviders={llmProviders ?? []} onSetDefault={(id) => onSelectModel?.(id)} onManage={onOpenSettings}
                     mode={<PermissionModePill bare quiet pm={permissionMode} />} />
-                  <BackgroundProcesses conversationId={conversationId ?? 'main'} />
                 </div>
                 {/* Right-side action group: composer-row is space-between, so stop
                     must share a wrapper with send to sit NEXT to it (not centered). */}
