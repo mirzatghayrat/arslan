@@ -51,8 +51,8 @@ describe("WorkbenchTabs", () => {
   it("every tab is named whether its word shows or not, and each press goes where it says", () => {
     render(<WorkbenchTabs {...props} chosen="files" running={2} />);
     expect(screen.getAllByRole("tab").map((tab) => tab.getAttribute("aria-label") ?? tab.textContent)).toEqual(
-      ["workbench.overview", "workbench.folder", "workbench.progress", "workbench.browser", "Side chat 1", "Side chat 2"]);
-    expect(screen.getByTestId("workbench-progress-count")).toHaveTextContent("2");
+      ["workbench.overview", "workbench.folder", "workbench.bg", "workbench.browser", "Side chat 1", "Side chat 2"]);
+    expect(screen.getByTestId("workbench-running-count")).toHaveTextContent("2");
     fireEvent.click(screen.getByTestId("workbench-tab-browser"));
     expect(props.onShow).toHaveBeenCalledWith("browser");
     fireEvent.click(screen.getByTestId("workbench-side-close-side-2"));

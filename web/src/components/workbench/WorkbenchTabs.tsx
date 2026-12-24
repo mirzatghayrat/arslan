@@ -2,11 +2,12 @@ import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Activity, Folder, Globe, LayoutList, X, type LucideIcon } from "lucide-react";
 import type { FixedTab, SideTab } from "../../stores/workbenchStore";
+import DotMark from "../kit/DotMark";
 
 // WB1 (user, 2026-10-30): a fixed row, always shown, drawn as icons with a tooltip (WB1-2: four words
 // plus side chats overflow the row). The chosen one opens to its word. Later tabs come from "+" (SIDE, SUB).
 export const TABS: FixedTab[] = ["overview", "files", "progress", "browser"];
-const LABEL: Record<FixedTab, string> = { overview: "workbench.overview", files: "workbench.folder", progress: "workbench.progress", browser: "workbench.browser" };
+const LABEL: Record<FixedTab, string> = { overview: "workbench.overview", files: "workbench.folder", progress: "background.title", browser: "workbench.browser" };
 const ICON: Record<FixedTab, LucideIcon> = { overview: LayoutList, files: Folder, progress: Activity, browser: Globe };
 /** Between two tabs, in px: the row's gap-0.5. */
 const GAP = 2;
@@ -57,11 +58,12 @@ export default function WorkbenchTabs({ chosen, onShow, running, sides, onSide, 
         const Icon = ICON[k];
         const on = chosen === k;
         return <button key={k} type="button" role="tab" aria-selected={on} data-wb-tab data-on={on} data-testid={`workbench-tab-${k}`}
-          aria-label={t(LABEL[k])} title={t(LABEL[k])} onClick={() => onShow(k)}
+          aria-label={k === "progress" && running > 0 ? t("workbench.bg", { count: running }) : t(LABEL[k])} title={t(LABEL[k])} onClick={() => onShow(k)}
           className={`relative flex h-7 shrink-0 items-center rounded-lg px-[7px] transition-colors ${tone(on)}`}>
-          <Icon size={16} strokeWidth={1.6} aria-hidden />
-          <span className="wb-word" aria-hidden><span>{t(LABEL[k])}</span></span>
-          {k === "progress" && running > 0 && <span data-testid="workbench-progress-count" className="pl-1 text-[11px] tabular-nums text-muted-foreground">{running}</span>}
+          {/* v0.1.69: while something runs its icon is the moving dots; how many stands with the word, no badge. */}
+          {k === "progress" && running > 0 ? <DotMark mark="think" size={16} testId="workbench-running" /> : <Icon size={16} strokeWidth={1.6} aria-hidden />}
+          <span className="wb-word" aria-hidden><span>{t(LABEL[k])}{k === "progress" && running > 0 && <span data-testid="workbench-running-count"
+            className="pl-1.5 tabular-nums">{running}</span>}</span></span>
         </button>;
       })}
       {/* SIDE-2: side chats after the fixed tabs, as words (WB1-2), each closable; closing keeps the side chat. */}
