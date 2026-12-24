@@ -99,7 +99,14 @@ async def test_its_end_is_told_in_the_conversation(check, wired):  # noqa: F811
     assert task_id == "b1" and "`make test`" in note and "exit code" in note and wired["woken"] == ["b1"]
 
 
-async def test_its_own_limit_ends_it_after_the_hand_back(check):
+async def test_its_own_limit_ends_it_after_the_hand_back(check, monkeypatch):
+    """One limit for the copying and the run, and one number told, whatever the copying took of it."""
+    copy = project_verify.copy_project
+
+    def slow(*args, **kw):
+        time.sleep(1.5)
+        copy(*args, **kw)
+    monkeypatch.setattr(project_verify, "copy_project", slow)
     out = await _verify(check(SLOW) | {"timeout_s": 5})
     assert out["state"] == "running" and "stopped 5 s after its start" in out["note"]
     end = await _process("wait")
@@ -261,8 +268,8 @@ async def test_one_stopped_while_its_folder_is_copied_leaves_no_copy(check, monk
         for n in range(200):
             if stopped():
                 return
-            time.sleep(0.02)
-            (dst / f"{n}").mkdir()
+            time.sleep(0.2)
+            (dst / f"{n}").mkdir(parents=True)          # the write that was under way as the stop came
             (dst / f"{n}" / "file").write_text("x")
             wrote.append(n)
     monkeypatch.setattr(project_verify, "copy_project", slow)
@@ -271,7 +278,7 @@ async def test_one_stopped_while_its_folder_is_copied_leaves_no_copy(check, monk
     await _process("stop")
     count = len(wrote)
     assert _copies() == []
-    await asyncio.sleep(0.2)
+    await asyncio.sleep(0.5)
     assert len(wrote) == count < 200 and _copies() == []
 
 
