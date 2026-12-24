@@ -129,10 +129,15 @@ it, waits for it and stops it, and its end is told once. What is asked, checked,
 - **Whole or not at all.** The capability is on record as unfinished before anything of it is written, and one last
   commit makes it finished and switches it on. Until then it is off, no switch turns it on, and the model isn't
   offered it. A plugin's parts all wait for the plugin's last commit. A stop, a quit, an error or a deleted
-  conversation takes everything away again; after a crash the next start does, before any server starts. There is one
-  more end: a server that went in and didn't pass its trial stays in Capabilities as failed, and off, as before.
+  conversation takes everything away again; after a crash the next start does, before any server starts. Two more ends
+  leave something in Capabilities, both as before. A server that went in and didn't pass its trial is there as failed,
+  and off. A plugin that went in while the tools of one of its connections changed is there, but stopped, with all its
+  parts off, until he looks at it.
 - **One of each at a time.** A second proposal for what is being added now, in whatever version, is refused, before
   its card and again after it. Different ones go in side by side.
 - **What is said.** The window says "Adding" where it says "Still running" of a command, and its end is the line a
   capability has when it is added in its call. The model is told that it isn't available yet, and the turn's tools
-  are read again when it is. After a crash it is said whether it was added.
+  are read again when it is. An installation is on record from its start, so after a crash it is said whether it was
+  added, also of one cut off in its first 30 seconds; a skill cut off that early is told by its handle, without its
+  name. The stopped plugin's line tells him which capability it is, that it is off, and that it is in Capabilities to
+  look at; the model is told that it was added but is off, and why.
