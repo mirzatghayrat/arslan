@@ -313,6 +313,7 @@ async def test_the_commands_of_the_last_run_are_recorded(execution_db, monkeypat
     file = tmp_path / "commands.json"
     file.write_text(json.dumps([{"id": "t3", "conversation_id": "conv-1", "run_id": 1, "command": SENTENCE},
                                 {"id": "t4", "conversation_id": None, "run_id": 2, "command": SENTENCE},
+                                {"id": "t6", "conversation_id": "conv-1", "run_id": 2, "adds": "skill:x"},
                                 {"id": "t5", "conversation_id": "conv-1", "run_id": 3, "state": "exited"}]))
     monkeypatch.setattr(background_tasks, "_record_file", lambda: file)
     monkeypatch.setattr(background_tasks, "_write_records", lambda: None)

@@ -445,8 +445,9 @@ def boot_sweep() -> int:
             killed = _stop_group(row)
             stopped += killed
             row |= {"state": "stopped", "stopped_by": "next_start" if killed else "app_gone"}
-            app_events.note("command_left", word="stopped" if killed else "gone", ref=row.get("id"),
-                            conversation_id=row.get("conversation_id"))
+            if "adds" not in row:               # adding a capability is no command
+                app_events.note("command_left", word="stopped" if killed else "gone", ref=row.get("id"),
+                                conversation_id=row.get("conversation_id"))
         if row.get("conversation_id"):
             _left.append(row)
     if _left:       # a new command never has the handle of one that is about to be spoken of
