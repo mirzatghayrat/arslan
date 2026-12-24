@@ -221,13 +221,15 @@ describe("the sidebar's Scheduled entry", () => {
     onChangeSection: vi.fn(), onArchiveThread: () => {}, onUnarchiveThread: () => {}, onDeleteThread: () => {},
     backendStatus: "online" as const,
   };
-  it("opens the page, and carries a dot only when something there needs a look", () => {
+  it("opens the page, and says so, in words, only when something there needs a look (no dot on the rail: owner, 2026-12-23)", () => {
     const { rerender } = render(<Sidebar {...props} />);
     fireEvent.click(screen.getByText("nav.scheduled"));
     expect(props.onChangeSection).toHaveBeenCalledWith("scheduled");
-    expect(screen.queryByTestId("scheduled-dot")).toBeNull();
+    const entry = () => document.getElementById("nav-btn-scheduled-deck")!;
+    expect(entry()).toHaveAccessibleName("nav.scheduled");
     rerender(<Sidebar {...props} scheduledDot />);
-    expect(screen.getByTestId("scheduled-dot")).toBeInTheDocument();
+    expect(entry()).toHaveAccessibleName("rail.scheduledLook");
+    expect(entry()).toHaveTextContent("rail.scheduledLook");
   });
 });
 

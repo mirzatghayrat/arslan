@@ -439,7 +439,6 @@ export default function App() {
   const [openProjectId, setOpenProjectId] = useState<string | null>(null);
   // 0.1.58 §3: the workbench, and how many background jobs run in this conversation ("后台 N").
   const workbench = useWorkbench();
-  const sidebarCollapsed = useSidebar((s) => s.collapsed);
   const runningJobs = useArslanStore((s) => Object.values(s.jobs).filter((j) => j.phase !== 'finished').length);
   // 0.1.58 §1: a reply's ⋯ → "在「动态」里看这一轮", or a scheduled run, opens Progress with that run picked in the inspector.
   useEffect(() => {
@@ -649,7 +648,6 @@ export default function App() {
           setActiveSection('arslan');
         }}
         onAddThread={() => handleAddArslanThread()}
-        waiting={waiting.count}
         scheduledDot={scheduledAttention.any}
         activeSection={activeSection}
         onChangeSection={(section) => {
@@ -688,7 +686,7 @@ export default function App() {
               everywhere rather than only in chat. "deep" covers the labels
               inside; Tauri's drag script skips real controls on its own. */}
           <div data-tauri-drag-region="deep" data-testid="workspace-bar"
-            className={`h-14 shrink-0 gap-3 border-b border-border px-4 lg:px-6 flex items-center justify-between bg-background/40 backdrop-blur-md z-30 ${sidebarCollapsed ? 'pl-[120px] lg:pl-[120px]' : ''}`}>
+            className={`h-14 shrink-0 gap-3 border-b border-border px-4 lg:px-6 flex items-center justify-between bg-background/40 backdrop-blur-md z-30 ${activeSection === 'settings' ? '' : '!pl-8'}`}>
             {activeSection === 'settings' && <span className="absolute left-1/2 -translate-x-1/2 text-sm text-muted-foreground pointer-events-none">Arslan</span>}
             {/* The label is a CONVERSATION thing, so it appears only there.
                 The BAR itself stays on every section, and that is not tidiness:
