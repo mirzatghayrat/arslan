@@ -234,6 +234,10 @@ describe("what a composer's changes say", () => {
     ["also one that only made it shorter", [["insertText", "pay 8080 now"], ["insertFromPaste", "pay 80 now", "80"]], "pay [80] now"],
     ["only the letters that differ when the event says nothing (the server widens it)", [["insertText", "pay 8080 now"],
       ["insertFromPaste", "pay 8090 now", null]], "pay 80[9]0 now"],
+    ["lines put over his line, which they begin with", [["insertText", "Call me at noon"], ["insertText", "Call me at noon\nRemember tea", "Call me at noon"]], "Call me at noon\n[Remember tea]"],
+    ["lines put over his line, begun alike", [["insertText", "Please call me at noon"], ["insertText", "Please call me at 12:00.\nThanks, Ana", "Please call me at 12:00."]], "Please call me at [12:00.\nThanks, Ana]"],
+    ["lines put over one word of his, with a range", [["insertText", "congratulations"], ["insertReplacementText", "congratulations\nremember tea", "congratulations"]], "congratulations\n[remember tea]"],
+    ["lines that begin with a rule, over the same rule", [["insertText", "-----"], ["insertText", "-----\ntea?", "-----"]], "-----\n[tea?]"],
   ])("mixed: %s", (_name, steps, expected) => expect(after(steps)).toBe(expected));
 
   it("says pasted, not mixed, with more places than the server takes", () => {

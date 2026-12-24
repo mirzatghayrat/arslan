@@ -10,8 +10,8 @@
  * several at once (dictation, a tool that types the clipboard), a replacement of more than a word (a writing tool), any
  * kind of input not known here. What comes one letter at a time, or as an input method's phrase, looks like the keyboard.
  *
- * An event is believed for no more than it says it put in: WebKit puts several lines in at once and tells them one by
- * one, and React passes on the first event only.
+ * An event is believed only when what it says it put in explains the whole change: WebKit puts several lines in at once
+ * and tells them one by one, and React passes on the first event only.
  *
  * What came in otherwise is kept as a piece, taken from the event or by comparing the text before and after, and
  * looked for again in the text as sent. Back at the text before a piece (an undo), it is forgotten. The app's own texts
@@ -57,11 +57,21 @@ function change(before: string, text: string): string {
   return text.slice(start, text.length - end);
 }
 
+/** Whether `put` is all that came in: `text` is `before` with it somewhere, in place of what stood there or of nothing. */
+function isAll(before: string, text: string, put: string): boolean {
+  const kept = text.length - put.length;
+  if (kept < 0 || kept > before.length) return false;
+  let start = 0, end = 0;
+  while (start < kept && before[start] === text[start]) start++;
+  while (end < kept && before[before.length - 1 - end] === text[text.length - 1 - end]) end++;
+  return start + end >= kept && text.slice(kept - end, start + put.length).includes(put);
+}
+
 /** `from` with `text` in its place. What differs is a piece; or all that the event says it `put` there, which may share
  * letters with what stood there and beside it. */
 function withPiece(from: Held, text: string, pasted: boolean, put = ''): Held {
   const differs = change(from.text, text);
-  const piece = (put.length >= differs.length && text.includes(put) ? put : differs).trim();
+  const piece = (put && isAll(from.text, text, put) ? put : differs).trim();
   return piece ? { ...from, text, pieces: [...from.pieces, { text: piece, pasted }], last: from } : { ...from, text };
 }
 
@@ -82,7 +92,7 @@ export function noteInput(key: string, before: string, e: { target: { value: str
   if (differs === text) from = FRESH;
   const put = lines(event.data ?? '');
   // A new line's event has no data; a correction may set a space behind the word.
-  const believed = typed(event) && [...differs.replace(/ $/, '')].length <= ([...put].length || 1);
+  const believed = typed(event) && [put || '\n', `${put} `].some((all) => isAll(from.text, text, all));
   composers.set(key, !text ? FRESH : believed ? { ...from, text } : withPiece(from, text, /^insertFrom(Paste|Drop)/.test(event.inputType), put));
 }
 
