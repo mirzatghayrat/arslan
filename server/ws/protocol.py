@@ -1,7 +1,29 @@
 """Builders for WebSocket JSON messages (single source of truth for the wire format)."""
 from __future__ import annotations
 
+import json
 from typing import Any
+
+
+#: The most places a message may have (the window's `MOST_PLACES`, web/src/lib/cameIn.ts).
+MOST_PLACES = 200
+
+
+def came_in(frame: dict[str, Any]) -> tuple[str | None, str | None]:
+    """How the user's message came in, as the client that sent this `user_message` says: `ArslanMessage.came_in` and
+    `pasted_at`. Only the exact known values are taken, and places only with "mixed", which needs them: sorted, none
+    over another, inside the text. Anything else, or nothing, is not known."""
+    said, places = frame.get("came_in"), frame.get("pasted_at")
+    if said != "mixed":
+        return (said if said in ("typed", "pasted", "spoken") and places is None else None), None
+    if not isinstance(places, list) or not 0 < len(places) <= MOST_PLACES:
+        return None, None
+    last = 0
+    for place in places:
+        if not isinstance(place, list) or [type(n) for n in place] != [int, int] or not last <= place[0] < place[1]:
+            return None, None
+        last = place[1]
+    return ("mixed", json.dumps(places)) if last <= len(str(frame.get("content") or "")) else (None, None)
 
 
 def stream_start(message_id: int, run_id: int | None = None) -> dict[str, Any]:

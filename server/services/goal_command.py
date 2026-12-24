@@ -47,7 +47,8 @@ def parse(text: str) -> str | None:
     return match.group(1).strip() if match else None
 
 
-async def handle(conversation_id: str, rest: str, *, source: str | None = None, drafting=None) -> str:
+async def handle(conversation_id: str, rest: str, *, source: str | None = None, came_in: str | None = None,
+                 drafting=None) -> str:
     """One `/goal` command; returns the host line that answers it. `drafting` (L7-5h): called once, just before the
     drafting request, so the window can show that the checks are being drafted (and offer to cancel)."""
     from server.services import runtime_messages
@@ -77,7 +78,7 @@ async def handle(conversation_id: str, rest: str, *, source: str | None = None, 
     if plain == "resume":
         return await _resume(conversation_id, target, say, source=source)
     if verb == "note" and tail:
-        return _note(running or row, tail, say, source=source)
+        return _note(running or row, tail, say, source=source, came_in=came_in)
     if plain == "clear":
         return await _clear(conversation_id, named or running or row, say)
     if rest.lower() == "pause":
@@ -463,7 +464,7 @@ async def _resume(conversation_id: str, row, say, *, source: str | None) -> str:
     return say("goal_resumed", objective=spec.objective[:200])
 
 
-def _note(row, text: str, say, *, source: str | None) -> str:
+def _note(row, text: str, say, *, source: str | None, came_in: str | None) -> str:
     """`/goal note <text>`: into the running goal's own box (K9b, `steer_key`); its next request carries it."""
     import asyncio
     from server.services import background_jobs, steering
@@ -471,8 +472,8 @@ def _note(row, text: str, say, *, source: str | None) -> str:
 
     async def tell(_frame):
         return None
-    if job is None or not steering.put(job.job_id, steering.Steer(text[:4000], source, {"content": text}, tell,
-                                                                   asyncio.Queue())):
+    if job is None or not steering.put(job.job_id, steering.Steer(
+            text[:4000], source, {"content": text, "came_in": came_in}, tell, asyncio.Queue())):
         return say("goal_not_running")
     return say("goal_noted")
 

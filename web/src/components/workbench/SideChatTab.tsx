@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowUp, CornerUpLeft, Info, Lock, X } from "lucide-react";
 import type { SideChat } from "../../api/sideChats";
 import { useSideChat } from "../../hooks/useSideChat";
+import { noteInput, takeCameIn } from "../../lib/cameIn";
 import { quoteIntoMain, withQuote } from "../../lib/quote";
 import { useWorkbench, type SideTab } from "../../stores/workbenchStore";
 import { ComposerInput } from "../ComposerInput";
@@ -47,7 +48,7 @@ export default function SideChatTab({ chat }: { chat: SideChat }) {
   const submit = () => {
     const content = withQuote(quote, value);
     if (!content || busy) return;
-    send(content);
+    send(content, takeCameIn(id, quote ? content : value));      // the quote is a text the app put there
     setValue("");
     setSideQuote(id, null);
   };
@@ -87,7 +88,7 @@ export default function SideChatTab({ chat }: { chat: SideChat }) {
         <div className="composer-box flex flex-col gap-1.5">
           {quote && <QuoteChip text={quote} onRemove={() => setSideQuote(id, null)} />}
           <ComposerInput ref={input} value={value} aria-label={t("sideChat.placeholder")} placeholder={t("sideChat.placeholder")}
-            data-testid="side-input" onChange={(e) => setValue(e.target.value)} onSend={(e) => { e.preventDefault(); submit(); }}
+            data-testid="side-input" onChange={(e) => { noteInput(id, value, e); setValue(e.target.value); }} onSend={(e) => { e.preventDefault(); submit(); }}
             className="block w-full resize-none bg-transparent px-1 py-1 text-[14px] leading-relaxed text-foreground placeholder-subtle-foreground focus:outline-none" />
           <div className="flex justify-end">
             <button type="button" aria-label={t("sideChat.send")} title={t("sideChat.send")} data-testid="side-send" onClick={submit}

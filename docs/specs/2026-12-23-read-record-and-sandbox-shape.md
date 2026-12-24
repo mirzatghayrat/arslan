@@ -163,13 +163,16 @@ Where the thing cannot be opened under these conditions, Arslan gives the answer
 ### 6.2 The first openings, from the count
 
 1. **What is running on this Mac.** Not by letting a process lister out: it can show other programs' arguments
-   and environment, which hold keys. Arslan answers itself, as a tool: for processes this conversation started,
-   the full command, passed through the redactor since a command can carry a key; for everything else, the name,
-   the process number, CPU and memory, and which local ports it listens on, as far as the server can read them
-   without new rights (measured in the brief). A process chooses its own name, so the answer is data and sets the
-   record. A command inside that asks what is running, by whatever program, is told to use it: the note names
-   what was wanted, not a list of programs. Some system reports come back shorter inside without an error, which
-   is worse than a refusal because the model cannot know; that is looked at in the same cut.
+   and environment, which hold keys. Arslan answers itself, as a tool, and reads no process's arguments, its own
+   commands' included (changed on 2026-12-24 after the review of the cut: no cleaner of command lines catches
+   every form of a secret). For every process: the name, the process number, CPU and memory, and which local ports it
+   listens on, as far as the server can read them without new rights. For a process a command of this
+   conversation started: that it was started here, and the command as the model wrote it, which the conversation
+   already holds; for what came from such a process later, only that it descends from it. A process chooses its
+   own name, so the answer is data and sets the record. A command inside that asks what is running, by whatever
+   program, is told to use it: the note names what was wanted, not a list of programs. Some system reports come
+   back shorter inside without an error, which is worse than a refusal because the model cannot know; that is
+   looked at in the same cut.
 2. **A picture of a page.** A headless browser inside the sandbox if it can be made to
    run under 6.1, which is measured first. If it cannot, the built-in browser takes this job for a local page and a
    file of the working folder, and the model is told so; that is the browser question already on the W6 list,
@@ -184,6 +187,21 @@ it tends to follow it out. The probe asks what stops it inside, with the GPU as 
 lock written outside the working folder as another. What each is refused is listed and judged under 6.1 like any
 other cause. What cannot run inside keeps its card until the recount of 6.6.
 
+Measured (P3, 2026-12-23, scratch projects and a scratch home), and nothing was opened:
+
+- A headless browser does not run inside: it needs services that show the state of other programs, and what a
+  smaller build of it needs cannot be written as an opening for every program. A picture of a page stays with
+  the built-in browser.
+- An Xcode build of a small command-line target ran in both outside rooms. Inside it ran only with its derived
+  data put in the working folder; typed the usual way it fails there, and a second small project failed inside
+  for a reason that was not looked into. So an Xcode build keeps its card. A Swift package builds inside with
+  the two options of #1461; without them it fails, since the build tool's own sandbox cannot nest.
+- A local model server runs inside on the processor with no opening. The graphics device is refused, and stays
+  refused: hardware is not opened under 6.1.
+
+Not measured: signing with a real identity from the keychain, a simulator that is running, a project of real
+size. Those keep their card.
+
 ### 6.3 No card that cannot help
 
 Before the card for leaving is shown, one check: would the outer profile refuse the same thing? If so there is no
@@ -197,8 +215,78 @@ failed inside. A model is mostly right when it asks at once, and a forced step w
 
 ### 6.4 Network off
 
-Rule 2 of section 5 rests on the rule "network off" for a command outside the sandbox. A safety change of the
-coordinating session comes ahead of everything else in v0.1.69; this section is written out after it has merged.
+Rule 2 of section 5 rests on the rule "network off" for a command outside the sandbox. As built in N1:
+
+**What was wrong.** "Network off" closed the command's own connections and nothing else. macOS or another program
+could still use the network on its behalf.
+
+**Three rooms.** A command runs in one of them, and its result says which:
+
+1. *Inside the sandbox:* the working folder, the network through the filter or not at all, and local ports as
+   SECURITY.md says.
+2. *Outside, network off:* an allow list. Files as in room 3, its own processes and terminals, and the few macOS
+   services of the rule below. It cannot open an app or a file in one, run `launchctl`, mount a disk or a share,
+   drive hardware, or look up any other service of macOS or of another app.
+3. *Outside, network on:* what his account can do, as before, and the card says so.
+
+What stays closed in rooms 2 and 3 alike: Apple Events, Arslan's own data with its skills and plugins, the Trash,
+and other runs' temporary folders. Without a click on this command's own card also `launchctl` and his other
+terminals, and under a stored yes the files that make something run later.
+
+One plain AppleScript or one `shortcuts run` that he approves with a click is a fourth case and has no profile.
+
+**The rule for a service in room 2:** it neither fetches nor starts anything, and that is measured, not read off
+its name. Today these are the services a command inside may look up with the network off, and two for room 2
+alone: the look-up of an account and the look-up of running processes. Without the first, signed commits and the
+user look-up of common runtimes fail, and the way out for the model would be to ask for the network, which is the
+wider door. The account look-up returns no address for a host name; a test holds that on both outside floors.
+That no question leaves the Mac for one follows from which doors are closed; a Mac bound to a directory server is
+the exception, and SECURITY.md lists it under "Not held". The sandbox's own profiles do not get either.
+
+The look-up of running processes shows more than a plain program can read in that room: the command lines of other
+users' processes too, and a command line can hold a key. It stays, and SECURITY.md says so in those words, for two
+reasons. It is not new: room 3 has it, with the network, and so had this room before. And without it the tools
+that find or stop a process by its name fail in every command that runs outside after outside content, and the
+model's way out is again the wider door. What is read there has no network to leave by: it goes into a file or
+into the command's output, which the model reads, as any file that command may read does. It leaves this room in
+a cut of its own (S1, section 8) once Arslan answers what is running itself (6.2, point 1). From then on a
+process of his that Arslan did not start is found by its name or its port, not by its arguments, and the tools
+that find a process by name get the note that the lister gets.
+
+**A tool that only works through a service that is closed in a room does not start there.** It used to print
+nothing, or something false, with no error, and the model passed that on as the answer. The kernel refuses it,
+so this holds in a script too, and the command says that it is not permitted. A tool that is right for some of
+its uses cannot be refused by its path without taking right answers away; such tools still start and SECURITY.md
+lists what each gets wrong. The list stays, and it is closed: no tool is added to it. It is what guarantees that
+the tools known to answer falsely do not answer at all. For every other tool, and with no list, the model is told
+what a command was refused during its run (cut F1, section 8).
+
+Measured on 2026-12-24 on one Mac: the run's profile carries its own tag in what the kernel reports, and a reader
+started before the command has the refusal in hand when the command ends, for each of the five kinds (a file
+read, a file write, an outgoing connection, a service look-up, the start of a program). Two commands at once are
+told apart by the tag, and the command is not made to wait. The read is not complete: now and then a report
+takes another path or is written nowhere, and very many different refusals at once are not all read. So it is a
+hint to the model and never a guarantee, and nothing may rest on its silence:
+
+- A result says what was refused. It never says that nothing was.
+- No rule, card or count of Arslan's reads it. What holds a command is the profile, as before.
+- Where the reader is not there (an account that may not read the system log, a system that answers differently)
+  the command runs and ends as today, without the hint.
+
+Not measured, and checked in the first beta that carries it: the read from inside the signed app, and from an
+account without administrator rights.
+
+**One card where work is handed over.** `open`, `launchctl` and the simulator's tool do their work through
+another program that has the network. After outside content their card for leaving asks for the network in the
+same card, and a yes holds for that one run. A stored yes for leaving, or the mode's, is never a yes to the
+network; and since `launchctl` is held without a click on its own card, no card for the network comes for it
+then. The list of these tools only saves a click and is no wall: a command that is not on it runs with the
+network off, fails closed, says so, and asks then. So nothing is added to it for safety.
+
+**Not held:** SECURITY.md lists each case, under "Not held", with what it means for him. This page does not
+repeat the list, so that there is one place to keep right.
+
+What works and what stops working in room 2 is kept in one place, SECURITY.md, with the measurement behind it.
 
 ### 6.5 A card for leaving can be answered
 
@@ -243,17 +331,55 @@ Order: N1, P1 and P2, the measurements of P3, cuts 1 to 3 of the notes design, R
 
 | Cut | What | Review |
 |---|---|---|
-| N1 | A safety change of the coordinating session, described after it has merged (6.4). | max, security boundary |
+| N1 | Network off outside the sandbox holds the network itself, not only the command's connections (6.4). | max, security boundary |
 | R1 | After cuts 1 to 3 of the notes design. The declaration on every tool, the default, the meta-test; the record and the list of sites stored (one migration); every reader of today's mark moved to it or removed, per section 5; the field for how a message came in (section 10, point 5); today's two records and the in-memory holder deleted in the same change. | max, security boundary |
 | P1 | What is running, as Arslan's own answer; the note to a command that tries a lister inside (6.2, point 1). | max: it reads other processes |
 | P2 | No card where leaving cannot help (6.3). | ordinary |
+| S1 | The look-up of running processes leaves the room "outside, network off" (6.4). After P1. SECURITY.md and the test of the allow list change with it. | max, security boundary |
+| F1 | What a command was refused (6.4), for the builder below. After N1 is out, and after the first beta of v0.1.69. | max: it changes the text of every profile |
 | P3 | The measurement of a headless browser, of an Xcode build and of a local model server, inside; then the opening or the built-in browser, by its result (6.2, point 2). | max if anything is opened |
 | C1 | The recount (6.6), as a script over the ledger and the task runs, by cause and by number of conversations, since a few conversations can hold most of the cards. Aggregates only, his data, not on GitHub. | ordinary |
 
 Acceptance for R1: for each way of reading that exists, a test that the record is set; the record and the sites
 survive a restart; no reader of the old mark is left; on the invented network cases of the release gate, no case
-that asked before now runs. For P1: no argument or environment of a process the conversation did not start is ever
-in the answer, by a test that plants one. For every opening: its measurement, before and after, in the PR.
+that asked before now runs. For P1: no argument or environment of any process is ever in the answer, by a test
+that plants one in a process the conversation started and in one it did not. For every opening: its measurement,
+before and after, in the PR.
+
+### 8.1 F1, for the builder: what a command was refused
+
+One PR. The profile's rules do not change; what the kernel reports for a refusal gets a tag.
+
+1. *The tag.* Every profile a command runs under carries, on its refusing rules, a report message that is new
+   for each run and says nothing about the run. One function adds it, where the profile's text is built, and a
+   test fails for a profile built without it. The profile's rules are the same text as before, apart from the
+   message: a test compares them.
+2. *The reader.* Started before the command and stopped when it ends, it reads the system log for that tag, on
+   both paths the kernel uses (its own line and the report service's). It lives only while a command runs. A
+   command that ended well is not held for it; one that failed is held a quarter of a second at most.
+3. *What the model reads.* At most ten refusals in the command's result, each as its kind and its target (a path,
+   a service's name, a port, a program), repeats merged with their count as the system gives it; beyond ten, the
+   words "and more", with no number. Each is outside content: a path or a name is chosen by whoever wrote the
+   command. Nothing is added when nothing was read.
+4. *Whether it works here* is tried once at a start: one operation that Arslan knows is refused, under a profile
+   of its own with a tag, in a folder of its own. If its line does not arrive, the reader is off until the next
+   start and one line in the server's log says so.
+5. *What it replaces.* The notes that guess at a refusal from a command's output (`_NOT_STARTED` and its kin) stay
+   in this cut, and are compared with the read in the PR: for each, whether the read names the same thing. The
+   ones it covers go in the cut after.
+
+Not allowed: reading the stored log after the command (slow for each command, and it reaches back a limited
+time); a reader that stays attached while no command runs; any setting of the system's logging;
+saying or implying that nothing was refused; a tag that holds the conversation, the run or the command.
+
+Tests, on invented commands under the real profiles: each of the five kinds is named in the result; two commands
+at once get their own; a command with three hundred different refusals ends with ten and "and more"; a reader that
+cannot start, or dies, changes nothing in the command's result or its time; the tag is new for each run. Measured
+in the PR on the builder's Mac: the time and the processor cost added to a short command, and the same from the
+packaged app.
+
+Watched in the first beta, as counts only: commands with a refusal named, and of those, how many the model then
+ran again another way instead of asking to leave the sandbox.
 
 ## 9. For the owner
 

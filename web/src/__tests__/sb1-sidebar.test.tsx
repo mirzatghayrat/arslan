@@ -1,8 +1,8 @@
 /**
  * SB1-1 (v0.1.64, card docs/plans/0164/SB1-sidebar.md): the sidebar keeps conversations newest first by
  * last activity and groups them as the iPhone does (Today / Yesterday / Previous 7 Days / Earlier by
- * month, calendar days); a message, a reply or a new conversation moves it to the top at once; it
- * collapses with a button or ⌃⌘S and remembers that.
+ * month, calendar days); a message, a reply or a new conversation moves it to the top at once; ⌃⌘S
+ * brings the list out and puts it away.
  */
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (k: string) => k, i18n: { resolvedLanguage: "en", language: "en" } }) }));
 beforeAll(() => { window.HTMLElement.prototype.scrollIntoView = vi.fn(); });
 
-import Sidebar, { COLLAPSED_KEY, isToggleSidebarKey } from "../components/Sidebar";
+import Sidebar, { isToggleSidebarKey } from "../components/Sidebar";
 import type { ConversationMeta } from "../lib/conversationMeta";
 import { daysBack, groupByDay, newestFirst } from "../lib/sidebarOrder";
 import { useRecency } from "../stores/recencyStore";
@@ -122,30 +122,18 @@ describe("the sidebar", () => {
   });
 });
 
-describe("collapse", () => {
-  it("collapses with the button and remembers it after a reload", () => {
-    const { unmount } = render(<Sidebar {...baseProps} threads={[]} />);
-    fireEvent.click(screen.getByTestId("sidebar-hide"));
-    expect(screen.queryByRole("region", { name: "workspace.recentConversations" })).toBeNull();
-    expect(localStorage.getItem(COLLAPSED_KEY)).toBe("1");
-    unmount();
-    useSidebar.setState({ collapsed: false });                                 // a fresh window…
-    useSidebar.getState().reload();                                            // …reads what was remembered
+describe("⌃⌘S", () => {
+  it("brings the conversation list out and puts it away; no other key does, and there is no button to fold the rail", () => {
     render(<Sidebar {...baseProps} threads={[]} />);
-    expect(screen.getByTestId("sidebar-show")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("sidebar-show"));
-    expect(screen.getByRole("region", { name: "workspace.recentConversations" })).toBeInTheDocument();
-    expect(localStorage.getItem(COLLAPSED_KEY)).toBe("0");
-  });
-
-  it("toggles with ⌃⌘S and nothing else", () => {
-    render(<Sidebar {...baseProps} threads={[]} />);
+    const out = () => screen.getByTestId("rail-panel").dataset.open;
+    expect(out()).toBe("false");
     fireEvent.keyDown(window, { key: "s", code: "KeyS", metaKey: true });              // ⌘S: not ours
-    expect(screen.getByTestId("sidebar-hide")).toBeInTheDocument();
+    expect(out()).toBe("false");
     fireEvent.keyDown(window, { key: "s", code: "KeyS", ctrlKey: true, metaKey: true });
-    expect(screen.getByTestId("sidebar-show")).toBeInTheDocument();
+    expect(out()).toBe("true");
     fireEvent.keyDown(window, { key: "s", code: "KeyS", ctrlKey: true, metaKey: true });
-    expect(screen.getByTestId("sidebar-hide")).toBeInTheDocument();
+    expect(out()).toBe("false");
     expect(isToggleSidebarKey(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, metaKey: true, shiftKey: true }))).toBe(false);
+    expect(screen.queryByTestId("sidebar-hide")).toBeNull();
   });
 });

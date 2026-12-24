@@ -91,6 +91,15 @@ class ArslanMessage(Base):
     # sub-session's brief, the commander's words in the user's role (sub_sessions.BRIEF_SOURCE). SIDE-2: "side_back" for
     # a side chat's reply brought back carrying outside content (side_chats.BACK_SOURCE).
     source = Column(String(20), nullable=True)
+    # 0114: how a message of the user's came in, as its client reported it (ws/protocol.came_in): "typed", "pasted",
+    # "spoken", or "mixed" (his words around text that was pasted or that the app put there). NULL: not known (older
+    # rows, clients that don't say, text that isn't the user's), and every reader treats that as pasted. It is about
+    # the text he sent; `content` starts with that text, and only the names of pictures sent along follow it (a file's
+    # text isn't stored).
+    came_in = Column(String(10), nullable=True)
+    # 0114: with "mixed" only, where the text that isn't his is: [[start, end], ...] as JSON, in characters (code
+    # points) of that text.
+    pasted_at = Column(Text, nullable=True)
     # T1 (0108): on an answer, what its turn's tool calls returned, as the model was shown it (turn_tools.results,
     # JSON, capped per result and per turn). The history replays it while the conversation fits; compaction drops it
     # for the turns it folds (memory.maybe_compact). NULL: no calls, a row from before 0108, or folded.

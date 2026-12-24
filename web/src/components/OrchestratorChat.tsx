@@ -31,6 +31,7 @@ import PermissionModePill from './modes/PermissionModePill';
 import ModeStrip from './modes/ModeStrip';
 import { usePermissionMode } from './modes/usePermissionMode';
 import { lastSend, rememberSend } from '../lib/lastSend';
+import { noteInput, noteSpoken, takeCameIn } from '../lib/cameIn';
 import { useProfileStore } from '../stores/profileStore';
 import SFSymbol from './SFSymbol';
 import { SpawnAvatar } from './SpawnAvatar';
@@ -184,7 +185,7 @@ export default function OrchestratorChat({
   // retry on another model resends the newest message, never an older one.
   const sendMessage: OrchestratorChatProps['onSendMessage'] = onSendMessage
     ? (text, attached, opts) => {
-        rememberSend(conversationId ?? 'main', text, attached);
+        rememberSend(conversationId ?? 'main', text, attached, opts?.cameIn);
         // SIDE-2 follow-up: a send holding a quote brought back from a side chat names it (PR 952's from_side_chat).
         const fromSideChat = takeBroughtBack(conversationId ?? 'main', text);
         if (fromSideChat) opts = { ...opts, fromSideChat };
@@ -240,8 +241,8 @@ export default function OrchestratorChat({
   const micControl = voiceMode === 'push_to_talk' ? (
     <PushToTalk
       locale={voiceLocale}
-      onPartial={(text) => { setVoiceError(null); setInputValue(text); }}
-      onFinal={(text) => setInputValue(text)}
+      onPartial={(text) => { setVoiceError(null); noteSpoken(draftKey, text); setInputValue(text); }}
+      onFinal={(text) => { noteSpoken(draftKey, text); setInputValue(text); }}
       onError={(msg) => setVoiceError(msg)}
     />
   ) : voiceMode === 'conversation' ? (
@@ -337,7 +338,7 @@ export default function OrchestratorChat({
     const last = [...chatHistory].reverse().find((m) => m.sender === 'user');
     const sent = lastSend(id);
     if (sent && sendMessage && (!last || sent.text === last.text)) {
-      sendMessage(sent.text, sent.attached);
+      sendMessage(sent.text, sent.attached, sent.cameIn && { cameIn: sent.cameIn });
       return;
     }
     if (last) setInputValue(last.text);
@@ -426,6 +427,7 @@ export default function OrchestratorChat({
     }
 
     const text = inputValue.trim();
+    const cameIn = takeCameIn(draftKey, inputValue);
     setInputValue('');
 
     const { display, sources } = attachmentDelivery(attachments, t);
@@ -451,7 +453,7 @@ export default function OrchestratorChat({
             ...(images.length ? { images: images as NonNullable<typeof images[number]>[] } : {}),
           }
         : undefined;
-      sendMessage!(text, attached);
+      sendMessage!(text, attached, cameIn && { cameIn });
       clearAttachments();
       return;
     }
@@ -554,7 +556,7 @@ export default function OrchestratorChat({
                 id="landing-message-input"
                 minRows={3}
                 value={inputValue}
-                onChange={(e) => { setInputValue(e.target.value); attach.onInputChange(e.target.value); }}
+                onChange={(e) => { noteInput(draftKey, inputValue, e); setInputValue(e.target.value); attach.onInputChange(e.target.value); }}
                 onPaste={attach.onPaste}
                 onSend={(e) => { if (inputValue.trim()) handleSendMessage(e); }}
                 placeholder={t('orchestrator.placeholder_empty')}
@@ -664,12 +666,12 @@ export default function OrchestratorChat({
                     question={co.question}
                     options={co.options}
                     answered={co.answered}
-                    onPick={(label) => {
+                    onPick={(text, cameIn) => {
                       useArslanStore.getState().markClarifyAnswered(Number(msg.id));
                       // fromClarify: answering Arslan's own question is not
                       // "moving on", so it must not implicitly decline the
                       // spawn invite sitting beside it.
-                      sendMessage?.(label, undefined, { fromClarify: true });
+                      sendMessage?.(text, undefined, { fromClarify: true, ...(cameIn && { cameIn }) });
                     }}
                   />
                 </div>
@@ -1036,7 +1038,7 @@ export default function OrchestratorChat({
                 id="chat-message-input"
                 autoComplete="off"
                 value={inputValue}
-                onChange={(e) => { setInputValue(e.target.value); attach.onInputChange(e.target.value); }}
+                onChange={(e) => { noteInput(draftKey, inputValue, e); setInputValue(e.target.value); attach.onInputChange(e.target.value); }}
                 onPaste={attach.onPaste}
                 onSend={handleSendMessage}
                 placeholder={t('orchestrator.placeholder_chat')}

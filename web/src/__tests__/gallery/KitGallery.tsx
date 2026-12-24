@@ -4,6 +4,7 @@ import { AskCard, Button, CodeBox, ConfirmSheet, Dialog, Notice, ProposalRow, Ta
 import RunCommandCard from "../../components/RunCommandCard";
 import ActionApprovalCard from "../../components/ActionApprovalCard";
 import WorkspaceWriteCard from "../../components/WorkspaceWriteCard";
+import RailGallery from "./RailGallery";
 import PermissionModePill from "../../components/modes/PermissionModePill";
 import type { PermissionModeControl } from "../../components/modes/usePermissionMode";
 
@@ -25,6 +26,8 @@ export default function KitGallery() {
   if (location.hash.includes("&asks")) return <CardGallery />;
   const noop = () => {};
   const icon = "h-[15px] w-[15px] shrink-0";
+  // The rail with sample conversations and projects (/#kit-gallery&rail; add `&quiet` for one where nothing waits).
+  if (location.hash.includes("rail")) return <RailGallery />;
   // The permission mode by the composer (/#kit-gallery&modes): a new conversation's, then one under way, whose names fold away.
   if (location.hash.includes("modes")) return (
     <div data-testid="gallery-modes" className="flex min-h-screen flex-col gap-4 bg-background p-6 pt-64 font-sans text-foreground">

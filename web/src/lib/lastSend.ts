@@ -4,17 +4,20 @@
  * with its conversation), so file text and images don't pile up per conversation. Memory only; after a reload there is
  * nothing, and the retry puts the text back in the composer instead of sending it bare.
  */
+import type { CameIn } from './cameIn';
 import type { ImagePayload } from './imagePayload';
 import type { MessageAttachment } from '../types';
 
 export type SentAttachments = { context: string; names: string[]; display?: MessageAttachment[]; images?: ImagePayload[] };
 
-let slot: { conversationId: string; text: string; attached?: SentAttachments } | null = null;
+type Sent = { text: string; attached?: SentAttachments; cameIn?: CameIn };
 
-export function rememberSend(conversationId: string, text: string, attached: SentAttachments | undefined): void {
-  slot = { conversationId, text, attached };
+let slot: (Sent & { conversationId: string }) | null = null;
+
+export function rememberSend(conversationId: string, text: string, attached: SentAttachments | undefined, cameIn?: CameIn): void {
+  slot = { conversationId, text, attached, cameIn };
 }
 
-export function lastSend(conversationId: string): { text: string; attached?: SentAttachments } | undefined {
-  return slot && slot.conversationId === conversationId ? { text: slot.text, attached: slot.attached } : undefined;
+export function lastSend(conversationId: string): Sent | undefined {
+  return slot && slot.conversationId === conversationId ? { text: slot.text, attached: slot.attached, cameIn: slot.cameIn } : undefined;
 }
