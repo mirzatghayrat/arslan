@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from arslan.aio import within
 from server.db.companion_models import ConversationContext
-from server.db.models import ApprovalEvent, ArslanMessage, Run
+from server.db.models import ApprovalEvent, ArslanMessage, PermissionGrant, Run
 from server.services import app_events, approvals, backup, permission_store, permissions, run_registry, sub_sessions
 from server.services.permissions import Context, Request
 from tests.server.test_app_events import crash, written
@@ -62,6 +62,19 @@ async def test_a_delete_takes_the_rows_of_all_that_goes_and_of_nothing_else(clie
     await _put(client.db_maker, "gone", "sub-1", "stays", "sub-2", "side-1", None, "gone")
     await _delete(client, f"?sub_sessions={choice}")
     assert await _named(client.db_maker) == {"delete": ["stays", None], "keep": ["sub-1", "stays", "sub-2", None]}[choice]
+
+
+@pytest.mark.parametrize("query, cid", [("?sub_session=true", "sub-1"), ("?side_chat=true", "side-1")])
+async def test_a_child_deleted_alone_leaves_its_parents_rows(client, query, cid):
+    async with client.db_maker() as db:
+        db.add(ConversationContext(id="gone"))
+        await db.flush()
+        await sub_sessions.create_child(db, "gone", "sub-1")
+        db.add(ConversationContext(id="side-1", kind=sub_sessions.SIDE, parent_id="gone"))
+        await db.commit()
+    await _put(client.db_maker, "gone", "sub-1", "side-1")
+    assert (await client.delete(f"/api/v1/conversations/{cid}{query}")).status_code == 200
+    assert await _named(client.db_maker) == [c for c in ("gone", "sub-1", "side-1") if c != cid]
 
 
 @pytest.mark.parametrize("restarted", [False, True])
@@ -169,6 +182,44 @@ async def test_a_restart_in_the_middle_of_the_delete_leaves_all_or_nothing(clien
             ApprovalEvent.id))).all()] == [("gone", "user"), ("gone", "server_stopped")]
     await _delete(client)
     assert await _named(client.db_maker) == []
+
+
+async def test_the_rows_are_gone_with_the_commit_that_deletes_the_conversation(client, monkeypatch):
+    """Ended right after that commit."""
+    await _put(client.db_maker, "gone")
+    real = AsyncSession.commit
+
+    async def commit(db):
+        await real(db)
+        if await db.scalar(select(ConversationContext.kind).where(ConversationContext.id == "gone")) == sub_sessions.DELETED:
+            raise RuntimeError
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, "commit", commit)
+        with pytest.raises(RuntimeError):
+            await _delete(client)
+    assert await _named(client.db_maker) == []
+
+
+async def test_a_grant_given_after_the_delete_goes_at_the_next_tidying(client):
+    """An "In this conversation" for a conversation that is gone. The ledger's rows from before v0.1.69 are not this step's:
+    he has not been asked about them."""
+    await _put(client.db_maker, "gone")
+    async with client.db_maker() as db:
+        old = await db.scalar(select(ApprovalEvent))
+        kept = {column.key: getattr(old, column.key) for column in ApprovalEvent.__table__.columns}
+    await _delete(client)
+    async with client.db_maker() as db:
+        db.add(ApprovalEvent(**kept))
+        for cid in ("gone", "stays"):
+            await permission_store.add_grant(db, cid, "", "app", "x")
+        await permission_store.add_rule(db, "app", "x", label="x", conversation_id="gone")
+        await db.commit()
+    permission_store._reset_for_tests()
+    await _put(client.db_maker, "stays")
+    async with client.db_maker() as db:
+        assert (await db.scalars(select(PermissionGrant.conversation_id))).all() == ["stays"]
+        assert len(await permission_store.list_rules(db)) == 1
+    assert await _named(client.db_maker) == ["gone", "stays"]
 
 
 async def test_what_he_answered_always_stays_and_still_answers(client):

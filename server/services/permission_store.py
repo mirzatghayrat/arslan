@@ -172,15 +172,19 @@ async def record(db, **fields) -> ApprovalEvent:
     """One row, in the caller's transaction. A deleted conversation's rows went with it, and one written later goes at once:
     the tombstone is read after the insert, which holds SQLite's write lock, so either it is there or the delete finds
     this row."""
-    from server.services import sub_sessions
     await _prune(db)
     row = ApprovalEvent(created_at=datetime.utcnow(), **fields)
     db.add(row)
     await db.flush()
-    await db.execute(delete(ApprovalEvent).where(ApprovalEvent.id == row.id, ApprovalEvent.conversation_id.in_(
-        select(ConversationContext.id).where(ConversationContext.kind == sub_sessions.DELETED)))
-        .execution_options(synchronize_session=False))
+    await db.execute(delete(ApprovalEvent).where(ApprovalEvent.id == row.id, ApprovalEvent.conversation_id.in_(_deleted()))
+                     .execution_options(synchronize_session=False))
     return row
+
+
+def _deleted():
+    """The conversations that were deleted, by their tombstones."""
+    from server.services import sub_sessions
+    return select(ConversationContext.id).where(ConversationContext.kind == sub_sessions.DELETED)
 
 
 def settled():
@@ -293,6 +297,8 @@ async def _prune(db) -> None:
     await db.execute(delete(PermissionGrant).where(
         PermissionGrant.task_id != "",
         PermissionGrant.created_at < cutoff - timedelta(hours=TASK_GRANT_HOURS)))
+    # Given after its conversation was deleted: nothing asks for it, and no list shows it.
+    await db.execute(delete(PermissionGrant).where(PermissionGrant.conversation_id.in_(_deleted())))
 
 
 def _reset_for_tests() -> None:
