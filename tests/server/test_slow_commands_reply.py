@@ -44,12 +44,21 @@ async def line() -> list[dict]:
     return rows[-1]["process"].get("commands", [])
 
 
+def quick_one(monkeypatch):
+    """A step that runs `true` with the ordinary wait: a busy Mac can take longer than these tests' own."""
+    async def step(_request):
+        from server.services import terminal_exec
+        monkeypatch.setattr(terminal_exec, "WAIT_S", 30)
+        return [("run_command", {"command": "true"})]
+    return step
+
+
 def told(commands: list[dict]) -> list[tuple]:
     return [(c["command"], c["state"], c["stopped_by"]) for c in commands]
 
 
-async def test_a_reply_names_a_command_that_still_runs_until_it_ends(frames):
-    await reply(Model([("run_command", {"command": "sleep 4"}), ("run_command", {"command": "true"})], "All done."))
+async def test_a_reply_names_a_command_that_still_runs_until_it_ends(frames, monkeypatch):
+    await reply(Model([("run_command", {"command": "sleep 4"})], quick_one(monkeypatch), "All done."))
     assert told(await line()) == [("sleep 4", "running", None)]
     [now] = frames
     assert told(now["commands"]) == [("sleep 4", "running", None)] and now["run_id"]
@@ -77,9 +86,9 @@ async def test_and_one_stopped_at_its_limit_before_it_was_handed_back(frames, mo
     assert told(await line()) == [("sleep 60", "time_limit", None)]
 
 
-async def test_a_command_the_model_stopped_and_replaced_gets_no_line(frames):
+async def test_a_command_the_model_stopped_and_replaced_gets_no_line(frames, monkeypatch):
     await reply(Model([("run_command", {"command": "sleep 60"})], [("process", {"action": "stop", "id": "b1"})],
-                      [("run_command", {"command": "true"})]))
+                      quick_one(monkeypatch)))
     assert background_tasks.get("b1").state == "stopped" and await line() == []
 
 
