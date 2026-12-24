@@ -992,7 +992,7 @@ async def run_native(**kwargs) -> dict:
     from server.services import tool_outputs
     seen = _untrusted.track_turn(request.conversation_id)
     from server.orchestrator import turn_tools
-    # T1: an earlier turn's tool results replayed in the history that came from outside (turn_tools.CARRIED_OUTSIDE)
+    # the replies in the history whose turns read outside content
     framed = [*_untrusted.outside_history(request.history), *turn_tools.carried_outside(request.history)]
     if turn_tools.carried_off_list(request.history):
         _untrusted.mark_off_the_list()      # P2-B: the history replays a result of a call off INB2's allowlist

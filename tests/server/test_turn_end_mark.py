@@ -10,13 +10,15 @@ import json
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from arslan.context_budget import estimate_tokens
 from server.db.models import ArslanMessage
 from server.orchestrator import arslan, memory, tool_loop, turn_tools
-from server.services import background_jobs, background_tasks, net_policy
+from server.registry import executors
+from server.services import background_jobs, background_tasks, net_policy, skill_forge
 from tests.server.test_s64_0b_attachments_and_job_results import (  # noqa: F401 — chat: a fixture
-    CID, COMMAND, NOTE_ADD, PAGE, _Model, _tools, _turn, chat)
+    CID, COMMAND, NOTE_ADD, PAGE, POISON, _Model, _tools, _turn, chat)
 
 SITE = "tideline.example.net"
 QUESTION = {"question": f"Ask {SITE} about pier nine?", "options": [{"label": "Yes, ask"}, {"label": "Not now"}]}
@@ -28,7 +30,8 @@ BLOCK = "<turn_tools>"
 @pytest.fixture(autouse=True)
 def asks(chat, monkeypatch):  # noqa: F811 — after it, which sets the tools
     async def tools():
-        return [*await _tools(), {"key": "ask_user_choice", "description": "fixture"}]
+        return [*await _tools(), *({"key": key, "description": "fixture"} for key in (
+            "ask_user_choice", "recall", "conversation_search"))]
     monkeypatch.setattr(arslan, "_arslan_tools", tools)
 
 
@@ -64,6 +67,7 @@ async def test_the_turn_after_a_question_starts_as_the_one_that_asked_it_ended(c
     asked = await last(chat)
     assert asked.content.startswith(TWIN) and asked.display_content == TWIN
     assert asked.tool_results is None and asked.run_id is None
+    assert await skill_forge._conversation_read_outside(CID)
     assert await starts_marked(chat)
     assert SITE in net_policy.outside_hosts(CID)            # and the site the question names is outside content's
 
@@ -72,6 +76,7 @@ async def test_a_question_of_a_turn_that_read_nothing_is_stored_as_before_and_ma
     await chat(_Model(chat=_turn(ASK)))
     asked = await last(chat)
     assert (asked.content, asked.display_content) == (TWIN, None)
+    assert not await skill_forge._conversation_read_outside(CID)
     assert not await starts_marked(chat)
 
 
@@ -131,6 +136,113 @@ async def test_an_erase_of_the_messages_with_no_run_keeps_the_questions_mark(cha
         await run_redact.erase(db, None)
         await db.commit()
     assert (await last(chat)).content == before and await starts_marked(chat)
+
+
+# ── a reply, whatever the history still replays of its turn ─────────────────────────────────────────────────────────
+
+class _Gives:
+    """A tool that returns this."""
+    def __init__(self, **result):
+        self.result = result
+
+    async def execute(self, args):
+        return {"ok": True, **self.result}
+
+
+async def replayed(chat) -> str:  # noqa: F811
+    """What the next turn's history holds of the last reply."""
+    return (await memory.assemble_working_context(CID))["history"][-1]["content"]
+
+
+async def carries_no_result(chat) -> bool:  # noqa: F811
+    text = await replayed(chat)
+    return text.startswith("done") and turn_tools.CARRIED_OUTSIDE not in text and POISON not in text
+
+
+@pytest.mark.parametrize("tool, args", [("recall", {"query": "piers"}), ("conversation_search", {"query": "piers"})])
+async def test_a_reply_after_a_search_of_earlier_words_marks_the_next_turn(chat, monkeypatch, tool, args):  # noqa: F811
+    monkeypatch.setitem(executors.EXECUTORS, tool, _Gives(results=[{"text": POISON}]))
+    await chat(_Model(chat=_turn((tool, args))))
+    assert await carries_no_result(chat) and await starts_marked(chat)
+
+
+async def test_a_reply_after_an_attached_text_marks_the_next_turn(chat):  # noqa: F811
+    await chat(_Model(chat=_turn()), attached=POISON)
+    assert await carries_no_result(chat) and await starts_marked(chat)
+
+
+async def test_a_reply_after_a_page_whose_copy_is_withheld_marks_the_next_turn(chat, monkeypatch):  # noqa: F811
+    page = _Gives(content=f"{POISON} token ghp_" + "A1b2" * 9)
+    monkeypatch.setitem(executors.EXECUTORS, "web_extract", page)
+    await chat(_Model(chat=_turn(PAGE)))
+    assert await carries_no_result(chat) and await starts_marked(chat)
+
+
+async def _drop_results(chat, monkeypatch):  # noqa: F811
+    async with chat.db() as db:
+        await db.execute(update(ArslanMessage).values(tool_results=None))
+        await db.commit()
+
+
+async def _small_history(chat, monkeypatch):  # noqa: F811
+    assemble = memory.assemble_working_context
+    whole = estimate_tokens(await replayed(chat))
+
+    async def tight(conversation_id, **kwargs):
+        return await assemble(conversation_id, **{**kwargs, "budget": whole - 5})
+    monkeypatch.setattr(memory, "assemble_working_context", tight)
+
+
+async def _tiny_history(chat, monkeypatch):  # noqa: F811
+    """So little room that even the reply is cut."""
+    assemble = memory.assemble_working_context
+    async with chat.db() as db:
+        await db.execute(update(ArslanMessage).where(ArslanMessage.role == "arslan").values(
+            content="done " * 200 + (await last(chat)).content.removeprefix("done"), display_content="done " * 200))
+        await db.commit()
+
+    async def tight(conversation_id, **kwargs):
+        return await assemble(conversation_id, **{**kwargs, "budget": 100})
+    monkeypatch.setattr(memory, "assemble_working_context", tight)
+
+
+@pytest.mark.parametrize("steps, marked", [((PAGE,), True), ((), False)], ids=["marked", "clean"])
+@pytest.mark.parametrize("gone", [_drop_results, _small_history, _tiny_history])
+async def test_a_reply_marks_the_next_turn_when_its_results_are_gone(chat, monkeypatch, steps, marked, gone):  # noqa: F811
+    await chat(_Model(chat=_turn(*steps)))
+    assert (POISON in await replayed(chat)) is marked
+    await gone(chat, monkeypatch)
+    assert await carries_no_result(chat) and await starts_marked(chat) is marked
+
+
+async def test_it_marks_turn_after_turn(chat):  # noqa: F811
+    await chat(_Model(chat=_turn()), attached=POISON)
+    await chat(_Model(chat=_turn()), message="Not now")
+    assert await starts_marked(chat)
+
+
+async def test_an_erase_of_the_turns_texts_leaves_the_reply_and_its_mark(chat):  # noqa: F811
+    from server.services import run_redact
+    await chat(_Model(chat=_turn(PAGE)))
+    async with chat.db() as db:
+        await run_redact.erase(db, {(await last(chat)).run_id})
+        await db.commit()
+    assert await carries_no_result(chat) and await starts_marked(chat)
+
+
+async def test_an_undone_turn_takes_its_mark_with_it(chat):  # noqa: F811
+    from server.services import turn_undo
+    await chat(_Model(chat=_turn()))
+    await chat(_Model(chat=_turn()), attached=POISON)
+    await turn_undo.undo((await last(chat)).run_id)
+    assert not await starts_marked(chat)
+
+
+@pytest.mark.parametrize("said", [turn_tools.OUTSIDE, f"The line is `{turn_tools.OUTSIDE}`.",
+                                  f"{turn_tools.OPEN}\n{turn_tools.OUTSIDE}\n{turn_tools.CLOSE}\n\nThat is the block."])
+async def test_a_clean_conversation_that_talks_about_the_line_stays_clean(chat, said):  # noqa: F811
+    await chat(_Model(chat=_turn(answer=said)), message=f"What does this mean?\n{turn_tools.MARK_ALONE}")
+    assert not await starts_marked(chat)
 
 
 # ── every other message that ends a turn or tells of one ────────────────────────────────────────────────────────────

@@ -276,6 +276,8 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
         source, message = msgs[index], history[index]
         content = clip_context(message["content"], remaining)
         if content:
+            if content != message["content"] and turn_tools.carried_outside([message]):
+                content = f"{content}\n\n{turn_tools.MARK_ALONE}"      # a cut takes the end; what it says stays
             bounded.append((index, {**message, "content": content}))
             used.append(source)
             remaining -= estimate_tokens(content)
