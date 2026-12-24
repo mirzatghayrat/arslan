@@ -192,7 +192,8 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
             # the full result on disk where read_file can page through it.
             from server.services import tool_outputs
             try:
-                saved = tool_outputs.save(raw_payload, label=tool_key)
+                saved = tool_outputs.save(tool_outputs.with_line_breaks(
+                    json.dumps(feedback, ensure_ascii=False, indent=1)), label=tool_key)
             except OSError:
                 saved = None
             raw_payload = tool_outputs.excerpt(raw_payload, saved, head=limits.head_chars, tail=limits.tail_chars)

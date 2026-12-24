@@ -48,8 +48,19 @@ def test_long_result_is_saved_whole_and_the_model_is_told_where():
     content = convo[-1]["content"]
     assert len(content) < 9000 and "characters omitted" in content
     saved = content.split("saved to ", 1)[1].split(";", 1)[0]
-    assert json.loads(open(saved).read())["rows"] == rows        # the middle is on disk
+    assert json.loads(open(saved).read(), strict=False)["rows"] == rows        # the middle is on disk
     assert trace[-1]["result"]["rows"] == rows                    # the trace keeps everything
+
+
+async def test_a_saved_result_is_paged_line_by_line(ws):  # noqa: F811
+    page = "".join(f"line {i}\n" for i in range(3000)) + "a \\n and a \\\\n that are text"
+    result, convo = {"ok": True, "external": False, "page": page, "rows": [1, 2]}, []
+    tool_loop._record_tool_result("t", {}, result, lambda e: None, [], "{}", convo)
+    saved = convo[-1]["content"].split("saved to ", 1)[1].split(";", 1)[0]
+    assert "strict=False" in convo[-1]["content"]
+    part = await file_tools.ReadFileExecutor().execute({"path": saved, "offset": 1500, "limit": 3})
+    assert part["content"] == "line 1497\nline 1498\nline 1499\n" and part["pages_read"].startswith("lines 1501-1503 of 30")
+    assert json.loads(open(saved).read(), strict=False) == result                 # nothing lost or altered
 
 
 def test_a_failed_save_still_says_something_was_omitted(monkeypatch):
