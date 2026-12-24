@@ -139,7 +139,8 @@ HELD_OUTPUT_NOTE = ("Something this command started in the background still hold
                     "read its output, use run_in_background.")
 # L6 (#1266): set by `background_tasks` only, never by the model, for a command it may keep running: where its output
 # also goes as it comes (`background_tasks.Log`), and who is told, once it has started, its process group, its sandbox,
-# whether it is offline and the proxy's record of it (`net_policy.Run`, None with no proxy).
+# whether it is offline, whether it only fell offline (`fell_offline`) and the proxy's record of it (`net_policy.Run`,
+# None with no proxy).
 OUTPUT_LOG: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_output_log", default=None)
 ON_SPAWN: contextvars.ContextVar[object | None] = contextvars.ContextVar("terminal_on_spawn", default=None)
 #: v0.1.69: the same, for a command that is stopped in the background: called then, it gives where to note what the
@@ -547,13 +548,13 @@ async def _run(command: str, *, cwd: Path, timeout_s: int, offline: bool, sandbo
             # closed here, which prints "fatal: failed to store" on every fetch): none is asked about this proxy.
             env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"credential.http://127.0.0.1:{proxy_port}.helper",
                         "GIT_CONFIG_VALUE_0": ""})
+        # #1149 review: no proxy, or Arslan's ports or the Mac's proxies unknown: it runs offline after all
+        fell = bool(sandbox and prefix and not offline and (proxy_port is None or decided.get("online") is False))
         result = await _execute(command, prefix=prefix, cwd=cwd, env=env, temp_key=temp_key, timeout_s=timeout_s,
                                 offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
                                 hold_launchctl=hold_launchctl, read_only=read_only,
-                                git_config_ok=git_config_ok, net_run=run, end_group=private is not None)
-        if (sandbox and prefix and not offline and isinstance(result, dict)
-                and (proxy_port is None or decided.get("online") is False)):
-            # #1149 review: no proxy, or Arslan's ports or the Mac's proxies unknown: it ran offline after all, and
+                                git_config_ok=git_config_ok, net_run=run, end_group=private is not None, fell=fell)
+        if fell and isinstance(result, dict):
             # the tool loop tells the model so (`command_gate`), for a command it reads as for one it can't (audit
             # P2-3: a read one was told nothing)
             result["fell_offline"] = True
@@ -582,7 +583,7 @@ def _swapped(cwd: Path, mode: str, exc) -> dict:
 async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, temp_key: int, timeout_s: int,
                    offline: bool, closed: list[Path], mode: str, hold_run_later: bool,
                    git_config_ok: bool = False, net_run=None, hold_launchctl: bool = False,
-                   read_only: bool = False, end_group: bool = False) -> dict:
+                   read_only: bool = False, end_group: bool = False, fell: bool = False) -> dict:
     from server.services import command_sandbox, net_policy, root_pin, run_temp
     if offline and not prefix:
         return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),
@@ -612,7 +613,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     run_trace.note_ran("sandbox" if mode == "workspace" else
                        "allowed" if OUTSIDE_SANDBOX.get() and not SANDBOX_SWITCHED_OFF.get() else "sandbox_off")
     if (spawned := ON_SPAWN.get()) is not None:     # L6: its group, for the task list and a stop
-        spawned(proc.pid, mode, offline, net_run)
+        spawned(proc.pid, mode, offline or fell, fell, net_run)
     # 0.1.62 F1: output is read while the command runs (it used to be read in one go at the
     # end), so a time limit keeps what was already printed instead of losing it with the read.
     out_buf, err_buf = _Capped(), _Capped()
@@ -692,7 +693,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     # `offline`: a network error here is the wrap-up rule, not the site. v0.1.69: where it ran and whether it was
     # offline come before the output, so the model reads both on every result, one too long to show whole included.
     result = {"ok": proc.returncode == 0 and not timed_out, "exit_code": proc.returncode, "sandbox": mode,
-              **({"offline": True} if offline else {}), "stdout": stdout, "stderr": stderr, "cwd": str(cwd)}
+              **({"offline": True} if offline or fell else {}), "stdout": stdout, "stderr": stderr, "cwd": str(cwd)}
     if cut_out or cut_err:
         # 0.1.49 S9: the middle is not gone, it is on disk.
         from server.services import tool_outputs

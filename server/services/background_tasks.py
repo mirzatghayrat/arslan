@@ -215,6 +215,7 @@ class Task:
     group: int | None = None
     mode: str | None = None          # its sandbox, as terminal_exec reports it
     offline: bool = False            # v0.1.69: it runs with the network off
+    fell: bool = False               # and was to run online (`fell_offline`): the hand-back says why, as its call would
     net: object | None = field(default=None, repr=False)        # the proxy's record of it (`net_policy.Run`), live
     note: str | None = None          # HR-1's git note and the network-off one (`fixed_told`): in the end note
     left_note: str | None = None     # #1275: what its command left holding its output or running (`left_told`)
@@ -253,7 +254,8 @@ class Task:
         one source for the hand-back, `read` and `wait`, the message of its end (`ended_note`) and the turn that wakes,
         and for the framing of its output wherever the model reads it (`untrusted`). What else a result says of that
         joins here."""
-        return {"sandbox": self.mode, **({"offline": True} if self.offline else {}), **({"net_reached": sorted(self.net.reached)} if self.net is not None else {})}
+        return {"sandbox": self.mode, **({"offline": True} if self.offline else {}),
+                **({"net_reached": sorted(self.net.reached)} if self.net is not None else {})}
 
     @property
     def ran_s(self) -> float | None:
@@ -340,6 +342,8 @@ def _row(task: Task) -> dict | None:
             "log": task.log.path.name if task.log.path is not None else None}
     if task.in_call:
         row["in_call"] = True
+    if task.offline:
+        row["offline"] = task.mode
     return row if task.state in ACTIVE else row | {key: getattr(task, key) for key in ENDED}
 
 
@@ -448,6 +452,7 @@ async def _tell_left(row: dict) -> None:
         task = Task(id=row["id"], conversation_id=conversation_id, cwd="", run_id=run_id, unattended=False,
                     command=step.ref["unfinished"]["command"] if step else "", started=row["began"])
         task.in_call = bool(row.get("in_call"))
+        task.mode, task.offline = row.get("offline"), bool(row.get("offline"))
         for key in ENDED:
             setattr(task, key, row.get(key))
         if row.get("log") and (log := tool_outputs.outputs_dir() / row["log"]).is_file():
@@ -545,14 +550,14 @@ def started_result(task: Task, *, wait: int, moved: bool) -> dict:
     return {"ok": True, "exit_code": None, "background_task": task.id, "state": "running", "handed_back": moved,
             "log": str(task.log.path) if task.log.path is not None else None,
             "stdout": terminal_exec.fold_repeats(so_far), "stderr": "", "cwd": task.cwd,
-            **task.facts, "note": note}
+            **task.facts, **({"fell_offline": True} if task.fell else {}), "note": note}
 
 
 def launch(task: Task, start) -> asyncio.Future:
     """Run `start()` (the command's `terminal_exec.run`) as its own asyncio task, in a copy of this context, with its
     output going to the task's log and its process group recorded once it has started."""
-    def spawned(pid: int, mode: str, offline: bool, net) -> None:
-        task.group, task.mode, task.offline, task.net = pid, mode, offline, net
+    def spawned(pid: int, mode: str, offline: bool, fell: bool, net) -> None:
+        task.group, task.mode, task.offline, task.fell, task.net = pid, mode, offline, fell, net
         task.group_started = _start_time(pid)
         task.in_call = True
         _in_call[task.id] = task

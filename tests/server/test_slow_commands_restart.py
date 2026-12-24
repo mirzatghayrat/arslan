@@ -148,6 +148,25 @@ async def test_a_quit_is_told_at_the_next_start_with_how_long_it_ran(running, mo
     assert told(await line()) == [(COMMAND, "stopped", "app_quit")] and record() == []
 
 
+@pytest.mark.parametrize("ending", ["a quit", "a crash"])
+@pytest.mark.parametrize("mode", ["outside", "workspace", None])
+async def test_one_that_ran_offline_is_told_so_at_the_next_start(running, monkeypatch, mode, ending):
+    from server.services import terminal_exec
+    if mode:
+        running.mode, running.offline = mode, True
+        background_tasks._write_records()
+    if ending == "a quit":
+        await background_tasks.stop_all()
+        forgotten(monkeypatch)
+    else:
+        crash(monkeypatch)
+        await kill(running)
+    await start()
+    [end] = await ends()
+    how = {"outside": terminal_exec.RAN_OFFLINE_OUTSIDE, "workspace": terminal_exec.RAN_OFFLINE_INSIDE}.get(mode)
+    assert end["content"].count(f"{how}.") == 1 if how else "network off" not in end["content"]
+
+
 async def test_an_end_whose_message_was_lost_is_told_at_the_next_start(running, monkeypatch):
     """It ended by itself, and the server died before that was said."""
     async def lost(*_args, **_kw):

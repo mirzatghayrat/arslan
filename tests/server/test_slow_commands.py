@@ -446,7 +446,9 @@ POST, WAKE = background_tasks._post, background_tasks._wake          # `wired` r
 #: What a result says of the command itself, compared too.
 SAID = ("sandbox", "offline")
 COMMANDS = {"a site it reached, whatever its text": ("echo out", True), "a site its text names":
-            ("echo out '# curl https://pkg.example'", False), "neither": ("echo out", False)}
+            ("echo out '# curl https://pkg.example'", False), "neither": ("echo out", False),
+            "offline in the sandbox": ("echo out '# curl https://pkg.example'", False),
+            "offline outside it": ("echo out '# curl https://pkg.example'", False)}
 
 
 def _marks(ran: dict, tool: str) -> dict:
@@ -474,12 +476,24 @@ def through_the_proxy(monkeypatch):
         return 9
     monkeypatch.setattr(net_policy, "start_run", start_run)
     monkeypatch.setattr(sandbox_proxy, "port", port)
+    for known in ("listening_ports", "system_proxies"):     # unknown, the profile would be offline
+        monkeypatch.setattr(sandbox_proxy, known, lambda: ())
     return runs
+
+
+@pytest.fixture
+def stand_in_profiles(monkeypatch):
+    """Both profiles stood in for, so what is told of them is tested where seatbelt can't run too."""
+    monkeypatch.setattr(command_sandbox, "available", lambda: True)
+    for wrapper in ("wrapper", "outside_wrapper"):
+        monkeypatch.setattr(command_sandbox, wrapper, lambda *_a, **_kw: ["/usr/bin/env"])
+    for pins in ("check_pins", "release_pins"):
+        monkeypatch.setattr(command_sandbox, pins, lambda _path: None)
 
 
 @pytest.mark.parametrize("which", COMMANDS)
 async def test_a_result_is_marked_the_same_in_its_call_and_after_a_hand_back(
-        quick, through_the_proxy, monkeypatch, which):
+        quick, through_the_proxy, monkeypatch, request, which):
     from server.orchestrator import memory
     from server.services import background_jobs
     monkeypatch.setattr(background_tasks, "_post", POST)
@@ -487,15 +501,23 @@ async def test_a_result_is_marked_the_same_in_its_call_and_after_a_hand_back(
     woken = []
 
     async def job(_conversation, _goal, _files, *, outside_seen, aside, by_run):
-        woken.append({"outside": outside_seen, "framed": untrusted.DELIM_OPEN in aside})
+        woken.append({"outside": outside_seen, "framed": untrusted.DELIM_OPEN in aside,
+                      "offline": f"{how}." in aside if how else "network off" in aside})
     monkeypatch.setattr(background_jobs, "start", job)
     command, through_the_proxy.reaches = COMMANDS[which]
-    at_once = _marks(await turn(Model([("run_command", {"command": command})])), "run_command")
+    if which.startswith("offline"):
+        request.getfixturevalue("stand_in_profiles")
+        terminal_exec.OFFLINE.set(True)                 # this test's own context
+    where = {"outside_sandbox": True, "why": "to test"} if which == "offline outside it" else {}
+    at_once = _marks(await turn(Model([("run_command", {"command": command, **where})])), "run_command")
     assert at_once["outside"] is (which != "neither")
+    how = terminal_exec.ran_offline(at_once)
+    assert how == {"offline in the sandbox": terminal_exec.RAN_OFFLINE_INSIDE,
+                   "offline outside it": terminal_exec.RAN_OFFLINE_OUTSIDE}.get(which)
 
     async def handed_back() -> tuple[str, dict]:
         through_the_proxy.clear()                       # the next one is the first again, and reaches its site
-        ran = await turn(Model([("run_command", {"command": f"{command}; sleep 2; echo more"})]))
+        ran = await turn(Model([("run_command", {"command": f"{command}; sleep 2; echo more", **where})]))
         assert results(ran)[0]["handed_back"] is True
         return results(ran)[0]["background_task"], _marks(ran, "run_command")
     first, marks = await handed_back()
@@ -509,7 +531,31 @@ async def test_a_result_is_marked_the_same_in_its_call_and_after_a_hand_back(
     # A message carries the mark in its frame, so a marked one is always framed
     assert bool(untrusted.outside_history([{"role": "assistant", "content": told}])) is at_once["outside"]
     assert untrusted.DELIM_OPEN in told or not at_once["framed"]
-    assert woken == [{key: at_once[key] for key in ("outside", "framed")}]
+    assert told.count(f"{how}.") == 1 if how else "network off" not in told
+    assert woken == [{key: at_once[key] for key in ("outside", "framed")} | {"offline": bool(how)}]
+
+
+@pytest.mark.parametrize("reads", [True, False])
+async def test_one_that_fell_offline_says_so_when_handed_back_and_when_it_ends(
+        quick, stand_in_profiles, monkeypatch, request, reads):
+    """No proxy: its profile was offline though it was to run online. Its own call says so (`fell_offline`)."""
+    from server.orchestrator import command_gate
+
+    async def no_proxy():
+        return None
+    monkeypatch.setattr(sandbox_proxy, "port", no_proxy)
+    note = command_gate.FELL_OFFLINE_NOTE if reads else command_gate.UNREAD_FELL_OFFLINE_NOTE
+    command = "echo out; sleep 2" if reads else f"{STAND_IN}; sleep 2"
+    if not reads:
+        request.getfixturevalue("unread")
+    [at_once] = results(await turn(Model([("run_command", {"command": command.removesuffix("; sleep 2")})])))
+    [back] = results(await turn(Model([("run_command", {"command": command})])))
+    assert at_once["offline"] is True and at_once["network_note"] == back["network_note"]
+    assert back["handed_back"] is True and back["offline"] is True and "fell_offline" not in back
+    assert note in back["network_note"]
+    await _ended(back["background_task"])
+    [end] = results(await turn(Model([("process", {"action": "read", "id": back["background_task"]})])), "process")
+    assert end["offline"] is True and f"{terminal_exec.RAN_OFFLINE_INSIDE}." in quick["posted"][0][1]
 
 
 async def test_a_site_reached_after_the_hand_back_marks_what_is_read_from_then_on(quick, through_the_proxy):
