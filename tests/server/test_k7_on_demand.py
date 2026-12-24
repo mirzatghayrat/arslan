@@ -29,13 +29,6 @@ from tests.server.tool_json import rendered_tool_json_chars
 ISSUE = "mcp_2__create_issue"
 
 
-@pytest.fixture(autouse=True)
-def _fresh():
-    on_demand._used.clear()
-    yield
-    on_demand._used.clear()
-
-
 def _params(tool):
     return tool_loop._tool_params(tool)
 

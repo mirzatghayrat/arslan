@@ -291,7 +291,6 @@ async def run_turn(turn, monkeypatch, database, replies, *, tools=None, later_to
     _pin_workspace(monkeypatch)
     model_step._BAD_TOOLS.clear()        # per process: a refusal in one turn must not reach the next
     model_step._REFUSES_IMAGES.clear()
-    on_demand._used.clear()
 
     async def english():
         return "en"
