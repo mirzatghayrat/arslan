@@ -654,8 +654,7 @@ export default function OrchestratorChat({
             if (msg.clarifyOptions) {
               const co = msg.clarifyOptions;
               return (
-                <div key={msg.id} className="flex gap-3 items-start py-2">
-                  <BrandMark alt="Arslan" className="w-7 h-7 object-contain select-none shrink-0 mt-0.5" draggable={false} />
+                <div key={msg.id} className="py-2">
                   <ClarifyOptionsCard
                     question={co.question}
                     options={co.options}

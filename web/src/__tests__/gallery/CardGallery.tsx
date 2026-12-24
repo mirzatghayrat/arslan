@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import i18n from "../../i18n";
 import { CardLookScope } from "../../components/kit/cardLook";
 import ActionApprovalCard from "../../components/ActionApprovalCard";
+import ClarifyOptionsCard from "../../components/ClarifyOptionsCard";
 import EnrollNodeCard from "../../components/EnrollNodeCard";
 import RunCommandCard from "../../components/RunCommandCard";
 import ScheduleGrantCard from "../../components/ScheduleGrantCard";
@@ -13,6 +14,11 @@ const noop = () => {};
 const reads = (key: string, params: Record<string, string | number>, touches: string[] = [], unsure = false) =>
   ({ purpose: { key, params }, touches, more: 0, unsure });
 const ALL = ["once", "conversation", "always"];
+
+function LiveQuestion(p: ComponentProps<typeof ClarifyOptionsCard>) {
+  const [answered, setAnswered] = useState(false);
+  return <ClarifyOptionsCard {...p} answered={answered} onPick={() => setAnswered(true)} />;
+}
 
 /** Every asking card as the Mac window's conversation draws it, made-up content: /#kit-gallery&asks (`&zh`, `&dark`, `&narrow`, `&long`: the
  *  60-item delete alone, `&lines=40.39`: a script of 40 lines that deletes on line 39, `&late`: a job's cards in their last minutes, `&es`).
@@ -74,11 +80,16 @@ export default function CardGallery() {
       pushed_days: 30, runtime: "uv", runtime_download: null, remote_host: null, network: false, folders: [], why: "The bill is a scan", retry: "",
       keys: [{ name: "PDF_TOOLS_KEY", secret: true, required: true, description: "" }] }} />,
   ];
+  // `&question`: the card that asks for a choice, waiting and answered.
+  const ask = { question: zh ? "这份报告给谁看？" : "Who is this report for?", onPick: noop, options: zh
+    ? [{ label: "给老板", hint: "一页，只写结论" }, { label: "给自己", hint: "把算法也写上" }, { label: "给客户", hint: "不写内部的数字" }]
+    : [{ label: "My boss", hint: "One page, conclusions only" }, { label: "Myself", hint: "With the method" }, { label: "A client", hint: "Without internal numbers" }] };
+  const question = [<LiveQuestion key="live" {...ask} />, <ClarifyOptionsCard key="done" {...ask} answered />];
   const narrow = location.hash.includes("&narrow");
   return (
     <div data-testid="gallery-asks" className={`min-h-screen bg-background p-6 font-sans text-foreground ${narrow ? "w-[392px]" : "columns-[560px] gap-6"}`}>
       <CardLookScope value={{ look: "step", keys: true }}>
-        {(count ? [script] : location.hash.includes("&late") ? late : location.hash.includes("&long") ? [trash] : cards).map((c) => <div key={c.key} className="mb-6 break-inside-avoid">{c}</div>)}
+        {(location.hash.includes("&question") ? question : count ? [script] : location.hash.includes("&late") ? late : location.hash.includes("&long") ? [trash] : cards).map((c) => <div key={c.key} className="mb-6 break-inside-avoid">{c}</div>)}
       </CardLookScope>
     </div>
   );
