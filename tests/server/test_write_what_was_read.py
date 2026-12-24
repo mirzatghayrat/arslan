@@ -190,13 +190,14 @@ async def test_an_edit_of_text_a_command_showed_goes_through_but_the_file_still_
         left_alone(await write("notes.md", "x"), ws / "notes.md", "Hello world\nline 2\n", "unread_file")
 
 
-async def test_a_picture_or_a_binary_can_be_replaced_once_looked_at(ws):  # noqa: F811
-    for name, data in (("blob.dat", bytes(range(256)) * 80), ("a.pdf", b"%PDF-1.7\n\x00\x01")):
-        (ws / name).write_bytes(data)
-        with chat():
-            assert (await write(name, "x"))["code"] == "unread_file"
-            assert (await read(name))["ok"]
-            assert (await write(name, "x"))["ok"], name
+async def test_a_binary_isnt_replaced_by_text_even_once_looked_at(ws):  # noqa: F811
+    """v0.1.69: read_file reads documents now, so having read one no longer means its text is all there is to lose."""
+    (ws / "blob.dat").write_bytes(bytes(range(256)) * 80)
+    with chat():
+        for _ in range(2):
+            assert (await write("blob.dat", "x"))["code"] == "not_text"
+            assert (await read("blob.dat"))["ok"]
+    assert (ws / "blob.dat").read_bytes() == bytes(range(256)) * 80
 
 
 async def test_a_file_deleted_since_is_a_new_file(ws):  # noqa: F811

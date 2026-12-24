@@ -9,6 +9,9 @@ neither look here nor write here.
 Kept in memory, by conversation, and a background job by itself: it runs beside the chat it came from, and neither sees
 what the other read. After a restart, or past the bounds below, a file reads as never read: one more read, never a
 silent write. It outlives a compacted context: the version is still the last one the conversation was shown.
+
+The text of the documents (PDF, Office) a conversation read last is kept beside it, by the file's version, so its next
+part isn't parsed again (`keep_document`). Never on disk, and dropped with the reader.
 """
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 KEEP_READERS = 128                  # conversations and jobs, as folder_rules keeps
 KEEP_FILES = 500                    # files of each
@@ -25,6 +29,9 @@ KEEP_FILES = 500                    # files of each
 #: says "a binary file" at once.
 HASHED_MAX = 200_000_000
 _CHUNK = 1 << 20
+KEEP_DOCUMENTS = 3                  # of each reader
+#: The characters of kept text, all readers together: past it the ones used longest ago go.
+KEEP_CHARS = 20_000_000
 
 
 
@@ -45,6 +52,7 @@ class Seen:
 NEVER = Seen("")                    # `last`: this conversation hasn't read the file
 
 _read: OrderedDict[tuple[str, str | None], OrderedDict[str, Seen]] = OrderedDict()
+_documents: OrderedDict[tuple[tuple[str, str | None], tuple], Any] = OrderedDict()
 
 
 def _reader() -> tuple[str, str | None] | None:
@@ -104,7 +112,31 @@ def note(path: Path, seen: str, start: int = 0, end: int = 0, of: int = 0, long:
     while len(files) > KEEP_FILES:
         files.popitem(last=False)
     while len(_read) > KEEP_READERS:
-        _read.popitem(last=False)
+        gone, _ = _read.popitem(last=False)
+        for key in [k for k in _documents if k[0] == gone]:
+            del _documents[key]
+
+
+def keep_document(key: tuple, document) -> None:
+    """`document` (`document_reader.Document`), read by this conversation; `key` holds the file's version."""
+    reader = _reader()
+    if reader is None:
+        return
+    _documents[reader, key] = document
+    _documents.move_to_end((reader, key))
+    own = [k for k in _documents if k[0] == reader]
+    for old in own[:-KEEP_DOCUMENTS]:
+        del _documents[old]
+    while len(_documents) > 1 and sum(len(d.text) for d in _documents.values()) > KEEP_CHARS:
+        _documents.popitem(last=False)
+
+
+def document(key: tuple):
+    """What `keep_document` kept for this conversation under `key`, or None."""
+    kept = _documents.get((_reader(), key))
+    if kept is not None:
+        _documents.move_to_end((_reader(), key))
+    return kept
 
 
 def last(path: Path) -> Seen | None:
@@ -116,3 +148,4 @@ def last(path: Path) -> Seen | None:
 
 def forget() -> None:
     _read.clear()
+    _documents.clear()

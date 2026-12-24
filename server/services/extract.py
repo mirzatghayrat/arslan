@@ -11,6 +11,11 @@ from server.services import ingest
 from server.services.input_formats import kind, read_structured, video_metadata
 
 
+#: Kinds (`input_formats`) whose original read_file reads once it is saved: text and web pages as they are, a PDF and the
+#: Office files through `read_document`.
+_READ_BY_READ_FILE = frozenset({"text", "document", "spreadsheet", "presentation"})
+
+
 def _pdf_inventory(text: str, layer: ingest.PDFTextLayer) -> str:
     """Keep physical-page existence distinct from extracted text availability.
 
@@ -38,6 +43,24 @@ def _pdf_inventory(text: str, layer: ingest.PDFTextLayer) -> str:
             + json.dumps(metadata, ensure_ascii=False) + "\n\n" + text)
 
 
+def read_document(filename: str, data: bytes, *, ui_language: str | None = None,
+                  ocr_languages: str | None = None) -> tuple[str, bool, ingest.PDFTextLayer | None]:
+    """A PDF's or an Office file's text, whether the readers left something out, and a PDF's own text layer. The one way
+    in for an attachment and for read_file, so both give the same text."""
+    if not filename.lower().endswith(".pdf"):
+        return *read_structured(filename, data), None
+    layer = ingest._pdf_text_layer(data)
+    if layer.has_text and layer.ocr_pages:
+        text, truncated = ingest._mixed_pdf_text(data, layer, ui_language, ocr_languages)
+    elif layer.has_text:
+        text, truncated = layer.located_text, False         # as `_extract_file` gives it, without parsing it twice
+    else:
+        text = ingest._extract_file(filename, data, ui_language=ui_language, ocr_languages=ocr_languages)
+        # a long scan: only its first pages were read (`_extract_file` says so in the text)
+        truncated = bool(note := ingest.pdf_page_plan(len(layer.pages))[1]) and note in text
+    return _pdf_inventory(text, layer), truncated, layer
+
+
 async def extract_text(
     *, filename: str | None = None, data: bytes | None = None,
     url: str | None = None, compress: bool = False,
@@ -63,7 +86,7 @@ async def extract_text(
         if ((category in {"text", "spreadsheet", "presentation"} and not (filename or "").lower().endswith((".txt", ".md")))
                 or (filename or "").lower().endswith(".docx")):
             import asyncio
-            text, source_truncated = await asyncio.to_thread(read_structured, filename or "file", data)
+            text, source_truncated, _ = await asyncio.to_thread(read_document, filename or "file", data)
             preserve_source = True
         elif category == "video":
             import asyncio
@@ -72,19 +95,10 @@ async def extract_text(
             preserve_source = True
         elif (filename or "").lower().endswith(".pdf"):
             import asyncio
-            language = await ocr_fallback.current_ui_language()
-            languages = await ocr_fallback.current_ocr_languages()
-            layer = await asyncio.to_thread(ingest._pdf_text_layer, data)
-            if layer.has_text and layer.ocr_pages:
-                text, source_truncated = await asyncio.to_thread(
-                    ingest._mixed_pdf_text, data, layer, language, languages)
-            else:
-                text = await asyncio.to_thread(ingest._extract_file,
-                    filename or "file.pdf", data, ui_language=language,
-                    ocr_languages=languages)
-                # a long scan: only its first pages were read (`_extract_file` says so in the text)
-                source_truncated = bool(note := ingest.pdf_page_plan(len(layer.pages))[1]) and note in text
-            text, of_pages = _pdf_inventory(text, layer), len(layer.pages)
+            text, source_truncated, layer = await asyncio.to_thread(
+                read_document, filename or "file.pdf", data, ui_language=await ocr_fallback.current_ui_language(),
+                ocr_languages=await ocr_fallback.current_ocr_languages())
+            of_pages = len(layer.pages)
             preserve_source = True
         else:
             text = ingest._extract_file(
@@ -103,7 +117,7 @@ async def extract_text(
     limit = settings.attach_extract_char_limit
     if len(text) > limit:
         return text[:limit] + _cut_note(limit, len(text), _up_to_page(text[:limit], of_pages), page=data is None,
-                                        readable=kind(filename or "") == "text"), True
+                                        readable=kind(filename or "") in _READ_BY_READ_FILE), True
     return text, source_truncated
 
 
@@ -116,13 +130,12 @@ def _up_to_page(kept: str, of_pages: int) -> str:
 def _cut_note(kept: int, total: int, where: str, *, page: bool, readable: bool) -> str:
     """D9 (v0.1.63): the model is told the attachment was cut, so it does not answer from the start
     as if it were all. A phone attachment's original is saved, and its message says where (the
-    Bridge's "Attached from iPhone: name → path"); a window attachment is never stored. read_file
-    reads text only (②Main's review of #302: a saved PDF, Word or Office file comes back as noise),
-    so it is offered for a plain-text file alone."""
+    Bridge's "Attached from iPhone: name → path"); a window attachment is never stored. read_file is
+    offered for what it reads (`_READ_BY_READ_FILE`), not for the text of a picture."""
     head = f"\n\n[Only the first {kept:,} of {total:,} characters of this {'page' if page else 'file'} are included{where}"
     if page:
         return head + "; tell the user that only the beginning was read.]"
     if readable:
         return (head + ". If the message says where the file was saved, read the rest from there with read_file; "
                 "otherwise tell the user that only the beginning was read.]")
-    return head + ". The original is not plain text, so read_file cannot read it: tell the user that only the beginning was read.]"
+    return head + ". read_file cannot read the rest of it: tell the user that only the beginning was read.]"

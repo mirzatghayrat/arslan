@@ -41,6 +41,7 @@ from arslan.aio import within
 from server.db import session as db_session
 from server.services import (
     checkpoints,
+    document_reader,
     execution_context,
     last_read,
     masked_view,
@@ -271,9 +272,8 @@ def _refused_unread(exc: NotAsRead) -> dict:
 def _check_as_read(folder: int, path: Path, seen: last_read.Seen | None, edit: bool) -> None:
     """NotAsRead unless the file now at `path`, in the open folder `folder`, is the version in `seen`, shown to its end
     (`last_read.last`; for edit_file, the version its text was taken from). No file there is a new file, but for an edit;
-    an empty one that was never read has nothing to lose. `seen` None: nothing to compare with."""
-    if seen is None:
-        return
+    an empty one that was never read has nothing to lose. `seen` None: no version to compare with. And NotAsRead for a
+    file that isn't text now, read or not: these tools write text, and a document read by read_file would be replaced."""
     name = path.name
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
@@ -283,15 +283,23 @@ def _check_as_read(folder: int, path: Path, seen: last_read.Seen | None, edit: b
                                                   "or read_file before you go on.") from None
         return
     except OSError as exc:
+        if seen is None:
+            return
         raise NotAsRead(name, "unread_file", f"is there but can't be read ({exc.strerror or exc}), so nothing was "
                                              "written over it. read_file won't open it either: use another name, or "
                                              "ask the user.") from None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
+            if seen is None:
+                return
             raise NotAsRead(name, "unread_file", "isn't a file, so nothing was written over it. read_file won't open "
                                                  "it either: use another name.")
-        if seen == last_read.NEVER and st.st_size == 0:
+        if (what := _what_it_is(os.pread(fd, _SNIFF_BYTES, 0), name)) is not None:
+            raise NotAsRead(name, "not_text", f"is {what}, not text, so nothing was written: write_file and edit_file "
+                                              "would put plain text in its place. Use a new file name, or a command "
+                                              "that writes that format.")
+        if seen is None or (seen == last_read.NEVER and st.st_size == 0):
             return
         if (same := last_read.version(fd) == seen.version) and seen.whole:
             return
@@ -492,6 +500,15 @@ IMAGE_LABEL = "image from read_file"
 MAX_IMAGE_BYTES = 3_700_000
 
 
+# Archives, and what is built as one (an Office file, a Pages document), by their first bytes: one whose parts aren't
+# compressed starts almost as text does. The older Office files' container is the last.
+_CONTAINER_MAGIC = ((b"PK\x03\x04", "ZIP archive"), (b"PK\x05\x06", "ZIP archive"), (b"\x1f\x8b", "gzip archive"),
+                    *((b"BZh%d1AY&SY" % n, "bzip2 archive") for n in range(1, 10)),
+                    (b"\xfd7zXZ\0", "compressed xz archive"), (b"7z\xbc\xaf\x27\x1c", "7-Zip archive"),
+                    (b"Rar!\x1a\x07", "RAR archive"), (b"\x28\xb5\x2f\xfd", "Zstandard archive"),
+                    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "older Office file"))
+
+
 def _sniff(head: bytes) -> str | None:
     """An image's format, "pdf", or "binary" for any other file that isn't text; None for text."""
     for magic, kind in _IMAGE_MAGIC:
@@ -507,6 +524,8 @@ def _sniff(head: bytes) -> str | None:
         return "ico"
     if head.startswith(b"%PDF-"):
         return "pdf"
+    if any(head.startswith(magic) for magic, _ in _CONTAINER_MAGIC):
+        return "binary"
     if head.startswith(_UTF16_BOMS):
         return None                     # UTF-16 text: NUL bytes, but text
     rest = head.replace(b"\0", b"")
@@ -514,6 +533,46 @@ def _sniff(head: bytes) -> str | None:
         return "binary"                 # nothing but NUL
     controls = sum(byte in _CONTROL for byte in rest)
     return "binary" if rest and controls / len(rest) > _BINARY_SHARE else None
+
+
+#: What a file with one of these endings is, when its first bytes are a container's: the kinds read_file doesn't read.
+_BY_ENDING = {
+    "doc": "an older Word document (.doc)", "xls": "an older Excel workbook (.xls)",
+    "ppt": "an older PowerPoint deck (.ppt)", "docm": "a Word document with macros (.docm)",
+    "xlsm": "an Excel workbook with macros (.xlsm)", "pptm": "a PowerPoint deck with macros (.pptm)",
+    "xlsb": "a binary Excel workbook (.xlsb)", "pages": "a Pages document", "numbers": "a Numbers spreadsheet",
+    "odt": "an OpenDocument text (.odt)", "ods": "an OpenDocument spreadsheet (.ods)",
+    "odp": "an OpenDocument presentation (.odp)", "epub": "an e-book (.epub)"}
+
+
+def _document_kind(head: bytes, name: str) -> str | None:
+    """The kind `document_reader` reads this file as: a PDF by its first bytes (a file named .pdf may have a few before
+    the mark, as the attachment readers allow); an Office file by its container and its name's ending."""
+    ending = Path(name).suffix.lower().removeprefix(".")
+    if head.startswith(b"%PDF-") or (ending == "pdf" and b"%PDF-" in head[:1024]):
+        return "pdf"
+    return ending if ending in ("docx", "xlsx", "pptx") and head.startswith(b"PK\x03\x04") else None
+
+
+def _a(what: str) -> str:
+    return f"{'an' if what[0] in 'aeioAEIO' else 'a'} {what}"
+
+
+def _what_it_is(head: bytes, name: str) -> str | None:
+    """A file that isn't text, in words ("a PDF"); None for text, by `_sniff`."""
+    if (kind := _document_kind(head, name)) is not None:
+        return _a(document_reader.KINDS[kind])
+    if (kind := _sniff(head)) is None:
+        return None
+    if kind != "binary":
+        return _a(f"{kind.upper()} image")
+    container = next((what for magic, what in _CONTAINER_MAGIC if head.startswith(magic)), None)
+    ending = Path(name).suffix.lower().removeprefix(".")
+    if container is None:
+        return "a binary file"
+    if container == "older Office file" and ending in document_reader.KINDS:
+        return f"{_a(document_reader.KINDS[ending])} locked with a password"
+    return _BY_ENDING.get(ending) or _a(container)
 
 
 # #1141: a text file that isn't valid UTF-8 is most often a legacy East Asian export (GBK/GB18030, Big5, Shift-JIS,
@@ -610,7 +669,25 @@ def _json_chars(text: str) -> int:
     return len(json.dumps(text, ensure_ascii=False)) - 2
 
 
-def _pages_read(text: str, start: int, limit: int | None, about: dict) -> tuple[dict, tuple[int, int, int, bool]]:
+def _on_pages(lines: list[str], start: int, end: int, pages: tuple[int, tuple[int, ...]]) -> str:
+    """" (pages 3-12 of 80)" for these lines of a PDF's text; `pages`: how many it has, and those with a place mark
+    (`[page 3]`, a line of its own after an empty one). A mark counts only where the next one is due, so a page whose own
+    text looks like one can move the count by a page, never make up a number."""
+    count, listed = pages
+    due, first, last, at = iter(listed), None, None, 0
+    expected = next(due, None)
+    for i in range(end):
+        if expected is not None and lines[i].strip() == f"[page {expected}]" and (i == 0 or not lines[i - 1].strip()):
+            at, expected = expected, next(due, None)
+        if i >= start and at:
+            first, last = first or at, at
+    if first is None:
+        return ""
+    return f" (page{'s' * (first != last)} {first}{f'-{last}' * (first != last)} of {count})"
+
+
+def _pages_read(text: str, start: int, limit: int | None, about: dict,
+                pages: tuple[int, tuple[int, ...]] = (0, ())) -> tuple[dict, tuple[int, int, int, bool]]:
     """read_file's result for the lines from `start` (from 0), `limit` of them: as many whole lines as one result holds
     for this turn's model, so the result isn't cut again on its way there (`tool_loop`). `pages_read` says which part of
     how much it is, and is there exactly when something was left out. The room is counted as the JSON it is sent as.
@@ -638,7 +715,7 @@ def _pages_read(text: str, start: int, limit: int | None, about: dict) -> tuple[
     elif start and start >= count:
         part = f"nothing: line {count} is the last" if count else "nothing: the file is empty"
     else:
-        part = f"lines {start + 1}-{end} of {count}"
+        part = f"lines {start + 1}-{end} of {count}{_on_pages(lines, start, end, pages)}"
     if end < count:
         part += f"; offset {end} goes on"
     cut = long or end < count
@@ -1003,8 +1080,9 @@ _CHANGED_SINCE = ("The file changed since this conversation last read it: read i
 
 
 class ReadFileExecutor:
-    """Read a text file or an image from any readable folder (green ring + workspace)."""
+    """Read a text file, an image, a PDF or an Office file from any readable folder (green ring + workspace)."""
     key = "read_file"
+    timeout_s = document_reader.SECONDS + 15        # the document's own bound ends it first, with words of its own
 
     async def execute(self, args: dict) -> dict:
         seen: list = []
@@ -1069,11 +1147,13 @@ class ReadFileExecutor:
                     return {"ok": True, "path": rel, "kind": "image", "format": kind,
                             "note": f"This is {article} {kind.upper()} image, a format read_file doesn't show; it shows "
                                     f"{_shown_formats()} images."}
-                if kind is not None:
-                    what = "a PDF" if kind == "pdf" else "a binary file"
+                document = None if hide else _document_kind(head, path.name)
+                if kind is not None and document is None:
                     return {"ok": True, "path": rel, "kind": kind,
-                            "note": f"This is {what} ({_size_text(info.st_size)}), not text: read_file shows text "
-                                    "and images, so its bytes are not shown."}
+                            "note": f"This is {_what_it_is(head, path.name)} ({_size_text(info.st_size)}), which "
+                                    "read_file doesn't read; a command may convert it or list what is in it."}
+                if document is not None:
+                    return await _read_document(handle, head, info, document, path, rel, args, seen)
                 if not hide:
                     raw = head + handle.read()
         except (PathEscape, SecretFile) as exc:
@@ -1091,18 +1171,66 @@ class ReadFileExecutor:
                                   "as they are.")
         else:
             text, about = _decode_text(raw, head)                    # #1141
-        offset, limit = args.get("offset"), args.get("limit")
-        if (offset is not None and (type(offset) is not int or offset < 0)) or \
-                (limit is not None and (type(limit) is not int or limit < 1)):
-            return {"ok": False, "error": "offset must be an integer >= 0 and limit an integer >= 1"}
-        shown = {"ok": True, "path": rel, **about}
-        # off the loop: the lines of the whole file are counted
-        part, lines = await asyncio.to_thread(_pages_read, text, offset or 0, limit, shown)
-        if "pages_read" in part and (before := last_read.last(path)) and before.version not in ("", seen[1]):
-            told = {**shown, "note": f"{about['note']} {_CHANGED_SINCE}" if "note" in about else _CHANGED_SINCE}
-            part, lines = await asyncio.to_thread(_pages_read, text, offset or 0, limit, told)
-        seen += lines
-        return part
+        if (error := _bad_part(args)) is not None:
+            return error
+        return await _part(text, {"ok": True, "path": rel, **about}, path, args, seen)
+
+
+def _bad_part(args: dict) -> dict | None:
+    offset, limit = args.get("offset"), args.get("limit")
+    if (offset is not None and (type(offset) is not int or offset < 0)) or \
+            (limit is not None and (type(limit) is not int or limit < 1)):
+        return {"ok": False, "error": "offset must be an integer >= 0 and limit an integer >= 1"}
+    return None
+
+
+async def _part(text: str, shown: dict, path: Path, args: dict, seen: list,
+                pages: tuple[int, tuple[int, ...]] = (0, ())) -> dict:
+    """The part of `text` the call asked for (`_pages_read`, off the loop: the lines of the whole file are counted), and
+    in `seen` its lines. A part of a file that changed since this conversation last read it says so."""
+    offset, limit = args.get("offset") or 0, args.get("limit")
+    part, lines = await asyncio.to_thread(_pages_read, text, offset, limit, shown, pages)
+    if "pages_read" in part and (before := last_read.last(path)) and before.version not in ("", seen[1]):
+        told = {**shown, "note": f"{shown['note']} {_CHANGED_SINCE}" if "note" in shown else _CHANGED_SINCE}
+        part, lines = await asyncio.to_thread(_pages_read, text, offset, limit, told, pages)
+    seen += lines
+    return part
+
+
+async def _read_document(handle, head: bytes, info: os.stat_result, kind: str, path: Path, rel: str, args: dict,
+                         seen: list) -> dict:
+    """A PDF or an Office file, from read_file's checked open file (`handle`, past `head`), never by its path. Its text is
+    kept for the next part (`last_read.keep_document`), by the version of the bytes it was read from."""
+    from server.services import ocr_fallback
+    if (error := _bad_part(args)) is not None:
+        return error
+    size = _size_text(info.st_size)
+    out = {"ok": True, "path": rel, "kind": kind}
+    languages = await ocr_fallback._ocr_settings()
+    doc = last_read.document(key := (seen[1], kind, *languages))
+    if doc is None:
+        most = document_reader.MAX_BYTES
+        data = b"" if info.st_size > most else head + await asyncio.to_thread(handle.read, most + 1 - len(head))
+        if info.st_size > most or len(data) > most:
+            return {**out, "note": f"This {document_reader.KINDS[kind]} is too large to read ({size}; read_file reads "
+                                   f"documents up to {_size_text(most)})."}
+        try:
+            doc = await document_reader.read(kind, data, ui_language=languages[0], ocr_languages=languages[1])
+        except document_reader.NotRead as exc:
+            why = document_reader.why_not(kind, exc.code, size)
+            # stopped, or not possible here: nothing was learnt of the file, so it doesn't count as read
+            return {"ok": False, "path": rel, "error": why} if exc.code in ("slow", "memory", "no_sandbox") else \
+                {**out, "note": why}
+        if await asyncio.to_thread(last_read.version_of, data, info) == seen[1]:    # not one saved in between
+            last_read.keep_document(key, doc)
+    missing = document_reader.left_out(kind, doc)
+    if doc.pages:
+        out["pages"] = doc.pages
+    if not doc.text:
+        no_text = f"No text was found in this {document_reader.KINDS[kind]} ({size}{f', {doc.pages} pages' * bool(doc.pages)})."
+        return {**out, "note": f"{no_text} {missing}".strip()}
+    return await _part(doc.text, {**out, **({"note": missing} if missing else {})}, path, args, seen,
+                       (doc.pages, doc.listed))
 
 
 #: Folders the Finder shows as one file.
@@ -2008,6 +2136,10 @@ class EditFileExecutor:
         # An `old_string` that appears exactly once is text this conversation was shown (by read_file, a command, a search,
         # an attachment), and every other byte stays: so an edit is made in a file that changed since, or was never read.
         # Neither then counts as read (below): write_file would replace what the model hasn't seen.
+        if not (hide := _hidden(path, asked, root)) and (what := _what_it_is(raw[:_SNIFF_BYTES], path.name)) is not None:
+            return {"ok": False, "executed": False, "code": "not_text",
+                    "error": f"{_rel(path, root)} is {what}, not text, so edit_file can't change it. Use a command that "
+                             "writes that format, or write a new file."}
         known = seen is not None and now[0] == seen.version
         changed = {"note": "The file had changed since this conversation last read it. Read it again before you rely on "
                            "the rest of it."} if seen and seen.version and not known else {}
@@ -2015,7 +2147,6 @@ class EditFileExecutor:
         # written back the same way, so every byte outside the edit stays as it was.
         text, about, found = _decoded(raw, raw[:_SNIFF_BYTES])
         about = {k: v for k, v in about.items() if k == "encoding"}
-        hide = _hidden(path, asked, root)
         if hide:
             # #1113: matched on the masked view only; touching a hidden line is refused, never merged back. The view is
             # of this same text, so every hidden byte (a legacy codec's, one no codec reads) is written back as it was
