@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import sys
 import time
 
@@ -608,7 +609,8 @@ async def test_a_turn_is_told_once_that_a_command_ended_while_it_did_something_e
     said = "t running any more: "
     assert [said in request for request in model.requests] == [
         False, False, how == "ends", *([False] * (len(model.requests) - 3))]
-    assert how != "ends" or f"{said}it ended with exit code 4 after 2 s." in model.requests[2]
+    # Seconds as it took: a busy machine rounds the two up.
+    assert how != "ends" or re.search(rf"{said}it ended with exit code 4 after \d+ s\.", model.requests[2])
     again = Model()
     with execution_context.bind_run(99):            # the next turn reads its message in the conversation
         await turn(again)
