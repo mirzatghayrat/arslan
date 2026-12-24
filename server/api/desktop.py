@@ -7,14 +7,15 @@ user message, so only a scheduled task's user-chosen name is included.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.auth import require_auth
 from server.db.models import ArslanMessage, ScheduledTask
 from server.db.session import get_session
-from server.services import desktop_status, proactive_service, settings_service
+from server.services import app_events, desktop_status, proactive_service, settings_service
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -37,6 +38,25 @@ async def get_desktop_status(after: int = Query(0, ge=0),
     # Mobile bridge §6.1: the shell starts the Arslan Bridge only while this is on.
     snapshot["phone_bridge"] = await settings_service.phone_bridge_enabled(db)
     return snapshot
+
+
+class ShellEvent(BaseModel):
+    """What only the shell knows: a notification shown, held back or clicked, an update looked for or installed, and
+    that the user quits. A kind, an id (the notification's, or a version) and a word, each from `app_events.FROM_SHELL`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: str
+    id: str = ""
+    word: str = ""
+
+
+@router.post("/desktop/event")
+async def post_desktop_event(body: ShellEvent) -> dict:
+    """The shell's one way into the butler's records. `recorded` false: known already, or nothing to record it for."""
+    try:
+        return {"recorded": await app_events.report(body.kind, body.id, body.word)}
+    except ValueError:
+        raise HTTPException(status_code=422, detail="not an event of the shell's") from None
 
 
 @router.get("/island/feed")

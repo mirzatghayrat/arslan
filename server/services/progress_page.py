@@ -549,7 +549,8 @@ async def detail(db, run_id: int) -> dict | None:
         # The conversation too, for its index. No card of a run lacks it: a card's row takes the run and the conversation from
         # one context (permissions._filled), so one with neither (a call to a server outside any task) is no run's.
         ApprovalEvent.conversation_id.in_({part.conversation_id for part in parts.values()}),
-        ApprovalEvent.run_id.in_([f"run:{part}" for part in parts])).order_by(ApprovalEvent.id))).all()
+        ApprovalEvent.run_id.in_([f"run:{part}" for part in parts]))
+        .order_by(ApprovalEvent.created_at, ApprovalEvent.id))).all()
     # Of the steps' stored texts only the failed ones' are read: a long run holds thousands of results.
     failed = {step.id: step for step in (await db.execute(select(RunStep).where(RunStep.id.in_(
         [step.id for part in (run, *task.summaries) for step in steps[part.id] if not step.ok])))).scalars()}

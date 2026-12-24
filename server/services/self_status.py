@@ -96,7 +96,8 @@ async def _failures(db) -> list[dict]:
         .order_by(at.desc(), RunStep.id.desc()).limit(FAILURES))).all()
     refused = (await db.execute(
         select(ApprovalEvent.kind, ApprovalEvent.decided_by, ApprovalEvent.created_at)
-        .where(ApprovalEvent.decision == "deny").order_by(ApprovalEvent.id.desc()).limit(FAILURES))).all()
+        .where(ApprovalEvent.decision == "deny")
+        .order_by(ApprovalEvent.created_at.desc(), ApprovalEvent.id.desc()).limit(FAILURES))).all()
     runs = (await db.execute(
         select(Run.error_kind, Run.started_at).where(Run.error_kind.is_not(None), Run.kind != "replay")
         .order_by(Run.started_at.desc(), Run.id.desc()).limit(FAILURES))).all()

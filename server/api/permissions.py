@@ -71,7 +71,7 @@ async def allow_refused(body: AllowRefused, db: AsyncSession = Depends(get_sessi
     its card would not have offered "Always" (S6: a set from before S2a-2 naming a command's
     `legacy_rule` included). Returns the first rule, and every one under `rules`."""
     row = await db.get(ApprovalEvent, body.refused_id)
-    if row is None:
+    if row is None or row.decision not in permission_store.SETTLED:
         raise HTTPException(status_code=404, detail="no such refusal")
     if not permission_store.could_not_ask(row):
         raise HTTPException(status_code=409, detail={"code": "not_a_refusal"})
@@ -128,7 +128,7 @@ async def allow_refused_site(body: AllowRefused, db: AsyncSession = Depends(get_
     conversation (another kind, a `network:*` card, no conversation). Returns the grants, which
     `DELETE /permissions/grants/{id}` takes back."""
     row = await db.get(ApprovalEvent, body.refused_id)
-    if row is None:
+    if row is None or row.decision not in permission_store.SETTLED:
         raise HTTPException(status_code=404, detail="no such refusal")
     if (row.decided_by, row.decision) not in permission_store.LISTED:
         raise HTTPException(status_code=409, detail={"code": "not_a_refusal"})

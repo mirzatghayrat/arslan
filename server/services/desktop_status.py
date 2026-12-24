@@ -7,8 +7,9 @@ authenticated loopback endpoint (`GET /api/v1/desktop/status`).
 
 In-process state only: counts of work in flight and of confirmation cards that
 are waiting, plus a short ring of notification events. Nothing here is
-persisted; after a restart the only thing to notify about is a job the restart
-cut short (`background_jobs.report_interrupted`). Events carry IDs
+persisted but that a notification was raised, by its id (`app_events`); after a
+restart the only thing to notify about is a job the restart cut short
+(`background_jobs.report_interrupted`). Events carry IDs
 and an outcome, never message text, file content or source quotes — a
 notification can be read on a locked screen.
 """
@@ -26,6 +27,8 @@ from pathlib import PurePosixPath
 from typing import Callable, Iterator
 from urllib.parse import urlsplit
 
+from server.services import app_events
+
 # lesson_learned (0.1.52 S5): quiet — the island counts it ("+1 practice"); no notification.
 KINDS = frozenset({"turn_finished", "approval_needed", "scheduled_finished", "scheduled_paused",
                    "lesson_learned"})
@@ -33,12 +36,17 @@ OUTCOMES = frozenset({"ok", "error", "needs_review", "cancelled"})
 # Why a scheduled_paused happened, when it is not the failures in a row: a code, never text (SUB5a: the task's
 # conversation was deleted; the Mac words it as the Scheduled page does and opens the task there).
 REASONS = frozenset({"conversation_deleted"})
+#: The events the shell makes a notification of, as its own list has them (`notification`, desktop/src-tauri/src/resident.rs;
+#: a test keeps the two in step): these, and every approval_needed and scheduled_paused.
+NOTIFIED = frozenset({("turn_finished", "ok"), ("turn_finished", "error"), ("turn_finished", "needs_review"),
+                      ("scheduled_finished", "ok"), ("scheduled_finished", "error")})
 MAX_EVENTS = 100
 
 logger = logging.getLogger(__name__)
 _lock = threading.Lock()
 _events: deque[dict] = deque(maxlen=MAX_EVENTS)
-_event_ids = itertools.count(1)
+# From the time, so an id is never given twice: a notification clicked after a restart is still the one that was raised.
+_event_ids = itertools.count(int(time.time() * 1000))
 _tokens = itertools.count(1)
 _working: dict[int, str | None] = {}
 _awaiting: dict[int, str | None] = {}
@@ -116,7 +124,9 @@ def push(kind: str, *, conversation_id: str | None = None, outcome: str | None =
         oldest = _events[0]["id"]
         for stale in [i for i in _details if i < oldest]:
             del _details[stale]
-        return event
+    if kind in ("approval_needed", "scheduled_paused") or (kind, outcome) in NOTIFIED:
+        app_events.note("note_raised", word=kind, ref=str(event["id"]), conversation_id=conversation_id)
+    return event
 
 
 def forget_jobs(conversation_id: str | None) -> None:

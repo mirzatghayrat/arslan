@@ -376,6 +376,9 @@ async def lifespan(app: FastAPI):
     from server.services.storage_boot import initialize
     await initialize(engine)
 
+    from server.services import app_events
+    await app_events.start()        # the butler's records: before anything below asks, works or is told of
+
     # #1193: each active project's folder recorded under the rule before any command, request or MCP server starts (a
     # record a project no longer matches is removed). Best-effort: a failure leaves folders unrecorded, so not reopened.
     try:
@@ -589,6 +592,8 @@ async def lifespan(app: FastAPI):
 async def _shutdown_services(app: FastAPI) -> None:
     """A recovery stop is confirmed only after every tracked cleanup succeeds."""
     app.state.shutdown_complete = False
+    from server.services import app_events
+    await app_events.stop()
     cleanup_complete = True
     try:
         from server.services import scheduler as _scheduler

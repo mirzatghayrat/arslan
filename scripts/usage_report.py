@@ -125,8 +125,10 @@ WEEKLY = [
      ("rc_failed", "rc_cut", "rc_own_limit", "rc_outer_limit", "rc_cut_by_ms")),
     (f"SELECT COUNT(*) FROM conversation_events WHERE kind = 'mcp_schema_relaxed' "
      f"AND {_week('created_at')}", ("mcp_relaxed",)),
+    # A card's row is there from its opening: one still open, or stopped before an answer, was not decided.
     (f"SELECT {_n('decided_by IN ' + SHOWN)}, {_n('decided_by NOT IN ' + SHOWN)} "
-     f"FROM approval_events WHERE {_week('created_at')}", ("cards_shown", "cards_auto")),
+     f"FROM approval_events WHERE decision NOT IN ('open', 'stopped') AND {_week('created_at')}",
+     ("cards_shown", "cards_auto")),
     (f"SELECT {_n(FACTS)}, {_n(SUMMARY)} FROM usage_ledger WHERE {_week('ts')}",
      ("memory_facts", "memory")),
     (f"SELECT {_n(DENIED)} {STEPS}", ("rc_sandbox_denied",)),

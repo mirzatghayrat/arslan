@@ -22,6 +22,7 @@ is asked, stored or recorded.
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import json
@@ -32,10 +33,11 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 
 from server.db import session as db_session
-from server.db.models import PermissionRule
-from server.services import approvals, permission_store, run_redact
+from server.db.models import ApprovalEvent, PermissionRule
+from server.services import app_events, approvals, permission_store, run_redact
 
 logger = logging.getLogger(__name__)
 
@@ -435,7 +437,20 @@ async def record_standing(req: Request, ctx: Context, *, by: str = "rule") -> No
     await _record(req, _filled(ctx), await _mode(ctx), Decision(True, by, _STANDING_BY[by]))
 
 
-async def record_card_outcome(req: Request, ctx: Context, *, approved: bool, expired: bool = False) -> None:
+async def ask_card(ask: Asker, card: dict, req: Request, ctx: Context) -> dict:
+    """A card that does not ask through `decide` (to install a capability, to import memories, to save a skill), with
+    its ledger row (`record_card_outcome`), there from the card's opening. Returns the card's whole answer."""
+    _check(req)
+    with _card_row(req, _filled(ctx)) as row:
+        approvals.LAST_OUTCOME.set(None)          # S7 review F2: only this card's own outcome may read as expired
+        answer = await ask(card)
+        await record_card_outcome(req, ctx, approved=bool(answer.get("approved")),
+                                  expired=approvals.LAST_OUTCOME.get() == "expired", row=row)
+    return answer
+
+
+async def record_card_outcome(req: Request, ctx: Context, *, approved: bool, expired: bool = False,
+                              row: "_CardRow | None" = None) -> None:
     """S7: the ledger row of a card that does not ask through `decide` — the install-a-capability card,
     which carries back the key the user typed and the folders they picked (0.1.57 §3.1), what `decide`
     does not pass on. Decided by the user (allow, this time; or deny) or expired (nobody answered, never
@@ -445,7 +460,7 @@ async def record_card_outcome(req: Request, ctx: Context, *, approved: bool, exp
     _check(req)
     decision = (Decision(True, "user", "once") if approved
                 else Decision(False, "expired") if expired else Decision(False, "user"))
-    await _record(req, _filled(ctx), await _mode(ctx), decision)
+    await _record(req, _filled(ctx), await _mode(ctx), decision, row=row)
 
 
 async def forget_task(task_id: str | None) -> int:
@@ -576,7 +591,6 @@ async def refuse_unattended(req: Request, ctx: Context) -> str:
 async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
     asker = _ASKER.get()
     opts = options_for(req, mode)
-    least = approvals.narrowest(opts)
     if asker is None:
         # S1 (U14 a, ⓪Plan Q2): refused by policy, and no "Always" set is recorded: the Inbox never offers
         # an "Always" that would read as fixing the scheduled run, which reads no rule.
@@ -598,6 +612,13 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
     from server.services import card_purpose
     if "said" not in (frame.get("phone") or {}):
         card_purpose.said_on_phone(frame, str(frame.get("why") or ""))
+    with _card_row(req, ctx, mode) as row:
+        return await _asked(req, ctx, mode, asker, frame, opts, row)
+
+
+async def _asked(req: Request, ctx: Context, mode: str, asker: Asker, frame: dict, opts: list[str],
+                 row: _CardRow) -> Decision:
+    """`_ask`, from the card's opening to its answer stored."""
     started = time.monotonic()
     answer = await asker(frame)
     wait_ms = int((time.monotonic() - started) * 1000)
@@ -607,7 +628,7 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
         run_trace.note_card_wait(wait_ms)
     # Provenance is the card the user answered: an identical ask that joined a card on screen
     # records that card, not its own never-shown call_id.
-    card_id = answer.get("call_id") or call_id
+    card_id = answer.get("call_id") or frame["call_id"]
     note = str(answer.get("note") or "").strip()[:500]
     # The card never opened: an earlier card of this job or turn went unanswered, so the person is
     # away and the surface answered at once (`"by": None, "away": True` — BroadcastAsker, the chat
@@ -619,6 +640,7 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
         decision = Decision(False, "expired", model_text=_EXPIRED.format(
             title=req.title_for_model, minutes=max(1, int(approvals.TIMEOUT_S // 60))))
     elif answer.get("approved"):
+        least = approvals.narrowest(opts)
         scope = answer.get("scope") if answer.get("scope") in opts else least
         if answer.get("by") in approvals.FIRST_CHOICE_ONLY:
             scope = least                      # the phone and the island answer once only (§A4)
@@ -629,6 +651,7 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
         decision = Decision(True, "user", scope)
     else:
         decision = Decision(False, "user", note=note, model_text=_declined_text(req.title_for_model, note))
+    row_id = await row.id()                     # before the transaction: the opening's write may need its lock
     async with db_session.AsyncSessionLocal() as db:
         rule_id = grant_id = None
         if decision.allowed and decision.scope == "always":
@@ -650,7 +673,7 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
                                                              target, call_id=card_id)
                     grant_id = grant_id or grant.id
         await _record_in(db, req, ctx, mode, decision, wait_ms=None if away else wait_ms,
-                         rule_id=rule_id, grant_id=grant_id, away=away,
+                         rule_id=rule_id, grant_id=grant_id, away=away, row_id=row_id,
                          always=_always_set(req) if away and "always" in opts else None)
         await db.commit()
     return decision
@@ -1221,42 +1244,121 @@ async def _mode(ctx: Context) -> str:
     return (await mode_for(ctx.conversation_id)).mode
 
 
-async def _record(req: Request, ctx: Context, mode: str, decision: Decision, **ids) -> None:
+class _CardRow:
+    """The ledger row of one card, from its opening (the butler's records, spec 2026-12-23, 3.1). The opening is put in
+    line (`app_events.submit`), so a card never waits for it. The answer, or the expiry, fills that row in
+    (`_record_in`); when there is none (nothing records, or that write failed) it writes the row, as it always did."""
+
+    def __init__(self, req: Request, ctx: Context, mode: str | None):
+        self._of = (req, ctx, mode)
+        self._written: asyncio.Future | None = None
+        self._id: int | None = None
+        self._began = self._over = False
+        self._opened_at = 0.0
+
+    def opened(self) -> None:
+        if self._written is None:
+            self._opened_at = time.monotonic()
+            self._written = app_events.submit(self._open)
+
+    async def _open(self, db) -> None:
+        if self._over:                          # answered before its turn came: the answer writes the row
+            return
+        self._began = True
+        req, ctx, mode = self._of
+        written = await _record_in(db, req, ctx, mode or await _mode(ctx), Decision(False, "open"))
+        await db.commit()
+        self._id = written.id
+        if _erased(ctx.run_id):         # erased while this was written: the erase came too early to see it
+            await permission_store.erase_texts(db, ApprovalEvent.id == written.id)
+            await db.commit()
+
+    async def id(self) -> int | None:
+        """At the card's end: its row, once an opening write that has begun is done."""
+        self._over = True
+        if self._began and self._written is not None:
+            await asyncio.shield(self._written)
+        return self._id
+
+    def stopped(self, by: str) -> None:
+        """The card's turn ended before it was answered, or its answer couldn't be stored. A server that is stopping
+        puts nothing in line any more: its open cards are closed at the next start, by the stop."""
+        waited = int((time.monotonic() - self._opened_at) * 1000)
+
+        async def close(db) -> None:
+            if self._id is not None and await permission_store.end_card(
+                    db, self._id, created_at=datetime.utcnow(), decided_by=by, decision="stopped", wait_ms=waited):
+                await db.commit()
+        if self._written is not None:
+            app_events.submit(close)
+
+
+@contextlib.contextmanager
+def _card_row(req: Request, ctx: Context, mode: str | None = None) -> Iterator[_CardRow]:
+    """Bound around one ask. `mode` None: read when the row is written."""
+    row = _CardRow(req, ctx, mode)
+    token = approvals.ON_OPEN.set(row.opened)
+    try:
+        yield row
+    except BaseException as exc:
+        row.stopped("turn_stopped" if isinstance(exc, asyncio.CancelledError) else "failed")
+        raise
+    finally:
+        approvals.ON_OPEN.reset(token)
+
+
+async def _record(req: Request, ctx: Context, mode: str, decision: Decision, *, row: _CardRow | None = None,
+                  **ids) -> None:
     """One ledger row, on its own, for a decision that does not wait on it: a refusal for lack of
     a surface (with the "Always" set it could have offered), or `record_standing`."""
     try:
+        row_id = await row.id() if row is not None else None
         async with db_session.AsyncSessionLocal() as db:
-            await _record_in(db, req, ctx, mode, decision, **ids)
+            await _record_in(db, req, ctx, mode, decision, row_id=row_id, **ids)
             await db.commit()
     except Exception:  # noqa: BLE001 — such a decision stands even if its row cannot be written
         # (the one write that fails closed is the one after a card's answer, in `_ask`)
         logger.warning("approval ledger write failed", exc_info=True)
+        if row is not None:
+            row.stopped("failed")
 
 
 async def _record_in(db, req: Request, ctx: Context, mode: str, decision: Decision, *,
                      wait_ms: int | None = None, rule_id: int | None = None,
                      grant_id: int | None = None, always: list | None = None,
-                     away: bool = False) -> None:
+                     away: bool = False, row_id: int | None = None) -> ApprovalEvent | None:
     """One ledger row (§A8): `decided_by` is the decision's `by`, and `decision` is allow, deny or
     expired (an expiry is never a deny). One addition to §A8's `decided_by` (0.1.61, F3): "away"
     — `away`, a card that never opened because the person is away. Its decision is "expired" and
     `wait_ms` is None (no card was open); with a refusal for want of a surface ("policy", deny) it
-    is what the Inbox lists (`permission_store.NOT_ASKED`)."""
+    is what the Inbox lists (`permission_store.NOT_ASKED`).
+
+    `row_id`: the card's row, from its opening. Its end goes there, and its texts stay as they are, also when they were erased
+    meanwhile. The one written while the card is open is this function's too (`by` "open")."""
+    how = {"decided_by": "away" if away else decision.by, "scope": decision.scope, "rule_id": rule_id,
+           "decision": ("allow" if decision.allowed else decision.by if decision.by in ("expired", "open") else "deny"),
+           "grant_id": grant_id, "wait_ms": wait_ms}
+    if row_id is not None and await permission_store.end_card(
+            db, row_id, created_at=datetime.utcnow(), **how, **(permission_store.NO_TEXTS if _erased(ctx.run_id) else {})):
+        return None
     # The reserved key is the server's alone: a caller's `extra` never supplies an "Always" set,
     # and the set is kept whole, outside the 1 KB cut of the rest.
     extra = {k: v for k, v in (_extra(req.extra) or {}).items() if k != ALWAYS_KEY}
     if always:
         extra[ALWAYS_KEY] = always
     detail = (req.unseen_detail or req.detail) if away or decision.by == "policy" else req.detail
-    run_id = str(ctx.run_id) if ctx.run_id is not None else None
     texts = {"target": req.target[:_TARGET_MAX], "detail": detail[:500], "extra": extra or None}
-    if run_id is not None and run_id.startswith("run:") and run_redact.erased_going(int(run_id.removeprefix("run:"))):
+    if _erased(ctx.run_id):
         texts = permission_store.NO_TEXTS                   # the user erased this run's details, and it goes on
-    await permission_store.record(
-        db, conversation_id=ctx.conversation_id, job_id=ctx.job_id, run_id=run_id, kind=req.kind, **texts,
-        mode=mode, decided_by="away" if away else decision.by,
-        decision=("allow" if decision.allowed else "expired" if decision.by == "expired" else "deny"),
-        scope=decision.scope, rule_id=rule_id, grant_id=grant_id, wait_ms=wait_ms)
+    return await permission_store.record(
+        db, conversation_id=ctx.conversation_id, job_id=ctx.job_id, kind=req.kind, mode=mode, **texts, **how,
+        run_id=str(ctx.run_id) if ctx.run_id is not None else None)
+
+
+def _erased(run_id) -> bool:
+    """Whether this run (`run:<id>`) was erased and goes on."""
+    name = str(run_id or "")
+    return name.startswith("run:") and run_redact.erased_going(int(name.removeprefix("run:")))
 
 
 def _reset_for_tests() -> None:
