@@ -166,6 +166,7 @@ export default function BrowserReader({ conversationId, taskId, onTitle, startUr
     const from = generation.current;
     if (quiet.current) await quiet.current;
     if (!alive.current || generation.current !== from) return;
+    setError(null);                                      // that scroll may have failed: its error is not this page's
     if (action.action === "link" && shown.current && url && linked() === url) action = { ...action, revision: shown.current.revision };
     const attempt = ++generation.current;
     asked.current = "";

@@ -290,6 +290,20 @@ describe("the page takes the panel's size and scrolls with the wheel", () => {
     expect(calls()[1]).toMatchObject({ action: "link", revision: 4 });
   });
 
+  it("a scroll that fails while an address is being opened leaves no error above the page that comes", async () => {
+    await opened();
+    let fail!: () => void;
+    vi.mocked(browserApi.readerAction).mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error("offline")); }));
+    wheel(100);
+    fireEvent.change(screen.getByLabelText("browser.url"), { target: { value: "https://example.com/two" } });
+    fireEvent.click(screen.getByLabelText("browser.open"));
+    expect(calls()).toHaveLength(1);
+    await act(async () => { fail(); await Promise.resolve(); });
+    await screen.findByAltText("browser.screenshot");
+    expect(calls()[1]).toMatchObject({ action: "navigate", url: "https://example.com/two" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("scrolls by the keys when the page has the focus", async () => {
     await opened();
     const view = screen.getByTestId("browser-view");
