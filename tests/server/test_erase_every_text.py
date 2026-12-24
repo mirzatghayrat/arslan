@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select, text
 
-from server.db.models import ApprovalEvent, ArslanMessage, Judgment, Run, RunStep, SshAudit
+from server.db.models import ApprovalEvent, ArslanMessage, Judgment, Run, RunStep, SshAudit, TrashedItem
 from server.orchestrator import turn_tools
 from server.services import (background_tasks, desktop_status, execution_context, hands_service, lessons, look_diff, run_redact,
                              run_recorder, settings_service, tool_outputs, turn_undo)
@@ -90,6 +90,8 @@ async def _seed(client, conversation="c", *, days_ago=0, answer="The answer.") -
                                      mode="ask", decided_by="away", decision="expired", scope="once"))
     await _add(client, Judgment(point="p", mode="shadow", state={"goal": WORDS}, state_hash=WORDS, verdict=True, probability=0.9,
                                 ref="r", conversation_id=conversation, run_id=run_id))
+    await _add(client, TrashedItem(run_id=run_id, path=f"/{WORDS}", trash_path=f"/.Trash/{WORDS}", inode="1", is_folder=False,
+                                   confirmed=True, copy="none"))
     look_diff.since_last(conversation, WORDS, WORDS, {"role": "button", "name": WORDS})
     lessons.note_turn(conversation, [{"tool": "run_command", "args": {"command": WORDS}, "result": {"ok": True}}])
     desktop_status.push("turn_finished", conversation_id=conversation, title=WORDS, summary="The answer.", work="job")

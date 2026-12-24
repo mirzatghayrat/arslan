@@ -1,11 +1,12 @@
 """Invalidate restored task approvals in the staged database, without executing."""
 from datetime import datetime
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import insert, update
 
 from server.db.models import (
     ActionGrantRecord, CompanionConnection, CompanionTask, TaskAction, TaskAttempt, TaskEvent,
 )
+from server.services.memory_restore import stored_rows
 
 
 def quarantine_sync(connection):
@@ -22,7 +23,7 @@ def quarantine_sync(connection):
     if "companion_connections" in tables:
         connection.execute(update(CompanionConnection).values(
             status="needs_attention", version=CompanionConnection.version + 1))
-    rows = connection.execute(select(CompanionTask.__table__)).mappings().all()
+    rows = connection.execute(stored_rows(connection, CompanionTask)).mappings().all()
     for row in rows:
         privacy = {**(row["privacy"] or {}), "no_learning": True,
                    "cloud_memory_allowed": False, "allow_sensitive": False}

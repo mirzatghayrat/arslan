@@ -538,12 +538,12 @@ def unverified_links(text: str, report: dict) -> list[str]:
 def failure_output(text: str, report: dict, locale: str) -> str:
     """Never expose a failed artifact candidate as a working download link."""
     copy = {
-        "en": ("File not verified", "Some checks did not pass. Review the checks and remaining work in Task status before accepting this result."),
-        "zh": ("文件未验证", "部分检查未通过。请在任务状态中查看检查结果与未完成事项，本次结果尚未验收。"),
-        "ja": ("未検証のファイル", "一部の検証に失敗しました。タスクの状態で検証結果と残りの作業を確認してください。結果は未承認です。"),
-        "es": ("Archivo sin verificar", "Algunas comprobaciones fallaron. Revisa los resultados y el trabajo pendiente en el estado de la tarea antes de aceptar."),
-        "de": ("Datei nicht geprüft", "Einige Prüfungen sind fehlgeschlagen. Prüfe die Ergebnisse und offene Arbeit im Aufgabenstatus vor der Abnahme."),
-        "fr": ("Fichier non vérifié", "Certaines vérifications ont échoué. Consultez les résultats et le travail restant dans l’état de la tâche avant d’accepter."),
+        "en": ("File not verified", "Some checks did not pass, so this result is not verified."),
+        "zh": ("文件未验证", "部分检查未通过，本次结果尚未验证。"),  # lang-check: allow
+        "ja": ("未検証のファイル", "一部の検証に失敗しました。この結果は未検証です。"),
+        "es": ("Archivo sin verificar", "Algunas comprobaciones fallaron, así que este resultado está sin verificar."),
+        "de": ("Datei nicht geprüft", "Einige Prüfungen sind fehlgeschlagen, das Ergebnis ist also nicht geprüft."),
+        "fr": ("Fichier non vérifié", "Certaines vérifications ont échoué, ce résultat n’est donc pas vérifié."),
     }
     unavailable, warning = copy.get(locale, copy["en"])
     verified = {item.get("url") for item in report["artifacts"] if item["status"] == "passed"}

@@ -31,6 +31,7 @@ beforeEach(async () => {
   vi.spyOn(companionApi, "memories").mockResolvedValue([]);
   vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
   vi.spyOn(companionApi, "projects").mockResolvedValue([]);
+  vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
   vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
 });
 afterEach(async () => { cleanup(); vi.restoreAllMocks(); await i18n.changeLanguage("en"); });

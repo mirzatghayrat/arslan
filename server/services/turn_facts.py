@@ -71,7 +71,8 @@ _SYSTEM = (
     "(事实条目必须使用用户消息所用的语言书写); never translate it. "
     "Call the user \"the user\" (or the same words in the user's language) and never he, she, his or her: "
     "never guess the user's gender. One-off task state is not a fact about the user: file paths and folders, "
-    "ports and local addresses, and what the user is currently doing (\"is deploying X\") stay out."
+    "ports and local addresses, and what the user is currently doing (\"is deploying X\") stay out. What the user asks "
+    "not to remember or to forget (\"please don't remember that I...\") is never a fact or a practice, in any words."
 )
 
 # MEM1 (memory plan item A2/A3): never kept, whatever the reply says. A guessed gender (the user is "the user") and
@@ -208,6 +209,45 @@ async def _own_words(conversation_id: str, history: list[dict]) -> list[str]:
     return list(reversed(rows))
 
 
+def own_words(message: str) -> str:
+    """What the user wrote of a message: without its pictures' names, and without the lines that quote a reply ("Reply"
+    and "Bring back to main" put "> " before each, web/src/lib/quote.ts)."""
+    from server.orchestrator.arslan import typed_text
+    return "\n".join(line for line in typed_text(message).split("\n") if not line.lstrip().startswith(">")).strip()
+
+
+def words_key(message: str) -> str:
+    """Two messages with the same key say the same words: case, spaces and the punctuation at the end aside."""
+    from server.services import fact_dedup
+    return fact_dedup.norm(own_words(message)).rstrip(" .!?\u3002\uff01\uff1f")
+
+
+async def _around_the_deletes(conversation_id: str) -> tuple[set[str], set[str]] | None:
+    """What the user said here (`words_key`s) up to the newest deletion of a memory, whatever conversation it came from
+    (memory_history.sent_since_every_delete), undone messages too, and what only since; None when none was deleted. The
+    same words sent again after it ("switch this chat and retry" resends the newest message, and a turn whose model
+    failed has taught already) count as said before: they would bring the memory back in others."""
+    from sqlalchemy import func, select
+
+    from server.db.models import ArslanMessage, MemoryDeletion, MemorySuppression
+    from server.services.memory_history import sent_since_every_delete
+    from server.services.memory_repository import repository
+    async with repository() as repo:
+        newest = await repo.db.scalar(select(func.max(MemoryDeletion.created_at)))
+        if newest is None:
+            return None
+        before, since = set(), set()
+        for text, new in await repo.db.execute(select(ArslanMessage.content, sent_since_every_delete()).where(
+                ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user")):
+            (since if new else before).add(words_key(text))
+        undone = set(await repo.db.scalars(select(MemorySuppression.source_id).where(
+            MemorySuppression.source_kind == "undone_words", MemorySuppression.entry_id == conversation_id,
+            MemorySuppression.cutoff_at <= newest)))
+        if undone:
+            before |= {key for key in since if await repo.digest(key) in undone}
+    return before, since - before
+
+
 async def _known() -> str:
     """The memory block, so the model skips facts already known. #475 recheck, J3: what this reply names takes
     effect as the user's own (a noticed fact, a correction), so a block holding a note from a run off the list
@@ -231,28 +271,42 @@ async def extract(conversation_id: str, user_message: str) -> list[dict[str, Any
     the user's words — by construction, not by a filter on the output."""
     ctx = await memory.assemble_working_context(conversation_id)
     _after_reply.set(answers_earlier_reply(ctx["history"], ctx.get("summary") or ""))
-    known = await _known()
-    own = await _own_words(conversation_id, ctx["history"])
     from server.orchestrator import untrusted
-    from server.orchestrator.arslan import typed_text
     from server.services import judgment, pasted_images
+    own = await _own_words(conversation_id, ctx["history"])
+    latest, again = own_words(user_message), False
+    around = await _around_the_deletes(conversation_id)
+    if around is not None:
+        # By the stored messages: the window cuts its oldest to fit, and a cut copy matches none, so it is left out.
+        before, since = around
+        own, again = [c for c in own if words_key(c) in since], words_key(user_message) in before
+    known = await _known()
     # A framed row (a brief or a bring-back carrying outside content) stays whole, frame and all.
-    notes = ["" if c.startswith(untrusted.USER_FRAMES) else pasted_images.for_side_call(c) for c in own[-8:]]
-    recent = [f"{typed_text(c)}\n{note}" if note else c for c, note in zip(own[-8:], notes)]
+    framed = [c.startswith(untrusted.USER_FRAMES) for c in own[-8:]]
+    notes = ["" if whole else pasted_images.for_side_call(c) for c, whole in zip(own[-8:], framed)]
+    recent = [c if whole else "\n".join(filter(None, (own_words(c), note)))
+              for c, whole, note in zip(own[-8:], framed, notes)]
     # The latest message's pictures, by count only and apart from its words (a file's name is not the user's words):
     # the last recent entry when it is this message (same typed words).
     count = sum(line.startswith(pasted_images.PICTURE_LINE) for line in notes[-1].split("\n")) \
-        if own and typed_text(own[-1]).strip() == user_message.strip() else 0
-    prompt = (
-        "The user's recent messages:\n" + ("\n".join(f"- {c}" for c in recent) or "(none)")
-        + f"\n\n{known}\n\nUser's latest message:\n{user_message}"
-        + (f"\n\n(Attached to the latest message and not shown to you: {count} picture{'' if count == 1 else 's'}.)"
-           if count else "")
-    )
-    async with usage_ledger.scope("memory_facts", conversation_id, run_id=judgment.run_for()):
-        response = await (await _get_adapter()).chat(system=build_cached_system(_SYSTEM, ""), user=prompt)
-    _practices.set(parse_practices(response.content))
-    return parse(response.content)
+        if own and own_words(own[-1]) == latest else 0
+
+    async def ask(recent: list[str], latest: str) -> str | None:
+        prompt = (
+            "The user's recent messages:\n" + ("\n".join(f"- {c}" for c in recent if c) or "(none)")
+            + f"\n\n{known}\n\nUser's latest message:\n{latest}"
+            + (f"\n\n(Attached to the latest message and not shown to you: {count} picture{'' if count == 1 else 's'}.)"
+               if count else "")
+        )
+        async with usage_ledger.scope("memory_facts", conversation_id, run_id=judgment.run_for()):
+            return (await (await _get_adapter()).chat(system=build_cached_system(_SYSTEM, ""), user=prompt)).content
+    if again:
+        # Said before a delete: a practice in it is still learned, no fact. What was said since is read without it.
+        _practices.set(parse_practices(await ask([], latest)))
+        return parse(await ask(recent, "(none)")) if any(recent) else []
+    reply = await ask(recent, latest)
+    _practices.set(parse_practices(reply))
+    return parse(reply)
 
 
 async def _went_to_a_card(conversation_id: str) -> bool:
@@ -283,7 +337,7 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
                 return 0
         from server.services import personal_context
         with personal_context.bind(context) if context is not None else contextlib.nullcontext():
-            _learn_practices(conversation_id, emit, user_message)
+            _learn_practices(conversation_id, emit, own_words(user_message))
             if not facts:
                 return 0
             created = await save_facts(facts)
@@ -301,8 +355,7 @@ async def capture(conversation_id: str, user_message: str, emit, *, recheck=None
     if created:
         try:
             from server.services import recap_service
-            summary = " · ".join(f.content[:24] for f in created[:3])
-            await recap_service.log_event(conversation_id, "memory", None, summary)
+            await recap_service.log_event(conversation_id, "memory", None, "")      # no words: a note can be deleted
         except Exception as exc:  # noqa: BLE001 — the recap line is a nicety; the facts are saved
             logger.debug("memory recap event failed: %s", type(exc).__name__)
     return len(created)
@@ -364,6 +417,7 @@ async def save_facts(facts: list[dict]) -> list[SimpleNamespace]:
         except MemoryError as exc:
             if exc.code not in {"credentials_not_memory", "memory_source_deleted", "memory_previously_deleted"}:
                 raise
+            logger.info("noticed fact refused: %s", exc.code)       # never its text
     return result
 
 

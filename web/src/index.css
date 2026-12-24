@@ -1114,6 +1114,38 @@ button:disabled {
 }
 
 /* 0.1.55: the one slot for asking cards (AskQueue) — above the composer, centred. */
+/* v0.1.68: an asking card in the conversation. The tile is one pane of dark grey frosted glass drawn with gradients alone.
+   The card opens in place: its full height is there from the first frame (only opacity and clip move, so what is around it
+   and the seen-whole count stay put), and it is done well inside the 500 ms that hold every answer (kit/guard.ts). */
+.card-tile {
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; color: #fff;
+  background:
+    radial-gradient(circle at 20% 6%, rgba(255, 255, 255, 0.46), transparent 46%),
+    radial-gradient(circle at 88% 98%, rgba(255, 255, 255, 0.24), transparent 42%),
+    linear-gradient(145deg, #66666e, #3a3a40);
+  box-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.28), inset 0 0 5px rgba(255, 255, 255, 0.2), 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+/* How long a yes lasts: equal buttons; the chosen one is pressed in, not raised. */
+.scope-pick {
+  display: flex; flex: 1; align-items: center; justify-content: center; min-height: 36px; padding: 6px 10px; border-radius: 10px;
+  border: 1px solid var(--border); color: var(--muted-foreground); text-align: center; font-size: 13px; line-height: 18px;
+  transition: background-color 120ms, color 120ms;
+}
+.scope-pick:hover { color: var(--foreground); }
+[data-selected] > .scope-pick {
+  border-color: transparent; background: #ececec; color: var(--foreground); font-weight: 600;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.13), inset 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+}
+.dark [data-selected] > .scope-pick { background: #121212; box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.6), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16); }
+input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outline-offset: 2px; }
+.shadow-card { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px -8px rgba(0, 0, 0, 0.1); }
+@keyframes card-unfold {
+  from { opacity: 0; clip-path: inset(0 -24px 60% -24px round 16px); }
+  to { opacity: 1; clip-path: inset(-24px -24px -40px -24px round 16px); }
+}
+.card-unfold { animation: card-unfold 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { .card-unfold { animation: none; } }
+
 .ask-slot {
   position: absolute;
   bottom: 5rem;
@@ -1153,64 +1185,6 @@ button:disabled {
 
 /* Action buttons row */
 
-
-/* ── ClarifyOptionsCard (clarify_options structured choice card, PA-3) ─────────
-   An inline chat-flow card, NOT an overlay. Question on top, 2-4 one-click option buttons (label bold, hint muted). */
-.clarify-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.75rem 0.875rem;
-  border: 1px solid var(--border-strong);
-  border-radius: 0.875rem;
-  background: var(--surface);
-  max-width: 32rem;
-}
-.clarify-card__question {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--foreground);
-}
-.clarify-card__options {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-}
-.clarify-card__option {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.125rem;
-  padding: 0.4375rem 0.75rem;
-  border: 1px solid var(--border-strong);
-  border-radius: 0.5rem;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-.clarify-card__option:hover:not(:disabled) {
-  background: var(--surface-raised);
-  border-color: var(--primary);
-}
-.clarify-card__option:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.clarify-card__label {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: var(--foreground);
-}
-.clarify-card__hint {
-  font-size: 0.6875rem;
-  color: var(--muted-foreground);
-}
-.clarify-card__done {
-  font-size: 0.6875rem;
-  font-family: monospace;
-  color: var(--muted-foreground);
-}
 
 /* ── RunCommandCard (propose_run_command confirm card) ──────────────────────── */
 
@@ -2380,22 +2354,9 @@ button:disabled {
   color: var(--danger);
 }
 
-/* MatrixSpinner — dot-ring loader for agent-waiting moments. Each dot pulses on a
-   staggered delay (set inline per dot) so the bright point chases around the ring. */
 @keyframes fade-in {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes matrix-dot-pulse {
-  0%, 100% { opacity: 1; }
-  50%      { opacity: 0.18; }
-}
-.matrix-spinner__dot {
-  animation: matrix-dot-pulse 1s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .matrix-spinner__dot { animation: none; opacity: 0.5; }
 }
 
 /* Shiny text — a moving highlight swept across the glyphs (à la reactbits shiny-text),
@@ -2531,20 +2492,21 @@ button:disabled {
    used to reach the chat's scroller, and would be lost here, so it wraps. break-word, not anywhere: a table keeps its width and scrolls. */
 .md-root { overflow: hidden; overflow: clip; overflow-wrap: break-word; }
 .md-ul,
-.md-ol { margin: 0.6em 0; display: flex; flex-direction: column; gap: 0.3em; color: inherit; }
+.md-ol { margin: 0.93em 0; display: flex; flex-direction: column; gap: 0.3em; color: inherit; }
 .md-ul { padding-left: 0.25em; list-style: none; }
 .md-ol { padding-left: 1.6em; list-style-type: decimal; }
 .md-ul .md-ul,
 .md-ol .md-ul,
 .md-ul .md-ol,
 .md-ol .md-ol { margin: 0.3em 0 0; }
-.md-ol > li { line-height: 1.6; padding-left: 0.2em; }
-.md-ul > li { position: relative; padding-left: 1.1em; line-height: 1.6; }
+.md-ol > li { padding-left: 0.2em; }
+.md-ol > li::marker { color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
+.md-ul > li { position: relative; padding-left: 1.1em; }
 .md-ul > li::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 0.55em;
+  top: 0.7em;
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -2552,6 +2514,7 @@ button:disabled {
   background: var(--color-muted-foreground);
 }
 .md-ul .md-ul > li::before { background: transparent; border: 1px solid var(--color-muted-foreground); }
+.md-ul.contains-task-list { padding-left: 0; }
 .md-ul > li.task-list-item { padding-left: 0; }
 .md-ul > li.task-list-item::before { content: none; }
 .md-check {
@@ -2567,17 +2530,17 @@ button:disabled {
   vertical-align: -3px;
   cursor: default;
 }
-.md-check:checked { background: var(--color-foreground); border-color: var(--color-foreground); }
+.md-check:checked { border-color: transparent; }
 .md-check:checked::after {
   content: '✓';
   position: absolute;
   inset: 0;
-  color: var(--color-background);
-  font-size: 11px;
+  color: var(--color-muted-foreground);
+  font-size: 13px;
   line-height: 13px;
   text-align: center;
 }
-.task-list-item:has(> .md-check:checked) { color: var(--color-muted-foreground); text-decoration: line-through; }
+.task-list-item:has(> .md-check:checked) { color: var(--color-muted-foreground); }
 .md-math-display { display: block; margin: 0.85em 0; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; overflow-y: hidden; }
 .md-math-display .katex-display { margin: 0; }
 
@@ -2596,6 +2559,19 @@ button:disabled {
   .wb-ground, .wb-word, .wb-word > span { transition: none; }
   .wb-in[data-from] { animation: none; }
 }
+
+/* The permission mode's name beside its icon (modes/PermissionModePill): it opens and folds away without a jump. */
+.mode-name { display: grid; min-width: 0; grid-template-columns: 1fr; transition: grid-template-columns 200ms cubic-bezier(.25, .9, .25, 1), opacity 160ms; }
+.mode-name[data-named="false"] { grid-template-columns: 0fr; opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .mode-name { transition: none; } }
+
+/* A table has lines between its rows only; its first column starts, and its last one ends, where the text does. */
+.md-table :is(th, td) { padding: 9px 20px 9px 0; }
+.md-table :is(th, td):last-child { padding-right: 0; }
+.md-table tbody tr:hover { background: var(--color-fill); }
+/* What a quote or a note holds brings its own outer margins; the box around it has them already. */
+.md-flush > :first-child { margin-top: 0 !important; }
+.md-flush > :last-child { margin-bottom: 0 !important; }
 
 /* File icons (kit/fileIconArt): one picture for each ground. */
 .file-icon__dark, .dark .file-icon__light { display: none; }

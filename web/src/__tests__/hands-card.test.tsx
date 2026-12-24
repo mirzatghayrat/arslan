@@ -42,7 +42,7 @@ describe("action approval card", () => {
     expect(useArslanStore.getState().jobNotice).toMatchObject({ kind: "needs_approval" });
   });
 
-  it("every grant line is its scope line with one stretch cut out and nothing added, in all six languages", () => {
+  it("every grant line but the script's and the app's is its scope line with one stretch cut out and nothing added, in all six languages", () => {
     // 0.1.61: a card that offers a choice drops how long (the scope sentence) and keeps what is granted (the grant).
     // Only a kind that has a scope line has a grant. The cut is one stretch of the scope: the grant begins with the
     // scope's beginning and ends with the scope's end, and the words between them are the ones left out.
@@ -52,6 +52,7 @@ describe("action approval card", () => {
         expect(scope, `${lang}.scope.${kind}`).toBeTruthy();
         expect(grant.trim(), `${lang}.grant.${kind}`).not.toBe("");
         if (kind === "mac_script") continue;       // spec §A5: an AppleScript choice also covers Hands in that app, so its grant says more than its scope — pinned below
+        if (kind === "desktop_app") continue;      // its title names what is granted, so its grant says only the rest — pinned in hands-card-copy
         expect(isScopeWithOneStretchCut(scope, grant), `${lang}.grant.${kind} is ${scope} minus one stretch`).toBe(true);
       }
     }

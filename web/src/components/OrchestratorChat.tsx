@@ -56,6 +56,7 @@ import RunReplay from './RunReplay';
 import PushToTalk from './PushToTalk';
 import ConversationToggle from './ConversationToggle';
 import { useConversationMode } from '../hooks/useConversationMode';
+import { useFollowEnd } from '../hooks/useFollowEnd';
 import { preferredVoiceLocale } from '../lib/speech';
 import PastedPictures, { pastedPictures } from './PastedPictures';
 import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachmentImages, attachmentDelivery, attachmentImageBudgetExceeded } from './ComposerAttach';
@@ -64,6 +65,10 @@ import { composerDrafts, getAttachmentDraft, discardComposerDraft } from '../lib
 import { rowsBeforeMessages, withRowsBefore } from './cards/placement';
 import { useCardRecords } from '../stores/cardRecords';
 import ClarifyOptionsCard from './ClarifyOptionsCard';
+import { CardLookScope, type CardLook } from './kit/cardLook';
+
+/** A card that is a message of the conversation, in the conversation's card shape; its keys are as they were. */
+const CHAT_CARD: CardLook = { look: 'step', keys: true };
 
 /** A message that renders as an Arslan reply with its footer row; the other Arslan entries return a card or a line. */
 const hasReplyFooter = (m: Message) => m.sender === 'arslan' && !!m.process && m.id !== '__streaming__'
@@ -391,47 +396,12 @@ export default function OrchestratorChat({
 
   const [replayRunId, setReplayRunId] = useState<number | null>(null);
 
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const stickToBottomRef = useRef(true);
-
-  // When user scrolls up, release the stick. When they scroll back near the bottom, re-engage.
-  const handleScrollContainerScroll = () => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-  };
-
-  // Scroll container to bottom instantly (reliable during streaming).
-  const scrollToBottom = () => {
-    const el = scrollContainerRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  };
-
-  // Observe the size of the scroll container's content so streaming tokens trigger scroll.
+  // The view stays at the end while the user is there (`useFollowEnd`). A message they have just sent takes them there.
+  const { list: scrollContainerRef, follow, onScroll: handleScrollContainerScroll } = useFollowEnd();
   useEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => {
-      if (stickToBottomRef.current) scrollToBottom();
-    });
-    // Observe the first child (the inner content wrapper) if present, else the container itself.
-    const target = el.firstElementChild ?? el;
-    ro.observe(target);
-    return () => ro.disconnect();
-  }, []);
-
-  // When chatHistory gains a new user message (just sent), force stick to bottom.
-  useEffect(() => {
-    const last = chatHistory[chatHistory.length - 1];
-    if (last?.sender === 'user') {
-      stickToBottomRef.current = true;
-      scrollToBottom();
-    } else if (stickToBottomRef.current) {
-      scrollToBottom();
-    }
+    follow(chatHistory[chatHistory.length - 1]?.sender === 'user');
     // llmError: its notice sits in this scroller and changes no message, and SMART-3's way out of a failed model is in it.
-  }, [chatHistory, llmError]);
-
+  }, [chatHistory, llmError, follow]);
 
   // 0.1.60: first things to try, from what the first run turned on — until the first message.
   const [firstTasks, setFirstTasks] = useState<FirstTasks | null>(readFirstTasks);
@@ -675,7 +645,8 @@ export default function OrchestratorChat({
               onSend={sendMessage ? (line) => sendMessage(line) : undefined} />;
             if (msg.backgroundEnd) return <BackgroundEndLine key={msg.id} end={msg.backgroundEnd} />;
             if (msg.capabilityResult) return <CapabilityResultLine key={msg.id} result={msg.capabilityResult} />;
-            if (msg.planProposal) return <PlanProposalCard key={msg.id} projectId={msg.planProposal.projectId} proposal={msg.planProposal} />;
+            if (msg.planProposal) return <CardLookScope key={msg.id} value={CHAT_CARD}><PlanProposalCard projectId={msg.planProposal.projectId}
+              proposal={msg.planProposal} /></CardLookScope>;
             if (msg.sandboxCard) return <SandboxCard key={msg.id} card={msg.sandboxCard} />;
             if (msg.learned) return learnedInFooter.has(msg.id) ? null : <div key={msg.id}><LearnedLine id={msg.learned.id}
               text={msg.text} status={msg.learned.status} notInEffect={msg.learned.notInEffect} /></div>;
@@ -688,8 +659,7 @@ export default function OrchestratorChat({
             if (msg.clarifyOptions) {
               const co = msg.clarifyOptions;
               return (
-                <div key={msg.id} className="flex gap-3 items-start py-2">
-                  <BrandMark alt="Arslan" className="w-7 h-7 object-contain select-none shrink-0 mt-0.5" draggable={false} />
+                <div key={msg.id} className="py-2">
                   <ClarifyOptionsCard
                     question={co.question}
                     options={co.options}
@@ -771,7 +741,7 @@ export default function OrchestratorChat({
                       {/* Routed Indicator - specifically asked in prompt */}
                       {msg.routedTo && (
                         <div className="mt-3.5 pt-3 border-t border-border/50 flex items-center gap-2.5 text-[11px] font-mono bg-surface/50 p-2 rounded-lg border border-border-strong">
-                          <div className="w-2 h-2 rounded-full bg-primary animate-ping" />
+                          <div className="w-2 h-2 rounded-full bg-subtle-foreground" />
                           <div className="flex items-center gap-1 text-muted-foreground">
                             <span>{t('ui.routedTo')}</span>
                             <span className="text-primary-text font-semibold flex items-center gap-0.5">
@@ -892,7 +862,7 @@ export default function OrchestratorChat({
                   <div key={msg.id} className="flex justify-end text-[12px]">
                     <div className="min-w-0 max-w-[68%]">
                       <div
-                        className="min-w-0 px-4 py-2.5 text-foreground text-[12.5px] leading-relaxed font-sans"
+                        className="min-w-0 px-4 py-2 text-foreground text-[15px] leading-[1.6] font-sans"
                         // 0.1.55: theme tokens (the white hairline vanished in the light theme).
                         style={{ background: 'var(--fill)', border: '1px solid var(--border)', borderRadius: '12px 12px 4px 12px' }}
                       >
@@ -928,7 +898,7 @@ export default function OrchestratorChat({
 
                   {/* Body Content */}
                   <EarlierDrafts drafts={msg.drafts} />
-                  <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans leading-relaxed text-[12.5px] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
+                  <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans text-[15px] leading-[1.75] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
                   {msg.cancelled && <RunCancelledMarker />}
                   {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
@@ -1018,12 +988,13 @@ export default function OrchestratorChat({
             before the first token). thinking stays true until stream_chunk clears
             it, so the dots show through the blank gap. */}
         {(thinking || liveStreaming) && (
-          <div className="flex gap-3 items-start py-2 select-none">
+          <div data-live className="flex gap-3 items-start py-2 select-none">
             <BrandMark alt="Arslan" className="w-7 h-7 object-contain select-none shrink-0" draggable={false} />
             {/* LiveActivity carries its own motion (✳ pulse + per-step spinner) — the old
                 bouncing-dots trio beside it was redundant noise (user-flagged). */}
             {/* 0.1.58 §1: no box — the steps sit where the reply will be. */}
-            <div className="py-1">
+            {/* All the width there is: a card in it (`kit/AskCard`) takes its own from here, never the other way round. */}
+            <div className="min-w-0 flex-1 py-1">
               {stalled ? (
                 /* HX-4/A1: >90s without any runtime frame — everything goes still.
                    Static muted marker, no spinner/pulse/scramble. */
@@ -1038,12 +1009,12 @@ export default function OrchestratorChat({
         )}
         {/* 0.1.59: a message sent while a reply runs waits its turn — said, not lost. */}
         {queued && (
-          <p className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="queued-notice">
+          <p data-live className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="queued-notice">
             {t('working.queued')}</p>
         )}
         {/* 0.1.63 K9b: …or it was added to the reply that is running, which reads it at its next step. */}
         {inserted && !queued && (
-          <p className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="inserted-notice">
+          <p data-live className="pl-10 text-[11px] text-muted-foreground select-none" data-testid="inserted-notice">
             {t('working.inserted')}</p>
         )}
 
@@ -1080,7 +1051,7 @@ export default function OrchestratorChat({
                   {/* 0.1.58 §6: the model picker sits under EVERY composer, not only the empty one. */}
                   <ConversationModelChip bare conversationId={conversationId ?? 'main'} configs={providerConfigs ?? []}
                     llmProviders={llmProviders ?? []} onSetDefault={(id) => onSelectModel?.(id)} onManage={onOpenSettings}
-                    mode={<PermissionModePill bare pm={permissionMode} />} />
+                    mode={<PermissionModePill bare quiet pm={permissionMode} />} />
                   <BackgroundProcesses conversationId={conversationId ?? 'main'} />
                 </div>
                 {/* Right-side action group: composer-row is space-between, so stop

@@ -88,15 +88,29 @@ describe("the card", () => {
     expect(screen.getAllByTestId("process-note")[0]).toHaveTextContent("I'll do this in three parts.");   // before the card
   });
 
-  it("spins only while the turn runs", () => {
+  it("moves only while the turn runs", () => {
     render(<ProcessList live={TURN} />);
-    expect(document.querySelector("[data-icon='in_progress']")!.classList.contains("animate-spin")).toBe(false);
+    expect(document.querySelector("[data-icon='in_progress']")).not.toBeNull();
+    expect(screen.queryByTestId("plan-dots")).toBeNull();
     cleanup();
     const steps = TURN.map((e) => e.kind === "note" ? { kind: "note" as const, tool: "", argsSummary: "", status: "ok" as const, text: e.text }
       : { tool: e.tool!, argsSummary: e.argsSummary ?? "", status: e.status, plan: e.plan });
     render(<LiveActivity steps={steps} startedAt={Date.now()} />);
     expect(screen.getByTestId("plan-card")).toBeTruthy();
-    expect(document.querySelector("[data-icon='in_progress']")!.classList.contains("animate-spin")).toBe(true);
+    expect(within(document.querySelector<HTMLElement>("[data-icon='in_progress']")!).getByTestId("plan-dots")).toBeTruthy();
+  });
+
+  it("shows the kind of work in use at the item in progress, and only there; still while a card waits", () => {
+    const steps = [{ tool: "update_plan", argsSummary: "{}", status: "ok" as const, plan: [{ text: "Look it up", status: "in_progress" as const }] },
+      { tool: "web_search", argsSummary: '{"query":"x"}', status: "running" as const }];
+    const { rerender } = render(<LiveActivity steps={steps} startedAt={Date.now()} />);
+    expect(screen.getByTestId("plan-dots").dataset.mark).toBe("web");
+    expect(document.querySelectorAll("canvas")).toHaveLength(1);
+    expect(screen.getByTestId("live-steps").querySelector("[data-mark='running']")).toHaveAccessibleName("process.working");
+    rerender(<LiveActivity steps={steps} startedAt={Date.now()} waitingSince={Date.now()} />);
+    expect(screen.getByTestId("plan-dots").dataset.mark).toBe("wait");
+    rerender(<LiveActivity steps={[steps[0]!]} startedAt={Date.now()} />);
+    expect(screen.getByTestId("plan-dots").dataset.mark).toBe("think");
   });
 });
 
@@ -132,7 +146,7 @@ describe("the audit's points", () => {
     const view = planView(FAILED_DONE)!;
     const { default: PlanCard } = await import("../components/reply/PlanCard");
     render(<PlanCard view={view} live ended="stopped" />);
-    expect(document.querySelector(".animate-spin")).toBeNull();
+    expect(screen.queryByTestId("plan-dots")).toBeNull();
     const fix = screen.getAllByTestId("plan-item")[1];
     expect(within(fix).getByTestId("plan-unfinished")).toBeTruthy();
     expect(screen.getByTestId("plan-stopped")).toHaveTextContent('process.stoppedChanged:{"files":"tally/report.py","count":1}');

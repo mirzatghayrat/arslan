@@ -98,7 +98,8 @@ async def test_a_running_run_and_one_still_being_saved(client, ws):
 
 async def test_none_when_the_run_changed_nothing(client, ws):
     quiet = await _run(client)                                   # never wrote: no checkpoint was ever made
-    assert await _changes(client, quiet) == {"state": "none", "undone": False, "paths": [], "conversation_id": "chat-7"}
+    assert await _changes(client, quiet) == {"state": "none", "undone": False, "paths": [], "conversation_id": "chat-7",
+                                             "to_trash": []}
     looked = await _run(client)
     await checkpoints.ensure(looked, [ws])                       # saved the folder, then changed nothing
     await checkpoints.finish(looked)

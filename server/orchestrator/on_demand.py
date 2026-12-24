@@ -19,6 +19,8 @@ import json
 import re
 from collections import OrderedDict
 
+from arslan.companion.content_policy import contains_secret
+
 CAP_PER_CONVERSATION = 12          # ⓪Plan, Q6: past this a tool stays reachable through use_tool only
 _CONVERSATIONS = 128
 _used: OrderedDict[str, list[str]] = OrderedDict()
@@ -132,8 +134,9 @@ def unwrap(args: dict, callable_by_key: dict[str, dict], shown: set[str], params
         return refuse("tool_unavailable", f"{name} is already in your tool list: call it directly.")
     tool = callable_by_key.get(name)
     if tool is None:
+        named = "with that name" if contains_secret(name) else f"named {name!r}"
         return refuse("tool_unavailable",
-                      f"There is no tool named {name!r} that you can use here. Use find_tools to look one up.")
+                      f"There is no tool {named} that you can use here. Use find_tools to look one up.")
     problem = schema_problem(arguments, params_of(tool))
     if problem:
         return refuse("invalid_arguments", f"Invalid arguments for {name}: {problem}. Nothing was executed; "

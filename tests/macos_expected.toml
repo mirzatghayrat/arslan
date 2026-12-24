@@ -167,6 +167,13 @@ markers = 8
 cases = 13
 xfail = 0
 
+# v0.1.68: the delete tool asks exactly where a sandboxed command can't move the same item, and the folders a command makes
+# itself, both in the commands preset. Four more: a work folder that couldn't be mapped whole.
+["server/sbx/test_move_to_trash_kernel.py"]
+markers = 3
+cases = 7
+xfail = 0
+
 # 0.1.66 #1214, a command reads another conversation's run token out of its process (KERN_PROCARGS2) and the proxy
 # refuses it (1 case); the CONTROL with `net_policy.owns` forced lets the same token through (1 case).
 ["server/sbx/test_procargs_token_1214.py"]
@@ -578,6 +585,19 @@ xfail = 0
 ["server/test_manual_backup_control.py"]
 markers = 1
 cases = 1
+xfail = 0
+
+# v0.1.68: the delete tool on scratch disk images with no Trash it can use.
+["server/test_move_to_trash.py"]
+markers = 1
+cases = 2
+xfail = 0
+
+# v0.1.68: the delete tool's judge on the Mac's own disk: the working folder in another letter case is the same folder, and
+# a disk that can't refuse to replace an item is refused, and so is a folder with a (scratch) disk mounted in it.
+["server/test_move_to_trash_judge.py"]
+markers = 3
+cases = 3
 xfail = 0
 
 # v0.1.66 (#1161): Arslan's moves to the Trash rename once and never move back; the folder swaps, the races and the

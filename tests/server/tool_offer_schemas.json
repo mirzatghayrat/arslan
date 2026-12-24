@@ -168,6 +168,10 @@
   "set: string required enum=about_you|notes",
   "text: string"
  ],
+ "move_to_trash": [
+  "paths: array of string required",
+  "why: string required"
+ ],
  "my_status": [],
  "process": [
   "action: string required enum=list|read|stop",

@@ -525,7 +525,9 @@ def all_pending() -> list[dict]:
     Inbox's "现在就要你批准" and the island). `expires_at` is when it expires unanswered (never
     a refusal); `island_ok` says whether the island may answer it (see `island_may_answer`)."""
     rows = sorted(_pending.values(), key=lambda p: p.opened_at)
-    return [{"call_id": p.call_id, "conversation_id": p.conversation_id, "frame": p.frame,
+    # A delete card's list (`items`) stays with the windows: nobody who reads this shows it.
+    return [{"call_id": p.call_id, "conversation_id": p.conversation_id,
+             "frame": {k: v for k, v in p.frame.items() if k != "items"},
              "opened_at": p.opened_at, "expires_at": p.expires_at,
              "island_ok": island_may_answer(p.frame)}
             for p in rows if not p.future.done()]

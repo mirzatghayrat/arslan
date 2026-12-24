@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
-import type { UndoneRun } from "../../api/client.types";
+import type { TrashedItem, UndoneRun } from "../../api/client.types";
 import { isolate } from "../CapabilitySwitches";
 import { Button, Dialog } from "../kit";
 
@@ -10,20 +10,25 @@ export type Failed = Omit<UndoneRun, "run_id">;
 const KEPT = ["again", "changed", "with", "copy", "missing"] as const;
 type Moved = { path: string; from: string | null };
 export type Stayed = Record<(typeof KEPT)[number], string[]> & { git: boolean; gone: string[];
-  renamed: Moved[]; only: Moved[]; trashed: Moved[] };
+  renamed: Moved[]; only: Moved[]; trashed: Moved[]; toTrash: string[] };
+
+/** What the delete tool moved that is in the Trash now and that undo doesn't bring back whole. */
+export const onlyInTrash = (items: TrashedItem[] = []) => items.filter((one) => one.in_trash === "there" && one.undo !== "whole")
+  .map((one) => one.path);
 
 /** What an undo left as it was although it was asked for (what couldn't be put back is `failedPaths`), or null when it
  *  all came back. `changed`: changed since the run; `again`: such a saved file, whose version from before the run is
  *  still saved, so another undo can bring it back; `copy`: its saved copy isn't as saved; `with`: the rest of a change
  *  that goes back whole or not at all; `missing`: not in the saved copy, and `gone`: those of them
  *  deleted; `git`: the repository, kept; `renamed`, `only`: is, or may be, the only copy of a file that wasn't saved;
- *  `trashed`: may be one too, in the Trash. The runs come newest first, so a path a later run kept and an earlier one
- *  then put back came back. */
+ *  `trashed`: may be one too, in the Trash; `toTrash`: `onlyInTrash`. The runs come newest first, so a path a later run
+ *  kept and an earlier one then put back came back. */
 export function whatStayed(runs: Failed[]): Stayed | null {
   const why = new Map<string, (typeof KEPT)[number]>();
   const held = new Map<string, NonNullable<Failed["held"]>[number]>();
   const trashed: Moved[] = [];
   const gone = new Map<string, boolean>();
+  const toTrash = onlyInTrash(runs.flatMap((r) => r.to_trash ?? []));
   let git = false;
   for (const r of runs) {
     for (const one of r.held ?? []) held.set(one.path, one);
@@ -42,10 +47,10 @@ export function whatStayed(runs: Failed[]): Stayed | null {
     }
     git = r.git === "kept" || (git && r.git !== "restored" && r.git !== "trashed");
   }
-  if (!why.size && !git && !held.size && !trashed.length) return null;
+  if (!why.size && !git && !held.size && !trashed.length && !toTrash.length) return null;
   const of = (kind: string) => [...why].filter(([, one]) => one === kind).map(([rel]) => rel);
   return { again: of("again"), changed: of("changed"), with: of("with"), copy: of("copy"), missing: of("missing"), git, trashed,
-    gone: of("missing").filter((rel) => gone.get(rel)),
+    toTrash: [...new Set(toTrash)], gone: of("missing").filter((rel) => gone.get(rel)),
     renamed: [...held.values()].filter((one) => one.renamed), only: [...held.values()].filter((one) => !one.renamed) };
 }
 
@@ -78,6 +83,7 @@ export function StayedLines({ stayed, className }: { stayed: Stayed; className: 
   return <>
     <Names text="process.undoOnlyCopy" names={stayed.trashed.map(named("process.undoFrom"))} id="undo-only-copy"
       className="text-[13.5px] leading-normal text-warning" />
+    <Names text="process.undoToTrash" names={stayed.toTrash.map(isolate)} id="undo-kept-to-trash" className={className} />
     <Names text="process.undoHeld_renamed" names={stayed.renamed.map(named("process.undoWas"))} id="undo-kept-renamed" className={className} />
     <Names text="process.undoHeld_maybe" names={stayed.only.map(named("process.undoFrom"))} id="undo-kept-maybe-only" className={className} />
     {KEPT.map((kind) => <Names key={kind} text={`process.undoKept_${kind}`} names={stayed[kind].map((rel) => (

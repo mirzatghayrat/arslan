@@ -24,7 +24,7 @@ import { GrowingBlock } from './CodeBlock';
 
 const LONG_CHARS = 1800;      // prose longer than this collapses in-bubble AND gets .md/.html downloads
 const COPY_MIN_CHARS = 240;   // shorter messages don't get a standalone copy row (keeps chat clean)
-const CLAMP_PX = 360;         // collapsed height
+const CLAMP_PX = 440;         // collapsed height
 
 function isFullHtmlDoc(s: string): boolean {
   const t = s.trimStart();
@@ -124,7 +124,7 @@ export function buildStandaloneHtml(innerHtml: string, title: string): string {
     `--color-success:${v('--color-success', '#3fb950')}`,
   ].join(';');
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
-<style>:root{${vars}}.katex-html{display:none}[data-copy-code]{display:none}html{color-scheme:dark}body{margin:0 auto;max-width:820px;padding:40px 28px;background:var(--color-background);color:var(--color-foreground);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.65}a{color:var(--color-primary)}table{border-collapse:collapse;width:100%}pre{overflow:auto}img{max-width:100%}</style>
+<style>:root{${vars}}.katex-html{display:none}[data-copy-code]{display:none}html{color-scheme:dark}body{margin:0 auto;max-width:820px;padding:40px 28px;background:var(--color-background);color:var(--color-foreground);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.65}th,td{padding:9px 20px 9px 0}:is(th,td):last-child{padding-right:0}pre{overflow:auto}img{max-width:100%}</style>
 </head><body>${innerHtml}</body></html>`;
 }
 

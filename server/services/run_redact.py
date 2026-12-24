@@ -19,7 +19,9 @@ erased with the run, and what is still going when it ends. An erase never stops 
 
 What has to wait is marked on disk (`tool_outputs.wait`) by its run, which stays marked while it, or anything it started, is
 going (`_busy`), and is finished by `resume`, also after a crash. `resume` erases as the click did, down the chain again, so
-it doesn't matter in which order things end, nor what they started after the click."""
+it doesn't matter in which order things end, nor what they started after the click.
+
+What the delete tool moved to the Trash (`trashed_items`: the user's own paths) is run detail too: its rows go."""
 from __future__ import annotations
 
 import asyncio
@@ -30,12 +32,12 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from sqlalchemy import String, and_, cast, func, literal, null, or_, select, update
+from sqlalchemy import String, and_, cast, delete, func, literal, null, or_, select, update
 
 from server.db import session as db_session
 from server.db.companion_models import ConversationContext
 from server.db.models import (ApprovalEvent, ArslanMessage, CompanionTask, Judgment, Run, RunStep, ScheduledTask,
-                              ScheduledTaskRun, TaskAttempt, TaskRevision)
+                              ScheduledTaskRun, TaskAttempt, TaskRevision, TrashedItem)
 from server.services import permission_store
 
 logger = logging.getLogger(__name__)
@@ -97,8 +99,9 @@ def _any(table, columns):
     return or_(*(cast(getattr(table, name), String).is_not(None) for name in columns))
 
 
-async def _erase(db, runs, messages, cards, *, clear=_without_bulk) -> set[int]:
-    """Clear these runs, these messages' kept copies and these cards (one condition each), and return the runs' ids.
+async def _erase(db, runs, messages, cards, moved, *, clear=_without_bulk) -> set[int]:
+    """Clear these runs, these messages' kept copies and these cards, delete the rows of what these runs moved to the Trash
+    (one condition each), and return the runs' ids.
     Nothing is committed. A run that ends meanwhile has written its steps before the first UPDATE here gets the write lock,
     and they are read after it, or it gets that lock after our commit and finds itself in `_going` (`ended`)."""
     await db.execute(update(Run).where(runs, _any(Run, _PROMPT)).values(**_PROMPT))
@@ -107,6 +110,7 @@ async def _erase(db, runs, messages, cards, *, clear=_without_bulk) -> set[int]:
         clear(step)
     await db.execute(update(ArslanMessage).where(messages, _any(ArslanMessage, _KEPT_FOR_LATER)).values(**_KEPT_FOR_LATER))
     await permission_store.erase_texts(db, cards)
+    await db.execute(delete(TrashedItem).where(moved))
     return ids
 
 
@@ -117,7 +121,7 @@ async def erase(db, runs: set[int] | None) -> set[int]:
         return or_(column.is_(None), column.not_in(there)) if runs is None else column.in_([name(one) for one in runs])
     messages = of(ArslanMessage.run_id)
     cards = of(ApprovalEvent.run_id, "run:{}".format, select(literal("run:") + cast(Run.id, String)))
-    ids = await _erase(db, of(Run.id), messages, cards, clear=_without_texts)
+    ids = await _erase(db, of(Run.id), messages, cards, of(TrashedItem.run_id), clear=_without_texts)
     _erased.update(ids)
     _going.update((await db.execute(select(Run.id).where(of(Run.id), Run.status == "recording"))).scalars())
     await db.execute(update(Run).where(of(Run.id)).values(error_text=None))
@@ -401,7 +405,8 @@ async def sweep(retention_days: int) -> int:
         # A card goes with its run; one of no run by its own age.
         ids = await _erase(db, old, ArslanMessage.timestamp < cutoff, or_(
             ApprovalEvent.created_at < cutoff,
-            ApprovalEvent.run_id.in_(select(literal("run:") + cast(Run.id, String)).where(old))))
+            ApprovalEvent.run_id.in_(select(literal("run:") + cast(Run.id, String)).where(old))),
+            TrashedItem.run_id.in_(select(Run.id).where(old)))
         await db.commit()
         tool_outputs.erase(ids.__contains__, keep=background_tasks.open_logs())
         await db_session.drop_old_pages(db)

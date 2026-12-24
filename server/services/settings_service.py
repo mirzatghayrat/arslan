@@ -42,9 +42,8 @@ _PLAIN_KEYS = (
                # K10-1: a folder's rules in each turn ("true" | "false"; default on). The UI comes with L11-0.
                "folder_rules_enabled",
                # L7 (v0.1.64): goal mode, `/goal` in chat ("true" | "false"; default off). Read only by `/goal` parsing
-               # (L7-3). DELETE-BY: v0.1.68, the default goes to the user after the bench (L7 card, Q6; v0.1.66:
-               # plan B10 keeps it off until G4 and G5 land and G1 has data). Re-dated 2026-12-14 (owner): the
-               # bench decision on the default not met (it follows plan B10).
+               # (L7-3). The user decided on 2026-12-24 that it stays off until its effect is measured and a goal that
+               # waits for review can be accepted.
                "goal_mode",
                # SBX-6a (the user's decision, 2026-11-02: off by default, as Anthropic's, with a switch): sandboxed commands may ask
                # macOS's certificate trust service ("true" | "false"; default off). Its switch is in Settings › What
@@ -323,11 +322,9 @@ async def folder_rules_enabled(session: AsyncSession) -> bool:
 
 
 async def goal_mode(session: AsyncSession) -> bool:
-    """L7: whether `/goal` sets a goal (Settings → Advanced). Default OFF until the bench decides, and with it off
-    `/goal` is plain text. Only an explicit 'true' turns it on. DELETE-BY: v0.1.68, once the user decides the
-    default after the bench (the switch may stay; the default is what is decided). v0.1.66: plan B10 keeps it off
-    until G4 and G5 land and G1 has reliability data. Re-dated 2026-12-14 (owner): the user's decision on the default
-    not met (it follows plan B10)."""
+    """L7: whether `/goal` sets a goal (Settings → Advanced). Default OFF, and with it off
+    `/goal` is plain text. Only an explicit 'true' turns it on. The user decided on 2026-12-24 that
+    it stays off until its effect is measured and a goal that waits for review can be accepted."""
     raw = await _get_raw(session, "goal_mode")
     return str(raw).strip().lower() == "true" if raw is not None else False
 

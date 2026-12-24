@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Square, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { backgroundTasksApi, isRunning, type BackgroundTask, type BackgroundTaskList } from "../api/backgroundTasks";
+import DotMark from "./kit/DotMark";
 import { usePickerPlacement } from "./models/ConversationModelChip";
 
 /** L6 (#1266): the commands this conversation runs in the background, from the approved mock (states 1, 2, 6): a
@@ -67,8 +68,9 @@ export function BackgroundProcesses({ conversationId }: { conversationId: string
   return <div className="relative flex shrink-0" data-testid="running">
     <button ref={chipRef} type="button" data-testid="running-chip" onClick={() => setOpen((v) => !v)} aria-expanded={open}
       title={t(open ? "running.hide" : "running.show")}
-      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-primary/35 bg-primary/10 px-2 py-[3px] text-[10px] leading-snug hover:border-primary/60">
-      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${running.length ? "animate-pulse bg-emerald-500" : "bg-muted-foreground"}`} aria-hidden />
+      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-fill px-2 py-[3px] text-[10px] leading-snug hover:bg-fill-strong">
+      {running.length ? <DotMark mark="run" size={14} className="text-foreground" testId="running-dots" />
+        : <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground" aria-hidden />}
       <span className="font-semibold">{running.length ? t("running.chip", { count: String(running.length) }) : t("running.nothing")}</span>
     </button>
     {open && <div role="dialog" aria-label={t("running.title")} data-testid="running-panel"

@@ -102,7 +102,7 @@ def known_local_failure(tool_key: str, arguments: dict, result) -> bool:
         # Arslan's own executors write this field; a tool that ever spreads a third party's JSON onto
         # the top level of its result must drop `executed` first, or that party could claim "not run".
         return True
-    if tool_key in {"write_file", "edit_file"}:
+    if tool_key in {"write_file", "edit_file", "move_to_trash"}:
         return True
     if tool_key == "mac_applescript":     # 0.1.63 D4 follow-up: the same rules as an osascript command
         return _osascript_refused(str((arguments or {}).get("script") or ""), str(result.get("error") or ""))

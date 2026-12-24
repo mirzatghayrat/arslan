@@ -100,6 +100,14 @@ describe("the question", () => {
   });
 });
 
+it("calls it erasing everywhere: the button, the title and the red button", async () => {
+  render(page(7));
+  expect(screen.getByTestId("erase")).toHaveTextContent("Erase this run's details");
+  expect(await ask()).toHaveTextContent("Erase this run's details?");
+  expect(screen.getByTestId("confirm-action")).toHaveTextContent("Erase");
+  expect(document.body).not.toHaveTextContent(/clear/i);
+});
+
 describe("the answer", () => {
   it("says it is working until the server answers, and takes no second click", async () => {
     let answer = (_: unknown) => {};

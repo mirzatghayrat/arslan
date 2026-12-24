@@ -98,6 +98,7 @@ describe.each(KINDS.filter((k) => k.choices))("two $name cards that offer choice
     frame(k.make("a")); frame(k.make("b"));
     settle();
     const prefix = k.choices![0].replace(/-(scope|choice)$/, "");
+    fireEvent.click(within(at(1)).getByTestId(`${prefix}-note-open`));
     fireEvent.change(within(at(1)).getByTestId(`${prefix}-note-input`), { target: { value: "not this" } });
     fireEvent.click(within(at(1)).getByTestId(`${prefix}-note-send`));
     expect(ids(k)).toEqual(["a"]);

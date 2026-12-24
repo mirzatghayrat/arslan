@@ -2,12 +2,22 @@
 import re
 import unicodedata
 
-#: What a secret looks like by itself: a private key block, a provider key or token, a bearer token.
+#: A placeholder where a key would stand (`your-api-key-here`, `YOUR_ACCESS_TOKEN`): these words and no others.
+_PLACEHOLDER = (r"your[-_](?:(?:access|anthropic|api|auth|bearer|github|openai|refresh|secret|session)[-_]){0,3}"
+                r"(?:key|password|secret|token)(?:[-_]here)?")
+#: The placeholder is the whole value: only the end of a sentence, a space, a quote or a closing sign follows it.
+_ONLY_A_PLACEHOLDER = rf"{_PLACEHOLDER}(?=\.?(?:[\s\"'`,;)\]}}>]|$))"
+#: What a secret looks like by itself: a private key block (not one whose body is only `...`), a provider key or token,
+#: a bearer token.
 _SECRET_SHAPES = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    r"-----BEGIN (?:[A-Z ]*PRIVATE KEY|OPENSSH PRIVATE KEY)-----",
-    r"\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{30,})\b",
-    r"\bBearer\s+[A-Za-z0-9_.~+/-]{16,}",
+    r"-----BEGIN (?:[A-Z ]*PRIVATE KEY|OPENSSH PRIVATE KEY)-----(?!\s*(?:\.\.\.|…)\s*-----END )",
+    rf"\b(?:sk-(?!(?:proj-)?{_ONLY_A_PLACEHOLDER})(?:proj-)?[A-Za-z0-9_-]{{16,}}|gh[pousr]_[A-Za-z0-9]{{20,}}"
+    r"|AIza[A-Za-z0-9_-]{30,})\b",
+    rf"\bBearer\s+(?!{_ONLY_A_PLACEHOLDER})[A-Za-z0-9_.~+/-]{{16,}}",
 ))
+#: What each shape is, in the words a refusal uses, and what a value is that only its label gives away.
+_SHAPE_KINDS = ("a private key", "a provider's key or token", "a bearer token")
+_LABELLED_KIND = "a value after a label such as password, API key or token"
 #: A credential's label and what follows it. The value group is what `_secret_value` judges for tool arguments.
 _LABELS = (r"(?:password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|session[_ -]?cookie)",
            r"(?:密码|密钥|验证码|令牌|Cookie)")
@@ -33,7 +43,7 @@ def contains_credential(content: str) -> bool:
 #: clean (the audit of #1301: a shape wrapped round a password is still a password):
 #: - a variable `$NAME`, `${NAME}`, `$(NAME)`, `%NAME%`, where NAME is lowercase or snake case with no digit, or an
 #:   all-caps environment name (`$DB_PASSWORD`, `$AWS_KEY2`, `%APPDATA%`; `$Summer2024`, `$ecret123` are refused);
-#: - a placeholder `<words>` with no digit or symbol (`<your password>`; `<p@ssword>` is refused);
+#: - a placeholder `<words>` with no digit or symbol (`<your password>`; `<p@ssword>` is refused), or `_PLACEHOLDER`;
 #: - a mask (`****`);
 #: - a call or index on a name with no digit, with nothing but names inside (`getpass.getpass()`, `Optional[str]`,
 #:   `get_secret(name)`; `hunter22()`, `Summer(2024)`, `Secret(@Home!)` are refused). So are `sha256(value)` and
@@ -45,7 +55,7 @@ _INSIDE = r"[A-Za-z_.]*"
 _NOT_A_VALUE = re.compile(
     rf"\$(?:{_VARIABLE_NAME}|\{{{_VARIABLE_NAME}\}}?|\({_VARIABLE_NAME}\)?)|%{_VARIABLE_NAME}%"
     r"|<(?:[^\W\d]|[- ])*>?|[*xX•.\-_#]+"
-    rf"|[A-Za-z_][A-Za-z_.]*(?:\({_INSIDE}\)|\[{_INSIDE}\]|[(\[]{_INSIDE})")
+    rf"|[A-Za-z_][A-Za-z_.]*(?:\({_INSIDE}\)|\[{_INSIDE}\]|[(\[]{_INSIDE})|(?i:(?:sk-(?:proj-)?)?{_PLACEHOLDER})")
 _WORD_JOINERS = "_-.'"
 _SENTENCE = ",;:!?()"
 _CLOSERS = {")": "(", "]": "[", "}": "{", ">": "<"}
@@ -90,10 +100,18 @@ def contains_secret(content: str) -> bool:
     passes here, as with mainstream agents (the user accepted it, 2026-12-12, with values holding a digit or a
     symbol refused);
     `contains_credential` (memory) still holds it."""
+    return _kind_in(content) is not None
+
+
+def _kind_in(content: str) -> str | None:
+    """What in `content` looks like a secret (`contains_secret`), in words that hold nothing of it."""
     normalized = unicodedata.normalize("NFKC", content)
-    if any(pattern.search(normalized) for pattern in _SECRET_SHAPES):
-        return True
-    return any(_secret_value(found.group(1)) for pattern in _LABELLED_VALUE for found in pattern.finditer(normalized))
+    for kind, pattern in zip(_SHAPE_KINDS, _SECRET_SHAPES, strict=True):
+        if pattern.search(normalized):
+            return kind
+    if any(_secret_value(found.group(1)) for pattern in _LABELLED_VALUE for found in pattern.finditer(normalized)):
+        return _LABELLED_KIND
+    return None
 
 
 REMOVED = "[secret removed]"
@@ -187,6 +205,19 @@ def contains_credential_data(value: object, *, screen=contains_credential) -> bo
 def contains_secret_data(value: object) -> bool:
     """A tool call's arguments, before it runs (the tool loop) and before it goes into a task record: the same values."""
     return contains_credential_data(value, screen=contains_secret)
+
+
+def secret_kind(value: object) -> str | None:
+    """`contains_secret_data`, saying what looked like a secret, for the refusal: its kind, never the value or where it
+    stood. None: nothing did."""
+    kinds: list[str] = []
+
+    def screen(text: str) -> bool:
+        kinds.extend(filter(None, [_kind_in(text)]))
+        return bool(kinds)
+    if not contains_credential_data(value, screen=screen):
+        return None
+    return kinds[0] if kinds else "a value in a field named like a password, key or token"
 
 
 def normalized_memory(content: str) -> str:

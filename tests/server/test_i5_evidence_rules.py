@@ -32,7 +32,7 @@ def test_the_prefix_keeps_going_online_and_web_is_data_and_drops_the_evidence_ru
     assert answer_rules.WEB_EMPTY_RESULT not in EVIDENCE_RULES
     for moved in (answer_rules.WEB_CLAIMS_MATCH_SOURCES, answer_rules.WEB_SNIPPET_IS_NOT_PROOF, "EVIDENCE SCOPE"):
         assert moved not in ANSWER_STABLE_PREFIX and moved in EVIDENCE_RULES
-    assert len(ANSWER_STABLE_PREFIX) < 11_000
+    assert len(ANSWER_STABLE_PREFIX) < 11_050         # 11_000 until the delete tool's one sentence (move_to_trash, not rm)
 
 
 @pytest.mark.parametrize("trace", [
