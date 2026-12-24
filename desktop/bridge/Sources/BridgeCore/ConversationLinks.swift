@@ -291,7 +291,7 @@ public actor ConversationLinks {
            let words = read["text"] as? String, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             text = Self.prefix(words, bytes: Self.fileTextMax)
         }
-        inbound[id] = Inbound(path: path, name: name, mime: mime, size: data.count, at: now, picture: picture ? data : nil, text: text)
+        inbound[id] = Inbound(path: path, name: saved["name"] as? String ?? name, mime: mime, size: data.count, at: now, picture: picture ? data : nil, text: text)
     }
 
     /// Run what can run, in order: a message whose files are all here, or answer one whose time is up.

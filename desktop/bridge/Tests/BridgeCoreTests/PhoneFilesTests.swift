@@ -214,6 +214,30 @@ final class PhoneFilesTests: XCTestCase {
         XCTAssertEqual(p.channels.opened["c-1"]?.sent.count, 1)
     }
 
+    func testAFileGoesByTheNameItWasSavedUnder() async throws {
+        let p = try await pair()
+        let photo = Data([0xff, 0xd8, 0xff, 0xe0]), text = Data("seven".utf8)
+        p.backend.answers["UPLOAD /api/v1/extract a\nb.txt"] = .success(["text": "seven"])
+        for (id, name, mime, data) in [("f-text", "a\nb.txt", "text/plain", text), ("f-photo", "c\nd.jpg", "image/jpeg", photo)] {
+            let saved = name.replacingOccurrences(of: "\n", with: " ")
+            p.backend.answers["POST /api/v1/phone/inbox"] = .success(["path": "/ws/" + saved, "name": saved])
+            try await p.phone.send(type: "file.offer", body: reference(id, name, data, mime), to: "mac-1", asset: data)
+            try await run(p)
+        }
+        try await p.phone.send(type: "chat.send", body: ["conversation_id": "c-1", "text": "Here", "client_msg_id": "m1", "attachments": [
+            reference("f-text", "a\nb.txt", text, "text/plain"), reference("f-photo", "c\nd.jpg", photo, "image/jpeg")]], to: "mac-1")
+        try await run(p, now: t0 + 5)
+        let frame = try XCTUnwrap(p.channels.opened["c-1"]?.sent.first)
+        XCTAssertEqual(frame["content"] as? String, """
+            Here
+
+            Attached from iPhone: a b.txt → /ws/a b.txt
+            Attached from iPhone: c d.jpg → /ws/c d.jpg
+            """)
+        XCTAssertEqual(frame["attached_context"] as? String, "=== a b.txt ===\nseven")
+        XCTAssertEqual((frame["images"] as? [[String: Any]])?.map { $0["name"] as? String }, ["c d.jpg"])
+    }
+
     func testAFileFromThePhoneIsCheckedLikeOneFromTheMac() async throws {
         // §4.6 holds both ways: Seal.open checks the asset hash, the AEAD, the size and the sha256
         // before the Bridge ever sees the bytes. A tampered asset is dropped: nothing saved, no ack.
