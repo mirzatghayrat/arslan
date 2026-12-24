@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import select
 
 from server.db.models import ArslanMessage
-from server.orchestrator import arslan, tool_loop, turn_tools
+from server.orchestrator import arslan, memory, tool_loop, turn_tools
 from server.services import background_jobs, background_tasks, net_policy
 from tests.server.test_s64_0b_attachments_and_job_results import (  # noqa: F401 — chat: a fixture
     CID, COMMAND, NOTE_ADD, PAGE, _Model, _tools, _turn, chat)
@@ -149,6 +149,18 @@ async def test_a_reply_and_each_text_arslan_closes_a_turn_with_carry_it(chat, mo
         await chat(_Model(chat=_turn(*steps)))
     assert (await last(chat)).run_id is not None
     assert await starts_marked(chat) is marked
+
+
+async def test_a_reply_is_stored_with_its_run_from_the_first(chat, monkeypatch):  # noqa: F811
+    """Not only once the run ends: a stop right after the reply was stored leaves it tied to its run."""
+    stored, add = [], memory.add_message
+
+    async def seen(conversation_id, role, *args, **kwargs):
+        stored.append((role, kwargs.get("run_id")))
+        return await add(conversation_id, role, *args, **kwargs)
+    monkeypatch.setattr(memory, "add_message", seen)
+    await chat(_Model(chat=_turn()))
+    assert stored[-1] == ("arslan", (await last(chat)).run_id) and stored[-1][1] is not None
 
 
 @pytest.mark.parametrize("outside", [True, False])

@@ -13,8 +13,8 @@ from server.db import session as db_session
 from server.db.models import ArslanMessage, Run
 from server.orchestrator import arslan, memory, tool_loop, turn_tools, untrusted
 from server.registry import executors
-from server.services import (background_jobs, background_tasks, host_run, judgment, net_policy, run_registry,
-                             sub_sessions)
+from server.services import (background_jobs, background_tasks, execution_context, host_run, judgment, net_policy,
+                             run_registry, sub_sessions)
 from tests.server.test_background_tasks_1266 import CONV, _ended, wired  # noqa: F401 — a fixture
 from tests.server.test_slow_commands import Model, quick, results, turn  # noqa: F401 — a fixture
 
@@ -188,6 +188,46 @@ async def test_the_turn_itself_reads_its_command_as_before_and_another_runs_end_
     [output] = seen
     assert output.count(untrusted.TOOL_OPEN) == 3 and output.count(untrusted.DELIM_OPEN) == 1        # only the page
     assert background_tasks.get("b1").outside is True
+
+
+async def test_an_end_said_before_its_turn_read_a_page_is_framed_once_it_is_over(chat):
+    async def then_reads(_request):
+        await told()
+        return [READ]
+    await run([command(ECHO)], then_reads, fails)
+    assert marked(await told())
+
+
+@pytest.mark.parametrize("steps, outside", [(([READ], [command(f"{ECHO}; sleep 30")]), True),
+                                            (([command(f"{ECHO}; sleep 30")],), False)], ids=["marked", "clean"])
+async def test_while_its_turn_goes_on_another_reads_it_by_that_turns_mark_so_far(chat, steps, outside):
+    seen = []
+
+    async def meanwhile(_request):
+        with execution_context.bind_run(10_000):
+            seen.append((await turn(Model([("process", {"action": "list"})], "Seen.")))["external_seen"])
+        return "Done."
+    await run(*steps, meanwhile)
+    assert seen == [outside]
+
+
+async def test_a_run_is_over_once(chat):
+    """The first end decides: a later one can neither take a mark away nor put one on."""
+    for steps, last, outside in ((([READ], [command(f"{ECHO}; sleep 30")]), fails, True),
+                                 (([READ], [command(f"{ECHO}; sleep 30")]), "Done.", False)):
+        await run(*steps, last)
+        task = background_tasks.for_conversation(CONV)[-1]
+        assert task.outside is outside
+        background_tasks.over(task.run_id, answered=outside)
+        assert task.outside is outside
+
+
+async def test_a_list_marks_the_turn_whichever_of_its_commands_is_from_outside(chat):
+    for steps in (([command("sleep 30")],), ([READ], [command(f"{ECHO}; sleep 30")]), ([command("sleep 31")],)):
+        await run(*steps, fails)
+    assert [task.outside for task in background_tasks.for_conversation(CONV)] == [False, True, False]
+    out = await turn(Model([("process", {"action": "list"})], "Seen."))
+    assert len(results(out, "process")[0]["tasks"]) == 3 and out["external_seen"] is True
 
 
 async def test_a_command_the_stop_ended_is_framed_too(chat):
