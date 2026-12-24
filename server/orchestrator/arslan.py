@@ -283,14 +283,13 @@ def typed_text(stored: str) -> str:
     """NET-a (Codex round 1, F3): what the user typed of a stored user message, without the file names
     `persisted_user_text` and the Bridge put after it. A file's name is not the user's words. Cut at the first line that
     starts as a picture's or a phone file's does, so nothing of a name stays, whatever it holds (a newline too); a line
-    the user typed so goes with it. In the window too: the row can't tell, since a phone's message sent again from there
-    has no `source`."""
+    the user typed or pasted so goes with it, as it did in the message's own turn (`split_files`)."""
     text = str(stored or "")
     return split_files("" if text.startswith(PICTURE_LINE) else text.partition(f"\n{PICTURE_LINE}")[0])[0]
 
 
 def split_files(text: str) -> tuple[str, str]:
-    """What the user said in a message from the phone, and what follows it: from the first line that starts as a file's
+    """What the user said in a message, and what follows it about files from the phone: from the first line that starts as a file's
     does (`PHONE_FILE_LINE`) everything, also past a line break in a name."""
     at = f"\n{text}".find(f"\n{PHONE_FILE_LINE}")
     return (text, "") if at < 0 else (text[:at].removesuffix("\n").removesuffix("\n"), text[at:])
@@ -313,8 +312,8 @@ async def handle_user_message(
     whole: str | None = None,
 ) -> None:
     """Process one user turn end-to-end, emitting event dicts for the transport layer.
-    `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone. `whole`: that message with the
-    lines about its files, when it has any: what is stored and shown. `user_message` is without them, and
+    `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone. `whole`: the message with its
+    lines about files from the phone, when it has any: what is stored and shown. `user_message` is without them, and
     `attached_context` has them (`split_files`).
     `from_side_chat`: the window's "Bring back to main" (SIDE-2) quoted that side chat's reply. When it carries outside
     content (`side_chats.brought_back`), the message is stored as `side_chats.BACK_SOURCE`, so the hosts it names are

@@ -167,11 +167,11 @@ def message_source(frame: dict) -> str | None:
 
 
 def _files_apart(frame: dict) -> dict:
-    """The phone's message as what the user said, with the lines the Bridge wrote about its files in front of the
-    attached material (`arslan.split_files`): a file's name is outside content, whoever chose it. `_whole`: the message
-    as it came, to store and show."""
+    """A message as what the user said, with the lines about files from the phone in front of the attached material
+    (`arslan.split_files`): a file's name is outside content, whoever chose it. The window's too: its retry sends a
+    phone's message again as its own. `_whole`: the message as it came, to store and show."""
     content = frame.get("content")
-    said, files = arslan.split_files(content) if message_source(frame) and isinstance(content, str) else (content, "")
+    said, files = arslan.split_files(content) if isinstance(content, str) else (content, "")
     if not files:
         return {**frame, "_whole": None}
     more = str(frame.get("attached_context") or "").strip()

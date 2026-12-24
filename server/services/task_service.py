@@ -1747,11 +1747,9 @@ async def _asked_in(conversation_id: str, instruction: str) -> tuple[int | None,
             ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user")
             .order_by(ArslanMessage.id.desc()))).all()
     for number, content in rows:
-        if content == instruction:
-            return number, None
-        words, files = typed_text(content), split_files(content)[1]
-        if words == instruction or (instruction == ONLY_FILES and not words.strip()):
-            return number, files or None
+        words = typed_text(content)
+        if instruction in (content, words) or (instruction == ONLY_FILES and not words.strip()):
+            return number, split_files(content)[1] or None
     return None, None
 
 
@@ -1765,7 +1763,7 @@ async def resume_turn(task_id: str, expected_version: int, conversation_id: str,
     # Retrieval can use the original task text without recreating its old
     # explicit-save authority. load() above intentionally received no user text.
     asked, files = await _asked_in(conversation_id, spec.instruction)
-    words = "" if spec.instruction == ONLY_FILES else spec.instruction
+    words = "" if spec.instruction == ONLY_FILES else arslan.split_files(spec.instruction)[0]
     ctx = replace(ctx, query=words, asked_message_id=asked)
     # Reference-only recovery: never treat a prior model's output as fresh user
     # authority. Already-completed writes are also fenced in the action journal.

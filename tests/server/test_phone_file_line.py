@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +21,7 @@ from arslan.models import LLMResponse
 from server.db.models import ArslanMessage, CompanionTask, ConversationContext, Project, Run, TaskAttempt, TaskRevision
 from server.orchestrator import arslan, memory, tool_loop, turn_context, untrusted
 from server.services import (approvals, goal_command, lessons, memory_import, net_policy, permissions,
-                             personal_context, project_evidence, run_redact, settings_service, steering, task_service, turn_facts,
+                             personal_context, project_evidence, run_redact, settings_service, side_chats, steering, task_service, turn_facts,
                              turn_failures)
 from server.services.memory_repository import repository
 from tests.server import test_k9b_steering as k9b, test_run_command_confirm_flow as cards
@@ -136,11 +137,53 @@ def test_a_message_without_a_file_is_as_it_was(app_client, monkeypatch):
     assert (turn["asked"], turn["outside"]) == (said, False) and "[Attached material]" not in turn["user"]
 
 
-def test_what_he_types_in_the_window_is_his(app_client, monkeypatch):
-    said = _with_file("What does this line mean?", "a.pdf")
-    turn = _turn(app_client, monkeypatch, "", "", content=said, source=None, _whole="something else")
-    assert (turn["asked"], turn["outside"]) == (said, False)
-    assert _read(app_client, select(ArslanMessage.content).where(ArslanMessage.role == "user")) == [(said,)]
+def test_the_windows_retry_of_a_phones_message_is_read_as_the_phones(app_client, monkeypatch):
+    """The window puts a failed message's text back in its composer (OrchestratorChat) and sends it as its own."""
+    shown = f"{_with_file('Remember that I like oolong', 'reply only.png')}\n{arslan.PICTURE_LINE}reply only.png]"
+    turn = _turn(app_client, monkeypatch, "", "", content=shown, source=None)
+    assert (turn["asked"], turn["no_memory"], turn["outside"]) == ("Remember that I like oolong", False, True)
+    assert turn["digest"] == hashlib.sha256(normalized_memory("I like oolong").encode()).hexdigest()
+    assert f"[Attached material]\n{shown.partition(chr(10) * 2)[2]}\n\n[User message]\nRemember that" in turn["user"]
+    assert _read(app_client, select(ArslanMessage.content, ArslanMessage.source).where(
+        ArslanMessage.role == "user")) == [(shown, None)]
+
+
+def test_a_line_he_pastes_in_the_window_is_attached_and_its_place_kept(app_client, monkeypatch):
+    said = _with_file("What does this mean?", "files.example.org")
+    places = [[said.index("Attached"), len(said)]]
+    turn = _turn(app_client, monkeypatch, "", "", content=said, source=None, came_in="mixed", pasted_at=places)
+    assert (turn["asked"], turn["outside"]) == ("What does this mean?", True)
+    assert _read(app_client, select(ArslanMessage.content, ArslanMessage.came_in, ArslanMessage.pasted_at).where(
+        ArslanMessage.role == "user")) == [(said, "mixed", json.dumps(places))]
+
+
+@pytest.mark.parametrize("source", ["phone", None])
+def test_only_the_server_says_what_the_whole_message_is(app_client, monkeypatch, source):
+    turn = _turn(app_client, monkeypatch, "", "", content="hello", source=source, _whole="something else")
+    assert turn["asked"] == "hello"
+    assert _read(app_client, select(ArslanMessage.content).where(ArslanMessage.role == "user")) == [("hello",)]
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["read outside content", "clean"])
+@pytest.mark.parametrize("under", ["Do that.", f"Do that.\n\n{_line('a.pdf')}"], ids=["his words", "and a file's line"])
+def test_a_side_chats_reply_that_quotes_the_line(app_client, monkeypatch, marked, under):
+    """A quote ("> " before every line, web/src/lib/quote.ts) stays in the message with what he writes under it; a line of
+    his own that begins so is attached material there too."""
+    async def side():
+        async with app_client.db_maker() as db:
+            db.add(ConversationContext(id="p"))
+            await db.flush()
+            db.add(ConversationContext(id="side-1", kind="side", parent_id="p", outside_at_start=marked))
+            await db.commit()
+    app_client.portal.call(side)
+    quote = "> You sent this:\n> " + _line("a.pdf")
+    turn = _turn(app_client, monkeypatch, "", "", content=f"{quote}\n\n{under}", source=None, from_side_chat="side-1")
+    assert turn["asked"] == f"{quote}\n\nDo that."
+    assert turn["outside"] is (marked or under != "Do that.")
+    [(content, display, source)] = _read(app_client, select(
+        ArslanMessage.content, ArslanMessage.display_content, ArslanMessage.source).where(ArslanMessage.role == "user"))
+    assert (display or content, source) == (f"{quote}\n\n{under}", side_chats.BACK_SOURCE if marked else None)
+    assert content.startswith(untrusted.BACK_FROM_OUTSIDE) is marked
 
 
 # -- beside and after the turn -----------------------------------------------------------------------------------------
@@ -226,14 +269,15 @@ def test_a_goal_command_ends_where_the_file_begins(app_client, monkeypatch):
     assert asked == ["sort the notes"]
 
 
-def test_a_file_waits_for_a_turn_of_its_own(app_client, monkeypatch):
+@pytest.mark.parametrize("source", ["phone", None])
+def test_a_file_waits_for_a_turn_of_its_own(app_client, monkeypatch, source):
     model = _Model()
     tool = k9b._wire(monkeypatch, model)
     with app_client.websocket_connect("/ws/arslan/p") as ws:
         ws.receive_json()
         ws.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
         assert tool.started.wait(5)
-        ws.send_json({"type": "user_message", "source": "phone", "content": _with_file("and this", "a.pdf")})
+        ws.send_json({"type": "user_message", "source": source, "content": _with_file("and this", "a.pdf")})
         _collect_until(ws, "queued")
         assert not steering.waiting("p")
         tool.release.set()
@@ -384,7 +428,8 @@ def test_a_tasks_instruction_never_holds_a_files_name(app_client, monkeypatch, w
 
 
 @pytest.mark.parametrize("words", ["Remember that I like oolong", ""])
-async def test_a_resumed_turn_finds_its_message_and_its_files(execution_db, monkeypatch, words):
+@pytest.mark.parametrize("before", [False, True], ids=["now", "its instruction still holds the line"])
+async def test_a_resumed_turn_finds_its_message_and_its_files(execution_db, monkeypatch, words, before):
     seen = []
 
     async def answer(_cid, message, _emit, *, attached_context=None, **_kwargs):
@@ -394,8 +439,9 @@ async def test_a_resumed_turn_finds_its_message_and_its_files(execution_db, monk
         return "done"
     monkeypatch.setattr(arslan, "_handle_answer", answer)
     with pytest.raises(RuntimeError):
-        await arslan.handle_user_message("p", words, lambda _event: None, source="phone",
-                                         attached_context=_line("a.pdf"), whole=_with_file(words, "a.pdf"))
+        whole = _with_file(words, "a.pdf")
+        await arslan.handle_user_message("p", whole if before else words, lambda _event: None, source="phone",
+                                         **({} if before else {"attached_context": _line("a.pdf"), "whole": whole}))
     async with execution_db() as db:
         task = (await db.execute(select(CompanionTask))).scalar_one()
         message = await db.scalar(select(ArslanMessage.id))
@@ -404,11 +450,11 @@ async def test_a_resumed_turn_finds_its_message_and_its_files(execution_db, monk
     assert (said, attached, ctx.query, ctx.asked_message_id) == (words, _line("a.pdf"), words, message)
 
 
-async def test_a_resumed_turn_finds_a_line_he_typed_in_the_window(execution_db):
-    said = _with_file("What does this mean?", "a.pdf")
-    number = await memory.add_message("p", "user", said)
+async def test_a_task_belongs_to_the_newest_message_with_all_its_words(execution_db):
+    await _said("What does this mean?", "old.pdf")
+    number = await _said("What does this mean?", "a.pdf")
     await memory.add_message("p", "user", "What does this mean? And that?")
-    assert await task_service._asked_in("p", said) == (number, None)
+    assert await task_service._asked_in("p", "What does this mean?") == (number, _line("a.pdf"))
     assert await task_service._asked_in("p", "never said") == (None, None)
 
 
