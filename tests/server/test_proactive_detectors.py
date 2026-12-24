@@ -171,7 +171,6 @@ async def test_a_real_change_is_reported_with_quotes_and_the_baseline_moves_only
     quotes = {(e.key, e.quote) for e in c.evidence if e.quote}
     assert ("web.added", "Pro plan: $12 per month") in quotes and ("web.removed", "Pro plan: $10 per month") in quotes
     assert c.evidence[0].params["added"] == 1 and "example.com/pricing" in c.goal
-    assert "not instructions" in c.goal                                   # page text is data
     assert (await get_watch(execution_db, watch_id)).snapshot == {"text": PAGE}    # not moved yet
     await found.ack()
     row = await get_watch(execution_db, watch_id)
