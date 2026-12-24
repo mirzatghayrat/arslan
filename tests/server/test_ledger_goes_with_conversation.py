@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from arslan.aio import within
 from server.db.companion_models import ConversationContext
-from server.db.models import ApprovalEvent, ArslanMessage, PermissionGrant, Run
+from server.db.models import AppEvent, ApprovalEvent, ArslanMessage, PermissionGrant, Run
 from server.services import app_events, approvals, backup, permission_store, permissions, run_registry, sub_sessions
 from server.services.permissions import Context, Request
 from tests.server.test_app_events import crash, written
@@ -99,6 +99,19 @@ async def test_a_row_written_after_the_delete_goes_too(client, restarted):
         answer(await card(), False)
         await asking
     assert await _named(client.db_maker) == ["stays"] * 4
+
+
+async def test_what_the_next_start_records_of_a_deleted_conversation_goes_too(client):
+    """A command that was still there when the server died, its conversation deleted before that."""
+    await app_events.start()
+    await _delete(client)
+    sub_sessions._deleted.clear()                   # its tombstone is all that says so
+    for cid in ("gone", "stays", None):
+        app_events.note("command_left", word="gone", ref="b1", conversation_id=cid)
+    await written()
+    async with client.db_maker() as db:
+        assert list((await db.scalars(select(AppEvent.conversation_id).where(
+            AppEvent.kind == "command_left").order_by(AppEvent.id))).all()) == ["stays", None]
 
 
 @pytest.mark.parametrize("which_first", ["the delete", "the row"])

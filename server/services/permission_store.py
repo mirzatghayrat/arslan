@@ -13,7 +13,6 @@ from datetime import datetime, timedelta
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from server.db.companion_models import ConversationContext
 from server.db.models import ApprovalEvent, PermissionGrant, PermissionRule
 
 #: Ledger rows are kept this long (spec §A8).
@@ -172,19 +171,15 @@ async def record(db, **fields) -> ApprovalEvent:
     """One row, in the caller's transaction. A deleted conversation's rows went with it, and one written later goes at once:
     the tombstone is read after the insert, which holds SQLite's write lock, so either it is there or the delete finds
     this row."""
+    from server.services import sub_sessions
     await _prune(db)
     row = ApprovalEvent(created_at=datetime.utcnow(), **fields)
     db.add(row)
     await db.flush()
-    await db.execute(delete(ApprovalEvent).where(ApprovalEvent.id == row.id, ApprovalEvent.conversation_id.in_(_deleted()))
+    await db.execute(delete(ApprovalEvent).where(
+        ApprovalEvent.id == row.id, ApprovalEvent.conversation_id.in_(sub_sessions.tombstones()))
                      .execution_options(synchronize_session=False))
     return row
-
-
-def _deleted():
-    """The conversations that were deleted, by their tombstones."""
-    from server.services import sub_sessions
-    return select(ConversationContext.id).where(ConversationContext.kind == sub_sessions.DELETED)
 
 
 def settled():
@@ -287,6 +282,7 @@ async def refused_groups(db, since: datetime, *, limit: int = 500, conversation_
 
 
 async def _prune(db) -> None:
+    from server.services import sub_sessions
     now = time.monotonic()
     if _last_prune["at"] and now - _last_prune["at"] < _PRUNE_EVERY_S:
         return
@@ -298,7 +294,7 @@ async def _prune(db) -> None:
         PermissionGrant.task_id != "",
         PermissionGrant.created_at < cutoff - timedelta(hours=TASK_GRANT_HOURS)))
     # Given after its conversation was deleted: nothing asks for it, and no list shows it.
-    await db.execute(delete(PermissionGrant).where(PermissionGrant.conversation_id.in_(_deleted())))
+    await db.execute(delete(PermissionGrant).where(PermissionGrant.conversation_id.in_(sub_sessions.tombstones())))
 
 
 def _reset_for_tests() -> None:
