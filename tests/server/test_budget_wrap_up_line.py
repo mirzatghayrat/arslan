@@ -82,6 +82,15 @@ async def test_a_worker_inside_the_turn_leaves_the_line_to_the_turn(monkeypatch,
     assert budget.soft_reached() and _lines(turn) == []
 
 
+async def test_a_turn_that_ends_for_no_progress_is_not_said_to_have_reached_its_budget(monkeypatch, turn_db):
+    """The same search over and over ends the research first; the budget passed on the way out is not the reason."""
+    turn, budget = Turn(), eb.Budget(eb.Limits(), soft=eb.Limits(tool_calls=5))
+    same = [call("web_search", {"query": "same"}, f"s{index}") for index in range(5)]      # a new result, then 4 stalled
+    await run_turn(turn, monkeypatch, turn_db, [*same, Reply("Done.")], budget=budget)
+    assert "Repeated actions made no progress" in turn.added(5)
+    assert budget.soft_reached() and _lines(turn) == []
+
+
 @pytest.mark.parametrize("more", [[], [call("write_file", {"path": "a.md", "content": "x"}, "w1")]],
                          ids=["then the answer", "then one more step"])
 async def test_the_line_is_there_after_reopening(monkeypatch, turn_db, more):
