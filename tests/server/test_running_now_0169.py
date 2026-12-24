@@ -587,6 +587,6 @@ def test_a_quiet_refusal_is_known_by_the_programs_own_file(tmp_path, monkeypatch
     program = tmp_path / command.split()[0]
     program.write_text("#!/bin/sh\n")
     program.chmod(mode_bits)
-    monkeypatch.setattr(command_sandbox, "merged_path", lambda: str(tmp_path))
+    monkeypatch.setattr(command_sandbox, "path_so_far", lambda: str(tmp_path))
     result = {"ok": False, "exit_code": 1, "sandbox": "workspace", "stdout": "", "stderr": ""}
     assert command_sandbox.asked_what_runs(result, command) is told

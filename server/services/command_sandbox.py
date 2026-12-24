@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 
-from server.mcp.spawn_env import merged_path
+from server.mcp.spawn_env import path_so_far
 from server.services import root_pin, run_later
 from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash,
                                              default_deny_profile, file_or_folder, literal, mach_services, path_of,
@@ -1840,11 +1840,12 @@ CANT_START_NOTE = ("macOS starts {program} for no command of Arslan's, inside th
 def never_starts(program: str) -> bool:
     """Whether no profile of a command starts `program` (a path, or a name on the commands' PATH): its file carries the
     setuid or setgid bit, which macOS refuses under any sandbox profile (measured: the kernel's rule, not ours). Not for
-    a file this user may write: the same EPERM line is then also a write to it refused, which leaving allows."""
+    a file this user may write: the same EPERM line is then also a write to it refused, which leaving allows. The PATH is
+    the one its commands have had (`path_so_far`): a program not found on it counts as one that may start."""
     if "/" in program and not os.path.isabs(program):
         return False
     try:
-        found = shutil.which(program, path=merged_path())
+        found = shutil.which(program, path=path_so_far())
         mode = os.stat(found).st_mode if found else 0
     except (OSError, ValueError):
         return False

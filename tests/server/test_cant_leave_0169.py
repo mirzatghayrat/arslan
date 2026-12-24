@@ -29,7 +29,7 @@ def programs(tmp_path, monkeypatch):
     for name in ("ps", "top", "quota", "tool", "grep", "sort", "head", "pgrep"):
         (folder / name).write_text("#!/bin/sh\n")
         (folder / name).chmod(0o555 if name in ("tool", "grep", "sort", "head", "pgrep") else 0o4555)
-    monkeypatch.setattr(command_sandbox, "merged_path", lambda: str(folder))
+    monkeypatch.setattr(command_sandbox, "path_so_far", lambda: str(folder))
     return folder
 
 
