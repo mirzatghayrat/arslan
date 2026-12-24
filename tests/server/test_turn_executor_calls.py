@@ -108,11 +108,11 @@ async def test_a_delete_outside_the_working_folder_is_refused_before_any_card(mo
 # A tool's own limit, on a clock that doesn't move, with 100 seconds of the turn left.
 @pytest.mark.parametrize("replies,tools,own_limit,limits", [
     ([call("run_command", {"command": "ls"})], "run_command", {"run_command": 600}, [90.0]),
-    ([call("run_command", {"command": "ls"})], "run_command", {"run_command": 15}, [15.0]),
+    ([call("run_command", {"command": "ls"})], "run_command", {"run_command": 15}, [20.0]),
     ([call("web_search", {"query": "a"}, "c1"), call("read_file", {"path": "a.md"}, "c2")], "web_search read_file",
-     {"web_search": 300, "read_file": 5}, [300.0, 20.0]),
+     {"web_search": 300, "read_file": 5}, [120.0, 20.0]),
 ], ids=["a command leaves its reserve", "a command's own limit under the default",
-        "a tool's own limit over and under the default"])
+        "a tool's own limit over two minutes and under the default"])
 async def test_a_calls_time_limit(replies, tools, own_limit, limits, monkeypatch, turn_db):
     turn = Turn()
     await run_turn(turn, monkeypatch, turn_db, [*replies, Reply("Done.")], tools=table(*tools.split()),
