@@ -119,6 +119,17 @@ async def test_an_encoded_slash_reaches_the_same_picture_only(client, uploads):
     assert r.status_code == 200 and r.content == PNG
 
 
+async def test_a_picture_saved_without_a_name_is_served_and_only_that(client, uploads):
+    """v0.1.69: `save` leaves the user's file name out. The text read off one, and a file that only looks alike, are not."""
+    base, _ = uploads
+    for name in (new := "20261224-101500-0a1b2c3d.png", *(others := (f"{new}.ocr.txt", "20261224-101500-0a1b2c3d", "20261224-101500-0a1b2c3d.",
+                                                                    "20261224-101500-0a1b2c3d.x.png", "20261224-101500-0a1b2c3dx.png"))):
+        (base / "conv1" / name).write_bytes(PNG)
+    assert (await client.get(url(f"conv1/{new}"))).content == PNG
+    for name in others:
+        assert (await client.get(url(f"conv1/{name}"))).status_code == 404, name
+
+
 async def test_a_missing_picture_is_a_404(client, uploads):
     assert (await client.get(url("conv1/20261201-101500-0a1b2c3d-gone.png"))).status_code == 404
     assert (await client.get(url(f"conv2/{FILE}"))).status_code == 404

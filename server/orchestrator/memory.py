@@ -377,7 +377,9 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         # Folded by their outcome lines (`content`), not their results (T1): the summary stays short, and outside
         # content in a result never ends up in it unmarked.
         from server.orchestrator.arslan import later_texts
-        said = iter(await later_texts([m.content for m in to_fold if m.role == "user"]))
+        from server.services import pasted_images
+        said = iter(await later_texts([m.content for m in to_fold if m.role == "user"],
+                                      await pasted_images.conversation_folders(conversation_id)))
         body = "\n".join(f"{m.role}: {next(said) if m.role == 'user' else m.content}" for m in to_fold)
         summary_cap = _summary_token_cap()     # unchanged by K2; assembly clips the summary to budget // 2
         # Sync-or-awaitable, the same shape router.py uses. This seam has always

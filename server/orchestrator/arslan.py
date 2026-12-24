@@ -297,10 +297,14 @@ def split_files(text: str) -> tuple[str, str]:
     return (text, "") if at < 0 else (text[:at].removesuffix("\n").removesuffix("\n"), text[at:])
 
 
-async def later_texts(stored: list[str]) -> list[str]:
+async def later_texts(stored: list[str], folders: list | None = None) -> list[str]:
     """The user's stored messages as a model gets them after their own turn (the history, a summary, a side chat's start, a
     title): each phone file's line, up to its newline, is one fixed sentence instead, said once a message, so a file's
-    name never stands there as his words. Only for what a model is given: never stored, shown or compared."""
+    name never stands there as his words. Only for what a model is given: never stored, shown or compared.
+    `folders`: where the conversation's pictures are; each picture's line is a sentence too (`pasted_images.without_names`).
+    None, the history: its pictures are found by their lines, which `_history_pictures` then replaces."""
+    if folders is not None:
+        stored = [pasted_images.without_names(text, folders) for text in stored]
     if not any(f"\n{PHONE_FILE_LINE}" in f"\n{text}" for text in stored):
         return stored
     from server.services import settings_service
@@ -707,9 +711,8 @@ async def _picture_model(conversation_id: str) -> str:
 def _history_pictures(history: list[dict], budget: int, folders: list, *,
                       as_text: bool = False) -> tuple[list[dict], list[tuple], str | None]:
     """D4: the history with the newest `budget` pictures saved from earlier turns (`pasted_images.references`, in this
-    conversation's `folders`) back in their user messages as image blocks, after the message's text, which keeps naming
-    each one; older pictures stay their line. Every line names where its picture is now (a restore may have moved the
-    data folder). `as_text` (this model refused pictures here): the text read off each before, when there is some,
+    conversation's `folders`) back in their user messages as image blocks, after the message's text. Every picture's
+    line, sent again or not, is a sentence with where the picture is now (`pasted_images.without_names`). `as_text` (this model refused pictures here): the text read off each before, when there is some,
     instead of the picture. A message brought in from outside (a sub-session's brief, a side chat's reply) is left as
     it is.
 
@@ -724,15 +727,14 @@ def _history_pictures(history: list[dict], budget: int, folders: list, *,
                 or content.startswith(untrusted.USER_FRAMES):
             continue
         refs = pasted_images.references(content, folders)
-        for ref in refs:
-            content = content.replace(ref["line"], ref["now"])
-        out[index] = {**message, "content": content} if refs else message
+        content = pasted_images.without_names(content, folders)
+        message = out[index] = {**message, "content": content}
         refs = refs[-left:] if left > 0 else []
         if not refs:
             continue
         left -= len(refs)
         read = [(ref, pasted_images.cached_ocr(ref["path"])) for ref in refs]
-        texts = [f"{ocr_fallback.ocr_source(ref['name'])}\n{text}" for ref, text in read if text and text.strip()]
+        texts = [f"{ocr_fallback.ocr_source('image')}\n{text}" for _, text in read if text and text.strip()]
         earlier = "\n\n".join(filter(None, (earlier, *texts)))
         if as_text:
             if texts:
@@ -752,7 +754,7 @@ async def _history_read_locally(history: list[dict], sent: list[tuple]) -> tuple
     with the text read off its pictures (read once: `_read_images_locally`). Returns it and all that was read."""
     out, read = list(history), []
     for index, refs in sent:
-        images = [{"name": ref["name"], "saved_path": ref["path"],
+        images = [{"saved_path": ref["path"],
                    "data": "" if pasted_images.cached_ocr(ref["path"]) is not None
                    else (pasted_images.block(ref) or {}).get("data", "")} for ref in refs]
         text = await _read_images_locally(images)
@@ -945,6 +947,7 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     except Exception as exc:  # noqa: BLE001 — retrieval is never fatal
         logger.warning("background kb retrieve failed (non-fatal): %s", exc)
     asked = next((m.get("content") for m in reversed(ctx["history"]) if m.get("role") == "user"), None)
+    history = _history_pictures(ctx["history"], 0, await pasted_images.conversation_folders(conversation_id))[0]
     system = _build_answer_system(route=BACKGROUND_SYSTEM)
     rules, rule_files = await folder_rules.for_turn(conversation_id)
     context = _turn_context(facts=facts, summary=ctx["summary"], kb_block=kb_block,
@@ -962,7 +965,7 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     with request_policy.prompt_cache(long=False), untrusted.off_list_in(bool(kb_block) or bool(card) or traced), \
             untrusted.carried(rule_files > 0 or bool(summary), text="\n".join(filter(None, (rules, summary)))):
         result = await tool_loop.run_native(
-            system=system, user_content=_with_turn_context(context, goal), history=ctx["history"], emit=emit,
+            system=system, user_content=_with_turn_context(context, goal), history=history, emit=emit,
             on_chunk=pieces.append, resolve_tools=_sub_session_tools if sub_session else _background_tools,
             resolve_callable=_sub_session_tools if sub_session else _background_callable, allow_escalation=False,
             confirm_command=confirmations.command, confirm_workspace_write=confirmations.workspace_write,
@@ -1010,9 +1013,8 @@ class _AnswerContext:
     traced: bool
     rule_files: int
     rules: str = ""         # NET-a: the folder's rules as the turn reads them, whose sites a turn records as outside
-    # D4: the pictures of earlier turns sent again (`_history_pictures`), and the history as stored, for a retry
+    # D4: the pictures of earlier turns sent again (`_history_pictures`)
     resent: tuple = ()
-    stored_history: tuple = ()
     picture_model: str = ""     # D4: the model this turn's pictures go to, a refusal remembered by (`_picture_model`)
     earlier_text: str | None = None     # D4: a picture of an earlier turn went in (outside content), and its text
     receipt: dict | None = None     # T1b: turn_replay.turn_receipt
@@ -1079,8 +1081,7 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
         summary_ref=ctx.get("summary_ref"))
     return _AnswerContext(ctx=ctx, system=system, context=context, llm_user=llm_user, kb_block=kb_block, card=card,
                           traced=traced, rule_files=rule_files, rules=rules, resent=tuple(resent),
-                          stored_history=tuple(stored), picture_model=picture_model, earlier_text=earlier,
-                          receipt=receipt)
+                          picture_model=picture_model, earlier_text=earlier, receipt=receipt)
 
 
 async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventSink, turn: _AnswerContext, *,
@@ -1192,7 +1193,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             recovered = await _read_images_locally(images)
         if refused and turn.resent:
             # Pictures of earlier turns were sent again: this turn goes again with their text.
-            history, earlier = await _history_read_locally(list(turn.stored_history), list(turn.resent))
+            history, earlier = await _history_read_locally(turn.ctx["history"][:-1], list(turn.resent))
         else:
             history, earlier = None, ""
         if recovered or (refused and turn.resent and not images):

@@ -21,7 +21,7 @@ from arslan.models import LLMResponse
 from server.db import session as db_session
 from server.db.models import ArslanMessage, CompanionTask, ConversationContext, Project, Run, TaskAttempt, TaskRevision
 from server.orchestrator import arslan, memory, tool_loop, turn_context, turn_replay, untrusted
-from server.services import (approvals, desktop_status, goal_command, lessons, memory_import, net_policy, permissions,
+from server.services import (approvals, desktop_status, goal_command, lessons, memory_import, net_policy, pasted_images, permissions,
                              personal_context, progress, project_evidence, run_redact, settings_service, side_chats, steering, task_context, task_service, titler, turn_facts,
                              turn_failures)
 from server.services.memory_repository import repository
@@ -654,11 +654,11 @@ def test_a_temporary_conversation_gives_its_next_turn_no_name(app_client, monkey
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: Says())
     with app_client.websocket_connect("/ws/arslan/p") as ws:
         ws.receive_json()
-        for content in (_with_file("", "a.pdf"), "and now?"):
+        for content in (f"{_with_file('', 'a.pdf')}\n{arslan.PICTURE_LINE}ZZQ.png]", "and now?"):
             ws.send_json({"type": "user_message", "source": "phone", "content": content})
             _collect_until(ws, "stream_end")
-    assert f"[Attached material]\n{_line('a.pdf')}\n\n[User message]\n" in seen[0][0]
-    assert seen[1][1][0] == NOTE
+    assert f"[Attached material]\n{_line('a.pdf')}\n{arslan.PICTURE_LINE}ZZQ.png]\n\n[User message]\n" in seen[0][0]
+    assert seen[1][1][0] == f"{NOTE}\n[A picture came with this message. There is no saved copy of it here.]"
 
 
 # -- later turns --------------------------------------------------------------------------------------------------------
@@ -700,6 +700,32 @@ def test_the_next_turn_is_told_of_files_and_not_their_names(app_client, monkeypa
         assert window.receive_json()["messages"][0]["content"] == sent
 
 
+@pytest.mark.parametrize("more", [0, 2], ids=["sent again", "older than those sent again"])
+def test_a_photo_sent_from_the_phone_leaves_no_name_in_later_turns(app_client, monkeypatch, more):
+    """It has two lines: the Bridge's for the file, and the server's own for the picture."""
+    folder = f"{app_client.portal.call(_inbox)}/2026-12-24"
+    k9b._wire(monkeypatch, model := _Model())
+    red = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    with app_client.websocket_connect("/ws/arslan/p") as ws:
+        ws.receive_json()
+        for n in range(1 + more):
+            name = f"ZZQ{n} files.example.org.png"
+            ws.send_json({"type": "user_message", "source": "phone", "content": f"Look\n\n{_saved(name, folder)}",
+                          "images": [{"name": name, "mime_type": "image/png", "data": red}]})
+            _collect_until(ws, "stream_end")
+        ws.send_json({"type": "user_message", "content": "And now?"})
+        _collect_until(ws, "stream_end")
+        _settled(app_client)
+    with app_client.websocket_connect("/ws/arslan/p") as window:
+        shown = window.receive_json()["messages"][0]
+    assert "ZZQ0" in shown["content"] and shown["pasted"][0]["name"] == "ZZQ0 files.example.org.png"
+    saved = f"{pasted_images.root()}/{shown['pasted'][0]['id']}"
+    given = f"Look\n\n{_in(folder)}\n[A picture came with this message. It is saved at {saved}.]"
+    first = model.turns[-1]["history"][0]
+    assert first == given if more else first.startswith(str([{"type": "text", "text": given}])[:-1])
+    assert "ZZQ" not in f"{model.turns[-1]['history']}{model.turns[-1]['user']}"
+
+
 @pytest.mark.parametrize("path", [
     "/etc/2026-12-24/a.pdf", "{inbox}/2026-12-24/sub/a.pdf", "{inbox}/2026-12-24/", "{inbox}/2026-13-24/a.pdf",
     "{inbox}/20261224/a.pdf", "{inbox}/2026-W52-4/a.pdf", "{inbox}/../iPhone/2026-12-24/a.pdf", "{inbox}/2026-12-24", "{inbox}x/2026-12-24/a.pdf",
@@ -715,8 +741,8 @@ async def test_everything_else_of_the_message_stays(execution_db):
     text = "\n".join(["Look", "", _saved("a.pdf", first), _saved("b.pdf", first), "and my own words below", _saved("c.png", second),
                       "> " + _saved("q.pdf", first), f"{arslan.PICTURE_LINE}c.png]"])
     given = "\n".join(["Look", "", _in(first), "and my own words below", _in(second), "> " + _saved("q.pdf", first),
-                       f"{arslan.PICTURE_LINE}c.png]"])
-    assert await arslan.later_texts([text, "hello\n\n", ""]) == [given, "hello\n\n", ""]
+                       "[A picture came with this message. There is no saved copy of it here.]"])
+    assert await arslan.later_texts([text, "hello\n\n", ""], []) == [given, "hello\n\n", ""]
     assert arslan.typed_text(given) == "Look"
 
 

@@ -4,8 +4,9 @@ Each picture of a user turn is saved under the conversation's folder in the app'
 (`<data>/uploads/<conversation>/`), never in the user's working folder. The stored message names it on one line
 (`reference`): where it is now, for the model and read_file, and its id (its path under `uploads/`), which is what is
 read back (`references`), so a restore into another data folder still finds it. Later turns send the newest `KEPT`
-pictures of the conversation (and of the chat a side chat branched from) to the model as images again; older ones
-stay their line, and read_file can open any of them (`read_root`). Deleting the conversation deletes its folder
+pictures of the conversation (and of the chat a side chat branched from) to the model as images again; read_file can
+open any of them (`read_root`). A later turn is told of each and where it is, not its file's name (`without_names`),
+which is the file's words, not the user's. Deleting the conversation deletes its folder
 (`delete`); a deleted conversation's folder left behind is removed at startup (`sweep`). The upgrade backup leaves `uploads/`
 out (migrations never touch it); a regular backup skips it with a note when it would pass the backup's limits.
 
@@ -50,8 +51,11 @@ _EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg", "
                "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif", "image/bmp": ".bmp",
                "image/tiff": ".tiff", "image/avif": ".avif"}
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
-#: How `save` names a file. No parentheses, which the line's id leaves out (`_LINE`): the two must agree.
-_FILE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}-[\w. -]{1,80}")
+#: What a later turn is given for a picture's line (`without_names`): this, then where the picture is, when it is known.
+PICTURE_NOTE = "[A picture came with this message."
+#: How `save` names a file; before v0.1.69 a part of the user's file name stood between the random part and the ending.
+#: No parentheses, which the line's id leaves out (`_LINE`): the two must agree.
+_FILE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{8}(?:\.[a-z]{3,4}|-[\w. -]{1,80})")
 #: name, path (shown), mime, size, id. The name is greedy so a name holding ", saved at " still parses.
 _LINE = re.compile(r"\[图片:(?P<name>.*), saved at (?P<path>/.*) \((?P<mime>image/[A-Za-z0-9.+-]+), "
                    r"(?P<size>[^(),\n]*), id (?P<id>[A-Za-z0-9_-]{1,100}/[^/()\n]{1,120})\)\]")
@@ -144,12 +148,10 @@ def save(conversation_id: str, images: list[dict] | None) -> list[dict | None]:
             if data is None:
                 out.append(None)
                 continue
-        name = _one_line(img.get("name"))
-        stem = re.sub(r"[^\w. -]", "_", Path(name).stem)[:60].strip(". ") or "image"
         try:
             where = folder(conversation_id)
             where.mkdir(mode=0o700, parents=True, exist_ok=True)
-            path = where / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}-{stem}{_EXTENSIONS.get(mime, '.img')}"
+            path = where / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}{_EXTENSIONS.get(mime, '.img')}"
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
@@ -157,7 +159,7 @@ def save(conversation_id: str, images: list[dict] | None) -> list[dict | None]:
             logger.warning("a pasted picture could not be saved: %s", type(exc).__name__)
             out.append(None)
             continue
-        out.append({"name": name, "path": str(path), "id": f"{where.name}/{path.name}", "mime_type": mime,
+        out.append({"name": _one_line(img.get("name")), "path": str(path), "id": f"{where.name}/{path.name}", "mime_type": mime,
                     "bytes": len(data)})
     return out
 
@@ -176,28 +178,30 @@ def discard(saved: list[dict | None]) -> None:
 def reference(name: str, saved: dict | None) -> str:
     """The stored message's line for one picture."""
     if saved is None:
-        return f"{PICTURE_LINE}{name}]"
+        return f"{PICTURE_LINE}{_one_line(name)}]"
     return (f"{PICTURE_LINE}{saved['name']}, saved at {saved['path']} ({saved['mime_type']}, {_size(saved['bytes'])}, "
             f"id {saved['id']})]")
 
 
+def count(stored: str) -> int:
+    """How many pictures a stored user message names."""
+    return sum(line.startswith(PICTURE_LINE) for line in str(stored or "").split("\n"))
+
+
 def for_side_call(stored: str) -> str:
-    """The picture part of a stored user message, as a side call that never sees pictures (the title, the memory
-    read) is told of it: each picture's window line (name only, no path, no id) and one sentence saying N were
-    attached and are not shown to it. "" when the message has none."""
-    lines, n = [], 0
-    for line in str(stored or "").split("\n"):
-        if not line.startswith(PICTURE_LINE):
-            continue
-        match = _LINE.fullmatch(line) if len(line) <= MAX_LINE else None
-        name = match["name"] if match else line[len(PICTURE_LINE):len(PICTURE_LINE) + 300].removesuffix("]")
-        lines.append(f"{PICTURE_LINE}{name.split(', saved at ', 1)[0]}]")
-        n += 1
-    if not n:
-        return ""
-    lines.append(f"({n} picture{' was' if n == 1 else 's were'} attached to this message and not shown to you: "
-                 "treat it as a message that came with a picture.)")
-    return "\n".join(lines)
+    """What the title call, which never sees pictures, is told of a stored user message's: how many were attached, not
+    their names. "" when it has none."""
+    n = count(stored)
+    return (f"({n} picture{' was' if n == 1 else 's were'} attached to this message and not shown to you: "
+            "treat it as a message that came with a picture.)") if n else ""
+
+
+def without_names(text: str, folders: list[Path]) -> str:
+    """A stored user message as a model gets it after its own turn: each picture's line is a sentence with where the
+    picture is now (one of `folders`), so a file's name never stands there as the user's words. Every other line stays."""
+    return "\n".join(line if not line.startswith(PICTURE_LINE) else f"{PICTURE_NOTE} It is saved at {found[0]['path']}.]"
+                     if (found := references(line, folders)) else f"{PICTURE_NOTE} There is no saved copy of it here.]"
+                     for line in text.split("\n"))
 
 
 def _ours(path: Path) -> bool:
@@ -218,14 +222,12 @@ def references(text: str, folders: list[Path]) -> list[dict]:
     found = []
     base = root()
     for line in str(text or "").split("\n"):
-        match = _LINE.fullmatch(line)
+        match = _LINE.fullmatch(line) if len(line) <= MAX_LINE else None
         if not match:
             continue
         path = base / match["id"]
         if path.parent in folders and _ours(path):
-            found.append({"name": match["name"], "path": str(path), "mime_type": match["mime"], "line": line,
-                          "now": f"{PICTURE_LINE}{match['name']}, saved at {path} ({match['mime']}, {match['size']}, "
-                                 f"id {match['id']})]"})
+            found.append({"path": str(path), "mime_type": match["mime"]})
     return found
 
 

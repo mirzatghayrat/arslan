@@ -358,12 +358,13 @@ async def _titles(db: AsyncSession, units: list[Waiting], *, for_model: bool = F
     out: dict[tuple[str, object], str] = {}
     if cids and for_model:
         from server.orchestrator.arslan import later_texts
+        from server.services import pasted_images
         from server.services.memory_history import eligible_messages
         for cid in cids:
             content = (await db.scalars(eligible_messages(cid).with_only_columns(ArslanMessage.content)
                                         .where(ArslanMessage.role == "user").order_by(ArslanMessage.id).limit(1))).first()
             if content is not None:
-                out[("conversation", cid)] = " ".join((await later_texts([content]))[0].split())[:TITLE_CHARS]
+                out[("conversation", cid)] = " ".join((await later_texts([content], await pasted_images.conversation_folders(cid)))[0].split())[:TITLE_CHARS]
     elif cids:
         first = (select(func.min(ArslanMessage.id)).where(ArslanMessage.conversation_id.in_(list(cids)),
                                                           ArslanMessage.role == "user")

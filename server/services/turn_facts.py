@@ -30,7 +30,7 @@ from arslan.context_budget import clip, estimate_tokens
 from arslan.llm.cached_system import build_cached_system
 from server.orchestrator import memory, untrusted
 from server.orchestrator.json_protocol import parse_json_object
-from server.services import usage_ledger
+from server.services import pasted_images, usage_ledger
 
 logger = logging.getLogger(__name__)
 
@@ -345,22 +345,15 @@ async def _known() -> str:
     return block.text if block is not None else ""
 
 
-def _pictures(message: str) -> int:
-    from server.services import pasted_images
-    return sum(line.startswith(pasted_images.PICTURE_LINE)
-               for line in pasted_images.for_side_call(message).split("\n"))
-
-
 def _source_line(message: str) -> str:
     """A message to take notes from: what the user wrote, and how many pictures came with it (a file's name is not the
     user's words). Its further lines are set in, here and in the context: only a message begins a line."""
-    words, count = own_words(message), _pictures(message)
+    words, count = own_words(message), pasted_images.count(message)
     note = f" (Attached and not shown to you: {count} picture{'' if count == 1 else 's'}.)" if count else ""
     return "\n   ".join(words.splitlines()) + note
 
 
 def _context_line(message: str) -> str:
-    from server.services import pasted_images
     text = "\n".join(filter(None, (own_words(message), pasted_images.for_side_call(message))))
     return "- " + "\n  ".join(text.splitlines()) if text else ""
 

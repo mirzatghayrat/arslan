@@ -60,7 +60,7 @@ async def execute(conversation_id, user_message, emit, *, attached_context=None,
         with usage_sink.collecting():
             emit({"type": "stream_start", "source": "arslan", "run_id": run_id, "temporary": True})
             try:
-                given = await arslan.later_texts([row["content"] for row in prior])
+                given = await arslan.later_texts([row["content"] for row in prior], [])
                 result = await tool_loop.run_native(
                     system="You are Arslan. Reply in the language of the current user message. "
                            "This is a temporary conversation: use only this conversation and its explicit attachments. "
