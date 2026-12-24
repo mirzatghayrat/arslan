@@ -108,8 +108,12 @@ async def test_a_command_that_ends_while_the_steps_are_written_is_not_left_runni
         background_tasks.get("b1").state = "exited"
     monkeypatch.setattr(run_recorder.RunRecorder, "_merge_tool_trace", merge)
     await reply(Model([("run_command", {"command": "sleep 60"})]))
-    background_tasks._tasks.clear()                       # only what is stored counts
-    assert await line() == []
+    task = background_tasks._tasks.pop("b1")              # only what is stored counts
+    try:
+        assert await line() == []
+    finally:                                              # it does still run: left alone, it ends in a later test
+        task.state = "running"
+        background_tasks._tasks["b1"] = task
 
 
 async def _steps() -> list[dict]:
