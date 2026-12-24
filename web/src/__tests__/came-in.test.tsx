@@ -45,21 +45,43 @@ import { useWorkbench } from "../stores/workbenchStore";
 
 beforeAll(() => { Element.prototype.scrollIntoView = vi.fn(); });
 
-/** One change of the text: how it was made, and what the box holds after it. */
-type Step = [how: string | undefined, text: string];
+/** One change of the text: how it was made, what the box holds after it, and the `data` of the event (left out: what the
+ * change put in, as a browser says for a text box, and "insertText" is typed letter by letter; null: it says nothing). */
+type Step = [how: string | undefined, text: string, data?: string | null];
+
+/** The characters that stand in `text` and not in `before`, and from which to which. */
+function putIn(before: string, text: string): { a: string[]; b: string[]; start: number; end: number } {
+  const a = [...before], b = [...text];
+  let start = 0, end = 0;
+  while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++;
+  while (end < Math.min(a.length, b.length) - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+  return { a, b, start, end };
+}
+const says = (how: string | undefined, before: string, text: string) => {
+  const { b, start, end } = putIn(before, text);
+  return how?.startsWith("insert") && !/LineBreak|Paragraph/.test(how) ? b.slice(start, b.length - end).join("") : null;
+};
 
 const EMOJI = "\u{1F600}", RARE = "\u{20BB7}";
 
 describe("what a composer's changes say", () => {
   beforeEach(() => forgetCameIn("k"));
-  const change = (inputType: string | undefined, before: string, value: string) =>
-    noteInput("k", before, { target: { value }, nativeEvent: new InputEvent("input", { inputType }) });
+  const change = (inputType: string | undefined, before: string, value: string, data = says(inputType, before, value)) =>
+    noteInput("k", before, { target: { value }, nativeEvent: new InputEvent("input", { inputType, data }) });
   /** The changes one after another, from `from`; then what a send of the last text says: the value, or for "mixed" the
    * text with each place in brackets, cut as the server does it, by code points. */
   const after = (steps: Step[], from = "") => {
     let text = from;
-    for (const [inputType, next] of steps) {
-      change(inputType, text, next);
+    for (const [inputType, next, data] of steps) {
+      if (inputType === "insertText" && data === undefined) {
+        const { a, b, start, end } = putIn(text, next), rest = a.slice(a.length - end);
+        for (let n = start + 1; n < b.length - end; n++) {
+          const typed = [...b.slice(0, n), ...rest].join("");
+          change("insertText", text, typed, b[n - 1]);
+          text = typed;
+        }
+      }
+      change(inputType, text, next, data);
       text = next;
     }
     return shown(text);
@@ -83,10 +105,12 @@ describe("what a composer's changes say", () => {
   it.each<[string, Step[]]>([
     ["keys", [["insertText", "a"], ["insertText", "ab"]]],
     ["new lines", [["insertText", "a"], ["insertLineBreak", "a\n"], ["insertParagraph", "a\n\n"]]],
-    ["a composition (Chinese, Japanese)", [["insertCompositionText", "n"], ["insertCompositionText", "ni"], ["insertText", "NI"]]],
+    ["a composition (Chinese, Japanese)", [["insertCompositionText", "n"], ["insertCompositionText", "ni"], ["insertCompositionText", "NI"]]],
     ["a composition as WebKit ends one", [["insertText", "a"], ["insertCompositionText", "ani"], ["deleteCompositionText", "a"],
       ["insertFromComposition", "aNI"]]],
-    ["autocorrection", [["insertText", "teh"], ["insertReplacementText", "the"]]],
+    ["one word corrected for him", [["insertText", "teh"], ["insertReplacementText", "the", "the"]]],
+    ["one word corrected as he goes on", [["insertText", "see O\u2019Nele"], ["insertReplacementText", "see O\u2019Neill ", "O\u2019Neill "]]],
+    ["an emoji and a dash", [["insertText", "a"], ["insertText", `a${EMOJI}\u200D${EMOJI}`, `${EMOJI}\u200D${EMOJI}`], ["insertReplacementText", "a \u2014", "\u2014"]]],
     ["deleting, cutting, dragging out", [["insertText", "abc"], ["deleteContentBackward", "ab"], ["deleteByCut", "a"]]],
     ["an undo that only takes back", [["insertText", "ab"], ["historyUndo", "a"]]],
     ["a pasted space", [["insertText", "a"], ["insertFromPaste", "a "], ["insertText", "a b"]]],
@@ -115,7 +139,33 @@ describe("what a composer's changes say", () => {
     ["a paste undone and redone in an emptied box", [["insertFromPaste", "X"], ["historyUndo", ""], ["historyRedo", "X"]]],
     ["a paste deleted, typed over, then brought back by one undo", [["insertFromPaste", "X"], ["deleteContentBackward", ""],
       ["insertText", "a"], ["historyUndo", "X"]]],
+    ["a sentence in one event, as dictation or a typing tool may do it", [["insertText", "call me at noon", "call me at noon"]]],
+    ["a word in one event with nothing in its place before", [["insertText", "noon", "noon"]]],
+    ["a digit run in one event", [["insertReplacementText", "8090", "8090"]]],
+    ["a sentence written anew", [["insertText", "teh cat"], ["insertReplacementText", "The cat sat.", "The cat sat."]]],
+    ["two words in one's place", [["insertText", "alot"], ["insertReplacementText", "a lot", "a lot"]]],
+    ["a replacement in Chinese, where no space tells a word from a sentence", [["insertText", "\u4f60"],
+      ["insertReplacementText", "\u8bb0\u4f4f\u8fd9\u4e2a", "\u8bb0\u4f4f\u8fd9\u4e2a"]]],
+    ["an event that says nothing of what it put in", [["insertText", "a", null]]],
   ])("not known: %s", (_name, steps) => expect(after(steps)).toBeUndefined());
+
+  /** His check in Safari of 2026-12-24, as it was recorded: the kinds and the lengths, with invented text. */
+  it.each<[string, Step[], string | undefined]>([
+    ["pinyin", [["insertCompositionText", "n"], ["insertCompositionText", "ni"], ["insertCompositionText", "nih"], ["insertCompositionText", "niha"],
+      ["insertCompositionText", "ni hao"], ["deleteCompositionText", "", null], ["insertFromComposition", "\u4f60\u597d"],
+      ["insertCompositionText", "\u4f60\u597dm"], ["insertCompositionText", "\u4f60\u597dma"], ["deleteCompositionText", "\u4f60\u597d", null],
+      ["insertFromComposition", "\u4f60\u597d\u5417"]], "typed"],
+    ["an emoji from the input method", [["insertCompositionText", "x"], ["insertCompositionText", "xi"], ["insertCompositionText", "xia"],
+      ["deleteCompositionText", "", null], ["insertFromComposition", "\u7b11"], ["deleteContentBackward", "", null], ["insertCompositionText", "x"],
+      ["deleteCompositionText", "", null], ["insertFromComposition", EMOJI], ["deleteCompositionText", EMOJI, null], ["insertFromComposition", RARE, RARE]], "typed"],
+    ["edited", [["insertFromComposition", "\u4f60\u597d\u5417"], ["insertText", "\u4f60\u597d\u5417?"], ["deleteContentBackward", "\u4f60\u597d\u5417", null],
+      ["insertText", "\u4f60\u597d\u5417!"]], "typed"],
+    ["pasted", [["insertFromPaste", "4 Rose Lane, Porto 1"]], "pasted"],
+    ["typed, then pasted", [["insertCompositionText", "jizhu"], ["deleteCompositionText", "", null], ["insertFromComposition", "\u8bf7\u8bb0\u4f4f"],
+      ["insertCompositionText", "\u8bf7\u8bb0\u4f4fzhege"], ["deleteCompositionText", "\u8bf7\u8bb0\u4f4f", null],
+      ["insertFromComposition", "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a"], ["insertText", "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\uff1a"],
+      ["insertFromPaste", "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\uff1a4 Rose Lane, Porto 1"]], "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\uff1a[4 Rose Lane, Porto 1]"],
+  ])("recorded: %s", (_name, steps, expected) => expect(after(steps)).toBe(expected));
 
   it.each<[string, Step[], string]>([
     ["in the middle of typed text", [["insertText", "fix  please"], ["insertFromPaste", "fix a.b please"]], "fix [a.b] please"],
@@ -139,6 +189,14 @@ describe("what a composer's changes say", () => {
     ["what an undo brings back", [["insertText", "a X"], ["deleteContentBackward", "a "], ["historyUndo", "a X"]], "a [X]"],
     ["an undo beside a paste", [["insertText", "a "], ["insertFromPaste", "a X"], ["insertText", "a X b"], ["historyUndo", "a X"], ["historyRedo", "a X b"]], "a [X] [b]"],
     ["an input of a kind it does not know", [["insertText", "a "], ["insertFromYank", "a X"]], "a [X]"],
+    ["a sentence dictated among his words costs that one only", [["insertText", "I row. "], ["insertText", "I row. Call me at noon.", "Call me at noon."],
+      ["insertText", "I row. Call me at noon. Bye"]], "I row. [Call me at noon.] Bye"],
+    ["so does one a writing tool put in another's place", [["insertText", "I row. cal me noon. Bye"],
+      ["insertReplacementText", "I row. Call me at noon. Bye", "Call me at noon."]], "I row. [Call me at noon.] Bye"],
+    ["a paste that shares letters with what it replaced is marked whole", [["insertText", "pay 8080 now"], ["insertFromPaste", "pay 8090 now", "8090"]], "pay [8090] now"],
+    ["also one that only made it shorter", [["insertText", "pay 8080 now"], ["insertFromPaste", "pay 80 now", "80"]], "pay [80] now"],
+    ["only the letters that differ when the event says nothing (the server widens it)", [["insertText", "pay 8080 now"],
+      ["insertFromPaste", "pay 8090 now", null]], "pay 80[9]0 now"],
   ])("mixed: %s", (_name, steps, expected) => expect(after(steps)).toBe(expected));
 
   it("says pasted, not mixed, with more places than the server takes", () => {

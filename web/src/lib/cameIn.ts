@@ -5,7 +5,12 @@
  * - "pasted": some was pasted or dropped, and none of his words is left or it isn't clear which are his;
  * - none: not known.
  *
- * What came in otherwise than by the keyboard is kept as a piece, taken by comparing the text before and after, and
+ * Only a way proven to be his keyboard counts as typed (tried in Safari on 2026-12-24: keys, a Chinese input method, an
+ * emoji it offers). What may hold words he did not write and wasn't tried counts as not his: a drop, letters that come
+ * several at once (dictation, a tool that types the clipboard), a replacement of more than a word (a writing tool), any
+ * kind of input not known here. What comes one letter at a time, or as an input method's phrase, looks like the keyboard.
+ *
+ * What came in otherwise is kept as a piece, taken from the event or by comparing the text before and after, and
  * looked for again in the text as sent. The app's own texts (a quote, a path, a suggestion, a draft) fire no input
  * event: the text is then not what the last event left. An emptied composer starts afresh. RAM only, by the draft key.
  */
@@ -17,17 +22,30 @@ const composers = new Map<string, Held>();
 
 /** The most places a message may have (the server's `protocol.MOST_PLACES`). */
 const MOST_PLACES = 200;
-/** The keyboard, an input method's composition (`insertFromComposition` is WebKit's), autocorrection, and deleting. */
-const KEYBOARD = /^(insert(Text|LineBreak|Paragraph|CompositionText|FromComposition|ReplacementText|Transpose)$|delete)/;
+/** An input method's composition (`insertFromComposition` is WebKit's, a whole phrase in one event), and new lines. */
+const KEYBOARD = /^insert(LineBreak|Paragraph|CompositionText|FromComposition)$/;
+/** One word, as a spelling correction puts it in. None of a script that writes no spaces: it can't be told from a
+ * sentence. */
+const WORD = /^(?!.*[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}])[\p{L}\p{M}'\u2019-]+$/u;
 
-/** `from` with `text` in its place. What that has between the start and the end both share is a piece; compared by
- * whole characters, never half of one. */
-function withPiece(from: Held, text: string, pasted: boolean): Held {
+/** Whether this event is the keyboard's: a composition, a character, signs without a letter (an emoji, a dash), or a
+ * word in another's place. */
+function typed({ inputType, data }: InputEvent): boolean {
+  if (KEYBOARD.test(inputType)) return true;
+  if (!/^insert(Text|ReplacementText)$/.test(inputType) || typeof data !== 'string') return false;
+  return [...data].length === 1 || !/[\p{L}\p{N}]/u.test(data) || (inputType !== 'insertText' && WORD.test(data.trim()));
+}
+
+/** `from` with `text` in its place. What that has between the start and the end both share is a piece, compared by whole
+ * characters, never half of one; or all that the event says it `put` there, which may share letters with the text it
+ * replaced. */
+function withPiece(from: Held, text: string, pasted: boolean, put = ''): Held {
   const a = [...from.text], b = [...text], shared = Math.min(a.length, b.length);
   let start = 0, end = 0;
   while (start < shared && a[start] === b[start]) start++;
   while (end < shared - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-  const piece = b.slice(start, b.length - end).join('').trim();
+  const differs = b.slice(start, b.length - end).join('').trim(), all = put.replace(/\r\n?/g, '\n').trim();
+  const piece = all.length > differs.length && text.includes(all) ? all : differs;
   return { ...from, text, pieces: piece ? [...from.pieces, { text: piece, pasted }] : from.pieces };
 }
 
@@ -40,9 +58,9 @@ function held(key: string, text: string): Held {
 /** An input event of the composer, which held `before`. */
 export function noteInput(key: string, before: string, e: { target: { value: string }; nativeEvent: Event }): void {
   const from = held(key, before), text = e.target.value;
-  const how = (e.nativeEvent as InputEvent).inputType ?? '';
-  composers.set(key, !text ? FRESH : KEYBOARD.test(how) ? { ...from, text }
-    : withPiece(from, text, /^insertFrom(Paste|Drop)/.test(how)));
+  const event = e.nativeEvent as InputEvent;
+  composers.set(key, !text ? FRESH : typed(event) ? { ...from, text }
+    : withPiece(from, text, /^insertFrom(Paste|Drop)/.test(event.inputType), event.data ?? ''));
 }
 
 /** The speech button put `text` in place of all the composer held. */
