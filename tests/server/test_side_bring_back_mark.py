@@ -24,7 +24,7 @@ from sqlalchemy import select
 from arslan.models import LLMResponse
 from server.db.companion_models import ConversationContext
 from server.db.models import ArslanMessage
-from server.orchestrator import arslan, tool_loop, untrusted
+from server.orchestrator import arslan, tool_loop, turn_tools, untrusted
 from server.services import (approvals, background_jobs, net_policy, personal_context, run_registry, side_chats,
                              steering, sub_sessions, task_context, turn_facts, turn_journal)
 from server.services import personal_context as pc
@@ -113,7 +113,11 @@ async def test_an_honoured_bring_back_is_outside_content_also_after_a_restart(ex
     async with execution_db() as session:
         row = (await session.execute(select(ArslanMessage).where(
             ArslanMessage.source == side_chats.BACK_SOURCE))).scalar_one()
+        answers = (await session.scalars(select(ArslanMessage.content).where(
+            ArslanMessage.role == "arslan", ArslanMessage.id > row.id))).all()
     assert row.content.startswith(untrusted.BACK_FROM_OUTSIDE) and row.display_content == QUOTE
+    # the message says it as long as it stands; the turns only followed the one that read
+    assert len(answers) == 2 and not any(turn_tools.says_it_read(text) for text in answers)
 
 
 async def test_a_message_without_the_field_is_unchanged(execution_db, monkeypatch):

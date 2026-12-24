@@ -242,10 +242,10 @@ def _has_credential(message: dict) -> bool:
     return False
 
 
-async def capture(request, state, *, outside: bool, known_local: bool) -> str | None:
+async def capture(request, state, *, outside: bool, took_in: bool, known_local: bool) -> str | None:
     """The turn's native messages and receipt for arslan_messages.native_turn (JSON), or None where they can't be
-    replayed. `outside` / `known_local`: whether the turn read outside content / took in only what is on INB2's
-    allowlist; a later turn that sends it natively starts as this one ended (`marks`)."""
+    replayed. `outside` / `took_in` / `known_local`: whether the turn was marked / these messages hold outside content /
+    it took in only what is on INB2's allowlist; a later turn that sends it natively goes by them (`marks`)."""
     from server.orchestrator import turn_tools
     adapter, convo, request_message = state.adapter, state.convo, state.current_request
     target = _provider_target(adapter) if not getattr(state.recovery, "legacy", False) else None
@@ -275,7 +275,8 @@ async def capture(request, state, *, outside: bool, known_local: bool) -> str | 
                           if isinstance(item, dict) and "id" in item]
     try:
         stored = json.dumps({"v": VERSION, "protocol": target[0], "endpoint": target[1], "receipt": receipt,
-                             "outside": bool(outside), "off_list": not known_local, "messages": messages},
+                             "outside": bool(outside), "took_in": bool(took_in), "off_list": not known_local,
+                             "messages": messages},
                             ensure_ascii=False, default=str)
     except (TypeError, ValueError):
         return None
@@ -319,8 +320,8 @@ def stored_size(stored: str | None) -> int:
 
 def plain(history) -> list[dict]:
     """The history with the native tags taken off (the text replay), for paths that never replay natively."""
-    from server.orchestrator.turn_tools import OFF_LIST
-    return [{k: v for k, v in m.items() if k not in (NATIVE, TAIL, OFF_LIST)} if isinstance(m, dict) else m
+    from server.orchestrator.turn_tools import TAGS
+    return [{k: v for k, v in m.items() if k not in (NATIVE, TAIL, *TAGS)} if isinstance(m, dict) else m
             for m in history or ()]
 
 
@@ -369,20 +370,23 @@ def watch(history, adapter) -> None:
         runtime.register_memory(personal_context.MemoryReadScope.from_context(ctx), refs)
 
 
-def marks(history, adapter) -> tuple[bool, bool, str]:
-    """(outside, off the list, the outside text) of the turns `expand` sends natively: a turn that sends one starts
-    as that turn ended (it carries what that turn took in: an attachment, a page, a card)."""
+def marks(history, adapter) -> tuple[bool, bool, bool, str]:
+    """(outside, took it in, off the list, the outside text) of the turns `expand` sends natively: a turn that sends one
+    starts marked when that turn ended so, and reads outside content again when that turn's own messages hold it (an
+    attachment, a page, a card). So while turns are sent natively the mark goes on, also from a turn that only followed;
+    that it ends with the replies of the turns that read (untrusted.FOLLOWED) holds where they are sent as text."""
     target = _provider_target(adapter)
-    outside = off_list = False
+    outside = took_in = off_list = False
     texts: list[str] = []
     for native, _items in _groups(history):
         if native is None or target is None or (native.get("protocol"), native.get("endpoint")) != target:
             continue
         if native.get("outside"):
             outside = True
+            took_in = took_in or bool(native.get("took_in", True))
             texts.append(json.dumps(native["messages"], ensure_ascii=False))
         off_list = off_list or bool(native.get("off_list"))
-    return outside, off_list, "\n".join(texts)
+    return outside, took_in, off_list, "\n".join(texts)
 
 
 # ── erase at rest ──────────────────────────────────────────────────────────────────────────────────────────────────

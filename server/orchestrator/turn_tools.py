@@ -14,9 +14,10 @@ import os
 import re
 
 OPEN, CLOSE = "<turn_tools>", "</turn_tools>"
-#: The turn read outside content (an attachment, OCR text, a job's result, a tool): always the block's last line. A
-#: turn whose history holds such a reply starts as having read outside content (`carried_outside`), and later code that
-#: asks whether the conversation has (skill_forge, v0.1.64 #472 R3) reads it here.
+#: The turn read outside content (an attachment, OCR text, a tool, or a result of one replayed to it): always the
+#: block's last line. A turn whose history holds such a reply starts marked (`carried_outside`), and its own reply has the
+#: line only if it read some too (`untrusted.FOLLOWED`). Later code that asks whether the conversation has (skill_forge,
+#: v0.1.64 #472 R3) reads it here.
 OUTSIDE = "- this turn read outside content"
 _RESULT_CHARS = 500
 _ARG_CHARS = 160
@@ -225,10 +226,11 @@ def _stored(body: str, tool: str, args: dict) -> str:
             f"to see them, {_again(tool, args)}] …\n{body[-tail:]}")
 
 
-def results(tool_trace: list[dict] | None, *, outside: bool = False) -> str | None:
+def results(tool_trace: list[dict] | None, *, outside: bool = False, read: bool | None = None) -> str | None:
     """What a turn's calls returned, for arslan_messages.tool_results (JSON), or None (no calls, or the switch off).
     Each call: its outcome line, the text the model was shown (None for a call not carried, or one past the turn's
-    cap: the oldest of the turn go first), and whether it came from outside."""
+    cap: the oldest of the turn go first), and whether it came from outside. `outside`: the turn was marked; `read`: it
+    read outside content (as `outside` unless said), which its line says (`OUTSIDE`)."""
     calls = [call for call in tool_trace or [] if isinstance(call, dict)]
     if not calls or not enabled():
         return None
@@ -238,9 +240,13 @@ def results(tool_trace: list[dict] | None, *, outside: bool = False) -> str | No
     def external(call) -> bool:
         result = call.get("result") if isinstance(call.get("result"), dict) else {}
         args = call.get("args") if isinstance(call.get("args"), dict) else {}
-        return result.get("external") is True or counts_as_external(str(call.get("tool") or "?"), args, result)
+        if result.get("external") is True:
+            return True
+        # one that never ran (the user said no) holds nothing from outside, as in `tool_loop._record_tool_result`
+        return result.get("executed") is not False and counts_as_external(str(call.get("tool") or "?"), args, result)
     # over every call of the turn, not only the lines kept (max review of #1302, P1-3)
-    outside = outside or any(external(call) for call in calls)
+    own = any(external(call) for call in calls)
+    read, outside = own or (outside if read is None else read), own or outside
     rows: list[dict] = []
     room = STORED_TURN_CHARS
     for call in reversed(calls[:STORED_LINES]):
@@ -261,7 +267,7 @@ def results(tool_trace: list[dict] | None, *, outside: bool = False) -> str | No
         rows.append({"line": line, "tool": tool, "body": body, "outside": from_outside})
     rows.reverse()
     return json.dumps({"v": _RESULTS_VERSION, "calls": rows, "more": max(0, len(calls) - STORED_LINES),
-                       "outside": outside}, ensure_ascii=False)
+                       "outside": outside, "read": read}, ensure_ascii=False)
 
 
 def parsed(stored: str | None) -> list[dict] | None:
@@ -291,7 +297,7 @@ def render(stored: str, calls: list[dict] | None = None) -> str:
             lines.append(row["body"])
     if value.get("more"):
         lines.append(f"- … {value['more']} more tool calls")
-    if value.get("outside"):
+    if value.get("read", value.get("outside")):
         lines.append(OUTSIDE)
     return "\n".join([OPEN, *lines, CLOSE])
 
@@ -311,8 +317,30 @@ def carried_off_list(history) -> bool:
     return any(isinstance(item, dict) and item.get(OFF_LIST) for item in history or ())
 
 
+#: The tag of a replayed answer that carries a kept result of a marked turn: True when a kept one came from outside
+#: itself, False when they are only what local calls returned after it.
+REPLAYS = "_replays_outside"
+#: What `turn_replay.plain` takes off.
+TAGS = (OFF_LIST, REPLAYS)
+
+
+def keeps_outside(stored: str, rows: list[dict]) -> bool | None:
+    """`REPLAYS` for a stored answer with these rows; None when it carries nothing of a marked turn's."""
+    kept = [row for row in rows if row.get("body")]
+    return any(row.get("outside") for row in kept) if kept and json.loads(stored).get("outside") else None
+
+
+def replays_outside(history) -> bool:
+    return any(isinstance(item, dict) and item.get(REPLAYS) for item in history or ())
+
+
+def says_it_read(content) -> bool:
+    """Whether a reply's own block ends with the line that its turn read outside content."""
+    return str(content or "").endswith(f"\n{OUTSIDE}\n{CLOSE}")
+
+
 def carried_outside(history) -> list[str]:
-    """The history's replies of turns that read outside content, for the turn's own mark: by the last line of the
-    reply's own block (`OUTSIDE`), whichever of the turn's results are still replayed."""
-    return [str(item.get("content")) for item in history or () if isinstance(item, dict)
-            and item.get("role") == "assistant" and str(item.get("content") or "").endswith(f"\n{OUTSIDE}\n{CLOSE}")]
+    """The history's replies that mark the turn they are given to: of a turn that read outside content, whichever of its
+    results are still replayed, and one that still carries a result of any marked turn."""
+    return [str(item.get("content")) for item in history or () if isinstance(item, dict) and item.get("role") == "assistant"
+            and (REPLAYS in item or says_it_read(item.get("content")))]
