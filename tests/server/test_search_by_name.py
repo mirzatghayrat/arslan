@@ -60,6 +60,7 @@ def _paths(out):
     ("Invoice [2026] (1).pdf", "invoice [2026]"),
     ("what?.txt", "what?"),
     ("Q3:Q4 plan.txt", "q3/q4 plan"),                                            # the Finder shows this `:` as `/`
+    ("Q3\uff0fQ4 plan.txt", "q3*plan.txt"),
     ("STRASSE.txt", "stra\u00dfe"),
 ])
 async def test_a_name_is_found_however_it_is_typed(env, stored, typed):  # noqa: F811
@@ -68,6 +69,12 @@ async def test_a_name_is_found_however_it_is_typed(env, stored, typed):  # noqa:
     out = await _find(typed)
     assert [unicodedata.normalize("NFC", p) for p in _paths(out)] == [
         unicodedata.normalize("NFC", f"~/Documents/work/{stored}")], out
+
+
+async def test_a_pattern_with_a_space_is_one_name(env):  # noqa: F811
+    _put(env / "ws/Q3 Zubrimo deck.pptx")
+    _put(env / "ws/Zubrimo budget.xlsx")
+    assert _paths(await _find("Q3 Zubrimo*")) == ["~/ws/Q3 Zubrimo deck.pptx"]
 
 
 async def test_words_with_a_slash_are_a_part_of_the_path(env):  # noqa: F811
@@ -302,12 +309,13 @@ async def test_a_link_is_named_and_not_followed(env, tmp_path, monkeypatch):  # 
     (env / "ws/link out").symlink_to(tmp_path / "outside")
     (env / "ws/link file").symlink_to(tmp_path / "outside/link target.txt")
     (env / "ws/link in").symlink_to(env / "Documents/inner")
+    (env / "ws/link near").symlink_to(env / "Documents/inner/deep.txt")
     (env / "ws/link loop").symlink_to(env / "ws")
     (env / "ws/link own").symlink_to(env / "own")
     (env / "ws/link gone").symlink_to(env / "nothing here")
     out = await _find("*", path="~/ws")
     links = {e["path"]: (e["type"], e["size"]) for e in out["entries"] if "link" in e["path"]}
-    assert links == {f"~/ws/link {n}": ("link", None) for n in ("out", "file", "in", "loop", "gone")}, out
+    assert links == {f"~/ws/link {n}": ("link", None) for n in ("out", "file", "in", "near", "loop", "gone")}, out
     assert "outside" not in json.dumps(out) and "deep.txt" not in json.dumps(out)
     everywhere = await _find("target")
     assert _paths(everywhere) == []
@@ -327,6 +335,22 @@ async def test_a_folder_swapped_for_a_link_on_the_way_is_not_followed(env, tmp_p
     monkeypatch.setattr(file_tools.os, "open", swap)
     out = await _find("marker", path="~/ws")
     assert done and "stolen" not in json.dumps(out), out
+
+
+async def test_a_folder_moved_out_and_linked_to_is_not_followed(env, tmp_path, monkeypatch):  # noqa: F811
+    """The same folder by its identity, but reached through a link and no longer in a readable folder."""
+    _put(env / "ws/sub/marker.txt")
+    real, done = os.open, []
+
+    def swap(path, *a, **k):
+        if str(path).endswith("/ws/sub") and not done:
+            done.append(1)
+            (env / "ws/sub").rename(tmp_path / "moved out")
+            (env / "ws/sub").symlink_to(tmp_path / "moved out")
+        return real(path, *a, **k)
+    monkeypatch.setattr(file_tools.os, "open", swap)
+    out = await _find("marker", path="~/ws")
+    assert done and _paths(out) == [], out
 
 
 async def test_a_folder_swapped_for_another_folder_is_not_read(env, monkeypatch):  # noqa: F811
@@ -401,6 +425,15 @@ async def test_out_of_time_it_names_what_it_did_not_reach(env, monkeypatch):  # 
     assert "~/ws/a deck.txt" in _paths(out)                                       # the nearest folders first
     assert out["note"].startswith("Not looked in: part of ~/ws, ~/Desktop, ~/Documents (out of time: pass path "
                                   "to look there); hidden"), out["note"]
+
+
+async def test_the_nearest_folders_are_looked_in_first(env, monkeypatch):  # noqa: F811
+    for near in ("a", "b", "c"):
+        (env / "ws" / near / "deep/deeper").mkdir(parents=True)
+    opened = _watch_scandir(monkeypatch)
+    await _find("x", path="~/ws")
+    depths = [p.count("/") for p in opened]
+    assert len(depths) == 10 and depths == sorted(depths), opened
 
 
 async def test_a_folder_already_looked_through_is_not_called_unreached(env, monkeypatch):  # noqa: F811
@@ -510,7 +543,7 @@ async def test_a_text_that_is_nowhere_but_is_in_names_says_how_to_ask_for_them(e
 async def test_ripgreps_list_makes_no_second_walk_for_names(env, tmp_path, monkeypatch):  # noqa: F811
     from tests.server.test_file_tools_tilde_search import _fake_rg
     _put(env / "ws/zubrimo.txt", "zip")
-    rg = _fake_rg(tmp_path, [])
+    rg = _fake_rg(tmp_path, ["./zubrimo.txt"])              # listed, and changed before it is read here
     monkeypatch.setattr(file_tools, "_rg_binary", lambda: rg)
     out = await file_tools.SearchFilesExecutor().execute({"query": "zubrimo"})
     assert out["matches"] == [] and out["note"] == "searched only ~/ws; pass path to search elsewhere."
