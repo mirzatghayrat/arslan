@@ -694,7 +694,8 @@ async def _run_tool(tool_key, args, assistant_content, turn: ToolTurn) -> dict:
     if isinstance(live, dict):
         return live
 
-    # v0.1.69 (rule 3): nothing starts beside a command this conversation runs alone; said before any card.
+    # v0.1.69 (rule 3): what doesn't start beside a command this conversation runs is refused before any card; which
+    # kind a command is, its own gate knows, and refuses it there.
     # S5a: plan mode runs reads only, before any card or file I/O.
     from server.services import background_tasks, permissions
     refusal = (background_tasks.beside(tool_key, conversation_id)

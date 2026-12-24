@@ -33,18 +33,37 @@ model.
    command, measured before it is fixed (start at 30 seconds).
 2. **`timeout_s` becomes a limit, where the model gave one.** New: a command that was handed back is stopped, with
    its output kept, at the `timeout_s` the model gave, and so is one started with `run_in_background`. A command
-   started without one has no limit, as a moved command has none today, but for the kinds that run alone (rule 3).
+   started without one has no limit, as a moved command has none today, but for the three kinds of rule 3.
 3. **Every kind is handed back.** For the kinds that are held today, the permission's life is tied to the command
    and ends with it, and nothing else starts in that conversation while such a command runs. Each reason in code
    is read before its kind is changed. Where one cannot be made safe, that kind gets a hard cap at which it is
    stopped with its output, and section 5 names it. A command Arslan cannot read is to be solved and not capped:
    a long script is what people run.
-   As built: three kinds run alone (a command that may change the repository's settings, one that opens an app's own
-   folder, and one Arslan cannot read), and each is stopped an hour after its start or at an earlier `timeout_s`; the
-   hand-back says so, with the reason. For the first two the hour is the design: what a click opened does not outlive
-   the reason for the click. For a command Arslan cannot read it is only the bound it had before, kept because it
-   loses nothing, and it is not settled: the first real command of his that dies at that hour, or a run of the release
-   gate that shows one, reopens it.
+   As built: there are three such kinds (a command that may change the repository's settings, one that opens an app's
+   own folder, and one Arslan cannot read), and each is stopped an hour after its start or at an earlier `timeout_s`;
+   the hand-back says so, with the reason. For the first two the hour is the design: what a click opened does not
+   outlive the reason for the click. For a command Arslan cannot read it is only the bound it had before, kept because
+   it loses nothing, and it is not settled: the first real command of his that dies at that hour, or a run of the
+   release gate that shows one, reopens it.
+   The first two run alone: nothing else starts beside them, and neither starts while one of the three runs, which is
+   said before any card. Beside a command Arslan cannot read, other commands (a second one it cannot read too) and the
+   file tools start, and nothing else does (`BESIDE_UNREAD` in `server/services/background_tasks.py`, a list of what is
+   allowed, so a tool added later is refused until someone has looked at it). The reason for that kind is narrow: it
+   reaches every port on this Mac but the ones Arslan had open when it started, so nothing that may make Arslan open
+   another starts beside it. A command and a file tool open none. The port of the proxy that commands go online through
+   is there before such a command starts, a second command gets a token of its own and not a port, and the proxy does
+   not move to another port while one runs. What a command itself listens on adds nothing: it could always be started
+   first, and the command Arslan cannot read after it.
+   The ports Arslan's own process opens, each on 127.0.0.1 only. The rule is kept for each conversation and a port is
+   there for the whole Mac, so another conversation may open one meanwhile, as before:
+   - the app's own server (`packaging/server_entry.py:667`), there before any command, so closed to each of them. Its
+     API and its WebSockets ask for the access token (`server/auth.py:51`);
+   - the commands' proxy (`server/services/sandbox_proxy.py:463`). It asks for the token of a running command and serves
+     only that command's own processes (`net_policy.owns`);
+   - a browser's tunnel, one for each browser (`server/services/browser_proxy.py:414`). It serves only the processes of
+     the browser it was opened for (`_from_its_browser`);
+   - the callback of a sign-in the user started in Settings or Capabilities (`server/mcp/oauth_loopback.py:97`), open
+     for one answer and three minutes at most. The code it takes is of use only with that sign-in's own PKCE secret.
 4. **Waiting is one step.** The process tool gets a wait on a handle, itself capped (100 seconds), so that a build the
    model wants to see finish costs one step per cap and never a loop of asking. An end that only a wait saw is told by
    that turn's answer; if the turn ends without one, the end is posted in the conversation once, and wakes no turn.
@@ -77,7 +96,9 @@ three waits.
 - A command that can be moved and runs for minutes hands back at the wait; three of them in one reply cost three
   waits.
 - One test for each kind of rule 3: handed back at the wait, or stopped at its named cap; the permission it
-  carried is gone when it ends, and nothing else ran beside it.
+  carried is gone when it ends, and nothing ran beside it but what its kind lets start.
+- Every tool is allowed beside a command Arslan cannot read or knowingly refused, and one in neither list fails the
+  test. Starting a command of any kind, or a file tool, opens no port in Arslan's process.
 - A command with `timeout_s` given is stopped at it after a hand-back, with its output; one without is not.
 - A wait on a handle returns when the command ends or at its cap, as one step.
 - The announcement of rule 5 arrives once. The line of rule 6 is there for a command still running and for one

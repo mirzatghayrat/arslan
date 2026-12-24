@@ -299,7 +299,7 @@ async def test_a_command_that_began_alone_during_its_card_keeps_it_from_starting
         task = background_tasks.begin("git config", conversation_id=CONV, cwd="/", run_id=None, unattended=False,
                                       background=False)
         task.alone, task.future = "git_config", asyncio.get_running_loop().create_future()
-        background_tasks._alone[CONV] = task
+        background_tasks._alone[task.id] = task
         return True, ""
 
     async def port():

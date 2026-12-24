@@ -16,24 +16,27 @@ is bookkeeping: an id, a bounded log on disk, a life limit, a stop, the list the
 ends.
 
 Life (Claude Code's numbers): a task of a chat turn has no time limit but the `timeout_s` the model gave it, counted
-from its start (v0.1.69; its output is kept), and the hour of one that runs alone (below); it runs until it ends, the
+from its start (v0.1.69; its output is kept), and the hour of the three kinds below; it runs until it ends, the
 user or the model stops it, its conversation is deleted, or Arslan quits. One started or handed back where nobody sent
 the turn (a background job, the turn an earlier task's end woke, a scheduled run) is unattended: it stops 30 min after
 it started in the background (for one handed back, 30 min after that). Ending a chat-started task posts one note in
 its conversation and, when nothing else runs there, wakes one turn to look at it; an unattended one posts its note and
 wakes nothing, so a woken turn can't keep a command alive by starting it again.
 
-Handed back, and alone (v0.1.69, rule 3): three kinds were held until their limit, because what each names outlived
-the call. Now it is the command's and ends with it: its profile, proxy token and process group are its own, and the
-whole group is ended when its shell ends, is stopped or reaches a limit (`terminal_exec._execute`). While one runs,
-nothing else starts in its conversation (`beside`), as nothing did while it was held, and it is stopped after an hour
-(`ALONE_LIFE_S`), as long as it could be held before; for a command Arslan can't fully read that is today's bound, not
-settled for good:
+Handed back, with a rule on what starts beside it (v0.1.69, rule 3): three kinds were held until their limit, because
+what each names outlived the call. Now it is the command's and ends with it: its profile, proxy token and process group
+are its own, and the whole group is ended when its shell ends, is stopped or reaches a limit (`terminal_exec._execute`).
+It is stopped after an hour (`ALONE_LIFE_S`), as long as it could be held before; for a command Arslan can't fully read
+that is today's bound, not settled for good. Two run alone: nothing else starts in their conversation (`beside`), as
+nothing did while they were held, and neither starts while one of the three runs:
 - a command under the `git_config` permission (HR-1b): it may write the repository's settings, which another command
   would run git under; nothing is put back;
-- a command Arslan can't read (#1149): it reaches loopback, but for the ports Arslan had open when it started, so no
-  tool that opens one (a browser, a server) starts beside it, and what it started never outlives it;
 - a command under a once-only app-data grant (SBX-5b): the folder is open to it alone.
+The third is a command Arslan can't read (#1149): it reaches loopback, but for the ports Arslan had open when it
+started, so nothing that may make Arslan open one starts beside it, and what it started never outlives it. Commands and
+the file tools open none (`BESIDE_UNREAD`): Arslan's proxy is there before such a command starts and stays where it is
+while one runs (`sandbox_proxy.port`), so they start beside it, a second one it can't read included. What a command
+itself listens on was always in reach of the next one.
 
 `verify` (`project_verify.run`) is handed back, read, waited for, stopped and ended as a command is, by the same
 functions: its task carries what its call says of the run (`Task.about`) and tells its end in the call's own words
@@ -233,7 +236,7 @@ class Task:
     note: str | None = None          # HR-1's git note and the network-off one (`fixed_told`): in the end note
     left_note: str | None = None     # #1275: what its command left holding its output or running (`left_told`)
     left: dict = field(default_factory=dict, repr=False)        # the same, read as it was stopped: no result says it
-    alone: str | None = None         # why nothing else starts in its conversation while it runs (a key of `ALONE`)
+    alone: str | None = None         # why not everything starts in its conversation while it runs (a key of `ALONE`)
     erased: bool = False             # its run's details were erased: nothing it says names its command or its output
     group_started: float | None = None
     cursor: int = 0
@@ -314,15 +317,18 @@ def _added(task: Task) -> dict:
 _tasks: dict[str, Task] = {}
 #: The commands whose call still waits for them: on record, for a crash, and in no list.
 _in_call: dict[str, Task] = {}
-#: Rule 3: the command each conversation runs alone, from its launch (in the foreground too) to its end.
+#: Rule 3: the commands of the kinds of `ALONE`, from their launch (in the foreground too) to their end.
 _alone: dict[str, Task] = {}
-#: Why, as the refused call is told.
+#: Why other work waits for them, as the refused call is told.
 ALONE = {"git_config": "it may change the repository's settings",
          "unread": "Arslan can't fully read it",
          "app_data": "an app's private folder is open to it"}
 #: What starts nothing, so it goes on beside such a command: waiting for it, reading files, Arslan's own state.
 STARTS_NOTHING = frozenset({"process", "read_file", "list_dir", "my_status", "background_status", "update_plan",
                             "ask_user_choice", "find_tools"})
+#: What starts beside a command Arslan can't read, and beside no other kind: none of these makes Arslan open a port. A
+#: list of what is allowed, so any other tool, one added later too, is refused.
+BESIDE_UNREAD = frozenset({"run_command", "search_files", "write_file", "edit_file", "move_to_trash", "attach_file"})
 #: What a foreground call's result says beside the output, given by `process read` and `wait` once it has ended.
 OUTCOME = ("exit_code", "error", "code", "note", "sandbox_denied", "git_config_note", "network_note",
            "output_held", "left_running", "left_running_more", "left_check", "net_refused")
@@ -335,7 +341,7 @@ _written: tuple[Path, str] | None = None
 #: Stopped with its conversation, or with the turn an undo takes back: nobody is left to tell.
 SILENT = ("conversation", "undo")
 #: How a command on record ended.
-ENDED = ("state", "stopped_by", "exit_code", "ended", "limit_s", "hour", "life_s", "left_note")
+ENDED = ("state", "stopped_by", "exit_code", "ended", "limit_s", "hour", "alone", "life_s", "left_note")
 
 
 def _record_file() -> Path:
@@ -573,17 +579,28 @@ def kept_from_background() -> str | None:
     return None
 
 
-def beside(tool: str, conversation_id: str | None) -> dict | None:
-    """Rule 3: the refusal of `tool` while this conversation runs a command alone, or None. Asked before any card, and
-    again as the call starts (`tool_execute`, `RunCommandExecutor`), with nothing awaited between that and the
-    start."""
-    task = _alone.get(conversation_id or "")
-    if task is None or tool in STARTS_NOTHING or task.future is None or task.future.done():
+def beside(tool: str, conversation_id: str | None, kind: str | None = None) -> dict | None:
+    """Rule 3: the refusal of `tool` while a command of the kinds of `ALONE` runs in this conversation, or None. Asked
+    before any card, and again as the call starts (`tool_execute`, `RunCommandExecutor`), with nothing awaited between
+    that and the start. `kind`, of a command about to run: as the call carries it, or as the gate knows it earlier."""
+    running = [task for task in _alone.values() if conversation_id and task.conversation_id == conversation_id
+               and task.future is not None and not task.future.done()]
+    if not running or tool in STARTS_NOTHING:
         return None
+    full = next((task for task in running if task.alone != "unread"), None)
+    kind = (kind or _alone_for()) if tool == "run_command" else None
+    if full is None and tool in BESIDE_UNREAD and kind in (None, "unread"):
+        return None
+    which, are, them = _which(full or running[0]), "is", "it"
+    if full is None and len(running) > 1:
+        which, are, them = " and ".join(map(_which, running)), "are", "them"
+    why = (f"and while it does nothing else starts in this conversation, because {ALONE[full.alone]}" if full else
+           f"and this command has to run alone, because {ALONE[kind]}" if kind in ALONE else
+           f"and beside {them} only commands and the file tools start in this conversation, because Arslan can't fully "
+           f"read {them}")
     return {"ok": False, "executed": False, "external": False, "code": "command_running",
-            "error": f"not started: {_which(task)} is still running, and while it does nothing else starts in this "
-                     f"conversation, because {ALONE[task.alone]}. Look at it with the process tool, or stop it there "
-                     "if it isn't needed; then call this again."}
+            "error": f"not started: {which} {are} still running, {why}. Look at {them} with the process tool, or stop "
+                     f"{them} there if {'it' if them == 'it' else 'they'} {are}n't needed; then call this again."}
 
 
 def started_result(task: Task, *, wait: int, moved: bool) -> dict:
@@ -611,7 +628,9 @@ def started_result(task: Task, *, wait: int, moved: bool) -> dict:
         so_far = task.log.memory().decode("utf-8", errors="ignore")[-READ_CHARS:]
     head = (f"The command hasn't finished after {wait} s. It is still running, in the background, as {task.id}."
             if moved else f"Started in the background as {task.id}.")
-    alone = (f" It runs alone: nothing else starts in this conversation until it ends, because {ALONE[task.alone]}."
+    alone = (f" While it runs, other commands and the file tools still start in this conversation, and nothing else "
+             f"does, because {ALONE['unread']}." if task.alone == "unread" else
+             f" It runs alone: nothing else starts in this conversation until it ends, because {ALONE[task.alone]}."
              if task.alone else "")
     life = (f" It is stopped {_duration(task.limit_s)} after its start, so split work that takes longer."
             if task.hour else
@@ -691,9 +710,8 @@ def launch(task: Task, start) -> asyncio.Future:
         _in_call[task.id] = task
         _write_records()
     if task.alone and task.conversation_id:
-        _alone[task.conversation_id] = task
-        task.future.add_done_callback(lambda _f: _alone.pop(task.conversation_id, None)
-                                      if _alone.get(task.conversation_id) is task else None)
+        _alone[task.id] = task
+        task.future.add_done_callback(lambda _f: _alone.pop(task.id, None))
     task.future.add_done_callback(lambda _f: _call_over(task))
     return task.future
 
@@ -1055,8 +1073,8 @@ def how_it_ended(task: Task) -> str:
     if task.state == "stopped":
         return f"{_who_stopped(task)} after {ran}"
     if task.state == "time_limit" and task.hour:
-        return (f"it was stopped at its time limit ({_duration(task.limit_s)}), which every command that runs alone "
-                "has")
+        which = "Arslan can't fully read" if task.alone == "unread" else "that runs alone"
+        return f"it was stopped at its time limit ({_duration(task.limit_s)}), which every command {which} has"
     if task.state == "time_limit" and task.limit_s:
         return f"it was stopped at its time limit, {_given(task, 'it was given')} ({_duration(task.limit_s)})"
     if task.state == "time_limit":

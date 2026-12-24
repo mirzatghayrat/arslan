@@ -435,6 +435,26 @@ def _git_config_request(why: str = ""):
         model_title="Let git update this repository's settings (git_config) in this conversation?", why=why)
 
 
+async def _has_to_run_alone(d: _Draft, args: dict, conversation_id: str | None) -> dict | None:
+    """v0.1.69 (rule 3): a command under the git_config permission, or with an app's folder to open once, doesn't start
+    beside one Arslan can't read. The refusal comes before any card here, and again as the command starts
+    (`background_tasks.beside`), or None."""
+    from server.services import background_jobs, background_tasks, permissions
+    refused = background_tasks.beside("run_command", conversation_id, "git_config")
+    if refused is None or not d.confined or d.run_outside or d.wants_out:       # nothing runs, or it has neither there
+        return None
+    if args.get("git_config") is True:
+        return refused
+    if args.get("app_data_once") is not None:
+        return background_tasks.beside("run_command", conversation_id, "app_data")
+    try:
+        stored = await permissions.standing(_git_config_request(), permissions.Context(
+            conversation_id, job_id=background_jobs._inside_job.get()))
+    except Exception:  # noqa: BLE001 — as `_git_config` reads it: no grant, so the command isn't under it
+        stored = None
+    return refused if stored is not None else None
+
+
 async def _git_config(args: dict, conversation_id: str | None) -> bool | dict:
     """HR-1b: whether this command runs under the git_config grant (stored: every sandboxed command, no card; a failed
     lookup is none), or the refusal the model reads. Otherwise only `git_config: true` with a why asks: one card."""
@@ -664,6 +684,9 @@ async def _stages(args: dict, turn: ToolTurn, mode: str) -> dict | CommandPlan:
     if planned is not None:
         return planned
     refused = await _where_it_runs(draft, args, turn.conversation_id)
+    if refused is not None:
+        return refused
+    refused = await _has_to_run_alone(draft, args, turn.conversation_id)
     if refused is not None:
         return refused
     refused = await _card(draft, args, turn.confirm_command, turn.conversation_id)

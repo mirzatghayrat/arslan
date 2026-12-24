@@ -741,6 +741,11 @@ def note_reached(run: Run, host: str) -> None:
     run.reached.add(normalize(host) or host.lower())
 
 
+def unread_runs() -> bool:
+    """Whether a command Arslan can't read is running now, in any conversation."""
+    return any(run.unread for run in _runs.values())
+
+
 def run_for(token: str | None) -> Run | None:
     return _runs.get(token) if token else None
 
