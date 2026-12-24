@@ -100,9 +100,8 @@ bound, and the test that keeps the list from growing.** A command holds it thirt
 click is outside this: that time is his, and the loop's clock stands still for it. The list is `HOLDS_LONGER`
 (`server/registry/tool_time.py`), with the reason for each entry and what removes it.
 
-One thing the sentence does not cover, found while this was built and open: what the loop answers itself, with no
-tool behind it, has no limit. Those only read or change what Arslan holds, but for one: a proposal to add a
-capability installs, starts and tries a program inside its call, which can take minutes.
+It covers what the loop answers itself too, with no tool behind it. Those only read or change what Arslan holds, but
+for one, a proposal to add a capability, which is under the same clock and handed back (section 6).
 
 A known fault beside it, on the list for later: a command on another machine is cut at the loop's short default
 before its own limit is reached.
@@ -117,3 +116,22 @@ minutes, and every figure in it from a command that finished that day. If one of
 not released as final. In the same three runs it is counted how often a command died at a limit the model gave it
 or at the hour of rule 3, and how often a tool other than a command held the model. What nobody can promise is a
 model's single choice; the three rules are there so that a poor one costs a minute and is seen.
+
+## 6. Adding a capability is handed back (for the builder)
+
+A proposal to add a capability waits for his click, and from his yes on it installs, scans, starts and tries a
+program. That now runs as a command does: after the same wait the call returns the handle, `process` lists it, reads
+it, waits for it and stops it, and its end is told once. What is asked, checked, pinned and recorded is unchanged.
+
+- **What comes before the card** (fetching, locking, the license, the known vulnerabilities) has 100 s, so that time
+  is left in the call after it. Past that nothing is asked and nothing is added. A runtime that was being downloaded
+  goes on downloading, so the next proposal finds it.
+- **Whole or not at all.** The capability is on record as unfinished before anything of it is written, and one last
+  commit makes it finished and switches it on. Until then it is off, no switch turns it on, and the model isn't
+  offered it. A plugin's parts all wait for the plugin's last commit. A stop, a quit, an error or a deleted
+  conversation takes everything away again; after a crash the next start does, before any server starts.
+- **One of each at a time.** A second proposal for what is being added now, in whatever version, is refused, before
+  its card and again after it. Different ones go in side by side.
+- **What is said.** The window says "Adding" where it says "Still running" of a command, and its end is the line a
+  capability has when it is added in its call. The model is told that it isn't available yet, and the turn's tools
+  are read again when it is. After a crash it is said whether it was added.

@@ -45,9 +45,10 @@ async def adding(frames, tmp_path, monkeypatch):  # noqa: F811
             "answer": {"approved": True, "call_id": "cap-x", "keys": {"EXCEL_TOKEN": KEY}, "folders": []}}
     here["at"]["trial"] = here["go"].wait
     capability_search.remember(CONV, {"candidates": [copy.deepcopy(CAND), copy.deepcopy(OTHER)]})
-    run_registry.attach_sink(CONV, here["frames"].append)
+    run_registry.attach_sink(CONV, sink := here["frames"].append)
     yield here
-    run_registry.detach_sink(CONV, here["frames"].append)
+    here["go"].set()
+    run_registry.detach_sink(CONV, sink)
 
 
 def _asks(here):
@@ -66,7 +67,7 @@ def _asks(here):
 
 async def _turn(here, model, **kw) -> dict:
     return await turn(model, tools=("propose_capability", "process", "run_command"), confirm_command=_asks(here),
-                      emit=here["frames"].append, **kw)
+                      **{"emit": here["frames"].append, **kw})
 
 
 async def _reply(here, model) -> None:
@@ -74,7 +75,7 @@ async def _reply(here, model) -> None:
     from server.services import host_run
 
     async def body(emit):
-        out = await _turn(here, model)
+        out = await _turn(here, model, emit=emit)
         emit({"type": "stream_end", "message_id": await memory.add_message(CONV, "arslan", out["final"])})
         return out["final"]
     await host_run.execute(CONV, "question", lambda _e: None, body)
@@ -115,7 +116,7 @@ async def test_one_that_takes_longer_is_handed_back_and_is_not_there_yet(adding)
     assert time.monotonic() - began < 6 and len(adding["cards"]) == 1
     [result] = results(out, "propose_capability")
     assert (result["ok"], result["background_task"], result["state"], result["adding"]) == (
-        True, "b1", "running", "excel-mcp-server")
+        True, "b1", "running", NAME)
     assert "isn't available yet" in result["note"] and "don't propose it again" in result["note"]
     assert "installed" not in result and "refresh" not in result and "log" not in result
     [row] = background_tasks.listed(CONV)["tasks"]
@@ -161,7 +162,8 @@ async def test_its_end_is_told_once_with_what_the_windows_line_shows(adding, wir
     assert "output" not in end["content"] and "log" not in end["content"]
     shown = end["background_end"]
     assert (shown["state"], shown["exit_code"], shown["log"]) == ("exited", 0, None)
-    assert shown["capability"] == {"state": "on", "name": "excel-mcp-server", "tools": 1}
+    [source] = await _all(db_session.AsyncSessionLocal, CapabilitySource)
+    assert shown["capability"] == {"state": "on", "source_id": source.id, "name": "excel-mcp-server", "tools": 1}
     assert _shown(adding) == [] and await line() == [] and wired["woken"] == ["b1"]
     async with db_session.AsyncSessionLocal() as db:
         from sqlalchemy import select
@@ -280,7 +282,9 @@ async def test_one_that_was_in_when_the_server_died_is_told_as_added(adding, mon
         await _start()
         [end] = await ends()
         assert f"Adding b1 (`{NAME}`): it was added, tested and switched on" in end["content"]
-        assert end["background_end"]["capability"] == {"state": "on", "name": "excel-mcp-server", "tools": 1}
+        [source] = await _all(db_session.AsyncSessionLocal, CapabilitySource)
+        assert end["background_end"]["capability"] == {"state": "on", "source_id": source.id,
+                                                       "name": "excel-mcp-server", "tools": 1}
         assert await line() == []
     assert await _before_or_finished(db_session.AsyncSessionLocal)
 
@@ -290,7 +294,9 @@ async def test_erasing_the_runs_details_takes_its_words_and_leaves_the_capabilit
     task = background_tasks.get("b1")
     await run_redact.redact_run(task.run_id)
     adding["go"].set()
-    await _ended("b1")
+    await asyncio.wait({task.future})
+    await asyncio.wait({task.ender})                    # then it leaves the list, with its words
+    assert background_tasks.get("b1") is None
     assert "excel" not in json.dumps([await ws_arslan._history(CONV), record()], default=str)
     assert await _before_or_finished(db_session.AsyncSessionLocal)
 

@@ -472,7 +472,10 @@ async def switch(key: str, on: bool) -> None:
     if (server := _server_id(key)) is not None:
         if not any(s["id"] == server for s in await mcp_service.list_servers()):
             raise NotSwitchable(key)
-        await mcp_service.set_host_allowed(server, on)
+        try:
+            await mcp_service.set_host_allowed(server, on)
+        except ValueError as exc:               # gone meanwhile, or still being added
+            raise NotSwitchable(key) from exc
         return
     if key.startswith("skill:"):
         from server.db.models import SkillPack

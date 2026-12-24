@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from server.db.models import CapabilitySource, MCPServer, SkillPack
 from server.mcp import discovery
 from server.mcp.supervisor import StartResult, supervisor
-from server.services import (agent_skills, capability_flow, capability_install, capability_scan, mcp_service,
+from server.services import (agent_skills, capability_flow, capability_install, capability_scan, mcp_service, osv_check,
                              plugin_package, skill_import)
 from tests.server import test_cap7b_plugin_package as cap7b
 from tests.server.test_cap7b_plugin_package import installs, repo  # noqa: F401 — fixtures
@@ -59,6 +59,9 @@ def stand_ins(tmp_path, monkeypatch) -> dict:
     async def restart(server_id):
         await reached("trial")
         return StartResult("ready", tools=[{"name": "read"}], tool_count=1)
+    async def not_checked(cand, prepared):
+        return {"state": "not_checked", "why": "osv_did_not_answer"}
+    monkeypatch.setattr(osv_check, "check", not_checked)
     monkeypatch.setattr(capability_install, "source_license", license_)
     monkeypatch.setattr(capability_install, "lock_pypi", lock)
     monkeypatch.setattr(capability_install, "install_pypi", step)
@@ -159,14 +162,15 @@ async def test_the_trials_own_listing_is_pinned_while_it_is_unfinished(execution
     assert seen == [True]
 
 
-async def test_one_removed_while_it_is_tried_stays_removed(execution_db, world):
+@pytest.mark.parametrize("what", ["capability", "server"])
+async def test_one_removed_while_it_is_tried_stays_removed(execution_db, world, what):
     async def take():
         [row] = await _all(execution_db, CapabilitySource)
-        await capability_install.remove(row.id)
+        await (capability_install.remove(row.id) if what == "capability" else mcp_service.delete_server(row.mcp_server_id))
     world["trial"] = take
     out = await _server()
-    assert out["state"] == "failed" and await _all(execution_db, MCPServer) == []
-    assert [row.state for row in await _all(execution_db, CapabilitySource)] == ["removed"]
+    assert out["state"] == "failed" and out["code"] == "removed"
+    assert await _before_or_finished(execution_db) is False
 
 
 # ── a stop ──────────────────────────────────────────────────────────────────────────────────────────────────────────

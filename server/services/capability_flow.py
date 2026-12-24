@@ -252,6 +252,7 @@ async def _try(c: dict, row: CapabilitySource) -> dict:
     test = await test_mcp(row.id)
     # A plugin's connection waits for the rest of it: its last commit switches them on together
     if not await _finish(row.id, test, on=plugin_package.parent_of(c.get("id")) is None):
+        await capability_install.undo(row.id)       # its server went meanwhile: so does the rest of it
         return {"state": "failed", "stage": "install", "code": "removed", "source_id": row.id}
     if test.get("needs_sign_in"):
         return {"state": "needs_sign_in", "source_id": row.id, "scan": scan}
@@ -369,7 +370,7 @@ def _busy(cand: dict) -> dict | None:
     task = _adding.get(_key(cand))
     if task is None or task.future is None or task.future.done():
         return None
-    return {"ok": False, "code": "being_added", "background_task": task.id,
+    return {"ok": False, "code": "being_added",
             "error": f"not started: it is being added already, as {task.id}",
             "note": "Nothing more is needed: the user said yes to it. If it was started in this conversation, wait for it "
                     "with the process tool; don't propose it again."}
@@ -553,8 +554,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
 
 def _task(cand: dict, conversation_id: str | None) -> background_tasks.Task:
     from server.services import execution_context, tool_outputs
-    name = " ".join(filter(None, (outside_label(cand.get("name")),      # a skill's version is a commit
-                                  outside_label(cand.get("version"), 12 if cand["kind"] == "skill" else 40))))
+    name = background_tasks.named(cand.get("name"), cand.get("version"), cand["kind"])
     task = background_tasks.begin(name, conversation_id=tool_outputs.conversation.get() or conversation_id, cwd="",
                                   run_id=execution_context.current_run_id(), unattended=False, background=False)
     task.tool, task.source_id = "propose_capability", uuid.uuid4().hex

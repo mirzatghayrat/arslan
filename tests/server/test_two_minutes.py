@@ -1,4 +1,4 @@
-"""v0.1.69, docs/specs/2026-12-23-slow-commands.md, section 6: nothing holds the model longer than two minutes of its
+"""v0.1.69, docs/specs/2026-12-23-slow-commands.md, section 5: nothing holds the model longer than two minutes of its
 own work, but the tools on one short list.
 
 The clock runs through the loop's own `_run_tool` and the two real askers' wait, on a clock that jumps
@@ -23,10 +23,10 @@ from tests.server.jumping_clock import clock  # noqa: F401 — a fixture
 
 # ── the list, and every tool the loop can call ──────────────────────────────────────────────────────────────────────
 
-#: The third way a tool reaches the loop: the loop answers these itself, with no executor, so nothing here cuts them.
-#: All but one only read or change what Arslan has in memory or in its database, some after a card. The one is
-#: `propose_capability`, which installs, starts and tries a program inside its call, for minutes: a finding of this
-#: cut, open, in section 5 of the page.
+#: The third way a tool reaches the loop: the loop answers these itself, with no executor. All but one only read or
+#: change what Arslan has in memory or in its database, some after a card. The one is `propose_capability`, which
+#: installs, starts and tries a program: it is under the same clock (below) and handed back
+#: (tests/server/test_capability_handed_back.py).
 ANSWERED_BY_THE_LOOP = {"escalate", "find_tools", "use_tool", "ask_user_choice", "update_plan", "propose_plan_change",
                         "propose_capability", "create_skill", "import_memories"}
 LISTED = {"browser_open", "browser_look", "browser_back", "browser_click", "browser_type", "browser_select",
@@ -76,6 +76,26 @@ async def test_every_way_a_tool_reaches_the_loop_is_walked():
     assert await resolve_executor("a tool nobody knows") is None
     host = {tool.name for tool in tool_defs.TOOLS if tool.host}
     assert host <= ANSWERED_BY_THE_LOOP
+
+
+async def test_a_proposal_that_hangs_is_cut_as_a_tool_is(clock, monkeypatch, caplog):  # noqa: F811
+    """The one that works for long among those the loop answers itself. A card's time isn't its own."""
+    from server.services import capability_flow
+    from tests.server.test_slow_commands import Model, results, turn
+    steps = []
+
+    async def hangs(args, *, conversation_id, ask, emit):
+        with execution_budget.paused():
+            await asyncio.sleep(1500)
+        steps.append(clock())
+        await asyncio.sleep(10_000)
+    monkeypatch.setattr(capability_flow, "propose", hangs)
+    with caplog.at_level(logging.ERROR):
+        out = await turn(Model([("propose_capability", {"candidate_id": "x", "why": "y"})]),
+                         tools=("propose_capability",))
+    [result] = results(out, "propose_capability")
+    assert result["ok"] is False and result["code"] == "time_limit" and "nothing was added" in result["error"]
+    assert 1500 <= steps[0] < 1502 and 119 <= clock() - steps[0] <= 121 and "propose_capability hung" in caplog.text
 
 
 def test_the_walk_names_each_fault():

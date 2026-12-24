@@ -497,7 +497,7 @@ async def _tell_left(row: dict) -> None:
             ArslanMessage.conversation_id == conversation_id, ArslanMessage.background_end.is_not(None)))).scalars()
         if not any(_same(json.loads(end), row) for end in ends):
             try:
-                await _post(task, ended_note(task), tail="")
+                await _post(task, ended_note(task), tail=None if task.adds else "")
             except MemoryError as exc:
                 if exc.code != "conversation_deleted":
                     raise
@@ -506,11 +506,20 @@ async def _tell_left(row: dict) -> None:
             await db.commit()
 
 
+def named(name: str | None, version: str | None, kind: str) -> str:
+    """A capability as its line and Arslan's words name it: letters, digits and `._/ -` alone, since the name is its
+    publisher's. A skill's version is a commit."""
+    from server.services.capability_flow import outside_label
+    return " ".join(filter(None, (outside_label(name), outside_label(version, 12 if kind == "skill" else 40))))
+
+
 async def _tell_added(db, task: Task, source_id: str) -> None:
     """How an installation the last start left ended: by its row, once what was unfinished has been undone."""
     from server.db.models import CapabilitySource
     task.tool = "propose_capability"
     source = await db.get(CapabilitySource, source_id)
+    if source is not None and not task.command:         # its turn has no steps, or no longer calls it unfinished
+        task.command = named(source.name, source.version, source.kind)
     if source is not None and source.state == "installed":
         test = source.test or {}
         waits = bool(test.get("needs_sign_in"))
@@ -519,7 +528,7 @@ async def _tell_added(db, task: Task, source_id: str) -> None:
         task.capability = {"state": "needs_sign_in" if waits else "on", "source_id": source_id, "name": source.name,
                            "tools": len(test.get("tools") or [])}
     elif task.state == "exited" and task.exit_code:
-        task.outcome = {"error": (source.error if source is not None else None) or "it did not pass"}
+        task.outcome = {"error": "it did not pass", "detail": source.error if source is not None else None}
     elif task.stopped_by == "app_gone":
         task.stopped_by = "next_start"
 
@@ -1006,7 +1015,7 @@ def _how_adding_ended(task: Task) -> str:
         return "Arslan stopped while it was being added, and nothing was added"
     if task.state == "stopped":
         return f"{_who_stopped(task)} after {ran}, and nothing was added"
-    return f"it couldn't be added, after {ran}, and nothing of it stays"
+    return f"it couldn't be added, after {ran}, and it isn't on"
 
 
 def _who_stopped(task: Task) -> str:
@@ -1328,6 +1337,8 @@ def read(task: Task) -> dict:
     """What it printed since this conversation's last read, at most READ_CHARS (repeats folded), with its state, and
     once it has ended what a call that saw its end returns (`OUTCOME`)."""
     from server.services import execution_context, terminal_exec
+    if task.adds:
+        return _read_adding(task)
     out = {"id": task.id, "state": task.state, "command": task.summary,
            "log": str(task.log.path) if task.log.path is not None else None, **task.facts}
     if task.state not in ACTIVE:
@@ -1335,11 +1346,6 @@ def read(task: Task) -> dict:
         out |= {"ended": how_it_ended(task), **task.outcome}
         if task.outcome.pop("net_refused", None):       # for one card (`tool_execute`), as after a foreground run
             out |= {"net_refused_by": task.command, "net_unread": task.alone == "unread"}
-    if task.adds:
-        if task.state in ACTIVE:
-            return out | {"note": "It is still being added, and isn't available yet."}
-        return {key: value for key, value in out.items() if key not in ("installed", "added", "log", "sandbox", *(
-            _said_outside(task)))} | {"output": _words(task)}
     path = task.log.path
     if path is None:
         # #1275: its log couldn't be written; what it printed is kept in memory (its head and its end), as the moved
@@ -1372,6 +1378,19 @@ def read(task: Task) -> dict:
         out["more"] = (f"its log reached its {LOG_CAP_BYTES // (1024 * 1024)} MiB cap: its last "
                        f"{TAIL_BYTES // (1024 * 1024)} MiB is added when it ends")
     return out
+
+
+def _read_adding(task: Task) -> dict:
+    """The same of an installation: what its call would have said, with the words from outside in `output`, which is
+    framed (`untrusted._background`)."""
+    from server.services import execution_context
+    out = {"id": task.id, "state": task.state, "adding": task.summary}
+    if task.state in ACTIVE:
+        return out | {"note": "It is still being added, and isn't available yet."}
+    task.heard.add(execution_context.current_run_id())
+    outside = _said_outside(task)
+    said = {key: value for key, value in task.outcome.items() if key not in ("installed", "added", *outside)}
+    return out | {"ended": how_it_ended(task), **said, "output": _words(task)}
 
 
 def _reset_for_tests() -> None:
