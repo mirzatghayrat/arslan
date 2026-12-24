@@ -65,6 +65,10 @@ import { composerDrafts, getAttachmentDraft, discardComposerDraft } from '../lib
 import { rowsBeforeMessages, withRowsBefore } from './cards/placement';
 import { useCardRecords } from '../stores/cardRecords';
 import ClarifyOptionsCard from './ClarifyOptionsCard';
+import { CardLookScope, type CardLook } from './kit/cardLook';
+
+/** A card that is a message of the conversation, in the conversation's card shape; its keys are as they were. */
+const CHAT_CARD: CardLook = { look: 'step', keys: true };
 
 /** A message that renders as an Arslan reply with its footer row; the other Arslan entries return a card or a line. */
 const hasReplyFooter = (m: Message) => m.sender === 'arslan' && !!m.process && m.id !== '__streaming__'
@@ -641,7 +645,8 @@ export default function OrchestratorChat({
               onSend={sendMessage ? (line) => sendMessage(line) : undefined} />;
             if (msg.backgroundEnd) return <BackgroundEndLine key={msg.id} end={msg.backgroundEnd} />;
             if (msg.capabilityResult) return <CapabilityResultLine key={msg.id} result={msg.capabilityResult} />;
-            if (msg.planProposal) return <PlanProposalCard key={msg.id} projectId={msg.planProposal.projectId} proposal={msg.planProposal} />;
+            if (msg.planProposal) return <CardLookScope key={msg.id} value={CHAT_CARD}><PlanProposalCard projectId={msg.planProposal.projectId}
+              proposal={msg.planProposal} /></CardLookScope>;
             if (msg.sandboxCard) return <SandboxCard key={msg.id} card={msg.sandboxCard} />;
             if (msg.learned) return learnedInFooter.has(msg.id) ? null : <div key={msg.id}><LearnedLine id={msg.learned.id}
               text={msg.text} status={msg.learned.status} notInEffect={msg.learned.notInEffect} /></div>;

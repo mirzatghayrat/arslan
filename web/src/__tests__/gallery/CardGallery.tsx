@@ -4,6 +4,9 @@ import { CardLookScope } from "../../components/kit/cardLook";
 import ActionApprovalCard from "../../components/ActionApprovalCard";
 import ClarifyOptionsCard from "../../components/ClarifyOptionsCard";
 import EnrollNodeCard from "../../components/EnrollNodeCard";
+import SandboxCard from "../../components/SandboxCard";
+import PlanProposalCard from "../../components/projects/PlanProposalCard";
+import type { PlanProposal } from "../../api/projects";
 import RunCommandCard from "../../components/RunCommandCard";
 import ScheduleGrantCard from "../../components/ScheduleGrantCard";
 import WorkspaceWriteCard from "../../components/WorkspaceWriteCard";
@@ -80,11 +83,16 @@ export default function CardGallery() {
       pushed_days: 30, runtime: "uv", runtime_download: null, remote_host: null, network: false, folders: [], why: "The bill is a scan", retry: "",
       keys: [{ name: "PDF_TOOLS_KEY", secret: true, required: true, description: "" }] }} />,
   ];
-  // `&question`: the card that asks for a choice, waiting and answered.
+  // `&question`: the cards that are messages of the conversation: a choice (waiting, answered), the sandbox's two, a changed plan.
   const ask = { question: zh ? "这份报告给谁看？" : "Who is this report for?", onPick: noop, options: zh
     ? [{ label: "给老板", hint: "一页，只写结论" }, { label: "给自己", hint: "把算法也写上" }, { label: "给客户", hint: "不写内部的数字" }]
     : [{ label: "My boss", hint: "One page, conclusions only" }, { label: "Myself", hint: "With the method" }, { label: "A client", hint: "Without internal numbers" }] };
-  const question = [<LiveQuestion key="live" {...ask} />, <ClarifyOptionsCard key="done" {...ask} answered />];
+  const question = [<LiveQuestion key="live" {...ask} />, <ClarifyOptionsCard key="done" {...ask} answered />,
+    <SandboxCard key="cert" card={{ cardId: "q1", kind: "certificates", state: "open" }} />,
+    <SandboxCard key="lan" card={{ cardId: "q2", kind: "lan_device", host: "nas.local", addresses: ["192.168.1.20"], state: "open" }} />,
+    <PlanProposalCard key="plan" projectId="q3" proposal={{ id: "q4", cleared: 4, reason: zh ? "登录比预想的难，先放一放。" : "Sign-in is harder than expected, so it waits.",
+      diff: zh ? [{ op: "add", level: "统计页", band: "doing" }, { op: "remove", level: "登录" }, { op: "change", level: "设置页", added: ["能改时长"], removed: [], band: null }]
+        : [{ op: "add", level: "Stats page", band: "doing" }, { op: "remove", level: "Sign-in" }, { op: "change", level: "Settings page", added: ["Change the length"], removed: [], band: null }] } as PlanProposal} />];
   const narrow = location.hash.includes("&narrow");
   return (
     <div data-testid="gallery-asks" className={`min-h-screen bg-background p-6 font-sans text-foreground ${narrow ? "w-[392px]" : "columns-[560px] gap-6"}`}>
