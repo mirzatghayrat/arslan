@@ -319,6 +319,34 @@ describe("the main conversation's composer", () => {
   });
 });
 
+describe("a question card's answers", () => {
+  const card = () => mount([{ ...said("")[0], id: "42", sender: "arslan",
+    clarifyOptions: { question: "Which one?", options: [{ label: "Short" }, { label: "Long" }] } } as unknown as Message]);
+  const own = () => screen.getByTestId("clarify-own");
+  afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+  it("words of his own say how they came in, apart from what the composer holds", async () => {
+    const u = userEvent.setup();
+    card();
+    await u.click(box());
+    await u.paste("later");
+    await u.type(own(), "both, see ");
+    await u.paste("this");
+    await u.keyboard("{Enter}");
+    expect(onSendMessage.mock.calls).toEqual([["both, see this", undefined, { fromClarify: true, cameIn: { came_in: "mixed", pasted_at: [[10, 14]] } }]]);
+    await u.type(box(), "{Enter}");
+    expect(reported()).toBe("pasted");
+  });
+
+  it("an option is Arslan's text and says nothing", async () => {
+    const u = userEvent.setup();
+    card();
+    await u.type(own(), "bo");
+    await u.click(screen.getAllByTestId("clarify-option")[1]!);
+    expect(onSendMessage.mock.calls).toEqual([["Long", undefined, { fromClarify: true }]]);
+  });
+});
+
 describe("a side chat's composer", () => {
   const chat = { conversation_id: "side-1", parent_id: "c1", branch_message_id: 42, outside_at_start: false,
     created_at: "2026-11-15T10:00:00", message_count: 0, last_at: null } as SideChat;

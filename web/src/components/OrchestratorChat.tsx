@@ -666,12 +666,12 @@ export default function OrchestratorChat({
                     question={co.question}
                     options={co.options}
                     answered={co.answered}
-                    onPick={(label) => {
+                    onPick={(text, cameIn) => {
                       useArslanStore.getState().markClarifyAnswered(Number(msg.id));
                       // fromClarify: answering Arslan's own question is not
                       // "moving on", so it must not implicitly decline the
                       // spawn invite sitting beside it.
-                      sendMessage?.(label, undefined, { fromClarify: true });
+                      sendMessage?.(text, undefined, { fromClarify: true, ...(cameIn && { cameIn }) });
                     }}
                   />
                 </div>
