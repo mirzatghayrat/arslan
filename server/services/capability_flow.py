@@ -534,14 +534,15 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
                            "name": cand["name"], "tools": len(result.get("tools") or [])}
         return _answer(cand, result)
 
-    _adding[_key(cand)] = task
+    wait, key = executors._wait_seconds(execution_budget.current()), _key(cand)
+    _adding[key] = task
     try:
-        out = await background_tasks.run(task, add, wait=executors._wait_seconds(execution_budget.current()))
+        out = await background_tasks.run(task, add, wait=wait)
     except BaseException:
         _discard(ready)                         # stopped before it took what was prepared
         raise
     finally:
-        task.future.add_done_callback(lambda _done: _adding.pop(_key(cand), None))
+        task.future.add_done_callback(lambda _done: _adding.pop(key, None) if _adding.get(key) is task else None)
     if task.background_at is None:
         emit({"type": "capability_result", "call_id": decision.get("call_id"), **task.capability})
     else:                                       # its end is told as a command's is, with the window's line about it

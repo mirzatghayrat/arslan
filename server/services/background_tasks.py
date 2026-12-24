@@ -520,15 +520,25 @@ async def _tell_added(db, task: Task, source_id: str) -> None:
     source = await db.get(CapabilitySource, source_id)
     if source is not None and not task.command:         # its turn has no steps, or no longer calls it unfinished
         task.command = named(source.name, source.version, source.kind)
-    if source is not None and source.state == "installed":
-        test = source.test or {}
+    test = (source.test if source is not None else None) or {}
+    stopped = source is not None and source.state == "installed" and bool(test.get("stopped"))
+    if source is not None and source.state == "installed" and not stopped:
+        from server.services import plugin_package
+        parts = await plugin_package._children(source_id) if source.kind == "plugin" else []
         waits = bool(test.get("needs_sign_in"))
         task.state, task.stopped_by, task.exit_code = "exited", None, 0
         task.outcome = {"needs_sign_in": True} if waits else {}
         task.capability = {"state": "needs_sign_in" if waits else "on", "source_id": source_id, "name": source.name,
-                           "tools": len(test.get("tools") or [])}
-    elif task.state == "exited" and task.exit_code:
-        task.outcome = {"error": "it did not pass", "detail": source.error if source is not None else None}
+                           "tools": sum(len((each or {}).get("tools") or []) for each in (test, *(p.test for p in parts)))}
+    elif stopped or (task.state == "exited" and task.exit_code) or (
+            source is not None and source.state == "failed" and source.error != "interrupted"):
+        # In, but a connection's tools changed meanwhile; or tried, and not passed
+        why = source.error if source is not None else None
+        task.state, task.stopped_by, task.exit_code = "exited", None, 1
+        task.outcome = {"error": "it did not pass" + (" (tools_changed)" if stopped else ""), "detail": why}
+        task.capability = {"state": "stopped" if stopped else "failed", "source_id": source_id, "stage": "install",
+                           "tools": 0, **({"name": source.name, "detail": why} if source is not None else
+                                          {"name": task.command, "code": "skill_import"})}      # only a skill leaves none
     elif task.stopped_by == "app_gone":
         task.stopped_by = "next_start"
 
@@ -589,7 +599,7 @@ def started_result(task: Task, *, wait: int, moved: bool) -> dict:
                         "isn't available yet. Don't say it is added, and don't propose it again. If the next step needs "
                         "it, wait for it with the process tool (action wait); you'll get a message when it ends. "
                         "Stopping it (action stop) adds nothing.",
-                "summary": f"adding `{brief(task.command)}` in the background ({task.id})"}
+                "summary": f"adding a capability in the background ({task.id})"}
     so_far = ""
     if moved and task.log.path is not None and task.log.path.is_file():
         try:
@@ -679,6 +689,10 @@ def launch(task: Task, start) -> asyncio.Future:
         return await start()
 
     task.future = asyncio.ensure_future(body())
+    if task.adds:                       # from the start: a remote server and a skill start no program (`spawned`)
+        task.in_call = True
+        _in_call[task.id] = task
+        _write_records()
     if task.alone and task.conversation_id:
         _alone[task.conversation_id] = task
         task.future.add_done_callback(lambda _f: _alone.pop(task.conversation_id, None)
@@ -1099,9 +1113,11 @@ def left_told(result: dict, *, logged: bool) -> str | None:
     return " ".join(told) or None
 
 
-def ended_note(task: Task) -> str:
+def ended_note(task: Task, *, named: bool = True) -> str:
+    """`named`: with an installation's name, which its publisher wrote: in what the window shows, and in what is framed
+    whole (`_post`), never in Arslan's own words to the model."""
     if task.adds:
-        return f"Adding {_which(task)}: {how_it_ended(task)}." + (f" {ERASED}" if task.erased else "")
+        return f"Adding {_which(task) if named else task.id}: {how_it_ended(task)}." + (f" {ERASED}" if task.erased else "")
     if task.erased:
         return f"Background command {task.id}: {how_it_ended(task)}. {ERASED}"
     whole = "Its whole output" if task.ended is not None else "What it printed until then"
@@ -1193,6 +1209,8 @@ async def _wake(task: Task, note: str) -> None:
     end is, already."""
     from server.services import background_jobs, runtime_messages
     tail = _tail(task)
+    if task.adds:
+        note, tail = ended_note(task, named=False), f"adding: {task.summary}\n{tail}".strip()
     if tail:
         note = f"{note}\n\nIts last lines:\n{_framed(task, tail)}"
     try:
@@ -1311,12 +1329,15 @@ def announce(conversation_id: str | None, run_id: int | None = None, *, since: f
         ran = time.time() - task.started
         if task.run_id not in (None, run_id) and run_registry.get(task.run_id) is not None:
             continue
-        which = f"{'Adding' if task.adds else 'Command'} {_which(task)}"
+        # An installation by its handle alone: its name is its publisher's
+        which = f"Adding {task.id}" if task.adds else f"Command {_which(task)}"
         if task.state not in ACTIVE:
             unread = since is not None and (task.said_at is None or task.said_at >= since)
             if unread and run_id not in task.heard and task.stopped_by not in SILENT:
                 task.heard.add(run_id)
-                said.append(f"{which} isn't running any more: {how_it_ended(task)}. Read what it printed "
+                said.append(f"{which} has ended: {how_it_ended(task)}. Read it (process, action read) for what it is "
+                            "and what came of it before you say how it went." if task.adds else
+                            f"{which} isn't running any more: {how_it_ended(task)}. Read what it printed "
                             "(process, action read) before you say how it went.")
             continue
         if task.announced or task.state != "running" or ran < ANNOUNCE_S:
