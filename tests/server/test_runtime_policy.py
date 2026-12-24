@@ -361,6 +361,20 @@ def test_another_calls_success_forgets_nothing():
     assert policy.stopped_by == "no_progress_failures"
 
 
+def test_a_success_forgets_its_own_failures_and_no_other_calls():
+    """Both calls have failed when one succeeds."""
+    policy = ProgressPolicy()
+    a, b = ({"path": name, "content": "x"} for name in "ab")
+    refused = {"ok": False, "error": "changed since", "code": "changed_file"}
+    for args in (a, a, b):
+        policy.observe("write_file", args, refused)
+    policy.observe("write_file", b, {"ok": True, "path": "b"}, acts=True)
+    policy.observe("write_file", b, refused)
+    assert policy.count == 1 and not policy.stopped
+    policy.observe("write_file", a, refused)
+    assert policy.count == 3 and policy.stopped_by == "no_progress_failures"
+
+
 def test_every_failure_of_the_call_is_forgotten_whatever_it_said():
     policy, args = ProgressPolicy(), {"command": "make"}
     for said in ("one", "two"):

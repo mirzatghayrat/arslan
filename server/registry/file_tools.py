@@ -252,7 +252,7 @@ _NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW
 
 
 class NotAsRead(Exception):
-    """The file isn't the version this conversation last read. Nothing is written."""
+    """The file isn't one this conversation was shown, as it is now and to its end. Nothing is written."""
 
     def __init__(self, rel: str, code: str, error: str):
         super().__init__(f"{rel} {error}")
@@ -263,10 +263,10 @@ def _refused_unread(exc: NotAsRead) -> dict:
     return {"ok": False, "executed": False, "code": exc.code, "error": str(exc)}
 
 
-def _check_as_read(folder: int, path: Path, seen: str | None, edit: bool) -> None:
-    """NotAsRead unless the file now at `path`, in the open folder `folder`, is the version `seen` (`last_read.last`; for
-    edit_file, the version its text was taken from). No file there is a new file, but for an edit; an empty one that
-    was never read has nothing to lose. `seen` None: nothing to compare with."""
+def _check_as_read(folder: int, path: Path, seen: last_read.Seen | None, edit: bool) -> None:
+    """NotAsRead unless the file now at `path`, in the open folder `folder`, is the version in `seen`, shown to its end
+    (`last_read.last`; for edit_file, the version its text was taken from). No file there is a new file, but for an edit;
+    an empty one that was never read has nothing to lose. `seen` None: nothing to compare with."""
     if seen is None:
         return
     name = path.name
@@ -286,21 +286,31 @@ def _check_as_read(folder: int, path: Path, seen: str | None, edit: bool) -> Non
         if not stat.S_ISREG(st.st_mode):
             raise NotAsRead(name, "unread_file", "isn't a file, so nothing was written over it. read_file won't open "
                                                  "it either: use another name.")
-        if (seen == last_read.NEVER and st.st_size == 0) or last_read.version(fd) == seen:
+        if seen == last_read.NEVER and st.st_size == 0:
+            return
+        if (same := last_read.version(fd) == seen.version) and seen.whole:
             return
     finally:
         os.close(fd)
     if seen == last_read.NEVER:
         raise NotAsRead(name, "unread_file", "already exists and this conversation hasn't read it, so nothing was "
-                                             "written. Read it with read_file first, then make your change; or use a "
-                                             "new file name.")
+                                             "written. Read it to its end with read_file first, then write it; or change "
+                                             "a part of it with edit_file, or use a new file name.")
+    if same:
+        far = f"to line {seen.shown} of its {seen.of}" if seen.shown else f"none of its {seen.of} lines from the start"
+        on = ("the next line is longer than read_file shows, so change a part of the file with edit_file, or use a "
+              "command or a new file name" if seen.long else
+              f"read it to its end with read_file ({f'offset {seen.shown} goes on' if seen.shown else 'without offset'}), "
+              "then write it; or change a part of it with edit_file")
+        raise NotAsRead(name, "unread_file", f"was shown to this conversation only in part, {far}, so nothing was "
+                                             f"written: {on}.")
     raise NotAsRead(name, "changed_file", "changed while the edit was being made, so nothing was written. Read it again "
                                           "with read_file, then make your change." if edit else
-                    "has changed since this conversation last read it, so nothing was written. Read it again with "
-                    "read_file, keep what changed, then make your change.")
+                    "has changed since this conversation last read it, so nothing was written. Read it to its end again "
+                    "with read_file, keep what changed, then write it; or change a part of it with edit_file.")
 
 
-def _check_now(pin: root_pin.Pin, path: Path, seen: str | None) -> None:
+def _check_now(pin: root_pin.Pin, path: Path, seen: last_read.Seen | None) -> None:
     """`_check_as_read` before anything is asked, saved or made. A folder that isn't there yet, or can't be opened, is the
     write's own to answer for."""
     try:
@@ -335,7 +345,7 @@ async def not_as_read(args: dict, run_later: Path | None = None) -> dict | None:
 
 
 def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok: Path | None = None,
-                  walk_root: Path | None = None, app_data_ok: Path | None = None, *, seen: str | None = None,
+                  walk_root: Path | None = None, app_data_ok: Path | None = None, *, seen: last_read.Seen | None = None,
                   edit: bool = False) -> str:
     """0.1.62 F4b (R1): write `text` to `path` without following a link out of the workspace.
 
@@ -595,10 +605,11 @@ def _json_chars(text: str) -> int:
     return len(json.dumps(text, ensure_ascii=False)) - 2
 
 
-def _pages_read(text: str, start: int, limit: int | None, about: dict) -> dict:
+def _pages_read(text: str, start: int, limit: int | None, about: dict) -> tuple[dict, tuple[int, int, int, bool]]:
     """read_file's result for the lines from `start` (from 0), `limit` of them: as many whole lines as one result holds
     for this turn's model, so the result isn't cut again on its way there (`tool_loop`). `pages_read` says which part of
-    how much it is, and is there exactly when something was left out. The room is counted as the JSON it is sent as."""
+    how much it is, and is there exactly when something was left out. The room is counted as the JSON it is sent as.
+    And the lines it shows whole, as `last_read.note` takes them."""
     from server.orchestrator import context_window
     room = context_window.current().result_chars - len(json.dumps(about, ensure_ascii=False)) - 300     # `pages_read`
     lines = text.splitlines(keepends=True)
@@ -626,7 +637,20 @@ def _pages_read(text: str, start: int, limit: int | None, about: dict) -> dict:
     if end < count:
         part += f"; offset {end} goes on"
     cut = long or end < count
-    return {**about, **({"pages_read": part} if start or cut else {}), "content": "".join(shown), "truncated": cut}
+    return ({**about, **({"pages_read": part} if start or cut else {}), "content": "".join(shown), "truncated": cut},
+            (start, end - long, count, long))
+
+
+def _shown_after(seen: last_read.Seen, text: str, updated: str) -> tuple[int, int, int, bool]:
+    """The lines a conversation that was shown a part of `text` has been shown of `updated`, its own edit of it. An edit
+    past them, or one that reaches past them, shows it nothing of what lies between."""
+    old, new = text.splitlines(), updated.splitlines()
+    first = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+    most = min(len(old), len(new)) - first
+    tail = next((i for i in range(most) if old[-1 - i] != new[-1 - i]), most)
+    if len(old) - tail <= seen.shown:                               # the edit is inside what was shown
+        return 0, seen.shown + len(new) - len(old), len(new), seen.long
+    return 0, min(seen.shown, first), len(new), seen.long and first >= seen.shown
 
 
 def _line_of(text: str, at: int, start: int = 0) -> int:
@@ -969,8 +993,8 @@ def _touch_rules(path: Path) -> None:
     folder_rules.note_touch(ctx.conversation_id if ctx is not None else None, path)
 
 
-_CHANGED_SINCE = ("The file changed since this conversation read it from the start: read it from the start again, without "
-                  "offset or limit, before you rely on the rest of it or write it whole.")
+_CHANGED_SINCE = ("The file changed since this conversation last read it: read it from the start to its end before you rely "
+                  "on what you saw of it before, or write it whole.")
 
 
 class ReadFileExecutor:
@@ -980,9 +1004,8 @@ class ReadFileExecutor:
     async def execute(self, args: dict) -> dict:
         seen: list = []
         result = await self._read(args, seen)
-        # A part, a picture or "a binary file" counts as read: the conversation knows what is there, and asking for more
-        # than read_file gives would leave it no way on. Not a later part of a file that changed since it was read from
-        # the start (`_read` takes it back): what changed may be in a part already read.
+        # With the lines a text's part showed: the version counts as read once its end was. A picture or "a binary file"
+        # does at once: read_file gives no more of it.
         if result.get("ok") and seen:
             last_read.note(*seen)
         return result
@@ -1068,14 +1091,13 @@ class ReadFileExecutor:
                 (limit is not None and (type(limit) is not int or limit < 1)):
             return {"ok": False, "error": "offset must be an integer >= 0 and limit an integer >= 1"}
         shown = {"ok": True, "path": rel, **about}
-        if (offset or limit) and last_read.last(path) not in (None, last_read.NEVER, seen[1]):
-            told = {**shown, "note": f"{about['note']} {_CHANGED_SINCE}" if "note" in about else _CHANGED_SINCE}
-            part = await asyncio.to_thread(_pages_read, text, offset or 0, limit, told)
-            if "pages_read" in part:
-                seen.clear()
-                return part
         # off the loop: the lines of the whole file are counted
-        return await asyncio.to_thread(_pages_read, text, offset or 0, limit, shown)
+        part, lines = await asyncio.to_thread(_pages_read, text, offset or 0, limit, shown)
+        if "pages_read" in part and (before := last_read.last(path)) and before.version not in ("", seen[1]):
+            told = {**shown, "note": f"{about['note']} {_CHANGED_SINCE}" if "note" in about else _CHANGED_SINCE}
+            part, lines = await asyncio.to_thread(_pages_read, text, offset or 0, limit, told)
+        seen += lines
+        return part
 
 
 def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set, apps: list[Path]) -> dict | None:
@@ -1686,9 +1708,9 @@ class EditFileExecutor:
         # An `old_string` that appears exactly once is text this conversation was shown (by read_file, a command, a search,
         # an attachment), and every other byte stays: so an edit is made in a file that changed since, or was never read.
         # Neither then counts as read (below): write_file would replace what the model hasn't seen.
-        known = now[0] == seen
+        known = seen is not None and now[0] == seen.version
         changed = {"note": "The file had changed since this conversation last read it. Read it again before you rely on "
-                           "the rest of it."} if seen and not known else {}
+                           "the rest of it."} if seen and seen.version and not known else {}
         # #1317 review: read as read_file shows it (the file's own encoding; a byte no codec reads as its marker) and
         # written back the same way, so every byte outside the edit stays as it was.
         text, about, found = _decoded(raw, raw[:_SNIFF_BYTES])
@@ -1748,9 +1770,11 @@ class EditFileExecutor:
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         artifact = _snapshot_write(root, path, data) if keep else None    # #1113: never a credential file's copy
         try:
-            left = _write_inside(pin, path, data, approved, walk, other_app, seen=now[0], edit=True)
+            left = _write_inside(pin, path, data, approved, walk, other_app, seen=last_read.Seen(now[0]),
+                                 edit=True)
             if known:
-                last_read.note(path, left)
+                last_read.note(path, left, *(() if seen.whole else await asyncio.to_thread(
+                    _shown_after, seen, text, updated)))
         except NotAsRead as exc:
             return _refused_unread(exc)
         except (PathEscape, SecretFile) as exc:

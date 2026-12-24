@@ -70,7 +70,7 @@ async def test_a_masked_file_shows_no_lines(ws):  # noqa: F811
 async def test_a_refused_write_says_what_to_do_and_the_next_steps_work(ws):  # noqa: F811
     with chat():
         refused = await write("notes.md", "x")
-        assert "Read it with read_file first" in refused["error"]
+        assert "Read it to its end with read_file first" in refused["error"]
         await read("notes.md")
         assert (await write("notes.md", "x"))["ok"]
 

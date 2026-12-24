@@ -175,13 +175,6 @@ async def test_a_change_far_into_a_file_is_seen(ws):  # noqa: F811
         assert (await write("long.txt", "x"))["code"] == "changed_file"
 
 
-async def test_a_part_counts_as_read(ws):  # noqa: F811
-    (ws / "long.txt").write_text("line\n" * 5000)
-    with chat():
-        assert (await read("long.txt", offset=10, limit=2))["ok"]
-        assert (await write("long.txt", "short\n"))["ok"]
-
-
 async def test_a_read_that_failed_doesnt_count(ws):  # noqa: F811
     text = (ws / "notes.md").read_text()
     with chat():
@@ -329,7 +322,7 @@ def test_the_records_are_bounded(tmp_path, monkeypatch):
     with chat():
         for name in "abcad":
             last_read.note(tmp_path / name, name)
-        assert [last_read.last(tmp_path / name) for name in "abcd"] == ["a", "", "c", "d"]    # the oldest goes first
+        assert [last_read.last(tmp_path / name).version for name in "abcd"] == ["a", "", "c", "d"]    # the oldest goes first
     for name in ("two", "three"):
         with chat(name):
             last_read.note(tmp_path / "a", "v")
@@ -400,7 +393,7 @@ async def test_a_masked_file_keeps_its_own_refusal(ws, asked):  # noqa: F811
 
 # ── the file changed between two parts of a read ─────────────────────────────
 
-CHANGED = "changed since this conversation read it from the start"
+CHANGED = "changed since this conversation last read it"
 
 
 async def _to_the_end(path, part):
@@ -421,10 +414,12 @@ async def test_a_change_behind_the_part_being_read_is_told_and_his_line_stays(ws
         first = await read("long.txt")
         (ws / "long.txt").write_bytes(his)
         rest, said = await _to_the_end("long.txt", first)
-        assert len(said) >= 2 and all(note.count(CHANGED) == 1 and "\n" not in note for note in said), said
+        assert len(said) >= 2 and said[0].count(CHANGED) == 1 and "\n" not in said[0] and not any(said[1:]), said
         whole = first["content"] + rest
         assert "HIS WORDS" not in whole
-        left_alone(await write("long.txt", whole.replace("line 500 ", "line 500 mine ")), ws / "long.txt", his.decode())
+        refused = await write("long.txt", whole.replace("line 500 ", "line 500 mine "))
+        left_alone(refused, ws / "long.txt", his.decode(), "unread_file")
+        assert "none of its 600 lines from the start" in refused["error"] and "without offset" in refused["error"]
         assert (ws / "long.txt").read_bytes() == his
         # read from the start, it is known again, and its further parts say nothing
         first = await read("long.txt")
@@ -444,7 +439,7 @@ async def test_after_a_refusal_a_small_part_doesnt_open_the_way(ws, part):  # no
         (ws / "s.txt").write_text(his)
         left_alone(await write("s.txt", "x"), ws / "s.txt", his)
         assert (await read("s.txt", **part))["note"].count(CHANGED) == 1
-        left_alone(await write("s.txt", whole.replace("line 55\n", "mine\n")), ws / "s.txt", his)
+        left_alone(await write("s.txt", whole.replace("line 55\n", "mine\n")), ws / "s.txt", his, "unread_file")
         assert (ws / "s.txt").read_bytes() == his.encode()
 
 
@@ -466,7 +461,7 @@ async def test_lines_removed_at_the_top_between_two_parts_are_told(ws):  # noqa:
         (ws / "l.txt").write_text("".join(lines[10:]))
         second = await read("l.txt", offset=first["content"].count("\n"))
         assert second["note"].count(CHANGED) == 1
-        left_alone(await write("l.txt", "x"), ws / "l.txt", "".join(lines[10:]))
+        left_alone(await write("l.txt", "x"), ws / "l.txt", "".join(lines[10:]), "unread_file")
 
 
 async def test_a_first_read_of_a_part_says_nothing_and_a_later_change_is_told(ws):  # noqa: F811
@@ -499,6 +494,122 @@ async def test_a_part_with_the_note_still_fits_one_result(ws):  # noqa: F811
         (ws / "l.txt").write_text("b line\n" * 5000)
         part = await read("l.txt", offset=10)
         assert CHANGED in part["note"] and "saved to" not in as_sent(part)
+
+
+# ── a long file counts as read once its end was shown ────────────────────────
+
+LINES = [f"line {i} {'x' * 40}\n" for i in range(600)]
+
+
+async def test_a_plain_read_cut_by_its_size_doesnt_open_the_way(ws):  # noqa: F811
+    """He changes line 500; the write is refused; the model reads again, is shown the first lines, and writes his away."""
+    old, his = "".join(LINES), "".join(LINES).replace("line 500 ", "line 500 HIS ")
+    (ws / "l.txt").write_text(old)
+    with chat():
+        first = await read("l.txt")
+        whole = first["content"] + (await _to_the_end("l.txt", first))[0]
+        assert whole == old
+        (ws / "l.txt").write_text(his)
+        left_alone(await write("l.txt", whole), ws / "l.txt", his)
+        again = await read("l.txt")
+        shown = again["content"].count("\n")
+        assert 100 < shown < 500 and again["note"].count(CHANGED) == 1
+        refused = await write("l.txt", whole)
+        left_alone(refused, ws / "l.txt", his, "unread_file")
+        assert f"only in part, to line {shown} of its 600" in refused["error"]
+        assert f"read it to its end with read_file (offset {shown} goes on)" in refused["error"]
+        assert "edit_file" in refused["error"]
+        rest, _ = await _to_the_end("l.txt", again)
+        assert "HIS" in rest and (await write("l.txt", again["content"] + rest))["ok"]
+
+
+async def test_the_same_without_a_change_of_his(ws):  # noqa: F811
+    (ws / "l.txt").write_text("".join(LINES))
+    with chat():
+        first = await read("l.txt")
+        left_alone(await write("l.txt", first["content"]), ws / "l.txt", "".join(LINES), "unread_file")
+        assert (await edit("l.txt", "line 3 ", "line three "))["ok"]                        # the short way, at any time
+
+
+@pytest.mark.parametrize("parts, opens", [
+    ([(0, 40), (40, 60)], True), ([(0, 50), (30, 70)], True), ([(0, 100)], True), ([(0, 60), (0, 10), (60, 40)], True),
+    ([(40, 60), (0, 40)], False), ([(0, 40), (41, 59)], False), ([(99, 1)], False), ([(0, 99)], False),
+    ([(40, 60), (0, 40), (40, 60)], True)])
+async def test_parts_count_as_they_join_from_the_start(ws, parts, opens):  # noqa: F811
+    (ws / "s.txt").write_text("".join(LINES[:100]))
+    with chat():
+        for offset, limit in parts:
+            assert (await read("s.txt", offset=offset, limit=limit))["ok"]
+        result = await write("s.txt", "x\n")
+        assert result.get("ok") is opens and result.get("code") == (None if opens else "unread_file")
+
+
+async def test_a_part_of_a_new_version_doesnt_move_the_old_line(ws):  # noqa: F811
+    old = "".join(LINES[:100])
+    his = old.replace("line 5 ", "line 5 HIS ")
+    (ws / "s.txt").write_text(old)
+    with chat():
+        await read("s.txt", limit=60)
+        (ws / "s.txt").write_text(his)
+        assert CHANGED in (await read("s.txt", offset=60))["note"]
+        left_alone(await write("s.txt", old), ws / "s.txt", his, "unread_file")
+        assert "note" not in await read("s.txt", limit=60)
+        left_alone(await write("s.txt", old), ws / "s.txt", his, "unread_file")
+        await read("s.txt", offset=60)
+        assert (await write("s.txt", his))["ok"]
+
+
+async def test_what_a_tool_wrote_stays_read_whatever_part_is_read_next(ws):  # noqa: F811
+    with chat():
+        assert (await write("new.txt", "".join(LINES)))["ok"]
+        await read("new.txt", offset=400, limit=2)
+        assert (await write("new.txt", "short\n"))["ok"]
+
+
+async def test_a_line_too_long_to_show_names_another_way(ws):  # noqa: F811
+    text = "a\n" + "w " * 30_000 + "HIS\nb\n"
+    (ws / "one.txt").write_text(text)
+    with chat():
+        for args in ({}, {"offset": 1}, {"offset": 2}):
+            await read("one.txt", **args)
+        refused = await write("one.txt", "x")
+        said = refused["error"]
+        assert refused["code"] == "unread_file" and (ws / "one.txt").read_text() == text
+        assert "to line 1 of its 3" in said and "the next line is longer than read_file shows" in said
+        assert "read it to its end" not in said                                   # it can't be
+        assert (await edit("one.txt", "b\n", "c\n"))["ok"]
+
+
+@pytest.mark.parametrize("old, new, shown", [
+    ("line 3 ", "one\ntwo\nline 3 ", 62), ("line 3 ", "LINE 3 ", 60), ("".join(LINES[10:20]), "", 50),
+    ("line 80 ", "a\nb\nline 80 ", 60), ("".join(LINES[55:65]), "", 55)],
+    ids=["longer", "same", "shorter", "past it", "across it"])
+async def test_an_edit_of_a_file_read_in_part_keeps_the_place(ws, old, new, shown):  # noqa: F811
+    """What the edit left counts as read whole only if it was before: the lines never shown still aren't."""
+    (ws / "s.txt").write_text("".join(LINES[:100]))
+    with chat():
+        await read("s.txt", limit=60)
+        assert (await edit("s.txt", old, new))["ok"]
+        now = (ws / "s.txt").read_text()
+        refused = await write("s.txt", "x")
+        left_alone(refused, ws / "s.txt", now, "unread_file")
+        assert f"to line {shown} of its {now.count(chr(10))}," in refused["error"]
+        assert "note" not in await read("s.txt", offset=shown)
+        assert (await write("s.txt", now))["ok"]
+
+
+async def test_the_file_swapped_for_a_link_to_another(ws):  # noqa: F811
+    old = "".join(LINES[:100])
+    his = old.replace("line 5 ", "line 5 HIS ")
+    (ws / "s.txt").write_text(old)
+    (ws / "t.txt").write_text(his)
+    with chat():
+        whole = (await read("s.txt"))["content"]
+        (ws / "s.txt").unlink()
+        (ws / "s.txt").symlink_to("t.txt")
+        assert (await write("s.txt", whole))["code"] == "unread_file"
+        await read("s.txt", offset=50, limit=5)
+        assert (await write("s.txt", whole))["code"] == "unread_file" and (ws / "t.txt").read_text() == his
 
 
 # ── a save between the version and the text ──────────────────────────────────

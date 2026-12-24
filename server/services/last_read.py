@@ -1,5 +1,6 @@
-"""Which version of each file a conversation last read, so write_file never replaces one it hasn't seen (another
-conversation's, or the user's own edit in between) and edit_file says when the file had changed.
+"""Which version of each file a conversation last read, and how far from its start, so write_file never replaces text it
+wasn't shown (another conversation's, the user's own edit in between, or the end of a long file read in part) and
+edit_file says when the file had changed.
 
 A version is the content's SHA-256, never a time: a file saved again with the same text, or by a program that swaps in
 a new file, is the same version. What Arslan's own tool wrote is known by the version it left. Commands (`sed -i`, `>`)
@@ -15,6 +16,7 @@ import hashlib
 import os
 import unicodedata
 from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 
 KEEP_READERS = 128                  # conversations and jobs, as folder_rules keeps
@@ -24,9 +26,25 @@ KEEP_FILES = 500                    # files of each
 HASHED_MAX = 200_000_000
 _CHUNK = 1 << 20
 
-NEVER = ""                          # `last`: this conversation hasn't read the file
 
-_read: OrderedDict[tuple[str, str | None], OrderedDict[str, str]] = OrderedDict()
+
+@dataclass(frozen=True)
+class Seen:
+    """A version, and its first `shown` lines of `of`: what this conversation was shown of it without a gap. `long`: the
+    next line is longer than read_file shows, so its end is out of reach."""
+    version: str
+    shown: int = 0
+    of: int = 0
+    long: bool = False
+
+    @property
+    def whole(self) -> bool:
+        return bool(self.version) and self.shown >= self.of
+
+
+NEVER = Seen("")                    # `last`: this conversation hasn't read the file
+
+_read: OrderedDict[tuple[str, str | None], OrderedDict[str, Seen]] = OrderedDict()
 
 
 def _reader() -> tuple[str, str | None] | None:
@@ -62,13 +80,25 @@ def version_of(content: bytes, st: os.stat_result) -> str:
     return _identity(st) if len(content) > HASHED_MAX else hashlib.sha256(content).hexdigest()
 
 
-def note(path: Path, seen: str) -> None:
-    """This conversation read, or its own tool wrote, this version of `path` (resolved)."""
+def _after(before: Seen, seen: str, start: int, end: int, of: int, long: bool) -> Seen:
+    if before.version != seen:
+        before = Seen(seen, 0, of)                  # another version starts over, whatever was shown of the last one
+    elif before.whole:
+        return before
+    if start > before.shown:                        # a gap: what lies between wasn't shown
+        return before
+    return Seen(seen, end, of, long) if end > before.shown or (long and end == before.shown) else before
+
+
+def note(path: Path, seen: str, start: int = 0, end: int = 0, of: int = 0, long: bool = False) -> None:
+    """This conversation was shown the lines from `start` up to `end` (from 0), of `of`, of this version of `path`
+    (resolved); `long`: and only the start of the line after them. Without them: all there is to see of it (a picture, "a
+    binary file"), or its own tool wrote it."""
     reader = _reader()
     if reader is None:
         return
     files = _read.setdefault(reader, OrderedDict())
-    files[_key(path)] = seen
+    files[_key(path)] = _after(files.get(_key(path), NEVER), seen, start, end, of, long) if of else Seen(seen)
     files.move_to_end(_key(path))
     _read.move_to_end(reader)
     while len(files) > KEEP_FILES:
@@ -77,8 +107,8 @@ def note(path: Path, seen: str) -> None:
         _read.popitem(last=False)
 
 
-def last(path: Path) -> str | None:
-    """The version of `path` this conversation last read, or NEVER; None outside a conversation, where there is no
+def last(path: Path) -> Seen | None:
+    """What this conversation last read of `path`, or NEVER; None outside a conversation, where there is no
     reader to speak of and nothing is compared."""
     reader = _reader()
     return None if reader is None else _read.get(reader, {}).get(_key(path), NEVER)

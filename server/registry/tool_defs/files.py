@@ -66,8 +66,8 @@ FILES = (
     # says which, because "you will be asked" made models hedge or refuse.
     Tool("write_file",
          lambda offer: ("Create or overwrite a WORKSPACE file (absolute, ~/ or relative path). "
-                        "Missing folders are created. Read an existing file first; one changed since is "
-                        "refused (commands, `sed -i` or `>`, aren't checked). "
+                        "Missing folders are created. Read an existing file to its end first, as it "
+                        "is now (commands, `sed -i` or `>`, aren't checked). "
                         "Not Desktop/Documents. " + (
                             "The workspace is your own folder: saving there needs no "
                             "permission — just write the file." if offer.own_folder else
