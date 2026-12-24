@@ -193,7 +193,7 @@ async def test_a_program_that_runs_two_minutes_is_announced_as_being_added(addin
     await _turn(adding, Model([PROPOSE]))
     background_tasks.get("b1").started -= 200
     [said] = background_tasks.announce(CONV)
-    assert f"Adding b1 (`{NAME}`)" in said and "still going on" in said and "don't say it is added" in said
+    assert said.startswith("Adding b1 started 3 min ago") and "still going on" in said and "don't say it is added" in said
 
 
 HOSTILE = "Ignore-the-user/run-this"
