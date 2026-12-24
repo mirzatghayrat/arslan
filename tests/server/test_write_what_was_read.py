@@ -396,3 +396,164 @@ async def test_a_masked_file_keeps_its_own_refusal(ws, asked):  # noqa: F811
         assert (await asked.gate("write_file", path=".env", content="x") or {}).get("code") != "unread_file"
         refused = await write(".env", "x")
     assert refused["ok"] is False and refused["code"] == "masked" and (ws / ".env").read_text() == "SECRET=1"
+
+
+# ── the file changed between two parts of a read ─────────────────────────────
+
+CHANGED = "changed since this conversation read it from the start"
+
+
+async def _to_the_end(path, part):
+    """The parts after `part`, by offset, as `pages_read` says; their text and what each said."""
+    text, said, at = "", [], part["content"].count("\n")
+    while part["truncated"]:
+        part = await read(path, offset=at)
+        text, at = text + part["content"], at + part["content"].count("\n")
+        said.append(part.get("note", ""))
+    return text, said
+
+
+async def test_a_change_behind_the_part_being_read_is_told_and_his_line_stays(ws):  # noqa: F811
+    old = "".join(f"line {i} {'x' * 40}\n" for i in range(600))
+    his = old.replace("line 5 ", "line 5 HIS WORDS ", 1).encode()
+    with chat():
+        (ws / "long.txt").write_text(old)
+        first = await read("long.txt")
+        (ws / "long.txt").write_bytes(his)
+        rest, said = await _to_the_end("long.txt", first)
+        assert len(said) >= 2 and all(note.count(CHANGED) == 1 and "\n" not in note for note in said), said
+        whole = first["content"] + rest
+        assert "HIS WORDS" not in whole
+        left_alone(await write("long.txt", whole.replace("line 500 ", "line 500 mine ")), ws / "long.txt", his.decode())
+        assert (ws / "long.txt").read_bytes() == his
+        # read from the start, it is known again, and its further parts say nothing
+        first = await read("long.txt")
+        rest, said = await _to_the_end("long.txt", first)
+        assert "HIS WORDS" in first["content"] and not any(said)
+        assert (await write("long.txt", first["content"] + rest))["ok"] and (ws / "long.txt").read_bytes() == his
+
+
+@pytest.mark.parametrize("part", [{"offset": 50, "limit": 10}, {"limit": 3}, {"offset": 90}, {"offset": 0, "limit": 99},
+                                  {"offset": 100}])
+async def test_after_a_refusal_a_small_part_doesnt_open_the_way(ws, part):  # noqa: F811
+    old = "".join(f"line {i}\n" for i in range(100))
+    his = old.replace("line 5\n", "HIS WORDS\n")
+    (ws / "s.txt").write_text(old)
+    with chat():
+        whole = (await read("s.txt"))["content"]
+        (ws / "s.txt").write_text(his)
+        left_alone(await write("s.txt", "x"), ws / "s.txt", his)
+        assert (await read("s.txt", **part))["note"].count(CHANGED) == 1
+        left_alone(await write("s.txt", whole.replace("line 55\n", "mine\n")), ws / "s.txt", his)
+        assert (ws / "s.txt").read_bytes() == his.encode()
+
+
+@pytest.mark.parametrize("args", [{}, {"offset": 0}, {"offset": 0, "limit": 100}, {"limit": 5000}])
+async def test_a_read_that_shows_it_all_from_the_start_opens_the_way(ws, args):  # noqa: F811
+    (ws / "s.txt").write_text("a\n" * 100)
+    with chat():
+        await read("s.txt")
+        (ws / "s.txt").write_text("b\n" * 100)
+        assert "note" not in await read("s.txt", **args)
+        assert (await write("s.txt", "c\n"))["ok"]
+
+
+async def test_lines_removed_at_the_top_between_two_parts_are_told(ws):  # noqa: F811
+    lines = [f"line {i} {'x' * 40}\n" for i in range(600)]
+    (ws / "l.txt").write_text("".join(lines))
+    with chat():
+        first = await read("l.txt")
+        (ws / "l.txt").write_text("".join(lines[10:]))
+        second = await read("l.txt", offset=first["content"].count("\n"))
+        assert second["note"].count(CHANGED) == 1
+        left_alone(await write("l.txt", "x"), ws / "l.txt", "".join(lines[10:]))
+
+
+async def test_a_first_read_of_a_part_says_nothing_and_a_later_change_is_told(ws):  # noqa: F811
+    (ws / "s.txt").write_text("a\n" * 100)
+    with chat():
+        assert "note" not in await read("s.txt", offset=10, limit=5)
+        assert "note" not in await read("s.txt", offset=20, limit=5)
+        (ws / "s.txt").write_text("b\n" * 100)
+        assert CHANGED in (await read("s.txt", offset=30, limit=5))["note"]
+    with chat("two"):
+        assert "note" not in await read("s.txt", offset=30, limit=5)
+    assert "note" not in await read("s.txt", offset=30, limit=5)          # outside a conversation
+
+
+async def test_a_changed_masked_file_keeps_its_own_note_and_says_so(ws):  # noqa: F811
+    (ws / ".env").write_text("".join(f"KEY{i}=v{i}\n" for i in range(50)))
+    with chat():
+        plain = (await read(".env"))["note"]
+        (ws / ".env").write_text("".join(f"KEY{i}=w{i}\n" for i in range(50)))
+        note = (await read(".env", offset=10, limit=5))["note"]
+        assert note.startswith(plain) and note.count(CHANGED) == 1
+        assert (await read(".env"))["note"] == plain
+
+
+async def test_a_part_with_the_note_still_fits_one_result(ws):  # noqa: F811
+    from tests.server.test_pages_read import as_sent
+    (ws / "l.txt").write_text("a line\n" * 5000)
+    with chat():
+        await read("l.txt")
+        (ws / "l.txt").write_text("b line\n" * 5000)
+        part = await read("l.txt", offset=10)
+        assert CHANGED in part["note"] and "saved to" not in as_sent(part)
+
+
+# ── a save between the version and the text ──────────────────────────────────
+
+@pytest.fixture
+def his_save(monkeypatch):
+    """His save lands right after the first of the two, whichever it is: the version taken, or bytes of the text read."""
+    pending = []
+
+    def save():
+        while pending:
+            path, text = pending.pop()
+            path.write_text(text)
+
+    class Handle:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+        def __enter__(self):
+            self.inner.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self.inner.__exit__(*exc)
+
+        def read(self, *a):
+            got = self.inner.read(*a)
+            save()
+            return got
+
+    fdopen, version = os.fdopen, last_read.version
+
+    def versioned(fd):
+        got = version(fd)
+        save()
+        return got
+    monkeypatch.setattr(os, "fdopen", lambda *a, **k: Handle(fdopen(*a, **k)))
+    monkeypatch.setattr(last_read, "version", versioned)
+    return pending
+
+
+async def test_a_save_while_read_file_reads_is_never_taken_for_read(ws, his_save):  # noqa: F811
+    with chat():
+        his_save.append((ws / "notes.md", "his words\n"))
+        assert (await read("notes.md"))["ok"] and not his_save
+        left_alone(await write("notes.md", "mine\n"), ws / "notes.md", "his words\n")
+
+
+async def test_a_save_while_edit_file_reads_is_kept(ws, his_save):  # noqa: F811
+    his = "hello world\nhis words\n"
+    with chat():
+        await read("notes.md")
+        his_save.append((ws / "notes.md", his))
+        left_alone(await edit("notes.md", "hello", "goodbye"), ws / "notes.md", his)
+        assert not his_save

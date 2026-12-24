@@ -620,7 +620,7 @@ def _pages_read(text: str, start: int, limit: int | None, about: dict) -> dict:
         part = (f"the start of line {end} of {count}, which has {len(lines[start].splitlines()[0]):,} characters: "
                 f"read_file can't show the rest of it{'' if about.get('masked') else ', a command can'}")
     elif start and start >= count:
-        part = f"nothing: line {count} is the last"
+        part = f"nothing: line {count} is the last" if count else "nothing: the file is empty"
     else:
         part = f"lines {start + 1}-{end} of {count}"
     if end < count:
@@ -629,9 +629,13 @@ def _pages_read(text: str, start: int, limit: int | None, about: dict) -> dict:
     return {**about, **({"pages_read": part} if start or cut else {}), "content": "".join(shown), "truncated": cut}
 
 
-def _line_of(text: str, at: int) -> int:
-    """The line (from 0, as read_file's `offset` counts them) that position `at` is on."""
-    return len((text[:at] + "x").splitlines()) - 1
+def _line_of(text: str, at: int, start: int = 0) -> int:
+    """The line (from 0, as read_file's `offset` counts them) that position `at` is on, counted from `start`. By
+    `str.count`, a line end at a time (those of `splitlines`): a large file is neither copied nor split."""
+    if text[start - 1:start + 1] == "\r\n":
+        start += 1                                  # one line end, counted before `start`
+    return sum(text.count(end, start, at) for end in "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029") \
+        - text.count("\r\n", start, at)
 
 
 def _there_now(text: str, old: str, rel: str) -> dict:
@@ -654,10 +658,11 @@ def _there_now(text: str, old: str, rel: str) -> dict:
 
 def _which_lines(text: str, old: str, hits: int) -> str:
     """"on lines 3, 40, 77": where `old`'s `hits` matches start, the first eight."""
-    found, at = [], -len(old)
+    found, line, last, at = [], 1, 0, -len(old)
     for _ in range(min(hits, 8)):
         at = text.index(old, at + len(old))
-        found.append(str(_line_of(text, at) + 1))
+        line, last = line + _line_of(text, at, last), at
+        found.append(str(line))
     return f"on lines {', '.join(found)}" + (f" and {hits - 8} more" if hits > 8 else "")
 
 
@@ -964,6 +969,10 @@ def _touch_rules(path: Path) -> None:
     folder_rules.note_touch(ctx.conversation_id if ctx is not None else None, path)
 
 
+_CHANGED_SINCE = ("The file changed since this conversation read it from the start: read it from the start again, without "
+                  "offset or limit, before you rely on the rest of it or write it whole.")
+
+
 class ReadFileExecutor:
     """Read a text file or an image from any readable folder (green ring + workspace)."""
     key = "read_file"
@@ -972,7 +981,8 @@ class ReadFileExecutor:
         seen: list = []
         result = await self._read(args, seen)
         # A part, a picture or "a binary file" counts as read: the conversation knows what is there, and asking for more
-        # than read_file gives would leave it no way on.
+        # than read_file gives would leave it no way on. Not a later part of a file that changed since it was read from
+        # the start (`_read` takes it back): what changed may be in a part already read.
         if result.get("ok") and seen:
             last_read.note(*seen)
         return result
@@ -1057,8 +1067,15 @@ class ReadFileExecutor:
         if (offset is not None and (type(offset) is not int or offset < 0)) or \
                 (limit is not None and (type(limit) is not int or limit < 1)):
             return {"ok": False, "error": "offset must be an integer >= 0 and limit an integer >= 1"}
+        shown = {"ok": True, "path": rel, **about}
+        if (offset or limit) and last_read.last(path) not in (None, last_read.NEVER, seen[1]):
+            told = {**shown, "note": f"{about['note']} {_CHANGED_SINCE}" if "note" in about else _CHANGED_SINCE}
+            part = await asyncio.to_thread(_pages_read, text, offset or 0, limit, told)
+            if "pages_read" in part:
+                seen.clear()
+                return part
         # off the loop: the lines of the whole file are counted
-        return await asyncio.to_thread(_pages_read, text, offset or 0, limit, {"ok": True, "path": rel, **about})
+        return await asyncio.to_thread(_pages_read, text, offset or 0, limit, shown)
 
 
 def _listed(fd: int, name: str, roots: list[Path], own: list[Path], own_ids: set, apps: list[Path]) -> dict | None:
@@ -1702,9 +1719,9 @@ class EditFileExecutor:
             if hits == 0:
                 return {**await asyncio.to_thread(_there_now, text, old, _rel(path, root)), **changed}
             if hits > 1:
+                where = await asyncio.to_thread(_which_lines, text, old, hits)
                 return {"ok": False, **changed,
-                        "error": f"'old_string' appears {hits} times in {_rel(path, root)}, "
-                                 f"{_which_lines(text, old, hits)}; "
+                        "error": f"'old_string' appears {hits} times in {_rel(path, root)}, {where}; "
                                  "give a longer, unique snippet so the right one is edited"}
             at = text.index(old)
             updated = text[:at] + new + text[at + len(old):]

@@ -335,3 +335,36 @@ def test_over_the_bound_the_history_is_trimmed_down_to_the_lower_mark():
     assert not untouched and len(under) == 5                      # under the bound: nothing changes
     old, _ = bounded_history(history, max_chars=8_000)            # without trim_to: as before
     assert 4_000 < len(json.dumps(old, ensure_ascii=False)) <= 8_000
+
+
+def test_a_call_that_then_succeeds_forgets_its_earlier_failures():
+    """Refused, read, written, round after round: each round makes progress, so nothing adds up."""
+    policy, args = ProgressPolicy(), {"path": "state.json", "content": "{}"}
+    refused = {"ok": False, "error": "changed since", "code": "changed_file"}
+    for i in range(5):
+        policy.observe("write_file", args, refused)
+        assert policy.count == 1 and not policy.stopped
+        policy.observe("read_file", {"path": "state.json"}, {"ok": True, "content": f"run {i}"})
+        policy.observe("write_file", args, {"ok": True, "path": "state.json"}, acts=True)
+        assert not policy.stopped
+
+
+def test_another_calls_success_forgets_nothing():
+    policy = ProgressPolicy()
+    refused = {"ok": False, "error": "changed since", "code": "changed_file"}
+    for i in range(3):
+        assert not policy.stopped
+        policy.observe("write_file", {"path": "a", "content": "x"}, refused)
+        policy.observe("read_file", {"path": "a"}, {"ok": True, "content": f"{i}"})
+        policy.observe("write_file", {"path": "a", "content": "other"}, {"ok": True, "n": i}, acts=True)
+        policy.observe("edit_file", {"path": "a", "content": "x"}, {"ok": True, "n": i}, acts=True)
+    assert policy.stopped_by == "no_progress_failures"
+
+
+def test_every_failure_of_the_call_is_forgotten_whatever_it_said():
+    policy, args = ProgressPolicy(), {"command": "make"}
+    for said in ("one", "two"):
+        for _ in range(2):
+            policy.observe("run_command", args, {"ok": False, "error": "exit code 1", "stderr": said})
+    policy.observe("run_command", args, {"ok": True, "stdout": "built"})
+    assert policy.failures == {}

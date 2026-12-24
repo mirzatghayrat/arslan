@@ -96,8 +96,9 @@ class ProgressPolicy:
     (web_extract's errors don't carry the URL, so the error alone can't tell them apart), and a check rerun
     after an edit that prints something new is not the same failure (a failed command's error is only its exit
     code; durations, clock times, timestamps and addresses in the output are masked). A failure with no output
-    is fingerprinted as before. Before K4a any 4 failures in a row stopped the loop. Counters contain only
-    hashes and structural classifications; global budgets remain the ultimate bounds.
+    is fingerprinted as before. A call that succeeds forgets its own earlier failures (the same tool and arguments):
+    refused, read, written is progress, however often. Before K4a any 4 failures in a row stopped the loop. Counters
+    contain only hashes and structural classifications; global budgets remain the ultimate bounds.
 
     Reads and acting calls (the caller says which: `acts`) are counted apart, so neither uses up the other's limit:
     presses that return the same text don't end the turn at the next read. A new result from either starts both again.
@@ -117,6 +118,7 @@ class ProgressPolicy:
     failures: dict[str, int] = field(default_factory=dict)
     last_failure: FailureKind | None = None
     _failed_call: str | None = field(default=None, repr=False)
+    _failed_as: dict[str, set[str]] = field(default_factory=dict, repr=False)      # a call's failures, for its success
     acted: bool = False                              # the last observation: a successful call that can change something
     times: int = 0                                   # how often its result was seen (one from before a resume: once)
     _times: dict[str, int] = field(default_factory=dict, repr=False)
@@ -126,6 +128,8 @@ class ProgressPolicy:
         self.observations += 1
         self.acted = False
         self.last_failure = tool_failure(result)
+        same = hashlib.sha256(json.dumps([tool, arguments], ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                                         default=str).encode()).hexdigest()
         if self.last_failure is not None:
             failed = [tool, arguments, str(result.get("error") or result.get("code") or "")]
             # A command's error is a bare "exit code 1": its output tells an edited, rerun check apart from a stuck one.
@@ -135,7 +139,10 @@ class ProgressPolicy:
             call = json.dumps(failed, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
             self._failed_call = hashlib.sha256(call.encode()).hexdigest()
             self.failures[self._failed_call] = self.failures.get(self._failed_call, 0) + 1
+            self._failed_as.setdefault(same, set()).add(self._failed_call)
             return False
+        for failed_call in self._failed_as.pop(same, ()):
+            self.failures.pop(failed_call, None)
         self._failed_call = None
         self.acted = acts
         evidence = result

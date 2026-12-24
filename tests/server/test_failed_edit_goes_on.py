@@ -79,3 +79,29 @@ async def test_lines_shown_after_a_failed_edit_dont_make_the_file_read(ten):
     with chat():
         assert "there_now" in await edit("ten.txt", "step 5: go\nstep 6: stop\n", "x")
         assert (await write("ten.txt", "x"))["code"] == "unread_file"
+
+
+def test_the_lines_named_are_the_lines_read_file_counts():
+    import random
+    for seed in range(400):
+        r = random.Random(seed)
+        text = "".join(r.choices(["\n", "\r", "\r\n", "\u2028", "\x85", "\x0b", "\x1c", "a", "b", "\u4f60"], k=r.randrange(1, 60)))
+        old = r.choice(["a", "\n", "\na", "b", "\r", "\n\n"])
+        hits = text.count(old)
+        if hits < 2:
+            continue
+        want, at = [], -len(old)
+        for _ in range(min(hits, 8)):
+            at = text.index(old, at + len(old))
+            want.append(str(len((text[:at] + "x").splitlines())))
+        more = f" and {hits - 8} more" if hits > 8 else ""
+        assert file_tools._which_lines(text, old, hits) == f"on lines {', '.join(want)}{more}", (seed, text, old)
+
+
+async def test_naming_the_lines_leaves_the_event_loop_free(ws, monkeypatch):  # noqa: F811
+    import threading
+    (ws / "d.txt").write_text("dup\ndup\n")
+    ran, real = [], file_tools._which_lines
+    monkeypatch.setattr(file_tools, "_which_lines", lambda *a: ran.append(threading.get_ident()) or real(*a))
+    assert "on lines 1, 2" in (await edit("d.txt", "dup", "x"))["error"]
+    assert ran and ran[0] != threading.get_ident()

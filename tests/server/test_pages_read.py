@@ -119,3 +119,10 @@ async def test_a_long_scan_says_how_many_pages_were_read(monkeypatch):
     assert truncated and "This document has 80 pages; the first 36 were read. The rest were not." in text
     short, truncated = await extract.extract_text(filename="scan.pdf", data=_pdf(5))
     assert not truncated and "The rest were not" not in short and "[page 5]" in short
+
+
+async def test_an_empty_file_says_it_is_empty(ws):  # noqa: F811
+    (ws / "e.txt").write_text("")
+    assert "pages_read" not in await read("e.txt")
+    out = await read("e.txt", offset=3)
+    assert out["pages_read"] == "nothing: the file is empty" and out["content"] == "" and out["truncated"] is False
