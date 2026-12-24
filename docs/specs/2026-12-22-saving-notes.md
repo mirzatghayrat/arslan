@@ -74,8 +74,10 @@ The rule is kept by what each saving step is shown, not by a mark:
 
 So a note that came from Arslan's own actions is left out of step A's block by itself, and the block is no longer
 dropped whole. The data cannot tell today whether a note's text was typed by the owner or written by Arslan and
-accepted by him: an origin is recorded from now on, and an old note counts as his only where its confirmation says
-so. Memory writes no longer depend on either record of outside content; those stay with W7 for the
+accepted by him: an origin is recorded from now on. For an old note the confirmation alone does not tell either,
+since a yes to Arslan's words was stored like his own entry; it counts as his only where the record shows that he
+brought the words, and anything unclear counts as not his (section 9, cut 1 as built). Memory writes no longer
+depend on either record of outside content; those stay with W7 for the
 network rules. Known and accepted, as 8.3 says: an action's arguments can hold outside text. The worst case equals
 reading a bad page in the moment; the added risk is that it stays. Against that, an experience note is shown to the
 model as a record and not as an instruction, everything saved is on one page and removable, and undoing a turn
@@ -216,7 +218,8 @@ Proposals that exist at the upgrade are not deleted: they stay under one folded 
 4. The conflict said in the reply and the line under it. Server and both prompts; the line's look with the
    interface session.
 5. No new proposals except for sensitive notes, which wait as today until cut 6; the tools' answer; reasons in the
-   receipt; the Memory page with old proposals folded.
+   receipt, a message that fell out of a reading unread and a practice lost in its job among them; the Memory page
+   with old proposals folded.
 6. The matcher for a known value in a call's arguments, then the protected store, the read tool and the card. The
    largest cut, half of it the card. One review at the highest effort.
 7. Step B, experience notes; the detour call of lessons brought under the rule of section 2.
@@ -224,6 +227,50 @@ Proposals that exist at the upgrade are not deleted: they stay under one folded 
 9. Tidying on request.
 
 One store for lessons and experience notes instead of two goes on the W6 list.
+
+**Cut 1 as built** (the branch `feat/saving-notes-1`, migration 0113), where it differs from the sections above:
+
+- **Old notes.** As section 2 now says: who brought the words decides, and unclear is not his. The migration changes
+  no text and never stops the app from starting; a note whose record cannot be read stays unknown. Two cases end
+  up unknown or Arslan's on purpose. After a backup is restored every note in it is unknown, and stays so when he
+  confirms it: nothing in an archive is believed until he says it again, the record of who brought a note's words
+  is part of the archive, and a yes says "keep this", not "I wrote this". He makes such a note his by saying it in
+  his own words. And a note he had asked for word for word that was still waiting for his yes at the upgrade counts
+  as Arslan's, since a waiting note never recorded whose the words were. What the first case costs is watched and
+  not built for: after a move to another Mac none of his notes count as his until said again, so a second note may
+  be written beside an old one. His first restore after cut 2 decides whether that needs an answer.
+- **Bounds on one reading.** A call reads the newest 20 unread messages at most, and 24,000 characters of them at
+  most beside the turn's own message, which is never cut. What is older or larger goes unread for good. Section 3
+  said "everything after the mark"; with that, one message that makes every call fail would stop the conversation
+  from teaching. How many fell out, for either reason, is logged now and becomes a reason in the receipt in cut 5.
+  Everything said before the upgrade counts as read.
+- **Bounds on the context.** Messages read before fill up to 8 in all, and cost no more than v0.1.68 spent on them:
+  in estimated tokens, the user's part of the history a request carries within its budget, less the messages not
+  read yet. The oldest one that fits is cut. A bound in characters cost up to 2.8 times as much on long messages in
+  Chinese.
+- **Bounds on one answer.** Five facts and two practices for each unread message the call was shown, not for the
+  whole answer: the mark moves past all of them, so what one answer may not hold would never be learned. How many
+  were dropped above that is logged, without a word of them. Section 3's two facts and one practice a turn come with
+  cut 2 and are counted for each message too: "a turn" there meant one message of his.
+- **A practice is not waited for.** The mark moves once the facts are saved; the practices are judged by a job of
+  their own after it. One that is lost there, because the app quit or saving it failed, is not read again. One the
+  judge gave no answer about is not lost: it waits as a proposal.
+- **Learning off.** What was said while learning or memory was off is never read, not as context either, and not
+  after it is switched on again. Stricter than section 3, on purpose: he may have switched it off to say it. The same
+  goes for what fell unread just before the switch; how many messages are given up is logged.
+- **A practice is judged by its own message.** The messages not read yet are numbered, each practice names its
+  number, and its kind is tested against that message alone; one that names none is tested against the turn's
+  own message. A word such as "from now on" in one message does not lift a one-off in another.
+- **Asking for the words of a note Arslan wrote makes it his.** In this cut the origin is changed in place, so it
+  stays his when that turn is undone. That is against section 2's last sentence and ends with cut 2, where asking
+  for a note's words is a new revision with his origin and his message as its source, which an undo drops like any
+  other; the code names this at the place.
+- **A spoken message** is read like a typed one: how a message came in is a field of its own and not the message's
+  source, so nothing here changes when voice arrives.
+
+Open for cut 2, on this page before it is built: text he pasted into a message is read as his words today, before
+and after this cut. Once the field for how a message came in exists, only typed and spoken words are a source and
+pasted text is context; a message that holds both is the point still to settle.
 
 ## 10. Measured before each cut merges
 

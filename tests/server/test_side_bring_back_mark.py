@@ -6,7 +6,7 @@ chat's id) with the user_message. When that side chat is one of this conversatio
 - its turn starts marked, and what it names is outside content's, never named (stored as `side_chats.BACK_SOURCE`);
 - it is stored framed (`untrusted.BACK_FROM_OUTSIDE`), as a sub-session's brief is: after a restart, a later turn
   reading it starts marked and a host it names is `outside_only`, never let through as `unknown`;
-- no fact or lesson is noticed from it, then or later (`turn_facts._own_words`);
+- no fact or lesson is noticed from it, then or later (`turn_facts._to_read`);
 - sent while a turn runs it never steers that turn, and with a card waiting it is never the card's note: it waits for
   a turn of its own, as an attachment does;
 - a foreign side chat's id, an unknown one and a clean side chat are not honoured: the message is ordinary user text;
@@ -193,12 +193,12 @@ def _noticing(monkeypatch) -> list[str]:
     return prompts
 
 
-@pytest.mark.parametrize("read", ["from-history", "from-the-database"])
+@pytest.mark.parametrize("read", ["from-the-start", "after-a-message"])
 async def test_no_fact_is_noticed_from_it_then_or_later(execution_db, monkeypatch, read):
-    """`_own_words` reads the history, or the database once a turn sets where learning starts (Q1 #3, CAP8b)."""
+    """`_to_read` leaves it out, also once a turn sets where learning starts (Q1 #3, CAP8b)."""
     side = await _side(execution_db, marked=True)
     await _memory_on(execution_db)
-    if read == "from-the-database":
+    if read == "after-a-message":
         async with execution_db() as session:
             (await session.get(ConversationContext, PARENT)).learns_after_message_id = 0
             await session.commit()

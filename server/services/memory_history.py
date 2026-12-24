@@ -1,12 +1,15 @@
 """Deletion-aware model history. Display history remains untouched."""
+import logging
 from datetime import datetime
 
-from sqlalchemy import Integer, String, and_, cast, exists, func, insert, literal, or_, select, update
+from sqlalchemy import Integer, String, and_, cast, delete, exists, func, insert, literal, or_, select, update
 
 from server.db import session as db_session
 from server.db.models import (
-    ArslanMessage, ArslanSummary, CompanionTask, MemoryDeletion, MemoryStoreState, MemorySuppression,
+    ArslanMessage, ArslanSummary, CompanionTask, MemoryDeletion, MemoryRead, MemoryStoreState, MemorySuppression,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def suppressed_message():
@@ -112,3 +115,52 @@ async def dependencies_current(snapshot):
                 if found != set(summary_ids):
                     return False
     return True
+
+
+# -- up to where the user's messages were read for notes (0113, `MemoryRead`) ---------------------------------------
+
+async def read_to(db, conversation_id: str) -> int:
+    """The newest message a successful reading covered; 0 when nothing was read yet."""
+    return await db.scalar(select(func.max(MemoryRead.read_to)).where(
+        MemoryRead.conversation_id == conversation_id)) or 0
+
+
+async def mark_read(db, conversation_id: str, newest: int) -> None:
+    """The user's messages up to `newest` were read. Nothing when it is gone: its turn was undone, or its conversation
+    deleted, while they were read."""
+    await _read(db, ArslanMessage.id == newest, conversation_id)
+
+
+async def pass_over(db, conversation_id: str, before: int | None = None) -> None:
+    """What the user said here so far (`before`: only what came before that message) and no call has read never is: it
+    was said while learning was off, or before it was and no call could read it. A row for each message, which also
+    keeps it out of the context (`passed_over`)."""
+    said = [ArslanMessage.id > await read_to(db, conversation_id)]
+    given_up = await _read(db, and_(*said, *([ArslanMessage.id < before] if before is not None else [])),
+                           conversation_id, passed=True)
+    if given_up:
+        logger.info("memory reads: %d messages are never read, learning is or was off", given_up)
+
+
+def passed_over():
+    """Whether a message (correlated to ArslanMessage) was said while learning was off (`pass_over`)."""
+    return exists(select(MemoryRead.read_to).where(
+        MemoryRead.conversation_id == ArslanMessage.conversation_id, MemoryRead.read_to == ArslanMessage.id,
+        MemoryRead.passed))
+
+
+async def _read(db, which, conversation_id: str, *, passed: bool = False) -> int:
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    done = await db.execute(sqlite_insert(MemoryRead).from_select(
+        ["conversation_id", "read_to", "passed"], select(
+            ArslanMessage.conversation_id, ArslanMessage.id, literal(passed)).where(
+            ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user", which))
+        .on_conflict_do_nothing())
+    return done.rowcount
+
+
+async def unread_from(db, conversation_id: str, first: int) -> None:
+    """The turns from message `first` on are undone, and what they taught with them. The mark goes back to where it
+    was before them: an earlier message that only such a turn's reading had covered is read again."""
+    await db.execute(delete(MemoryRead).where(
+        MemoryRead.conversation_id == conversation_id, MemoryRead.read_to >= first))

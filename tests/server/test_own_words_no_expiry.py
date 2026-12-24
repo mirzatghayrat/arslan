@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 
 from arslan.companion.memory import MemoryError, MemoryWrite, decide_write, own_words
 from server.db.companion_models import MemoryEntry, MemoryRevision, MemorySource
@@ -458,6 +458,25 @@ async def test_when_it_must_wait_his_yes_brings_that_note_back(store, task):
         assert row["id"] == entry_id
         await repo.delete_entry(entry_id, row["version"], USER, expected_copies=row["copies"])
     assert {(await _stored(i))["status"] for i in (entry_id, waiting)} == {"deleted"}
+
+
+@pytest.mark.parametrize("older, says, whose", [
+    ("arslan", "Keep in mind that {}", "owner"), ("owner", "What about {}?", "owner"),
+    ("arslan", "What about {}?", "arslan"), (None, "What about {}?", "arslan")],
+    ids=["asked for now", "his before", "never his", "not known before"])
+async def test_the_note_his_yes_brings_back_is_his_when_either_was(store, older, says, whose):
+    """0113, `MemoryRevision.origin`: his yes to Arslan's repeat takes nothing from him and gives him nothing."""
+    text = SAYS[0][1]
+    entry_id = await _arslans(store, text)
+    async with store() as db:
+        await db.execute(update(MemoryRevision).where(MemoryRevision.entry_id == entry_id).values(origin=older))
+        await db.commit()
+    waiting = await _keep(await _asked(says.format(text), "task-b"), text, external=True)
+    assert waiting != entry_id
+    await _accept(store, waiting)
+    async with store() as db:
+        entry = await db.get(MemoryEntry, entry_id)
+        assert (await db.get(MemoryRevision, entry.current_revision_id)).origin == whose and entry.version == 2
 
 
 async def test_his_words_on_a_card_that_still_waited_are_his(store):

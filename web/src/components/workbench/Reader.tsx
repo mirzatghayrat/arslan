@@ -113,8 +113,11 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   const lines = useMemo(() => (loaded?.kind === "text" ? loaded.text.split("\n") : []), [loaded]);
-  /** An HTML page (a file's, or a document turned into one) is drawn in a frame that fills the pane. */
-  const framed = !error && ((loaded?.kind === "text" && kind === "html" && mode === "rendered") || loaded?.kind === "html");
+  /** An HTML page (a file's, or a document turned into one) or a PDF is drawn in a frame that fills the pane. */
+  const framed = !error && ((loaded?.kind === "text" && kind === "html" && mode === "rendered") || loaded?.kind === "html"
+    || (loaded?.kind === "url" && kind === "pdf" && !pdfImages));
+  // A file Arslan made has a name and no folder: no separator with nothing after it.
+  const about = [bytes != null ? `${Math.max(1, Math.ceil(bytes / 1024))} KB` : "", shownPath ? dirName(String(shownPath)) : ""].filter(Boolean).join(" · ");
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="reader" data-kind={kind}>
@@ -123,8 +126,7 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
         <FileIcon name={name} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-semibold">{name}</div>
-          <div className="truncate text-[11px] text-subtle-foreground">
-            {bytes != null ? `${Math.max(1, Math.ceil(bytes / 1024))} KB · ` : ""}{shownPath ? dirName(String(shownPath)) : ""}</div>
+          <div className="truncate text-[11px] text-subtle-foreground" data-testid="reader-about">{about}</div>
         </div>
         {(kind === "markdown" || kind === "html") && loaded?.kind === "text" && (
           <span className="inline-flex rounded-lg bg-fill p-0.5 text-[11.5px]" role="group">
@@ -145,7 +147,7 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
           onClick={() => void download()}><Download size={15} /></button>}
       </div>
       {note && <div role="status" className="px-3 pt-1 text-[11px] text-subtle-foreground">{note}</div>}
-      {/* An HTML page fills the pane's height: the content area turns into a column and the frame takes what is left. */}
+      {/* An HTML page or a PDF fills the pane's height: the content area turns into a column and the frame takes what is left. */}
       <div className={`min-h-0 flex-1 overflow-auto p-3 ${framed ? "flex flex-col" : ""}`} data-testid="reader-content">
         {error && <p role="alert" className="text-[13px] text-muted-foreground" data-testid="reader-error">{t(error)}</p>}
         {!error && !loaded && <p role="status" className="text-[13px] text-subtle-foreground">{t("workbench.loading")}</p>}
@@ -194,8 +196,8 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
         {loaded?.kind === "url" && kind === "pdf" && (pdfImages ? (
           <div className="flex flex-col gap-2" data-testid="reader-pdf-images">{pdfImages.map((u, i) => <img key={i} src={u} alt={`${name} ${i + 1}`} className="w-full rounded border border-border" />)}</div>
         ) : (<>
-          <iframe title={name} src={loaded.url} className="h-[75vh] w-full rounded-lg border border-border" data-testid="reader-pdf" />
-          {path && <button type="button" onClick={() => void showPdfImages()} className="mt-2 text-[12px] text-subtle-foreground hover:text-foreground"
+          <iframe title={name} src={loaded.url} className="min-h-0 w-full flex-1 rounded-lg border border-border" data-testid="reader-pdf" />
+          {path && <button type="button" onClick={() => void showPdfImages()} className="mt-2 shrink-0 self-start text-[12px] text-subtle-foreground hover:text-foreground"
             data-testid="reader-pdf-as-images">{t("workbench.asImages")}</button>}
         </>))}
         {loaded?.kind === "none" && <div className="flex flex-col gap-2 text-[13px] text-muted-foreground" data-testid="reader-none">
