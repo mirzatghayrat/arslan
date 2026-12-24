@@ -151,6 +151,8 @@ _OSA_PRIVILEGE = re.compile(r"execution error: (.+) got an error: A privilege vi
 # one app answers "isn't running" (-600): nothing happened there. Inside the workspace sandbox no error is
 # read at all (known_local_failure).
 _OSA_MINIMAL_PROFILE_DENIED = re.compile(r"execution error: (.+) got an error: Application isn[’']t running\. \(-600\)\Z")
+# v0.1.69: with the network off, LaunchServices is closed too, so osascript can't find the app: nothing was sent.
+_OSA_OFFLINE_DENIED = re.compile(r"execution error: Can[’']t get application \"([^\"]+)\"\. \(-1728\)\Z")
 _OSA_ELSEWHERE = re.compile(r"[«»]|\(\*|\b(?:do\s+shell\s+script|run\s+script|load\s+script|store\s+script|"
                             r"application\s+id|app\s*\"|current\s+application|use\s|open\s+for\s+access|"
                             r"write\s|set\s+eof)", re.I)
@@ -601,7 +603,8 @@ def _apple_events_refused(arguments: dict, result: dict) -> bool:
         return False
     script = _inline_osascript(terminal_policy.as_shell(arguments.get("command"), arguments.get("argv")))
     return script is not None and _osascript_refused(script, str(result.get("stderr") or ""),
-                                                     minimal_profile=result.get("sandbox") == "outside")
+                                                     minimal_profile=result.get("sandbox") == "outside",
+                                                     offline=bool(result.get("offline")))
 
 
 # #984 / #985 reviews: scanning tell targets and bindings kept leaking (`tell me` one tell deep, `set s to"x"`,
@@ -871,7 +874,7 @@ def _tell_bodies_ok(script: str) -> bool:
     return not stack
 
 
-def _osascript_refused(script: str, stderr: str, *, minimal_profile: bool = False) -> bool:
+def _osascript_refused(script: str, stderr: str, *, minimal_profile: bool = False, offline: bool = False) -> bool:
     """An AppleScript that failed without acting: it never compiled, or its one app refused it."""
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
     if not script.strip() or not lines:
@@ -898,6 +901,8 @@ def _osascript_refused(script: str, stderr: str, *, minimal_profile: bool = Fals
     if (match := _OSA_NOT_ALLOWED.search(lines[-1])) is not None:
         return match.group(1).lower() in apps
     if minimal_profile and (match := _OSA_MINIMAL_PROFILE_DENIED.search(lines[-1])):
+        return match.group(1).lower() in apps
+    if minimal_profile and offline and (match := _OSA_OFFLINE_DENIED.search(lines[-1])):
         return match.group(1).lower() in apps
     match = _OSA_PRIVILEGE.search(lines[-1])
     return match is not None and match.group(1).lower() in apps & _PRIVILEGE_ALL_OR_NOTHING

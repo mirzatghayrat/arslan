@@ -140,6 +140,11 @@ def _base_for(home, network, **kw):
         closed=command_sandbox.app_data(), network=network, terminals=False, own_cache=_own_cache(home / "ws"), **kw)
 
 
+#: v0.1.69: the tools that don't say their service is closed don't start (`command_sandbox.SILENT_TOOLS`).
+SILENT_TOOLS_CLOSED = ('(deny process-exec (literal "/usr/bin/mdfind") (literal "/usr/bin/mdls") '
+                       '(literal "/usr/bin/mdimport") (literal "/usr/bin/lsappinfo") (literal "/usr/bin/say"))')
+
+
 def _shared_caches_read_only(ws: Path | None = None) -> str:
     """SBX-5 §1c: the rule 3a's preset always adds after the base, then HR-1's run-later denies, the launchd gap's, and
     the Trash closed last (#1162)."""
@@ -149,6 +154,7 @@ def _shared_caches_read_only(ws: Path | None = None) -> str:
     return ("(deny file-write* " + " ".join(f'(subpath "{p}")' for p in command_sandbox.shared_caches()) + ")\n"
             + RUN_LATER_TEXT + home_text() + startup_text()
             + '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))\n' + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
+            + SILENT_TOOLS_CLOSED + "\n"
             + temporary_items_closed() + trash_closed(_own_cache(ws) if ws is not None else None))
 
 
@@ -219,7 +225,7 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     last = temporary_items_closed() + trash_closed(_own_cache(desk / "ws"))
     assert text.endswith(last)                              # then what is checked below
     shown = shown[:-len(last.splitlines())]
-    tail = shown[len(shown) - 7 - len(later):]
+    tail = shown[len(shown) - 8 - len(later):]
     assert tail[0] == '(allow file-read* file-write* file-map-executable (subpath "<H>/Desktop/ws"))'
     assert tail[1] == '(allow file-read* file-map-executable (subpath "<H>/Desktop/proj"))'
     assert tail[2].startswith("(deny file-read* file-write* file-map-executable ") and '"<H>/.ssh"' in tail[2]
@@ -228,8 +234,9 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     assert tail[4:4 + len(later)] == later                                 # HR-1: after the reopen, before the copies
     assert tail[4 + len(later)] == '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))'          # v0.1.67: swiftc and xcrun
     assert tail[5 + len(later)] == '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))'     # v0.1.66: the launchd gap
+    assert tail[6 + len(later)] == SILENT_TOOLS_CLOSED
     assert tail[-1] == '(allow file-read* (literal "<H>/Library/Application Support/Arslan/out.txt"))'
-    assert shown[len(shown) - 8 - len(later)].startswith("(deny network-outbound ")   # the base's protected sockets
+    assert shown[len(shown) - 9 - len(later)].startswith("(deny network-outbound ")   # the base's protected sockets
 
 
 def test_temporary_items_deny_stays_after_the_open_once_and_allowed_allows(home, monkeypatch):

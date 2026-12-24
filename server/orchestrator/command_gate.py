@@ -212,7 +212,7 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
 
     Returns {"offline": bool, "note": str} or {"refused": model text}."""
     from server.orchestrator import untrusted as _untrusted
-    from server.services import approvals, background_jobs, command_sandbox, permissions, task_service
+    from server.services import approvals, background_jobs, command_sandbox, permissions, task_service, terminal_exec
     if not _untrusted.external_seen():
         return {}
     if unwrapped:
@@ -242,7 +242,10 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
     # NET-a: online in the sandbox, judged at the proxy; a scheduled fire stays offline below (ASK1-b, the docstring).
     if inside and not fire_runs_commands(conversation_id):
         return {}
-    if not (args.get("network") is True or _untrusted.reaches_network(command)):
+    if terminal_exec.OFFLINE.get() or not (args.get("network") is True or _untrusted.reaches_network(command)
+                                           # v0.1.69: nor while wrapping up. No click on the command's card gave the
+                                           # network, so the floor holds launchctl: a yes here would change nothing.
+                                           or _hands_work_over(command, launchctl=not wrapped)):
         return {"offline": True} if wrapped else {}
     if wrapped and permissions.current_asker() is None:
         return {"offline": True, "note": "ran without network: this turn read outside content, and there was "
@@ -260,18 +263,28 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
             **approvals.unanswered()}
 
 
+def _hands_work_over(command: str, *, launchctl: bool = True) -> bool:
+    """v0.1.69: this command, about to run outside the sandbox after outside content, asks for the network from the
+    start (`terminal_policy.hands_work_over`): on its own card, or alone where no click on that card answers (a stored
+    yes, the mode's). With nobody to ask it runs with the network off, and the plain note says so."""
+    from server.services import permissions, terminal_policy
+    return permissions.current_asker() is not None and terminal_policy.hands_work_over(command, launchctl=launchctl)
+
+
 def _network_card_due(command: str, args: dict, *, sandboxed: bool = False) -> bool:
     """S2a-2: whether `_network_after_outside_content` would ask for the network, known before the
     command's own card, so that card asks for both (one card, not two). A click on it stands for the
     network this time; a grant or rule that answers it does not, and the network card still comes.
-    NET-a: `sandboxed`, the command runs in the sandbox, where the proxy judges each site and nothing asks here."""
+    NET-a: `sandboxed`, the command runs in the sandbox, where the proxy judges each site and nothing asks here.
+    v0.1.69: never while wrapping up, when commands run with the network off whatever a card answered."""
     from server.orchestrator import untrusted as _untrusted
-    from server.services import task_service
+    from server.services import task_service, terminal_exec
     if not _untrusted.external_seen():
         return False
     if task_service.unwrapped_once(command):
         return task_service.bare_shortcut(command)       # a bare osascript is not a network command
-    return not sandboxed and (args.get("network") is True or _untrusted.reaches_network(command))
+    return not sandboxed and not terminal_exec.OFFLINE.get() and (
+        args.get("network") is True or _untrusted.reaches_network(command) or _hands_work_over(command))
 
 
 def _bare_once(command: str, *, by_user: bool, cwd=None) -> tuple[bool, bool]:
@@ -1095,6 +1108,9 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     _approvals.LAST_ANSWERED_BY.set(None)
     from server.services import permissions
     permissions.LAST_DECISION.set(None)        # v0.1.66: nor an earlier decision, for `clicked` below
+    if routed:      # v0.1.69: read as in the sandbox until here; it leaves it, so its card asks for the network too
+        d.net_due = _network_card_due(command, args)
+        d.net_kw = {"network": True} if d.net_due else {}
     once = {"once": True} if routed else {}           # S1-R1: a routed card is this time only
     if not await confirm_command(command, argv, sandbox="outside", why=why, **once, **d.net_kw, **_delete_kw(d, True),
                                  **({"run_later": d.later_line} if d.later_line else {})):

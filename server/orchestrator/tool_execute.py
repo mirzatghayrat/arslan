@@ -99,6 +99,10 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             # B5: a plan-mode command runs read-only; the executor reads this conversation's mode again as it starts.
             read_only = terminal_exec.READ_ONLY.set(plan.read_only)
             whose = terminal_exec.CONVERSATION.set(conversation_id if tool_key == "run_command" else None)
+            # v0.1.69: whether asking for the network can turn it on: not in wrap-up, nor with nobody to ask
+            from server.services import permissions
+            cut_here = bool(network.get("offline")) and not terminal_exec.OFFLINE.get()
+            ask_network = terminal_exec.ASK_NETWORK.set(cut_here and permissions.current_asker() is not None)
             # S2a-1 piece 2: offline after outside content (wrap-up may have set it too).
             cut = terminal_exec.OFFLINE.set(True) if network.get("offline") else None
             try:
@@ -107,6 +111,7 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             finally:
                 if cut is not None:
                     terminal_exec.OFFLINE.reset(cut)
+                terminal_exec.ASK_NETWORK.reset(ask_network)
                 terminal_exec.CONVERSATION.reset(whose)
                 terminal_exec.READ_ONLY.reset(read_only)
                 terminal_exec.SANDBOX_ONLY.reset(only)
