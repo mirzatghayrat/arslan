@@ -1553,10 +1553,7 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
   padding: 0.625rem 0.75rem 0.5rem;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
-.composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--primary) 60%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring) 30%, transparent);
-}
+.composer-box:focus-within { border-color: color-mix(in srgb, var(--foreground) 45%, transparent); }
 .composer-box--drop {
   border-color: var(--primary);
   border-style: dashed;
@@ -2495,20 +2492,21 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
    used to reach the chat's scroller, and would be lost here, so it wraps. break-word, not anywhere: a table keeps its width and scrolls. */
 .md-root { overflow: hidden; overflow: clip; overflow-wrap: break-word; }
 .md-ul,
-.md-ol { margin: 0.6em 0; display: flex; flex-direction: column; gap: 0.3em; color: inherit; }
+.md-ol { margin: 0.93em 0; display: flex; flex-direction: column; gap: 0.3em; color: inherit; }
 .md-ul { padding-left: 0.25em; list-style: none; }
 .md-ol { padding-left: 1.6em; list-style-type: decimal; }
 .md-ul .md-ul,
 .md-ol .md-ul,
 .md-ul .md-ol,
 .md-ol .md-ol { margin: 0.3em 0 0; }
-.md-ol > li { line-height: 1.6; padding-left: 0.2em; }
-.md-ul > li { position: relative; padding-left: 1.1em; line-height: 1.6; }
+.md-ol > li { padding-left: 0.2em; }
+.md-ol > li::marker { color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
+.md-ul > li { position: relative; padding-left: 1.1em; }
 .md-ul > li::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 0.55em;
+  top: 0.7em;
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -2516,6 +2514,7 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
   background: var(--color-muted-foreground);
 }
 .md-ul .md-ul > li::before { background: transparent; border: 1px solid var(--color-muted-foreground); }
+.md-ul.contains-task-list { padding-left: 0; }
 .md-ul > li.task-list-item { padding-left: 0; }
 .md-ul > li.task-list-item::before { content: none; }
 .md-check {
@@ -2531,19 +2530,48 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
   vertical-align: -3px;
   cursor: default;
 }
-.md-check:checked { background: var(--color-foreground); border-color: var(--color-foreground); }
+.md-check:checked { border-color: transparent; }
 .md-check:checked::after {
   content: '✓';
   position: absolute;
   inset: 0;
-  color: var(--color-background);
-  font-size: 11px;
+  color: var(--color-muted-foreground);
+  font-size: 13px;
   line-height: 13px;
   text-align: center;
 }
-.task-list-item:has(> .md-check:checked) { color: var(--color-muted-foreground); text-decoration: line-through; }
+.task-list-item:has(> .md-check:checked) { color: var(--color-muted-foreground); }
 .md-math-display { display: block; margin: 0.85em 0; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; overflow-y: hidden; }
 .md-math-display .katex-display { margin: 0; }
+
+/* The side panel's tabs (workbench/WorkbenchTabs): the chosen one's word opens while one ground slides under it. */
+.wb-ground {
+  position: absolute; left: 0; top: 0; height: 100%; border-radius: 8px; background: var(--color-fill); opacity: 0; pointer-events: none;
+  transition: transform 260ms cubic-bezier(.25, .9, .25, 1), width 260ms cubic-bezier(.25, .9, .25, 1), opacity 160ms;
+}
+.wb-word { display: block; width: 0; overflow: hidden; transition: width 260ms cubic-bezier(.25, .9, .25, 1); }
+.wb-word > span { display: block; width: max-content; padding: 0 3px 0 7px; white-space: nowrap; opacity: 0; transition: opacity 160ms; }
+[data-on="true"] > .wb-word > span { opacity: 1; transition-delay: 60ms; }
+@keyframes wb-in { from { opacity: 0; transform: translateX(var(--wb-from)); } }
+.wb-in[data-from="right"] { --wb-from: 18px; animation: wb-in 220ms cubic-bezier(.2, .8, .2, 1); }
+.wb-in[data-from="left"] { --wb-from: -18px; animation: wb-in 220ms cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .wb-ground, .wb-word, .wb-word > span { transition: none; }
+  .wb-in[data-from] { animation: none; }
+}
+
+/* The permission mode's name beside its icon (modes/PermissionModePill): it opens and folds away without a jump. */
+.mode-name { display: grid; min-width: 0; grid-template-columns: 1fr; transition: grid-template-columns 200ms cubic-bezier(.25, .9, .25, 1), opacity 160ms; }
+.mode-name[data-named="false"] { grid-template-columns: 0fr; opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .mode-name { transition: none; } }
+
+/* A table has lines between its rows only; its first column starts, and its last one ends, where the text does. */
+.md-table :is(th, td) { padding: 9px 20px 9px 0; }
+.md-table :is(th, td):last-child { padding-right: 0; }
+.md-table tbody tr:hover { background: var(--color-fill); }
+/* What a quote or a note holds brings its own outer margins; the box around it has them already. */
+.md-flush > :first-child { margin-top: 0 !important; }
+.md-flush > :last-child { margin-bottom: 0 !important; }
 
 /* File icons (kit/fileIconArt): one picture for each ground. */
 .file-icon__dark, .dark .file-icon__light { display: none; }

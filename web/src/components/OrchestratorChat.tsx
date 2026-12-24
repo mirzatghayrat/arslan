@@ -864,7 +864,7 @@ export default function OrchestratorChat({
                   <div key={msg.id} className="flex justify-end text-[12px]">
                     <div className="min-w-0 max-w-[68%]">
                       <div
-                        className="min-w-0 px-4 py-2.5 text-foreground text-[12.5px] leading-relaxed font-sans"
+                        className="min-w-0 px-4 py-2 text-foreground text-[15px] leading-[1.6] font-sans"
                         // 0.1.55: theme tokens (the white hairline vanished in the light theme).
                         style={{ background: 'var(--fill)', border: '1px solid var(--border)', borderRadius: '12px 12px 4px 12px' }}
                       >
@@ -900,7 +900,7 @@ export default function OrchestratorChat({
 
                   {/* Body Content */}
                   <EarlierDrafts drafts={msg.drafts} />
-                  <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans leading-relaxed text-[12.5px] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
+                  <MessageBody text={msg.text} streaming={msg.id === '__streaming__'} hasMessageActions={isSpawn && !!msg.spawnId} footerActions={isArslan} className="text-foreground font-sans text-[15px] leading-[1.75] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" />
                   {msg.cancelled && <RunCancelledMarker />}
                   {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
@@ -1053,7 +1053,7 @@ export default function OrchestratorChat({
                   {/* 0.1.58 §6: the model picker sits under EVERY composer, not only the empty one. */}
                   <ConversationModelChip bare conversationId={conversationId ?? 'main'} configs={providerConfigs ?? []}
                     llmProviders={llmProviders ?? []} onSetDefault={(id) => onSelectModel?.(id)} onManage={onOpenSettings}
-                    mode={<PermissionModePill bare pm={permissionMode} />} />
+                    mode={<PermissionModePill bare quiet pm={permissionMode} />} />
                   <BackgroundProcesses conversationId={conversationId ?? 'main'} />
                 </div>
                 {/* Right-side action group: composer-row is space-between, so stop
