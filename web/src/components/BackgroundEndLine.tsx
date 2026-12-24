@@ -23,7 +23,7 @@ export default function BackgroundEndLine({ end }: { end: BackgroundEnd }) {
       <Terminal size={11} className="shrink-0" aria-hidden />
       <code className="min-w-0 truncate font-mono" title={end.command}>{command}</code>
       <span className="max-w-[80%] shrink-0">· {endedLine(end, t)}</span>
-      {!end.log && end.adding ? null : !end.log ? <span className="shrink-0">· {t("running.noLog")}</span>
+      {!end.log && (end.adding || end.left) ? null : !end.log ? <span className="shrink-0">· {t("running.noLog")}</span>
         : <LogLink log={end.log} lead="· " />}
     </div>
   );

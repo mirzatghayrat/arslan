@@ -52,6 +52,12 @@ def inside_job() -> bool:
     return _inside_job.get() is not None
 
 
+def was_stopped() -> bool:
+    """Whether the job this code runs in was stopped (`stop`), and not cut by its time limit or the process ending."""
+    job = _jobs.get(_inside_job.get() or "")
+    return job is not None and job.stopped_at is not None
+
+
 def current_goal() -> str | None:
     """The goal of the job this code runs in, as the user's turn gave it (not the instruction its turn is sent with,
     which carries the host's context), or None."""

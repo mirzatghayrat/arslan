@@ -1,0 +1,333 @@
+"""v0.1.69: the user's Stop ends what that turn started in the background, handed back or asked for alike, but for a
+command that listens on a port then. What is left wakes no turn, and the conversation says what it is.
+
+A whole run (`host_run.execute`) with a scripted model and real commands, stopped as the window stops it
+(POST /runs/{id}/cancel)."""
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import sys
+
+import pytest
+
+from arslan import execution_budget
+from server.api import runs
+from server.db import session as db_session
+from server.db.models import ArslanMessage
+from server.services import (background_jobs, background_tasks, command_sandbox, run_redact, run_registry,
+                             running_now, sub_sessions)
+from server.ws import arslan as ws_arslan
+from tests.server.test_background_tasks_1266 import CONV, _ended, _group_gone, _run, wired  # noqa: F401 — a fixture
+from tests.server.test_slow_commands import Model, app_folder, carrying, quick, turn  # noqa: F401 — fixtures
+from tests.server.test_slow_commands_reply import reply
+
+MAC = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(),
+                         reason="which process listens is read from macOS's libproc")
+BOTH = pytest.mark.parametrize("asked", [True, False], ids=["run_in_background", "handed back"])
+#: Listens, in `how`'s process, then writes its number to `up`; ends once there is a file `end`.
+CODE = """
+import os, socket, sys, time
+if "apart" in sys.argv:
+    if os.fork():
+        time.sleep(60)
+    os.setsid()
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+if "deaf" not in sys.argv:
+    s.listen()
+open("up.new", "w").write(str(os.getpid()))
+os.rename("up.new", "up")
+while not os.path.exists("end"):
+    time.sleep(0.1)
+"""
+SERVER = "python3 server.py"
+
+
+def call(command: str, asked: bool = True) -> tuple:
+    return "run_command", {"command": command, **({"run_in_background": True} if asked else {})}
+
+
+@pytest.fixture
+def stopped(quick, monkeypatch):  # noqa: F811
+    """`await stopped(calls)`: a turn that makes them is stopped by the user while its model answers. Whether the
+    conversation is idle is really asked."""
+    monkeypatch.setattr(background_tasks, "_idle", sub_sessions._idle)
+    (quick["ws"] / "server.py").write_text(CODE)
+
+    async def run(calls, *, up: bool = False, stop=press) -> None:
+        async def model(_request):
+            for _ in range(200 if up else 0):
+                if (quick["ws"] / "up").exists():
+                    break
+                await asyncio.sleep(0.05)
+            quick["pressed"] = asyncio.create_task(stop(run_registry.active_for(CONV)[0]))
+            await asyncio.sleep(30)
+        await reply(Model(calls, model))
+        await quick["pressed"]
+        await said()
+    return run
+
+
+async def press(run_id: int) -> None:
+    async with db_session.AsyncSessionLocal() as db:
+        await runs.cancel_run(run_id, db)
+
+
+async def said() -> None:
+    """What a stop or an end still says is said."""
+    while going := {one for one in background_tasks._enders if not one.done()}:
+        await asyncio.wait(going)
+
+
+async def left() -> list[tuple]:
+    """The conversation's lines about what the stop left, as the window has them after a reload."""
+    rows = [row["background_end"] for row in await ws_arslan._history(CONV) if row.get("background_end")]
+    return [(row["left"], row["command"], row["state"]) for row in rows]
+
+
+def states() -> list[tuple]:
+    return [(task.state, task.stopped_by) for task in background_tasks.for_conversation(CONV)]
+
+
+# ── gone, with no note and no turn ──────────────────────────────────────────────────────────────────────────────────
+
+@BOTH
+async def test_a_scan_ends_with_no_note_and_no_turn(stopped, quick, asked):  # noqa: F811
+    await stopped([call("sleep 60 & sleep 61", asked), call("sleep 62", asked)])
+    assert states() == [("stopped", "run_end")] * 2
+    assert all(_group_gone(task.group) for task in background_tasks.for_conversation(CONV))
+    assert quick["posted"] == [] and quick["woken"] == [] and await left() == []
+    assert not background_tasks.running_runs()
+
+
+async def test_one_that_ends_by_itself_as_the_stop_runs_wakes_no_turn(stopped, quick, monkeypatch):  # noqa: F811
+    """Its end is being told when Stop is pressed; it was not stopped, so its message stays."""
+    telling, on, real = asyncio.Event(), asyncio.Event(), background_tasks._say
+
+    async def say(task):
+        telling.set()
+        await on.wait()
+        return await real(task)
+    monkeypatch.setattr(background_tasks, "_say", say)
+
+    async def stop(run_id):
+        await telling.wait()
+        await press(run_id)
+        while run_registry.active_for(CONV):
+            await asyncio.sleep(0.05)
+        on.set()
+    await stopped([call("sleep 1")], stop=stop)
+    assert states() == [("exited", None)]
+    assert [one for one, _ in quick["posted"]] == ["b1"] and quick["woken"] == []
+
+
+@pytest.mark.parametrize("early", [True, False], ids=["just before", "just after"])
+async def test_one_that_is_handed_back_as_the_stop_runs_ends(quick, monkeypatch, early):  # noqa: F811
+    real = background_tasks.to_background
+
+    def handing(task, *, moved):
+        if early:
+            assert run_registry.cancel(task.run_id)
+        real(task, moved=moved)
+        quick["pressed"], quick["group"] = asyncio.create_task(press(task.run_id)), task.group
+    monkeypatch.setattr(background_tasks, "to_background", handing)
+    if early:                           # the mark goes first, as in `cancel_run`
+        monkeypatch.setattr(sub_sessions, "was_stopped", lambda _run_id: True)
+    await reply(Model([call("sleep 60", False)], lambda _request: asyncio.sleep(30)))
+    await asyncio.wait({quick["pressed"]})      # a run that is over by then has nothing to cancel
+    await said()
+    assert states() == [("stopped", "run_end")] and _group_gone(quick["group"])
+    assert quick["posted"] == [] and quick["woken"] == [] and await left() == []
+
+
+async def test_a_second_press_cuts_nothing_short(stopped, quick, monkeypatch):  # noqa: F811
+    """Pressed again while it is still being read what listens: everything ends all the same."""
+    real, reading = background_tasks._listening, asyncio.Event()
+
+    async def slowly(tasks):
+        reading.set()
+        await asyncio.sleep(0.5)
+        return await real(tasks)
+    monkeypatch.setattr(background_tasks, "_listening", slowly)
+
+    async def stop(run_id):
+        await press(run_id)
+        await reading.wait()
+        assert run_registry.cancel(run_id)
+    await stopped([call("sleep 60")], stop=stop)
+    assert states() == [("stopped", "run_end")] and quick["posted"] == []
+
+
+async def test_what_cant_be_read_is_ended(stopped, monkeypatch):
+    def unreadable(_groups):
+        raise running_now.Unreadable("no list")
+    monkeypatch.setattr(running_now, "listening", unreadable)
+    await stopped([call("sleep 60")])
+    assert states() == [("stopped", "run_end")] and await left() == []
+
+
+async def test_what_an_earlier_turn_started_goes_on_and_its_end_wakes_a_turn(stopped, quick):  # noqa: F811
+    await reply(Model([call("sleep 5")], "Started."))
+    await stopped([call("sleep 60"), ("process", {"action": "read", "id": "b1"})])
+    assert states() == [("running", None), ("stopped", "run_end")] and await left() == []
+    await _ended("b1")
+    assert [one for one, _ in quick["posted"]] == ["b1"] and quick["woken"] == ["b1"]
+
+
+async def test_the_stop_of_a_job_ends_its_commands_too(quick, monkeypatch):  # noqa: F811
+    """A sub-session's turn, and any other job, is stopped through its job (`background_jobs.stop`)."""
+    job = background_jobs.Job("job-1", CONV, "goal", [])
+    monkeypatch.setitem(background_jobs._jobs, "job-1", job)
+
+    async def model(_request):
+        assert background_jobs.stop(CONV, "job-1")
+        await asyncio.sleep(30)
+
+    async def work():
+        background_jobs._inside_job.set("job-1")
+        await reply(Model([call("sleep 60")], model))
+    job.task = asyncio.create_task(work())
+    await asyncio.wait({job.task})
+    await said()
+    assert states() == [("stopped", "run_end")] and quick["posted"] == []
+
+
+# ── kept: it listens ────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.macos
+@MAC
+@BOTH
+async def test_a_server_that_listens_stays_is_shown_and_wakes_nothing_when_it_ends(stopped, quick, asked):  # noqa: F811
+    await stopped([call(f"{SERVER} | cat", asked), call("sleep 60", asked)], up=True)        # a child of the command
+    assert states() == [("running", None), ("stopped", "run_end")]
+    assert await left() == [("listens", f"{SERVER} | cat", "running")] and quick["posted"] == []
+    [message] = [row for row in await ws_arslan._history(CONV) if row.get("background_end")]
+    assert "b1" in message["content"] and "Background page" in message["content"]
+    assert [row["state"] for row in background_tasks.listed(CONV)["tasks"]] == ["running", "stopped"]
+    (quick["ws"] / "end").touch()
+    await _ended("b1")
+    assert [one for one, _ in quick["posted"]] == ["b1"] and quick["woken"] == []       # the next turn reads it
+
+
+@pytest.mark.macos
+@MAC
+@pytest.mark.parametrize("how", ["not yet", "bound only"])
+async def test_a_server_that_doesnt_listen_yet_is_ended(stopped, how):
+    await stopped([call(f"sleep 2; {SERVER}" if how == "not yet" else f"{SERVER} deaf")], up=how != "not yet")
+    assert states() == [("stopped", "run_end")] and await left() == []
+
+
+@pytest.mark.macos
+@MAC
+async def test_what_the_user_stops_later_is_told_as_ever(stopped, quick):  # noqa: F811
+    await stopped([call(SERVER)], up=True)
+    await background_tasks.stop(background_tasks.get("b1"), by="user")
+    await _ended("b1")
+    assert "the user stopped it" in quick["posted"][0][1] and quick["woken"] == []
+
+
+@pytest.mark.macos
+@MAC
+@pytest.mark.parametrize("kind, kept", [("unread", True), ("git_config", False), ("app_data", False), ("verify", False),
+                                        ("propose_capability", False)])
+async def test_which_kinds_are_kept(quick, app_folder, kind, kept):  # noqa: F811
+    """Never one whose permission was for that command alone, nor what isn't a command of the model's."""
+    (quick["ws"] / "server.py").write_text(CODE)
+    if kind in background_tasks.ALONE:
+        with carrying(kind, app_folder):
+            out = await _run(call(SERVER)[1])
+    else:
+        out = await _run(call(SERVER)[1])
+    task = background_tasks.get(out["background_task"])
+    while not (quick["ws"] / "up").exists():
+        await asyncio.sleep(0.05)
+    assert task.alone == (kind if kind in background_tasks.ALONE else None)
+    if kind not in background_tasks.ALONE:
+        task.tool = kind
+    assert await background_tasks._listening([task]) == ([task] if kept else [])
+    task.tool = "run_command"
+
+
+# ── left outside its group ──────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.macos
+@MAC
+async def test_a_process_that_left_the_group_is_named_and_its_end_starts_nothing(stopped, quick):  # noqa: F811
+    await stopped([call(f"{SERVER} apart")], up=True)
+    pid = int((quick["ws"] / "up").read_text())
+    try:
+        assert states() == [("stopped", "run_end")] and running_now.peer_process.started_at(pid) is not None
+        [(kind, program, _)] = await left()
+        assert kind == "outside" and program.casefold().startswith("python") and program.endswith(f"(pid {pid})")
+        async with db_session.AsyncSessionLocal() as db:
+            [row] = [one for one in (await db.scalars(ArslanMessage.__table__.select().with_only_columns(
+                ArslanMessage.content))).all() if "pid" in one]
+        assert row == f"The user stopped the turn. Arslan left pid {pid} running."      # its name is its own choice
+        assert background_tasks.listed(CONV)["tasks"][0]["state"] == "stopped"
+    finally:
+        os.kill(pid, signal.SIGKILL)
+    await said()
+    assert quick["posted"] == [] and quick["woken"] == []
+
+
+# ── what the stop says, afterwards ──────────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+async def a_line(stopped, monkeypatch):
+    """A command that goes on after the stop, on any platform."""
+    async def all_of_them(tasks):
+        return tasks
+    monkeypatch.setattr(background_tasks, "_listening", all_of_them)
+    await stopped([call("sleep 60; echo Zebra")])
+    assert await left() == [("listens", "sleep 60; echo Zebra", "running")]
+    return background_tasks.get("b1")
+
+
+async def test_an_erase_takes_the_command_from_the_line(a_line):
+    await run_redact.redact_run(a_line.run_id)
+    assert await left() == [("listens", "", "running")]
+    [message] = [row for row in await ws_arslan._history(CONV) if row.get("background_end")]
+    assert "went on after a stop" in message["content"] and "Zebra" not in str(await ws_arslan._history(CONV))
+
+
+async def test_the_line_is_not_taken_for_its_end_at_the_next_start(a_line, monkeypatch):
+    told = []
+
+    async def post(task, note, tail=None):
+        told.append((task.id, note))
+    monkeypatch.setattr(background_tasks, "_post", post)
+    row = background_tasks._row(a_line)
+    await background_tasks._tell_left(row | {"state": "stopped", "stopped_by": "next_start"})
+    assert [one for one, _ in told] == ["b1"]
+
+
+# ── the other stops are as they were ────────────────────────────────────────────────────────────────────────────────
+
+async def test_the_turns_time_limit_stops_what_it_handed_back_and_no_more(quick):  # noqa: F811
+    async def model(_request):
+        clock = execution_budget._clocks.get()[0]                       # the turn's, which runs out now
+        clock.timeout.reschedule(asyncio.get_running_loop().time())
+        await asyncio.sleep(30)
+    with pytest.raises((TimeoutError, execution_budget.BudgetExceeded)):
+        await reply(Model([call("sleep 60", False), call("sleep 5")], model))
+    await said()
+    assert states() == [("stopped", "run_end"), ("running", None)] and await left() == []
+    assert [one for one, _ in quick["posted"]] == ["b1"]
+    await _ended("b2")
+    assert [one for one, _ in quick["posted"]] == ["b1", "b2"] and quick["woken"] == ["b2"]
+
+
+@pytest.mark.macos
+@MAC
+@pytest.mark.parametrize("how", ["quit", "deleted"])
+async def test_a_quit_and_a_deleted_conversation_end_a_server_too(quick, how):  # noqa: F811
+    (quick["ws"] / "server.py").write_text(CODE)
+    await reply(Model([call(SERVER)], "Started."))
+    while not (quick["ws"] / "up").exists():
+        await asyncio.sleep(0.05)
+    await (background_tasks.stop_all() if how == "quit" else background_tasks.stop_conversation(CONV))
+    await said()
+    assert states() == [("stopped", "app_quit" if how == "quit" else "conversation")]
+    assert _group_gone(background_tasks.get("b1").group) and quick["posted"] == [] and await left() == []

@@ -185,6 +185,7 @@ CARRIES = "carries the turn's mark"
 STORES = {
     "server/orchestrator/arslan.py:_store_end": CARRIES,                  # every end of a chat turn
     "server/services/background_tasks.py:_post": CARRIES,                 # a background command's end
+    "server/services/background_tasks.py:_post_left": "Arslan's fixed words; a command from outside by its number alone",
     "server/services/background_jobs.py:_report": CARRIES,                # a job's or a sub-session's report
     "server/services/background_jobs.py:_report_interrupted_jobs": CARRIES,   # always framed: its goal's mark isn't kept
     "server/services/sub_sessions.py:report_restart": "Arslan's fixed words and a count",

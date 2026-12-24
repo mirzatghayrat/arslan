@@ -807,6 +807,12 @@ markers = 4
 cases = 4
 xfail = 0
 
+# v0.1.69: the user's Stop of a turn: which command listens on a port, and which process left its group, in real ones.
+["server/test_stop_ends_commands.py"]
+markers = 6
+cases = 13
+xfail = 0
+
 # 0.1.64 SUB5c: a sub-session's command, run by the job runner under the real seatbelt with an outside grant on
 # the sub-session, writes only in its own folder and still reads the workspace. Counted on this Mac; take the
 # runner's numbers if they differ.

@@ -95,6 +95,7 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
     failure: dict = {}
     accepted: dict = {}
     answered = False
+    stopping = None
 
     def capture(event: dict) -> None:
         nonlocal summary_id, error
@@ -128,7 +129,7 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
         )
 
     async def run() -> str | None:
-        nonlocal error, answered
+        nonlocal error, answered, stopping
         _failure.set(failure)
         _accepted.set(accepted)
         from server.services import personal_context
@@ -148,11 +149,14 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                 # in the loop is, with the code the window is sent for it.
                 if limit := wall_clock_expired():
                     error = "task_budget_exhausted"
-                # v0.1.69: what it had handed back stops with it, as a command its call still waited for does
+                # v0.1.69: what stops with it in the background (`stop_run`), as a command its call still waited for does
+                from server.services import background_jobs, sub_sessions
+                by_user = not limit and (sub_sessions.was_stopped(recorder.run_id) or background_jobs.was_stopped())
+                stopping = background_tasks.stop_run(recorder.run_id, by_user=by_user)
                 try:
-                    await background_tasks.stop_run(recorder.run_id)
+                    await asyncio.shield(stopping)
                 except asyncio.CancelledError:
-                    pass                    # stopped twice: the record below is still written
+                    pass                    # stopped twice: that goes on, and the record below is still written
                 await finalize("".join(chunks), cancelled=not limit)
                 tee({"type": "run_cancelled", "run_id": recorder.run_id})
                 raise
@@ -163,6 +167,8 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
             finally:
                 # v0.1.69: a command whose end a wait of this run returned is told by the model's answer, or now
                 background_tasks.over(recorder.run_id, answered=answered)
+                if stopping is not None:
+                    background_tasks.say_left(stopping)
                 # 0.1.63 S3: how the run left its folder, however it ended, while its id is bound.
                 await checkpoints.finish(recorder.run_id)
                 # SBX-3 §1a: the run's own temp folder goes with it, unless a process it started is left (#1263: also

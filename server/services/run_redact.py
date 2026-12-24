@@ -169,7 +169,8 @@ def erase_notice(notice: ArslanMessage) -> None:
     record = json.loads(notice.background_end)
     if not record.get("command") and not record.get("log"):     # erased before, or stored without it
         return
-    notice.display_content = f"Background command {record.get('id')} ended. {background_tasks.ERASED}"
+    how = "went on after a stop" if record.get("left") else "ended"         # `background_tasks._post_left`
+    notice.display_content = f"Background command {record.get('id')} {how}. {background_tasks.ERASED}"
     notice.content = _framed(notice.content, notice.display_content)
     record.pop("capability", None)
     notice.background_end = json.dumps({**record, "command": "", "log": None})

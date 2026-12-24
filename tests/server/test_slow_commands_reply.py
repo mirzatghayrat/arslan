@@ -125,7 +125,8 @@ async def _steps() -> list[dict]:
             RunStep.kind == "tool_call").order_by(RunStep.id))).scalars()]
 
 
-async def test_stopping_the_turn_stops_what_it_handed_back_and_leaves_what_was_meant_to_run_on(frames, monkeypatch):
+async def test_a_turn_cut_short_stops_what_it_handed_back_and_leaves_what_was_meant_to_run_on(frames, monkeypatch):
+    """Not by the user, whose Stop ends both (test_stop_ends_commands.py)."""
     from server.services import terminal_exec
 
     async def stop(_request):

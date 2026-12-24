@@ -128,6 +128,12 @@ for one, a proposal to add a capability, which is under the same clock and hande
 A known fault beside it, on the list for later: a command on another machine is cut at the loop's short default
 before its own limit is reached.
 
+**The user's Stop** (added 2026-12-25). It ends what that turn started in the background, handed back or asked for with
+`run_in_background`, with no message and no woken turn. A command that listens on a port at that moment stays, because
+the user may be using it; where that can't be told, it is ended. One that runs alone (rule 3), `verify` and an
+installation always end. What stays wakes no turn when it ends, and a line where the turn stopped says what it is and
+where to stop it. A turn's time limit, a quit and a deleted conversation do what they did.
+
 **Not seen.** After a stop the app says what a command left running. A process that left the command's group is not
 seen, and so not named, when its environment cannot be read, which macOS refuses for its own programs, or no longer
 carries the command's mark.
