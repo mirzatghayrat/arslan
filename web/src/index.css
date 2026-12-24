@@ -2624,3 +2624,30 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
   .ra-window { transition: none; }
   .ra-sweep { color: var(--foreground); background: none; }
 }
+
+/* A project's materials (components/projects): a row joins and leaves by its height, so the list closes behind it. */
+.material-row { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 260ms cubic-bezier(.2, .8, .2, 1), opacity 160ms; }
+.material-row[data-leaving] { grid-template-rows: 0fr; opacity: 0; }
+@keyframes material-in { from { grid-template-rows: 0fr; opacity: 0; } }
+.material-row--in { animation: material-in 260ms cubic-bezier(.2, .8, .2, 1); }
+@media (hover: hover) {
+  .material-row__act { opacity: 0; }
+  .material-row:hover .material-row__act, .material-row:focus-within .material-row__act { opacity: 1; }
+}
+/* What was just taken out, and what stops with it: always in view, however long the list is. */
+.material-out {
+  position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin-top: -17px; padding: 10px 0; font-size: 13px;
+  background: var(--background); border-top: 1px solid var(--border); animation: fade-in 200ms ease-out;
+}
+@keyframes material-drift { 50% { transform: translateY(-5px); } }
+.material-drift { animation: material-drift 5s ease-in-out infinite; }
+.drop-glass {
+  position: absolute; inset: 8px; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 24px; text-align: center; pointer-events: none; border: 1.5px dashed var(--border-strong); border-radius: 18px;
+  background: color-mix(in srgb, var(--background) 90%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  animation: fade-in 160ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .material-row { transition: none; }
+  .material-row--in, .material-out, .material-drift, .drop-glass { animation: none; }
+}
