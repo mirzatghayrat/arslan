@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, FileText, Folder, Globe, MessageCircle, X } from "lucide-react";
+import { Activity, FileText, Folder, Globe, History, LayoutGrid, MessageCircle, X } from "lucide-react";
 import { readerKey, type ExtraTab, type PageTab, type ReaderSource, type SideTab } from "../../stores/workbenchStore";
 import { baseName } from "../../lib/fileKinds";
 import { isolate } from "../CapabilitySwitches";
@@ -45,7 +45,8 @@ export function useTabs({ page, running, extras, files, reader, sides, on }: {
   const closeOf = (name: string) => t("workbench.closeTab", { name });
   const shown = reader ? readerKey(reader) : null;
   const extra: Record<ExtraTab, { name: string; icon: ReactNode }> = {
-    files: { name: t("workbench.folder"), icon: <Folder {...icon} /> }, browser: { name: t("workbench.browser"), icon: <Globe {...icon} /> } };
+    files: { name: t("workbench.folder"), icon: <Folder {...icon} /> }, browser: { name: t("workbench.browser"), icon: <Globe {...icon} /> },
+    made: { name: t("panelHome.made"), icon: <LayoutGrid {...icon} /> }, changes: { name: t("panelHome.changed"), icon: <History {...icon} /> } };
   return [
     { id: "overview", name: t("workbench.here"), icon: <FileText {...icon} />, on: page === "overview", show: () => on.page("overview") },
     // v0.1.69: while something runs its icon is the moving dots; how many stands with the word, no badge.

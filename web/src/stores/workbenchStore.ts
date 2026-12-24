@@ -5,10 +5,12 @@ import { sideChatsApi, type SideChat } from "../api/sideChats";
 /** v0.1.69 (the owner's mock of 2026-12-24): the row begins with two pages that are always there, this conversation's
  *  (id "overview", the default) and Background (id "progress", its name until v0.1.68). */
 export type PageTab = "overview" | "progress";
-/** The working folder (id "files") and the browser: opened from "+" or by a link, each closable. */
-export type ExtraTab = "files" | "browser";
+/** The working folder (id "files") and the browser, opened from "+" or by a link, and the first page's two "All" lists,
+ *  the files made and the changes: each closable. */
+export type ExtraTab = "files" | "browser" | "made" | "changes";
 export type FixedTab = PageTab | ExtraTab;
-const isExtraTab = (tab: WorkbenchTab): tab is ExtraTab => tab === "files" || tab === "browser";
+const EXTRAS: readonly WorkbenchTab[] = ["files", "browser", "made", "changes"] satisfies ExtraTab[];
+const isExtraTab = (tab: WorkbenchTab): tab is ExtraTab => EXTRAS.includes(tab);
 /** SIDE-2: a side chat's tab is its conversation id (`side-…`, SIDE-1's prefix). */
 export type SideTab = `side-${string}`;
 export type WorkbenchTab = FixedTab | SideTab;
@@ -46,7 +48,7 @@ function savedWidth(): number {
 /** What stands in the row for one conversation, and which of it is shown. */
 interface Row {
   tab: WorkbenchTab;
-  /** The working folder and the browser, in the order they were opened. */
+  /** The closable pages, in the order they were opened. */
   extras: ExtraTab[];
   /** Files open in the row; `reader` is the one shown (null: `tab` is). */
   files: ReaderSource[];
