@@ -601,9 +601,10 @@ def beside(tool: str, conversation_id: str | None, kind: str | None = None) -> d
     kind = (kind or _alone_for()) if tool == "run_command" else None
     if full is None and tool in BESIDE_UNREAD and kind in (None, "unread"):
         return None
-    which, are, them = _which(full or running[0]), "is", "it"
-    if full is None and len(running) > 1:
-        which, are, them = " and ".join(map(_which, running)), "are", "them"
+    from server.services import execution_context
+    run_id = execution_context.current_run_id()
+    named = [_own_words(task, run_id) for task in ([full] if full else running)]
+    which, are, them = " and ".join(named), *(("is", "it") if len(named) == 1 else ("are", "them"))
     why = (f"and while it does nothing else starts in this conversation, because {ALONE[full.alone]}" if full else
            f"and this command has to run alone, because {ALONE[kind]}" if kind in ALONE else
            f"and beside {them} only commands and the file tools start in this conversation, because Arslan can't fully "
@@ -1174,6 +1175,11 @@ def _which(task: Task) -> str:
     return f"{task.id} (`{task.summary}`)" if task.summary else task.id
 
 
+def _own_words(task: Task, run_id: int | None) -> str:
+    """The same in Arslan's own words to the model, which mark no turn: a command from outside by its handle alone."""
+    return task.id if from_outside(task, run_id) else _which(task)
+
+
 #: In place of a background command's own words, once its run's details were erased.
 ERASED = "Its command and output were erased with the run's details."
 
@@ -1399,8 +1405,7 @@ def announce(conversation_id: str | None, run_id: int | None = None, *, since: f
         if task.run_id not in (None, run_id) and run_registry.get(task.run_id) is not None:
             continue
         # By its handle alone: an installation, whose name is its publisher's, and a command from outside
-        which = (f"Adding {task.id}" if task.adds else
-                 f"Command {task.id if from_outside(task, run_id) else _which(task)}")
+        which = f"Adding {task.id}" if task.adds else f"Command {_own_words(task, run_id)}"
         if task.state not in ACTIVE:
             unread = since is not None and (task.said_at is None or task.said_at >= since)
             if unread and run_id not in task.heard and task.stopped_by not in SILENT:

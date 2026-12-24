@@ -222,6 +222,22 @@ async def test_a_command_of_no_known_turn_counts_as_outside(chat):
     assert chat[0]["outside_seen"] is True
 
 
+@pytest.mark.parametrize("kind", ["unread", "git_config"])
+@pytest.mark.parametrize("steps, outside", [(([READ], [command(f"{ECHO}; sleep 30")]), True),
+                                            (([command(f"{ECHO}; sleep 30")],), False)], ids=["marked", "clean"])
+async def test_what_it_keeps_from_starting_is_told_its_handle_alone(chat, steps, outside, kind):
+    """Rule 3's refusal is Arslan's own words, and marks no turn."""
+    await run(*steps, fails)
+    task = background_tasks.get("b1")
+    task.alone = kind
+    background_tasks._alone[task.id] = task
+    out = await turn(model := Model([("render_chart", {})], "Later."), tools=("render_chart",))
+    [refused] = results(out, "render_chart")
+    assert refused["code"] == "command_running" and "not started: b1" in refused["error"]
+    assert (SITE in refused["error"]) is (SITE in model.requests[-1]) is not outside
+    assert out["external_seen"] is False
+
+
 @pytest.mark.parametrize("steps, outside", [(([READ], [command()]), True), (([command()],), False)])
 async def test_in_a_job_or_a_sub_session_it_is_the_same_and_nothing_is_woken(chat, steps, outside):
     token = background_jobs._inside_job.set("job-1")
