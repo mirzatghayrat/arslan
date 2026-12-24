@@ -129,9 +129,9 @@ describe('a sent message', () => {
   });
 
   it('says how it came in when the composer knows, and has no such field otherwise', async () => {
-    for (const inputType of ['insertText', undefined]) {
+    for (const inputType of ['insertCompositionText', undefined]) {
       const box = document.querySelector('textarea')!;
-      fireEvent.input(box, { target: { value: 'hello' }, inputType });
+      fireEvent.input(box, { target: { value: 'hello' }, inputType, data: 'hello' });
       if (inputType) fireEvent.input(box, { target: { value: 'hello X' }, inputType: 'insertFromPaste' });
       fireEvent.keyDown(box, { key: 'Enter' });
       await settled();
