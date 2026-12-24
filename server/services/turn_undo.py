@@ -19,7 +19,7 @@
   Never: a tombstone of the fact's text (undo is not Forget: the same fact learnt elsewhere is saved),
   a whole-conversation suppression, wiped summaries, cleared run prompts. For each entry taken back, the
   removed turns' messages and runs are suppressed as its sources, so a writer still holding one cannot
-  bring it back.
+  bring it back. The mark of what was read for notes goes back to where it was before the first of them.
 - **Refused:** `none` (no reply), `job` (a background job's result: it arrives after later turns, so
   the last user message before it is not its turn's; the turn that started the job can be undone),
   `already` (undone before), `summarised` (the user message is folded
@@ -243,10 +243,12 @@ async def _keep_digests(db, turn: _Turn) -> None:
 
 
 async def _take_back(db, turn: _Turn) -> dict:
+    from server.services import memory_history
     from server.services.memory_repository import MemoryRepository
     cid = turn.conversation_id
     facts = await MemoryRepository(db).forget_turns(cid, set(turn.users), turn.runs)
     await _keep_digests(db, turn)
+    await memory_history.unread_from(db, cid, turn.first)
     first_at = await db.scalar(select(ArslanMessage.timestamp).where(ArslanMessage.id == turn.first))
     await db.execute(delete(ConversationEvent).where(
         ConversationEvent.conversation_id == cid, ConversationEvent.kind == "memory",

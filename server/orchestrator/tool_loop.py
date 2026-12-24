@@ -1352,6 +1352,15 @@ async def _step_notes(request: TurnRequest, state: TurnState, mode: StepMode) ->
     # deliverable stays possible. Not a failure: the completion checks decide
     # the outcome as usual.
     wrap_up = not forced and (finishing or budget.soft_reached())
+    # The user is told too, once a run: one note line among the turn's steps, kept with the stored run. Not when the
+    # turn ends for another reason (no progress, calls cut off), nor in a worker's loop: the turn's own says it.
+    if (not budget.wrap_up_told and not no_progress and not truncation_stop and _host_turn(caller, progress_lane)
+            and (reached := budget.soft_limit_reached()) is not None):
+        budget.wrap_up_told = True
+        from server.services import runtime_messages
+        locale = await runtime_messages.selected_locale()
+        emit({"type": "note", "text": runtime_messages.render(
+            "budget_wrap_up", locale, reason=runtime_messages.render(f"limit_{reached}", locale))})
     # K3: the tool table stays as it is (narrowing it would rewrite Claude's cache from the tools
     # on); the status says what still runs, and dispatch refuses the rest with its reason.
     still_run = sorted(FINISH_TOOLS & wired_keys)

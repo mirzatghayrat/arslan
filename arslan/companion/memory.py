@@ -172,8 +172,8 @@ def own_words(content: str, message: str) -> bool:
     begins with a request to remember, and this stands right after it word for word, up to the end of a sentence (in
     Japanese also right before it). A question is no request ("Remember that ...?") unless it says "can you". Case, white
     space and closing punctuation don't count. Text pasted without quote marks or a fence can't be told from typed text
-    and counts as the user's. It decides a note's review date and nothing else: what a request lets take effect is
-    `decide_write`'s."""
+    and counts as the user's. It decides a note's review date and whose words it holds (`MemoryRevision.origin`), so
+    also what the call after a turn is shown: what a request lets take effect is `decide_write`'s."""
     said, words = _folded(message), "".join(_folded(content).split()).rstrip(".!?。;")
 
     def past(at: int, step: int) -> int | None:

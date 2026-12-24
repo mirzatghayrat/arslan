@@ -144,10 +144,25 @@ describe("the reader", () => {
     files.read.mockResolvedValue(blob("%PDF"));
     files.pdfPage.mockResolvedValue({ image: new Blob(["png"]), pages: 1 });
     render(<Reader source={path("~/Arslan/x.pdf")} onBack={() => {}} />);
-    await screen.findByTestId("reader-pdf");
+    // It takes the pane's height, whatever the window's; its page images scroll as a plain list.
+    expect((await screen.findByTestId("reader-pdf")).className).toMatch(/(?=.*\bflex-1\b)(?!.*vh\])/);
+    expect(screen.getByTestId("reader-content").className).toContain("flex-col");
     fireEvent.click(screen.getByTestId("reader-pdf-as-images"));
     await screen.findByTestId("reader-pdf-images");
+    expect(screen.getByTestId("reader-content").className).not.toContain("flex-col");
     expect(files.pdfPage).toHaveBeenCalledWith("~/Arslan/x.pdf", 0);
+  });
+
+  it("the line under the name has the size and the folder, and no separator when there is no folder", async () => {
+    apiMock.downloadRunArtifact.mockResolvedValue(blob("%PDF"));
+    const a = render(<Reader source={{ kind: "artifact", file: art("deck.pdf") }} onBack={() => {}} />);
+    await screen.findByTestId("reader-pdf");
+    expect(screen.getByTestId("reader-about").textContent).toBe("1 KB");
+    a.unmount();
+    files.read.mockResolvedValue(blob("%PDF"));
+    render(<Reader source={path("~/Arslan/x.pdf")} onBack={() => {}} />);
+    await screen.findByTestId("reader-pdf");
+    expect(screen.getByTestId("reader-about").textContent).toBe("1 KB · ~/Arslan");
   });
 
   it("says why it cannot read, and puts a path into the conversation on request", async () => {

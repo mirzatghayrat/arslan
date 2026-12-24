@@ -15,6 +15,7 @@ from server.db.models import (
     ArslanSummary,
     ConversationEvent,
     DistilledSession,
+    MemoryRead,
     MemorySuppression,
     PermissionGrant,
     Run,
@@ -292,6 +293,7 @@ async def delete_conversation(
         res = await db.execute(
             delete(model).where(model.conversation_id.in_(ids)))
         deleted[model.__tablename__] = res.rowcount or 0
+    await db.execute(delete(MemoryRead).where(MemoryRead.conversation_id.in_(ids)))
     await db.execute(delete(MemorySuppression).where(       # the digests of its undone words (turn_undo._keep_digests)
         MemorySuppression.source_kind == "undone_words", MemorySuppression.entry_id.in_(ids)))
     # Its runs stay (above), but not the paths of what they moved to the Trash (`trashed_items`).
