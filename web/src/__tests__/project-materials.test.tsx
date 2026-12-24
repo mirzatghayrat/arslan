@@ -8,7 +8,7 @@ vi.mock("react-i18next", () => {
 });
 
 import ProjectPage from "../components/projects/ProjectPage";
-import { dayOf, shownName, webAddress } from "../components/projects/materialWords";
+import { dayOf, iconName, shownName, webAddress } from "../components/projects/materialWords";
 import { api, ApiError } from "../api/client";
 import { companionApi, type Project } from "../api/companion";
 import { projectsApi, type Material, type Plan } from "../api/projects";
@@ -259,6 +259,9 @@ describe("words", () => {
   it("an address: what he types, with https in front when it has none", () => {
     expect(["tiles.example", " HTTPS://a.example/B ", "ftp://a.example", "two words.example", "localhost", ""].map(webAddress))
       .toEqual(["https://tiles.example", "https://a.example/B", null, null, null, null]);
+  });
+  it("an icon goes by the file's own ending, whatever the server put around its name", () => {
+    expect(["plan.png (image description)", "[OCR:scan.pdf]", "https://a.example/b.pdf", "a (1).docx"].map(iconName)).toEqual(["plan.png", "scan.pdf", "page.html", "a (1).docx"]);
   });
   it("the year only when it is another one", () => {
     const year = new Date().getFullYear();

@@ -2636,9 +2636,10 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
 }
 /* What was just taken out, and what stops with it: always in view, however long the list is. */
 .material-out {
-  position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin-top: -17px; padding: 10px 0; font-size: 13px;
+  position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 10px 0; font-size: 13px;
   background: var(--background); border-top: 1px solid var(--border); animation: fade-in 200ms ease-out;
 }
+ul + .material-out { margin-top: -17px; }          /* on the list's own last line */
 @keyframes material-drift { 50% { transform: translateY(-5px); } }
 .material-drift { animation: material-drift 5s ease-in-out infinite; }
 .drop-glass {
