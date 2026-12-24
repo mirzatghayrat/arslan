@@ -12,6 +12,7 @@ from server.auth import require_auth
 from server.db.session import get_session
 from server.db.models import (
     AppEvent,
+    ApprovalEvent,
     ArslanMessage,
     ArslanSummary,
     ConversationEvent,
@@ -253,9 +254,9 @@ async def delete_conversation(
     """Purge a conversation's OWN rows across the FK-less `conversation_id` tables.
     Deliberately KEEPS `runs` + `usage_ledger` (audit/diagnosis
     and cost-accounting data must survive conversation deletion, mirroring how audit
-    rows survive spawn deletion; so does the permission ledger, `approval_events`, which
-    keeps its own 90 days). The conversation's permission grants go with it: they were
-    only ever for this conversation.
+    rows survive spawn deletion). The conversation's permission grants go with it: they were
+    only ever for this conversation. So do its rows of the permission ledger (the owner's decision,
+    2026-12-24); one written later goes too (`permission_store.record`). "Always" rules stay.
     Auth-gated (inherited from the router-level require_auth dependency).
 
     SUB5a: its context row is left a tombstone in the same commit, with nothing of its settings (a child read them
@@ -294,7 +295,7 @@ async def delete_conversation(
         res = await db.execute(
             delete(model).where(model.conversation_id.in_(ids)))
         deleted[model.__tablename__] = res.rowcount or 0
-    for model in (MemoryRead, AppEvent):
+    for model in (MemoryRead, AppEvent, ApprovalEvent):
         await db.execute(delete(model).where(model.conversation_id.in_(ids)))
     await db.execute(delete(MemorySuppression).where(       # the digests of its undone words (turn_undo._keep_digests)
         MemorySuppression.source_kind == "undone_words", MemorySuppression.entry_id.in_(ids)))

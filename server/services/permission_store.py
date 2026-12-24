@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from server.db.companion_models import ConversationContext
 from server.db.models import ApprovalEvent, PermissionGrant, PermissionRule
 
 #: Ledger rows are kept this long (spec §A8).
@@ -168,10 +169,17 @@ async def delete_every_task_grant(db) -> int:
 
 
 async def record(db, **fields) -> ApprovalEvent:
+    """One row, in the caller's transaction. A deleted conversation's rows went with it, and one written later goes at once:
+    the tombstone is read after the insert, which holds SQLite's write lock, so either it is there or the delete finds
+    this row."""
+    from server.services import sub_sessions
     await _prune(db)
     row = ApprovalEvent(created_at=datetime.utcnow(), **fields)
     db.add(row)
     await db.flush()
+    await db.execute(delete(ApprovalEvent).where(ApprovalEvent.id == row.id, ApprovalEvent.conversation_id.in_(
+        select(ConversationContext.id).where(ConversationContext.kind == sub_sessions.DELETED)))
+        .execution_options(synchronize_session=False))
     return row
 
 
