@@ -158,6 +158,7 @@ async def test_how_a_handed_back_command_ended_is_never_put_on_a_later_call(quic
         run_trace.record(tool="run_command", args={}, result={}, ok=True, error=None, ms=1)
         await _ended("b1")
         run_trace.record(tool="read_file", args={}, result={}, ok=True, error=None, ms=1)
+        patch.setattr(terminal_exec, "WAIT_S", 30)          # a busy Mac can take longer than this test's own wait
         await RunCommandExecutor().execute({"command": "true"})
         run_trace.record(tool="run_command", args={}, result={}, ok=True, error=None, ms=1)
         first, second, third = run_trace.snapshot()
