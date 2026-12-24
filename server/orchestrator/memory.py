@@ -315,8 +315,10 @@ def _natives(msgs, history) -> dict[int, tuple[int, dict, int]]:  # noqa: ANN001
     messages, their estimated tokens past the text replay of that turn's messages). A turn's messages are its user
     message (the one its receipt names) and the messages sent while it ran (K9b, `run_id` set) and the answer; any
     other message among them, or its own one not in the history (a deleted memory's source, kept from any model), and
-    it goes as text."""
+    it goes as text. So does one not marked outside with a phone file's line in a message of the user's: from before the
+    line was attached material (every such turn since is marked), it holds the file's name as the user's words."""
     from server.orchestrator import turn_replay
+    from server.orchestrator.arslan import PHONE_FILE_LINE
     out: dict[int, tuple[int, dict, int]] = {}
     for index, m in enumerate(msgs):
         native = turn_replay.parsed(getattr(m, "native_turn", None)) if m.role != "user" else None
@@ -326,6 +328,8 @@ def _natives(msgs, history) -> dict[int, tuple[int, dict, int]]:  # noqa: ANN001
         while start >= 0 and msgs[start].role == "user" and getattr(msgs[start], "run_id", None) is not None:
             start -= 1
         if start < 0 or msgs[start].role != "user" or msgs[start].id != native["receipt"].get("user_message_id"):
+            continue
+        if not native.get("outside") and any(f"\n{PHONE_FILE_LINE}" in f"\n{said.content}" for said in msgs[start:index]):
             continue
         text = sum(estimate_tokens(history[i]["content"]) for i in range(start, index + 1))
         out[index] = (start, native, max(0, turn_replay.size(native) - text))

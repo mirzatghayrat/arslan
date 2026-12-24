@@ -1757,7 +1757,7 @@ async def _asked_in(task_id: str) -> tuple[int | None, str | None]:
         said = (await db.execute(select(ArslanMessage).where(
             ArslanMessage.conversation_id == task.conversation_id, ArslanMessage.role == "user",
             ArslanMessage.run_id.is_(None), ArslanMessage.timestamp >= task.created_at,
-            *([ArslanMessage.timestamp < following] if following else [])).limit(1))).scalar()
+            *([ArslanMessage.timestamp < following] if following else [])).order_by(ArslanMessage.id).limit(1))).scalar()
     if said is None:
         return None, None
     return said.id, split_files(said.display_content if said.source == BACK_SOURCE else said.content)[1] or None

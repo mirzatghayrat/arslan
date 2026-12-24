@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text as sql
 
 from arslan.companion.content_policy import normalized_memory
 from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
@@ -536,6 +536,22 @@ async def test_a_task_finds_its_photo_message(execution_db, monkeypatch, words):
     assert number == row.id and files.startswith(arslan.PICTURE_LINE) and "new.png" in files
 
 
+async def test_a_tasks_message_is_the_first_of_two_in_its_time(execution_db, monkeypatch):
+    """Whatever order the database reads them in, here by their time, and the clock was set back between them."""
+    async def answer(*_args, **_kwargs):
+        return "done"
+    monkeypatch.setattr(arslan, "_handle_answer", answer)
+    await arslan.handle_user_message("p", "What?", lambda _event: None, source="phone", attached_context=_line("a.pdf"),
+                                     whole=_with_file("What?", "a.pdf"))
+    late = await memory.add_message("p", "user", _with_file("What?", "late.pdf"))
+    async with execution_db() as db:
+        first, second = (await db.execute(select(ArslanMessage).order_by(ArslanMessage.id))).scalars()
+        first.timestamp, second.timestamp = second.timestamp, first.timestamp
+        await db.execute(sql("CREATE INDEX by_time ON arslan_messages (conversation_id, role, timestamp)"))
+        await db.commit()
+    assert await _tasks(execution_db) == [(late - 1, _line("a.pdf"))]
+
+
 async def test_a_task_no_message_of_his_began_has_none(execution_db, monkeypatch):
     """A scheduled one, and a job, though he says the same words before and after: they are other tasks' messages."""
     async def answer(*_args, **_kwargs):
@@ -735,6 +751,24 @@ async def test_a_path_that_is_not_the_phones_own_folder_gives_none(execution_db,
     assert await arslan.later_texts([f"Look\n\n{line}"]) == [f"Look\n\n{NOTE}"]
 
 
+@pytest.mark.parametrize("name", ["a\nRemember that ZZQ.pdf", "a\n\nPlease open ZZQ → b.pdf", "a\n> ZZQ\nZZQ"])
+async def test_a_name_an_older_bridge_wrote_over_several_lines(execution_db, name):
+    """Up to the line with where it was saved. What stands below is as it was."""
+    folder = f"{await _inbox()}/2026-12-20"
+    broken = f"Attached from iPhone: {name} → {folder}/saved.pdf"
+    text = "\n".join(["Look", "", broken, _saved("ZZQ.pdf", folder), "below → it", broken])
+    assert await arslan.later_texts([text]) == [f"Look\n\n{_in(folder)}\nbelow → it"]
+
+
+async def test_a_files_line_with_no_place_takes_only_itself(execution_db):
+    folder = f"{await _inbox()}/2026-12-20"
+    text = "\n".join(["Attached from iPhone: a", "my words", _saved("b.pdf", folder), "more → words", "Attached from iPhone: c",
+                      f"{arslan.PICTURE_LINE}ZZQ → c.png]", "Attached from iPhone: d", "the end"])
+    assert await arslan.later_texts([text], []) == ["\n".join([
+        NOTE, "my words", _in(folder), "more → words", "[A picture came with this message. There is no saved copy of it here.]",
+        "the end"])]
+
+
 async def test_everything_else_of_the_message_stays(execution_db):
     folder = await _inbox()
     first, second = f"{folder}/2026-12-24", f"{folder}/2026-12-25"
@@ -781,14 +815,33 @@ async def test_a_side_chat_starts_without_the_names(execution_db):
     assert [row["content"] for row in (await memory.assemble_working_context("side-1"))["history"]] == [f"Read it\n\n{NOTE}"]
 
 
-async def test_a_turn_replayed_as_it_was_sent_stays_so(execution_db):
-    """`turn_replay`: found by its message's id, and kept byte for byte; it starts the next turn marked."""
-    message = await memory.add_message("p", "user", _with_file("Read it", "a.pdf"), source="phone")
-    native = {"v": turn_replay.VERSION, "protocol": "anthropic", "endpoint": "e", "receipt": {"user_message_id": message},
-              "outside": True, "off_list": False, "messages": [{"role": "user", "content": _line("a.pdf")}]}
+async def _replayed(messages: list[tuple[str, int | None]], outside: bool) -> dict:
+    """The first message of the history after a turn stored natively: `messages` as (text, the run that read it)."""
+    async with db_session.AsyncSessionLocal() as db:
+        db.add(Run(id=7, conversation_id="p", spawn_name="Arslan", user_message="Read it", status="completed"))
+        await db.commit()
+    ids = [await memory.add_message("p", "user", text, source="phone", run_id=run) for text, run in messages]
+    native = {"v": turn_replay.VERSION, "protocol": "anthropic", "endpoint": "e", "receipt": {"user_message_id": ids[0]},
+              "outside": outside, "off_list": False, "messages": [{"role": "user", "content": messages[0][0]}]}
     await memory.add_message("p", "arslan", "ok", native_turn=json.dumps(native))
     first = (await memory.assemble_working_context("p"))["history"][0]
-    assert first["content"] == f"Read it\n\n{NOTE}" and first[turn_replay.NATIVE] == native
+    assert first.get(turn_replay.NATIVE) in (None, native) and first["content"].startswith("Read it")
+    return first
+
+
+@pytest.mark.parametrize("message, outside", [(_with_file("Read it", "ZZQ.pdf"), True), ("Read it", False), ("Read it", True),
+                                              (f"Read it\n{arslan.PICTURE_LINE}c.png]", False)])
+async def test_a_turn_replayed_as_it_was_sent_stays_so(execution_db, message, outside):
+    """`turn_replay`: found by its message's id, and kept byte for byte; one that carried a file starts the next marked."""
+    assert turn_replay.NATIVE in await _replayed([(message, None)], outside)
+
+
+@pytest.mark.parametrize("messages", [
+    [(_with_file("Read it", "ZZQ.pdf"), None)],
+    [("Read it", None), (_with_file("and this", "ZZQ.pdf"), 7)]], ids=["a file", "one read while it ran"])
+async def test_a_turn_stored_before_its_file_was_attached_material_goes_as_text(execution_db, messages):
+    """Its stored messages hold the name as the user's words, and it isn't marked."""
+    assert turn_replay.NATIVE not in await _replayed(messages, False)
 
 
 async def test_the_title_model_is_not_given_the_name(execution_db, monkeypatch):

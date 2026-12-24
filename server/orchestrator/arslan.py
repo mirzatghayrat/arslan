@@ -264,6 +264,9 @@ PICTURE_LINE = pasted_images.PICTURE_LINE
 PHONE_FILE_LINE = "Attached from iPhone: "
 #: What a later turn is given for such a line (`later_texts`): this, then where the files are, when that is known.
 PHONE_FILES_NOTE = "[Files from the user's iPhone came with this message."
+#: The whole of a phone file's line, also one whose name has a line break (`later_texts`).
+_FILE_LINE = re.compile(rf"^{re.escape(PHONE_FILE_LINE)}(?:.*?(?:\n(?!%s).*?)*? → )?.*" % "|".join(
+    map(re.escape, (PHONE_FILE_LINE, PICTURE_LINE, pasted_images.PICTURE_NOTE))), re.M)
 
 
 def persisted_user_text(user_message: str, images: list[dict] | None, saved: list[dict | None] | None = None) -> str:
@@ -299,8 +302,10 @@ def split_files(text: str) -> tuple[str, str]:
 
 async def later_texts(stored: list[str], folders: list | None = None) -> list[str]:
     """The user's stored messages as a model gets them after their own turn (the history, a summary, a side chat's start, a
-    title): each phone file's line, up to its newline, is one fixed sentence instead, said once a message, so a file's
-    name never stands there as his words. Only for what a model is given: never stored, shown or compared.
+    title): each phone file's line is one fixed sentence instead, said once a message, so a file's name never stands
+    there as his words. One with no " → " is a name with a line break, from an older Bridge: it goes on up to the next
+    line that has it, if no other file's or picture's stands before. Only for what a model is given: never stored, shown
+    or compared.
     `folders`: where the conversation's pictures are; each picture's line is a sentence too (`pasted_images.without_names`).
     None, the history: its pictures are found by their lines, which `_history_pictures` then replaces."""
     if folders is not None:
@@ -313,10 +318,9 @@ async def later_texts(stored: list[str], folders: list | None = None) -> list[st
     given = []
     for text in stored:
         lines: list[str] = []
-        for line in text.split("\n"):
-            note = _files_note(line, work_folder) if line.startswith(PHONE_FILE_LINE) else None
-            if note is None or note not in lines:
-                lines.append(note or line)
+        for line in _FILE_LINE.sub(lambda found: _files_note(found[0], work_folder), text).split("\n"):
+            if not line.startswith(PHONE_FILES_NOTE) or line not in lines:
+                lines.append(line)
         given.append("\n".join(lines))
     return given
 
