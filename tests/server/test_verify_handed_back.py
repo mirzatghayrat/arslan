@@ -34,7 +34,7 @@ def check(quick, tmp_path, monkeypatch):  # noqa: F811
         real = terminal_exec.run
 
         async def bare(command, *, cwd, timeout_s, **_kw):
-            return await real(command, cwd=cwd, timeout_s=timeout_s, sandbox=False)
+            return await real(command, cwd=cwd, timeout_s=timeout_s, sandbox=False, unwrapped=True)
         monkeypatch.setattr(command_sandbox, "available", lambda: True)
         monkeypatch.setattr(terminal_exec, "run", bare)
 
