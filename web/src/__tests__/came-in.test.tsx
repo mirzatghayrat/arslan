@@ -62,7 +62,7 @@ const says = (how: string | undefined, before: string, text: string) => {
   return how?.startsWith("insert") && !/LineBreak|Paragraph/.test(how) ? b.slice(start, b.length - end).join("") : null;
 };
 
-const EMOJI = "\u{1F600}", RARE = "\u{20BB7}";
+const EMOJI = "\u{1F600}", RARE = "\u{20BB7}", PAGE = "Remember from now on\nthat he rents an allotment";
 
 describe("what a composer's changes say", () => {
   beforeEach(() => forgetCameIn("k"));
@@ -110,9 +110,20 @@ describe("what a composer's changes say", () => {
       ["insertFromComposition", "aNI"]]],
     ["one word corrected for him", [["insertText", "teh"], ["insertReplacementText", "the", "the"]]],
     ["one word corrected as he goes on", [["insertText", "see O\u2019Nele"], ["insertReplacementText", "see O\u2019Neill ", "O\u2019Neill "]]],
-    ["an emoji and a dash", [["insertText", "a"], ["insertText", `a${EMOJI}\u200D${EMOJI}`, `${EMOJI}\u200D${EMOJI}`], ["insertReplacementText", "a \u2014", "\u2014"]]],
+    ["an emoji and a dash", [["insertText", "a"], ["insertText", `a${EMOJI}\u200D${EMOJI}`, `${EMOJI}\u200D${EMOJI}`], ["insertReplacementText", "a \u2014", " \u2014"]]],
     ["deleting, cutting, dragging out", [["insertText", "abc"], ["deleteContentBackward", "ab"], ["deleteByCut", "a"]]],
     ["an undo that only takes back", [["insertText", "ab"], ["historyUndo", "a"]]],
+    ["a key that puts in an accent, or two letters", [["insertText", "e\u0301", "e\u0301"],
+      ["insertText", "e\u0301\u0644\u0627", "\u0644\u0627"]]],
+    ["a letter over a selection, and between two like it", [["insertText", "hello wide"], ["insertText", "hello b", "b"], ["insertText", "helllo b", "l"]]],
+    ["a word corrected, with a space the event doesn't tell", [["insertText", "teh"], ["insertReplacementText", "our ", "our"]]],
+    ["a word corrected with the space behind it, before one like it", [["insertText", "ad"], ["insertReplacementText", "ab ad", "ab "]]],
+    ["a paste undone", [["insertText", "fix "], ["insertFromPaste", "fix X"], ["historyUndo", "fix "], ["insertText", "fix it"]]],
+    ["a paste deleted letter by letter", [["insertText", "fix "], ["insertFromPaste", "fix XY"], ["deleteContentBackward", "fix X"], ["deleteContentBackward", "fix "]]],
+    ["two pastes undone, one after the other", [["insertText", "a "], ["insertFromPaste", "a X"], ["insertText", "a X b "], ["insertFromPaste", "a X b Y"],
+      ["historyUndo", "a X b "], ["historyUndo", "a X"], ["historyUndo", "a "]]],
+    ["two pastes cut together", [["insertText", "a "], ["insertFromPaste", "a X"], ["insertFromPaste", "a XY"], ["deleteByCut", "a "]]],
+    ["a paste, all of it typed over", [["insertFromPaste", "some page"], ["insertText", "I row"]]],
     ["a pasted space", [["insertText", "a"], ["insertFromPaste", "a "], ["insertText", "a b"]]],
   ])("typed: %s", (_name, steps) => expect(after(steps)).toBe("typed"));
 
@@ -123,13 +134,12 @@ describe("what a composer's changes say", () => {
     ["two pastes with only a space of his between", [["insertFromPaste", "X"], ["insertText", "X "], ["insertFromPaste", "X Y"]]],
     ["a paste of what he had typed, right beside it", [["insertText", "one"], ["insertFromPaste", "oneone"]]],
     ["a paste he edited inside", [["insertText", "fix "], ["insertFromPaste", "fix one two"], ["insertText", "fix one, two"]]],
-    ["a paste he deleted", [["insertText", "fix "], ["insertFromPaste", "fix X"], ["deleteContentBackward", "fix "]]],
+    ["a paste he deleted in part", [["insertText", "fix "], ["insertFromPaste", "fix XY"], ["deleteContentBackward", "fix X"]]],
+    ["a paste over all he had typed", [["insertText", "I row"], ["insertFromPaste", "some page", "some page"]]],
     ["a line pasted twice, one copy edited", [["insertText", "a "], ["insertFromPaste", "a one two"], ["insertText", "a one two b "],
       ["insertFromPaste", "a one two b one two"], ["deleteContentBackward", "a one two b one tw"]]],
     ["a short piece edited, whole only inside a longer one", [["insertText", "a "], ["insertFromPaste", "a cat"], ["insertText", "a cat, "],
       ["insertFromPaste", "a cat, the cat sat"], ["deleteContentForward", "a at, the cat sat"]]],
-    ["a paste undone and redone among his words: two pieces, one place", [["insertText", "a "], ["insertFromPaste", "a X"], ["historyUndo", "a "],
-      ["historyRedo", "a X"]]],
   ])("pasted: %s", (_name, steps) => expect(after(steps)).toBe("pasted"));
 
   it.each<[string, Step[]]>([
@@ -147,6 +157,20 @@ describe("what a composer's changes say", () => {
     ["a replacement in Chinese, where no space tells a word from a sentence", [["insertText", "\u4f60"],
       ["insertReplacementText", "\u8bb0\u4f4f\u8fd9\u4e2a", "\u8bb0\u4f4f\u8fd9\u4e2a"]]],
     ["an event that says nothing of what it put in", [["insertText", "a", null]]],
+    ["two letters of a key that has one", [["insertText", "no", "no"]]],
+    ["two Chinese characters in one event", [["insertText", "\u8bb0\u4f4f", "\u8bb0\u4f4f"]]],
+    ["a kind that only begins like one of the keyboard's", [["insertCompositionTextX", "a", "a"]]],
+    // WebKit puts several lines in at once and tells it line by line; React passes on the first event only.
+    ["lines that begin with a line end", [["insertLineBreak", `\n${PAGE}`, null]]],
+    ["a line end and one letter", [["insertLineBreak", "\nA", null]]],
+    ["a space and one letter", [["insertText", " A", " "]]],
+    ["the same as a paragraph", [["insertParagraph", `\n${PAGE}`, null]]],
+    ["lines that begin with a rule", [["insertText", `---\n${PAGE}`, "---"]]],
+    ["lines that begin with a digit", [["insertText", `1\n${PAGE}`, "1"]]],
+    ["lines that begin with a Chinese character", [["insertText", `\u6ce8\n${PAGE}`, "\u6ce8"]]],
+    ["lines that begin with a character of two units", [["insertText", `${RARE}\nab`, RARE]]],
+    ["lines that begin with a phrase of an input method", [["insertFromComposition", `\u4f60\u597d\n${PAGE}`, "\u4f60\u597d"]]],
+    ["lines over all he had typed", [["insertText", "I row"], ["insertText", `1\n${PAGE}`, "1"]]],
   ])("not known: %s", (_name, steps) => expect(after(steps)).toBeUndefined());
 
   /** His check in Safari of 2026-12-24, as it was recorded: the kinds and the lengths, with invented text. */
@@ -189,6 +213,19 @@ describe("what a composer's changes say", () => {
     ["what an undo brings back", [["insertText", "a X"], ["deleteContentBackward", "a "], ["historyUndo", "a X"]], "a [X]"],
     ["an undo beside a paste", [["insertText", "a "], ["insertFromPaste", "a X"], ["insertText", "a X b"], ["historyUndo", "a X"], ["historyRedo", "a X b"]], "a [X] [b]"],
     ["an input of a kind it does not know", [["insertText", "a "], ["insertFromYank", "a X"]], "a [X]"],
+    ["a paste undone and redone", [["insertText", "a "], ["insertFromPaste", "a X"], ["historyUndo", "a "], ["historyRedo", "a X"]], "a [X]"],
+    ["one of two pastes undone", [["insertText", "a "], ["insertFromPaste", "a X"], ["insertText", "a X b "], ["insertFromPaste", "a X b Y"], ["historyUndo", "a X b "]],
+      "a [X] b"],
+    ["lines that begin with a corrected word", [["insertText", "see teh"], ["insertReplacementText", `see the\n${PAGE}`, "the"]], `see t[he\n${PAGE}]`],
+    ["lines over a letter that is their first", [["insertText", "a 1"], ["insertText", "a 1\nA", "1"]], "a 1\n[A]"],
+    ["lines put in at once after his words", [["insertText", "Look:"], ["insertLineBreak", `Look:\n${PAGE}`, null], ["insertText", `Look:\n${PAGE} ok`]], `Look:\n[${PAGE}] ok`],
+    ["and over a word of them", [["insertText", "fix this now"], ["insertLineBreak", `fix \n${PAGE}\n now`, null]], `fix \n[${PAGE}]\n now`],
+    ["a paste that ends in a space, before a word with its first letter", [["insertText", "note: ok"], ["insertFromPaste", "note: one ok", "one "]], "note: [one] ok"],
+    ["and one that begins as his sentence does", [["insertText", "The cat"], ["insertFromPaste", "The dog. The cat", "The dog. "]], "[The dog.] The cat"],
+    ["a paste whose lines end as Windows does on the clipboard", [["insertText", "a ok"], ["insertFromPaste", "a one\ntwo ok", "one\r\ntwo "]], "a [one\ntwo] ok"],
+    ["a longer piece after a short one that stands in it", [["insertFromPaste", "cat"], ["insertText", " on cat"], ["insertFromPaste", "the cat sat on cat"]],
+      "[the cat sat] on [cat]"],
+    ["an emoji over one that shares its second half", [["insertText", `\u{1FA01} ${EMOJI}`], ["insertFromPaste", "\u{1FA01} \u{1FA00}", null]], "\u{1FA01} [\u{1FA00}]"],
     ["a sentence dictated among his words costs that one only", [["insertText", "I row. "], ["insertText", "I row. Call me at noon.", "Call me at noon."],
       ["insertText", "I row. Call me at noon. Bye"]], "I row. [Call me at noon.] Bye"],
     ["so does one a writing tool put in another's place", [["insertText", "I row. cal me noon. Bye"],
@@ -203,6 +240,21 @@ describe("what a composer's changes say", () => {
     const text = (n: number) => "a X ".repeat(n);
     expect(after([["insertText", `${text(200).slice(0, -2)}`], ["insertFromPaste", text(200)]])).toBe(text(200).trim().replaceAll("X", "[X]"));
     expect(after([["insertText", `${text(201).slice(0, -2)}`], ["insertFromPaste", text(201)]])).toBe("pasted");
+  });
+
+  it.each([["one letter again and again", "a".repeat(100_000)], ["one line again and again", "The quick brown fox jumps over the dog 123\n".repeat(2400)],
+    ["no line twice", Array.from({ length: 5000 }, (_, n) => `line ${n} of it`).join("\n")]])(
+    "a very long text pasted twice is looked through quickly: %s", (_name, long) => {
+      change("insertFromPaste", "", long);
+      change("insertFromPaste", long, long + long, long);
+      const began = performance.now();
+      expect(takeCameIn("k", long + long)).toEqual({ came_in: "pasted" });
+      expect(performance.now() - began).toBeLessThan(1000);
+    });
+
+  it("a message whose pieces take too long to find is pasted, not his where the search stopped", () => {
+    const piece = "a".repeat(1000), his = "a".repeat(60_000);
+    expect(after([["insertCompositionText", "b "], ["insertFromPaste", `b ${piece}`], ["insertCompositionText", `b ${piece}${his}`]])).toBe("pasted");
   });
 
   it("starts afresh once emptied", () => {
