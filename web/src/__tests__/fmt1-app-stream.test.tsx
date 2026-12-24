@@ -25,10 +25,11 @@ class FakeSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   constructor(readonly url: string) { sockets.push(this); queueMicrotask(() => this.onopen?.()); }
-  send() {}
+  send(data: string) { sent.push(JSON.parse(data)); }
   close() {}
 }
 let sockets: FakeSocket[];
+let sent: { type: string; sent_at?: string }[];
 let titles: string[];
 const realSocket = globalThis.WebSocket;
 
@@ -65,6 +66,7 @@ function scroller() {
 
 beforeEach(async () => {
   sockets = [];
+  sent = [];
   titles = [];
   footer.props = [];
   localStorage.clear();
@@ -115,6 +117,18 @@ describe('the real App while a reply streams', () => {
   });
 });
 
+describe('a sent message', () => {
+  it('says when it was sent: it can wait for a connection, and a memory deleted meanwhile stays gone', async () => {
+    const box = document.querySelector('textarea')!;
+    fireEvent.change(box, { target: { value: 'hello' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(sent.filter((f) => f.type === 'user_message')).toHaveLength(1));
+    const at = sent.find((f) => f.type === 'user_message')!.sent_at!;
+    expect(at).toMatch(/Z$/);
+    expect(Math.abs(Date.now() - Date.parse(at))).toBeLessThan(5000);
+  });
+});
+
 describe('a model error', () => {
   const error = { type: 'error', message: 'The model refused.', call: { role: 'chat', provider: 'a', model: 'one' } };
 
@@ -131,7 +145,10 @@ describe('a model error', () => {
     ask('first');
     await answer('An earlier reply.', 1);
     const box = scroller();
-    fireEvent.scroll(box);        // far from the bottom: 5000 tall, at 0
+    box.scrollTop = 5000;
+    fireEvent.scroll(box);
+    box.scrollTop = 0;            // up, far from the bottom
+    fireEvent.scroll(box);
     frame(error);
     expect(screen.getByTestId('chat-error-switch')).toBeInTheDocument();
     expect(box.scrollTop).toBe(0);

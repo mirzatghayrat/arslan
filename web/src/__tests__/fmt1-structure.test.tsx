@@ -728,10 +728,9 @@ describe('task checkboxes', () => {
     expect(c.querySelector('ul.contains-task-list')).not.toBeNull();
   });
 
-  it('the stylesheet fills a done one with a tick and strikes its text', () => {
-    expect(sheet()).toMatch(/\.md-check:checked\s*\{[^}]*background: var\(--color-foreground\)/);
+  it('the stylesheet gives a done one a tick and quiet text, still readable: not struck through', () => {
     expect(sheet()).toMatch(/\.md-check:checked::after\s*\{[^}]*content: '✓'/);
-    expect(sheet()).toMatch(/\.task-list-item:has\(> \.md-check:checked\)\s*\{[^}]*line-through/);
+    expect(sheet()).toMatch(/\.task-list-item:has\(> \.md-check:checked\)\s*\{ color: var\(--color-muted-foreground\); \}/);
   });
 
   it('React has no complaint about a box with no handler', () => {

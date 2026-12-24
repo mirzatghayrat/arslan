@@ -1226,6 +1226,7 @@ from server.registry.file_tools import (  # noqa: E402 — registry assembly
     AttachFileExecutor,
     EditFileExecutor,
     ListDirExecutor,
+    MoveToTrashExecutor,
     ReadFileExecutor,
     SearchFilesExecutor,
     WriteFileExecutor,
@@ -1250,7 +1251,7 @@ EXECUTORS = {e.key: e for e in (
     # Workspace file tools (P1). Registered here; whether Arslan is OFFERED them
     # depends on a configured workspace — see _arslan_tools.
     ReadFileExecutor(), ListDirExecutor(), SearchFilesExecutor(),
-    WriteFileExecutor(), EditFileExecutor(),
+    WriteFileExecutor(), EditFileExecutor(), MoveToTrashExecutor(),
     # 0.1.63 D1: hand an existing file to the user (window card + paired iPhone).
     AttachFileExecutor(),
     # Self-scheduling (P2). Registered here; whether Arslan is OFFERED them, and

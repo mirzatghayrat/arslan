@@ -3,7 +3,10 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, Eye } from "lucide-react";
 import { AskCard, CodeBox, type AskQueuePosition } from "./kit";
+import { useCardLook } from "./kit/cardLook";
 import { DeclineNote, ScopeChoice, lineIcon, scopeToSend } from "./kit/askParts";
+import { middleCut } from "../lib/commandRisk";
+import { isolate } from "../lib/outsideText";
 
 interface Props {
   callId: string;
@@ -67,23 +70,30 @@ export default function ScheduleGrantCard({ callId, name, when, prompt, backgrou
   const { t } = useTranslation();
   // Starts on the narrowest choice the card shows: Always is never the default, whatever its place.
   const [scope, setScope] = useState(() => scopeToSend(options, undefined, alwaysLabel) ?? "");
+  const step = useCardLook().look === "step";
+  const cadence = humanCadence(when, t);
+  const read = cadence !== when;                               // a cron line is left as it is, out of the title
   return (
-    <AskCard testId="schedule-card" who={background ? t("jobs.askingBadge") : t("kit.whoArslan")}
-      title={t("schedgrant.label")}
-      detail={<><p className="text-[13px] text-muted-foreground">{t("schedgrant.body")}</p><CodeBox code={name} numbered={false} />
+    <AskCard testId="schedule-card" icon={CalendarClock} who={background ? t("jobs.askingBadge") : t("kit.whoArslan")}
+      title={step ? t(read ? "cards.schedule.title" : "cards.schedule.titleCron", { name: isolate(middleCut(name)), when: cadence }) : t("schedgrant.label")}
+      // The model writes the name, so how often it runs also stands in a row the name can't reach.
+      facts={step ? [[t("cards.schedule.when"), read ? cadence : <code className="font-mono text-[12px]">{when}</code>]] : undefined}
+      detail={<>{step ? null : <><p className="text-[13px] text-muted-foreground">{t("schedgrant.body")}</p><CodeBox code={name} numbered={false} /></>}
         {prompt ? <div data-testid="schedule-prompt" className="flex flex-col gap-1">
           <p className="text-[13px] text-muted-foreground">{t("schedgrant.prompt")}</p>
           <CodeBox code={prompt} numbered={false} /></div> : null}</>}
-      context={[{ icon: lineIcon(CalendarClock), text: humanCadence(when, t) },
+      context={[...(step ? [] : [{ icon: lineIcon(CalendarClock), text: cadence }]),
                 // The choice says how long the yes lasts; this line says what an unattended run may do (S1:
                 // a step that needs you is refused and listed; writes only in ~/Arslan; ASK1-b: commands that
                 // need no OK, in the sandbox).
                 { icon: lineIcon(Eye), text: <span data-testid="schedule-unattended">{t("schedgrant.unattended")}</span> }]}
       // "In this conversation" lets it create ANY scheduled task here without asking (the grant's target is every schedule).
       options={<ScopeChoice options={options} value={scope} onChange={setScope} alwaysLabel={alwaysLabel}
-        conversationLabel={t("schedgrant.anyTask")} subSession={subSession} testId="schedule-choice" />}
-      extra={<DeclineNote testId="schedule-note" disabled={busy}
+        conversationLabel={t("schedgrant.anyTask")} subSession={subSession} onceWords={{ short: t("cards.schedule.once"), line: t("cards.schedule.onceLine") }} testId="schedule-choice" />}
+      note={<DeclineNote testId="schedule-note" disabled={busy}
         onDeclineWithNote={(note) => (note ? onCancel(callId, note) : onCancel(callId))} />}
+      // "Allow once" would read as one run of the task.
+      yesLabels={{ once: t("cards.schedule.yes"), conversation: t("cards.schedule.yesChat"), subSession: t("cards.schedule.yesSub") }}
       expiresAt={expiresAt} queue={queue} busy={busy} onOpenContext={onOpenContext}
       allowDisabled={scopeToSend(options, scope, alwaysLabel) === undefined}
       allowLabel={t("schedgrant.allow")} declineLabel={t("schedgrant.deny")}

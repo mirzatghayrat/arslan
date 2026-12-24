@@ -29,20 +29,48 @@ describe("ClarifyOptionsCard (PA-3)", () => {
     expect(onPick).toHaveBeenCalledWith("直接生成整页 HTML");
   });
 
-  test("answered state disables all options and blocks further picks", () => {
+  test("answered: one line with the question, nothing left to press", () => {
     const onPick = vi.fn();
-    render(
-      <ClarifyOptionsCard
-        question="选一个方向"
-        options={OPTIONS}
-        answered
-        onPick={onPick}
-      />,
-    );
-    const buttons = screen.getAllByTestId("clarify-option");
-    buttons.forEach((b) => expect(b).toBeDisabled());
-    fireEvent.click(buttons[0]);
+    const { rerender } = render(<ClarifyOptionsCard question="选一个方向" options={OPTIONS} onPick={onPick} />);
+    fireEvent.click(screen.getAllByTestId("clarify-option")[0]);
+    rerender(<ClarifyOptionsCard question="选一个方向" options={OPTIONS} answered onPick={onPick} />);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText("选一个方向")).toBeInTheDocument();
+    expect(screen.getByTestId("clarify-answered")).toHaveTextContent("先出大纲");
+    expect(onPick).toHaveBeenCalledTimes(1);
+  });
+
+  test("answered before it was drawn here: it says a choice was sent, not which", () => {
+    render(<ClarifyOptionsCard question="选一个方向" options={OPTIONS} answered onPick={vi.fn()} />);
+    expect(screen.getByTestId("clarify-answered").textContent).toBeTruthy();
+    expect(screen.getByTestId("clarify-answered")).not.toHaveTextContent("先出大纲");
+  });
+
+  test("own words are sent trimmed; blank ones, and an Enter that ends a composition, are not", () => {
+    const onPick = vi.fn();
+    render(<ClarifyOptionsCard question="选一个方向" options={OPTIONS} onPick={onPick} />);
+    const own = screen.getByTestId("clarify-own");
+    expect(screen.queryByTestId("clarify-own-send")).toBeNull();
+    fireEvent.change(own, { target: { value: "   " } });
+    fireEvent.submit(own);
     expect(onPick).not.toHaveBeenCalled();
-    expect(screen.getByTestId("clarify-answered")).toBeInTheDocument();
+    fireEvent.change(own, { target: { value: " 两个都要 " } });
+    expect(fireEvent.keyDown(own, { key: "Enter", isComposing: true })).toBe(false);     // held back, so the form is not submitted
+    expect(fireEvent.keyDown(own, { key: "Enter" })).toBe(true);
+    fireEvent.click(screen.getByTestId("clarify-own-send"));
+    expect(onPick.mock.calls).toEqual([["两个都要"]]);
+  });
+
+  test("a letter answers from inside the card only, never while typing or with a modifier", () => {
+    const onPick = vi.fn();
+    render(<ClarifyOptionsCard question="选一个方向" options={OPTIONS} onPick={onPick} />);
+    fireEvent.keyDown(document.body, { key: "b" });
+    fireEvent.keyDown(screen.getByTestId("clarify-own"), { key: "b" });
+    fireEvent.keyDown(screen.getAllByTestId("clarify-option")[0], { key: "b", metaKey: true });
+    fireEvent.keyDown(screen.getAllByTestId("clarify-option")[0], { key: "c" });
+    expect(onPick).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getAllByTestId("clarify-option")[0], { key: "b" });
+    expect(onPick.mock.calls).toEqual([["直接生成整页 HTML"]]);
   });
 });

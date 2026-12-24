@@ -351,6 +351,7 @@ _USERS = {
                                 "read_file's (not held, named in SECURITY.md)",
     "services/project_folders.py": "a project folder is reopened only inside Desktop, Documents and Downloads, and "
                                    "every profile denies the Trash last (#1162)",
+    "services/move_to_trash.py": "the delete tool refuses a Trash and what is in one itself (`judge`, by identity)",
 }
 
 

@@ -1109,8 +1109,8 @@
     "sys_prompt": "システムプロンプト",
     "injected": "注入知識",
     "injected_sources": "注入知識ソース",
-    "cleared": "デバッグ詳細を消去済み",
-    "clear_btn": "このrunのデバッグ詳細を消去",
+    "cleared": "詳細を消去しました",
+    "clear_btn": "この実行の詳細を消去",
     "export_md": "md出力",
     "export_json": "json出力",
     "stage_tools": "ツール",
@@ -1270,8 +1270,6 @@
     "hideCommand": "コマンドを隠す",
     "touchesMore": "ほか {{count}} 件",
     "step": {
-      "confirm": "確認",
-      "cancel": "キャンセル",
       "do": {
         "delete": "今回だけ削除",
         "send": "送信",
@@ -1288,7 +1286,6 @@
         "upload": "アップロード先：",
         "other": "対象："
       },
-      "notePlaceholder": "いいえ — 代わりにどうするか Arslan に伝える…",
       "fromJob": "バックグラウンド作業",
       "waiting_one": "{{count}} 件のステップが確認を待っています",
       "waiting_other": "{{count}} 件のステップが確認を待っています",

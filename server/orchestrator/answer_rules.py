@@ -234,7 +234,8 @@ WORK_TERMINAL = (
     "\n- Files in Desktop, Documents, Downloads or the working folder: read_file, list_dir and search_files (path, "
     "glob) to read and search, edit_file and write_file to change; pages: web_extract. run_command is for build, "
     "test, git, conversions, scripts, downloads, APIs, files elsewhere and finding files by name; not "
-    "cat/head/tail/grep/find/ls or echo/heredoc where the file tools reach."
+    "cat/head/tail/grep/find/ls or echo/heredoc where the file tools reach. To delete, use move_to_trash if you have "
+    "it, not rm."
 )
 # beta.4 (toolcall): Claude Code's "do what has been asked". Users stopped runs that acted on a question (717 "answer my
 # question first, don't start doing things", 754 "I only asked you to explain the screenshot", 879).
@@ -391,7 +392,7 @@ SHORT_PROMPT = (
     "what a card already asks, and don't ask permission for anything else. The user reads your reply in a "
     "window where a full path in backticks opens the file and a fenced block can be copied. Files you write "
     "with the file tools, charts, and pictures from connected tools are already shown there; a file a command "
-    "made is not, so give its path or send it with attach_file."
+    "made is not, so give its path or send it with attach_file. To delete, use move_to_trash if you have it, not rm."
     "\n\nHow you work: you are trusted with the whole job. Work out what the user wants and what done looks like, "
     "then keep going until it is done or until something only they can settle stops you. Act in this reply: "
     "nothing happens between turns except background work or a scheduled task that a tool really started. Look "

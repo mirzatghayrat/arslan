@@ -27,11 +27,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request that only changes design pages (`docs/specs/`, `docs/plans/`) skips the two long jobs, `backend` and
+  # `macos`: they run no line of it, take half an hour and hold a Mac runner that a release build may be waiting for. A
+  # required check that is skipped by a job's `if` counts as passed. Everything else runs in full:
+  #   - a push to main or release/**, always. release.yml builds a tag only from a commit whose CI ran here;
+  #   - a page whose file name appears anywhere outside docs/ (a test reads docs/plans/0164/L7-goal-mode.md);
+  #   - a PR this job couldn't judge: the two jobs ask for `true`, and run when this job fails.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      docs_only: ${{ steps.look.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # GitHub's test merge and its first parent, the base tip.
+          fetch-depth: 2
+      - name: Does this pull request change design pages only?
+        id: look
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          docs_only=false
+          if [ "$EVENT" = pull_request ]; then
+            # --no-renames: a file moved into docs/ is also a file gone from where it was.
+            CHANGED="${RUNNER_TEMP:-$(mktemp -d)}/changed"
+            git diff --name-only -z --no-renames HEAD^1 HEAD > "$CHANGED"
+            if [ -s "$CHANGED" ]; then docs_only=true; fi
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                docs/specs/*.md | docs/plans/*.md) ;;
+                *) echo "not a design page: $path"; docs_only=false; continue ;;
+              esac
+              named=0
+              git grep -qF -e "${path##*/}" -- . ':(exclude)docs' || named=$?
+              # 1 is "found nowhere"; 0 is found, and anything else is an error.
+              if [ "$named" != 1 ]; then echo "named outside docs/: $path"; docs_only=false; fi
+            done < "$CHANGED"
+          fi
+          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+
   # The job id is the required check's name (`backend`): keep it. Its environment
   # (the locked sync, the extras check, ARSLAN_SECRET_KEY and the rest) is the composite
   # action in backend-python/, shared with nightly-evidence.yml; that file says why it is
   # a composite action and not a reusable workflow.
   backend:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -169,6 +213,8 @@ jobs:
   # comment on that job's Pytest step for why filtering it would silently drop
   # the one Linux-only test.
   macos:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: macos-latest
     env:
       ARSLAN_SECRET_KEY: ci-secret

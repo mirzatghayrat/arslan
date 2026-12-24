@@ -79,6 +79,7 @@ describe("Brain › learned practices", () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([]);
     vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
     vi.spyOn(companionApi, "projects").mockResolvedValue([]);
+    vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
     vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
   });
   it("lists practices by state, each one not in use with its reason; retired ones fold away", async () => {

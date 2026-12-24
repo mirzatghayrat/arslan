@@ -16,56 +16,14 @@ import Formula from './Formula';
 import CodeBlock from './CodeBlock';
 import { remarkTexDelimiters } from '../lib/texDelimiters';
 import { tooCostlyToParse } from '../lib/markdownCost';
-import { Info, Lightbulb, AlertTriangle, AlertCircle, Flame, Image as ImageIcon } from 'lucide-react';
+import { Image as ImageIcon } from 'lucide-react';
+import { remarkNumberColumns } from './numberColumns';
 
 // ─── GFM Alert parsing ────────────────────────────────────────────────────────
 // remark-gfm 4.x does NOT parse GitHub-style alerts ([!NOTE] etc.) natively.
 // We detect them inside blockquote children and transform them into a richer node.
 
-const ALERT_TYPES = {
-  NOTE: {
-    Icon: Info,
-    label: 'Note',
-    colorClass: 'text-info',
-    bgClass: 'bg-info/10',
-    borderClass: 'border-info/50',
-    titleClass: 'text-info',
-  },
-  TIP: {
-    Icon: Lightbulb,
-    label: 'Tip',
-    colorClass: 'text-success',
-    bgClass: 'bg-success/10',
-    borderClass: 'border-success/50',
-    titleClass: 'text-success',
-  },
-  WARNING: {
-    Icon: AlertTriangle,
-    label: 'Warning',
-    colorClass: 'text-warning',
-    bgClass: 'bg-warning/10',
-    borderClass: 'border-warning/50',
-    titleClass: 'text-warning',
-  },
-  IMPORTANT: {
-    Icon: AlertCircle,
-    label: 'Important',
-    colorClass: 'text-info',
-    bgClass: 'bg-info/10',
-    borderClass: 'border-info/50',
-    titleClass: 'text-info',
-  },
-  CAUTION: {
-    Icon: Flame,
-    label: 'Caution',
-    colorClass: 'text-danger',
-    bgClass: 'bg-danger/10',
-    borderClass: 'border-danger/50',
-    titleClass: 'text-danger',
-  },
-} as const;
-
-type AlertType = keyof typeof ALERT_TYPES;
+type AlertType = 'NOTE' | 'TIP' | 'WARNING' | 'IMPORTANT' | 'CAUTION';
 
 // Extract text from react children recursively (for alert type detection)
 function extractText(children: React.ReactNode): string {
@@ -89,8 +47,9 @@ function stripAlertPrefix(children: React.ReactNode): React.ReactNode {
   if (typeof children === 'string') {
     return children.replace(/^\s*\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]\n?/i, '').trimStart();
   }
-  if (Array.isArray(children)) {
+  if (Array.isArray(children) && children.length > 0) {
     const [first, ...rest] = children;
+    if (typeof first === 'string' && !first.trim()) return stripAlertPrefix(rest);   // the line break before a quote's first paragraph
     const stripped = stripAlertPrefix(first);
     if (stripped === '' || stripped === null) return rest;
     return [stripped, ...rest];
@@ -106,6 +65,8 @@ function stripAlertPrefix(children: React.ReactNode): React.ReactNode {
 /** Issue 1361: the narrowest a table cell gets; past that the table scrolls sideways in its box. */
 const CELL_MIN = '7em';
 
+const LINE = '1px solid var(--color-border)';
+
 // ─── Markdown component overrides ─────────────────────────────────────────────
 
 function UiText({ id }: { id: string }) {
@@ -113,79 +74,25 @@ function UiText({ id }: { id: string }) {
   return <>{t(id)}</>;
 }
 
+/** Size and room alone make a heading: no bar beside it, no line under it, no capitals. The styles here are inline so that an
+ *  exported .html, which has none of our stylesheets, keeps them. */
+function heading(Tag: 'h1' | 'h2' | 'h3' | 'h4', style: React.CSSProperties) {
+  return ({ children }: { children?: React.ReactNode }) => (
+    <Tag style={{ fontWeight: 600, color: 'var(--md-heading, var(--color-foreground))', ...style }}>{children}</Tag>
+  );
+}
+
 const components: import('react-markdown').Components = {
   // Headings
-  h1: ({ children }) => (
-    <h1 style={{
-      fontSize: '1.35em',
-      fontWeight: 700,
-      letterSpacing: '-0.02em',
-      color: 'var(--md-heading, var(--color-foreground))',
-      marginTop: '1.4em',
-      marginBottom: '0.6em',
-      paddingBottom: '0.35em',
-      borderBottom: '1px solid color-mix(in srgb, var(--color-primary) 20%, transparent)',
-      lineHeight: 1.25,
-      display: 'flex',
-      alignItems: 'center',
-      gap: '8px',
-    }}>
-      <span style={{ display: 'inline-block', width: '3px', height: '1.1em', background: 'var(--color-primary)', borderRadius: '2px', flexShrink: 0, marginTop: '1px' }} />
-      {children}
-    </h1>
-  ),
-  h2: ({ children }) => (
-    <h2 style={{
-      fontSize: '1.15em',
-      fontWeight: 700,
-      letterSpacing: '-0.015em',
-      color: 'var(--md-heading, var(--color-foreground))',
-      marginTop: '1.2em',
-      marginBottom: '0.5em',
-      paddingBottom: '0.3em',
-      borderBottom: '1px solid color-mix(in srgb, var(--color-border) 90%, transparent)',
-      lineHeight: 1.3,
-      display: 'flex',
-      alignItems: 'center',
-      gap: '7px',
-    }}>
-      <span style={{ display: 'inline-block', width: '2.5px', height: '1em', background: 'color-mix(in srgb, var(--color-primary) 70%, transparent)', borderRadius: '2px', flexShrink: 0 }} />
-      {children}
-    </h2>
-  ),
-  h3: ({ children }) => (
-    <h3 style={{
-      fontSize: '1.02em',
-      fontWeight: 600,
-      letterSpacing: '-0.01em',
-      color: 'var(--md-heading, var(--color-muted-foreground))',
-      marginTop: '1em',
-      marginBottom: '0.4em',
-      lineHeight: 1.35,
-    }}>
-      {children}
-    </h3>
-  ),
-  h4: ({ children }) => (
-    <h4 style={{
-      fontSize: '0.93em',
-      fontWeight: 600,
-      color: 'var(--md-heading, var(--color-muted-foreground))',
-      marginTop: '0.9em',
-      marginBottom: '0.3em',
-      textTransform: 'uppercase',
-      letterSpacing: '0.04em',
-      lineHeight: 1.35,
-    }}>
-      {children}
-    </h4>
-  ),
+  h1: heading('h1', { fontSize: '1.33em', lineHeight: 1.4, margin: '1.6em 0 0.45em' }),
+  h2: heading('h2', { fontSize: '1.2em', lineHeight: 1.45, margin: '1.75em 0 0.45em' }),
+  h3: heading('h3', { fontSize: '1.07em', lineHeight: 1.5, margin: '1.5em 0 0.35em' }),
+  h4: heading('h4', { fontSize: '1em', lineHeight: 1.5, margin: '1.4em 0 0.25em' }),
 
   // Paragraph
   p: ({ children }) => (
     <p style={{
-      margin: '0.7em 0',
-      lineHeight: 1.65,
+      margin: '0.93em 0',
       color: 'inherit',
     }}>
       {children}
@@ -195,7 +102,7 @@ const components: import('react-markdown').Components = {
   // Inline formatting
   strong: ({ children }) => (
     <strong style={{
-      fontWeight: 700,
+      fontWeight: 600,
       color: 'var(--md-strong, var(--color-foreground))',
     }}>
       {children}
@@ -281,83 +188,49 @@ const components: import('react-markdown').Components = {
     ? <input type="checkbox" className="md-check" checked={checked} disabled />
     : <input type={type} />),
 
-  // Blockquotes — detect GFM alerts, else premium callout
+  // Blockquotes: a GFM alert is its word beside its text between two lines; the word says which kind, no colour does.
   blockquote: ({ children }) => {
     const alertType = detectAlertType(children);
-    if (alertType && ALERT_TYPES[alertType]) {
-      const { Icon, bgClass, borderClass, titleClass } = ALERT_TYPES[alertType];
-      const stripped = stripAlertPrefix(children);
+    if (alertType) {
       return (
-        <div className={`${bgClass} ${borderClass}`} style={{
-          border: `1px solid`,
-          borderLeft: '3px solid',
-          borderRadius: '8px',
-          padding: '12px 16px',
-          margin: '0.85em 0',
-        }}>
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '7px',
-            marginBottom: '8px',
-          }}>
-            <Icon size={14} className={titleClass} style={{ flexShrink: 0 }} />
-            <span className={titleClass} style={{ fontWeight: 700, fontSize: '11px', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-              <UiText id={`ui.alert_${alertType.toLowerCase()}`} />
-            </span>
-          </div>
-          <div style={{ color: 'var(--color-muted-foreground)', lineHeight: 1.6, fontSize: '0.95em' }}>
-            {stripped}
-          </div>
+        <div data-alert={alertType.toLowerCase()} style={{ display: 'flex', gap: '14px', margin: '1.2em 0', padding: '0.7em 0',
+          borderTop: LINE, borderBottom: LINE }}>
+          <strong style={{ flexShrink: 0, minWidth: '3.5em', fontWeight: 600 }}><UiText id={`ui.alert_${alertType.toLowerCase()}`} /></strong>
+          <div className="md-flush" style={{ minWidth: 0, flex: 1 }}>{stripAlertPrefix(children)}</div>
         </div>
       );
     }
-
-    // Regular blockquote — premium amber-border callout
     return (
-      <blockquote style={{
-        borderLeft: '3px solid var(--color-primary)',
-        background: 'color-mix(in srgb, var(--color-primary) 5%, transparent)',
-        borderRadius: '0 8px 8px 0',
-        margin: '0.85em 0',
-        padding: '10px 16px',
-        color: 'var(--color-muted-foreground)',
-        fontStyle: 'italic',
-      }}>
-        {children}
-      </blockquote>
+      <blockquote className="md-flush" style={{ margin: '0.93em 0', padding: '0 0 0 14px', borderLeft: '2px solid var(--color-border-strong)',
+        color: 'var(--color-muted-foreground)' }}>{children}</blockquote>
     );
   },
 
   // Tables with horizontal scroll. Issue 1361: in the 720px column a cell keeps a readable width (CELL_MIN) and a table with
   // more columns than fit scrolls sideways inside the column, as claude.ai does, instead of squeezing its columns.
+  // Lines between the rows only, and the first column starts where the text does.
   table: ({ children }) => (
-    <div style={{ overflowX: 'auto', margin: '1em 0', borderRadius: '12px', border: '1px solid color-mix(in srgb, var(--color-border) 70%, transparent)' }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9em', fontFamily: 'inherit' }}>
+    <div style={{ overflowX: 'auto', margin: '1em 0 1.5em' }}>
+      <table className="md-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.93em', lineHeight: 1.55, fontVariantNumeric: 'tabular-nums' }}>
         {children}
       </table>
     </div>
   ),
-  thead: ({ children }) => <thead style={{ background: 'var(--color-fill)' }}>{children}</thead>,
-  tbody: ({ children }) => <tbody>{children}</tbody>,
-  tr: ({ children }) => (
-    <tr style={{ borderTop: '1px solid color-mix(in srgb, var(--color-border) 70%, transparent)' }}>
-      {children}
-    </tr>
-  ),
+  tr: ({ children }) => <tr style={{ borderBottom: LINE }}>{children}</tr>,
   th: ({ children, style }) => (
-    <th style={{ padding: '8px 12px', minWidth: CELL_MIN, textAlign: style?.textAlign ?? 'left', fontWeight: 600 }}>{children}</th>
+    <th style={{ minWidth: CELL_MIN, textAlign: style?.textAlign ?? 'left', verticalAlign: 'bottom', fontWeight: 500, fontSize: '0.93em',
+      color: 'var(--color-muted-foreground)' }}>{children}</th>
   ),
   td: ({ children, style }) => (
-    <td style={{ padding: '8px 12px', minWidth: CELL_MIN, textAlign: style?.textAlign, verticalAlign: 'top', lineHeight: 1.5 }}>{children}</td>
+    <td style={{ minWidth: CELL_MIN, textAlign: style?.textAlign, verticalAlign: 'top' }}>{children}</td>
   ),
 
   // Horizontal rule
   hr: () => (
     <hr style={{
       border: 'none',
-      borderTop: '1px solid color-mix(in srgb, var(--color-border) 90%, transparent)',
-      margin: '1.4em 0',
+      borderTop: LINE,
+      margin: '1.9em 0',
     }} />
   ),
 
@@ -424,7 +297,7 @@ interface MarkdownProps {
 // be tokenized again each time.
 // A single $ is never math (Streamdown's default too): "it costs $5 and $10" would come out garbled, and a formula left in
 // single dollars shows its source, which is ugly but true.
-const REMARK_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] = [remarkGfm, [remarkMath, { singleDollarTextMath: false }], remarkTexDelimiters];
+const REMARK_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] = [remarkGfm, remarkNumberColumns, [remarkMath, { singleDollarTextMath: false }], remarkTexDelimiters];
 
 export default React.memo(function Markdown({ children, className = '' }: MarkdownProps) {
   if (tooCostlyToParse(children)) return <div className={className} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{children}</div>;

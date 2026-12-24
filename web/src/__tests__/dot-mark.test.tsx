@@ -91,6 +91,19 @@ describe("DotMark", () => {
     expect(frames).toHaveLength(0);
   });
 
+  it("one that doesn't move is drawn when it comes into sight, if it was first shown while hidden", () => {
+    let see = (_: { isIntersecting: boolean }[]) => {};
+    vi.stubGlobal("IntersectionObserver", class { constructor(f: typeof see) { see = f; } observe() {} disconnect() {} });
+    const width = vi.spyOn(HTMLCanvasElement.prototype, "clientWidth", "get").mockReturnValue(0);
+    render(<DotMark mark="wait" />);
+    expect(arcs).not.toHaveBeenCalled();
+    width.mockReturnValue(22);
+    see([{ isIntersecting: false }]);
+    expect(arcs).not.toHaveBeenCalled();
+    see([{ isIntersecting: true }]);
+    expect(arcs).toHaveBeenCalled();
+  });
+
   it("is drawn again when the theme changes, moving or not", async () => {
     render(<DotMark mark="wait" />);
     arcs.mockClear();

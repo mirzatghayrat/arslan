@@ -1,7 +1,7 @@
 """S3 (v0.1.63): a turn's file changes can be undone (card S3; ⓪Plan's answers in the S3 plan).
 
 Before this, nothing kept the OLD contents: `file_tools._snapshot_write` stores what a run wrote, as a
-deliverable. Now the first write_file, edit_file or run_command of a run (one Run, `execution_context`)
+deliverable. Now the first write_file, edit_file, run_command or move_to_trash of a run (one Run, `execution_context`)
 saves the working folder first, once; the earliest copy is the one an undo goes back to.
 
 - **Where:** `<data dir>/checkpoints/<run_id>/`: a `manifest.json` and one copy per folder. The data
@@ -115,7 +115,7 @@ _met: dict[int, set[int]] = {}
 #: Each path says how sure it is that the turn wrote it (`by`), and that decides the default:
 #: - CERTAIN, "certainly written by this turn", ticked and undone by default: only `wrote` (write_file/edit_file
 #:   claimed it) and, for a saved file, `named` (a command's output by the reads table, `_read_command`, that changed
-#:   during that command's own run: a deletion by its nearest folder's last change);
+#:   during that command's own run: a deletion by its nearest folder's last change; or what the delete tool moved);
 #: - `changed`, "changed while this turn ran (not undone)": everything else (a launchd job's files, a clone, the user's
 #:   own edits). Listed, unticked, left as it is unless the user ticks it. Worded as when it changed, never as who.
 #: A new file is certain only when it is still exactly a version that write_file or edit_file left, made where nothing
@@ -805,6 +805,54 @@ async def note_command(run_id: int | None, cwd, started: float, ended: float, co
     await _in_turn(int(run_id), work)
 
 
+# ── What the delete tool moved to the Trash (`move_to_trash`; `trashed` in the folder's entry, read by `_labels` and
+#    `_restore_root`) ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+async def copy_of(run_id: int | None, root: Path, rel: str, is_folder: bool) -> str:
+    """How much of the item at `rel`, about to be moved to the Trash, the run's saved copy holds, so that undo can bring
+    it back: "whole", "older" (all of it, some of it changed since it was saved), "part" or "none". What the run itself
+    made has no copy."""
+    def look() -> str:
+        data = manifest(run_id) if run_id is not None and int(run_id) in _live else None
+        entry = _entry(data, root) if data is not None else None
+        if entry is None or entry["skipped"] is not None or not os.path.lexists(
+                there := _run_dir(run_id) / entry["clone"] / rel):
+            return "none"
+
+        def changed(saved: Path, now: os.stat_result) -> bool:
+            was = os.lstat(saved)                      # a copy keeps its file's date (`_clone_file`)
+            return (was.st_size, was.st_mtime_ns) != (now.st_size, now.st_mtime_ns)
+        if not is_folder:
+            return "older" if changed(there, os.lstat(root / rel)) else "whole"
+        without: list[str] = []            # links, sockets, folders left out and what can't be read: not in the copy
+        left_out: set[str] = set()
+        older = False
+        for one, _, now in _walk(root / rel, _protected(), left_out, without, git=_in_git(rel), unreadable=without):
+            if not os.path.lexists(there / one):
+                return "part"
+            older = older or changed(there / one, now)
+        return "part" if without or left_out else "older" if older else "whole"
+    try:
+        return await asyncio.to_thread(look)
+    except Exception:  # noqa: BLE001 — never stops the move; said as what is certain
+        logger.warning("checkpoints: looking for a copy for run %s failed", run_id, exc_info=True)
+        return "none"
+
+
+async def note_trashed(run_id: int | None, root: Path, rel: str) -> None:
+    """The run moved `rel` of `root` to the Trash: what is gone there is certainly its doing, so undo ticks it."""
+    if run_id is None:
+        return
+
+    async def work() -> None:
+        data = manifest(int(run_id)) if int(run_id) in _live else None
+        entry = _entry(data, root) if data is not None else None
+        if entry is not None:
+            entry.setdefault("trashed", []).append(rel)
+            await asyncio.to_thread(_save, int(run_id), data)
+    await _in_turn(int(run_id), work)
+
+
 def _stat(path: str) -> os.stat_result | None:
     try:
         return os.lstat(path)
@@ -839,7 +887,8 @@ def _known(data: dict) -> _Known:
 def _origin(entry: dict, rel: str, st: os.stat_result, known: _Known) -> dict | None:
     """The file that wasn't saved and is at `rel` now, by its number, which a rename keeps: {path, from, renamed}.
     `renamed` when it is that file unchanged and its old name is free: it only has another name. None for any other
-    file."""
+    file. It trusts the number: the Mac's APFS never gives one out again, but Linux can give a deleted file's to the
+    next new one, which is then left and named as the old file."""
     root, path = Path(entry["path"]), str(Path(entry["path"]) / rel)
     unchanged = known.unchanged.get(_identity(st))
     source = unchanged or known.files.get((st.st_dev, st.st_ino))
@@ -1141,6 +1190,8 @@ def _labels(data: dict, entry: dict, finished: dict) -> tuple[dict, list, list]:
                 in_command.append(rel)
         elif rel in claimed:
             by[rel] = "wrote"
+        elif deleted and _under(rel, entry.get("trashed", [])):
+            by[rel] = "named"         # the delete tool moved it, or the folder it was in
         elif when is not None and any(_in_window(when, c) and (
                 any(_is(w, Path(c["cwd"]), target) for w in c.get("outputs") or ())
                 or deleted and _removes(c, target)) for c in commands):
@@ -1234,7 +1285,7 @@ def changes(run_id: int, not_before: float) -> dict | None:
 
 
 #: INB7-c3: the tools whose first call in a run saves its folder.
-SAVING_TOOLS = ("write_file", "edit_file", "run_command")
+SAVING_TOOLS = ("write_file", "edit_file", "run_command", "move_to_trash")
 
 
 def not_before(run) -> float:
@@ -1878,7 +1929,9 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
             finished = {rel: left for rel, left in finished.items() if rel not in members}
     for rel in entry["folders_removed"]:
         # v0.1.66: a removed folder comes back only above a path being put back (all of them for a whole undo).
-        if selected is not None and not any(path.startswith(rel + "/") for path in finished):
+        # One the delete tool moved, empty or holding empty ones, comes back with this turn's default too.
+        if selected is not None and not any(path.startswith(rel + "/") for path in finished) \
+                and not _under(rel, entry.get("trashed", [])):
             continue
         if _contained(rel) and not _left_out(Path(rel).parts, root, marked, clone):
             with contextlib.suppress(OSError):

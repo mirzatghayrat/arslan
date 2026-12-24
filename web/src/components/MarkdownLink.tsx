@@ -7,9 +7,11 @@ export default function MarkdownLink({ href, children }: { href?: string; childr
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
   return <><a href={href} target="_blank" rel="noopener noreferrer"
-    style={{ color: 'var(--color-primary)', textDecoration: 'none', borderBottom: '1px solid transparent' }}
-    onMouseEnter={e => { e.currentTarget.style.borderBottomColor = 'var(--color-primary)'; }}
-    onMouseLeave={e => { e.currentTarget.style.borderBottomColor = 'transparent'; }}
+    // The line says it is a link, always, not only its colour or a hover.
+    style={{ color: 'inherit', textDecoration: 'underline', textDecorationThickness: '1px', textUnderlineOffset: '3px',
+      textDecorationColor: 'var(--color-subtle-foreground)' }}
+    onMouseEnter={e => { e.currentTarget.style.textDecorationColor = 'currentColor'; }}
+    onMouseLeave={e => { e.currentTarget.style.textDecorationColor = 'var(--color-subtle-foreground)'; }}
     onClick={async event => {
       // 0.1.52: a link to an earlier conversation opens it here (only one the user has).
       const conversation = conversationFromLink(href);

@@ -1,6 +1,10 @@
 import { useEffect, type ReactNode } from "react";
 import i18n from "../../i18n";
 import LiveActivity from "../../components/LiveActivity";
+import MessageBody from "../../components/MessageBody";
+import JobMark from "../../components/JobMark";
+import SubStatusIcon from "../../components/SubStatusIcon";
+import DotMark from "../../components/kit/DotMark";
 import FileCard from "../../components/reply/FileCard";
 import FileIcon from "../../components/workbench/FileIcon";
 import ProcessList from "../../components/reply/ProcessList";
@@ -47,6 +51,43 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   </section>;
 }
 
+const TYPESET = `番茄钟网页能用了，做了三处改动。最要紧的是**切到别的标签页也会继续走**，之前会停。做法参考了[这篇说明](https://example.org)。
+
+## 改了什么
+
+1. 计时改成记“什么时候结束”，不再一秒一秒地减
+2. 加了休息时间
+   - 短的 5 分钟
+   - 每四轮一次长的，\`15\` 分钟
+3. 结束时响一声
+
+### 三种计时办法比一比
+
+| 办法 | 切走标签页 | 25 分钟差多少 | 代码行数 |
+|---|---|---|---|
+| 一秒减一次 | 会停 | 312 秒 | 8 |
+| 记结束时刻 | 照常走 | 0 秒 | 11 |
+| 放到后台线程 | 照常走 | 1 秒 | 46 |
+
+> 你上周说过：“宁可少几个功能，也不要不准。”所以选了第二种。
+
+> [!WARNING]
+> 浏览器第一次会问能不能出声。点了不允许，到点就只会变颜色，不会响。
+
+#### 还剩什么
+
+- [x] 计时准不准，跑满 25 分钟试过一次
+- [ ] 手机上的样子还没看
+
+---
+
+想自己跑起来，用这一行：
+
+\`\`\`sh
+cd tomato && npm run dev
+\`\`\`
+`;
+
 export default function ReplyAreaGallery() {
   useEffect(() => { void i18n.changeLanguage(location.hash.includes("&en") ? "en" : "zh"); }, []);
   const failedTools = [{ tool: "list_dir", failed: false, sandbox: false }, { tool: "read_file", failed: false, sandbox: false },
@@ -59,6 +100,18 @@ export default function ReplyAreaGallery() {
         <Card title="A1-3 a mark for each kind of work">
           {(["read_file", "web_search", "run_command", "write_file", "desktop_click", "recall", "update_plan"] as const).map((tool) =>
             <LiveActivity key={tool} steps={[s(tool, {}, "running")]} startedAt={now - 5000} />)}</Card>
+        {([["running", null], ["waiting for a card", now - 12000]] as const).map(([name, since]) =>
+          <Card key={name} title={`P plan, ${name}`}><LiveActivity startedAt={now - 9000} waitingSince={since} steps={[
+            s("update_plan", {}, "ok", 10, { plan: [{ text: "看完三份周报", status: "done" }, { text: "查一下上周的数字", status: "in_progress" }, { text: "写成一页", status: "pending" }] }),
+            s("web_search", { query: "2026-12" }, "running")]} /></Card>)}
+        <Card title="M small marks">
+          <div className="flex items-start gap-2 text-[12.5px]"><JobMark phase="working" className="mt-0.5" />整理上个月的发票</div>
+          <div className="flex items-start gap-2 text-[12.5px]"><JobMark phase="queued" className="mt-0.5" />排队：核对两份名单</div>
+          {(["running", "waiting", "done", "stopped"] as const).map((status) =>
+            <div key={status} className="flex items-center gap-2 text-[13px]"><SubStatusIcon status={status} />{status}</div>)}
+          <div><span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-fill px-2 py-[3px] text-[10px]">
+            <DotMark mark="run" size={14} className="text-foreground" /><b>2</b></span></div>
+        </Card>
         <Card title="A2 running, overflow fade"><LiveActivity steps={[...FIVE, s("run_command", { command: "wc -l 上周摘要.md" }, "error", 1000),
           s("run_command", { command: "cp a ~/Shared" }, "error", 1000, { sandboxDenied: true }), s("read_file", { path: "上周摘要.md" }, "running")]} startedAt={now - 41000} /></Card>
         <Card title="合1 waiting for a card">
@@ -84,6 +137,8 @@ export default function ReplyAreaGallery() {
               summary: { steps: 13, failed: 1, ms: 48000, tools: failedTools, usage: null } }} />
             {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <p key={i} className="mt-4 text-[14px]">{LONG_REPLY}</p>)}
           </div></Card>
+        <Card title="T typesetting"><MessageBody hasMessageActions text={TYPESET}
+          className="text-foreground font-sans text-[15px] leading-[1.75] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0" /></Card>
         <Card title="files made in a reply"><div className="flex flex-wrap gap-2">
           {["reports/March sales.html", "reports/Prices.xlsx", "Notes.md"].map((title, i) =>
             <FileCard key={title} file={{ run_id: 1, filename: `${i}`, title, bytes: 18000 * (i + 1) } as StoredArtifact} />)}</div></Card>

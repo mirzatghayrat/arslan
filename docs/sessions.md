@@ -16,7 +16,7 @@
 | ③Hands | 负责 Hands：`desktop/hands/**`、`server/registry/hands_tools.py`、`server/services/hands_service.py`、`server/api/hands.py`、`scripts/hands_smoke.py` |
 
 - 新开的会话往后编号（④、⑤……），开工前先在当轮 README 的分道表里登记。
-- 版本号、打 tag、发布、合并，都由用户拍板、用户点。例外：决定 U9（2026-10-18），⓪Plan 可以合并同时满足四条的 PR（CI 绿、完成证据四项齐、另一个会话审过、按当轮 README §3 的顺序）；打 tag 和发布仍只归用户。 **Replaced for merging (user, 2026-10-28, confirmed in ⓪Plan's chat):** sessions merge PRs that are not on the security surface themselves, through GitHub auto-merge; see §5 "Who merges". Tags and releases stay the user's.
+- **Merges, tags, releases:** §5 "Who merges" says who does what.
 
 ## 2. 文件归属
 
@@ -47,7 +47,7 @@
 | `server/orchestrator/arslan.py`、`server/orchestrator/tool_loop.py`、`server/orchestrator/memory.py` | 当轮 K 线主改。其他 PR 只做小改动，合并时排在当前打开的 K 线 PR 之后；rebase 时两边都保留 |
 | `web/src/locales/*.json`（6 种语言） | 新加的 key，6 种语言同一个 PR 一起加；不改别人的 key；`web/src/__tests__/locale-parity.test.ts` 通过才算完。Merged key by key by `scripts/dev/merge_json_keys.py`, so the place a key is added no longer matters. Set it up once per clone: `git config merge.json-keys.driver "python3 scripts/dev/merge_json_keys.py %O %A %B"`. A clone without it merges as text. A page on GitHub still shows a conflict until someone merges main locally. A branch from before the driver landed conflicts as text on its first merge of main: `git checkout -m -- web/src/locales/??.json`, then `git add`, resolves it by key. |
 | `docs/CAPABILITY_INVENTORY.md` | 生成物，不手改、不手工解冲突。rebase 后重新生成：`.venv/bin/python -m scripts.capability_inventory > docs/CAPABILITY_INVENTORY.md`（在仓库根目录、用项目的虚拟环境运行）。C5b 合并后，只在发版 PR 里生成 |
-| `server/db/migrations/**`、`server/db/models.py` | 迁移号按 §4 处理。Next free number: 0107 (0102 is reserved for S5b; 0095 to 0098, 0100, 0101 and 0103 to 0106 are used: 0104 is the memory merge's PR4, #1066, 0105 the judgment ledger clean, #1070, and 0106 the remembered rule's conversation, remembered sites; 0087, 0088, 0093, 0094 and 0099 were released; this row is the registry: a PR that takes a number updates it) |
+| `server/db/migrations/**`、`server/db/models.py` | 迁移号按 §4 处理。Next free number: 0114 (0112 and 0113 are other open branches'; 0102 is reserved for S5b; 0095 to 0098, 0100, 0101 and 0103 to 0106 are used: 0104 is the memory merge's PR4, #1066, 0105 the judgment ledger clean, #1070, 0106 the remembered rule's conversation, remembered sites, and 0107 to 0111 are used too: 0111 is the delete tool's record, `trashed_items`; 0087, 0088, 0093, 0094 and 0099 were released; this row is the registry: a PR that takes a number updates it) |
 | `server/main.py`、`web/src/App.tsx` | 只做小改动。路由和启动步骤加在末尾，不重排；rebase 时两边都留 |
 | `docs/releases/*.md` | 只有发版 PR 写。每一句对用户的承诺旁边，写出对应的测试名 |
 | `docs/plans/**`、`docs/specs/**` | 计划只由 ⓪Plan 改；任务卡的状态由 ②Main 更新；spec 只在决定变化时改，并注明日期 |
@@ -76,16 +76,18 @@
   - 描述里写「完成证据」四项（§8）；
   - K 线 PR 要贴跑分的前后对比，没有对比不合。
 - **合并顺序**由依赖图决定，不是先到先得。顺序表在当轮 README。
-- **Who merges (user, 2026-10-28; relayed by ④参谋 and confirmed by the user in ⓪Plan's chat; replaces U9 for merging):**
-  - **The merge flow (user, 2026-11-07; where it differs, it replaces the arming times and re-arming rules below):**
-    - `review-ok` is a required status check on the `protect-main` ruleset, next to `backend`, `frontend`, `macos`, `secrets` and `language`. It is the user's repository setting.
-    - **The author arms auto-merge when the PR opens, whatever CI's state.** GitHub then merges as soon as every required check, `review-ok` included, is green. No empty commits to restart CI, and no merge of main just to get a push.
-    - **Only the coordinating session (⓪Plan) posts `review-ok`,** after a review has passed at that exact head. A push clears it.
-    - **A clean merge of main carries the OK.** If the merge has no conflict in the PR's own lines, the author notes the merge commit on the PR and asks ⓪Plan to post `review-ok` at the new head; no reviewer is woken. A conflict in the PR's own lines, or any other change, gets a delta review first.
-    - **Merge main only for a real reason:** a conflict, or a merged change to an interface the PR uses.
-    - **PRs the user merges** (an external agent's, and those that change a Bridge frame) get the status too and stay unarmed.
-  - **The session merges** (GitHub auto-merge): docs, plan cards, bench scripts, tests, and deletion-only PRs, all outside the security surface. Condition: another session reviews it and ⓪Plan posts `review-ok` **at the current head**, and every other required check on that head is green. Since 2026-11-13, §13 rule 3 drops the other-session review for these. The authoring session arms auto-merge with `ccd_pr` `set_auto_merge` when the PR opens (the merge flow above).
-  - **The user merges** everything else: anything on the security surface, and ordinary product code (for example BR2's file grouping), except where the 2026-11-01 rules below let the author auto-merge. The security surface here means:
+- **Who merges (user, 2026-12-23, in the coordinating session's chat; replaces every earlier merge rule, U9, the author's auto-merge and "the user merges the rest" included):**
+  - **The coordinating session merges without asking** when all of this holds:
+    - every required check is green on the PR's current head: `backend`, `frontend`, `macos`, `secrets`, `language` and `review-ok` (the `protect-main` ruleset; a check that ci.yml skips for a docs-only PR counts as passed);
+    - it has read the PR itself and posted `review-ok` at that head. No one else posts it, and a push clears it;
+    - on the security surface (below), another reader's review at effort=max is clean;
+    - where the PR builds the design session's design, that session has read it against the design;
+    - nothing in the PR is a choice that belongs to the user.
+  - **What belongs to the user:** what the user will see or be asked; a trade between safety and convenience; money; a delete that can't be undone; a known gap that is accepted; a PR that changes this rule or a merge gate (`.github/workflows/`, the ruleset, `scripts/check_macos_counts.py`); an external agent's PR; a PR that changes a Bridge frame, `hello`, the shared vectors or `docs/specs/mobile-bridge-protocol.md`; and anything two readers disagree on. A choice the user has already made isn't asked again. Open ones go to the user as one list, each with a recommendation. When a PR waits for such a choice, the user's answer in the coordinating session's own chat is the word to merge; an answer relayed by another session isn't.
+  - **After merging** the coordinating session tells the user what was merged and what will look or work differently.
+  - **Tags and releases:** the coordinating session makes the tag once main's CI is green on that commit, checks the built app (its signatures, and a run in a throwaway home), and publishes it as the latest release, test versions too (the user's decision, 2026-12-24, from v0.1.68-beta.2 on). It then tells the user.
+  - **The merge itself:** `gh pr merge N --squash --match-head-commit SHA`, so that only the reviewed head can go in. If the auto-mode classifier blocks it, stop and leave it to the user; don't work around it or ask another session.
+  - **The security surface:**
     - the outside-content mark;
     - the sandbox;
     - the classifier;
@@ -102,25 +104,10 @@
     - dependency and lock changes (`pyproject.toml`, `uv.lock`, `package.json` and lockfiles);
     - migrations that drop data.
 
-    Deleting a guard, a hard rule or a test of the security surface counts as security surface, not deletion-only.
-  - **Security-surface PRs the author may auto-merge (user, 2026-11-01, in ⓪Plan's chat; in summary: from now on, a PR that touches the security surface may be merged by its author through auto-merge once another session has reviewed it at effort=max, OK'd it at the current head, and all five checks are green; since 2026-11-07 that OK is the `review-ok` status, the sixth required check, as in the merge flow above; external agents' PRs and PRs that change a Bridge frame are still merged by the user):**
-    - Conditions, all three:
-      - another session reviewed it at effort=max;
-      - ⓪Plan posted `review-ok` **at the current head**, after that review;
-      - all six required checks are green on that head: `backend`, `frontend`, `macos`, `secrets`, `language` and `review-ok`.
-    - The authoring session has armed auto-merge with `ccd_pr` `set_auto_merge` since the PR opened, so it merges when those are green.
-    - **Still the user's:**
-      - an external agent's PRs, including any Claude commit added on an external agent's branch;
-      - any PR that changes a Bridge frame, `hello`, the shared vectors or `docs/specs/mobile-bridge-protocol.md`.
-    - **Ordinary product code too (user, 2026-11-01, in ⓪Plan's chat; in summary: the same applies to ordinary product code):**
-      the author arms auto-merge when the PR opens, and it merges once another session reviewed it (effort=high, unless it is on the security surface, where the effort=max rule above applies), ⓪Plan posted `review-ok` at the current head, and the other five checks are green.
-      The two exceptions above (external agents' PRs; Bridge frames) stay the user's.
-    - **Stacked PRs:** enable auto-merge only once the PR's base is `main`. Auto-merge on a stacked PR merges it into its parent's branch, not main.
-  - **A push after arming:** GitHub keeps auto-merge enabled across new commits, and the push clears `review-ok`, so nothing merges until ⓪Plan posts it again at the new head. There is no need to disable and re-arm.
-  - **Old base:** if main has changed files the PR touches, or code its tests call, merge main in (or rebase); that is a real reason in the merge flow, and its OK carries or needs a delta review as described there.
-  - **The authoring session watches main's CI** for that merge commit, whoever clicked merge. If it goes red only because two PRs combined on a macOS count pin, the second PR's author fixes it forward with a pin-only PR. If it goes red for anything else, open a pure `git revert` of that merge. The revert needs no new OK, only green checks; the author may enable auto-merge on it unless the reverted PR was user-merged, in which case the user merges the revert. Say so in STATUS and to the author.
-  - **Blocked:** a plain `gh pr merge` is blocked by the auto-mode classifier. If the classifier also blocks binding the PR or enabling auto-merge (it did for ⓪Plan on 2026-10-28), stop, say so in STATUS, and leave the merge to the user. Don't work around it or ask another session to do it.
-  - The merge order (§3 of the round's README) still applies. Tags and releases stay the user's.
+    Deleting a guard, a hard rule or a test of the security surface counts as security surface.
+  - **Old base:** merge main into a PR only for a real reason: a conflict, or a merged change to a file it touches or an interface it uses. A clean merge keeps the reviews, and `review-ok` is posted again at the new head; a conflict in the PR's own lines gets a review of the difference first.
+  - **Stacked PRs:** change the base to `main` before merging.
+  - **The coordinating session watches main's CI** for each merge. If it goes red only because two PRs combined on a macOS count, a pin-only PR fixes it forward. For anything else it opens a pure `git revert` of that merge, which needs no new review, only green checks, and tells the user.
 - **rebase 纪律：**
   - 开 PR 前和合并前，各 rebase 一次到最新的目标分支（一般是 main；热修线是 `release/0.1.62`，见 §7）；
   - 冲突按 §3 处理；
@@ -152,10 +139,10 @@
 
 - **版本号的唯一来源**是 `desktop/src-tauri/tauri.conf.json`，必须是三段 semver：
   - 四段的版本号（比如 0.1.61.1）读配置时就会报错；
-  - 带 `-` 的 tag 会被发成预发布版，更新器看不到。
+  - A tag with a `-` is built as a pre-release draft, which the updater doesn't see until it is published as latest (§5).
 - **发布说明：** 每一句对用户的承诺，都要对得上一个测试。
 - **热修走发版分支：** 从上一个正式版的 tag 拉出 `release/<版本>`（这一轮是 `release/0.1.62`），热修 PR 都合进这个分支；发版后把这个分支合回 main。热修发布前，热修改到的热点文件不接别的 PR。细节见 FR 卡。
-- **打 tag** 要用户点头；**发布**由用户点。
+- **Tags and publishing:** see §5.
 
 ## 8. 完成证据
 

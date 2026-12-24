@@ -181,8 +181,9 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     if web_feedback is not None:
         result, raw_payload = web_feedback
     else:
-        # `ran`: run_command's own window; `net_reached`: its proxy's record, for the framing below (beta.4 item 7)
-        feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran", "net_reached")}
+        # `ran`: run_command's own window; `net_reached`: its proxy's record, for the framing below (beta.4 item 7);
+        # `no_copy`: the file tools' word to `tool_review.capture`
+        feedback = {k: v for k, v in result.items() if k not in ("artifact", "ran", "net_reached", "no_copy")}
         raw_payload = json.dumps(feedback, ensure_ascii=False)
         from server.orchestrator import context_window
         limits = context_window.current()                  # v0.1.66 (7): by the turn's model, never below 8,000
@@ -195,6 +196,8 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
             except OSError:
                 saved = None
             raw_payload = tool_outputs.excerpt(raw_payload, saved, head=limits.head_chars, tail=limits.tail_chars)
+    if run_trace.unkept():
+        result = {**result, "no_copy": True}
     from server.orchestrator import turn_plan
     from server.services import tool_review
     emit({"type": "tool_result", "tool": tool_key, "ok": bool(result.get("ok")),
@@ -286,7 +289,7 @@ async def _commit_steers(pending: list, conversation_id: str) -> None:
         steer = pending.pop(0)
         try:
             message_id = await memory.add_message(conversation_id, "user", steer.content, source=steer.source,
-                                                  run_id=run_id)
+                                                  run_id=run_id, said_at=steer.frame.get("_said_at"))
         except asyncio.CancelledError:
             steer.settle()
             raise
@@ -574,6 +577,64 @@ async def _unavailable(tool_key: str, live: set[str]) -> dict:
     return result
 
 
+async def _start_call(tool_key, args, emit, tool_trace, convo, mcp_fail_counts=None) -> dict | None:
+    """The one place that makes a call's line (its `tool_call` event), for the calls `_admit` lets on and the host tools
+    `tool_batch` answers itself: a call holding a recognised secret is refused before anything of it is read, shown or
+    stored. The refusal, recorded, or None once the line is out."""
+    # Screen before emitting argument previews or recording traces. The durable
+    # task journal also screens, but that later boundary cannot protect UI/logs.
+    # beta.4: values that look like secrets, not a label followed by prose or code (content_policy.contains_secret).
+    from arslan.companion.content_policy import secret_kind
+    kind = secret_kind(args)
+    if kind is not None:
+        # a path can't be reworded, and a placeholder names no file
+        way_on = ("Nothing was moved. Name the folder it is in instead, if all of that may go, or tell the user to delete "
+                  "it themselves." if tool_key == "move_to_trash" else
+                  "If it isn't a real secret, reword it, or write a placeholder such as $TOKEN in its place. "
+                  f"{tool_execute.NO_SECRETS}")
+        result = {"ok": False, "external": False, "executed": False, "code": "credentials_not_tool_data",
+                  "error": f"This step did not run: its arguments hold what looks like {kind}. {way_on}"}
+        safe_call = json.dumps({"tool": tool_key, "args": {}}, ensure_ascii=False)
+        return _record_tool_result(tool_key, {}, result, emit, tool_trace, safe_call, convo,
+                                   mcp_fail_counts=mcp_fail_counts)
+    from server.services import desktop_status, tool_review
+    shown = tool_review.shown_args(tool_key, args, {"no_copy": await _note_unkept(tool_key, args)})
+    why = args.get("why") if tool_key in ("run_command", "ssh_run") and isinstance(args, dict) else None
+    emit({"type": "tool_call", "tool": tool_key, "args_summary": card_purpose.args_summary(shown),
+          # v0.1.66 reply area (owner, 2026-12-13): the running block's top line is Arslan's own reason for the command,
+          # cleaned as the recorded step's title is (run_process._command_title), whole however long args_summary's
+          # 200-character cut is.
+          **({"why": card_purpose.shown_name(why, 200)} if isinstance(why, str) and why.strip() else {}),
+          # The one short thing that names the step (a host, a file, a command): a job's
+          # "now doing" line and the phone's step titles. Never framed to a window.
+          "target": desktop_status.step_target(tool_key, args)})
+    return None
+
+
+async def _note_unkept(tool_key, args) -> bool:
+    """Whether the call writes to a file whose text isn't kept, noted for its record: a call declined on its card, or
+    refused before it ran, never gets the tool's own word (`no_copy`). One that can't be told counts."""
+    from server.registry import file_tools
+    try:
+        left_out = await file_tools.never_kept(tool_key, args)
+    except Exception:  # noqa: BLE001 — a record is never a reason to fail a call
+        left_out = True
+    run_trace.note_unkept(left_out)
+    return left_out
+
+
+async def _unrun_args(tool_key, args) -> dict:
+    """The arguments of a call refused before its line, as its record holds them: none when they hold a secret, nor for
+    a write or an edit whose file can't be told from them (`tool_review.write_call`)."""
+    from arslan.companion.content_policy import contains_secret_data
+    from server.services import tool_review
+    name, call = tool_review.write_call(tool_key, args)
+    if contains_secret_data(args) or name and call is None:
+        return {}
+    await _note_unkept(tool_key, args)
+    return args
+
+
 async def _admit(tool_key, args, assistant_content, budget, turn: ToolTurn) -> dict | set[str]:
     """The first stage: the call spends one from the budget, what no gate may see is refused before its frame
     goes out, and a call this turn can't run is refused after. The refusal, recorded, or the keys this turn can run."""
@@ -590,27 +651,10 @@ async def _admit(tool_key, args, assistant_content, budget, turn: ToolTurn) -> d
             raise
     from arslan.execution_checkpoint import save
     await save("tool_admitted")
-    # Screen before emitting argument previews or recording traces. The durable
-    # task journal also screens, but that later boundary cannot protect UI/logs.
-    # beta.4: values that look like secrets, not a label followed by prose or code (content_policy.contains_secret).
-    from arslan.companion.content_policy import contains_secret_data
-    if contains_secret_data(args):
-        result = {"ok": False, "external": False, "code": "credentials_not_tool_data",
-                  "error": "Credentials cannot be passed as ordinary tool arguments. Use an approved connection."}
-        safe_call = json.dumps({"tool": tool_key, "args": {}}, ensure_ascii=False)
-        return _record_tool_result(tool_key, {}, result, emit, tool_trace, safe_call, convo,
-                                   mcp_fail_counts=mcp_fail_counts)
     from server.services import desktop_status
-    why = args.get("why") if tool_key in ("run_command", "ssh_run") and isinstance(args, dict) else None
-    emit({"type": "tool_call", "tool": tool_key,
-          "args_summary": card_purpose.args_summary(args),
-          # v0.1.66 reply area (owner, 2026-12-13): the running block's top line is Arslan's own reason for the command,
-          # cleaned as the recorded step's title is (run_process._command_title), whole however long args_summary's
-          # 200-character cut is.
-          **({"why": card_purpose.shown_name(why, 200)} if isinstance(why, str) and why.strip() else {}),
-          # The one short thing that names the step (a host, a file, a command): a job's
-          # "now doing" line and the phone's step titles. Never framed to a window.
-          "target": desktop_status.step_target(tool_key, args)})
+    refused = await _start_call(tool_key, args, emit, tool_trace, convo, mcp_fail_counts)
+    if refused is not None:
+        return refused
     desktop_status.note_step(tool_key, args)   # the island's "now doing" line (0.1.51)
 
     # A run with nobody to ask runs no command at all, whatever rule, grant or "always" answer stands, unless it is a

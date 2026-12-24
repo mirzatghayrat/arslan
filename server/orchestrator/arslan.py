@@ -297,6 +297,7 @@ async def handle_user_message(
     confirm_command=None, confirm_workspace_write=None, confirm_schedule=None,
     source: str | None = None,
     from_side_chat: str | None = None,
+    said_at: datetime | None = None,
 ) -> None:
     """Process one user turn end-to-end, emitting event dicts for the transport layer.
     `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone.
@@ -304,7 +305,8 @@ async def handle_user_message(
     content (`side_chats.brought_back`), the message is stored as `side_chats.BACK_SOURCE`, so the hosts it names are
     never the user's (`net_policy._named`), and framed (`untrusted.brought_back`), so every later turn reading it
     starts marked, as for a sub-session's brief; its own answer starts marked, recording them as outside content's,
-    and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`)."""
+    and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`).
+    `said_at`: when the user sent it (`memory.add_message`)."""
     from server.services import side_chats
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
     # 1. persist the user turn. D4: its pictures are saved with the conversation first, and the model's copy names
@@ -317,7 +319,8 @@ async def handle_user_message(
         source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,
                                                      **({"display_content": stored_text}
                                                         if framed or context_text != stored_text else {}),
-                                                     source=side_chats.BACK_SOURCE if back else source)
+                                                     source=side_chats.BACK_SOURCE if back else source,
+                                                     said_at=said_at)
     except BaseException:
         # Never stored (the conversation was deleted meanwhile): nothing names them. A cancel can also arrive after the
         # row was committed; then the message names them and they stay.
@@ -1086,7 +1089,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             # A narrowed turn that isn't quick (its kind was unreadable) gets no phone note: attach_file isn't a quick tool.
             turn_notes=[*([SIDE_NOTE] if side else [quick_note(reply_language(user_message, await _ui_locale()))]
                           if quick else
-                          [PHONE_NOTE, *filter(None, [turn_context_facts.phone_steps()])]
+                          [PHONE_NOTE, turn_context_facts.PHONE_STEPS]
                           if source == "phone" and not narrow else []),
                         *([SCHEDULED_NOTE] if command_gate.fire_runs_commands(conversation_id) else
                           [UNATTENDED_NOTE] if command_gate._nobody_to_ask(confirm_command) else []),
@@ -1333,11 +1336,12 @@ async def _skill_index(limit: int = 80) -> str:
 # too, as Claude Code keeps its core tools loaded and searches only for MCP and deferred ones. find_tools found a tool in
 # 15 of its 45 real calls; run 914 spent a find_tools hop to reach a tool it knew by name. find_tools stays for MCP and
 # rare tools (schedules, charts, the browser, Mac automation, SSH, sub-sessions).
+# move_to_trash (spec 8.9): resident, or a delete would go by `rm`, which is always at hand.
 RESIDENT = frozenset({
     "web_search", "web_extract", "read_file", "list_dir", "search_files", "write_file", "edit_file",
     "run_command", "update_plan", "ask_user_choice", "start_background_work", "background_status",
     "stop_background_work", "recall", "remember", "read_skill", "list_my_capabilities", "my_status", "whats_new",
-    "attach_file", "process"})
+    "attach_file", "process", "move_to_trash"})
 
 
 def _resident(key: str) -> bool:

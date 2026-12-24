@@ -7,7 +7,7 @@
  * machine itself), and enrolling does NOT make future commands run without asking.
  */
 import { useTranslation } from "react-i18next";
-import { ServerCog } from "lucide-react";
+import { Server, ServerCog } from "lucide-react";
 import { api } from "../api/client";
 import { useArslanStore } from "../stores/arslanStore";
 import { AskCard, CodeBox, Notice, type AskQueuePosition } from "./kit";
@@ -53,7 +53,7 @@ export default function EnrollNodeCard({ callId, name, host, user, fingerprints,
   };
 
   return (
-    <AskCard testId="enroll-node-card" who={t("kit.whoArslan")} title={t("enroll.label", { name, host })}
+    <AskCard testId="enroll-node-card" icon={Server} who={t("kit.whoArslan")} title={t("enroll.label", { name, host })}
       detail={<><CodeBox code={`${user}@${host}`} numbered={false} />
         <Fingerprints label={t("enroll.checkFingerprint")} list={fingerprints} testId="enroll-fingerprints" /></>}
       context={[{ icon: lineIcon(ServerCog), text: t("enroll.stillAsks") }]}

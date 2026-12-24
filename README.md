@@ -44,7 +44,7 @@
 > *“Make a note in Notes with the three points from this meeting.”*<br/>
 > *“Every morning at 9, check this page and tell me if the price changed.”*
 
-You keep talking while it works. Anything that sends, publishes, installs a capability or touches another app **asks you first** — on your Mac or your iPhone.
+You keep talking while it works. Anything that sends, publishes, installs a capability or touches another app **asks you first** — on your Mac or your iPhone. When it deletes files with its own delete tool, they go to the Trash; for files outside the working folder, one card in the Mac window lists every item first.
 
 ## Get started in a minute
 

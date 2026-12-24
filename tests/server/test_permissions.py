@@ -262,7 +262,8 @@ class _OpenSessions:
 # create a rule for any kind that never offers "Always".
 ONCE_ONLY = ["money", "app_risky", "capability", "other_agent", "system", "opaque", "remote", "takeover", "run_later",
              "git_refused", "app_data",    # HR-2b, SBX-5b
-             "outside"]                    # v0.1.66-beta.4, the user's decision D2: leaving the sandbox is per call
+             "outside",                    # v0.1.66-beta.4, the user's decision D2: leaving the sandbox is per call
+             "trash"]                      # spec 8.9: the delete tool's list
 
 
 @pytest.mark.parametrize("kind", ONCE_ONLY)
@@ -828,7 +829,8 @@ SPEC_KINDS = ["command", "folder", "outside", "send", "destructive", "system", "
               "git_config",                 # HR-1b: git updating the working folder's repository config
               "run_later",                  # HR-2a: a file tool's write into a file that runs later
               "git_refused",                # HR-2b: git add/commit after git's refusal left the tree half updated
-              "app_data"]                   # SBX-5b: another app's listed private data
+              "app_data",                   # SBX-5b: another app's listed private data
+              "trash"]                      # spec 8.9: the delete tool's list
 #: Kinds a caller could mistype (final review probe P1).
 TYPOS = ["payment", "app-risky", "Money"]
 

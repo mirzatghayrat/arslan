@@ -61,6 +61,7 @@ describe("keeping a waiting write", () => {
   it("the review dialog starts from the write's own use policy and shows INB2's reason on the row", async () => {
     vi.spyOn(companionApi, "memories").mockResolvedValue([entry()]);
     vi.spyOn(companionApi, "projects").mockResolvedValue([]);
+    vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
     vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
     vi.spyOn(companionApi, "memoryStats").mockResolvedValue(undefined as never);
     vi.spyOn(lessonsApi, "list").mockResolvedValue([]);

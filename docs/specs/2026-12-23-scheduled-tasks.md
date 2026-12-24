@@ -37,7 +37,8 @@ his. All of these hold, or the card of section 2 is asked:
 
 1. His message carries that task's chip, set by the composer when he picks the task.
 2. The conversation has read no outside content up to the moment the change is applied. The mark is read then,
-   not when the turn began.
+   not when the turn began. In the terms of `2026-12-23-read-record-and-sandbox-shape.md` the conversation is
+   "clean": a file of his own folder counts too.
 3. His message holds no pasted block and no attachment. Whether the composer can tell a paste from typing is
    checked before the build; if it cannot, this section is not built.
 4. The change is to what the task does or when it runs. Where its result goes, its folder and its permissions

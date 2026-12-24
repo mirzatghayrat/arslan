@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Check, Circle, Loader2, Square, Target, X } from "lucide-react";
+import { Check, Circle, Square, Target, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { backgroundJobsApi } from "../api/tasks";
 import type { JobCard as Job } from "../api/client.types";
 import { useArslanStore } from "../stores/arslanStore";
+import JobMark from "./JobMark";
 import GoalCard, { type SendLine } from "./GoalCard";
 
 // A background job's live card (0.1.42). The job runs on its own; this only
@@ -29,7 +30,7 @@ export default function JobCard({ jobId, onSend, goalMode = false }: { jobId: st
   return <section data-testid="job-card" aria-label={t("jobs.title")}
     className={`my-2 rounded-xl border ${tone} bg-surface/60 px-4 py-3 text-xs`}>
     <header className="flex items-start gap-2">
-      {finished ? null : <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin text-primary-text" aria-hidden />}
+      {finished ? null : <JobMark phase={job.phase} className="mt-0.5" />}
       <div className="min-w-0 flex-1">
         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("jobs.title")}</div>
         <div className="font-medium text-foreground">{job.goal}</div>

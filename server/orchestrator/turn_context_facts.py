@@ -2,19 +2,13 @@
 
 Plain facts, no judgement and no new permission: the user's previous chat turn failed and why
 (`failed_turn`), nobody is at the Mac when the user is on the phone (`phone_steps`), and which of
-Arslan Hands' macOS permissions are off (`mac_permissions`). Each is its own function returning one
-line or None, so I2 can measure each one alone (H10): `ARSLAN_I1_OFF` names the facts to leave out
-("failed_turn,phone_steps,mac_permissions", or "all"). A fact that can't be read is left out; it never
-fails the turn.
-
-DELETE-BY: v0.1.68, the `ARSLAN_I1_OFF` switch, once I2 has measured each fact (H10); a fact I2
-doesn't keep goes with it. (Was v0.1.67: I2 has measured none of them yet.)
+Arslan Hands' macOS permissions are off (`mac_permissions`). Each is one
+line or none. A fact that can't be read is left out; it never fails the turn.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import time
 from datetime import datetime, timedelta
@@ -24,14 +18,6 @@ from sqlalchemy import bindparam, select, text
 from arslan.aio import within
 
 logger = logging.getLogger(__name__)
-
-FACTS = ("failed_turn", "phone_steps", "mac_permissions")
-
-
-def enabled(fact: str) -> bool:
-    off = {part.strip() for part in os.environ.get("ARSLAN_I1_OFF", "").lower().split(",")}
-    return fact not in off and "all" not in off
-
 
 # failed_turn: Arslan's own words for why the turn failed. The stored text is only matched against the
 # window's own sentences, never classified or quoted: raw provider text can carry key fragments and
@@ -106,8 +92,6 @@ def _reason(status: str, error_kind: str | None, error_text: str | None) -> str 
 
 async def failed_turn(conversation_id: str, current_run_id: int | None) -> str | None:
     """The user's previous chat turn in this conversation, when it ended without its answer."""
-    if not enabled("failed_turn"):
-        return None
     try:
         reason = await _last_chat_turn(conversation_id, current_run_id)
     except Exception:  # noqa: BLE001 — an unreadable fact is left out, never a failed turn
@@ -145,13 +129,11 @@ def _stored(when: datetime) -> str:
     return when.strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
+#: After PHONE_NOTE (arslan.py) on a phone turn.
 PHONE_STEPS = ("Nobody is at the Mac: a step that needs someone there (a system dialog, signing in, granting "
                "a permission) is proposed to the user, not attempted.")
 
 
-def phone_steps() -> str | None:
-    """Added after PHONE_NOTE (arslan.py) on a phone turn."""
-    return PHONE_STEPS if enabled("phone_steps") else None
 
 
 _PERMISSIONS = {
@@ -181,8 +163,6 @@ async def mac_permissions() -> str | None:
     `_status`). Only while Hands is turned on and already running: it is never started for this. A
     permission Hands doesn't report is not named. Automation isn't in Hands' status, so it isn't here.
     Never awaits Hands (`STATUS_MAX_AGE`): the first turn after Hands starts has no fact yet."""
-    if not enabled("mac_permissions"):
-        return None
     try:
         from server.services import hands_client, hands_service
         if not hands_service.settings()["enabled"] or not hands_client.running():

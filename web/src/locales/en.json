@@ -1109,8 +1109,8 @@
     "sys_prompt": "System prompt",
     "injected": "Injected knowledge",
     "injected_sources": "Injected knowledge sources",
-    "cleared": "Debug details cleared",
-    "clear_btn": "Clear this run's debug details",
+    "cleared": "Details erased",
+    "clear_btn": "Erase this run's details",
     "export_md": "Export md",
     "export_json": "Export json",
     "stage_tools": "Tools",
@@ -1270,8 +1270,6 @@
     "hideCommand": "Hide command",
     "touchesMore": "and {{count}} more",
     "step": {
-      "confirm": "Confirm",
-      "cancel": "Cancel",
       "do": {
         "delete": "Delete this once",
         "send": "Send",
@@ -1288,7 +1286,6 @@
         "upload": "Will upload to: ",
         "other": "Will act on: "
       },
-      "notePlaceholder": "No — tell Arslan what to do instead…",
       "fromJob": "Background job",
       "waiting_one": "{{count}} step is waiting for you",
       "waiting_other": "{{count}} steps are waiting for you",
@@ -1347,7 +1344,7 @@
     "phoneBody": "This iPhone can no longer reach Arslan until you pair it again.",
     "noteTitle": "Delete this note?",
     "noteBody": "“{{title}}” is deleted with its links. This can't be undone.",
-    "runTitle": "Clear this run's details?",
+    "runTitle": "Erase this run's details?",
     "runBody": "Its prompts and tool output are erased, and those of the background work it started too; work still running is erased when it ends. The result in the chat stays.",
     "conversationTitle": "Delete this conversation?",
     "conversationBody": "Its messages are deleted for good. Usage and run history are kept.",

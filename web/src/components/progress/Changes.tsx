@@ -52,7 +52,8 @@ export default function Changes({ run, w, onUndo }: { run: ProgressRunDetail; w:
 }
 
 function Files({ name, changed, w }: { name: Exclude<Name, "outside">; changed: Changed; w: Words }) {
-  if (name === "trashed") return null;
+  if (name === "trashed") return changed.trashed.items.map((item, i) => <File key={i} path={item.path} folder="" notes={[
+    item.in_trash === "gone" && w("leftTrash")]} />);
   if (name === "created") return changed.created.items.map((item, i) => <File key={i} path={item.path} folder={item.folder} notes={[
     groupOf(item) !== "certain" && w("whileRan"), item.from && w(item.renamed ? "wasNamed" : "onlyCopy", { name: item.from }), item.undone && w("itemUndone")]} />);
   if (name === "edited") return changed.edited.items.map((item, i) => <File key={i} path={item.path} folder={item.folder} notes={[
@@ -66,7 +67,7 @@ function File({ path, folder, notes, strong }: { path: string; folder: string; n
   const name = whole ? `${baseName(path.slice(0, -1))}/` : baseName(path);
   const inside = dirName(whole ? path.slice(0, -1) : path);
   return (
-    <li className="flex flex-wrap items-baseline gap-x-2.5" title={`${folder}/${path}`}>
+    <li className="flex flex-wrap items-baseline gap-x-2.5" title={folder ? `${folder}/${path}` : path}>
       <bdi className="min-w-0 break-all">{name}</bdi>
       {inside && <bdi className="min-w-0 break-all text-[12px] text-muted-foreground">{inside}</bdi>}
       {notes.filter(Boolean).map((note) => <span key={note as string} className={`text-[12px] ${strong ? "font-medium text-foreground" : "text-muted-foreground"}`}>{note}</span>)}

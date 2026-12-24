@@ -1110,7 +1110,7 @@
     "injected": "Connaissances injectées",
     "injected_sources": "Sources injectées",
     "cleared": "Détails effacés",
-    "clear_btn": "Effacer les détails",
+    "clear_btn": "Effacer les détails de cette exécution",
     "export_md": "Exporter md",
     "export_json": "Exporter json",
     "stage_tools": "Outils",
@@ -1270,8 +1270,6 @@
     "hideCommand": "Masquer la commande",
     "touchesMore": "et {{count}} de plus",
     "step": {
-      "confirm": "Confirmer",
-      "cancel": "Annuler",
       "do": {
         "delete": "Supprimer cette fois",
         "send": "Envoyer",
@@ -1288,7 +1286,6 @@
         "upload": "Sera téléversé vers : ",
         "other": "Agira sur : "
       },
-      "notePlaceholder": "Non — dis à Arslan quoi faire à la place…",
       "fromJob": "Tâche en arrière-plan",
       "waiting_one": "{{count}} étape attend ta confirmation",
       "waiting_other": "{{count}} étapes attendent ta confirmation",
