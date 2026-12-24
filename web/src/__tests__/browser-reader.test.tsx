@@ -6,7 +6,7 @@ import { browserApi, type ReaderFrame } from "../api/browser";
 const frame: ReaderFrame = { session_id: "session", conversation_id: "conversation", task_id: null, revision: 4,
   title: "Example", url: "https://example.com", text: "Untrusted <script> text", screenshot: "eA==",
   links: [{ id: "link-1", label: "Next", url: "https://example.com/next" }], can_back: true, can_forward: false,
-  blocked_connections: 0, mode: "isolated_read_only" };
+  blocked_connections: 0, width: 1000, height: 700, scroll_y: 0, mode: "isolated_read_only" };
 beforeEach(() => {
   vi.spyOn(browserApi, "createReader").mockResolvedValue({ session_id: "session" });
   vi.spyOn(browserApi, "readerAction").mockResolvedValue(frame);
@@ -185,4 +185,130 @@ it("DIFF2: a start address (a PR's link) opens once at start, https only", async
     gone();
   }
   expect(browserApi.readerAction).not.toHaveBeenCalled();                  // never a search, a scheme added, or credentials
+});
+
+describe("the page takes the panel's size and scrolls with the wheel", () => {
+  let told: () => void = () => {};
+  let laid = { width: 540, height: 800 };
+  const real = globalThis.ResizeObserver;
+  const wide = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!, high = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!;
+  beforeEach(() => {
+    laid = { width: 540, height: 800 };
+    Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get: () => laid.width });
+    Object.defineProperty(Element.prototype, "clientHeight", { configurable: true, get: () => laid.height });
+    globalThis.ResizeObserver = class { constructor(tell: () => void) { told = tell; } observe() {} disconnect() {} } as unknown as typeof ResizeObserver;
+    vi.mocked(browserApi.readerAction).mockImplementation(async (_id, action) => ({ ...frame, width: action.width ?? 1000, height: action.height ?? 700 }));
+  });
+  afterEach(() => {
+    Object.defineProperty(Element.prototype, "clientWidth", wide); Object.defineProperty(Element.prototype, "clientHeight", high);
+    globalThis.ResizeObserver = real; vi.useRealTimers();
+  });
+  const calls = () => vi.mocked(browserApi.readerAction).mock.calls.map(([, action]) => action);
+  const wheel = (deltaY: number, more = {}) => fireEvent.wheel(screen.getByTestId("browser-view"), { deltaY, ...more });
+  async function opened() {
+    render(<BrowserReader conversationId="conversation" taskId={null} onTitle={() => {}} startUrl="https://example.com/" />);
+    await screen.findByAltText("browser.screenshot");
+    expect(calls()).toEqual([{ action: "navigate", url: "https://example.com/", width: 540, height: 800 }]);
+    vi.mocked(browserApi.readerAction).mockClear();
+  }
+  /** The next answer waits until it is let go. */
+  function held() {
+    let go!: (next?: Partial<ReaderFrame>) => void;
+    vi.mocked(browserApi.readerAction).mockImplementationOnce(() => new Promise((resolve) => {
+      go = (next) => resolve({ ...frame, width: 540, height: 800, ...next });
+    }));
+    return (next?: Partial<ReaderFrame>) => act(async () => { go(next); await Promise.resolve(); });
+  }
+
+  it("one scroll is under way at a time, and what is scrolled meanwhile goes in the next one", async () => {
+    await opened();
+    const go = held();
+    wheel(100);
+    wheel(40); wheel(60);
+    expect(calls()).toEqual([{ action: "scroll", by: 100, width: 540, height: 800 }]);
+    expect(screen.getByAltText("browser.screenshot").style.transform).toBe("translateY(-100px)");      // what no picture has yet
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();                                       // nothing blinks or is disabled
+    expect(screen.getByLabelText("dock.refresh")).not.toBeDisabled();
+    await go({ scroll_y: 100 });
+    await waitFor(() => expect(calls()).toHaveLength(2));
+    expect(calls()[1]).toEqual({ action: "scroll", by: 100, width: 540, height: 800 });
+  });
+
+  it("asks nothing more at the page's end, and leaves a pinch and a sideways move alone", async () => {
+    await opened();
+    wheel(100, { ctrlKey: true }); wheel(10, { deltaX: 90 });
+    expect(calls()).toHaveLength(0);
+    wheel(300);                                         // the answer says the page did not move
+    await waitFor(() => expect(calls()).toHaveLength(1));
+    await act(async () => { await Promise.resolve(); });
+    wheel(50);
+    expect(calls()).toHaveLength(1);
+    expect(screen.getByAltText("browser.screenshot").style.transform).toBe("");
+    wheel(-50);
+    expect(calls()).toHaveLength(2);
+  });
+
+  it("takes a new picture once when the panel rests at another size, and none while it is hidden", async () => {
+    await opened();
+    vi.useFakeTimers();
+    laid = { width: 600, height: 800 }; told();
+    laid = { width: 700, height: 800 }; told();
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(calls()).toEqual([{ action: "scroll", by: 0, width: 700, height: 800 }]);
+    laid = { width: 0, height: 0 }; told();
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(calls()).toHaveLength(1);
+  });
+
+  it("does not ask again and again when the answer has another size", async () => {
+    await opened();
+    vi.mocked(browserApi.readerAction).mockResolvedValue(frame);
+    vi.useFakeTimers();
+    laid = { width: 700, height: 800 }; told();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(calls()).toHaveLength(1);
+  });
+
+  it("a link pressed during a scroll waits for it, and goes with the new picture's number", async () => {
+    await opened();
+    const go = held();
+    wheel(100);
+    fireEvent.click(screen.getByText("Next"));
+    expect(calls()).toHaveLength(1);
+    await go({ scroll_y: 100, revision: 5 });
+    await waitFor(() => expect(calls()).toHaveLength(2));
+    expect(calls()[1]).toEqual({ action: "link", link_id: "link-1", revision: 5, width: 540, height: 800 });
+  });
+
+  it("keeps the old number, which the server refuses, when the new picture has another link there", async () => {
+    await opened();
+    const go = held();
+    wheel(100);
+    fireEvent.click(screen.getByText("Next"));
+    await go({ scroll_y: 100, revision: 5, links: [{ id: "link-1", label: "Other", url: "https://example.com/other" }] });
+    await waitFor(() => expect(calls()).toHaveLength(2));
+    expect(calls()[1]).toMatchObject({ action: "link", revision: 4 });
+  });
+
+  it("a scroll that fails while an address is being opened leaves no error above the page that comes", async () => {
+    await opened();
+    let fail!: () => void;
+    vi.mocked(browserApi.readerAction).mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error("offline")); }));
+    wheel(100);
+    fireEvent.change(screen.getByLabelText("browser.url"), { target: { value: "https://example.com/two" } });
+    fireEvent.click(screen.getByLabelText("browser.open"));
+    expect(calls()).toHaveLength(1);
+    await act(async () => { fail(); await Promise.resolve(); });
+    await screen.findByAltText("browser.screenshot");
+    expect(calls()[1]).toMatchObject({ action: "navigate", url: "https://example.com/two" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("scrolls by the keys when the page has the focus", async () => {
+    await opened();
+    const view = screen.getByTestId("browser-view");
+    expect(view).toHaveAttribute("tabindex", "0");
+    fireEvent.keyDown(view, { key: "PageDown" });
+    expect(calls()).toEqual([{ action: "scroll", by: 720, width: 540, height: 800 }]);
+  });
 });

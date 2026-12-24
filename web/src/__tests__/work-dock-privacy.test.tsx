@@ -9,7 +9,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 const props = { open: true, onOpen: vi.fn(), onClose: vi.fn(), conversationId: 'private-soon', taskId: null };
 const frame: ReaderFrame = { session_id: 'owned-session', conversation_id: props.conversationId, task_id: null,
   revision: 1, title: 'Synthetic', url: 'https://example.com', text: 'Synthetic source', screenshot: 'eA==',
-  links: [], can_back: false, can_forward: false, blocked_connections: 0, mode: 'isolated_read_only' };
+  links: [], can_back: false, can_forward: false, blocked_connections: 0, width: 1000, height: 700, scroll_y: 0, mode: 'isolated_read_only' };
 beforeEach(() => {
   localStorage.clear();
   saveDock([{ id: 'owned-tab', kind: 'browser', conversationId: props.conversationId, taskId: null }], 420, false);
