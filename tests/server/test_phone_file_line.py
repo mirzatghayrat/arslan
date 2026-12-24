@@ -760,13 +760,14 @@ async def test_a_name_an_older_bridge_wrote_over_several_lines(execution_db, nam
     assert await arslan.later_texts([text]) == [f"Look\n\n{_in(folder)}\nbelow → it"]
 
 
-async def test_a_files_line_with_no_place_takes_only_itself(execution_db):
+@pytest.mark.parametrize("folders", [[], None], ids=["a title", "the history"])
+async def test_a_files_line_with_no_place_takes_only_itself(execution_db, folders):
     folder = f"{await _inbox()}/2026-12-20"
     text = "\n".join(["Attached from iPhone: a", "my words", _saved("b.pdf", folder), "more → words", "Attached from iPhone: c",
-                      f"{arslan.PICTURE_LINE}ZZQ → c.png]", "Attached from iPhone: d", "the end"])
-    assert await arslan.later_texts([text], []) == ["\n".join([
-        NOTE, "my words", _in(folder), "more → words", "[A picture came with this message. There is no saved copy of it here.]",
-        "the end"])]
+                      picture := f"{arslan.PICTURE_LINE}c → c.png]", "still → more", "Attached from iPhone: d", "the end"])
+    given = picture if folders is None else "[A picture came with this message. There is no saved copy of it here.]"
+    assert await arslan.later_texts([text], folders) == ["\n".join([
+        NOTE, "my words", _in(folder), "more → words", given, "still → more", "the end"])]
 
 
 async def test_everything_else_of_the_message_stays(execution_db):

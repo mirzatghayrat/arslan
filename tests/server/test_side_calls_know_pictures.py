@@ -109,7 +109,7 @@ async def test_the_latest_note_goes_only_with_the_message_that_had_the_picture(e
     await _say(execution_db, "thanks")
     await turn_facts.extract(C, "thanks")
     before, latest = model.prompts[0].split("Not read yet:\n")
-    assert latest == "1. thanks" and "(1 picture was attached to this message" in before and "1 picture was attached" in before
+    assert latest == "1. thanks" and "(1 picture was attached to this message" in before
     _no_leak(before)
 
 
