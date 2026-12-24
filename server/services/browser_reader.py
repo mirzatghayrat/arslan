@@ -25,6 +25,9 @@ from server.services.browser_proxy import PublicTunnel, validate_url
 from arslan.aio import within
 
 
+MOST_PAGES = 100        # opened, reloaded or gone back to in one session; its 15 minutes bound the rest
+
+
 class ReaderError(ValueError):
     def __init__(self, code: str):
         self.code = code
@@ -38,13 +41,17 @@ class ReaderAction(BaseModel):
     link_id: str | None = Field(default=None, pattern=r"^link-[0-9]{1,3}$")
     revision: int | None = Field(default=None, ge=1, strict=True)
     direction: Literal[-1, 1] | None = None
+    by: int | None = Field(default=None, ge=-3200, le=3200, strict=True)         # px, down positive; 0: a new picture
+    # The page's size in the pane, in CSS px. Kept for the actions after it; 1000 x 700 until one is sent.
+    width: int | None = Field(default=None, ge=320, le=1600, strict=True)
+    height: int | None = Field(default=None, ge=240, le=1600, strict=True)
 
     @model_validator(mode="after")
     def scoped_arguments(self):
-        required = {"navigate": {"url"}, "link": {"link_id", "revision"}, "scroll": {"direction"}}
+        required = {"navigate": {"url"}, "link": {"link_id", "revision"}, "scroll": {"direction" if self.by is None else "by"}}
         expected = required.get(self.action, set())
-        present = {key for key in ("url", "link_id", "revision", "direction") if getattr(self, key) is not None}
-        if present != expected:
+        present = {key for key in ("url", "link_id", "revision", "direction", "by") if getattr(self, key) is not None}
+        if present != expected or (self.width is None) != (self.height is None):
             raise ValueError("browser.invalid_request")
         if self.direction is not None and type(self.direction) is not int:
             raise ValueError("browser.invalid_request")
@@ -106,10 +113,10 @@ class ReaderSession:
         async with self.lock:
             if self.closed or self.process is None or self.process.returncode is not None:
                 raise ReaderError("browser.session_closed")
-            if self.operations >= 100 or time.monotonic() - self.created_at > 900:
+            if self.operations >= MOST_PAGES or time.monotonic() - self.created_at > 900:
                 await self.close()
                 raise ReaderError("browser.session_expired")
-            self.operations += 1
+            self.operations += action.action != "scroll"        # a scroll asks for no page: the wheel sends many
             self.in_flight = asyncio.current_task()
             try:
                 self.process.stdin.write(action.model_dump_json(exclude_none=True).encode() + b"\n")

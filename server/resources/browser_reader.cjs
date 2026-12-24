@@ -5,6 +5,11 @@ const readline = require('node:readline');
 const { chromium } = require(process.argv[2]);
 const { validUrl, installPolicy } = require('./browser_reader_policy.cjs');
 
+// A picture taken right after a scroll or a new size shows a blank band where the page hasn't been drawn yet: two frames
+// draw it. Bounded, since the page's own scripts can hold its frames back.
+const drawn = page => Promise.race([new Promise(resolve => setTimeout(resolve, 1000)),
+  page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))]);
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.argv[3], headless: true,
     chromiumSandbox: true, proxy: { server: process.argv[4], bypass: '<-loopback>' },
@@ -34,6 +39,8 @@ const { validUrl, installPolicy } = require('./browser_reader_policy.cjs');
       const request = JSON.parse(line);
       let target;
       let nextHistoryIndex = historyIndex;
+      // The pane's size (bounded in browser_reader.py), before the page is loaded or its picture is taken.
+      if (request.width && request.height) await page.setViewportSize({ width: request.width, height: request.height });
       if (request.action === 'navigate') target = request.url;
       else if (request.action === 'link') {
         if (!frameValid || request.revision !== revision) throw new Error('browser.stale_view');
@@ -44,9 +51,10 @@ const { validUrl, installPolicy } = require('./browser_reader_policy.cjs');
         nextHistoryIndex = next;
         target = history[next];
       } else if (request.action === 'scroll') {
-        if (![-1, 1].includes(request.direction)) throw new Error('browser.invalid_request');
+        const by = request.by ?? request.direction * 560;
+        if (!Number.isInteger(by) || Math.abs(by) > 3200) throw new Error('browser.invalid_request');
         frameValid = false;
-        await page.mouse.wheel(0, request.direction * 560);
+        if (by) await page.mouse.wheel(0, by);
       } else if (request.action === 'refresh') {
         target = page.url();
       } else throw new Error('browser.action_not_supported');
@@ -58,6 +66,7 @@ const { validUrl, installPolicy } = require('./browser_reader_policy.cjs');
         frameValid = false;
         await page.goto(target, { waitUntil: 'domcontentloaded' });
       } else if (request.action === 'link') throw new Error('browser.stale_view');
+      else await drawn(page);
       if (!validUrl(page.url())) throw new Error('browser.invalid_url');
       const candidates = await page.locator('a[href]').evaluateAll(nodes => nodes.slice(0, 200).map(node => ({
         label: (node.textContent || node.getAttribute('aria-label') || '').trim().slice(0, 200), url: node.href,
@@ -88,7 +97,7 @@ const { validUrl, installPolicy } = require('./browser_reader_policy.cjs');
       process.stdout.write(JSON.stringify({ ok: true, revision, url: currentUrl,
         title, text, links, screenshot: screenshot.toString('base64'),
         can_back: historyIndex > 0, can_forward: historyIndex < history.length - 1,
-        scroll_y: scrollY,
+        scroll_y: scrollY, ...page.viewportSize(),
         mode: 'isolated_read_only', scripts: 'enabled', non_get_requests: 'blocked', credentials: 'unavailable' }) + '\n');
     } catch (error) {
       const code = typeof error?.message === 'string' && /^browser\.[a-z_]+$/.test(error.message)

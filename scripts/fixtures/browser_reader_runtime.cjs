@@ -3,10 +3,12 @@
 const visits = new Map();
 const captures = new Map();
 let url = 'about:blank';
+let size, scrolled = 0, drawn = true;
 const page = {
   setDefaultTimeout() {}, setDefaultNavigationTimeout() {}, on() {},
   url: () => url,
   async goto(target) {
+    drawn = true;
     url = target;
     const count = (visits.get(url) || 0) + 1;
     visits.set(url, count);
@@ -14,7 +16,12 @@ const page = {
       throw new Error('synthetic navigation failure');
     }
   },
-  mouse: { async wheel() { if (url.includes('scroll-fails')) throw new Error('synthetic scroll failure'); } },
+  async setViewportSize(next) { size = next; drawn = false; }, viewportSize: () => size,
+  mouse: { async wheel(_x, y) {
+    if (url.includes('scroll-fails')) throw new Error('synthetic scroll failure');
+    scrolled += y;
+    drawn = false;
+  } },
   locator(selector) {
     return selector === 'a[href]' ? {
       async evaluateAll() { return [{ label: `Link from ${url}`, url: `${url}/target` }]; },
@@ -25,16 +32,20 @@ const page = {
     captures.set(url, count);
     if (url.includes('capture-fails') && count === 1) throw new Error('synthetic capture failure');
     if (url.includes('oversize')) return Buffer.alloc(2_000_001);
-    return Buffer.from('synthetic-image');
+    return Buffer.from(`synthetic-image ${size.width}x${size.height}${drawn ? '' : ' not drawn'}`);
   },
   async title() {
     if (url.includes('title-fails')) throw new Error('synthetic title failure');
     return url;
   },
-  async evaluate() { return 0; },
+  async evaluate(asked) {
+    if (String(asked).includes('requestAnimationFrame')) drawn = true;
+    return scrolled;
+  },
 };
 module.exports = { chromium: { async launch() {
-  return { async close() {}, async newContext() {
+  return { async close() {}, async newContext(options) {
+    size = options.viewport;
     return { async route() {}, async routeWebSocket() {}, async newPage() { return page; } };
   } };
 } } };

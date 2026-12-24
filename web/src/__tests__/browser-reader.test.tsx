@@ -6,7 +6,7 @@ import { browserApi, type ReaderFrame } from "../api/browser";
 const frame: ReaderFrame = { session_id: "session", conversation_id: "conversation", task_id: null, revision: 4,
   title: "Example", url: "https://example.com", text: "Untrusted <script> text", screenshot: "eA==",
   links: [{ id: "link-1", label: "Next", url: "https://example.com/next" }], can_back: true, can_forward: false,
-  blocked_connections: 0, mode: "isolated_read_only" };
+  blocked_connections: 0, width: 1000, height: 700, scroll_y: 0, mode: "isolated_read_only" };
 beforeEach(() => {
   vi.spyOn(browserApi, "createReader").mockResolvedValue({ session_id: "session" });
   vi.spyOn(browserApi, "readerAction").mockResolvedValue(frame);

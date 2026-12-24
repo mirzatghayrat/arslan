@@ -70,6 +70,19 @@ it("invalidates a frame when scrolling fails, and refresh publishes a fresh one"
   expect(await act({ action: "refresh" })).toMatchObject({ ok: true, revision: first.revision + 1 });
 });
 
+it("takes the picture at the size it was sent, keeps it for later actions, and scrolls by an amount", async () => {
+  const act = await runtime();
+  const picture = (frame: { screenshot: string }) => Buffer.from(frame.screenshot, "base64").toString();
+  const first = await act({ action: "navigate", url: "https://example.com/original" });
+  expect(first).toMatchObject({ width: 1000, height: 700 });
+  const sized = await act({ action: "scroll", by: 0, width: 550, height: 1300 });
+  expect(sized).toMatchObject({ ok: true, width: 550, height: 1300, scroll_y: 0 });
+  expect(picture(sized)).toBe("synthetic-image 550x1300");
+  expect(await act({ action: "scroll", by: 130 })).toMatchObject({ width: 550, height: 1300, scroll_y: 130 });
+  expect(await act({ action: "scroll", direction: 1 })).toMatchObject({ scroll_y: 690 });
+  expect(await act({ action: "scroll", by: 4000 })).toEqual({ ok: false, code: "browser.invalid_request" });
+});
+
 it("records the actual location after refreshing a partially navigated page", async () => {
   const act = await runtime();
   await act({ action: "navigate", url: "https://example.com/original" });
