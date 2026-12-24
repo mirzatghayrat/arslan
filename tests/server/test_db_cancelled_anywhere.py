@@ -58,8 +58,7 @@ async def _holds(engine, maker) -> None:
         assert (await session.execute(text("SELECT count(*) FROM t"))).scalar_one() % ROWS == 0
 
 
-async def _all_closed(engine, threads: int) -> None:
-    await engine.dispose()
+async def _all_closed(threads: int) -> None:
     gc.collect()                        # a connection cut while it was being opened was never the pool's
     until = time.monotonic() + 3
     while threading.active_count() > threads:
@@ -90,64 +89,63 @@ def _in_a_loop_of_its_own(work, *, limit: float) -> None:
         raise ended[0]
 
 
-@pytest.fixture
-def steps(monkeypatch):
-    """Calls `steps.on(n)` as the n-th request goes to the database driver: each is a point where a cancel can land."""
-    class Steps:
-        n, on = 0, staticmethod(lambda n: None)
+@pytest.mark.parametrize("cancels", [1, 2, 3])
+def test_a_write_cancelled_at_any_step_gives_its_connection_back(tmp_path, monkeypatch, cancels):
+    """The first cancel lands exactly at the n-th request that goes to the database driver, for each request of a write,
+    the ones that open its connection too. The others follow it 1 to 4 turns of the loop apart."""
+    path, asked, reached = tmp_path / "each.db", [], []       # `reached`: called with the number of each request
     real = aiosqlite.Connection._execute
 
     async def counted(self, *args, **kwargs):
-        Steps.n += 1
-        Steps.on(Steps.n)
+        asked.append(1)
+        for tell in reached:
+            tell(len(asked))
         return await real(self, *args, **kwargs)
     monkeypatch.setattr(aiosqlite.Connection, "_execute", counted)
-    return Steps
-
-
-@pytest.mark.parametrize("cancels", [1, 2, 3])
-def test_a_write_cancelled_at_any_step_gives_its_connection_back(tmp_path, steps, cancels):
-    """At each request of a write, the ones that open its connection too, with 0 to 3 turns of the loop between two
-    cancels."""
-    path = tmp_path / "each.db"
 
     async def one(step: int, gap: int) -> bool:
-        kept, threads = [], threading.active_count()
+        kept, loop, hit = [], asyncio.get_running_loop(), []
         engine = build_engine(f"sqlite+aiosqlite:///{path}")
         maker = async_sessionmaker(engine, expire_on_commit=False)
-        reached = asyncio.Event()
-        steps.n, steps.on = 0, lambda n: reached.set() if n == step else None
         task = asyncio.create_task(_write(maker, kept))
-        first = asyncio.create_task(reached.wait())
-        await asyncio.wait({task, first}, return_when=asyncio.FIRST_COMPLETED)
-        first.cancel()
-        steps.on = lambda n: None
-        hit = not task.done()
-        for _ in range(cancels):
-            task.cancel()
-            for _ in range(gap):
-                await asyncio.sleep(0)
+
+        def cancel(work: asyncio.Task, left: int, turns: int = 0) -> None:
+            if turns:
+                loop.call_soon(cancel, work, left, turns - 1)
+            elif left:
+                work.cancel()
+                cancel(work, left - 1, gap)
+
+        def at(n: int, work: asyncio.Task = task) -> None:
+            if n == step:
+                hit.append(n)
+                cancel(work, cancels)
+        asked.clear()
+        reached[:] = [at]
         await asyncio.wait({task}, timeout=3)
+        reached.clear()
         assert task.done(), f"cancelled at step {step}, the write never ended"
-        del task, first                 # they hold the error, too
+        assert task.cancelled() == bool(hit), f"cancelled at step {step}, the write went on"
+        del task, at                    # they hold the error, too
         try:
             await _holds(engine, maker)
-            kept.clear()
-            await _all_closed(engine, threads)
         except Exception as exc:  # noqa: BLE001 — said with the point it came from
             raise AssertionError(f"cancelled {cancels} times at step {step}, {gap} turns apart: {exc!r}") from exc
-        return hit
+        await engine.dispose()
+        return bool(hit)
 
     async def work() -> None:
+        threads = threading.active_count()
         engine = build_engine(f"sqlite+aiosqlite:///{path}")
         async with engine.begin() as connection:
             await connection.execute(text("CREATE TABLE t (id INTEGER PRIMARY KEY, x TEXT)"))
         await engine.dispose()
-        for gap in range(4 if cancels > 1 else 1):
+        for gap in range(1, 5 if cancels > 1 else 2):
             step = 1
             while await one(step, gap):
                 step += 1
             assert step > 25, "the write has fewer steps than this test was written for"
+        await _all_closed(threads)
 
     _in_a_loop_of_its_own(work, limit=90)
 
@@ -178,7 +176,8 @@ def test_writes_cancelled_at_random_points_leave_a_whole_pool(tmp_path, cancels)
             await asyncio.gather(*(cancelled() for _ in range(20)))
             await _holds(engine, maker)
         kept.clear()
-        await _all_closed(engine, threads)
+        await engine.dispose()
+        await _all_closed(threads)
         last = [asyncio.create_task(_write(maker)) for _ in range(20)]
         await asyncio.sleep(0.01)
         for task in last:
