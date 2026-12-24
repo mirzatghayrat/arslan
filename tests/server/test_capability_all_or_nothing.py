@@ -109,6 +109,9 @@ async def _before_or_finished(maker) -> bool:
         assert all(server.host_allowed for server in servers) and all(pack.enabled for pack in packs)
         assert all((s.test or {}).get("ok") for s in sources)
         assert all(pack.source_id in {s.id for s in sources} for pack in packs)
+        assert {s.mcp_server_id for s in sources if s.kind == "mcp"} == {server.id for server in servers}
+        if any(s.kind == "plugin" for s in sources):        # every part of it, not what is left of them
+            assert (len(servers), len(packs)) == (2, 2)
         return True
     assert servers == [] and packs == [] and _folders() == []
     assert not os.path.lexists(agent_skills.folder("csv-tidy"))
