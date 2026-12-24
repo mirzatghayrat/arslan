@@ -715,10 +715,11 @@ async def _handle_answer(
     conversation_id: str, user_message: str, emit: EventSink, *, extra_system: str = "",
     attached_context: str | None = None, images: list[dict] | None = None,
     confirm_command=None, confirm_workspace_write=None, confirm_schedule=None,
-    source: str | None = None, steerable: bool = False,
+    source: str | None = None, steerable: bool = False, asked: str | None = None,
 ) -> str | None:
     """`steerable` (K9b): this turn holds the conversation's turn lock with its steering box open (a socket's
-    chat turn or a resumed task), so it reads what the user sends meanwhile; a scheduled run never does."""
+    chat turn or a resumed task), so it reads what the user sends meanwhile; a scheduled run never does.
+    `asked`: what the run's record, which the user sees, says was asked, when the message is Arslan's own text."""
     from server.services import host_run
 
     async def body(run_emit):
@@ -728,7 +729,7 @@ async def _handle_answer(
             confirm_command=confirm_command, confirm_workspace_write=confirm_workspace_write,
             confirm_schedule=confirm_schedule, source=source, steerable=steerable)
 
-    return await host_run.execute(conversation_id, user_message, emit, body,
+    return await host_run.execute(conversation_id, user_message if asked is None else asked, emit, body,
                                   has_images=bool(images))
 
 
