@@ -677,8 +677,8 @@ _starting: asyncio.Lock | None = None
 
 async def port() -> int | None:
     """The running proxy's port, started on first use. None when it can't listen: the run is then offline. So it is too
-    when the proxy had to move while a command Arslan can't read runs: that one's profile was made with the ports there
-    were, so Arslan opens no other for a command meanwhile (`background_tasks.BESIDE_UNREAD`)."""
+    when the proxy had to move while a command Arslan can't read runs with network: that one's profile was made with the
+    ports there were, so Arslan opens no other for a command meanwhile (`background_tasks.BESIDE_UNREAD`)."""
     global _proxy, _loop, _starting
     loop = asyncio.get_running_loop()
     if _loop is not loop:

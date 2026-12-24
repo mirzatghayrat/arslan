@@ -430,6 +430,12 @@ markers = 2
 cases = 2
 xfail = 0
 
+# v0.1.69: a command without network reaches no port opened beside it, on seatbelt.
+["server/test_beside_unread.py"]
+markers = 1
+cases = 2
+xfail = 0
+
 # v0.1.66 (#1156): no profile Arslan builds reaches a browser's control socket in its launch folder (connect, also
 # through a link, link, rename or unlink it, rename a folder above it, plant a link), one case per kind of profile, on
 # seatbelt.

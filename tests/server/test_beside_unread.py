@@ -5,6 +5,7 @@ never makes Arslan open another."""
 from __future__ import annotations
 
 import ast
+import asyncio
 import re
 import socket
 import sys
@@ -271,6 +272,49 @@ async def test_the_proxy_stays_where_it_is_while_an_unread_command_runs(monkeypa
     finally:
         await sandbox_proxy.shutdown()
         sandbox_proxy._reset_for_tests()
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(), reason="seatbelt is macOS-only")
+@pytest.mark.parametrize("why", ["started offline", "no proxy"])
+async def test_one_without_network_reaches_no_port_opened_beside_it(quick, monkeypatch, opened, why):  # noqa: F811
+    """No proxy was there as it started, so a command online beside it makes Arslan open one. That is in nobody's
+    reach here: its profile has no network, loopback included."""
+    profiles, build, port = [], command_sandbox.commands_profile, sandbox_proxy.port
+
+    def commands_profile(*args, **kw):
+        profiles.append(build(*args, **kw))
+        return profiles[-1]
+
+    async def none():
+        return None
+    monkeypatch.setattr(command_sandbox, "commands_profile", commands_profile)
+    offline = terminal_exec.OFFLINE.set(why == "started offline")
+    if why == "no proxy":
+        monkeypatch.setattr(sandbox_proxy, "port", none)
+    try:
+        task = await _unread("while ! [ -s ports ]; do sleep 0.2; done; for p in $(cat ports); do for a in 127.0.0.1 ::1; "
+                             "do /usr/bin/nc -z -w 2 $a $p && echo open || echo shut; done; done")
+    finally:
+        terminal_exec.OFFLINE.reset(offline)
+        monkeypatch.setattr(sandbox_proxy, "port", port)
+    assert task.alone == "unread" and opened == [] and not net_policy.unread_runs()
+    [text] = profiles
+    assert text.count("(deny network*)") == 1 and "(allow network" not in text and "localhost" not in text
+    service = await asyncio.create_subprocess_exec(             # another program's port, open to a command with network
+        sys.executable, "-c", "import socket, time\ns = socket.create_server(('127.0.0.1', 0), backlog=9)\n"
+        "print(s.getsockname()[1], flush=True)\ntime.sleep(60)", stdout=asyncio.subprocess.PIPE)
+    try:
+        there = int(await service.stdout.readline())
+        beside = await _run({"command": f"/usr/bin/nc -z -w 2 127.0.0.1 {there} && echo open"})
+        assert beside["stdout"].strip() == "open", beside
+        assert opened == [sandbox_proxy._proxy.port]
+        (quick["ws"] / "ports").write_text(f"{there} {opened[0]}")
+        await _ended(task.id)
+    finally:
+        service.kill()
+        await service.wait()
+    assert task.log.path.read_text().split() == ["shut"] * 4
 
 
 #: Where the server's own code opens a port. The trial server is a process of its own.

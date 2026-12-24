@@ -34,9 +34,9 @@ nothing did while they were held, and neither starts while one of the three runs
 - a command under a once-only app-data grant (SBX-5b): the folder is open to it alone.
 The third is a command Arslan can't read (#1149): it reaches loopback, but for the ports Arslan had open when it
 started, so nothing that may make Arslan open one starts beside it, and what it started never outlives it. Commands and
-the file tools open none (`BESIDE_UNREAD`): Arslan's proxy is there before such a command starts and stays where it is
-while one runs (`sandbox_proxy.port`), so they start beside it, a second one it can't read included. What a command
-itself listens on was always in reach of the next one.
+the file tools open none (`BESIDE_UNREAD`): Arslan's proxy is there before such a command starts, or the command has no
+network, loopback included, and it stays where it is while one with network runs (`sandbox_proxy.port`). So they start
+beside it, a second one it can't read included. What a command itself listens on was always in reach of the next one.
 
 `verify` (`project_verify.run`) is handed back, read, waited for, stopped and ended as a command is, by the same
 functions: its task carries what its call says of the run (`Task.about`) and tells its end in the call's own words

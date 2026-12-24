@@ -51,9 +51,10 @@ model.
    allowed, so a tool added later is refused until someone has looked at it). The reason for that kind is narrow: it
    reaches every port on this Mac but the ones Arslan had open when it started, so nothing that may make Arslan open
    another starts beside it. A command and a file tool open none. The port of the proxy that commands go online through
-   is there before such a command starts, a second command gets a token of its own and not a port, and the proxy does
-   not move to another port while one runs. What a command itself listens on adds nothing: it could always be started
-   first, and the command Arslan cannot read after it.
+   is there before such a command starts, or the command has no network, loopback included. A second command gets a
+   token of its own and not a port, and the proxy does not move to another port while one with network runs. What a
+   command itself listens on adds nothing: it could always be started first, and the command Arslan cannot read after
+   it.
    The ports Arslan's own process opens, each on 127.0.0.1 only. The rule is kept for each conversation and a port is
    there for the whole Mac, so another conversation may open one meanwhile, as before:
    - the app's own server (`packaging/server_entry.py:667`), there before any command, so closed to each of them. Its
