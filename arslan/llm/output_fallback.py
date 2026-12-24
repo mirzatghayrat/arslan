@@ -108,7 +108,8 @@ def _note_sent(payload: dict[str, Any]) -> None:
         value = slot[0][slot[1]] if slot else None
         holder["limit"] = value if isinstance(value, int) else None
         config = payload.get("output_config")
-        holder["effort"] = config.get("effort") if isinstance(config, dict) else None
+        holder["effort"] = config.get("effort") if isinstance(config, dict) else (
+            (payload.get(_GEMINI[0]) or {}).get("thinkingConfig") or {}).get("thinkingLevel")
         holder["images"] = _images_in(payload)
 
 

@@ -37,7 +37,10 @@ logger = logging.getLogger(__name__)
 
 # Sampling knobs a request can do without. Never a parameter that changes what
 # is asked (messages, tools, thinking switches): dropping those changes meaning.
-_DROPPABLE = ("temperature", "top_p", "top_k", "block_binding", "context_management", "ttl", "display")
+# `thinkingConfig` is no switch: Gemini's is sent only to have a spoken answer sooner.
+_DROPPABLE = ("temperature", "top_p", "top_k", "block_binding", "context_management", "ttl", "display", "thinkingConfig")
+# How a refusal writes a parameter it does not name as it was sent. Named like this in a 400, it is the one refused.
+_WRITTEN = {"thinkingConfig": re.compile(r"thinking[ _]?(?:config|level)", re.I)}
 # 0.1.63 K3: `ttl` sits inside every cache_control marker (system, tool and message blocks). Refused, it
 # goes from every marker; the markers stay (the default five-minute cache).
 _IN_MARKERS = ("ttl",)
@@ -236,7 +239,8 @@ def _error_type(response: httpx.Response) -> str:
 
 
 def _position(key: str, text: str) -> int | None:
-    found = re.search(rf"(?<!\w){re.escape(key)}(?!\w)", text)
+    found = (_WRITTEN[key].search(text) if key in _WRITTEN else
+             re.search(rf"(?<!\w){re.escape(key)}(?!\w)", text))
     return found.start() if found else None
 
 
@@ -275,9 +279,9 @@ def recover(exc: httpx.HTTPStatusError, payload: dict[str, Any], heals: Heals) -
         return False
     message, param = _reason(exc.response)
     heals.judge(message)
-    if not _REFUSED.search(message):
-        return False
     sent = _sent(payload)
+    if not _REFUSED.search(message) and not any(key in sent and _position(key, message) is not None for key in _WRITTEN):
+        return False
     candidates: dict[str, int] = {}
     for key in (*_DROPPABLE, *_RENAMES):
         at = _position(key, message)

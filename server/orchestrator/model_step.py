@@ -298,7 +298,8 @@ async def pictures_as_sent(a, messages: list[dict], state) -> list[dict]:
 async def _model_call(a, system: str, convo: list[dict], current_request: dict, *,
                       tools, schemas, forced: bool, state, status: str = "",
                       drops: _SchemaDrops | None = None, conversation_id: str | None = None,
-                      step: "_StepStream | None" = None, after_trim=None, trimmed: bool = False):
+                      step: "_StepStream | None" = None, after_trim=None, trimmed: bool = False,
+                      spoken: bool = False):
     """The one model call of a run_native step, with recovery (0.1.49 S6).
 
     Native adapters (OpenAI-compatible and Gemini; Claude from K1b;
@@ -317,6 +318,9 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
     once in the trajectory as its own block, K1); continuation turns follow it, so a
     continuation request shares the original request's exact prefix.
 
+    `spoken`: the user is on a call and waits to hear the answer, so the model is asked to think as little as it can
+    (`least_effort`), on every request of the step; what a repeat changes comes on top.
+
     `step` (K8a) gets the answer's text as it arrives, where the endpoint streams. Once some of it was
     shown, nothing re-sends the request (a retry, a protocol switch, a compaction or a raised output limit
     would show it twice): TextShown ends the turn instead. A cut answer is still continued.
@@ -331,7 +335,8 @@ async def _model_call(a, system: str, convo: list[dict], current_request: dict, 
                  trimmed=trimmed)
     await _prepare(call)
     remaining = _remaining_seconds()
-    call.change, state.next_change = dict(state.next_change), {}
+    least = getattr(a, "least_effort", lambda: None)() if spoken else None
+    call.change, state.next_change = {**({"effort": least} if least else {}), **state.next_change}, {}
     sent = output_fallback.track()
     relaxed = False
     try:

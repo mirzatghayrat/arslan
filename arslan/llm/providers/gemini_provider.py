@@ -68,6 +68,15 @@ _DECLARATION_INDEX = re.compile(r"function_?declarations\[(\d+)\]", re.I)
 
 _GOOGLE_HOST = "generativelanguage.googleapis.com"
 
+#: The lowest thinking level of each model that thinks more than that by itself (aistudio.google.com/docs/thinking, read
+#: 2026-12-24). gemini-3.5-flash is not on that page; it took "minimal" when tried the same day. A model that is not
+#: listed is sent no level. param_heal takes a refused level out.
+_LEAST_THINKING = {
+    "gemini-3.6-flash": "minimal", "gemini-3.5-flash": "minimal", "gemini-3-flash-preview": "minimal",
+    "gemini-helium": "minimal", "gemini-3.8-flash": "low", "gemini-3.1-pro-preview": "low", "gemini-3-pro-preview": "low",
+    "gemini-4-carbon": "low", "gemini-4-neon": "low", "gemini-4-hydrogen": "low",
+}
+
 
 class GeminiProvider(BaseLLMProvider):
     DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -121,6 +130,9 @@ class GeminiProvider(BaseLLMProvider):
     def on_google(self) -> bool:
         """Whether its key goes to Google itself, not to a proxy."""
         return (urlparse(self.base_url).hostname or "").lower() == _GOOGLE_HOST
+
+    def least_effort(self) -> str | None:
+        return _LEAST_THINKING.get(self.model.lower()) if self.on_google else None
 
     def streams_tool_calls(self) -> bool:
         """0.1.63 K8c: Gemini on Google's own host streams its replies, function calls included, so the
@@ -228,8 +240,9 @@ class GeminiProvider(BaseLLMProvider):
         tool_choice: str | None = None,
         stream: bool = False,
         on_text: Callable[[str], None] | None = None,
+        effort: str | None = None,
     ) -> LLMResponse:
-        """`stream` (K8c, `streams_tool_calls` endpoints): read as SSE and assembled into the same reply
+        """`effort`: the thinking level of this one request (`least_effort`). `stream` (K8c, `streams_tool_calls` endpoints): read as SSE and assembled into the same reply
         (gemini_stream); `on_text` gets the answer's text as it arrives."""
         url = f"{self.base_url}/models/{self.model}:generateContent"
         # Use a generous read timeout — Gemini thinking models (e.g. 2.5 Pro) can
@@ -241,6 +254,8 @@ class GeminiProvider(BaseLLMProvider):
             # The forced wrap-up keeps the same declarations and may not call one (K1).
             payload["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
         payload["generationConfig"]["maxOutputTokens"] = model_request(self.max_output_tokens)
+        if effort:
+            payload["generationConfig"]["thinkingConfig"] = {"thinkingLevel": effort}
         from arslan.execution_checkpoint import save
         await save("before_model")
         # A resend (param_heal, output_fallback) follows an error status, raised before any body is read.
