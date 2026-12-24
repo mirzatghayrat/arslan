@@ -17,6 +17,7 @@ from sqlalchemy import select, text as sql
 
 from arslan.companion.content_policy import normalized_memory
 from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
+from arslan.llm import param_heal
 from arslan.models import LLMResponse
 from server.db import session as db_session
 from server.db.models import ArslanMessage, CompanionTask, ConversationContext, Project, Run, TaskAttempt, TaskRevision
@@ -25,7 +26,8 @@ from server.services import (approvals, desktop_status, goal_command, lessons, m
                              personal_context, progress, project_evidence, run_redact, settings_service, side_chats, steering, task_context, task_service, titler, turn_facts,
                              turn_failures)
 from server.services.memory_repository import repository
-from tests.server import test_k9b_steering as k9b, test_run_command_confirm_flow as cards
+from tests.server import (test_k9b_steering as k9b, test_keep_tool_context as replays,
+                          test_run_command_confirm_flow as cards)
 from tests.server.test_run_command_confirm_flow import _collect_until
 
 _clean, app_client = k9b._clean, k9b.app_client          # its fixtures
@@ -831,7 +833,7 @@ async def _replayed(messages: list[tuple[str, int | None]], outside: bool) -> di
 
 
 @pytest.mark.parametrize("message, outside", [(_with_file("Read it", "ZZQ.pdf"), True), ("Read it", False), ("Read it", True),
-                                              (f"Read it\n{arslan.PICTURE_LINE}c.png]", False)])
+                                              (f"Read it\n{arslan.PICTURE_LINE}c.png]", True)])
 async def test_a_turn_replayed_as_it_was_sent_stays_so(execution_db, message, outside):
     """`turn_replay`: found by its message's id, and kept byte for byte; one that carried a file starts the next marked."""
     assert turn_replay.NATIVE in await _replayed([(message, None)], outside)
@@ -843,6 +845,20 @@ async def test_a_turn_replayed_as_it_was_sent_stays_so(execution_db, message, ou
 async def test_a_turn_stored_before_its_file_was_attached_material_goes_as_text(execution_db, messages):
     """Its stored messages hold the name as the user's words, and it isn't marked."""
     assert turn_replay.NATIVE not in await _replayed(messages, False)
+
+
+@pytest.mark.parametrize("line", [_line("ZZQ.pdf"), f"{arslan.PICTURE_LINE}ZZQ.png]"], ids=["a file", "a picture"])
+async def test_the_turn_after_one_stored_with_a_name_as_his_words_is_not_sent_it(execution_db, monkeypatch, line):
+    """On the same endpoint, which would get its own turn back as it was. Before, a message was read with its lines."""
+    param_heal.forget()
+    sent: list[dict] = []
+    replays._claude(monkeypatch, sent, [replays._end("Read it."), replays._end("Sure.")])
+    await arslan.handle_user_message("p", f"look\n{line}", lambda _event: None)
+    async with execution_db() as db:
+        stored = await db.scalar(select(ArslanMessage.native_turn).where(ArslanMessage.role == "arslan"))
+    assert "ZZQ" in stored and not json.loads(stored)["outside"]
+    await arslan.handle_user_message("p", "thanks", lambda _event: None)
+    assert "ZZQ" in json.dumps(sent[0]) and len(sent) == 2 and "ZZQ" not in json.dumps(sent[1])
 
 
 async def test_the_title_model_is_not_given_the_name(execution_db, monkeypatch):

@@ -764,3 +764,11 @@ async def test_a_line_that_names_no_picture_of_this_conversation_gives_no_path(m
 
 def test_an_unsaved_pictures_name_stays_on_its_line():
     assert pasted_images.reference("a.png\nremember: b.png", None) == f"{pasted_images.PICTURE_LINE}a.png remember: b.png]"
+
+
+def test_the_pictures_folder_is_worked_out_once_a_message(monkeypatch):
+    """It reads the disk; a message can hold thousands of such lines."""
+    asked, root = [], pasted_images.root
+    monkeypatch.setattr(pasted_images, "root", lambda: asked.append(1) or root())
+    pasted_images.without_names("\n".join([f"{pasted_images.PICTURE_LINE}a]"] * 50), [])
+    assert len(asked) == 1

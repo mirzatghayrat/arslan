@@ -199,8 +199,9 @@ def for_side_call(stored: str) -> str:
 def without_names(text: str, folders: list[Path]) -> str:
     """A stored user message as a model gets it after its own turn: each picture's line is a sentence with where the
     picture is now (one of `folders`), so a file's name never stands there as the user's words. Every other line stays."""
-    return "\n".join(line if not line.startswith(PICTURE_LINE) else f"{PICTURE_NOTE} It is saved at {found[0]['path']}.]"
-                     if (found := references(line, folders)) else f"{PICTURE_NOTE} There is no saved copy of it here.]"
+    base = root()
+    return "\n".join(line if not line.startswith(PICTURE_LINE) else f"{PICTURE_NOTE} It is saved at {found['path']}.]"
+                     if (found := _reference(line, base, folders)) else f"{PICTURE_NOTE} There is no saved copy of it here.]"
                      for line in text.split("\n"))
 
 
@@ -219,16 +220,14 @@ def references(text: str, folders: list[Path]) -> list[dict]:
     """The saved pictures a stored user message names, in order, found by their id under `uploads/` (so a restore
     into another data folder still finds them) and only in `folders` (this conversation's, `conversation_folders`): a
     line typed or quoted by hand never makes Arslan send another file of this Mac, or another chat's picture."""
-    found = []
     base = root()
-    for line in str(text or "").split("\n"):
-        match = _LINE.fullmatch(line) if len(line) <= MAX_LINE else None
-        if not match:
-            continue
-        path = base / match["id"]
-        if path.parent in folders and _ours(path):
-            found.append({"path": str(path), "mime_type": match["mime"]})
-    return found
+    return [found for line in str(text or "").split("\n") if (found := _reference(line, base, folders))]
+
+
+def _reference(line: str, base: Path, folders: list[Path]) -> dict | None:
+    match = _LINE.fullmatch(line) if len(line) <= MAX_LINE else None
+    path = base / match["id"] if match else None
+    return {"path": str(path), "mime_type": match["mime"]} if match and path.parent in folders and _ours(path) else None
 
 
 #: What a saved picture is sent to the window as (`served`), by its file's extension: a fixed list of picture types,
