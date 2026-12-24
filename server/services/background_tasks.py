@@ -1196,7 +1196,8 @@ def _idle(conversation_id: str) -> bool:
     return sub_sessions._idle(conversation_id)
 
 
-#: What a woken turn is to do. For the model only: the job's goal, which the window shows, is `command_ended_goal`.
+#: What a woken turn is to do. For the model only: the job's goal, which the window shows, is `command_ended_goal`
+#: or `capability_ended_goal`.
 WOKEN = ("A background command ended. Look at how it went and tell the user briefly; start nothing again unless the user "
          "asked for it to keep running.")
 WOKEN_ADDED = ("Adding a capability ended. Tell the user briefly how it went. If it is on, the step it was added for can be "
@@ -1214,9 +1215,11 @@ async def _wake(task: Task, note: str) -> None:
     if tail:
         note = f"{note}\n\nIts last lines:\n{_framed(task, tail)}"
     try:
-        goal = runtime_messages.render("command_ended_goal", await runtime_messages.selected_locale())
-        await background_jobs.start(task.conversation_id, goal, [], outside_seen=_online(task), aside=f"{WOKEN_ADDED if task.adds else WOKEN}\n\n{note}",
-                                    by_run=task.run_id, wait_told=False)
+        goal = runtime_messages.render("capability_ended_goal" if task.adds else "command_ended_goal",
+                                       await runtime_messages.selected_locale())
+        await background_jobs.start(task.conversation_id, goal, [], outside_seen=_online(task),
+                                    aside=f"{WOKEN_ADDED if task.adds else WOKEN}\n\n{note}", by_run=task.run_id,
+                                    wait_told=False)
     except Exception:  # noqa: BLE001 — the note is posted; the user's next message reads it
         logger.warning("background task %s: no turn was woken", task.id, exc_info=True)
 

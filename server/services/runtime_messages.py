@@ -76,6 +76,7 @@ MESSAGES = {
         "job_out_of_budget": "Background work ran out of budget before finishing: {goal}. It used all of its {what} ({used}/{limit}) after {steps} steps, and nothing was written up. Ask me to start it again with a narrower scope, or raise the background work budget in Settings → Advanced.",
         "sub_summary_goal": "Sum up what the sub-sessions reported",   # SUB4
         "command_ended_goal": "Say how a background command ended",   # a woken turn (`background_tasks._wake`)
+        "capability_ended_goal": "Say how adding a capability went",
         # SUB5a: a commander still waiting on its sub-sessions when Arslan restarted.
         "sub_sessions_interrupted": "Sub-sessions interrupted by a restart: {count}. Their reports were not summed up, and nothing was started again. Tell me to continue if you still want it.",
         # SUB5a: the window's stop dropped the reports of sub-sessions that had already finished.
@@ -203,6 +204,7 @@ MESSAGES = {
         "job_out_of_budget": "后台作业在做完之前用完了预算：{goal}。它用满了{what}（{used}/{limit}），共做了 {steps} 步，还没有整理成结果。可以让我缩小范围重新开始，或在「设置 → 高级」里调大后台作业预算。",
         "sub_summary_goal": "汇总各子会话的汇报",
         "command_ended_goal": "说明后台命令的结果",
+        "capability_ended_goal": "说明添加能力的结果",
         "sub_sessions_interrupted": "因重启中断的子会话：{count} 个。它们的汇报没有汇总，也没有重新开始。如果还需要，跟我说继续。",
         "sub_sessions_stopped_reports": "停止前已经完成的子会话：{count} 个。它们的汇报随停止一起丢弃，没有汇总；各自的结果在它们自己的会话里。",
         "proactive_goal_followup": "接着做之前的后台工作：{goal} 先看已经保存了什么，再只做还缺的部分。",
@@ -325,6 +327,7 @@ MESSAGES = {
         "job_out_of_budget": "バックグラウンド作業が完了前に予算を使い切りました：{goal}。{what}を上限まで使いました（{used}/{limit}、{steps} ステップ）。結果はまだまとめていません。範囲を絞って再開するか、「設定 → 詳細」でバックグラウンド作業の予算を増やしてください。",
         "sub_summary_goal": "サブセッションの報告をまとめる",
         "command_ended_goal": "バックグラウンドのコマンドの結果を伝える",
+        "capability_ended_goal": "機能の追加の結果を伝える",
         "sub_sessions_interrupted": "再起動で中断されたサブセッション：{count} 件。報告はまとめておらず、やり直しもしていません。必要なら「続けて」と伝えてください。",
         "sub_sessions_stopped_reports": "停止の前に終わっていたサブセッション：{count} 件。報告は停止とともに破棄され、まとめていません。それぞれの結果は各自の会話にあります。",
         "proactive_goal_followup": "先ほどのバックグラウンド作業を続けてください：{goal} まず保存済みの内容を確認し、足りない部分だけ仕上げてください。",
@@ -447,6 +450,7 @@ MESSAGES = {
         "job_out_of_budget": "El trabajo en segundo plano agotó su presupuesto antes de terminar: {goal}. Usó todo su límite de {what} ({used}/{limit}) tras {steps} pasos y no se redactó nada. Pídeme que lo empiece de nuevo con un alcance menor, o sube el presupuesto en Ajustes → Avanzado.",
         "sub_summary_goal": "Resumir lo que informaron las subsesiones",
         "command_ended_goal": "Contar cómo terminó un comando en segundo plano",
+        "capability_ended_goal": "Contar cómo fue la instalación de una capacidad",
         "sub_sessions_interrupted": "Subsesiones interrumpidas por un reinicio: {count}. Sus informes no se resumieron y no se volvió a empezar nada. Dime que continúe si todavía lo necesitas.",
         "sub_sessions_stopped_reports": "Subsesiones que habían terminado antes de detener: {count}. Sus informes se descartaron con la detención y no se resumieron; el resultado de cada una está en su propia conversación.",
         "proactive_goal_followup": "Continúa el trabajo en segundo plano anterior: {goal} Primero revisa lo que ya se guardó y luego termina solo lo que falta.",
@@ -569,6 +573,7 @@ MESSAGES = {
         "job_out_of_budget": "Die Hintergrundarbeit hat ihr Budget aufgebraucht, bevor sie fertig war: {goal}. Sie hat ihr Limit an {what} ausgeschöpft ({used}/{limit}) nach {steps} Schritten; nichts wurde ausgearbeitet. Lass mich mit engerem Umfang neu beginnen oder erhöhe das Budget unter Einstellungen → Erweitert.",
         "sub_summary_goal": "Zusammenfassen, was die Teilgespräche berichtet haben",
         "command_ended_goal": "Berichten, wie ein Hintergrundbefehl ausging",
+        "capability_ended_goal": "Berichten, wie das Hinzufügen einer Fähigkeit ausging",
         "sub_sessions_interrupted": "Durch einen Neustart unterbrochene Teilgespräche: {count}. Ihre Berichte wurden nicht zusammengefasst, und nichts wurde neu gestartet. Sag mir, ob ich weitermachen soll.",
         "sub_sessions_stopped_reports": "Teilgespräche, die vor dem Stopp fertig waren: {count}. Ihre Berichte wurden mit dem Stopp verworfen und nicht zusammengefasst; das Ergebnis von jedem steht in seinem eigenen Gespräch.",
         "proactive_goal_followup": "Setze die frühere Hintergrundarbeit fort: {goal} Prüfe zuerst, was schon gespeichert wurde, und erledige dann nur, was fehlt.",
@@ -691,6 +696,7 @@ MESSAGES = {
         "job_out_of_budget": "Le travail en arrière-plan a épuisé son budget avant la fin : {goal}. Il a utilisé toute sa limite de {what} ({used}/{limit}) en {steps} étapes, et rien n’a été rédigé. Demandez-moi de le relancer avec un périmètre plus étroit, ou augmentez le budget dans Réglages → Avancé.",
         "sub_summary_goal": "Résumer ce que les sous-sessions ont rapporté",
         "command_ended_goal": "Dire comment s’est terminée une commande en arrière-plan",
+        "capability_ended_goal": "Dire comment s’est passé l’ajout d’une capacité",
         "sub_sessions_interrupted": "Sous-sessions interrompues par un redémarrage : {count}. Leurs rapports n'ont pas été résumés, et rien n'a été relancé. Dis-moi de continuer si tu en as encore besoin.",
         "sub_sessions_stopped_reports": "Sous-sessions terminées avant l'arrêt : {count}. Leurs rapports sont partis avec l'arrêt et n'ont pas été résumés ; le résultat de chacune est dans sa propre conversation.",
         "proactive_goal_followup": "Poursuis le travail en arrière-plan précédent : {goal} Vérifie d’abord ce qui a déjà été enregistré, puis termine seulement ce qui manque.",

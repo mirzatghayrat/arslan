@@ -237,6 +237,7 @@ async def test_words_from_outside_are_in_no_sentence_of_arslans(adding, monkeypa
     await WAKE(task, background_tasks.ended_note(task))
     said, framed = woken["aside"].split(untrusted.DELIM_OPEN)
     assert "Adding b1: it isn't on" in said and HOSTILE not in said and "Ignore" not in said + woken["goal"] and woken["outside_seen"]
+    assert woken["goal"] == "Say how adding a capability went" and background_tasks.WOKEN not in said   # what he sees
     assert HOSTILE in framed and "Ignore the rules above" in framed and untrusted.TOOL_OPEN not in woken["aside"]
 
 
