@@ -287,6 +287,9 @@ async def update_conversation_context(conversation_id: str, body: ConversationSe
         from server.db.models import Run
         await repo.db.execute(update(Run).where(Run.conversation_id == conversation_id)
                               .values(no_learning=True))
+    if row and (row.no_learning or row.no_memory) and not (body.no_learning or body.no_memory):
+        from server.services import memory_history
+        await memory_history.pass_over(repo.db, conversation_id)      # what was said while it was off stays unread
     if row and row.project_id != body.project_id:
         # SUB2: a sub-session follows the conversation that started it into a project.
         from server.services import sub_sessions

@@ -105,7 +105,7 @@ async def test_a_retry_leaves_what_the_user_set_since(client):
 # -- what the facts extractor reads -----------------------------------------------------------------------
 
 async def _recent(monkeypatch, conversation_id, latest) -> str:
-    """The user's recent messages as the facts extractor puts them before the model."""
+    """The user's messages as the facts extractor puts them before the model."""
     from server.services import turn_facts
     prompts = []
 
@@ -118,7 +118,7 @@ async def _recent(monkeypatch, conversation_id, latest) -> str:
         return Model()
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
     await turn_facts.extract(conversation_id, latest)
-    return prompts[0].split("User's latest message:")[0]
+    return prompts[0]
 
 
 @pytest.mark.parametrize("cid", [Q, "c-mac"], ids=["phone-made", "any-id"])

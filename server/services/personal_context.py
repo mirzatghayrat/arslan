@@ -400,9 +400,11 @@ def shown_to_model(ctx: TaskMemoryContext) -> tuple[tuple[str, ...], tuple[str, 
 
 
 async def assemble(query: str = "", *, context: TaskMemoryContext | None = None,
-                   limit_tokens: int = 1200, leave_out: frozenset[tuple[str, int]] = frozenset()) -> PersonalContext | None:
+                   limit_tokens: int = 1200, leave_out: frozenset[tuple[str, int]] = frozenset(),
+                   owners_words: bool = False) -> PersonalContext | None:
     """`leave_out` (beta.4 item 9): core entries, as (id, version), already in view (`in_view`), not shown again. Only
-    that exact entry at that version: no similarity merging."""
+    that exact entry at that version: no similarity merging. `owners_words`: only notes known to hold the user's own
+    words (`MemoryRevision.origin`), before anything is ranked or counted."""
     ctx = context or current()
     if ctx is None or (ctx.lease is not None and not ctx.lease.active):
         return None  # No trusted scope => no personal memory in a prompt.
@@ -419,6 +421,8 @@ async def assemble(query: str = "", *, context: TaskMemoryContext | None = None,
     browse = memory_relevance.browse_requested(effective_query)
     async with db_session.AsyncSessionLocal() as db:
         statement = await _eligible_statement(db, ctx, now)
+        if owners_words:
+            statement = statement.where(MemoryRevision.origin == "owner")
         # Permission filtering precedes every ranking and token-budget operation.
         rows = _once_each((await db.execute(statement)).all())
         indexed = set() if browse else await _indexed_matches(db, rows, terms)
