@@ -376,8 +376,8 @@ def _reached_sites(result: dict | None) -> bool:
 def _background(args: dict | None, result: dict | None) -> tuple[bool, str, dict | None, dict | None]:
     """L6 (#1266): what a `process` call returned, judged as its command's own result: whether it holds a command's
     output (whichever action gave it; before there is a result, whether it names a command), then the tool that started
-    that command (`run_command`, `verify`), its arguments and what its result says of the network now (`background_tasks.Task.facts`). No arguments for a command
-    that can't be found: outside content, in doubt."""
+    that command (`run_command`, `verify`), its arguments and what its result says of the network now
+    (`background_tasks.Task.facts`). No arguments for a command that can't be found: outside content, in doubt."""
     if not ("output" in result if result else (args or {}).get("id")):
         return False, "", None, None
     from server.services import background_tasks

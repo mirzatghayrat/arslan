@@ -846,9 +846,7 @@ async def test_a_merged_ask_records_the_card_the_user_answered(job_db, monkeypat
 
 
 def test_hands_tools_still_imports_first_in_a_fresh_interpreter():
-    """hands_tools.CARD_S follows approvals.TIMEOUT_S (test_tools_that_wait_for_the_user pins the
-    two equal), so hands_tools imports approvals at the top: it must still import before anything
-    else of the server, with no import cycle."""
+    """It must import before anything else of the server, with no import cycle."""
     done = subprocess.run([sys.executable, "-c", "import server.registry.hands_tools"],
                           cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True,
                           timeout=120)

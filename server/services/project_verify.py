@@ -209,7 +209,7 @@ def _names(fd: int) -> list[str]:
 
 
 def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(), root: int | None = None,
-                 also=()) -> None:
+                 also=(), stopped: Callable[[], bool] = lambda: False) -> None:
     """Copy `src` to `dst` (which must not exist): files and links as they are, never following a link; the folders
     in LINKED as links to where they are (#1182 round 1: never carried, so nothing of them is readable in the copy to
     a command that couldn't read them in place); no SKIPPED caches, sockets or devices, and no folder whose real path is in
@@ -220,7 +220,8 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
     link, and each file is read through a descriptor opened the same way. A folder that is, by identity, one the
     sandbox keeps closed raises Reached; one in `left_out` is left out by identity too. So a folder swapped for a link
     while the copy runs is copied as that link, never followed. #1168: a `.Trashes` folder is left out by name (the home
-    folder's `.Trash`, and each disk's `.Trashes` found, are in `_closed()`)."""
+    folder's `.Trash`, and each disk's `.Trashes` found, are in `_closed()`). v0.1.69: once `stopped()` the copy is
+    being removed, and nothing more is put into it."""
     from server.services import root_pin
     from server.services.sandbox_profile import real
     count = {"files": 0, "bytes": 0}
@@ -244,7 +245,7 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
                 raise TooBig(f"more than {MAX_FILES} files or {MAX_BYTES // (1024 * 1024)} MB")
             out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
             try:
-                while chunk := os.read(source, 1 << 20):
+                while not stopped() and (chunk := os.read(source, 1 << 20)):
                     count["bytes"] += len(chunk)
                     if count["bytes"] > MAX_BYTES:
                         raise TooBig(f"more than {MAX_FILES} files or {MAX_BYTES // (1024 * 1024)} MB")
@@ -262,6 +263,8 @@ def copy_project(src: Path, dst: Path, *, left_out: frozenset[Path] = frozenset(
             raise Reached(f"{base / rel} is a folder the sandbox keeps closed")
         there.mkdir(mode=0o700)
         for name in _names(fd):
+            if stopped():
+                return
             target = there / name
             try:
                 st = os.stat(name, dir_fd=fd, follow_symlinks=False)
@@ -482,6 +485,7 @@ LEFT = ("Part of the run's copy couldn't be removed ({why}): {path}. It stays in
         "other command can read, and goes when Arslan next starts.")
 _DEPTH_MAX = 4096           # folders held open at once while removing; deeper is left (closed) for the next start
 _STEPS_MAX = 400_000        # entries looked at in one removal, so a process still writing there can't hold it forever
+_COPY_ENDS_S = 5.0          # how long the removal waits for a stopped copy's thread to see it
 _SECONDS_MAX = 20.0         # and the time one removal may take, for the same reason
 #: An old copy newer than this may belong to an earlier Arslan's verify still running beside this one (its longest time
 #: limit is terminal_exec.SHORT_MAX_TIMEOUT_S, far less): it is left for a later start, and reported.
@@ -1040,11 +1044,22 @@ async def _run(folder: Path, plan: Plan, online: bool, *, timeout_s: int, closed
             return _refused("copy_failed", f"no folder to copy into ({exc}): nothing was run")
         try:
             copy = area / "project" / (folder.name or "project")
+            over, copying = threading.Event(), threading.Lock()     # a stopped run leaves the copy's thread behind
+
+            def make_copy(own: int) -> None:
+                with copying:
+                    copy_project(here, copy, left_out=held, root=own, also=also, stopped=over.is_set)
+
+            def clean_up() -> str | None:
+                over.set()
+                if copying.acquire(timeout=_COPY_ENDS_S):       # else a disk stalls it: what it holds is left, told
+                    copying.release()
+                return _cleanup(area)
             try:
                 async def copied() -> bool:
                     # #1182: whether the project is inside a closed folder (by identity), for its literal grant below
                     inside_any = await _off_loop(_inside_closed, root, closed)
-                    await _off_loop(lambda own: copy_project(here, copy, left_out=held, root=own, also=also), root)
+                    await _off_loop(make_copy, root)
                     return inside_any
                 inside_any = await within(copied(), until - time.monotonic())
             except TimeoutError:
@@ -1085,6 +1100,8 @@ async def _run(folder: Path, plan: Plan, online: bool, *, timeout_s: int, closed
                                               timeout_s=max(1, round(until - time.monotonic())),
                                               sandbox=True, closed=closed, readable=[pin.path for pin in pins],
                                               private=area, closed_again=sorted(held) if literal is not None else [])
+            if out.get("code") == "time_limit":
+                out["error"] = f"stopped after {timeout_s} s"       # its whole limit, not what the copying left of it
             if out.get("code") == "root_swapped":       # #1182 round 1 (P3-3): said for what verify's run holds
                 out["error"] = ("not started: a folder the run writes or reads (the project's copy, its temp or cache "
                                 "folder, the project, or a project folder it reads) was moved or replaced while the "
@@ -1093,7 +1110,7 @@ async def _run(folder: Path, plan: Plan, online: bool, *, timeout_s: int, closed
                     "so it couldn't be sure where writes would go", "so it couldn't be sure which folder it would read "
                     "or write")
         finally:
-            left = await asyncio.to_thread(_cleanup, area)
+            left = await asyncio.to_thread(clean_up)
             if left is not None:
                 cleanup.append(left)
     finally:

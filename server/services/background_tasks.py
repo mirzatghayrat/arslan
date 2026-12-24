@@ -35,6 +35,10 @@ settled for good:
   tool that opens one (a browser, a server) starts beside it, and what it started never outlives it;
 - a command under a once-only app-data grant (SBX-5b): the folder is open to it alone.
 
+`verify` (`project_verify.run`) is handed back, read, waited for, stopped and ended as a command is, by the same
+functions: its task carries what its call says of the run (`Task.about`) and tells its end in the call's own words
+(`_outcome`). Its own limit stays, and the copy it runs on goes with it.
+
 Never handed back: a goal's own check (`goal_checks`). The host runs it, not the model, and its verdict is how it
 ended; it is stopped, its output kept, at `terminal_exec.DEFAULT_TIMEOUT_S`.
 
@@ -796,7 +800,8 @@ def _outcome(task: Task, result: dict) -> dict:
     """What its call would have said, for `read` and `wait`: `verify`'s whole result but for what is the call's alone."""
     if task.tool == "verify":
         from server.services import project_verify
-        return {key: value for key, value in result.items() if key not in project_verify.IN_CALL_ONLY and value is not None}
+        return {key: value for key, value in result.items()
+                if key not in project_verify.IN_CALL_ONLY and value is not None}
     return {key: result[key] for key in OUTCOME if result.get(key) is not None}
 
 

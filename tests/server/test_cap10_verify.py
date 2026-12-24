@@ -471,6 +471,8 @@ async def test_the_time_limits_hold(tmp_path, runs, cards, monkeypatch):
     engine = await _wire(tmp_path, monkeypatch, workspace=str(tmp_path / "ws"), default_read=True)
 
     class Left:
+        soft = None
+
         def __init__(self, seconds):
             self.seconds = seconds
 
@@ -478,13 +480,13 @@ async def test_the_time_limits_hold(tmp_path, runs, cards, monkeypatch):
             return self.seconds
     try:
         await EXECUTORS["verify"].execute({"folder": "proj", "timeout_s": 99999})        # clamped to the most
-        monkeypatch.setattr(execution_budget, "current", lambda: Left(45))
-        await EXECUTORS["verify"].execute({"folder": "proj"})                            # what the turn has left
+        monkeypatch.setattr(execution_budget, "current", lambda: Left(45))               # it may outlive the turn
+        await EXECUTORS["verify"].execute({"folder": "proj"})
         monkeypatch.setattr(execution_budget, "current", lambda: Left(31))
         short = await EXECUTORS["verify"].execute({"folder": "proj"})
     finally:
         await engine.dispose()
-    assert [r["timeout_s"] for r in runs] == [600, 15]      # its own ten minutes, not run_command's hour
+    assert [r["timeout_s"] for r in runs] == [600, 300]     # its own ten minutes, not run_command's hour
     assert (short["code"], short["executed"]) == ("time_limit", False)
 
 

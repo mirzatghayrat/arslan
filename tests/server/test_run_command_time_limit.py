@@ -143,8 +143,9 @@ async def test_the_model_reads_that_its_request_was_shortened(own_folder, no_car
     assert "shortened to 3600 s" in str(convo)
 
 
-async def test_the_loops_backstop_comes_after_the_commands_own_limit(own_folder, no_cards, monkeypatch):
-    """With and without a budget: never before the command's limit, never past the run's hard stop."""
+async def test_the_loops_backstop_comes_after_the_calls_own_end(own_folder, no_cards, monkeypatch):
+    """With and without a budget: a goal's own check, which ends in its call, is never cut before its command's limit;
+    a call that hands its command back has under two minutes; neither goes past the run's hard stop."""
     from server.orchestrator import tool_execute
     seen: list = []
 
@@ -152,23 +153,24 @@ async def test_the_loops_backstop_comes_after_the_commands_own_limit(own_folder,
         seen.append(("command", terminal_exec.HELD_LIMIT_S.get()))
         return {"ok": True, "exit_code": 0, "stdout": "", "stderr": "", "cwd": str(kw.get("cwd"))}
     monkeypatch.setattr(terminal_exec, "run", fake_run)
-    real = tool_execute.within
+    real = tool_execute.own_work
 
-    async def within(work, *, timeout):
-        seen.append(("backstop", timeout))
-        return await real(work, timeout=timeout)
-    monkeypatch.setattr(tool_execute, "within", within)
+    async def own_work(start, seconds):
+        seen.append(("backstop", seconds))
+        return await real(start, seconds)
+    monkeypatch.setattr(tool_execute, "own_work", own_work)
 
-    async def limits():
+    async def limits(host_check=True):
         seen.clear()
         await tool_loop._run_tool(
             "run_command", {"command": "true", "timeout_s": 3600}, "{}", ToolTurn(resolve_tools=_resolve,
             emit=lambda e: None, tool_timeout_s=20, tool_trace=[], convo=[], confirm_command=_yes,
-            conversation_id="c1"))
+            conversation_id="c1", host_check=host_check))
         found = dict(seen)
         return found["command"], found["backstop"]
     command, backstop = await limits()
     assert (command, backstop) == (3600, 3615)
+    assert (await limits(host_check=False))[1] == 115
     with execution_budget.scope(_budget_with(900)):
         command, backstop = await limits()
     assert 868 <= command <= 870 < backstop <= 890
