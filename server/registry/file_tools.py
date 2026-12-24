@@ -36,6 +36,7 @@ from server.db import session as db_session
 from server.services import (
     checkpoints,
     execution_context,
+    last_read,
     masked_view,
     move_to_trash,
     root_pin,
@@ -249,8 +250,96 @@ async def _pinned(args: dict, *, for_write: bool = False, make_parents: bool = F
 _NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", 0) or os.O_NOFOLLOW
 
 
+class NotAsRead(Exception):
+    """The file isn't the version this conversation last read. Nothing is written."""
+
+    def __init__(self, rel: str, code: str, error: str):
+        super().__init__(f"{rel} {error}")
+        self.code = code
+
+
+def _changed(path: Path) -> NotAsRead:
+    return NotAsRead(path.name, "changed_file", "has changed since this conversation last read it, so nothing was "
+                     "written. Read it again with read_file, keep what changed, then make your change.")
+
+
+def _refused_unread(exc: NotAsRead) -> dict:
+    return {"ok": False, "executed": False, "code": exc.code, "error": str(exc)}
+
+
+def _check_as_read(folder: int, path: Path, seen: str | None, edit: bool) -> None:
+    """NotAsRead unless the file now at `path`, in the open folder `folder`, is the version `seen` (`last_read.last`; for
+    edit_file, the version its text was taken from). No file there is a new file, but for an edit; an empty one that
+    was never read has nothing to lose. `seen` None: nothing to compare with."""
+    if seen is None:
+        return
+    name = path.name
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except FileNotFoundError:
+        if edit:
+            raise NotAsRead(name, "changed_file", "was deleted just now, so nothing was written. Look with list_dir "
+                                                  "or read_file before you go on.") from None
+        return
+    except OSError as exc:
+        raise NotAsRead(name, "unread_file", f"is there but can't be read ({exc.strerror or exc}), so nothing was "
+                                             "written over it. read_file won't open it either: use another name, or "
+                                             "ask the user.") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise NotAsRead(name, "unread_file", "isn't a file, so nothing was written over it. read_file won't open "
+                                                 "it either: use another name.")
+        if (seen == last_read.NEVER and st.st_size == 0) or last_read.version(fd) == seen:
+            return
+    finally:
+        os.close(fd)
+    if seen == last_read.NEVER:
+        raise NotAsRead(name, "unread_file", "already exists and this conversation hasn't read it, so nothing was "
+                                             "written. Read it with read_file first, then make your change; or use a "
+                                             "new file name.")
+    raise _changed(path)
+
+
+def _check_now(pin: root_pin.Pin, path: Path, seen: str | None) -> None:
+    """`_check_as_read` before anything is asked, saved or made. A folder that isn't there yet, or can't be opened, is the
+    write's own to answer for."""
+    try:
+        folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
+    except (PathEscape, SecretFile, OSError):
+        return
+    try:
+        _check_as_read(folder, path, seen, edit=False)
+    finally:
+        os.close(folder)
+
+
+async def not_as_read(tool_key: str, args: dict, run_later: Path | None = None) -> dict | None:
+    """The refusal this write or edit would get for a file this conversation hasn't read as it is now, before any card
+    asks for it; None: none, or another refusal, which the executor reports. `run_later`: the path its card would name.
+    The executor checks again: the file can change while a card waits."""
+    try:
+        root, _walk, pin, path, err = await _pinned(args, for_write=True, make_parents=tool_key == "write_file",
+                                                    run_later_ok=run_later)
+    except Exception:  # noqa: BLE001 — a folder that can't be read or a path that can't be checked: the executor's too
+        return None
+    if err is not None:
+        return None
+    try:
+        seen = last_read.last(path)
+        if (tool_key == "edit_file" and not seen) or _hidden(path, args.get("path"), root):
+            return None                 # an edit is matched on the text itself; a masked file has its own refusal
+        await asyncio.to_thread(_check_now, pin, path, seen)
+        return None
+    except NotAsRead as exc:
+        return _refused_unread(exc)
+    finally:
+        root_pin.release([pin])
+
+
 def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok: Path | None = None,
-                  walk_root: Path | None = None, app_data_ok: Path | None = None) -> None:
+                  walk_root: Path | None = None, app_data_ok: Path | None = None, *, seen: str | None = None,
+                  edit: bool = False) -> str:
     """0.1.62 F4b (R1): write `text` to `path` without following a link out of the workspace.
 
     The path is resolved again now that its folders exist (a segment swapped for a link since
@@ -267,7 +356,10 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok
     (`open_inside`), and the new file is made, and swapped in, relative to that folder's descriptor; right before
     each, the pinned path is checked to still name that same folder (`check_root`).
     SBX-10 parity: `walk_root`, a sub-session's commander's workspace (`_pinned`), is walked again in this check.
-    SBX-5b: another app's private data is written only if it still resolves to `app_data_ok`, the path its card named."""
+    SBX-5b: another app's private data is written only if it still resolves to `app_data_ok`, the path its card named.
+    `seen`: the version it may replace (`_check_as_read`), looked at right before the swap: the save for undo, a card or
+    the write itself can take seconds, in which somebody else saves the file. What is left is the moment between that look
+    and the rename. Returns the version it left."""
     resolve_in_workspace(str(path), pin.path, for_write=True, pin=pin, run_later_ok=run_later_ok,
                          walk_root=walk_root, app_data_ok=app_data_ok)
     folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
@@ -295,6 +387,7 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok
                 st = os.fstat(f.fileno())
             workspace_paths.check_root(pin)
             before = checkpoints.replacing(run_id := execution_context.current_run_id(), path.name, folder)
+            _check_as_read(folder, path, seen, edit)
             workspace_paths.replace_in(folder, tmp, path.name)
         except BaseException:
             try:
@@ -303,14 +396,16 @@ def _write_inside(pin: root_pin.Pin, path: Path, text: str | bytes, run_later_ok
                 pass
             raise
         checkpoints.left(run_id, st, content, before)    # undo knows this version by the open file, not a later look
+        return last_read.version_of(content, st)
     finally:
         os.close(folder)
 
 
-def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1) -> bytes:
+def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1, version: list | None = None) -> bytes:
     """#1131 max review: edit_file's read of the file it just checked, through the pinned working folder one name at a
     time (`open_inside`: a link on the way is refused, never followed) and the file itself opened with no link: a
-    folder or the file swapped since the check is never read. `limit`: at most that many bytes (the head)."""
+    folder or the file swapped since the check is never read. `limit`: at most that many bytes (the head). `version`:
+    takes the file's version, from before the text: a save in between makes the write refuse, never pass."""
     folder = workspace_paths.open_inside(pin, path.parent.relative_to(pin.path).parts)
     try:
         # O_NONBLOCK: a FIFO swapped in after the check opens at once and S_ISREG refuses it, instead of blocking the
@@ -329,6 +424,8 @@ def _read_inside(pin: root_pin.Pin, path: Path, limit: int = -1) -> bytes:
                 and not workspace_paths.is_env_name(path.name):
             raise SecretFile(f"refusing to touch a credential-shaped file: {path.name}")
         workspace_paths.blocking(fd)
+        if version is not None:
+            version.append(last_read.version(fd))
         with os.fdopen(fd, "rb", closefd=False) as f:
             return f.read(limit)
     finally:
@@ -805,6 +902,15 @@ class ReadFileExecutor:
     key = "read_file"
 
     async def execute(self, args: dict) -> dict:
+        seen: list = []
+        result = await self._read(args, seen)
+        # A part, a picture or "a binary file" counts as read: the conversation knows what is there, and asking for more
+        # than read_file gives would leave it no way on.
+        if result.get("ok") and seen:
+            last_read.note(*seen)
+        return result
+
+    async def _read(self, args: dict, seen: list) -> dict:
         approved = _take_app_data()            # first: an early return leaves no click for a later call (SBX-5b)
         roots, ws = await _read_ctx()
         await asyncio.to_thread(workspace_paths.warm_secret_identities)    # #1113: the link scan, off the loop
@@ -835,6 +941,8 @@ class ReadFileExecutor:
             # and the text. Nothing re-opens or stats the path.
             with workspace_paths.open_checked(path, args.get("path", ""), roots,
                                               allowed=allowed) as (handle, info):
+                # before the text, as `_read_inside`
+                seen[:] = path, await asyncio.to_thread(last_read.version, handle.fileno())
                 real = workspace_paths.fd_path(handle.fileno())
                 hide = hide or real is None or workspace_paths.masked(real)    # and judged on what was opened
                 head = handle.read(_SNIFF_BYTES)
@@ -1363,6 +1471,11 @@ class WriteFileExecutor:
         # cloud audit of #1322: the masking pass runs off the event loop, as an ordinary read does
         if hide and (refused := await asyncio.to_thread(_overwrites_hidden, pin, path, root, asked)) is not None:
             return refused
+        seen = last_read.last(path)
+        try:
+            await asyncio.to_thread(_check_now, pin, path, seen)
+        except NotAsRead as exc:
+            return _refused_unread(exc)
         # 0.1.63 S3: the run's first change saves the folder first, before any folder is made.
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         _touch_rules(path)
@@ -1390,7 +1503,9 @@ class WriteFileExecutor:
             return {"ok": False, "error": str(exc)}
         artifact = _snapshot_write(root, path, data) if keep else None    # #1113: never a credential file's copy
         try:
-            _write_inside(pin, path, data, approved, walk, other_app)
+            last_read.note(path, _write_inside(pin, path, data, approved, walk, other_app, seen=seen))
+        except NotAsRead as exc:
+            return _refused_unread(exc)
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:
@@ -1486,12 +1601,17 @@ class EditFileExecutor:
                     asked=None, keep: bool = True) -> dict:
         if not path.is_file():
             return {"ok": False, "error": f"file not found: {_rel(path, root)}"}
+        seen, now = last_read.last(path), []
         try:
-            raw = _read_inside(pin, path)
+            raw = _read_inside(pin, path, version=now)
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {_rel(path, root)}: {exc}"}
+        # Never read here is no refusal for an edit: an `old_string` that appears exactly once is text this conversation was
+        # shown (by a command, a search, an attachment), and the rest of the file stays as it is.
+        if seen and now[0] != seen:
+            return _refused_unread(_changed(path))
         # #1317 review: read as read_file shows it (the file's own encoding; a byte no codec reads as its marker) and
         # written back the same way, so every byte outside the edit stays as it was.
         text, about, found = _decoded(raw, raw[:_SNIFF_BYTES])
@@ -1550,7 +1670,11 @@ class EditFileExecutor:
         await checkpoints.ensure(execution_context.current_run_id(), [root], written=path)
         artifact = _snapshot_write(root, path, data) if keep else None    # #1113: never a credential file's copy
         try:
-            _write_inside(pin, path, data, approved, walk, other_app)
+            left = _write_inside(pin, path, data, approved, walk, other_app, seen=now[0], edit=True)
+            if seen:        # an edit of a file never read here doesn't make the rest of it read
+                last_read.note(path, left)
+        except NotAsRead as exc:
+            return _refused_unread(exc)
         except (PathEscape, SecretFile) as exc:
             return _refusal(exc)
         except OSError as exc:

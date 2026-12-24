@@ -66,8 +66,9 @@ FILES = (
     # says which, because "you will be asked" made models hedge or refuse.
     Tool("write_file",
          lambda offer: ("Create or overwrite a WORKSPACE file (absolute, ~/ or relative path). "
-                        "Missing folders are created. Only the workspace, "
-                        "not Desktop/Documents. " + (
+                        "Missing folders are created. Read an existing file first; one changed since is "
+                        "refused (commands, `sed -i` or `>`, aren't checked). "
+                        "Not Desktop/Documents. " + (
                             "The workspace is your own folder: saving there needs no "
                             "permission — just write the file." if offer.own_folder else
                             "Depending on the mode, the user may be asked first.")),
@@ -80,9 +81,7 @@ FILES = (
          traits=Traits(effect="local_write", parallel=False, outside=False, saves=True)),
     Tool("edit_file",
          "Replace a UNIQUE occurrence of `old_string` with `new_string` in a "
-         "WORKSPACE file (absolute, ~/ or relative path). Read the file "
-         "first. An ambiguous `old_string` is refused with its match count — "
-         "give a longer snippet instead.",
+         "WORKSPACE file (absolute, ~/ or relative path). Read the file first.",
          {
              "type": "object",
              "properties": {

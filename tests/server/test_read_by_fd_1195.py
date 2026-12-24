@@ -830,7 +830,7 @@ OPENERS = {
         'metadata of the path before the judged open, which decides; nothing of it is shown',
     ('server/registry/file_tools.py', 'ListDirExecutor.execute', 'os.scandir'):
         "held: names from the judged folder's descriptor",
-    ('server/registry/file_tools.py', 'ReadFileExecutor.execute', '.is_file'):
+    ('server/registry/file_tools.py', 'ReadFileExecutor._read', '.is_file'):
         'metadata of the path before the judged open, which decides; nothing of it is shown',
     ('server/registry/file_tools.py', 'SearchFilesExecutor.execute', '.exists'):
         "whether the judged `path` is there, for a readable 'not found' (metadata only)",
@@ -848,6 +848,8 @@ OPENERS = {
         "an entry's kind from scandir, no link followed (metadata only)",
     ('server/registry/file_tools.py', '_walk_candidates', 'os.scandir'):
         "names walked by path, but every file's text goes through read_checked (judged on its descriptor); a match shows only a judged file's own lines",
+    ('server/registry/file_tools.py', '_check_as_read', 'os.open'):
+        "held: from the pinned work folder's descriptor, no link followed; only its version is taken",
     ('server/registry/file_tools.py', '_image_payload', 'Image.open'):
         'the bytes read_file already read from the judged descriptor',
     ('server/registry/file_tools.py', '_listed', 'os.stat'):

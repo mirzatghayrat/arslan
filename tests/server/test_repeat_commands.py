@@ -320,8 +320,9 @@ async def _allow(*_args, **_own):
 async def test_the_same_file_written_twice_goes_back_to_before_the_first(execution_db, folder):
     write = ("write_file", {"path": "notes.md", "content": "by the turn"})
     made = ("write_file", {"path": "made.md", "content": "new"})
-    results = await _calls(write, write, made, made, confirm_workspace_write=_allow)
-    assert [result["ok"] for result in results] == [True] * 4, results
+    read = ("read_file", {"path": "notes.md"})
+    results = await _calls(read, write, write, made, made, confirm_workspace_write=_allow)
+    assert [result["ok"] for result in results] == [True] * 5, results
     assert (folder / "notes.md").read_text() == "by the turn"
     undone = await _undo(execution_db)
     assert undone["restored"] == ["notes.md"] and undone["trashed"] == ["made.md"]
