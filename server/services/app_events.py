@@ -58,9 +58,6 @@ FROM_SHELL = {
     ("update_looked", "none"): "", ("update_looked", "failed"): "", ("update_looked", "found"): _VERSION,
     ("update_installed", ""): _VERSION, ("server_stopping", "quit"): "",
 }
-#: A looping shell can write no more than this many rows about updates in a day. Of its other kinds: one per
-#: notification that was raised, and one stop per start.
-UPDATES_A_DAY = 60
 
 Op = Callable[[object], Awaitable[object]]
 _line: asyncio.Queue | None = None          # what waits to be written; None while nothing is recorded
@@ -199,7 +196,7 @@ async def _stopping(db, word: str) -> bool:
 
 async def report(kind: str, ref: str, word: str) -> bool:
     """What the shell says happened, once it is written. False: nothing was written (not a notification that was raised,
-    said before, too many today). ValueError: not something the shell may say."""
+    said before). ValueError: not something the shell may say."""
     pattern = FROM_SHELL.get((kind, word))
     if pattern is None or not re.fullmatch(pattern, ref):
         raise ValueError("not an event of the shell's")
@@ -212,9 +209,7 @@ async def _reported(db, kind: str, ref: str, word: str | None) -> bool:
     if kind == "server_stopping":
         return await _stopping(db, word)
     if kind.startswith("update_"):
-        today = await db.scalar(select(func.count()).select_from(AppEvent).where(
-            AppEvent.kind.in_(("update_looked", "update_installed")), AppEvent.at > now - timedelta(days=1)))
-        return today < UPDATES_A_DAY and await _add(db, at=now, kind=kind, word=word, version=ref or None)
+        return await _add(db, at=now, kind=kind, word=word, version=ref or None)
     rows = (await db.scalars(select(AppEvent).where(
         AppEvent.ref == ref, or_(AppEvent.kind == "note_raised", AppEvent.kind == kind)))).all()
     raised = next((row for row in rows if row.kind == "note_raised"), None)

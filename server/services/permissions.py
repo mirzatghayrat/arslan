@@ -1269,7 +1269,7 @@ class _CardRow:
         written = await _record_in(db, req, ctx, mode or await _mode(ctx), Decision(False, "open"))
         await db.commit()
         self._id = written.id
-        if _erased(ctx.run_id):         # erased while this was written: the erase came too early to see it
+        if _erased(ctx.run_id):         # erased before this was there to be seen, perhaps after the run's end too
             await permission_store.erase_texts(db, ApprovalEvent.id == written.id)
             await db.commit()
 
@@ -1349,16 +1349,16 @@ async def _record_in(db, req: Request, ctx: Context, mode: str, decision: Decisi
     detail = (req.unseen_detail or req.detail) if away or decision.by == "policy" else req.detail
     texts = {"target": req.target[:_TARGET_MAX], "detail": detail[:500], "extra": extra or None}
     if _erased(ctx.run_id):
-        texts = permission_store.NO_TEXTS                   # the user erased this run's details, and it goes on
+        texts = permission_store.NO_TEXTS                   # the user erased this run's details
     return await permission_store.record(
         db, conversation_id=ctx.conversation_id, job_id=ctx.job_id, kind=req.kind, mode=mode, **texts, **how,
         run_id=str(ctx.run_id) if ctx.run_id is not None else None)
 
 
 def _erased(run_id) -> bool:
-    """Whether this run (`run:<id>`) was erased and goes on."""
+    """Whether the user erased this run (`run:<id>`), also when it has ended since: a card's row can be written later."""
     name = str(run_id or "")
-    return name.startswith("run:") and run_redact.erased_going(int(name.removeprefix("run:")))
+    return name.startswith("run:") and run_redact.was_erased(int(name.removeprefix("run:")))
 
 
 def _reset_for_tests() -> None:

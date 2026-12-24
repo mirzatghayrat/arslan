@@ -1,6 +1,8 @@
 """The butler's records (docs/specs/2026-12-23-butler.md, 3.1): a card's ledger row is there from its opening. The answer
 or the expiry fills it in; one that got neither says what ended it; and every reader shows what it showed before."""
+import ast
 import asyncio
+import itertools
 import re
 from contextlib import closing
 from datetime import date, datetime, timedelta
@@ -354,6 +356,26 @@ async def test_an_erase_while_the_card_waits_takes_its_texts_for_good(execution_
     assert (row.decision, row.kind, row.target, row.detail, row.extra) == ("allow", "app", "", "", None)
 
 
+async def test_an_erase_after_the_run_ended_takes_a_card_whose_row_still_waits(execution_db):
+    """The turn is over and its details are erased before the row of its card, held up in line, is written."""
+    await app_events.start()
+    await _run(execution_db)
+    go = asyncio.Event()
+    app_events.submit(lambda db: go.wait())
+    asking = ask()
+    await card()
+    asking.cancel()
+    await asyncio.wait({asking})
+    async with execution_db() as db:
+        (await db.get(Run, 1)).status = "recorded"
+        await db.commit()
+    await run_redact.ended(1)
+    await _erase(execution_db)
+    go.set()
+    [row] = await rows(execution_db)
+    assert (row.target, row.detail, row.extra) == ("", "", None)
+
+
 async def test_the_retention_limit_takes_a_stopped_cards_texts(execution_db):
     await _run(execution_db, status="recorded")
     async with execution_db() as db:
@@ -368,19 +390,42 @@ async def test_the_retention_limit_takes_a_stopped_cards_texts(execution_db):
 
 # -- every reader shows what it showed before ------------------------------------------------------------------------
 
-#: Every module that names the table, so a new one is asked about its open and stopped rows. The writers, the model and
-#: the migrations are here too, and `butler_counts`, which is what the stopped ones are for.
-KNOWN = {"server/api/conversations.py", "server/api/permissions.py", "server/db/migrations/versions/_0067_permissions.py",
-         "server/db/migrations/versions/_0116_app_events.py", "server/db/models.py", "server/services/judgment.py",
-         "server/services/permission_store.py", "server/services/permissions.py", "server/services/phone_stats.py",
-         "server/services/progress.py", "server/services/progress_page.py", "server/services/run_redact.py",
-         "server/services/self_status.py", "scripts/butler_counts.py", "scripts/usage_report.py"}
+#: Every place that names the table, so a new one is asked about its open and stopped rows: a function, a class or, with
+#: no name, what stands outside of both. The writers, the model and the migrations are here too, and `butler_counts`,
+#: which is what the stopped ones are for.
+KNOWN = {
+    "scripts/butler_counts.py:cards", "scripts/usage_report.py:", "server/api/conversations.py:delete_conversation",
+    "server/api/permissions.py:_app_names", "server/api/permissions.py:allow_refused",
+    "server/api/permissions.py:allow_refused_site", "server/db/migrations/versions/_0067_permissions.py:",
+    "server/db/migrations/versions/_0067_permissions.py:downgrade_sync",
+    "server/db/migrations/versions/_0067_permissions.py:upgrade_sync",
+    "server/db/migrations/versions/_0116_app_events.py:", "server/db/models.py:ApprovalEvent",
+    "server/services/judgment.py:", "server/services/permission_store.py:",
+    "server/services/permission_store.py:_listed", "server/services/permission_store.py:_prune",
+    "server/services/permission_store.py:close_open_cards", "server/services/permission_store.py:could_not_ask",
+    "server/services/permission_store.py:end_card", "server/services/permission_store.py:erase_texts",
+    "server/services/permission_store.py:recent", "server/services/permission_store.py:record",
+    "server/services/permission_store.py:refused_groups", "server/services/permission_store.py:settled",
+    "server/services/permissions.py:", "server/services/permissions.py:_CardRow",
+    "server/services/permissions.py:_record_in", "server/services/phone_stats.py:_build",
+    "server/services/phone_stats.py:_tasks", "server/services/phone_stats.py:blocks",
+    "server/services/progress.py:_latest_not_asked", "server/services/progress_page.py:detail",
+    "server/services/run_redact.py:erase", "server/services/run_redact.py:sweep",
+    "server/services/self_status.py:_failures"}
+
+
+def _names_the_ledger(path: Path) -> set[str]:
+    source = path.read_text()
+    if not (named := re.compile(r"\bApprovalEvent\b|\bapproval_events\b")).search(source):
+        return set()
+    return {getattr(node, "name", "") for node in ast.parse(source).body
+            if not isinstance(node, (ast.Import, ast.ImportFrom)) and named.search(ast.get_source_segment(source, node))}
 
 
 def test_every_reader_of_the_ledger_is_known():
     root = Path(__file__).resolve().parents[2]
-    found = {str(path.relative_to(root)) for folder in ("server", "scripts", "packaging") for path in (root / folder).rglob("*.py")
-             if re.search(r"\bApprovalEvent\b|\bapproval_events\b", path.read_text())}
+    found = {f"{path.relative_to(root)}:{name}" for folder in ("server", "scripts", "packaging")
+             for path in (root / folder).rglob("*.py") for name in _names_the_ledger(path)}
     assert found == KNOWN, "a new reader leaves out open and stopped rows (`permission_store.settled`); then list it here"
 
 
@@ -438,7 +483,7 @@ async def test_no_reader_shows_or_counts_an_open_or_a_stopped_card(client, tmp_p
     for what in ("rules", "grants"):
         for row_id in hidden[:4]:
             answered = await client.post(f"/api/v1/permissions/{what}", json={"refused_id": row_id})
-            assert answered.status_code == 404, "as when there was no such row"
+            assert answered.status_code == 409 and answered.json()["detail"]["code"] == "not_a_refusal"
 
 
 async def test_the_newest_refusal_is_the_last_that_ended_not_the_last_that_opened(execution_db):
@@ -451,6 +496,19 @@ async def test_the_newest_refusal_is_the_last_that_ended_not_the_last_that_opene
         await db.commit()
         groups = await permission_store.refused_groups(db, now - timedelta(hours=1))
     assert [(row.target, row.detail, count) for row, count, _ in groups] == [("a", "1", 2), ("b", "9", 1)]
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations([1, 5, 9])))
+async def test_a_group_shows_its_newest_row_wherever_it_stands(execution_db, order):
+    now = datetime.utcnow()
+    async with execution_db() as db:
+        for minutes in order:
+            db.add(ApprovalEvent(created_at=now - timedelta(minutes=minutes), conversation_id="conv-1", kind="app", target="a",
+                                 detail=str(minutes), mode="ask", decided_by="expired", decision="expired"))
+            await db.flush()
+        await db.commit()
+        [(row, count, first)] = await permission_store.refused_groups(db, now - timedelta(hours=1))
+    assert (row.detail, count, first) == ("1", 3, now - timedelta(minutes=9))
 
 
 async def test_readers_that_go_by_the_order_go_by_the_ends(execution_db, monkeypatch):

@@ -263,16 +263,15 @@ async def refused_groups(db, since: datetime, *, limit: int = 500, conversation_
     where = [_listed(), HAS_TEXTS, ApprovalEvent.created_at >= since]
     if conversation_id is not None:
         where.append(ApprovalEvent.conversation_id == conversation_id)
-    # The latest by its end, not its id: a card's id is from its opening. (SQLite takes `id` from the row of the max.)
-    ended = func.max(ApprovalEvent.created_at)
-    groups = (await db.execute(
-        select(ApprovalEvent.id, func.count(), func.min(ApprovalEvent.created_at), ended)
-        .where(*where)
-        .group_by(ApprovalEvent.kind, ApprovalEvent.target, ApprovalEvent.decided_by)
-        .order_by(ended.desc(), ApprovalEvent.id.desc()).limit(limit))).all()
-    rows = {row.id: row for row in (await db.execute(select(ApprovalEvent).where(
-        ApprovalEvent.id.in_([group[0] for group in groups])))).scalars().all()}
-    return [(rows[latest], count, first) for latest, count, first, _ in groups if latest in rows]
+    # The latest by its end, not its id: a card's id is from its opening.
+    newest = (ApprovalEvent.created_at.desc(), ApprovalEvent.id.desc())
+    group = (ApprovalEvent.kind, ApprovalEvent.target, ApprovalEvent.decided_by)
+    ranked = select(ApprovalEvent.id, func.count().over(partition_by=group).label("times"),
+                    func.min(ApprovalEvent.created_at).over(partition_by=group).label("first"),
+                    func.row_number().over(partition_by=group, order_by=newest).label("place")).where(*where).subquery()
+    return [tuple(found) for found in await db.execute(
+        select(ApprovalEvent, ranked.c.times, ranked.c.first).join(ranked, ranked.c.id == ApprovalEvent.id)
+        .where(ranked.c.place == 1).order_by(*newest).limit(limit))]
 
 
 async def _prune(db) -> None:

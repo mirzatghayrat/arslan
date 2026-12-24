@@ -25,6 +25,9 @@ from scripts.usage_report import connect_ro, default_db
 CAUSES = {"quit": "Arslan was quit", "update": "an update was installed", "asked": "the server was told to stop",
           "mac": "the Mac was started since (Arslan ended with it, or before)", "none": "it ended without a stop of its own",
           "unknown": "before these records"}
+#: How long a card waits for an answer (`approvals.TIMEOUT_S`; a test holds the two together, since this script never loads
+#: the server). The cards to install, to import memories and to save a skill store no wait: one that ran out had all of it.
+CARD_S = 1800
 
 
 def _moment(stored: str) -> datetime:
@@ -33,10 +36,9 @@ def _moment(stored: str) -> datetime:
 
 def cards(con, since: str) -> dict:
     """Each card that ran out: when it opened, and its minutes. And how many opened but were cut off."""
-    ran_out = [(_moment(ended) - timedelta(milliseconds=waited or 0), round((waited or 0) / 60_000))
-               for ended, waited in con.execute(
-                   "SELECT created_at, wait_ms FROM approval_events WHERE decided_by = 'expired' AND decision = 'expired' "
-                   "AND created_at >= ? ORDER BY created_at", (since,))]
+    ran_out = [(_moment(ended) - timedelta(milliseconds=waited), round(waited / 60_000)) for ended, waited in con.execute(
+        "SELECT created_at, COALESCE(wait_ms, ?) FROM approval_events WHERE decided_by = 'expired' AND decision = 'expired' "
+        "AND created_at >= ? ORDER BY created_at", (CARD_S * 1000, since))]
     cut = Counter(dict(con.execute(
         "SELECT decided_by, COUNT(*) FROM approval_events WHERE decision = 'stopped' "
         "AND decided_by IN ('turn_stopped', 'server_stopped', 'failed') AND created_at >= ? GROUP BY 1", (since,))))

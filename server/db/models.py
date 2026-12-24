@@ -354,7 +354,8 @@ class ApprovalEvent(Base):
     # (decision "expired"), listed in the Inbox with a policy refusal (permission_store.NOT_ASKED).
     # The butler's records (spec 2026-12-23, 3.1): the row is there from the card's opening ("open", "open"), and the
     # answer or the expiry fills it in. A card that got neither is "stopped", by "turn_stopped" (its turn or job ended
-    # first), "server_stopped" (closed at the next start) or "failed" (its answer couldn't be stored, so nothing ran).
+    # first), "server_stopped" (closed at the next start) or "failed" (its answer couldn't be stored: nothing ran, except
+    # after a card to install a capability, to save a skill or to import memories, whose answer stands without its row).
     # No reader counts or shows an open or a stopped row (`permission_store.settled`).
     # `created_at` is the opening while it is open, then the moment it ended; `wait_ms` before that it opened.
     decided_by = Column(String(20), nullable=False)

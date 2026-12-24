@@ -18,7 +18,7 @@ from scripts import butler_counts
 from server.db.migrations import runner
 from server.db.migrations.versions._0116_app_events import upgrade_sync
 from server.db.models import AppEvent, ApprovalEvent, Run
-from server.services import app_events, background_jobs, background_tasks, backup, desktop_status, run_redact, sub_sessions
+from server.services import app_events, approvals, background_jobs, background_tasks, backup, desktop_status, run_redact, sub_sessions
 from tests.server.test_note_origin import ARCHIVE, _boot, _unpack
 
 SENTENCE = "Send the invoice to Anna"
@@ -390,15 +390,12 @@ async def test_the_way_in_asks_for_the_same_sign_in_as_the_list(client, monkeypa
     assert answer.status_code == 200 and answer.json() == {"recorded": False}
 
 
-async def test_a_shell_that_loops_writes_a_bounded_number_of_rows(execution_db):
+async def test_a_shell_that_loops_tells_each_thing_once(execution_db):
     await app_events.start()
     event = desktop_status.push("approval_needed", conversation_id="conv-1")
-    for _ in range(app_events.UPDATES_A_DAY + 20):
-        await app_events.report("update_looked", "", "none")
-        await app_events.report("update_installed", "0.1.69", "")
+    for _ in range(20):
         await app_events.report("note_clicked", str(event["id"]), "")
         await app_events.report("server_stopping", "", "quit")
-    assert len(await rows(execution_db, "update_looked", "update_installed")) == app_events.UPDATES_A_DAY
     assert len(await rows(execution_db, "note_clicked", "server_stopping")) == 2
 
 
@@ -533,6 +530,20 @@ async def test_the_counts_on_an_invented_store(execution_db, tmp_path, capsys):
     assert causes[butler_counts.CAUSES["none"]] == "2, 1, 0"
     assert "approval_needed: 4, 2, 1; 1, 0, 0" in out
     assert SENTENCE not in out
+
+
+async def test_an_install_card_nobody_answered_was_open_for_the_full_time(execution_db, tmp_path):
+    """The cards that don't ask through `decide` (to install, to import memories, to save a skill) store no wait."""
+    assert butler_counts.CARD_S == approvals.TIMEOUT_S
+    ended = datetime(2026, 12, 24, 3, 0)
+    async with execution_db() as db:
+        for minutes, waited in ((0, None), (90, 60_000)):
+            db.add(ApprovalEvent(created_at=ended + timedelta(minutes=minutes), kind="capability", target="x", detail="", mode="ask",
+                                 decided_by="expired", decision="expired", wait_ms=waited))
+        await db.commit()
+    with closing(butler_counts.connect_ro(tmp_path / "execution.db")) as con:
+        ran_out = butler_counts.cards(con, "2026-12-01")["ran_out"]
+    assert [(f"{opened:%H:%M}", minutes) for opened, minutes in ran_out] == [("02:30", 30), ("04:29", 1)]
 
 
 def test_the_counts_say_when_there_is_no_database(tmp_path, capsys):
