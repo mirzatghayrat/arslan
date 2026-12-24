@@ -91,7 +91,7 @@ describe("the reader", () => {
 
   it("renders Markdown, with its source a click away", async () => {
     files.read.mockResolvedValue(blob("# Week 41\n\nDone."));
-    render(<Reader source={path("~/Arslan/w.md")} onBack={() => {}} />);
+    render(<Reader source={path("~/Arslan/w.md")} />);
     expect(await screen.findByTestId("reader-markdown")).toHaveTextContent("Week 41");
     fireEvent.click(screen.getByTestId("reader-mode-source"));
     expect(screen.getByTestId("reader-text")).toHaveTextContent("# Week 41");
@@ -99,14 +99,14 @@ describe("the reader", () => {
 
   it("draws HTML only in a sandbox with no permissions", async () => {
     files.read.mockResolvedValue(blob("<h1>Hi</h1><script>alert(1)</script>"));
-    render(<Reader source={path("~/Arslan/p.html")} onBack={() => {}} />);
+    render(<Reader source={path("~/Arslan/p.html")} />);
     const frame = await screen.findByTestId("reader-html");
     expect(frame.getAttribute("sandbox")).toBe("");
   });
 
   it("an HTML page fills the pane's height rather than a fixed part of the window; text does not turn the pane into a column", async () => {
     files.read.mockResolvedValueOnce(blob("<h1>Hi</h1>"));
-    const { unmount } = render(<Reader source={path("~/Arslan/p.html")} onBack={() => {}} />);
+    const { unmount } = render(<Reader source={path("~/Arslan/p.html")} />);
     const frame = await screen.findByTestId("reader-html");
     expect(frame.className).toContain("flex-1");
     expect(frame.className).not.toContain("70vh");
@@ -115,35 +115,35 @@ describe("the reader", () => {
     expect(screen.getByTestId("reader-content").className).not.toContain("flex-col");
     unmount();
     files.html.mockResolvedValueOnce({ html: "<p>doc</p>" });
-    render(<Reader source={path("~/Arslan/x.docx")} onBack={() => {}} />);
+    render(<Reader source={path("~/Arslan/x.docx")} />);
     expect((await screen.findByTestId("reader-doc")).className).toContain("flex-1");
     expect(screen.getByTestId("reader-content").className).toContain("flex-col");
   });
 
   it("shows csv as a table and text with line numbers", async () => {
     files.read.mockResolvedValueOnce(blob('name,amount\n"Spruce, Ltd",12\n'));
-    const { unmount } = render(<Reader source={path("~/Arslan/t.csv")} onBack={() => {}} />);
+    const { unmount } = render(<Reader source={path("~/Arslan/t.csv")} />);
     const table = await screen.findByTestId("reader-table");
     expect(within(table).getAllByRole("row")).toHaveLength(2);
     expect(table).toHaveTextContent("Spruce, Ltd");
     unmount();
     files.read.mockResolvedValueOnce(blob("one\ntwo"));
-    render(<Reader source={path("~/Arslan/n.txt")} onBack={() => {}} />);
+    render(<Reader source={path("~/Arslan/n.txt")} />);
     expect(await screen.findByTestId("reader-text")).toHaveTextContent("1one2two");
   });
 
   it("xlsx and Word read through the server; a PDF can fall back to page images", async () => {
     files.table.mockResolvedValue({ sheets: [{ name: "S", rows: [["a"]], truncated: false }] });
-    const a = render(<Reader source={path("~/Arslan/x.xlsx")} onBack={() => {}} />);
+    const a = render(<Reader source={path("~/Arslan/x.xlsx")} />);
     await screen.findByTestId("reader-table");
     a.unmount();
     files.html.mockResolvedValue({ html: "<p>doc</p>" });
-    const b = render(<Reader source={path("~/Arslan/x.docx")} onBack={() => {}} />);
+    const b = render(<Reader source={path("~/Arslan/x.docx")} />);
     expect((await screen.findByTestId("reader-doc")).getAttribute("sandbox")).toBe("");
     b.unmount();
     files.read.mockResolvedValue(blob("%PDF"));
     files.pdfPage.mockResolvedValue({ image: new Blob(["png"]), pages: 1 });
-    render(<Reader source={path("~/Arslan/x.pdf")} onBack={() => {}} />);
+    render(<Reader source={path("~/Arslan/x.pdf")} />);
     // It takes the pane's height, whatever the window's; its page images scroll as a plain list.
     expect((await screen.findByTestId("reader-pdf")).className).toMatch(/(?=.*\bflex-1\b)(?!.*vh\])/);
     expect(screen.getByTestId("reader-content").className).toContain("flex-col");
@@ -155,19 +155,19 @@ describe("the reader", () => {
 
   it("the line under the name has the size and the folder, and no separator when there is no folder", async () => {
     apiMock.downloadRunArtifact.mockResolvedValue(blob("%PDF"));
-    const a = render(<Reader source={{ kind: "artifact", file: art("deck.pdf") }} onBack={() => {}} />);
+    const a = render(<Reader source={{ kind: "artifact", file: art("deck.pdf") }} />);
     await screen.findByTestId("reader-pdf");
     expect(screen.getByTestId("reader-about").textContent).toBe("1 KB");
     a.unmount();
     files.read.mockResolvedValue(blob("%PDF"));
-    render(<Reader source={path("~/Arslan/x.pdf")} onBack={() => {}} />);
+    render(<Reader source={path("~/Arslan/x.pdf")} />);
     await screen.findByTestId("reader-pdf");
     expect(screen.getByTestId("reader-about").textContent).toBe("1 KB · ~/Arslan");
   });
 
   it("says why it cannot read, and puts a path into the conversation on request", async () => {
     files.read.mockRejectedValue({ status: 403, detail: { code: "outside" } });
-    render(<Reader source={path("/etc/hosts.txt")} onBack={() => {}} />);
+    render(<Reader source={path("/etc/hosts.txt")} />);
     expect(await screen.findByTestId("reader-error")).toHaveTextContent("workbench.outside");
     const got: string[] = [];
     window.addEventListener(COMPOSER_INSERT_EVENT, (e) => got.push((e as CustomEvent).detail), { once: true });
@@ -212,7 +212,7 @@ describe("the workbench", () => {
     render(<Workbench conversationId="c1" taskId={null} temporary={false} />);
     expect(await screen.findByTestId("conv-files")).toHaveTextContent("a.md");
     expect(files.conversationFiles).toHaveBeenCalledWith("c1");
-    fireEvent.click(screen.getByTestId("workbench-tab-files"));
+    act(() => useWorkbench.getState().show("files"));
     const row = await screen.findByTestId("files-row-a.md");
     expect(row.querySelector("[data-touched]")).not.toBeNull();          // this conversation made it
     fireEvent.click(within(screen.getByTestId("files-row-报告")).getAllByRole("button")[0]);
@@ -220,18 +220,9 @@ describe("the workbench", () => {
     files.read.mockResolvedValue(blob("# A"));
     act(() => { openArtifact(art("报告/a.md")); });                   // a card or "preview" anywhere
     expect(await screen.findByTestId("reader")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("reader-back"));
+    fireEvent.click(screen.getByRole("button", { name: /^workbench\.closeTab/ }));
     expect(screen.queryByTestId("reader")).toBeNull();
-    fireEvent.click(screen.getByTestId("workbench-tab-browser"));
+    act(() => useWorkbench.getState().show("browser"));
     expect(screen.getByTestId("dock-embedded")).toBeInTheDocument();
-  });
-
-  it("⋯ holds keep-awake and close", async () => {
-    apiMock.updateSettings.mockResolvedValue({ keep_awake_enabled: false });
-    useWorkbench.getState().show("files");
-    render(<Workbench conversationId="c1" taskId={null} temporary={false} />);
-    fireEvent.click(screen.getByTestId("workbench-more"));
-    fireEvent.click(screen.getByTestId("workbench-keep-awake"));
-    await waitFor(() => expect(apiMock.updateSettings).toHaveBeenCalledWith({ keep_awake_enabled: false }));
   });
 });

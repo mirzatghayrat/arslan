@@ -2572,7 +2572,7 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
 }
 .wb-word { display: block; width: 0; overflow: hidden; transition: width 260ms cubic-bezier(.25, .9, .25, 1); }
 .wb-word > span { display: block; width: max-content; padding: 0 3px 0 7px; white-space: nowrap; opacity: 0; transition: opacity 160ms; }
-[data-on="true"] > .wb-word > span { opacity: 1; transition-delay: 60ms; }
+[data-on="true"] .wb-word > span { opacity: 1; transition-delay: 60ms; }
 @keyframes wb-in { from { opacity: 0; transform: translateX(var(--wb-from)); } }
 .wb-in[data-from="right"] { --wb-from: 18px; animation: wb-in 220ms cubic-bezier(.2, .8, .2, 1); }
 .wb-in[data-from="left"] { --wb-from: -18px; animation: wb-in 220ms cubic-bezier(.2, .8, .2, 1); }

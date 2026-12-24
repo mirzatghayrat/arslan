@@ -97,7 +97,7 @@ describe("Overview", () => {
     useWorkbench.getState().show("overview");
     mount();
     expect(await screen.findByTestId("overview-deliverables")).toHaveTextContent("workbench.noConvFiles");
-    fireEvent.click(screen.getByTestId("workbench-tab-files"));
+    act(() => useWorkbench.getState().show("files"));
     await screen.findByTestId("files-tab");
     expect(screen.queryByTestId("conv-files")).toBeNull();
   });

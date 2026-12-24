@@ -2,8 +2,13 @@ import { create } from "zustand";
 import type { StoredArtifact } from "../api/client.types";
 import { sideChatsApi, type SideChat } from "../api/sideChats";
 
-/** WB1 (v0.1.64): a fixed row, Overview (WB1-2, the default), Working folder (id "files"), Progress and Browser. */
-export type FixedTab = "overview" | "files" | "progress" | "browser";
+/** v0.1.69 (the owner's mock of 2026-12-24): the row begins with two pages that are always there, this conversation's
+ *  (id "overview", the default) and Background (id "progress", its name until v0.1.68). */
+export type PageTab = "overview" | "progress";
+/** The working folder (id "files") and the browser: opened from "+" or by a link, each closable. */
+export type ExtraTab = "files" | "browser";
+export type FixedTab = PageTab | ExtraTab;
+const isExtraTab = (tab: WorkbenchTab): tab is ExtraTab => tab === "files" || tab === "browser";
 /** SIDE-2: a side chat's tab is its conversation id (`side-…`, SIDE-1's prefix). */
 export type SideTab = `side-${string}`;
 export type WorkbenchTab = FixedTab | SideTab;
@@ -18,6 +23,14 @@ export type ReaderSource = { kind: "artifact"; file: StoredArtifact } | { kind: 
   /** A picture the user pasted into a chat, as Arslan saved it (`id`: `<conversation folder>/<file>`). */
   | { kind: "pasted"; id: string; name: string };
 
+/** Which file a source is: a file opened again goes back to its own tab. */
+export function readerKey(s: ReaderSource): string {
+  return s.kind === "artifact" ? `${s.file.run_id}/${s.file.filename}` : s.kind === "path" ? s.path : s.kind === "text" ? `text:${s.name}`
+    : s.kind === "pasted" ? `pasted:${s.id}` : `${s.kind === "diff" ? s.runId : "repo"}:${s.folder}/${s.path}`;
+}
+/** File tabs kept open in one conversation; past this the oldest closes. */
+export const MAX_FILES = 12;
+
 const WIDTH_KEY = "arslan.workbench.width.v1";
 export const MIN_WIDTH = 320;
 export const MAX_WIDTH = 760;
@@ -30,23 +43,39 @@ function savedWidth(): number {
   } catch { return 380; }
 }
 
-/**
- * The right-hand workbench (0.1.58 §3, WB1): one panel with Overview / Working folder / Progress / Browser and
- * a reader that slides over them. It never opens by itself (0.1.42 rule) — only a click opens it:
- * the title bar toggle, a file card, a path in a reply, "后台 N".
- */
-interface WorkbenchState {
-  open: boolean;
+/** What stands in the row for one conversation, and which of it is shown. */
+interface Row {
   tab: WorkbenchTab;
+  /** The working folder and the browser, in the order they were opened. */
+  extras: ExtraTab[];
+  /** Files open in the row; `reader` is the one shown (null: `tab` is). */
+  files: ReaderSource[];
   reader: ReaderSource | null;
   /** The Working folder tab's folder (null = the conversation's own folder). */
   folder: string | null;
+}
+const EMPTY_ROW: Row = { tab: "overview", extras: [], files: [], reader: null, folder: null };
+
+/**
+ * The right-hand workbench (0.1.58 §3, WB1): one panel, with a row of tabs of its own for each conversation (v0.1.69:
+ * the panel holds what belongs to the conversation beside it). It never opens by itself (0.1.42 rule) — only a click opens it:
+ * the title bar toggle, a file card, a path in a reply, "后台 N".
+ */
+interface WorkbenchState extends Row {
+  open: boolean;
+  /** The conversation the row is now for, and the rows of the others, kept while the window is open. */
+  at: string | null;
+  rows: Record<string, Row>;
+  /** The conversation beside the panel changed: its own row comes back. */
+  enter: (conversationId: string) => void;
   width: number;
   show: (tab?: WorkbenchTab) => void;
   toggle: () => void;
   close: () => void;
   openReader: (source: ReaderSource) => void;
-  closeReader: () => void;
+  /** Closes a file's tab (none named: the one shown); the page behind it shows when it was the one shown. */
+  closeReader: (key?: string) => void;
+  closeExtra: (tab: ExtraTab) => void;
   /** DIFF2: an address for the Browser tab to open in a new browser tab (a PR's link), taken once by WorkDock. */
   pendingUrl: string | null;
   openUrl: (url: string) => void;
@@ -56,41 +85,62 @@ interface WorkbenchState {
   /** SIDE-2: the panel at its widest (the side chat's expand). */
   expanded: boolean;
   toggleExpanded: () => void;
-  /** SIDE-2: each conversation's side chats (GET, oldest first), which of them have a tab, and the quote waiting in
-   * a side chat's input (never sent until the user sends). Open or closed is the window's to remember (SIDE-1). */
+  /** SIDE-2: each conversation's side chats (GET, oldest first), every one a tab, and the quote waiting in a side
+   * chat's input (never sent until the user sends). */
   sides: Record<string, SideChat[]>;
-  openSides: Record<string, SideTab[]>;
   sideQuotes: Record<string, string>;
   loadSides: (parentId: string) => Promise<void>;
   /** POST a side chat, branched at `branchMessageId` (none: the newest message, "+"), and select its new tab. */
   startSide: (parentId: string, branchMessageId?: number | null, quote?: string) => Promise<SideTab>;
   openSide: (parentId: string, id: SideTab) => void;
-  /** Only the tab closes: the side chat stays and comes back from Overview's list (the user, 2026-11-11). */
-  closeSide: (parentId: string, id: SideTab) => void;
+  /** Closing a side chat's tab deletes the side chat (the user, 2026-12-24; until then it stayed). `hideSide` takes the
+   * tab away and gives back what puts it back (Undo); `deleteSide` is the delete itself, sent when Undo is over. */
+  hideSide: (parentId: string, id: SideTab) => () => void;
   deleteSide: (parentId: string, id: SideTab) => Promise<void>;
   setSideQuote: (id: SideTab, quote: string | null) => void;
 }
 
 /** WB1 rule 7: a selected side chat that goes falls back to Overview, and the panel stays open. */
-const FALLBACK: FixedTab = "overview";
+const FALLBACK: PageTab = "overview";
+/** The row with this tab in it: a page is always there, a side chat stands by itself. */
+const withExtra = (extras: ExtraTab[], tab: WorkbenchTab) => (isExtraTab(tab) && !extras.includes(tab) ? { extras: [...extras, tab] } : {});
 /** Side chats deleted from this window (ids are never reused: `side-` and a UUID). */
 const deletedSides = new Set<string>();
 
 export const useWorkbench = create<WorkbenchState>((set, get) => ({
   open: false,
-  tab: "overview",
-  reader: null,
-  folder: null,
+  ...EMPTY_ROW,
+  at: null,
+  rows: {},
+  enter: (conversationId) => {
+    const { at, rows, tab, extras, files, reader, folder } = get();
+    if (at === conversationId) return;
+    const { [conversationId]: own, ...others } = rows;
+    // Before the first conversation was known there is one row, and it is this one's.
+    if (at === null) set({ at: conversationId });
+    else set({ at: conversationId, rows: { ...others, [at]: { tab, extras, files, reader, folder } }, ...(own ?? EMPTY_ROW) });
+  },
   width: savedWidth(),
-  show: (tab) => set({ open: true, ...(tab ? { tab, reader: null } : {}) }),
+  show: (tab) => set({ open: true, ...(tab ? { tab, reader: null, ...withExtra(get().extras, tab) } : {}) }),
   toggle: () => set({ open: !get().open }),
   close: () => set({ open: false }),
-  openReader: (reader) => set({ open: true, reader }),
-  closeReader: () => set({ reader: null }),
+  openReader: (reader) => {
+    const key = readerKey(reader), files = get().files;
+    const has = files.some((f) => readerKey(f) === key);
+    // The same file again keeps its place, and shows what was asked for now (a newer copy of it).
+    set({ open: true, reader, files: has ? files.map((f) => (readerKey(f) === key ? reader : f)) : [...files, reader].slice(-MAX_FILES) });
+  },
+  closeReader: (key) => {
+    const { files, reader } = get();
+    const gone = key ?? (reader ? readerKey(reader) : null);
+    set({ files: files.filter((f) => readerKey(f) !== gone), ...(reader && readerKey(reader) === gone ? { reader: null } : {}) });
+  },
+  closeExtra: (tab) => set({ extras: get().extras.filter((x) => x !== tab),
+    ...(tab === "files" ? { folder: null } : {}), ...(get().tab === tab ? { tab: FALLBACK } : {}) }),
   pendingUrl: null,
-  openUrl: (url) => set({ open: true, tab: "browser", reader: null, pendingUrl: url }),
+  openUrl: (url) => set({ open: true, tab: "browser", reader: null, pendingUrl: url, ...withExtra(get().extras, "browser") }),
   takeUrl: () => { const url = get().pendingUrl; if (url) set({ pendingUrl: null }); return url; },
-  browse: (folder) => set({ open: true, tab: "files", folder, reader: null }),
+  browse: (folder) => set({ open: true, tab: "files", folder, reader: null, ...withExtra(get().extras, "files") }),
   setWidth: (w) => {
     const width = Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, w)));
     try { localStorage.setItem(WIDTH_KEY, String(width)); } catch { /* storage off */ }
@@ -99,7 +149,6 @@ export const useWorkbench = create<WorkbenchState>((set, get) => ({
   expanded: false,
   toggleExpanded: () => set({ expanded: !get().expanded }),
   sides: {},
-  openSides: {},
   sideQuotes: {},
   loadSides: async (parentId) => {
     const asked = new Set((get().sides[parentId] ?? []).map((c) => c.conversation_id));
@@ -120,22 +169,25 @@ export const useWorkbench = create<WorkbenchState>((set, get) => ({
     get().openSide(parentId, id);
     return id;
   },
-  openSide: (parentId, id) => {
-    const open = get().openSides[parentId] ?? [];
-    set({ open: true, tab: id, reader: null,
-      openSides: { ...get().openSides, [parentId]: open.includes(id) ? open : [...open, id] } });
-  },
-  closeSide: (parentId, id) => {
-    const open = (get().openSides[parentId] ?? []).filter((x) => x !== id);
-    set({ openSides: { ...get().openSides, [parentId]: open }, ...(get().tab === id ? { tab: FALLBACK } : {}) });
+  openSide: (_parentId, id) => set({ open: true, tab: id, reader: null }),
+  hideSide: (parentId, id) => {
+    const list = get().sides[parentId] ?? [];
+    const place = list.findIndex((c) => c.conversation_id === id);
+    const chat = list[place];
+    deletedSides.add(id);      // a list landing meanwhile can't bring it back
+    set({ sides: { ...get().sides, [parentId]: list.filter((c) => c.conversation_id !== id) }, ...(get().tab === id ? { tab: FALLBACK } : {}) });
+    return () => {
+      deletedSides.delete(id);
+      const now = (get().sides[parentId] ?? []).filter((c) => c.conversation_id !== id);
+      if (chat) set({ sides: { ...get().sides, [parentId]: [...now.slice(0, place), chat, ...now.slice(place)] } });
+    };
   },
   deleteSide: async (parentId, id) => {
     // Marked before the request, so a list landing while it is on its way can't bring it back; unmarked if it fails.
     deletedSides.add(id);
     try { await sideChatsApi.remove(id); } catch (err) { deletedSides.delete(id); throw err; }
-    get().closeSide(parentId, id);
+    get().hideSide(parentId, id);
     get().setSideQuote(id, null);
-    set({ sides: { ...get().sides, [parentId]: (get().sides[parentId] ?? []).filter((c) => c.conversation_id !== id) } });
   },
   setSideQuote: (id, quote) => {
     const { [id]: _gone, ...rest } = get().sideQuotes;
