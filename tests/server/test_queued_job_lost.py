@@ -10,9 +10,9 @@ import sqlite3
 import time
 from types import SimpleNamespace
 
+import aiosqlite
 import pytest
 from sqlalchemy import select
-from sqlalchemy.dialects.sqlite.aiosqlite import AsyncAdapt_aiosqlite_connection as Driver
 
 from server.db.companion_models import ConversationContext
 from server.db.models import CompanionTask, ProactiveItem, Run, TaskAttempt, TaskRevision
@@ -244,17 +244,17 @@ async def test_a_stop_that_the_database_answers_with_its_own_error_still_ends_th
 
 
 async def test_a_second_stop_as_the_database_connection_closes_hangs_nothing(runs, monkeypatch):  # noqa: F811
-    """There the driver's thread can go without an answer to the job, which then held the line for good."""
+    """There the driver's thread could go without an answer to the job, which then held the line for good."""
     model = _Model({goal: _steps(final="ok") for goal in (GOAL, "The next one")})
     monkeypatch.setattr("server.orchestrator.tool_loop._get_adapter", lambda: model)
-    real, second = Driver._terminate_graceful_close, []
+    real, second = aiosqlite.Connection.stop, []
 
-    async def closing(self):
+    def closing(self):
         if not second:
             second.append(True)
             asyncio.get_running_loop().call_soon(background_jobs.stop, CHAT, job.job_id)
-        await real(self)
-    monkeypatch.setattr(Driver, "_terminate_graceful_close", closing)
+        return real(self)
+    monkeypatch.setattr(aiosqlite.Connection, "stop", closing)
     lock = sqlite3.connect(runs.kw["bind"].url.database, isolation_level=None)
     lock.execute("BEGIN IMMEDIATE")                                             # so the row's write is on its way
     job = await background_jobs.start(CHAT, GOAL, [], outside_seen=False)
