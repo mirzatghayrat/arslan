@@ -559,10 +559,11 @@ async def test_a_part_of_a_new_version_doesnt_move_the_old_line(ws):  # noqa: F8
         assert (await write("s.txt", his))["ok"]
 
 
-async def test_what_a_tool_wrote_stays_read_whatever_part_is_read_next(ws):  # noqa: F811
+@pytest.mark.parametrize("part", [{"limit": 2}, {"offset": 400, "limit": 2}])
+async def test_what_a_tool_wrote_stays_read_whatever_part_is_read_next(ws, part):  # noqa: F811
     with chat():
         assert (await write("new.txt", "".join(LINES)))["ok"]
-        await read("new.txt", offset=400, limit=2)
+        assert "pages_read" in await read("new.txt", **part)
         assert (await write("new.txt", "short\n"))["ok"]
 
 
