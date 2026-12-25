@@ -813,11 +813,11 @@ async def settle(run_id: int) -> None:
 
 
 async def _settle(run_id: int) -> None:
-    from sqlalchemy import func, select
+    from sqlalchemy import func, select, update
 
     from server.db import session as db_session
     from server.db.models import Run, RunStep
-    from server.services import run_registry
+    from server.services import net_policy, run_registry
     shown = []
     async with db_session.AsyncSessionLocal() as db:
         steps = (await db.execute(select(RunStep).where(
@@ -827,6 +827,14 @@ async def _settle(run_id: int) -> None:
             stored = step.ref["unfinished"]
             now = as_now(run_id, stored)
             if now is None or now["state"] != "running":
+                if (task := _own(run_id, stored)) is not None and task.net is not None:
+                    # What it reached since its turn ended. By the row as it is now: an erase meanwhile took the fact,
+                    # and nothing comes back to a step without one.
+                    sites = func.json(json.dumps(net_policy.record_of([task.net.opened])))
+                    await db.execute(update(RunStep).where(
+                        RunStep.id == step.id, func.json_type(RunStep.ref, "$.unfinished") == "object").values(
+                        detail=func.json_set(RunStep.detail, "$.net_reached", sites))
+                        .execution_options(synchronize_session=False))
                 _put(step, now)
             if now:
                 shown.append(now)

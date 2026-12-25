@@ -697,7 +697,10 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
     none). Then the card is this time only, whatever else it would offer: no "In this conversation", no "Always", and
     no stored grant or rule answers it (`once_only`), so only a click on this command's own card lets the write
     happen; and it never joins an identical waiting ask (`never_joined`), so one click runs one command. Its title
-    names the file (`card_purpose.phrase`)."""
+    names the file (`card_purpose.phrase`).
+
+    `mark_only` is False: the gate comes to this card by the command and the settings, never by the turn's mark, which
+    adds only `network` to it."""
     from server.services import card_purpose, permissions, task_service
     net = " It will use the network, this time." if network else ""
     later = {"once_only": True, "conversation_ok": False, "never_joined": True} if run_later else {}
@@ -737,19 +740,19 @@ def _command_request(shell: str, rules: list[str], frame: dict | None, *, ask_al
                                                unsandboxed=unsandboxed),
                                    model_title=old if lang else "", detail=shell,
                                    conversation_ok=False, once_only=True, never_joined=bool(run_later),
-                                   frame=marked(unsandboxed))
+                                   mark_only=False, frame=marked(unsandboxed))
     if ask_all:
         old = f"Run `{shell[:80]}`?{net}"
         return permissions.Request(kind="command", target="text:" + shell, title=plain(old, unsandboxed=unsandboxed),
                                    model_title=old if lang else "",
-                                   detail=shell,
+                                   detail=shell, mark_only=False,
                                    frame=marked(unsandboxed), **later)
     # Marked on the card (a key the web and the phone ignore), so the island never approves a command
     # that would run with no sandbox around it: `rm notes.txt` there is a real delete.
     return permissions.Request(kind="command", target="unsandboxed:*",
                                title=plain(f"Run `{shell[:80]}` outside the sandbox?{net}", unsandboxed=True),
                                model_title=f"Run `{shell[:80]}` outside the sandbox?{net}" if lang else "", detail=shell,
-                               frame=marked(True), **later)
+                               mark_only=False, frame=marked(True), **later)
 
 
 def _paused_clock():

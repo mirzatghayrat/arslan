@@ -528,10 +528,13 @@ class LocalProxy:
         return remote, upstream
 
     @staticmethod
-    async def _judged(run, host: str) -> None:
-        """NET-a: the run's judgement of `host`, before this proxy's own checks (`_open`), which still run after it."""
-        if not await net_policy.admits(run, host):
+    async def _judged(run, host: str) -> str | None:
+        """NET-a: the run's judgement of `host`, before this proxy's own checks (`_open`), which still run after it.
+        Returns what let it through, for the run's record alone (`net_policy.note_reached`)."""
+        why: list[str | None] = []
+        if not await net_policy.admits(run, host, why=why):
             raise _Refused("a site nobody approved", UNREAD_REFUSED if run.unread else OUTSIDE_ONLY)
+        return why[0] if why else None
 
     async def _copy(self, reader, writer, last: list[float]):
         """One direction. `last` is the connection's one idle clock, shared by both directions: a tunnel
@@ -582,9 +585,9 @@ class LocalProxy:
                     raise _Refused("another run's token", NO_TOKEN)    # F1: its token, but not its process
                 if method == "CONNECT":
                     host, port = _authority(target, None)
-                    await self._judged(run, host)
+                    by = await self._judged(run, host)
                     remote, upstream = await self._open(host, port, None)
-                    net_policy.note_reached(run, host)            # beta.4 (item 7): its output came from the network
+                    net_policy.note_reached(run, host, port, by)  # beta.4 (item 7): its output came from the network
                     writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                     await writer.drain()
                     if run.unread:
@@ -606,7 +609,7 @@ class LocalProxy:
                     if url.scheme != "http" or not url.netloc or "@" in url.netloc:
                         raise _Refused("only absolute http:// requests are forwarded")
                     host, port = _authority(url.netloc, 80)
-                    await self._judged(run, host)
+                    by = await self._judged(run, host)
                     named = [h.split(":", 1)[1].strip() for h in headers.split("\r\n") if re.match(r"(?i)host\s*:", h)]
                     if run.unread and (len(named) != 1 or not _same_host(named[0].rsplit(":", 1)[0]
                                                                          if not named[0].startswith("[") else
@@ -623,7 +626,7 @@ class LocalProxy:
                         net_policy.note_closed(run, host, "body")
                         raise
                     remote, upstream = await self._open(host, port, head.encode("latin-1"))
-                    net_policy.note_reached(run, host)            # beta.4 (item 7)
+                    net_policy.note_reached(run, host, port, by)  # beta.4 (item 7)
                     if body is not None:
                         # #1104 review round 2: one request for a command Arslan can't read, then nothing more from
                         # it, whatever the upstream does with Connection: close (no pipelined second Host)

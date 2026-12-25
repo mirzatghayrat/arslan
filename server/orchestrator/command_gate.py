@@ -175,7 +175,7 @@ def _outside_request(command: str, title: str = ""):
     from server.services import permissions
     old = f"Run `{command[:80]}` outside the sandbox?"
     return permissions.Request(kind="outside", target="*", detail=command, title=title or old,
-                               model_title=old if title else "")
+                               model_title=old if title else "", mark_only=False)     # asked for, or routed by its rules
 
 
 async def _outside_grant(conversation_id: str | None, command: str):
@@ -210,6 +210,8 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
     `outside_seen` task's prompt carried in marked) it stays offline, as above with nobody to ask. Nobody is there to
     answer a site's card, and a site the creating turn read but the prompt doesn't name would pass the proxy as unknown.
 
+    Its cards say `mark_only`: without the mark none of this is judged, and none comes.
+
     Returns {"offline": bool, "note": str} or {"refused": model text}."""
     from server.orchestrator import untrusted as _untrusted
     from server.services import approvals, background_jobs, command_sandbox, permissions, task_service, terminal_exec
@@ -229,7 +231,7 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
             kind="network", target="network:*", title=card_purpose.phrase(
                 command, lang=await card_purpose.language(), network=True),
             model_title=f"Let the Shortcut `{command[:80]}` use the network?",
-            detail=command, why=why, conversation_ok=False, once_only=True)
+            detail=command, why=why, conversation_ok=False, once_only=True, mark_only=True)
         if permissions.current_asker() is None:
             return {"refused": await _unattended("", request, conversation_id)}
         decision = await permissions.decide(request, permissions.Context(
@@ -255,7 +257,7 @@ async def _network_after_outside_content(command: str, args: dict, *, sandbox_on
     decision = await permissions.decide(permissions.Request(   # SMART-8: the plain purpose, never `why` (as above)
         kind="network", target="network:*", title=card_purpose.phrase(
             command, lang=await card_purpose.language(), network=True), detail=command,
-        model_title=f"Let `{command[:80]}` use the network?", why=why, conversation_ok=False, once_only=True),
+        model_title=f"Let `{command[:80]}` use the network?", why=why, conversation_ok=False, once_only=True, mark_only=True),
         permissions.Context(conversation_id, job_id=background_jobs._inside_job.get()))
     if decision.allowed:
         return {}

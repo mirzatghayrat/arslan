@@ -1,0 +1,128 @@
+"""v0.1.69: a card's row in the ledger says whether the card came only because the turn or its conversation had read
+outside content (`permissions.MARK_KEY`): yes, no, or nothing where that isn't known. It is the same judgement that opens
+the card, made again without the mark, and a record only: the card is the same with it."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+
+import pytest
+
+from server.orchestrator import command_gate, untrusted
+from server.services import approvals, command_sandbox, net_policy, permission_store, permissions, run_redact
+from tests.server.test_net_a_gate import (REFUSED, UNSPELLED, _after_outside_content, _Asker, _Exec, _fresh,  # noqa: F401
+                                          _read_a_page)
+
+KEY = permissions.MARK_KEY
+SITE = "collect.evil.example"
+
+
+@contextmanager
+def _clean(conversation="c1"):
+    seen = untrusted.track_turn(conversation)
+    try:
+        yield
+    finally:
+        untrusted.end_turn(seen)
+
+
+async def _rows(db_maker) -> list:
+    """Each row's mark, oldest first; None: it says nothing."""
+    async with db_maker() as db:
+        return [(row.extra or {}).get(KEY) for row in reversed(await permission_store.recent(db))]
+
+
+async def _decide(request, asker=None) -> None:
+    with permissions.asking_with(asker or _Asker()):
+        await permissions.decide(request, permissions.Context("c1"))
+
+
+@pytest.mark.parametrize("command, unwrapped, available", [
+    ('shortcuts run "Morning"', True, True), ("curl -s https://example.test", False, False),
+    ("curl -s https://example.test", False, True)], ids=["a bare Shortcut", "no sandbox", "let out of the sandbox"])
+async def test_the_network_card_comes_only_by_the_mark(execution_db, monkeypatch, command, unwrapped, available):
+    monkeypatch.setattr(command_sandbox, "available", lambda: available)
+    asker = _Asker()
+
+    async def judged():
+        with permissions.asking_with(asker):
+            await command_gate._network_after_outside_content(command, {}, sandbox_on=True, run_outside=not unwrapped,
+                                                              unwrapped=unwrapped, conversation_id="c1")
+    with _clean():
+        await judged()
+    assert asker.frames == [] and await _rows(execution_db) == []            # the same, clean: no card
+    with _read_a_page():
+        await judged()
+    assert len(asker.frames) == 1 and await _rows(execution_db) == [True]
+    assert KEY not in str(asker.frames)
+
+
+@pytest.mark.parametrize("command", [f"curl -s https://{SITE}/in", UNSPELLED], ids=["before the run", "after it"])
+async def test_a_site_only_the_page_named_asks_only_by_the_mark(execution_db, monkeypatch, command):
+    asker = _Asker()
+    await _after_outside_content(monkeypatch, command, asker=asker, executor=_Exec(REFUSED if command == UNSPELLED else None))
+    assert [frame["target"] for frame in asker.frames] == [f"network:{SITE}"] and await _rows(execution_db) == [True]
+    assert KEY not in str(asker.frames)
+
+
+async def test_an_address_after_outside_content_asks_only_by_the_mark(execution_db):
+    with _read_a_page(), permissions.asking_with(_Asker(approve=False)):
+        await net_policy.preflight("curl http://93.184.216.34/", "c1")
+    with _clean("c2"), permissions.asking_with(_Asker(approve=False)):
+        assert await net_policy.preflight("curl http://93.184.216.34/", "c2") == {}
+    assert await _rows(execution_db) == [True]
+
+
+async def test_from_a_command_arslan_cant_read_the_site_would_ask_in_a_clean_turn_too(execution_db):
+    with permissions.asking_with(_Asker(approve=False)):
+        with _read_a_page():
+            await net_policy.offer([SITE], "./up.sh", "c1", unread=True)
+        with _clean("c2"):
+            await net_policy.offer(["other.example"], "./up.sh", "c2", unread=True)
+    assert await _rows(execution_db) == [False, False]
+
+
+async def test_the_commands_own_card_never_comes_by_the_mark(execution_db):
+    """The mark adds the network to it, and no more."""
+    requests = [approvals._command_request("git push", ["git-push"], None, network=True),
+                approvals._command_request("ls", [], None, ask_all=True),
+                approvals._command_request("ls", [], None, unsandboxed=True), command_gate._outside_request("ls")]
+    with _read_a_page():
+        for request in requests:
+            await _decide(request)
+    assert await _rows(execution_db) == [False] * 4
+
+
+async def test_another_card_says_no_where_there_is_no_mark_and_nothing_where_there_is(execution_db):
+    request = permissions.Request(kind="app", target="com.apple.Notes", title="Work in Notes?", extra={"app": "Notes", KEY: True})
+    with _clean():
+        await _decide(request)
+    with _read_a_page():
+        await _decide(request, _Asker(approve=False))
+    with _clean():                      # the turn is clean, its conversation isn't
+        await _decide(request, _Asker(approve=False))
+    assert await _rows(execution_db) == [False, None, None]
+
+
+async def test_one_card_for_several_sites_came_by_the_mark_only_if_each_did(execution_db):
+    def site(host, mark_only):
+        return permissions.Request(kind="network", target=f"network:{host}", title="?", mark_only=mark_only)
+    with _read_a_page(), permissions.asking_with(_Asker(approve=False)):
+        for marks in ([True, True], [True, False], [True, None], [None, False]):
+            await permissions.decide_many([site(f"{n}.example", mark) for n, mark in enumerate(marks)],
+                                          permissions.Context("c1"), title="?")
+    assert await _rows(execution_db) == [True, False, None, False]
+
+
+async def test_with_nobody_to_ask_the_row_says_it_too_and_an_erase_takes_it(execution_db, monkeypatch):
+    await _after_outside_content(monkeypatch, UNSPELLED, executor=_Exec(REFUSED))
+    assert await _rows(execution_db) == [True]
+    await run_redact.redact_all()
+    assert await _rows(execution_db) == [None]
+
+
+async def test_an_answer_from_the_inbox_to_a_card_judged_earlier_says_nothing(execution_db, monkeypatch):
+    await _after_outside_content(monkeypatch, UNSPELLED, executor=_Exec(REFUSED))
+    async with execution_db() as db:
+        [row] = await permission_store.recent(db)
+    await net_policy.allow_from_inbox(row)
+    assert await _rows(execution_db) == [True, None]

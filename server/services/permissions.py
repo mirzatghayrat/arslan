@@ -163,6 +163,9 @@ _TARGET_MAX = 20_000
 #: card would have offered "Always" (§A4). The Inbox's "Always allow" stores exactly this set,
 #: never a kind or target a client names (`always_from`), and lists it first (`always`).
 ALWAYS_KEY = "always"
+#: v0.1.69: reserved too. Whether this card came only because the turn or its conversation had read outside content
+#: (`Request.mark_only`): true, false, or no key where it isn't known. For counting; nothing decides by it.
+MARK_KEY = "mark_only"
 
 _EXPIRED = ("Nobody answered the card for {title} in {minutes} minutes. This is NOT a refusal. Don't "
             "retry it in this turn. Finish what you can and tell the user what is waiting.")
@@ -219,6 +222,10 @@ class Request:
     #: What the ledger keeps in place of `detail` when no card was shown (nobody to ask, or the person is away): for a
     #: write to a credential file, its path and size, since nobody needs the text then. "" → `detail`.
     unseen_detail: str = ""
+    #: v0.1.69: whether what opens this card, judged again without the turn's and the conversation's mark of having read
+    #: outside content, would not have opened it. Said by the code that judged; None: it didn't say. A record
+    #: (`MARK_KEY`): neither the card nor its answer depends on it.
+    mark_only: bool | None = None
 
     @property
     def title_for_model(self) -> str:
@@ -233,6 +240,7 @@ class Context:
     task_id: str | None = None  # the turn or job "for this task" covers; filled when empty
     surface: str = "chat"
     user_request: str = ""      # the user's latest words (trusted), for the reviewer (PR 7)
+    unmarked: bool = False      # neither the turn nor its conversation had read outside content; filled (`_filled`)
 
 
 @dataclass(frozen=True)
@@ -365,6 +373,7 @@ async def decide_many(reqs: list[Request], ctx: Context, *, title: str, why: str
             conversation_ok=all(r.conversation_ok for r in shown),
             conversation_only=all(r.conversation_only for r in shown),
             extra={"items": [r.extra for r in shown]},
+            mark_only=False if any(r.mark_only is False for r in shown) else all(r.mark_only for r in shown) or None,
             # The card says every label; each rule keeps its own.
             remember_as=tuple((r.kind, r.target, r.always_label) for r in shown),
             grant_as=tuple((r.kind, r.target) for r in shown))
@@ -731,7 +740,9 @@ def _done(decision: Decision) -> Decision:
 
 
 def _filled(ctx: Context) -> Context:
-    from server.services import personal_context
+    from server.orchestrator import untrusted
+    from server.services import net_policy, personal_context
+    ctx = replace(ctx, unmarked=not (untrusted.external_seen() or net_policy.outside_seen(ctx.conversation_id)))
     current = personal_context.current()
     if current is None:
         return replace(ctx, task_id=ctx.task_id or ctx.job_id)
@@ -1244,9 +1255,11 @@ async def _record_in(db, req: Request, ctx: Context, mode: str, decision: Decisi
     is what the Inbox lists (`permission_store.NOT_ASKED`)."""
     # The reserved key is the server's alone: a caller's `extra` never supplies an "Always" set,
     # and the set is kept whole, outside the 1 KB cut of the rest.
-    extra = {k: v for k, v in (_extra(req.extra) or {}).items() if k != ALWAYS_KEY}
+    extra = {k: v for k, v in (_extra(req.extra) or {}).items() if k not in (ALWAYS_KEY, MARK_KEY)}
     if always:
         extra[ALWAYS_KEY] = always
+    if req.mark_only is not None or ctx.unmarked:       # with no mark there is, no card can come from one
+        extra[MARK_KEY] = bool(req.mark_only) and not ctx.unmarked
     detail = (req.unseen_detail or req.detail) if away or decision.by == "policy" else req.detail
     run_id = str(ctx.run_id) if ctx.run_id is not None else None
     texts = {"target": req.target[:_TARGET_MAX], "detail": detail[:500], "extra": extra or None}
