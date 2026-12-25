@@ -163,9 +163,10 @@ def offline_stable_contract(monkeypatch, tmp_path_factory):
 # The aiosqlite teardown guard is installed at import time rather than in a
 # fixture: the race it addresses happens BETWEEN tests, when no fixture is
 # active. It counts what it catches; see the terminal summary hook below.
-from tests.server import aiosqlite_guard  # noqa: E402
+from tests.server import aiosqlite_guard, command_ends  # noqa: E402
 
 aiosqlite_guard.install()
+command_ends.install()
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):

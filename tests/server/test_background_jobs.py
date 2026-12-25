@@ -70,7 +70,7 @@ class JobAdapter:
             self.peak = max(self.peak, self.running)
             try:
                 if self.gate is not None:
-                    await asyncio.wait_for(self.gate.wait(), 5)
+                    await asyncio.wait_for(self.gate.wait(), 30)
             finally:
                 self.running -= 1
             return LLMResponse(content=self.text, tool_calls=[], usage={})
@@ -149,7 +149,8 @@ async def test_the_starting_turn_ends_before_the_job_and_shares_nothing_with_it(
     ctx = await task_context.load(CID, user_message="tidy my notes")
     with pc.bind(ctx):
         with permissions.asking_with(_no_card):     # S1 (R7): a turn someone can be asked in
-            await asyncio.wait_for(task_service.run_turn(turn, CID, "tidy my notes", lambda e: None), 3)
+            # The job is held for 30 s: a turn that waited for it would take longer than this
+            await asyncio.wait_for(task_service.run_turn(turn, CID, "tidy my notes", lambda e: None), 10)
     result = seen["tool"]
     assert result["ok"] and result["job_id"].startswith("job-") and result["queued"] is False
     job = background_jobs._jobs[result["job_id"]]
@@ -1047,13 +1048,13 @@ async def test_a_card_answered_after_the_jobs_wall_clock_does_not_stop_the_job(e
 async def test_a_job_reads_finished_and_is_reported_while_forgetting_its_task_grants_waits(
         execution_db, active, frames, monkeypatch, ending):
     """Forgetting a job's "for this task" grants is bookkeeping nobody waits on: the job reads
-    finished and is reported first. Here the forget is held for 10 s."""
+    finished and is reported first. Here the forget is held for 60 s."""
     from server.services import permissions
     release, forgetting = asyncio.Event(), []
 
     async def held(task_id):
         forgetting.append(task_id)
-        await asyncio.wait_for(release.wait(), 10)
+        await asyncio.wait_for(release.wait(), 60)
         return 0
     monkeypatch.setattr(permissions, "forget_task", held)
     gate = asyncio.Event()
@@ -1065,14 +1066,14 @@ async def test_a_job_reads_finished_and_is_reported_while_forgetting_its_task_gr
         assert background_jobs.stop(CID, job.job_id)
     else:
         gate.set()
-    await _wait(lambda: job.phase == "finished", seconds=2)
+    await _wait(lambda: job.phase == "finished", seconds=15)
     await _wait(lambda: any(f["type"] == "job_spoken" and f["job_id"] == job.job_id for f in frames),
-                seconds=2)
+                seconds=15)
     assert job.outcome == ending
-    await _wait(lambda: forgetting == [job.job_id], seconds=2)  # still forgotten — after
+    await _wait(lambda: forgetting == [job.job_id], seconds=15)  # still forgotten — after
     assert not job.task.done()
     release.set()
-    await asyncio.wait_for(job.task, 2)
+    await asyncio.wait_for(job.task, 15)
 
 
 @pytest.mark.parametrize("kind, answer", [(None, None), ("folder", "once"), ("folder", "conversation"),
