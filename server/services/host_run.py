@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
-from arslan.aio import uncut
+from arslan.aio import first_step, uncut
 from arslan.llm import usage_sink
 from arslan.execution_budget import BudgetExceeded, governed, wall_clock_expired
 from server.orchestrator import run_trace
@@ -188,6 +188,8 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
             task = asyncio.create_task(run())
             # A background job (announce=False) is not the chat's turn: never replayed on reconnect.
             run_registry.register(recorder.run_id, conversation_id, task, recorder=recorder, replay=announce)
+            if stopped:
+                await first_step()
             try:
                 return await task
             except asyncio.CancelledError:

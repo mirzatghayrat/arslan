@@ -77,6 +77,13 @@ async def uncut(work: Awaitable[T]) -> tuple[T, bool]:
     return task.result(), stopped
 
 
+async def first_step() -> None:
+    """A task the caller made just now takes its first step, and no stop of the caller keeps it from that: for one that only
+    writes an end. The caller awaits it next, so a scope that cancels on every turn of the loop (anyio's) reaches it then."""
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.sleep(0)
+
+
 async def _past_the_limit(task: asyncio.Future, dispose) -> Any:
     if not task.done():
         task.cancel()

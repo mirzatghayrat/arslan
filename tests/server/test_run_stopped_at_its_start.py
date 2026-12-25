@@ -5,9 +5,11 @@ Nothing here waits for a clock. Every task made while a run starts counts its st
 and the stop lands at the end of the n-th, for every n until the run's own work has begun. Two starts go by first: what
 they leave ready (compiled SQL, a connection) takes steps that the counted ones then don't have."""
 import asyncio
+import contextlib
 import itertools
 from collections.abc import Coroutine
 
+import anyio
 import pytest
 from sqlalchemy import select
 
@@ -16,7 +18,7 @@ from arslan.companion.contracts import TaskSpec
 from server.db.models import CompanionTask, Run
 from server.orchestrator import arslan
 from server.services import (background_jobs, background_tasks, checkpoints, host_run, personal_context, run_registry, run_temp,
-                             task_service, temporary_turn)
+                             sub_sessions, task_service, temporary_turn)
 from server.services.task_repository import TaskError, repository
 
 pytestmark = pytest.mark.asyncio
@@ -60,24 +62,31 @@ def left(monkeypatch):
 
 
 async def _started(turn, conversation: str, step: int, stop, times: int = 1):
-    """`turn(emit, body)` in a task, `stop(task, clocks)` at the end of its `step`-th step and at the next `times - 1`.
+    """`turn(emit, body)` in a task and an anyio scope, `stop(task, clocks, conversation, scope)` at the end of its `step`-th
+    step and at the next `times - 1`.
     Returns the task, the frames, whether the stop landed at all, and whether the run's own work began."""
     loop, frames, clocks, count, landed, began = asyncio.get_running_loop(), [], set(), itertools.count(1), [], []
+    scope = anyio.CancelScope()
 
     async def body(_emit):
         began.append(True)
         await asyncio.Event().wait()
 
+    async def scoped():
+        with scope:
+            return await turn(frames.append, body)
+
     def stepped() -> None:
+        assert loop.time() < until, f"stopped at step {step}, it goes round for ever"       # raised in the task: it ends
         clocks.update(clock.timeout for clock in execution_budget._clocks.get())
-        if len(landed) < times and next(count) >= step and (landed or not began) and stop(task, clocks, conversation):
+        if len(landed) < times and next(count) >= step and (landed or not began) and stop(task, clocks, conversation, scope):
             landed.append(True)
     loop.set_task_factory(lambda loop, coro, **kw: asyncio.Task(_Counted(coro, stepped), loop=loop, **kw))
-    task = asyncio.Task(_Counted(turn(frames.append, body), stepped), loop=loop)
     until = loop.time() + 10
+    task = asyncio.Task(_Counted(scoped(), stepped), loop=loop)
     try:
         while not task.done() and (landed or not began):
-            assert loop.time() < until, f"stopped at step {step}, it never ended"
+            assert loop.time() < until + 1, f"stopped at step {step}, it never ended"
             await asyncio.wait({task}, timeout=0.01)
     finally:
         loop.set_task_factory(None)
@@ -87,18 +96,24 @@ async def _started(turn, conversation: str, step: int, stop, times: int = 1):
     return task, frames, bool(landed), began
 
 
-def _his_stop(task, _clocks, _conversation) -> bool:
+def _his_stop(task, *_) -> bool:
     return task.cancel()
 
 
-def _the_limit(_task, clocks, _conversation) -> bool:
+def _the_limit(_task, clocks, *_) -> bool:
     for clock in clocks:
         clock.reschedule(asyncio.get_running_loop().time())
     return bool(clocks)
 
 
-def _the_runs_stop(_task, _clocks, conversation) -> bool:
+def _the_runs_stop(_task, _clocks, conversation, _scope) -> bool:
     return any([run_registry.cancel(run_id) for run_id in run_registry.active_for(conversation)])
+
+
+def _his_window_closes(_task, _clocks, _conversation, scope) -> bool:
+    """A cancelled scope cancels again on every turn of the loop until its task is out of it."""
+    scope.cancel()
+    return True
 
 
 async def _runs(db, conversation: str) -> list[Run]:
@@ -122,6 +137,7 @@ async def _in_a_task(conversation, emit, body):
     (_his_stop, 1, (asyncio.CancelledError,), "cancelled", None),
     (_his_stop, 2, (asyncio.CancelledError,), "cancelled", None),
     (_the_runs_stop, 1, (type(None),), "cancelled", None),
+    (_his_window_closes, 1, (type(None),), "cancelled", None),
     (_the_limit, 1, (TimeoutError, execution_budget.BudgetExceeded), "failed", "task_budget_exhausted")])
 @pytest.mark.parametrize("way", [_alone, _in_a_task])
 async def test_wherever_a_stop_lands_in_a_runs_start_its_row_gets_its_end(execution_db, left, way, stop, times, ends, status,
@@ -142,9 +158,12 @@ async def test_wherever_a_stop_lands_in_a_runs_start_its_row_gets_its_end(execut
         for run in await _runs(execution_db, conversation):
             rows += 1
             assert (run.status, run.error_text, run.ended_at is not None) == (status, error, True), where
+            if stop is _his_window_closes:          # nobody is there to be told, and what comes after the row may be cut
+                continue
             assert [e["run_id"] for e in frames if e["type"] == "run_cancelled"] == [run.id], where
             assert all(told == [run.id] for told in left.values()), (where, left)
-        assert stop is _the_limit or not began, f"{where}, its work began"      # a limit's cancel comes a turn later
+        # a limit's cancel, and a scope's, comes a turn later
+        assert stop in (_the_limit, _his_window_closes) or not began, f"{where}, its work began"
         assert not run_registry.active_for(conversation), where
     assert rows > 1 and step > 5, "no stop landed after the row was there"
 
@@ -244,6 +263,7 @@ HOST, GOAL = {"kind": "host"}, {"kind": "background", "goal": True}
 
 
 @pytest.mark.parametrize("stop,ends", [(_his_stop, ("cancelled", "user_cancelled")),
+                                       (_his_window_closes, ("cancelled", "user_cancelled")),
                                        (_the_limit, ("waiting_user", "task_budget_exhausted"))])
 @pytest.mark.parametrize("way,before", [(_a_turn, None), (_a_resumed_turn, HOST), (_a_resumed_entry, HOST), (_a_started_goal, GOAL)])
 async def test_wherever_a_stop_lands_in_a_tasks_start_the_next_turn_is_accepted(execution_db, monkeypatch, way, before, stop, ends):
@@ -265,6 +285,8 @@ async def test_wherever_a_stop_lands_in_a_tasks_start_the_next_turn_is_accepted(
             continue
         if not landed:
             break
+        if stop is _his_window_closes and task_service._KEPT:       # what writes the end outlives a turn cancelled so
+            await asyncio.wait(set(task_service._KEPT))
         async with execution_db() as db:
             now = (await db.execute(select(CompanionTask.phase, CompanionTask.pause_reason).where(
                 CompanionTask.conversation_id == conversation))).all()
@@ -280,6 +302,64 @@ async def test_wherever_a_stop_lands_in_a_tasks_start_the_next_turn_is_accepted(
             assert await task_service.run_turn(lambda cid, message, sink: host_run.execute(cid, message, sink, fine),
                                                conversation, "And now?", lambda _event: None) == "fine", where
     assert ended > 5 and step > 20, "no stop landed after the row was there"
+
+
+async def test_a_limit_that_comes_as_the_turn_has_ended_waiting_is_said_as_the_limit(execution_db, monkeypatch):
+    """The turn asked the user something and its end is written: the clock then runs out, and the row stays as it is."""
+    clocks = []
+
+    @contextlib.asynccontextmanager
+    async def then_the_limit():
+        async with repository() as repo:
+            yield repo
+            ended = clocks and (await repo.get("task-c")).phase == "waiting_user"
+        if ended:                                       # committed
+            clocks.pop().timeout.reschedule(asyncio.get_running_loop().time())
+            await asyncio.Event().wait()
+    monkeypatch.setattr(task_service, "repository", then_the_limit)
+
+    async def turn():
+        async def asks(_emit):
+            clocks.extend(execution_budget._clocks.get()[:1])
+            task_service.current().pause_reason = "task_input_required"
+            return "Which one?"
+        return await _in_a_task("c", lambda _event: None, asks)
+    with pytest.raises((TimeoutError, execution_budget.BudgetExceeded)):
+        await execution_budget.governed(turn)()
+    async with execution_db() as db:
+        assert (await db.execute(select(CompanionTask.phase, CompanionTask.pause_reason))).all() == [
+            ("waiting_user", "task_input_required")]
+
+
+async def test_a_resume_that_cannot_read_what_was_asked_starts_nothing(execution_db, monkeypatch):
+    row = await _waiting("c", HOST)
+
+    async def unread(*_args):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(task_service, "_asked_in", unread)
+    with pytest.raises(RuntimeError):
+        await task_service.resume_turn(row.id, row.version, "c", lambda _event: None)
+    async with execution_db() as db:
+        assert (await db.execute(select(CompanionTask.phase, CompanionTask.version))).all() == [("waiting_user", row.version)]
+
+
+async def test_a_delete_waits_for_a_run_it_stopped_before_its_first_step(execution_db, monkeypatch):
+    tee, deletes = host_run.run_recorder.RunRecorder.tee, []
+
+    async def delete():
+        await sub_sessions._stop_for_delete(["c"], None, None)
+        return run_registry.active_for("c")
+
+    def then_deleted(self, emit):               # in line before the run's own task, which is made right after this
+        deletes.append(asyncio.create_task(delete()))
+        return tee(self, emit)
+    monkeypatch.setattr(host_run.run_recorder.RunRecorder, "tee", then_deleted)
+
+    async def body(_emit):
+        raise AssertionError("the work of a stopped run began")
+    assert await host_run.execute("c", "question", lambda _event: None, body) is None
+    assert await deletes[0] == []
+    assert [run.status for run in await _runs(execution_db, "c")] == ["cancelled"]
 
 
 async def test_a_job_stopped_before_its_first_step_ends_as_stopped(execution_db, monkeypatch):

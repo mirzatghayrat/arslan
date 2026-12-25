@@ -20,7 +20,7 @@ from dataclasses import asdict, replace
 from sqlalchemy import func, select
 
 from arslan import execution_checkpoint
-from arslan.aio import uncut
+from arslan.aio import first_step, uncut
 from arslan.companion.action_policy import ACCOUNT_ACTION_EFFECTS
 from arslan.companion.contracts import ResourceRef, TaskSpec
 from arslan.execution_budget import Budget, BudgetExceeded, current as current_budget, run_budget, scope
@@ -1432,9 +1432,10 @@ async def _record_cancel(task_id: str) -> dict:
         try:
             async with repository() as repo:
                 row = await repo.get(task_id)
-                if row.phase in {"succeeded", "failed", "cancelled"} or (attempt > 1 and row.phase == "waiting_user"):
+                limit = wall_clock_expired()   # a clock around the turn, not the user: recorded as its own clock's end is
+                if row.phase in {"succeeded", "failed", "cancelled"} or (row.phase == "waiting_user" and (attempt > 1 or limit)):
                     return await repo.present(row)
-                if wall_clock_expired():       # a clock around the turn, not the user: recorded as its own clock's end is
+                if limit:
                     return await repo.finish(task_id, row.attempt_id, phase="waiting_user", reason="task_budget_exhausted")
                 return await repo.cancel(task_id)
         except TaskError as exc:
@@ -1485,6 +1486,8 @@ async def _launch(value, emit, body, *, stopped=False, progress=None, context=No
         while True:
             child = asyncio.create_task(run())
             _active[task_id] = child
+            if stopped:
+                await first_step()
             try:
                 return await child
             except asyncio.CancelledError:
@@ -1791,12 +1794,14 @@ async def resume_turn(task_id: str, expected_version: int, conversation_id: str,
     from server.orchestrator import arslan, untrusted
     from server.services import task_context
     ctx = await task_context.load(conversation_id)
-    (value, progress, ctx, _), stopped = await uncut(prepare_resume(task_id, expected_version, conversation_id, ctx))
-    spec = TaskSpec.model_validate(value["spec"])
+    async with repository() as repo:                  # before the attempt: nothing may fail between its start and `_launch`
+        spec = await repo.spec(await repo.get(task_id))
+    asked, files = await _asked_in(task_id)
+    words = "" if spec.instruction == ONLY_FILES else arslan.split_files(spec.instruction)[0]
+    (value, progress, ctx, _), stopped = await uncut(prepare_resume(task_id, expected_version, conversation_id, ctx,
+                                                                    instruction=spec.instruction))
     # Retrieval can use the original task text without recreating its old
     # explicit-save authority. load() above intentionally received no user text.
-    (asked, files), late = await uncut(_asked_in(task_id))
-    words = "" if spec.instruction == ONLY_FILES else arslan.split_files(spec.instruction)[0]
     ctx = replace(ctx, query=words, asked_message_id=asked)
     # Reference-only recovery: never treat a prior model's output as fresh user
     # authority. Already-completed writes are also fenced in the action journal.
@@ -1813,7 +1818,7 @@ async def resume_turn(task_id: str, expected_version: int, conversation_id: str,
     # attempt records the sites it names in the task's conversation, from the saved checkpoint, so a restart that
     # emptied the record (it lives in memory) leaves none of them unknown.
     with untrusted.carried(True, text=progress.model_dump_json()):
-        return await _launch(value, emit, body, stopped=stopped or late, progress=progress, context=ctx)
+        return await _launch(value, emit, body, stopped=stopped, progress=progress, context=ctx)
 
 
 async def progress_for_current(run_id: int | None = None) -> dict:
