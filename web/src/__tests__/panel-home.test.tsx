@@ -61,6 +61,43 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 const turn = (run_id: number, paths: string[], undone = false, at = "2026-10-30T09:31:00Z") => ({ run_id, at, undone,
   paths: paths.map((path) => ({ folder: "~/Arslan", path, kind: "edited" as const })) });
 
+describe("the working folder's name", () => {
+  const PROJECT = { id: "p1", name: "Garden" };
+  const offered = async () => {
+    fireEvent.click(screen.getByTestId("workbench-add"));
+    const name = screen.getByTestId("workbench-add-files").textContent;
+    fireEvent.click(screen.getByTestId("workbench-add"));
+    return name;
+  };
+  const inPanel = (conversationId: string) => <Workbench conversationId={conversationId} taskId={null} temporary={false} configs={[cfg]} />;
+
+  it("is the project's when the folder is the project's own, in the menu and on its tab", async () => {
+    files.home.mockResolvedValue({ path: "~/Garden", project: PROJECT, own: true });
+    useWorkbench.getState().show();
+    mount();
+    await waitFor(async () => expect(await offered()).toBe("\u2068Garden\u2069"));
+    act(() => { useWorkbench.getState().show("files"); });
+    expect(screen.getByTestId("workbench-tab-files")).toHaveAccessibleName("\u2068Garden\u2069");
+  });
+
+  it.each([["shared", { own: false }], ["not said, by an older server", {}]])("is just the folder when whose it is is %s", async (_n, extra) => {
+    files.home.mockResolvedValue({ path: "~/Arslan", project: PROJECT, ...extra });
+    useWorkbench.getState().show();
+    mount();
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(await offered()).toBe("workbench.folder");
+  });
+
+  it("is never another conversation's, not even while its own is on the way", async () => {
+    files.home.mockImplementation((id: string) => (id === "c1" ? Promise.resolve({ path: "~/Garden", project: PROJECT, own: true }) : new Promise(() => {})));
+    useWorkbench.getState().show();
+    const { rerender } = render(inPanel("c1"));
+    await waitFor(async () => expect(await offered()).toBe("\u2068Garden\u2069"));
+    rerender(inPanel("c2"));
+    expect(await offered()).toBe("workbench.folder");
+  });
+});
+
 describe("the page", () => {
   it("is the first tab and the one shown when the panel opens", async () => {
     useWorkbench.getState().show();

@@ -33,9 +33,9 @@ export interface Tab {
 }
 
 /** The row's tabs in their order: the two pages that are always there, then what was opened, files, side chats. */
-export function useTabs({ page, running, extras, files, reader, sides, on }: {
+export function useTabs({ page, running, folder, extras, files, reader, sides, on }: {
   /** The page or tab shown; null while a file is. */
-  page: string | null; running: number; extras: ExtraTab[]; files: ReaderSource[]; reader: ReaderSource | null;
+  page: string | null; running: number; folder: string; extras: ExtraTab[]; files: ReaderSource[]; reader: ReaderSource | null;
   sides: { id: SideTab; label: string }[];
   on: { page: (tab: PageTab | ExtraTab) => void; closeExtra: (tab: ExtraTab) => void; file: (s: ReaderSource) => void;
     closeFile: (key: string) => void; side: (id: SideTab) => void; closeSide: (id: SideTab) => void };
@@ -45,7 +45,7 @@ export function useTabs({ page, running, extras, files, reader, sides, on }: {
   const closeOf = (name: string) => t("workbench.closeTab", { name });
   const shown = reader ? readerKey(reader) : null;
   const extra: Record<ExtraTab, { name: string; icon: ReactNode }> = {
-    files: { name: t("workbench.folder"), icon: <Folder {...icon} /> }, browser: { name: t("workbench.browser"), icon: <Globe {...icon} /> },
+    files: { name: folder, icon: <Folder {...icon} /> }, browser: { name: t("workbench.browser"), icon: <Globe {...icon} /> },
     made: { name: t("panelHome.made"), icon: <LayoutGrid {...icon} /> }, changes: { name: t("panelHome.changed"), icon: <History {...icon} /> } };
   return [
     { id: "overview", name: t("workbench.here"), icon: <FileText {...icon} />, on: page === "overview", show: () => on.page("overview") },

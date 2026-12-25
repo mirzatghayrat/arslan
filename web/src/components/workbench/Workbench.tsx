@@ -9,6 +9,7 @@ import { OPEN_ARTIFACT, validArtifact } from "../../lib/workDock";
 import { useArslanStore } from "../../stores/arslanStore";
 import { MAX_WIDTH, MIN_WIDTH, READER_WIDTH, isSideTab, readerKey, useWorkbench, type SideTab } from "../../stores/workbenchStore";
 import { deleteWithUndo, toast } from "../kit";
+import { isolate } from "../../lib/outsideText";
 import SideChatTab from "./SideChatTab";
 import AddMenu from "./AddMenu";
 import WorkbenchTabs, { useTabs } from "./WorkbenchTabs";
@@ -24,6 +25,8 @@ import DiffReader from "./DiffReader";
 import Reader from "./Reader";
 
 const EMPTY: never[] = [];
+interface Home { of?: string; path: string | null; project: { id: string; name: string } | null; own?: boolean }
+const NO_HOME: Home = { path: null, project: null };
 const iconButton = "rounded-md p-1.5 text-muted-foreground hover:bg-foreground/5 disabled:opacity-40";
 const REFRESH_MS = 10_000;
 const JOBS_MS = 5_000;
@@ -90,7 +93,10 @@ export default function Workbench({ conversationId, taskId, temporary, configs =
   // Kept with the conversation they were asked for, so another one's files are never drawn here.
   const [filesFor, setFilesFor] = useState<{ id: string; files: ConversationFile[] } | null>(null);
   const filesReady = filesFor?.id === conversationId, files = filesReady ? filesFor.files : EMPTY;
-  const [home, setHome] = useState<{ path: string | null; project: { id: string; name: string } | null }>({ path: null, project: null });
+  const [asked, setHome] = useState<Home>(NO_HOME);
+  const home = asked.of === conversationId ? asked : NO_HOME;      // never another conversation's folder, however late the answer
+  // The project's name only when the folder is the project's own: one it shares, or an older server's answer, is just "Folder".
+  const folderName = home.own && home.project ? isolate(home.project.name) : t("workbench.folder");
 
   // A file card or ArtifactDownloads "preview" opens the delivered file in the reader.
   useEffect(() => {
@@ -102,7 +108,7 @@ export default function Workbench({ conversationId, taskId, temporary, configs =
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    filesApi.home(conversationId).then((h) => { if (alive) setHome(h); }).catch(() => {});
+    filesApi.home(conversationId).then((h) => { if (alive) setHome({ ...h, of: conversationId }); }).catch(() => {});
     const load = () => filesApi.conversationFiles(conversationId).then((r) => { if (alive) setFilesFor({ id: conversationId, files: r.files }); })
       .catch(() => { if (alive) setFilesFor((last) => (last?.id === conversationId ? last : { id: conversationId, files: [] })); });
     void load();
@@ -152,7 +158,7 @@ export default function Workbench({ conversationId, taskId, temporary, configs =
     const desired = window.innerWidth - clientX;
     setWidth(containerWidth > 0 ? clampWorkbenchWidth(desired, containerWidth) : desired);
   });
-  const tabs = useTabs({ page: reader ? null : shownTab, running: runningCount(jobs, tasks), extras, files: openFiles, reader,
+  const tabs = useTabs({ page: reader ? null : shownTab, running: runningCount(jobs, tasks), folder: folderName, extras, files: openFiles, reader,
     sides: sides.map((c, i) => ({ id: c.conversation_id as SideTab, label: sideName(t, numbers?.[c.conversation_id] ?? i + 1) })),
     on: { page: show, closeExtra, file: openReader, closeFile: closeReader, side: (id) => useWorkbench.getState().openSide(conversationId, id), closeSide } });
   // Which way the last change went along the row; kept in state so a render in between does not turn it round.
@@ -186,7 +192,7 @@ export default function Workbench({ conversationId, taskId, temporary, configs =
       <header className="flex items-center justify-between gap-2 px-2.5 py-2">
         <WorkbenchTabs tabs={tabs} />
         <span className="flex shrink-0 items-center">
-          <AddMenu onSide={temporary ? undefined : startBlank} starting={starting} />
+          <AddMenu folder={folderName} onSide={temporary ? undefined : startBlank} starting={starting} />
           <button type="button" aria-label={t(expanded ? "sideChat.collapse" : "sideChat.expand")} title={t(expanded ? "sideChat.collapse" : "sideChat.expand")}
             aria-pressed={expanded} data-testid="workbench-expand" onClick={toggleExpanded} className={iconButton}>
             {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
