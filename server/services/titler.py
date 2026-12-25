@@ -59,8 +59,8 @@ async def _adapter(conversation_id: str | None):
 
 
 async def _with_pictures(text: str, conversation_id: str | None) -> str:
-    """The words, plus the window's lines for the pictures the conversation's first message came with (names only)
-    and a sentence saying they are not shown here. Unchanged when it had none or cannot be read."""
+    """The words, plus a sentence saying how many pictures the conversation's first message came with, not shown
+    here. Unchanged when it had none or cannot be read."""
     if not conversation_id:
         return text
     try:
@@ -109,6 +109,7 @@ async def generate_title(first_message: str, conversation_id: str | None = None)
 
     Returns a cleaned string — never raises.
     """
+    from server.orchestrator.arslan import later_texts
     from server.orchestrator.turn_context import users_words
     first_message = str(users_words(first_message)).strip()
     if conversation_id:
@@ -125,7 +126,7 @@ async def generate_title(first_message: str, conversation_id: str | None = None)
 
         async with usage_ledger.scope("titler", conversation_id, run_id=await _first_run(conversation_id)):
             adapter = await _adapter(conversation_id)
-            response = await adapter.chat(_SYSTEM, await _with_pictures(first_message, conversation_id))
+            response = await adapter.chat(_SYSTEM, await _with_pictures((await later_texts([first_message], []))[0], conversation_id))
         content = response.content
         if not content or not content.strip():
             return _fallback(first_message)

@@ -66,13 +66,14 @@ def split(text: str | None) -> list[tuple[str, bool]]:
 
 
 async def _this_turns_message(conversation_id: str | None, message_id: int | None) -> tuple[str, str | None]:
-    """(its text, where it was typed), by the id the turn stored it under: a steer is a newer row, and a resumed task has
+    """(what the user typed of it, where), by the id the turn stored it under: a steer is a newer row, and a resumed task has
     no message of its own."""
+    from server.orchestrator.arslan import typed_text
     async with db_session.AsyncSessionLocal() as db:
         row = (await db.execute(select(ArslanMessage.content, ArslanMessage.source).where(
             ArslanMessage.id == message_id, ArslanMessage.conversation_id == conversation_id,
             ArslanMessage.role == "user"))).first()
-    return (row.content, row.source) if row else ("", None)
+    return (typed_text(row.content), row.source) if row else ("", None)
 
 
 async def _out_of_learning(conversation_id: str, message_id: int) -> None:

@@ -42,7 +42,7 @@ def _append(conversation_id: str, role: str, content: str):
     _sessions[conversation_id] = (time.monotonic(), rows)
 
 
-async def execute(conversation_id, user_message, emit, *, attached_context=None, images=None, **_kwargs):
+async def execute(conversation_id, user_message, emit, *, attached_context=None, images=None, whole=None, **_kwargs):
     from server.orchestrator import arslan, tool_loop
     from server.orchestrator.tool_caller import ToolCaller
     if run_registry.active_for(conversation_id):
@@ -51,7 +51,7 @@ async def execute(conversation_id, user_message, emit, *, attached_context=None,
     run_id = next(_ids)
     _live_tokens[conversation_id] = run_id
     prior = history(conversation_id)
-    _append(conversation_id, "user", user_message)
+    _append(conversation_id, "user", whole or user_message)
 
     async def no_tools():
         return []
@@ -60,6 +60,7 @@ async def execute(conversation_id, user_message, emit, *, attached_context=None,
         with usage_sink.collecting():
             emit({"type": "stream_start", "source": "arslan", "run_id": run_id, "temporary": True})
             try:
+                given = await arslan.later_texts([row["content"] for row in prior], [])
                 result = await tool_loop.run_native(
                     system="You are Arslan. Reply in the language of the current user message. "
                            "This is a temporary conversation: use only this conversation and its explicit attachments. "
@@ -67,7 +68,8 @@ async def execute(conversation_id, user_message, emit, *, attached_context=None,
                            "Do not claim to have searched, saved files, or performed actions. "
                            "If the request needs those capabilities, explain that limitation briefly.",
                     user_content=arslan.build_user_blocks(user_message, attached_context, images),
-                    history=prior, emit=emit, on_chunk=lambda chunk: emit({"type": "stream_chunk", "content": chunk})
+                    history=[{**row, "content": text} if row["role"] == "user" else row for row, text in zip(prior, given)],
+                    emit=emit, on_chunk=lambda chunk: emit({"type": "stream_chunk", "content": chunk})
                     if _live_tokens.get(conversation_id) == run_id and not asyncio.current_task().cancelling() else None,
                     resolve_tools=no_tools, allow_escalation=False, log_events=False,
                     caller=ToolCaller(actor="host", spawn_id=None, conversation_id=conversation_id),

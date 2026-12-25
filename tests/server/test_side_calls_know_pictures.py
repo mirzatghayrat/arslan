@@ -1,5 +1,5 @@
-"""The title call and the memory-style facts call never see a picture, so they are told one came with the message:
-the window's line (name only, no path, no id) and a sentence saying N were attached and are not shown to them."""
+"""The title call and the memory-style facts call never see a picture, so they are told one came with the message: a
+sentence saying N were attached and are not shown to them. No name, no path, no id."""
 from datetime import datetime
 
 import pytest
@@ -19,7 +19,7 @@ ASK = "What is in this picture?"
 
 
 def _no_leak(text: str) -> None:
-    for bit in ("saved at", "/data/uploads", "id pics-1", "abcdef12", "image/png"):
+    for bit in ("shot.png", pasted_images.PICTURE_LINE, "saved at", "/data/uploads", "id pics-1", "abcdef12", "image/png"):
         assert bit not in text
 
 
@@ -57,9 +57,15 @@ async def test_the_title_call_is_told_of_the_picture(execution_db, title_model):
     await _say(execution_db, f"{ASK}\n{FULL}", f"{ASK}\n{WINDOW}")
     await titler.generate_title(ASK, conversation_id=C)
     sent = title_model.prompts[0]
-    assert sent.startswith(ASK) and WINDOW in sent
-    assert "1 picture was attached" in sent and "not shown to you" in sent
+    assert sent == (f"{ASK}\n(1 picture was attached to this message and not shown to you: treat it as a message that came "
+                    "with a picture.)")
     _no_leak(sent)
+
+
+async def test_a_first_message_sent_again_with_its_lines_gives_the_title_no_name(execution_db, title_model):
+    """The window's retry sends a message's lines as text."""
+    await titler.generate_title(f"{ASK}\n{WINDOW}")
+    assert title_model.prompts == [f"{ASK}\n[A picture came with this message. There is no saved copy of it here.]"]
 
 
 async def test_the_title_call_reads_the_first_message(execution_db, title_model):
@@ -103,7 +109,7 @@ async def test_the_latest_note_goes_only_with_the_message_that_had_the_picture(e
     await _say(execution_db, "thanks")
     await turn_facts.extract(C, "thanks")
     before, latest = model.prompts[0].split("Not read yet:\n")
-    assert latest == "1. thanks" and WINDOW in before and "1 picture was attached" in before
+    assert latest == "1. thanks" and "(1 picture was attached to this message" in before
     _no_leak(before)
 
 

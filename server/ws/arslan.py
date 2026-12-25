@@ -166,6 +166,18 @@ def message_source(frame: dict) -> str | None:
     return "phone" if frame.get("source") == "phone" else None
 
 
+def _files_apart(frame: dict) -> dict:
+    """A message as what the user said, with the first line about a file and everything after it in front of the attached
+    material (`arslan.split_files`): a file's name is outside content, whoever chose it. The window's too: its retry
+    sends a stored message again as its own. `_whole`: the message as it came, to store and show."""
+    content = frame.get("content")
+    said, files = arslan.split_files(content) if isinstance(content, str) else (content, "")
+    if not files:
+        return {**frame, "_whole": None}
+    more = str(frame.get("attached_context") or "").strip()
+    return {**frame, "content": said, "attached_context": f"{files}\n\n{more}" if more else files, "_whole": content}
+
+
 def _from_side_chat(frame: dict) -> str | None:
     """SIDE-2: the side chat whose reply the window's "Bring back to main" quoted (`from_side_chat`, a conversation id),
     re-checked by `side_chats.brought_back`. Only the window's own frames carry it; the phone's never do."""
@@ -397,7 +409,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                 if t in ("ping", "pong"):
                     continue
                 if t == "user_message":        # kept on the frame through every wait until the message is stored
-                    data = {**data, "_said_at": presence.said_at(data)}
+                    data = {**_files_apart(data), "_said_at": presence.said_at(data)}
                 if isinstance(data, dict) and message_source(data) == "phone" and await phone_view_only(conversation_id):
                     # SUB5f: on a sub-session's socket, nothing the phone sends does anything: ahead of answering a
                     # card, reaching a running turn (steering) or starting one. Its message is told why. A child's card
@@ -732,8 +744,8 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                                 conversation_id, data.get("content", ""), emit,
                                 attached_context=data.get("attached_context") or None,
                                 images=data.get("images") or None,
-                                source=message_source(data),
-                            ), title=data.get("content") or None)
+                                source=message_source(data), whole=data.get("_whole"),
+                            ), title=data.get("_whole") or data.get("content") or None)
                 elif msg_type == "session_ended":
                     temporary_turn.clear(conversation_id)
                     await ws.send_json({"type": "session_ended_ack", "conversation_id": conversation_id})
@@ -799,11 +811,11 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                                                    source=message_source(data),
                                                    from_side_chat=_from_side_chat(data),
                                                    said_at=data.get("_said_at"),
-                                                   came_in=protocol.came_in(data),
+                                                   came_in=protocol.came_in(data), whole=data.get("_whole"),
                                                    confirm_command=confirm_command,
                                                    confirm_workspace_write=confirm_workspace_write,
                                                    confirm_schedule=confirm_schedule),
-                        title=content or None,
+                        title=data.get("_whole") or content or None,
                     )
     except WebSocketDisconnect:
         return

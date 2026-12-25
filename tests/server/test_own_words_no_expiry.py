@@ -416,8 +416,9 @@ async def test_a_resumed_turn_answers_the_same_message(store, monkeypatch):
     says, saved = f"Remember that {X}\n[picture] is not one", []
 
     async def crashes(_conversation, _message, _emit):
+        await _asked(says)                               # a turn stores its message once its task has started
         raise RuntimeError("stopped")
-    ctx = await _asked(says)
+    ctx = await _asked("Hello")
     with pc.bind(replace(ctx, task_id="resumed")), pytest.raises(RuntimeError):
         await task_service.run_turn(crashes, ctx.conversation_id, says, lambda _event: None)
 

@@ -1098,7 +1098,7 @@ async def _stop_records(request: TurnRequest, state: TurnState) -> str:
     from server.services import background_jobs, personal_context, runtime_messages
     ctx = personal_context.current()
     request_text = (background_jobs.current_goal() or (ctx.query if ctx is not None else "")
-                    or (request.user_content if isinstance(request.user_content, str) else ""))
+                    or (turn_context.users_words(request.user_content) if isinstance(request.user_content, str) else ""))
     try:
         return answer_salvage._records_closing(request_text, state.tool_trace, state.plan.items if state.plan else [],
                                                locale=await runtime_messages.selected_locale())
@@ -1233,7 +1233,7 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     if _host_turn(caller, progress_lane):
         from server.services import lessons, personal_context
         ctx_now = personal_context.current()
-        recalled = await lessons.recall((ctx_now.query if ctx_now else "") or turn_context.users_words(user_content))
+        recalled = await lessons.recall(ctx_now.query if ctx_now else turn_context.users_words(user_content))
         lesson_notes = lessons.status_lines(recalled)
         if not all(item["users"] for item in recalled):
             from server.orchestrator import untrusted as _untrusted
