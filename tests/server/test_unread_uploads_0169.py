@@ -1,6 +1,7 @@
-"""v0.1.69: a command Arslan can't read reaches, with no approval, only sites that serve downloads (`UNREAD_HOSTS`, by
-exact name), not the built-in sites that take uploads. What the user named, listed, remembered or allowed passes, and
-a command Arslan reads reaches every built-in site as before."""
+"""v0.1.69: a command Arslan can't read reaches, with no approval, only sites that serve downloads, by exact name: these
+here (`UNREAD_HOSTS`), and those open to every command (`DOWNLOAD_HOSTS`: test_download_hosts_0169), not the built-in
+sites that take uploads. What the user named, listed, remembered or allowed passes, and a command Arslan reads reaches
+every built-in site as before."""
 from __future__ import annotations
 
 import shutil
@@ -28,8 +29,11 @@ async def _run(*, unread: bool = True, asks: bool = True) -> net_policy.Run:
 
 
 def test_the_two_lists_hold_what_they_say():
-    """An allow list of its own: a site added to the built-in list isn't open to such a command by that."""
+    """An allow list of its own: a site added to what a command Arslan reads may reach (`PACKAGE_HOSTS`, `READ_HOSTS`)
+    isn't open to such a command by that. One added to `DOWNLOAD_HOSTS` is."""
     assert net_policy.UNREAD_HOSTS == set(DOWNLOADS)
+    assert not net_policy.READ_HOSTS & (net_policy.UNREAD_HOSTS | net_policy.DOWNLOAD_HOSTS)
+    assert not net_policy.PACKAGE_HOSTS & net_policy.DOWNLOAD_HOSTS
     assert all(net_policy._covers(net_policy.PACKAGE_HOSTS, host) for host in [*DOWNLOADS, *UPLOADS])
 
 
