@@ -137,7 +137,7 @@ async def test_another_rules_card_stays(home, command):
     assert len(cards) == 1 and "opens" not in cards[0]
 
 
-@pytest.mark.parametrize("name", [".ssh-old/x", ".claude.json.backup.1", ".config/gh.bak/$X", ".docker/config.json~", ".ssh*", ".npmrc$X"])
+@pytest.mark.parametrize("name", [".ssh-old/x", ".claude.json.backup.1", ".config/gh.bak/$X", ".docker/config.json~", ".ssh*", ".npmrc$X", '.ss""h-old/x'])
 async def test_a_name_beside_a_protected_one_keeps_its_card(home, name):
     """It asks, and the sandbox doesn't hold it."""
     assert command_sandbox.opens_on_click(f"{home}/{name}") is None
@@ -158,7 +158,7 @@ def test_naming_asks_the_disk_only_about_home_and_what_is_on_the_list(home, gate
 
 def test_many_folders_on_one_line_take_no_time(home):
     began = time.perf_counter()
-    terminal_policy.protected_writes("; ".join(f"mkdir {'a/' * 40}{n}" for n in range(85)))
+    terminal_policy.protected_writes("; ".join(f"mkdir {'a/' * 40}{n}" for n in range(85)), home / "project")
     assert time.perf_counter() - began < 1.5
 
 
@@ -216,6 +216,18 @@ async def test_reading_attributes_is_no_write(home):
     assert cards == [] and plan.opens == ()
     for command in ("xattr -d com.apple.quarantine ~/.zshrc", "xattr -cr ~/.zshrc"):
         assert terminal_policy.protected_writes(command)[0] == [f"{home}/.zshrc"], command
+
+
+def test_a_target_with_a_slash_is_a_folder(home):
+    assert terminal_policy.protected_writes("cp a ~/.config/gh/") == ([f"{home}/.config/gh/a"], [])
+
+
+def test_the_note_names_what_was_opened_by_either_name_of_home_and_when_nothing_else_is_told(home, gate):  # noqa: F811
+    (home.parent / "link").symlink_to(home)
+    gate.setenv("HOME", str(home.parent / "link"))
+    for line in (f"cp: {home.parent}/link/.zshrc: Operation not permitted", "~/.zshrc: Operation not permitted", "x: Operation not permitted"):
+        said = command_sandbox._what_was_refused(line, None, (f"{home}/.zshrc",))
+        assert f"The user opened {home}/.zshrc" in said and "is held" not in said, line
 
 
 def test_a_home_that_is_a_link_is_named_by_its_real_path(home, gate):  # noqa: F811
@@ -387,6 +399,7 @@ async def test_a_sub_sessions_command_gets_no_card_and_opens_nothing(home, gate,
 @pytest.mark.parametrize("command", ["sed -n '/-i/p' ~/.zshrc > a", "perl -e 'print 1' ~/.zshrc", "perl -ne 'print if /-i/' ~/.zshrc",
                                      "sed -e i ~/.zshrc", "sed -ne /i/p ~/.zshrc", "perl -Mutf8=i -ne 1 ~/.zshrc", "perl -ne 1 -- -i ~/.zshrc", "perl x.pl -i ~/.zshrc"])
 async def test_an_editor_that_only_reads_runs_with_no_card(home, command):
+    (home / ".zshrc").write_text("")
     plan, cards = await _check(command)
     assert isinstance(plan, command_gate.CommandPlan) and cards == [] and plan.opens == ()
 
