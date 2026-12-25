@@ -174,9 +174,10 @@ def test_a_goal_runs_on_a_job_tier():
     assert set(typing.get_args(GoalSpec.model_fields["tier"].annotation)) == set(TIERS)
 
 
-def test_a_saved_goal_with_an_unknown_key_is_refused():
+@pytest.mark.parametrize("extra", [{"eur_cap": 2.0}, {"usd_cap": None}])      # the old dollar cap is one now
+def test_a_saved_goal_with_an_unknown_key_is_refused(extra):
     with pytest.raises(ValidationError):
-        GoalSpec.model_validate({**_spec().model_dump(mode="json"), "eur_cap": 2.0})
+        GoalSpec.model_validate({**_spec().model_dump(mode="json"), **extra})
 
 
 def test_the_streak_stops_at_three_and_the_protected_set_at_50_mb():
