@@ -3,12 +3,15 @@ outside content (`permissions.MARK_KEY`): yes, no, or nothing where that isn't k
 the card is opened, and a record only: the card is the same with it."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import contextmanager
 
 import pytest
 
 from server.orchestrator import command_gate, untrusted
-from server.services import approvals, command_confirm, command_sandbox, net_policy, permission_store, permissions, run_redact
+from server.services import (app_events, approvals, command_confirm, command_sandbox, net_policy, permission_store,
+                             permissions, run_redact)
+from tests.server.test_card_row import answer, card, rows
 from tests.server.test_net_a_gate import (REFUSED, UNSPELLED, _after_outside_content, _Asker, _Exec, _fresh,  # noqa: F401
                                           _read_a_page)
 
@@ -143,6 +146,29 @@ async def test_another_card_says_no_where_there_is_no_mark_and_nothing_where_the
             await _decide(permissions.Request(kind="app", target=app, title="Work in it?", extra={"app": app, KEY: True}),
                           asker)
     assert len(asker.frames) == 3 and await _rows(execution_db) == [False, None, None]
+
+
+@pytest.mark.parametrize("answered", [True, False], ids=["answered", "its turn stopped"])
+async def test_it_is_in_the_row_from_the_cards_opening(execution_db, answered):
+    await app_events.start()
+    try:
+        with _read_a_page(), permissions.asking_with(approvals.BroadcastAsker("c1")):
+            asking = asyncio.create_task(permissions.decide(
+                permissions.Request(kind="network", target=f"network:{SITE}", title="?", mark_only=True),
+                permissions.Context("c1")))
+            shown = await card()
+            [row] = await rows(execution_db)
+            assert (row.decision, row.extra[KEY]) == ("open", True)
+            if answered:
+                answer(shown, False)
+                assert (await asking).allowed is False
+            else:
+                asking.cancel()
+                await asyncio.gather(asking, return_exceptions=True)
+        [row] = await rows(execution_db)
+        assert (row.decision, row.extra[KEY]) == ("deny" if answered else "stopped", True)
+    finally:
+        await app_events._reset_for_tests()
 
 
 async def test_with_no_mark_the_row_says_no_whatever_the_request_said(execution_db):
