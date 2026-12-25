@@ -76,7 +76,9 @@ SCRIPT = "#!/bin/bash\ncase $1 in\n  x) sudo ls ;;\nesac\n"
     (f"cat > r.sh <<'E'\n{SCRIPT}E", True), (f"tee r.sh <<'E' >/dev/null\n{SCRIPT}E\nchmod +x r.sh", True), ("cat > a.md <<'E'\nsudo ls\nE", True),
     ("sudo ls", False), (f"cat > r.sh <<'E'\n{SCRIPT}E\nsudo ls", False), (f"cat > r.sh <<'E'\n{SCRIPT}E\nbash r.sh x", False),
     (f"cat > r.sh <<'E'\n{SCRIPT}E\nbash -c 'sudo ls'", False), (f"cat > r.sh <<'E'\n{SCRIPT}E\n./r.sh x", False),
-    (f"bash -s x <<'E'\n{SCRIPT}E", False), ("cat > a.md <<E\n$(sudo ls)\nE", False)])
+    (f"bash -s x <<'E'\n{SCRIPT}E", False), ("cat > a.md <<E\n$(sudo ls)\nE", False),
+    ("cat > /dev/disk0 <<'E'\nx\nE", False), (f"cat > r.sh <<'E'\n{SCRIPT}E\necho x > /dev/disk0", False), ("dd if=x of=\\dev\\disk2 # C:\\", False),
+    (f"cat > r.sh <<'E'\n{SCRIPT}E\ncd ~/.Trash && rm -rf *", False)])
 async def test_a_refusal_for_a_text_that_is_only_written_names_the_other_way(command, named):
     """The way is said as a condition, so it is true whatever the command does."""
     result = await command_gate.check("run_command", {"command": command}, _turn([], []))

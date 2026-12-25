@@ -1941,10 +1941,12 @@ def assess(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: 
 
 
 def forbidden_by_its_text(command: str) -> bool:
-    """Whether a forbidden command is one by a text it only passes on: Arslan understands it, and none of the commands it
-    runs is forbidden by itself. For a note to the model, never for a verdict."""
-    return ("<<" in command and len(command) <= MAX_COMMAND_CHARS and not _parsed(command).refused
-            and not any(assess(shlex.join(words)).level == "forbid" for words in _command_words(command)))
+    """Whether a forbidden command is one by a text it only passes on: Arslan understands it, and the commands it runs and
+    the files they write, without that text, aren't forbidden. For a note to the model, never for a verdict."""
+    if "<<" not in command or len(command) > MAX_COMMAND_CHARS or (read := _parsed(command)).refused:
+        return False
+    steps = [*map(shlex.join, read.commands), *("> " + shlex.quote(name) for name, _ in read.writes)]
+    return assess("\n".join(steps)).level != "forbid"
 
 
 def _not_understood(text: str) -> str:
