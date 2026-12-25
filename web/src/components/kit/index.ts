@@ -9,7 +9,7 @@ export { ConfirmHost, ConfirmSheet, confirmSheet, type ConfirmOptions } from "./
 export { CARD_MS, Countdown } from "./Countdown";
 export { ANSWER_GUARD_MS, AnswerGuardScope, useAnswerGuard, useAnswerGuardState, useAnswerHeld, windowGuard } from "./guard";
 export { Dialog } from "./Dialog";
-export { useAnswerKeys, useLayer } from "./layers";
+export { useAnswerKeys, useDialogLayer } from "./layers";
 export { Notice, type NoticeTone } from "./Notice";
 export { ProposalRow, Tag } from "./ProposalRow";
 export { ToastHost, deleteWithUndo, dismissToast, toast } from "./Toast";

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { browserApi, type BrowserState, type BrowserVisit } from "../api/browser";
 import { api } from "../api/client";
 import ArtifactDownloads from "./ArtifactDownloads";
+import { useDialogLayer } from "./kit";
 
 const control = "rounded-lg border border-border bg-background px-3 py-2 text-sm disabled:opacity-40";
 
@@ -23,6 +24,7 @@ export default function BrowserPanel({ open, onClose }: { open: boolean; onClose
     if (open) { dialog.current?.showModal(); browserApi.status().then(setState).catch(() => setError(true)); }
     else if (dialog.current?.open) dialog.current.close();
   }, [open]);
+  useDialogLayer(open);      // so no card behind it answers to keys
   useEffect(() => {
     if (!open || runId === null || (visit && visit.status !== "recording")) return;
     let gone = false;

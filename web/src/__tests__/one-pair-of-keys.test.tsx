@@ -36,7 +36,7 @@ import { useArslanStore, initialArslanState } from "../stores/arslanStore";
 import { useWorkbench, type SideTab } from "../stores/workbenchStore";
 import ConversationStage from "../components/conversation/ConversationStage";
 import Workbench from "../components/workbench/Workbench";
-import { ANSWER_GUARD_MS, ToastHost } from "../components/kit";
+import { ANSWER_GUARD_MS, ConfirmSheet, Dialog, ToastHost } from "../components/kit";
 import { cardDrafts } from "../components/kit/cardLook";
 
 const SIDE = "/ws/arslan/side-1";
@@ -182,5 +182,65 @@ describe("a card in the main chat and one in a side chat", () => {
     expect(cardDrafts.get("k1")?.note).toBe("half a");
     frame({ type: "card_resolved", call_id: "k1", outcome: "declined", by: "island" });
     expect(cardDrafts.has("k1"), "gone with the card").toBe(false);
+  });
+});
+
+describe("a dialog over a waiting card", () => {
+  const closed = vi.fn(), confirmed = vi.fn();
+  const inFront = (what: "dialog" | "confirm" | null) => <>
+    <Dialog open={what === "dialog"} onClose={closed} title="A form">text</Dialog>
+    <ConfirmSheet open={what === "confirm"} options={{ title: "Sure?", action: "Go" }} onAnswer={confirmed} /></>;
+  let front: ReturnType<typeof render>;
+  const show = (what: "dialog" | "confirm" | null) => { front.rerender(inFront(what)); act(() => { (document.activeElement as HTMLElement | null)?.blur(); }); };
+  beforeEach(() => { closed.mockReset(); confirmed.mockReset(); });
+  const open = async (what: "dialog" | "confirm") => { await mount(); front = render(inFront(null)); show(what); };
+  const nobody = () => { expect(main).not.toHaveBeenCalled(); expect(sent()).toEqual([]); };
+
+  it.each([["the main chat", () => toMain(mainCard())], ["a side chat", () => { frame(card()); inSide(); }]])("keeps the keys when a card comes up in %s meanwhile", async (_, comes) => {
+    await open("dialog"); comes(); await settle();
+    press("Enter");                          // a dialog with nothing to submit: nobody's
+    nobody();
+    press("Escape");
+    expect(closed).toHaveBeenCalledTimes(1);
+    nobody();
+  });
+
+  it("a confirm sheet too: Command-Return is its yes, not the card's", async () => {
+    await open("confirm"); toMain(mainCard()); await settle();
+    press("Enter");
+    expect(confirmed.mock.calls).toEqual([[true]]);
+    nobody();
+  });
+
+  it.each(KEYS.flatMap(([key]) => [0, 120].map((gap) => [key, gap] as const)))("%s just after it closes (%i ms) is no answer to the card behind it", async (key, gap) => {
+    await open("dialog"); toMain(mainCard()); await settle();
+    press("Escape"); show(null);
+    if (gap) await wait(gap);
+    press(key);
+    nobody();
+    await settle(); press(key);
+    expect(main).toHaveBeenCalledTimes(1);
+  });
+
+  it("the card that waited before it opened gets the keys back when it has closed, and only then", async () => {
+    await mount(); toMain(mainCard()); await settle();
+    front = render(inFront(null)); show("dialog");
+    toMain({ type: "card_resolved", call_id: "m1", outcome: "declined", by: "island" });
+    toMain(mainCard("m2")); await settle();          // the next one comes up under it
+    press("Escape"); expect(closed).toHaveBeenCalledTimes(1);
+    nobody();
+    show(null); await settle(); press("Escape");
+    expect(main).toHaveBeenCalledTimes(1);
+  });
+
+  it("of two dialogs the one opened last has the keys, with a card come up in between", async () => {
+    await open("dialog"); toMain(mainCard());
+    const over = vi.fn();
+    render(<Dialog open onClose={over} title="Another">more</Dialog>);
+    act(() => { (document.activeElement as HTMLElement | null)?.blur(); });
+    await settle(); press("Escape");
+    expect(over).toHaveBeenCalledTimes(1);
+    expect(closed).not.toHaveBeenCalled();
+    nobody();
   });
 });

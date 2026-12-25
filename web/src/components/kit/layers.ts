@@ -1,4 +1,5 @@
 import { useEffect, useId, useSyncExternalStore } from "react";
+import { windowGuard } from "./guard";
 
 /**
  * 0.1.55 surface kit: which surface owns the keyboard.
@@ -6,8 +7,9 @@ import { useEffect, useId, useSyncExternalStore } from "react";
  * Every kit surface that answers to keys (an asking card, a dialog, a confirm
  * sheet) registers a layer while it is shown; only the TOP layer reacts. Without
  * this, Esc in a dialog opened over a waiting card would also decline the card.
+ * A dialog is above every card, also one that comes up behind it later: cards join below the first dialog.
  */
-const stack: string[] = [];
+const stack: { id: string; dialog: boolean }[] = [];
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
@@ -16,21 +18,29 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-/** Registers a layer while `active`; returns whether it is the top one. */
-export function useLayer(active = true): boolean {
+function useStacked(active: boolean, dialog: boolean): boolean {
   const id = useId();
   useEffect(() => {
     if (!active) return;
-    stack.push(id);
+    const above = dialog ? -1 : stack.findIndex((l) => l.dialog);
+    stack.splice(above < 0 ? stack.length : above, 0, { id, dialog });
     emit();
     return () => {
-      const at = stack.lastIndexOf(id);
+      const at = stack.findIndex((l) => l.id === id);
       if (at >= 0) stack.splice(at, 1);
+      // A card behind it gets the keys now: a second quick Esc was meant for the dialog.
+      if (dialog) windowGuard.hold();
       emit();
     };
-  }, [id, active]);
-  return useSyncExternalStore(subscribe, () => active && stack[stack.length - 1] === id, () => false);
+  }, [id, active, dialog]);
+  return useSyncExternalStore(subscribe, () => active && stack[stack.length - 1]?.id === id, () => false);
 }
+
+/** A card's layer while `active`; returns whether it is the top one. */
+export const useLayer = (active = true): boolean => useStacked(active, false);
+
+/** A dialog's layer while `active`: above every card, and leaving it holds the window's answers as a card that leaves does. */
+export const useDialogLayer = (active = true): boolean => useStacked(active, true);
 
 export type KeyHandlers = { onAllow?: () => void; onDecline?: () => void };
 
