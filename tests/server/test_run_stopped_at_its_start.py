@@ -1,7 +1,9 @@
-"""A stop or a time limit that lands while a run is only just starting: a run whose row exists gets its end.
+"""A stop or a time limit that lands while a run is only just starting: a run whose row exists gets its end, and so does its
+task's row, without which no later turn of the conversation is accepted. A job and a temporary turn say that they ended.
 
 Nothing here waits for a clock. Every task made while a run starts counts its steps (one step: from one wait to the next),
-and the stop lands at the end of the n-th, for every n until the run's own work has begun."""
+and the stop lands at the end of the n-th, for every n until the run's own work has begun. Two starts go by first: what
+they leave ready (compiled SQL, a connection) takes steps that the counted ones then don't have."""
 import asyncio
 import itertools
 from collections.abc import Coroutine
@@ -10,11 +12,15 @@ import pytest
 from sqlalchemy import select
 
 from arslan import execution_budget
+from arslan.companion.contracts import TaskSpec
 from server.db.models import CompanionTask, Run
-from server.services import background_tasks, checkpoints, host_run, personal_context, run_registry, run_temp, task_service
+from server.orchestrator import arslan
+from server.services import (background_jobs, background_tasks, checkpoints, host_run, personal_context, run_registry, run_temp,
+                             task_service, temporary_turn)
 from server.services.task_repository import TaskError, repository
 
 pytestmark = pytest.mark.asyncio
+names = itertools.count(1)
 
 
 class _Counted(Coroutine):
@@ -121,12 +127,14 @@ async def _in_a_task(conversation, emit, body):
 async def test_wherever_a_stop_lands_in_a_runs_start_its_row_gets_its_end(execution_db, left, way, stop, times, ends, status,
                                                                           error):
     rows = 0
-    for step in itertools.count(1):
-        conversation = f"c{step}"
+    for step in itertools.chain((9999, 9999), itertools.count(1)):
+        conversation = f"c{next(names)}"
         for told in left.values():
             told.clear()
         task, frames, landed, began = await _started(lambda emit, body, cid=conversation: way(cid, emit, body), conversation, step, stop,
                                               times)
+        if step == 9999:
+            continue
         if not landed:
             break
         where = f"stopped at step {step}"
@@ -189,3 +197,107 @@ async def test_a_stop_as_the_row_cannot_be_written_is_still_a_stop(execution_db,
     answer.set()
     await asyncio.wait({task})
     assert task.cancelled()
+
+
+def _context(conversation: str, task: str):
+    return personal_context.bind(personal_context.TaskMemoryContext(task_id=task, run_id="first", conversation_id=conversation))
+
+
+async def _waiting(conversation: str, driver: dict) -> CompanionTask:
+    """A task that waits: a goal for its Start, any other one to be resumed."""
+    async with repository() as repo:
+        await repo.create(TaskSpec.model_validate({
+            "id": f"task-{conversation}", "scope": {"kind": "task", "owner_id": "local", "task_id": f"task-{conversation}"},
+            "instruction": "question", "locale": "en", "memory_mode": "disabled",
+            "acceptance": [task_service.ANSWER_DELIVERED]}), conversation, privacy={
+                "no_learning": True, "cloud_memory_allowed": False, "allow_sensitive": False, "driver": driver})
+        row = await repo.get(f"task-{conversation}")
+        if "goal" in driver:
+            await repo.park_goal(row.id, {})
+        else:
+            await repo._advance(row, "state_changed", changes={"phase": "waiting_user", "pause_reason": "task_input_required"})
+        return row
+
+
+async def _a_turn(conversation, _row, emit, body):
+    return await _in_a_task(conversation, emit, body)
+
+
+async def _a_resumed_turn(conversation, row, emit, body):
+    return await task_service.resume_turn(row.id, row.version, conversation, emit)
+
+
+async def _a_resumed_entry(conversation, row, emit, body):
+    with _context(conversation, row.id):
+        return await task_service.resume_entry(row.id, row.version, conversation, "question", emit,
+                                               lambda sink: host_run.execute(conversation, "question", sink, body),
+                                               ctx=personal_context.current())
+
+
+async def _a_started_goal(conversation, row, emit, body):
+    with _context(conversation, row.id):
+        return await task_service.run_turn(lambda cid, message, sink: host_run.execute(cid, message, sink, body),
+                                           conversation, "question", emit, _goal_row=row.id)
+
+
+HOST, GOAL = {"kind": "host"}, {"kind": "background", "goal": True}
+
+
+@pytest.mark.parametrize("stop,ends", [(_his_stop, ("cancelled", "user_cancelled")),
+                                       (_the_limit, ("waiting_user", "task_budget_exhausted"))])
+@pytest.mark.parametrize("way,before", [(_a_turn, None), (_a_resumed_turn, HOST), (_a_resumed_entry, HOST), (_a_started_goal, GOAL)])
+async def test_wherever_a_stop_lands_in_a_tasks_start_the_next_turn_is_accepted(execution_db, monkeypatch, way, before, stop, ends):
+    """Under a clock of its own, as a chat turn runs (`governed`)."""
+    ended = 0
+    for step in itertools.chain((9999, 9999), itertools.count(1)):
+        conversation, works = f"t{next(names)}", []
+        row = await _waiting(conversation, before) if before else None
+
+        def turn(emit, body, cid=conversation, row=row, works=works):
+            works.append(body)
+            return execution_budget.governed(way)(cid, row, emit, body)
+
+        async def answer(cid, message, emit, works=works, **_kwargs):
+            return await host_run.execute(cid, message, emit, works[0])
+        monkeypatch.setattr(arslan, "_handle_answer", answer)              # what `resume_turn` runs
+        task, _, landed, _ = await _started(turn, conversation, step, stop)
+        if step == 9999:
+            continue
+        if not landed:
+            break
+        async with execution_db() as db:
+            now = (await db.execute(select(CompanionTask.phase, CompanionTask.pause_reason).where(
+                CompanionTask.conversation_id == conversation))).all()
+        where = f"stopped at step {step}: {now}"
+        started = now and (row is None or tuple(now[0]) != (row.phase, row.pause_reason))
+        assert not started or tuple(now[0]) == ends, where
+        ended += bool(started)
+        assert not task_service.active(f"task-{conversation}"), where
+
+        async def fine(_emit):
+            return "fine"
+        with _context(conversation, f"next-{conversation}"):
+            assert await task_service.run_turn(lambda cid, message, sink: host_run.execute(cid, message, sink, fine),
+                                               conversation, "And now?", lambda _event: None) == "fine", where
+    assert ended > 5 and step > 20, "no stop landed after the row was there"
+
+
+async def test_a_job_stopped_before_its_first_step_ends_as_stopped(execution_db, monkeypatch):
+    async def waits(_job):
+        raise AssertionError("it got in line")
+    monkeypatch.setattr(background_jobs, "_write_down", waits)
+    job = background_jobs.start_placed("c", "Tidy my notes", [], (None, None), outside_seen=False)
+    assert background_jobs.stop("c", job.job_id)
+    await asyncio.wait({job.task}, timeout=10)
+    assert (job.phase, job.outcome) == ("finished", "stopped") and not job.runs
+
+
+async def test_a_temporary_turn_stopped_before_its_first_step_says_so_once(monkeypatch):
+    register, frames = run_registry.register, []
+
+    def and_stop(run_id, conversation_id, task, **kwargs):
+        register(run_id, conversation_id, task, **kwargs)
+        task.cancel()
+    monkeypatch.setattr(run_registry, "register", and_stop)
+    assert await temporary_turn.execute("c", "question", frames.append) is None
+    assert [frame["type"] for frame in frames] == ["run_cancelled"] and not run_registry.active_for("c")

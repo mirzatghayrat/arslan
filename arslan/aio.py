@@ -62,6 +62,21 @@ async def within(awaitable: Awaitable[T], timeout: float | None, *,
         return await _past_the_limit(task, dispose)
 
 
+async def uncut(work: Awaitable[T]) -> tuple[T, bool]:
+    """What `work` returned, and whether the caller was stopped meanwhile: no stop cuts it. For the start of something that
+    has to get its end once it is written down (a COMMIT may land without its answer): the caller writes that end, and
+    then ends as stopped. An error of the work's own is raised, or the stop, if one came."""
+    task, stopped = asyncio.ensure_future(work), False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            stopped = True
+    if stopped and task.exception() is not None:
+        raise asyncio.CancelledError
+    return task.result(), stopped
+
+
 async def _past_the_limit(task: asyncio.Future, dispose) -> Any:
     if not task.done():
         task.cancel()

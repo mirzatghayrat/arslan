@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
+from arslan.aio import uncut
 from arslan.llm import usage_sink
 from arslan.execution_budget import BudgetExceeded, governed, wall_clock_expired
 from server.orchestrator import run_trace
@@ -84,21 +85,12 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                   body: Callable[[Callable[[dict], None]], Awaitable[str | None]],
                   *, has_images: bool = False, kind: str = "host", name: str = "Arslan",
                   announce: bool = True) -> str | None:
-    # A stop may land at any await, and a run whose row exists gets its end. So the start is never cut (a COMMIT may land
-    # without its answer), and `run` below writes the end of a run that was stopped by then.
-    starting = asyncio.create_task(run_recorder.RunRecorder.start(
+    # A stop may land at any await, and a run whose row exists gets its end: `run` below writes it.
+    recorder, stopped = await uncut(run_recorder.RunRecorder.start(
         conversation_id=conversation_id, spawn_name=name,
         user_message=user_message, kind=kind, has_images=has_images,
     ))
-    began = stopped = False
-    while not starting.done():
-        try:
-            await asyncio.wait({starting})
-        except asyncio.CancelledError:
-            stopped = True
-    if stopped and starting.exception() is not None:
-        raise asyncio.CancelledError                     # no row, and the stop still counts
-    recorder = starting.result()
+    began = False
     tee = recorder.tee(emit)
     chunks: list[str] = []
     summary_id = None
