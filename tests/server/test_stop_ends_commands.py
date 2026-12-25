@@ -54,6 +54,12 @@ def call(command: str, asked: bool = True) -> tuple:
     return "run_command", {"command": command, **({"run_in_background": True} if asked else {})}
 
 
+@pytest.fixture(autouse=True)
+def _stopped_runs(monkeypatch):
+    """Run numbers start again in the next test's database."""
+    monkeypatch.setattr(sub_sessions, "_stopped_runs", set())
+
+
 @pytest.fixture
 def stopped(quick, monkeypatch):  # noqa: F811
     """`await stopped(calls)`: a turn that makes them is stopped by the user while its model answers. Whether the
@@ -329,9 +335,11 @@ async def test_more_than_five_or_a_check_that_failed_is_said_too(stopped, quick,
 
 # ── what a sub-session of the turn started ──────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("whose", ["over", "still at work", "another turn's", "a job of the conversation's own"])
+@pytest.mark.parametrize("whose", ["over", "being judged", "still at work",
+                                   "another turn's", "a job of the conversation's own"])
 async def test_what_a_sub_session_that_is_over_left_ends_with_the_turn(quick, monkeypatch, whose):  # noqa: F811
-    """By the run that started the sub-session. One still at work has a stop of its own."""
+    """By the run that started the sub-session. One still at work has a stop of its own; one that has answered, whose
+    job goes on while the answer is judged, has none any more."""
     out = await _run(call("sleep 60")[1])
     task = background_tasks.get(out["background_task"])
     task.run_id, task.conversation_id = 8, "child"
@@ -343,10 +351,12 @@ async def test_what_a_sub_session_that_is_over_left_ends_with_the_turn(quick, mo
         monkeypatch.setitem(background_jobs._jobs, name, background_jobs.Job(
             name, conversation, "goal", [], phase=phase, parent_id="parent", runs={run}))
     job(6 if whose == "another turn's" else 7, 8, CONV if whose.startswith("a job") else "child",
-        "running" if whose == "still at work" else "finished")
+        "running" if whose in ("being judged", "still at work") else "finished")
+    if whose == "still at work":
+        monkeypatch.setitem(run_registry._tasks, 8, asyncio.current_task())
     job(8, 9, "grandchild")
     await background_tasks.stop_run(7, CONV, by_user=True)
-    ended = whose == "over"
+    ended = whose in ("over", "being judged")
     assert [one.stopped_by for one in (task, grandchild)] == [("run_end" if ended else None)] * 2
     assert (task.quiet, grandchild.quiet) == (ended, ended)
     await said()

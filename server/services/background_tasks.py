@@ -583,7 +583,7 @@ def _alone_for() -> str | None:
     from server.services import terminal_exec
     marked = {"git_config": terminal_exec.GIT_CONFIG.get(), "unread": terminal_exec.UNREAD.get(),
               "app_data": terminal_exec.OPEN_ONCE.get() is not None}
-    return min((kind for kind in ALONE if marked.get(kind)), key=lambda kind: len(BESIDE.get(kind, ())), default=None)
+    return min((kind for kind in ALONE if marked[kind]), key=lambda kind: len(BESIDE.get(kind, ())), default=None)
 
 
 def kept_from_background() -> str | None:

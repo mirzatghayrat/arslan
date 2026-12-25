@@ -133,9 +133,10 @@ before its own limit is reached.
 the user may be using it; where that can't be told, it is ended. One that runs alone (rule 3), `verify` and an
 installation always end. What a sub-session of that turn started counts as the turn's, also when the sub-session is
 over. What stays wakes no turn when it ends, and a line where the turn stopped says what it is and where to stop it. A
-turn's time limit, a quit and a deleted conversation do what they did. Two limits: a Stop in the moment after the
-answer, while the turn's record is written, doesn't reach the commands, and `/goal pause` isn't such a Stop: it does
-what a time limit does.
+turn's time limit, a quit and a deleted conversation do what they did. Three limits: a Stop in the moment after the
+answer, while the turn's record is written, doesn't reach the commands; `/goal pause` isn't such a Stop: it does
+what a time limit does; and when a sub-session has sub-sessions of its own, what the turn that sums those up started
+isn't ended by the Stop above it.
 
 **Not seen.** After a stop the app says what a command left running. A process that left the command's group is not
 seen, and so not named, when its environment cannot be read, which macOS refuses for its own programs, or no longer

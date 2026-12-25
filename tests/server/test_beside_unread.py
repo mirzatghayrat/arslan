@@ -198,9 +198,7 @@ async def test_a_command_of_two_kinds_goes_by_the_strictest(quick, app_folder, r
 
 
 async def test_a_kind_added_later_goes_by_the_table(quick, app_folder, running, monkeypatch):  # noqa: F811
-    monkeypatch.setitem(background_tasks.ALONE, "later", "a reason")        # and `_alone_for` marks no command with it
     task = await running(("unread",), app_folder)
-    assert task.alone == "unread"
     monkeypatch.setitem(background_tasks.BESIDE, "later", frozenset({"search_files"}))
     task.alone = "later"
     starts = {tool for tool in _registered() if background_tasks.beside(tool, CONV) is None}
