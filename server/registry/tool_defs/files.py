@@ -21,8 +21,8 @@ def _readable(offer: Offer) -> bool:
 FILES = (
     Tool("read_file",
          "Read a text file or image. args: {path, offset?, limit?} — an absolute or ~/ "
-         "path in the user's Desktop, Documents, Downloads, or workspace. A "
-         "long file comes back truncated; page with offset and limit "
+         "path in the user's Desktop, Documents, Downloads, or workspace. A long "
+         "file comes in parts (`pages_read`); page with offset and limit "
          "(in lines). Saved tool outputs are read this way too.",
          {"type": "object", "properties": {
              "path": {"type": "string", "minLength": 1,
@@ -66,8 +66,9 @@ FILES = (
     # says which, because "you will be asked" made models hedge or refuse.
     Tool("write_file",
          lambda offer: ("Create or overwrite a WORKSPACE file (absolute, ~/ or relative path). "
-                        "Missing folders are created. Only the workspace, "
-                        "not Desktop/Documents. " + (
+                        "Missing folders are created. Read an existing file to its end first, as it "
+                        "is now (commands, `sed -i` or `>`, aren't checked). "
+                        "Not Desktop/Documents. " + (
                             "The workspace is your own folder: saving there needs no "
                             "permission — just write the file." if offer.own_folder else
                             "Depending on the mode, the user may be asked first.")),
@@ -80,9 +81,7 @@ FILES = (
          traits=Traits(effect="local_write", parallel=False, outside=False, saves=True)),
     Tool("edit_file",
          "Replace a UNIQUE occurrence of `old_string` with `new_string` in a "
-         "WORKSPACE file (absolute, ~/ or relative path). Read the file "
-         "first. An ambiguous `old_string` is refused with its match count — "
-         "give a longer snippet instead.",
+         "WORKSPACE file (absolute, ~/ or relative path). Read the file first.",
          {
              "type": "object",
              "properties": {

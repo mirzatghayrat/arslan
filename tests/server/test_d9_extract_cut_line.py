@@ -34,7 +34,7 @@ async def test_a_cut_pdf_does_not_send_the_model_to_read_file(monkeypatch):
     _limit(monkeypatch)
     pages = "p" * 900
     monkeypatch.setattr(extract, "_pdf_inventory", lambda text, layer: text)
-    monkeypatch.setattr(extract.ingest, "_pdf_text_layer", lambda data: type("L", (), {"has_text": False, "ocr_pages": []})())
+    monkeypatch.setattr(extract.ingest, "_pdf_text_layer", lambda data: type("L", (), {"has_text": False, "ocr_pages": [], "pages": ("",)})())
     monkeypatch.setattr(extract.ingest, "_extract_file", lambda fn, data, **kw: pages)
     text, truncated = await extract.extract_text(filename="invoice.pdf", data=b"%PDF")
     assert truncated is True and "read the rest from there with read_file" not in text

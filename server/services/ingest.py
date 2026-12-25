@@ -499,9 +499,8 @@ def _extract_file(filename: str, data: bytes, *, ui_language: str | None = None,
             if ocr_vision.is_available():
                 pages = _ocr_pdf_pages_locally(data, ui_language, ocr_languages)
                 if pages:
-                    joined = "\n\n".join(pages).strip()
-                    if joined:
-                        return joined
+                    note = pdf_page_plan(len(layer.pages))[1]
+                    return "\n\n".join([f"[{note}]"] * bool(note) + pages)
             try:
                 ocr = _ocr_pdf(data)
             except Exception as exc:  # noqa: BLE001 — defense in depth (stubbed _ocr_pdf may raise)

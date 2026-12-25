@@ -152,6 +152,11 @@ def save(text: str, *, label: str) -> Path:
     return path
 
 
+def with_line_breaks(text: str) -> str:
+    """JSON `text` with the line breaks inside its strings real, or a long text would be one line that read_file can't page."""
+    return re.sub(r"\\(.)", lambda m: "\n" if m[1] == "n" else m[0], text)
+
+
 def excerpt(text: str, path: Path | None, *, head: int = HEAD_CHARS, tail: int = TAIL_CHARS) -> str:
     """Head + an explicit omission marker + tail. The marker names the saved
     copy when there is one, so 'not shown' never reads as 'not there'."""
@@ -159,5 +164,6 @@ def excerpt(text: str, path: Path | None, *, head: int = HEAD_CHARS, tail: int =
         return text
     omitted = len(text) - head - tail
     where = (f"full output ({len(text)} characters) saved to {path}; read it with read_file "
-             f"(path, offset, limit in lines)" if path else "the full output could not be saved")
+             f"(path, offset, limit in lines; line breaks inside its texts are real: json.loads needs strict=False)"
+             if path else "the full output could not be saved")
     return f"{text[:head]}\n… [{omitted} characters omitted — {where}] …\n{text[-tail:]}"
