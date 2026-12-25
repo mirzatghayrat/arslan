@@ -895,7 +895,8 @@ async def _post_left(task: Task, left: str, what: str, shown: str, told: str) ->
     from server.services import run_registry
     from server.ws import protocol
     note = ("The user stopped the turn. {} still runs, because it listens on a port. It can be stopped on the Background "
-            "page." if left == "listens" else "The user stopped the turn. Arslan left {} running.")
+            "page." if left == "listens" else
+            "The user stopped the turn. {} still runs: it had left its command's group, so the stop didn't reach it.")
     record = ended_record(task) | {"command": "" if task.erased else what, "state": "running", "left": left, "ran_s": 0,
                                    **({"log": None} if left == "outside" else {})}
     message_id = await memory.add_message(task.conversation_id, "arslan", note.format(told),

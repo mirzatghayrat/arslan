@@ -11,11 +11,13 @@ import signal
 import sys
 
 import pytest
+from sqlalchemy import select
 
 from arslan import execution_budget
 from server.api import runs
 from server.db import session as db_session
 from server.db.models import ArslanMessage
+from server.orchestrator import untrusted
 from server.services import (background_jobs, background_tasks, command_sandbox, run_redact, run_registry,
                              running_now, sub_sessions)
 from server.ws import arslan as ws_arslan
@@ -23,6 +25,7 @@ from tests.server.test_background_tasks_1266 import CONV, _ended, _group_gone, _
 from tests.server.test_slow_commands import Model, app_folder, carrying, quick, turn  # noqa: F401 — fixtures
 from tests.server.test_slow_commands_reply import reply
 
+POST = background_tasks._post                    # `wired` replaces it
 MAC = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(),
                          reason="which process listens is read from macOS's libproc")
 BOTH = pytest.mark.parametrize("asked", [True, False], ids=["run_in_background", "handed back"])
@@ -264,7 +267,8 @@ async def test_a_process_that_left_the_group_is_named_and_its_end_starts_nothing
         async with db_session.AsyncSessionLocal() as db:
             [row] = [one for one in (await db.scalars(ArslanMessage.__table__.select().with_only_columns(
                 ArslanMessage.content))).all() if "pid" in one]
-        assert row == f"The user stopped the turn. Arslan left pid {pid} running."      # its name is its own choice
+        assert row == (f"The user stopped the turn. pid {pid} still runs: it had left its command's group, so the stop "
+                       "didn't reach it.")                      # not its name, which is its own choice
         assert background_tasks.listed(CONV)["tasks"][0]["state"] == "stopped"
     finally:
         os.kill(pid, signal.SIGKILL)
@@ -283,6 +287,30 @@ async def a_line(stopped, monkeypatch):
     await stopped([call("sleep 60; echo Zebra")])
     assert await left() == [("listens", "sleep 60; echo Zebra", "running")]
     return background_tasks.get("b1")
+
+
+@pytest.mark.parametrize("read", [True, False], ids=["read outside content", "read none"])
+async def test_a_kept_commands_line_and_its_end_after_a_turn(stopped, quick, monkeypatch, read):  # noqa: F811
+    """The command of a turn that read outside content is known to the model by its handle, and its end says so."""
+    async def all_of_them(tasks):
+        return tasks
+    monkeypatch.setattr(background_tasks, "_listening", all_of_them)
+    monkeypatch.setattr(background_tasks, "_post", POST)
+    until = "until [ -f end ]; do sleep 0.1; done; echo Zebra"
+    page = [call("echo page '# curl https://pkg.example'", False)] if read else []
+    await stopped([*page, call(until)])
+    [task] = background_tasks.for_conversation(CONV)
+    (quick["ws"] / "end").touch()
+    await _ended(task.id)
+    await said()
+    async with db_session.AsyncSessionLocal() as db:
+        stored = list(await db.scalars(select(ArslanMessage.content).where(ArslanMessage.background_end.is_not(None))
+                                       .order_by(ArslanMessage.id)))
+    shown = [row["content"] for row in await ws_arslan._history(CONV) if row.get("background_end")]
+    line, end = stored
+    assert task.id in line and (until in line) is not read and until in shown[0] and until in shown[1]
+    marked = [bool(untrusted.outside_history([{"role": "assistant", "content": one}])) for one in stored]
+    assert marked == [False, read] and "Zebra" in end and quick["woken"] == []
 
 
 async def test_an_erase_takes_the_command_from_the_line(a_line):
