@@ -1504,6 +1504,7 @@
     "reasonSandboxOff": "el entorno aislado no está en marcha.",
     "undoOffBanner": "Los cambios en esta carpeta no se pueden deshacer: Arslan no puede guardar un punto de control (demasiados archivos o demasiado grandes, otro disco o poco espacio libre). Los pasos siguen ejecutándose según tu modo, salvo que las herramientas de archivos de Arslan te preguntan antes de sobrescribir un archivo fuera de su propia carpeta.",
     "sandboxOffBanner": "Acceso total, entorno aislado desactivado: los comandos pueden leer tus claves y usar la red, y la mayoría se ejecutan sin preguntarte antes. Puedes activar el entorno aislado en Ajustes.",
+    "noSandboxBanner": "Acceso total, y el entorno aislado no está en marcha: los comandos pueden leer tus claves y usar la red.",
     "reasonHomeFolder": "la carpeta de trabajo es toda tu carpeta personal.",
     "unreadBanner": "Por ahora pregunta en cada paso: {{reason}}",
     "reasonDefaultUnread": "no se puede leer el modo guardado para las conversaciones nuevas. Elige uno en Ajustes.",

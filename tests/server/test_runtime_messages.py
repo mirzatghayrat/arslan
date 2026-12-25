@@ -42,6 +42,7 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
                        "image_refused_slot": {"model", "provider"},
                        "picture_refused_after_steps": {"count"},
                        "goal_blocked": {"round", "met", "unmet", "step"}, "goal_step": {"check"},   # L7-2
+                       "goal_blocked_sandbox": {"round", "met", "unmet", "step"},
                        "goal_review": {"met", "rest"}, "goal_budget": {"met", "unmet"},
                        "goal_set": {"objective", "checks", "budget"}, "goal_flagged": {"checks"},   # L7-3
                        "goal_runs_once": {"checks"}, "goal_unjudged": {"met", "rest"},   # L7-5d

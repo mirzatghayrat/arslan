@@ -1151,8 +1151,13 @@ def _words(task: Task) -> str:
                      for key, value in _said_outside(task).items())
 
 
+def _never_started(task: Task) -> bool:
+    """macOS's sandbox didn't start for it (`terminal_exec.NOT_STARTED`): nothing of the command ran or printed."""
+    return task.state == "failed" and task.outcome.get("code") == "sandbox_not_started"
+
+
 def _tail(task: Task) -> str:
-    return _words(task) if task.adds else task.log.tail_text()
+    return _words(task) if task.adds else "" if _never_started(task) else task.log.tail_text()
 
 
 #: Of a plugin that went in, and was stopped as it did (`plugin_package.stop_for`).
@@ -1212,6 +1217,8 @@ def how_it_ended(task: Task) -> str:
     if task.state == "time_limit":
         return (f"it was stopped after reaching its background time limit "
                 f"({_duration(task.life_s or 0)} in the background), after {ran}")
+    if _never_started(task):
+        return "it never started, because macOS's sandbox didn't start: nothing ran, and it can be run again"
     if task.state == "failed":
         return f"it couldn't run on (after {ran})"
     return f"it ended with exit code {task.exit_code} after {ran}"
@@ -1275,8 +1282,9 @@ def ended_note(task: Task, *, named: bool = True) -> str:
         return f"Adding {_which(task) if named else task.id}: {how_it_ended(task)}." + (f" {ERASED}" if task.erased else "")
     if task.erased:
         return f"Background command {task.id}: {how_it_ended(task)}. {ERASED}"
-    if _stopped_first(task):
-        return f"Background command {_which(task)}: {how_it_ended(task)}."
+    kind = "Command" if task.in_call else "Background command"      # one its call still waited for, in a crash
+    if _stopped_first(task) or _never_started(task):
+        return f"{kind} {_which(task)}: {how_it_ended(task)}."
     whole = "Its whole output" if task.ended is not None else "What it printed until then"
     where = (f"{whole} is in {task.log.path} (read it with read_file)." if task.log.path is not None
              else "Its output wasn't saved to a file.")
@@ -1284,7 +1292,6 @@ def ended_note(task: Task, *, named: bool = True) -> str:
     off = terminal_exec.ran_offline(task.facts)     # v0.1.69: said however it ended and whatever it printed
     fact = f"{off}." if off and off not in (task.note or "") else None
     said = "".join(f" {told}" for told in (fact, task.note, task.left_note) if told)
-    kind = "Command" if task.in_call else "Background command"      # one its call still waited for, in a crash
     return f"{kind} {_which(task)}: {how_it_ended(task)}.{said} {where}"
 
 

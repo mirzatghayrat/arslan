@@ -1504,6 +1504,7 @@
     "reasonSandboxOff": "the sandbox isn’t running.",
     "undoOffBanner": "Changes in this folder can’t be undone: Arslan can’t save a checkpoint of it (too many or too large files, another disk, or low disk space). Steps still run as your mode says, except that Arslan’s file tools ask before writing over a file outside its own folder.",
     "sandboxOffBanner": "Full access, sandbox off: commands can read your keys and use the network, and most run without asking you first. You can turn the sandbox on in Settings.",
+    "noSandboxBanner": "Full access, and the sandbox isn’t running: commands can read your keys and use the network.",
     "reasonHomeFolder": "the work folder is your whole home folder.",
     "unreadBanner": "Asking every step for now: {{reason}}",
     "reasonDefaultUnread": "the saved mode for new conversations can’t be read. Choose one in Settings.",

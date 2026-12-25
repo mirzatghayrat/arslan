@@ -54,12 +54,12 @@ def test_available_starts_the_real_commands_profile(monkeypatch, tmp_path):
     def run(argv, **kw):
         calls.append(argv)
         started.append(Path(argv[2]).read_text())
-        return SimpleNamespace(returncode=0)
+        return SimpleNamespace(wait=lambda timeout: 0, kill=lambda: None)
 
-    monkeypatch.setattr(command_sandbox.subprocess, "run", run)
+    monkeypatch.setattr(command_sandbox.subprocess, "Popen", run)
     command_sandbox._reset_for_tests()
     try:
-        assert command_sandbox.available() is True
+        assert command_sandbox._starts() is True
     finally:
         command_sandbox._reset_for_tests()
     assert len(calls) == 1 and calls[0][:2] == [str(exe), "-f"] and calls[0][3:] == ["/usr/bin/true"]

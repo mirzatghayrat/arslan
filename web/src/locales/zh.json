@@ -1504,6 +1504,7 @@
     "reasonSandboxOff": "沙盒没有在运行。",
     "undoOffBanner": "这个文件夹里的改动无法撤回：Arslan 没法给它存检查点（文件太多或太大、在另一块磁盘上，或磁盘空间不足）。步骤仍按你选的模式运行，只是在 Arslan 自己的文件夹之外，Arslan 的文件工具覆盖文件前会先问你。",
     "sandboxOffBanner": "完全访问，沙盒已关：命令能读到你的密钥并联网，大多不会先问你。可在设置里打开沙盒。",
+    "noSandboxBanner": "完全访问，沙盒没有在运行：命令能读到你的密钥并联网。",
     "reasonHomeFolder": "工作文件夹是你的整个主目录。",
     "unreadBanner": "暂时每一步都问：{{reason}}",
     "reasonDefaultUnread": "已保存的新对话默认模式读不出来，请在设置里选一个。",

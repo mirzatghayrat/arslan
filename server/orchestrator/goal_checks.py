@@ -315,6 +315,17 @@ async def run(request, state) -> HostChecks:
             changed, new = await changes(check.outputs)
             if changed:
                 return HostChecks(runs=tuple(runs), changed=(*changed, *kept), accepted=accepted)
+            never_ran = result.get("code") == "sandbox_not_started"     # not run at this verdict, and again at the next
+            if never_ran:
+                # What its earlier runs here wrote isn't accepted: left there, the next line would take it for a change.
+                left, note = await asyncio.to_thread(
+                    _clear, root, [item.path for item in new],
+                    _keep_folder(getattr(runtime, "task_id", None) or "goal", root)) if new else ((), None)
+                if left:
+                    return HostChecks(runs=tuple(runs), accepted=accepted,
+                                      changed=(*left, *((note,) if note else ()), *kept))
+                settled = ()
+                break
             # L7-5i: settled once two runs in a row exit the same and leave the same declared outputs, byte for byte.
             state_now = (result.get("exit_code"), tuple((item.path, item.sha256) for item in new))
             if not check.outputs or state_now == last:
@@ -324,7 +335,7 @@ async def run(request, state) -> HostChecks:
         if settled is None:
             return HostChecks(runs=tuple(runs), accepted=accepted, changed=(
                 f"{check.id} (its check didn't settle in {STABLE_RUNS} runs)", *kept))
-        missing = [rel for rel in cleared if not await asyncio.to_thread(_regular, root, rel)]
+        missing = [rel for rel in cleared if not never_ran and not await asyncio.to_thread(_regular, root, rel)]
         if missing:
             return HostChecks(runs=tuple(runs), accepted=accepted, changed=(*(
                 f"{rel} (the check's run didn't write it again)" for rel in missing), *kept))

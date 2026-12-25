@@ -886,8 +886,8 @@ def _result(plan: Plan, out: dict, online: bool) -> dict:
     for key in ("error", "code", "full_output_path", "truncated", "ended_left_running"):
         if key in out:
             result[key] = out[key]
-    if out.get("code") == "root_swapped" and out.get("note"):
-        result["note"] = out["note"]        # #1185 follow-up: the refused start's own note (it names the path), no other
+    if out.get("code") in ("root_swapped", "sandbox_not_started") and out.get("note"):
+        result["note"] = out["note"]        # #1185 follow-up: a start's own note that came to nothing, no other
     if out.get("net_refused"):
         # Codex round 1, F8: the run is judged at the proxy as every sandboxed run is (NET-a). The sites it refused, for
         # the tool loop's card (tool_execute, as after run_command), and what the run was told of them, as

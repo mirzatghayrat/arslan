@@ -682,6 +682,12 @@ async def _admit(tool_key, args, assistant_content, budget, turn: ToolTurn) -> d
 
 
 async def _run_tool(tool_key, args, assistant_content, turn: ToolTurn) -> dict:
+    from server.services import command_sandbox
+    with command_sandbox.one_answer():
+        return await _run_one(tool_key, args, assistant_content, turn)
+
+
+async def _run_one(tool_key, args, assistant_content, turn: ToolTurn) -> dict:
     """Execute one tool (gated), emit its frames, record the trace, and append one
     framed tool-result record into convo. Returns the raw result dict.
 

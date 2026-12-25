@@ -1504,6 +1504,7 @@
     "reasonSandboxOff": "Die Sandbox läuft nicht.",
     "undoOffBanner": "Änderungen in diesem Ordner lassen sich nicht rückgängig machen: Arslan kann keinen Prüfpunkt davon speichern (zu viele oder zu große Dateien, ein anderes Laufwerk oder zu wenig freier Speicher). Schritte laufen weiter so, wie dein Modus es vorsieht, nur fragen Arslans Dateiwerkzeuge, bevor sie außerhalb von Arslans eigenem Ordner eine Datei überschreiben.",
     "sandboxOffBanner": "Vollzugriff, Sandbox aus: Befehle können deine Schlüssel lesen und das Netzwerk nutzen, die meisten laufen ohne Nachfrage. Du kannst die Sandbox in den Einstellungen einschalten.",
+    "noSandboxBanner": "Vollzugriff, und die Sandbox läuft nicht: Befehle können deine Schlüssel lesen und das Netzwerk nutzen.",
     "reasonHomeFolder": "Der Arbeitsordner ist dein ganzer Benutzerordner.",
     "unreadBanner": "Fragt vorerst bei jedem Schritt: {{reason}}",
     "reasonDefaultUnread": "Der gespeicherte Modus für neue Gespräche lässt sich nicht lesen. Wähle einen in den Einstellungen.",

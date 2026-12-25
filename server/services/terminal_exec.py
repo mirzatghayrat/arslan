@@ -543,7 +543,7 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
     # #813 review 11: sandbox-exec has read its profile file once the command is running; it goes when the process has
     # exited, on every path (success, failure, a time limit, a cancel, a start that failed).
     profile = command_sandbox.profile_path(prefix)
-    run = None
+    run = pipe = None
     try:
         if proxy_port is not None:
             # NET-a: its own token in its proxy address, registered until it exits (whatever ended it), so the proxy
@@ -562,10 +562,18 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
         # #1149 review: no proxy, or Arslan's ports or the Mac's proxies unknown: it runs offline after all
         fell = (bool(sandbox and prefix and not offline and (proxy_port is None or decided.get("online") is False))
                 and ("held" if held else True))
+        if prefix and not command_sandbox.sure():       # nobody knows yet whether the sandbox starts here
+            pipe = os.pipe()
+            os.set_blocking(pipe[0], False)
         result = await _execute(command, prefix=prefix, cwd=cwd, env=env, temp_key=temp_key, timeout_s=timeout_s,
+                                begins=pipe and pipe[1],
                                 offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
                                 hold_launchctl=hold_launchctl, read_only=read_only,
                                 git_config_ok=git_config_ok, net_run=run, end_group=private is not None, fell=fell)
+        if pipe and result.get("code") != "root_swapped" and not _began(pipe[0]):
+            command_sandbox.ask_now()
+            return {"ok": False, "executed": False, "not_started": True, "exit_code": None, "stdout": "", "stderr": "",
+                    "cwd": str(cwd), "sandbox": mode, "code": "sandbox_not_started", **NOT_STARTED}
         if mode == "workspace" and private is None and result.get("exit_code") is not None \
                 and command_sandbox.CANT_READ not in (result.get("note") or ""):
             with contextlib.suppress(Exception):        # what it couldn't read, whatever it did with the refusal
@@ -581,8 +589,25 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
             result["net_reached"] = sorted(run.reached)
         return result
     finally:
+        if pipe:
+            os.close(pipe[0])
         net_policy.end_run(run)             # its connections too: none outlives it (Codex round 1, F2)
         command_sandbox.remove_profile(profile)
+
+
+#: What he and the model read when `sandbox-exec` ended before the command began (`_began`).
+NOT_STARTED = {"error": "not started: macOS's sandbox didn't start, so nothing ran",
+               "note": "Nothing ran and nothing was changed. Run the same command again; if it still doesn't start, tell the "
+                       "user that macOS's sandbox isn't starting on this Mac."}
+
+
+def _began(fd: int) -> bool:
+    """The shell inside the sandbox wrote its byte before anything of the command ran (`_execute`'s `begins`): what a
+    command prints or its exit code can't stand in for that."""
+    try:
+        return bool(os.read(fd, 1))
+    except BlockingIOError:         # still open in something: it began
+        return True
 
 
 def _not_started(cwd: Path, mode: str, note: str) -> dict:
@@ -601,28 +626,33 @@ def _swapped(cwd: Path, mode: str, exc) -> dict:
 async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, temp_key: int, timeout_s: int,
                    offline: bool, closed: list[Path], mode: str, hold_run_later: bool,
                    git_config_ok: bool = False, net_run=None, hold_launchctl: bool = False,
-                   read_only: bool = False, end_group: bool = False, fell: bool | str = False) -> dict:
+                   read_only: bool = False, end_group: bool = False, fell: bool | str = False,
+                   begins: int | None = None) -> dict:
     from server.services import command_sandbox, net_policy, root_pin, run_temp
     if offline and not prefix:
         return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd),
                 "error": "commands run without network now, and this run cannot isolate the network — "
                          "save the deliverable with write_file instead"}
     profile = command_sandbox.profile_path(prefix)
+    shell = [*SHELL, "-c", command]
+    if begins is not None:          # says so once it runs, closes its end, and becomes the command's shell (`_began`)
+        shell = [*SHELL, "-c", f'echo >&{begins}; exec {begins}>&-; exec "$@"', "arslan", *shell]
+    hold_fd = None
     try:
         command_sandbox.check_pins(profile)        # SBX-9: the roots are still the folders the profile names
-    except root_pin.Swapped as exc:
-        return _swapped(cwd, mode, exc)
-    began = time.time()          # #1194: what it starts carries its marker and starts from here on (`_tell_left`)
-    hold_fd = run_temp.hold(temp_key)       # #1263: inherited by all it starts; its run's folder stays while one holds it
-    try:
+        began = time.time()      # #1194: what it starts carries its marker and starts from here on (`_tell_left`)
+        hold_fd = run_temp.hold(temp_key)   # #1263: inherited by all it starts; its run's folder stays while one holds it
         proc = await asyncio.create_subprocess_exec(
-            *prefix, *SHELL, "-c", command, cwd=str(cwd), env=env,
+            *prefix, *shell, cwd=str(cwd), env=env,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             start_new_session=True,      # its own process group, so a timeout can stop children too
-            pass_fds=() if hold_fd is None else (hold_fd,))
+            pass_fds=[fd for fd in (hold_fd, begins) if fd is not None])
+    except root_pin.Swapped as exc:
+        return _swapped(cwd, mode, exc)
     finally:
-        if hold_fd is not None:
-            os.close(hold_fd)
+        for fd in (hold_fd, begins):
+            if fd is not None:
+                os.close(fd)
     # NET-a, Codex round 1 F1: its proxy token works only for this process's run (its session, and what descends from it)
     net_policy.bind(net_run, proc.pid)
     command_sandbox.release_pins(profile)

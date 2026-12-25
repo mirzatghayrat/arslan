@@ -1504,6 +1504,7 @@
     "reasonSandboxOff": "le bac à sable ne tourne pas.",
     "undoOffBanner": "Les modifications dans ce dossier ne peuvent pas être annulées : Arslan ne peut pas en enregistrer de point de contrôle (trop de fichiers ou trop volumineux, un autre disque, ou peu d’espace libre). Les étapes s’exécutent toujours selon votre mode, sauf que les outils de fichiers d’Arslan vous demandent avant d’écraser un fichier en dehors de son propre dossier.",
     "sandboxOffBanner": "Accès complet, bac à sable désactivé : les commandes peuvent lire vos clés et utiliser le réseau, et la plupart s’exécutent sans vous demander d’abord. Vous pouvez activer le bac à sable dans les réglages.",
+    "noSandboxBanner": "Accès complet, et le bac à sable ne tourne pas : les commandes peuvent lire vos clés et utiliser le réseau.",
     "reasonHomeFolder": "le dossier de travail est tout votre dossier personnel.",
     "unreadBanner": "Demande à chaque étape pour l’instant : {{reason}}",
     "reasonDefaultUnread": "le mode enregistré pour les nouvelles conversations est illisible. Choisissez-en un dans les Paramètres.",

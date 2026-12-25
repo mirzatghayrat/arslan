@@ -8,11 +8,11 @@ export type FallbackReason = "" | "sandbox_off" | "home_folder";       // #1266 
 /** Why it is "ask" though nobody chose that: the stored default, or a mode on the conversation's chain, can't be read. */
 export type AskReason = "" | "default_unread" | "chain_unread";
 /** S5a: `own` (null = the default), `chosen` (own or the default, narrowed by a parent), `mode` (what applies now),
- *  `fallback`, `ask_reason`, `undo_off` (#1266 row 3: undo can't save this folder; a notice, nothing asks more) and `previous`
- *  (what Plan's Start restores; null = the default). */
+ *  `fallback`, `ask_reason`, `undo_off` (#1266 row 3: undo can't save this folder; a notice, nothing asks more), `no_sandbox`
+ *  (the sandbox can't start on this Mac) and `previous` (what Plan's Start restores; null = the default). */
 export type ModeState = {
   own: PermissionMode | null; chosen: PermissionMode; mode: PermissionMode;
-  fallback: FallbackReason; ask_reason?: AskReason; undo_off?: boolean; previous: PermissionMode | null;
+  fallback: FallbackReason; ask_reason?: AskReason; undo_off?: boolean; no_sandbox?: boolean; previous: PermissionMode | null;
 };
 
 const path = (id: string) => `/conversations/${encodeURIComponent(id)}/permission-mode`;

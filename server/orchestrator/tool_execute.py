@@ -98,8 +98,9 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
         runtime = current_task()
 
         async def run_once(outside: bool) -> dict:
-            from server.services import terminal_exec
+            from server.services import command_sandbox, terminal_exec
             token = terminal_exec.OUTSIDE_SANDBOX.set(outside)
+            clicked = command_sandbox.CLICKED.set(plan.clicked)
             bare = terminal_exec.UNWRAPPED.set(outside and unwrapped)
             later = terminal_exec.HOLD_RUN_LATER.set(outside and plan.holds_run_later)   # HR-1, the outside floor
             no_lctl = terminal_exec.HOLD_LAUNCHCTL.set(plan.holds_launchctl)   # v0.1.66: the floor, out or sandbox off
@@ -137,6 +138,7 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 terminal_exec.HOLD_LAUNCHCTL.reset(no_lctl)
                 terminal_exec.HOLD_RUN_LATER.reset(later)
                 terminal_exec.UNWRAPPED.reset(bare)
+                command_sandbox.CLICKED.reset(clicked)
                 terminal_exec.OUTSIDE_SANDBOX.reset(token)
         if result is None:
             try:

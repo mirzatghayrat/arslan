@@ -1,6 +1,7 @@
 """FastAPI application factory."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from contextlib import asynccontextmanager
@@ -260,8 +261,6 @@ async def _prune_forgotten() -> None:
     """A deleted server's folder kept under `<data>/mcp/.forgotten/` goes to the user's Trash after
     30 days — off the event loop, behind boot (a move across volumes copies); a failure is logged,
     never raised, and the folders wait for the next boot."""
-    import asyncio
-
     from server.mcp import session as mcp_session
 
     try:
@@ -283,8 +282,6 @@ async def _start_mcp_supervisor() -> bool:
     starts anyway — each plan writes its server's state as it starts — and the reset is retried in
     the background for the rows nothing in this process has written yet. The `.forgotten` prune
     runs in the background too: boot never waits for it (Task 6 fix round 1, F5)."""
-    import asyncio
-
     from server.mcp import supervisor as mcp_supervisor
 
     if not mcp_supervisor.switched_on():
@@ -407,6 +404,11 @@ async def lifespan(app: FastAPI):
 
     async with AsyncSessionLocal() as native_locale_session:
         await native_locale.sync(native_locale_session)
+
+    # Whether macOS's sandbox starts here, tested off the loop; the windows hear when what they show about it changes.
+    from server.services import command_sandbox, permissions as _permissions
+    loop = asyncio.get_running_loop()
+    command_sandbox.start_asking(lambda: loop.call_soon_threadsafe(_permissions.ask_windows_again))
 
     # Repair a crash between a committed deletion and its independent file
     # mirror, before requests/background work. Never overwrite a newer ledger.
@@ -582,7 +584,6 @@ async def lifespan(app: FastAPI):
     # CAP5b (#606 review F2, F5): a one-click install's leftover download cache, and the caches every
     # install shared before CAP5b. In a thread, since a cache can be large; never blocks boot.
     try:
-        import asyncio
 
         from server.services import capability_install
 
@@ -609,6 +610,8 @@ async def _shutdown_services(app: FastAPI) -> None:
     await app_events.stop()
     await ledger_clearing.stop()
     cleanup_complete = True
+    from server.services import command_sandbox
+    command_sandbox.stop_asking()
     try:
         from server.services import scheduler as _scheduler
 
