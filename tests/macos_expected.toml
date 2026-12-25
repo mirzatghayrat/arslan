@@ -765,8 +765,8 @@ xfail = 0
 
 # v0.1.69 (slow commands, rule 3): a command Arslan can't read, handed back through its real gate and seatbelt.
 ["server/test_slow_commands.py"]
-markers = 1
-cases = 1
+markers = 2
+cases = 2
 xfail = 0
 
 # v0.1.69 (slow commands, rule 6): a restart, with a command that outlived the server, one whose call still waited for
