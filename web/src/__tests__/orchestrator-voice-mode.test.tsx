@@ -24,6 +24,9 @@ beforeEach(() => {
     core: { invoke: vi.fn(async (cmd: string, args?: unknown) => { invokes.push([cmd, args]); }) },
     event: { listen: vi.fn(async (_n: string, cb: any) => { listeners.push(cb); return () => {}; }) },
   };
+  // What the shell gives a page: the hold button is drawn only where it is there.
+  (window as any).__TAURI_INTERNALS__ = { invoke: vi.fn(async () => 1), transformCallback: () => 1 };
+  (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
   Element.prototype.scrollIntoView = vi.fn();
 });
 

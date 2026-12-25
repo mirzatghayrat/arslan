@@ -58,15 +58,33 @@ export function subscribeOpenScheduledTask(cb: (taskId: number) => void): () => 
 // the first of two imports started together).
 let events: Promise<typeof import("@tauri-apps/api/event")> | null = null;
 
+function listenShell(name: string, cb: (payload: unknown) => void): Promise<() => void> {
+  return (events ??= import("@tauri-apps/api/event")).then(({ listen }) => listen<unknown>(name, (event) => cb(event.payload)));
+}
+
 function subscribeShell<T>(name: string, valid: (payload: unknown) => boolean, cb: (payload: T) => void): () => void {
   if (!shellAvailable()) return () => {};
   let dead = false;
   let unlisten: (() => void) | null = null;
-  (events ??= import("@tauri-apps/api/event"))
-    .then(({ listen }) => listen<T>(name, (event) => {
-      if (valid(event.payload)) cb(event.payload);
-    }))
+  listenShell(name, (payload) => { if (valid(payload)) cb(payload as T); })
     .then((un) => { if (dead) un(); else unlisten = un; })
     .catch(() => { /* capability missing: the window still opens, it just stays where it was */ });
   return () => { dead = true; unlisten?.(); };
+}
+
+/** Hold to talk (desktop/src-tauri/src/listen.rs). Unlike the rest of this file these reject when the shell refuses: he is
+ * holding a button and has to be told. */
+export async function startListening(locale: string): Promise<void> {
+  const shell = tauri();
+  if (!shell) throw new Error("not in the desktop app");
+  await shell.invoke("voice_start", { locale });
+}
+
+export async function stopListening(): Promise<void> {
+  await tauri()?.invoke("voice_stop");
+}
+
+/** The helper's lines, one JSON object each. Resolves to the unsubscribe once the shell has the subscription. */
+export function subscribeListening(cb: (line: string) => void): Promise<() => void> {
+  return listenShell("voice://line", (payload) => { if (typeof payload === "string") cb(payload); });
 }
