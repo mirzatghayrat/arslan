@@ -46,7 +46,8 @@ saves the working folder first, once; the earliest copy is the one an undo goes 
   copy (bytes, mode, mtime) after checking its hash, or the Trash for a new file that is still as write_file or
   edit_file left it (CERTAIN's comment); every other new file stays, and anything changed since is kept; both are
   listed. Every path read from the manifest must stay inside its folder (🔴1, 🟠3: commands
-  outside the sandbox can write the manifest). A try with failures can be tried again for what failed. No folder of a path is followed through a link. `.git` goes back whole or
+  outside the sandbox can write the manifest). What can't be read now is a failure of that path, and the rest goes on.
+  A try with failures can be tried again for what failed. No folder of a path is followed through a link. `.git` goes back whole or
   not at all. Later runs on the same folder are undone first, newest first. Refused while a run is
   changing the folder, for a run that never finished, and once nothing is left to undo. Nested repositories
   (`sub/.git`) go back file by file, like any folder.
@@ -1074,7 +1075,8 @@ async def finish(run_id: int | None) -> None:
 
 def _finish_roots(run_id: int, data: dict, roots: list[dict]) -> None:
     """A folder that a link leads away from (`_there`), at the start or by the end of the look, has nothing recorded: how the
-    run left it isn't known, as for a run that never came to its end."""
+    run left it isn't known, as for a run that never came to its end. Known limit: a link that comes and goes again within
+    the look isn't noticed, so names and hashes from where it led can be recorded; an undo still opens the folder itself."""
     known = _known(data)
     for entry in roots:
         before = copy.deepcopy(entry)
@@ -1881,8 +1883,9 @@ def _chain(run_id: int, commands: bool = True) -> list[tuple[int, dict]]:
                                                 for e in d["roots"])]
     if unfinished:
         raise Refused("not_finished", unfinished)
-    for path in {e["path"] for _, d in chain for e in d["roots"] if e["skipped"] is None}:
-        _there(path)                    # every folder, before anything changes in one
+    for path in {e["path"] for _, d in chain for e in d["roots"] if e["skipped"] is None
+                 and (e["finished"] or e["folders_removed"] or e["folders_made"])}:
+        _there(path)                    # every folder with something to undo, before anything changes in one
     return chain
 
 
@@ -2100,13 +2103,25 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
             continue                  # `.git` alone has its own whole-or-nothing check (_restore_git: "kept")
         # Both sides, before any member is touched: each live file still as the run left it, each saved copy still
         # what `finish` hashed, `.git` still as the run left it. Any miss: none of it goes back, never half a change.
-        moved_on = [rel for rel in members if not _in_git(rel) and not as_left(rel)]
+        # One that can't be read (`unread`) can't be told: `failed`, and the others stay with it.
+        moved_on, unread = [], set()
+        for rel in members:
+            try:
+                if not _in_git(rel) and not as_left(rel):
+                    moved_on.append(rel)
+            except OSError:
+                unread.add(rel)
+                out["failed"].append(rel)
         copy_changed = [rel for rel in members if not _in_git(rel) and not _copy_as_saved(clone, rel, finished[rel])]
-        if any(_in_git(rel) for rel in members) \
-                and not _git_as_left(root, clone, entry["finished"], _never_copied_in_git(entry)):
-            moved_on.append(".git")
-        if moved_on or copy_changed:
-            out["kept_whole"].append({"paths": sorted(members), "changed_since": sorted(moved_on),
+        if any(_in_git(rel) for rel in members):
+            try:
+                if not _git_as_left(root, clone, entry["finished"], _never_copied_in_git(entry)):
+                    moved_on.append(".git")
+            except OSError:
+                unread.update(rel for rel in members if _in_git(rel))
+                out["git"] = "failed"
+        if moved_on or copy_changed or unread:
+            out["kept_whole"].append({"paths": sorted(set(members) - unread), "changed_since": sorted(moved_on),
                                       "copy_changed": sorted(copy_changed)})
             out["user_changed"].extend(rel for rel in moved_on if rel != ".git")
             finished = {rel: left for rel, left in finished.items() if rel not in members}
@@ -2130,11 +2145,10 @@ def _restore_root(run_id: int, entry: dict, out: dict, done: set[str], selected:
         if rel not in entry["written"] and _left_out(Path(rel).parts[:-1], root, marked, clone):
             out["not_saved"].append(rel)
             continue
-        if not as_left(rel):
-            out["user_changed"].append(rel)
-            continue
         try:
-            if left["saved"] is None:
+            if not as_left(rel):
+                out["user_changed"].append(rel)
+            elif left["saved"] is None:
                 out["trash"][rel] = _trash_inside(root, rel).name
                 out["trashed"].append(rel)
             else:

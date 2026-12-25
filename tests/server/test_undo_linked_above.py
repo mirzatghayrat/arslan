@@ -260,6 +260,53 @@ async def test_a_folder_named_through_the_data_volume_is_undone(top):
     assert (top / "a.txt").read_text() == "the user's a.txt"
 
 
+async def test_a_folder_the_turn_changed_nothing_in_doesnt_hold_up_the_undo(top, tmp_path):
+    first = tmp_path.resolve() / "first"
+    first.mkdir()
+    (first / "x.txt").write_text("the user's x")
+    await _command(5, top, "true")
+    await _command(5, first, "rm x.txt")
+    await checkpoints.finish(5)
+    _swap(top)
+    await checkpoints.restore_files(5)
+    assert (first / "x.txt").read_text() == "the user's x"
+
+
+@pytest.mark.parametrize("change", ["mkdir made", "rmdir empty", "rm a.txt", "echo x > new.txt"])
+async def test_any_change_in_it_does(top, change):
+    (top / "empty").mkdir()
+    await _turn(5, top, change)
+    _swap(top)
+    with pytest.raises(checkpoints.Refused) as refused:
+        await checkpoints.restore_files(5)
+    assert refused.value.code == "moved"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens every folder")
+async def test_a_folder_that_cannot_be_opened_keeps_nothing_else_from_going_back(top, tmp_path):
+    other = tmp_path.resolve() / "second"
+    other.mkdir()
+    (other / "x.txt").write_text("the user's x")
+    await _command(5, top, CHANGE)
+    await _command(5, other, "rm x.txt")
+    await checkpoints.finish(5)
+    top.parent.chmod(0o600)
+    try:
+        [out] = (await checkpoints.restore_files(5, every=True))["runs"]
+    finally:
+        top.parent.chmod(0o700)
+    assert (other / "x.txt").exists() and set(out["failed"]) == {"a.txt", "b.txt", "sub/c.txt"}
+
+
+async def test_a_diff_shows_its_lines_with_the_data_folder_behind_a_link(top, tmp_path, monkeypatch):
+    link = tmp_path.resolve() / "linked-data"
+    (tmp_path / "data").mkdir(exist_ok=True)
+    link.symlink_to(tmp_path / "data")
+    monkeypatch.setattr(config, "data_dir", lambda: link)
+    await _turn(5, top, "echo model > b.txt")
+    assert checkpoints.diff(5, 0.0, str(top), "b.txt", [top])["added"] == 1
+
+
 async def test_a_folder_that_is_gone_keeps_nothing_else_from_going_back(top, tmp_path):
     other = tmp_path.resolve() / "second"
     other.mkdir()
