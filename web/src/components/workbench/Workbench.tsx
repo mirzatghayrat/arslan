@@ -147,7 +147,7 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
   });
   const tabs = useTabs({ page: reader ? null : shownTab, running: runningCount(jobs, tasks), extras, files: openFiles, reader,
     sides: sides.map((c, i) => ({ id: c.conversation_id as SideTab, label: sideName(t, numbers?.[c.conversation_id] ?? i + 1),
-      waiting: waiting[c.conversation_id] })),
+      waiting: c.conversation_id in waiting })),
     on: { page: show, closeExtra, file: openReader, closeFile: closeReader, side: (id) => useWorkbench.getState().openSide(conversationId, id), closeSide } });
   // Which way the last change went along the row; kept in state so a render in between does not turn it round.
   const place = tabs.findIndex((x) => x.id === shownTab);

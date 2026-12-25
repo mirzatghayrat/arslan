@@ -13,6 +13,7 @@ import MessageBody from "../MessageBody";
 import TurnFailed from "../reply/TurnFailed";
 import { toast } from "../kit";
 import SideCards from "./SideCards";
+import { expires } from "../AskSlot";
 
 const act = "inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[12px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
 const REPLY = "text-[14px] leading-[1.7] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0";
@@ -39,7 +40,7 @@ export default function SideChatTab({ chat }: { chat: SideChat }) {
   const id = chat.conversation_id as SideTab;
   const quote = useWorkbench((s) => s.sideQuotes[id] ?? null);
   const setSideQuote = useWorkbench((s) => s.setSideQuote);
-  const { lines, streaming, busy, send, cards, answer, expired, expire, dismissExpired } = useSideChat(id);
+  const { lines, streaming, busy, send, heard, cards, answer, expired, expire, dismissExpired } = useSideChat(id);
   // Whether the person is in this side chat, by the last thing focused or pressed: its card answers to the keyboard only then.
   const root = useRef<HTMLDivElement>(null);
   const [here, setHere] = useState(false);
@@ -51,7 +52,9 @@ export default function SideChatTab({ chat }: { chat: SideChat }) {
   }, []);
   const waiting = cards.length > 0;
   const setSideWaiting = useWorkbench((s) => s.setSideWaiting);
-  useEffect(() => { setSideWaiting(id, waiting); }, [id, waiting, setSideWaiting]);
+  const until = waiting ? Math.min(...cards.map((c) => expires(c) ?? Infinity)) : null;
+  // Not before the server has answered: until then what the panel last heard of it stands.
+  useEffect(() => { if (heard) setSideWaiting(id, until); }, [id, heard, until, setSideWaiting]);
   const [value, setValue] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);

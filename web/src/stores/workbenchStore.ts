@@ -93,8 +93,12 @@ interface WorkbenchState extends Row {
    * window is open, so deleting one renames none and Undo brings back the name. */
   sideNumbers: Record<string, Record<string, number>>;
   /** The side chats whose turn waits on the person: their tabs say so, and the title bar's button while the panel is shut. */
-  sideWaiting: Record<string, true>;
-  setSideWaiting: (id: string, waiting: boolean) => void;
+  sideWaiting: Record<string, number>;
+  /** `until`: when the first of its cards runs out; null: none waits. One that leaves at its time or later ran out. */
+  setSideWaiting: (id: string, until: number | null) => void;
+  /** The side chats whose card ran out unanswered, until the person closes the line that says so, asks again, or a card comes. */
+  sideExpired: Record<string, true>;
+  setSideExpired: (id: string, expired: boolean) => void;
   loadSides: (parentId: string) => Promise<void>;
   /** POST a side chat, branched at `branchMessageId` (none: the newest message, "+"), and select its new tab. */
   startSide: (parentId: string, branchMessageId?: number | null, quote?: string) => Promise<SideTab>;
@@ -165,9 +169,16 @@ export const useWorkbench = create<WorkbenchState>((set, get) => ({
   sideQuotes: {},
   sideNumbers: {},
   sideWaiting: {},
-  setSideWaiting: (id, waiting) => {
+  setSideWaiting: (id, until) => {
     const { [id]: was, ...rest } = get().sideWaiting;
-    if (!!was !== waiting) set({ sideWaiting: waiting ? { ...rest, [id]: true } : rest });
+    if (was === (until ?? undefined)) return;
+    set({ sideWaiting: until === null ? rest : { ...rest, [id]: until } });
+    if (until === null && was <= Date.now()) get().setSideExpired(id, true);
+  },
+  sideExpired: {},
+  setSideExpired: (id, expired) => {
+    const { [id]: was, ...rest } = get().sideExpired;
+    if (!!was !== expired) set({ sideExpired: expired ? { ...rest, [id]: true } : rest });
   },
   loadSides: async (parentId) => {
     const asked = new Set((get().sides[parentId] ?? []).map((c) => c.conversation_id));
@@ -209,6 +220,8 @@ export const useWorkbench = create<WorkbenchState>((set, get) => ({
     try { await sideChatsApi.remove(id); } catch (err) { deletedSides.delete(id); throw err; }
     get().hideSide(parentId, id);
     get().setSideQuote(id, null);
+    get().setSideWaiting(id, null);
+    get().setSideExpired(id, false);
   },
   setSideQuote: (id, quote) => {
     const { [id]: _gone, ...rest } = get().sideQuotes;

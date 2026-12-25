@@ -4,6 +4,7 @@ import { announceProactiveChange } from "../api/proactive";
 import type { TurnFailure } from "../types";
 import type { CameIn } from "../lib/cameIn";
 import { _cardV2, type PendingAction } from "../stores/arslanStore";
+import { useWorkbench } from "../stores/workbenchStore";
 import { useWebSocket } from "./useWebSocket";
 
 export interface SideLine { id: number; role: "user" | "arslan"; text: string; cancelled?: boolean; failed?: TurnFailure }
@@ -29,7 +30,10 @@ export function useSideChat(id: string) {
   const [streaming, setStreaming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [cards, setCards] = useState<PendingAction[]>([]);
-  const [expired, setExpired] = useState(false);
+  const [heard, setHeard] = useState(false);
+  // In the store: a card can run out while its tab is closed or another is in front, and the tab says so when it is back.
+  const expired = useWorkbench((s) => !!s.sideExpired[id]);
+  const setExpired = useCallback((on: boolean) => useWorkbench.getState().setSideExpired(id, on), [id]);
   const live = useRef<string | null>(null);
 
   const onFrame = useCallback((raw: unknown) => {
@@ -47,6 +51,7 @@ export function useSideChat(id: string) {
         setStreaming(null);
         setBusy(false);
         setCards([]);      // those that still wait come right after
+        setHeard(true);
         setLines((f.messages ?? []).filter((m) => m.role === "user" || m.role === "arslan")
           .map((m) => ({ id: m.message_id, role: m.role as SideLine["role"], text: m.content,
             ...(m.turn_failed ? { failed: m.turn_failed } : {}) })));
@@ -79,6 +84,7 @@ export function useSideChat(id: string) {
         const card: PendingAction = { callId: c.call_id, kind: c.kind, target: c.target, detail: c.detail,
           background: c.background === true, ..._cardV2(c), receivedAt: Date.now() };
         setExpired(false);
+        setHeard(true);
         setCards((prev) => (prev.some((p) => p.callId === card.callId) ? prev.map((p) => (p.callId === card.callId ? card : p)) : [...prev, card]));
         break;
       }
@@ -97,7 +103,7 @@ export function useSideChat(id: string) {
         });
         break;
     }
-  }, []);
+  }, [setExpired]);
 
   const { send: wsSend } = useWebSocket(`/ws/arslan/${id}`, onFrame);
   const send = useCallback((content: string, cameIn?: CameIn) => {
@@ -106,7 +112,7 @@ export function useSideChat(id: string) {
     setBusy(true);
     setExpired(false);
     wsSend({ type: "user_message", content, ...cameIn });
-  }, [wsSend]);
+  }, [wsSend, setExpired]);
 
   /** The person's answer to one of `cards`, which leaves with it. */
   const answer = useCallback((callId: string, frame: Record<string, unknown>) => {
@@ -118,8 +124,8 @@ export function useSideChat(id: string) {
   const expire = useCallback((callId: string) => {
     setCards((prev) => prev.filter((p) => p.callId !== callId));
     setExpired(true);
-  }, []);
-  const dismissExpired = useCallback(() => setExpired(false), []);
+  }, [setExpired]);
+  const dismissExpired = useCallback(() => setExpired(false), [setExpired]);
 
-  return { lines, streaming, busy, send, cards, answer, expired: expired && !cards.length, expire, dismissExpired };
+  return { lines, streaming, busy, send, heard, cards, answer, expired: expired && !cards.length, expire, dismissExpired };
 }

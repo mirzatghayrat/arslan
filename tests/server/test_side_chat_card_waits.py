@@ -8,9 +8,10 @@ import json
 import time
 
 import pytest
+from sqlalchemy import select
 
 from arslan.models import LLMResponse
-from server.db.models import ArslanMessage, Setting
+from server.db.models import ApprovalEvent, ArslanMessage, PermissionGrant, PermissionRule, Setting
 from server.orchestrator import tool_loop
 from server.services import approvals, run_registry, sub_sessions, turn_journal
 from tests.server.conftest import build_ws_client
@@ -69,13 +70,20 @@ def model(home, monkeypatch):
 
 
 @pytest.fixture
-def app_client(tmp_path, monkeypatch, portal, home):
+def kept() -> dict:
+    """The database's session maker, for reading what an answer left behind."""
+    return {}
+
+
+@pytest.fixture
+def app_client(tmp_path, monkeypatch, portal, home, kept):
     async def seed(maker):
         async with maker() as db:
             db.add_all([ArslanMessage(conversation_id=PARENT, role="user", content="a question"),
                         ArslanMessage(conversation_id=PARENT, role="arslan", content="an answer"),
                         Setting(key="workspace_dir", value=str(home))])
             await db.commit()
+        kept["maker"] = maker
     return build_ws_client(portal, tmp_path, monkeypatch, seed, db_name="side_card.db")
 
 
@@ -104,6 +112,16 @@ def _pending() -> list[tuple[str, str]]:
     return [(c["call_id"], c["conversation_id"]) for c in approvals.all_pending()]
 
 
+def _allowed(app_client, kept) -> list:
+    """Every yes on record: standing rules, grants of a chat or a turn, and answered asks that were allowed."""
+    async def read():
+        async with kept["maker"]() as db:
+            stored = [*(await db.execute(select(PermissionRule))).scalars(), *(await db.execute(select(PermissionGrant))).scalars()]
+            events = (await db.execute(select(ApprovalEvent))).scalars()
+            return stored + [e for e in events if e.decision == "allow"]
+    return app_client.portal.call(read)
+
+
 def _tab_goes(window, side) -> None:
     """The tab closes, and its socket with it. (Leaving the test client's `with` cancels the socket's whole handler,
     which no real server does, so everything after stays inside it.)"""
@@ -111,7 +129,7 @@ def _tab_goes(window, side) -> None:
     _wait(lambda: approvals.pending_cards(side) != [])
 
 
-def test_a_tab_that_goes_leaves_the_card_waiting_and_the_tab_that_comes_back_gets_it(app_client, side, model):
+def test_a_tab_that_goes_leaves_the_card_waiting_and_the_tab_that_comes_back_gets_it(app_client, side, model, kept):
     with app_client.websocket_connect(f"/ws/arslan/{side}") as window:
         card = _ask(window)
         assert (card["kind"], card["target"], card["options"]) == ("app_data_file", "Messages", ["once"])
@@ -125,9 +143,10 @@ def test_a_tab_that_goes_leaves_the_card_waiting_and_the_tab_that_comes_back_get
             said = _collect_until(back, "stream_end")
         assert "read it" == "".join(f.get("content") or "" for f in said if f["type"] == "stream_chunk")
         assert _pending() == []
+        assert [e.kind for e in _allowed(app_client, kept)] == ["app_data"], "for this once: no rule and no grant"
 
 
-def test_deleting_the_side_chat_ends_the_card_at_once_with_nothing_allowed(app_client, side, model):
+def test_deleting_the_side_chat_ends_the_card_at_once_with_nothing_allowed(app_client, side, model, kept):
     with app_client.websocket_connect(f"/ws/arslan/{side}") as window:
         card = _ask(window)
         _tab_goes(window, side)
@@ -140,6 +159,7 @@ def test_deleting_the_side_chat_ends_the_card_at_once_with_nothing_allowed(app_c
         assert model.turns == 1, "nothing was read, and the model was asked nothing more"
         yes = {"type": "confirm_action", "call_id": card["call_id"], "scope": "once"}
         assert app_client.portal.call(approvals.answer, yes) is False, "a late yes allows nothing"
+        assert _allowed(app_client, kept) == []
 
 
 def test_the_card_reaches_no_window_of_the_main_chat(app_client, side, model):
@@ -152,3 +172,29 @@ def test_the_card_reaches_no_window_of_the_main_chat(app_client, side, model):
             frames = _collect_until(main, "session_ended_ack")
             assert not [f for f in frames if f.get("call_id") == card["call_id"]]
             assert app_client.delete(f"/api/v1/conversations/{side}?side_chat=true").status_code == 200
+
+
+def test_the_island_can_only_decline_it_and_that_closes_the_tab_s_card(app_client, side, model, kept):
+    with app_client.websocket_connect(f"/ws/arslan/{side}") as window:
+        card = _ask(window)
+        row, = approvals.all_pending()
+        assert (row["conversation_id"], row["island_ok"]) == (side, False)
+        url = f"/api/v1/approvals/{card['call_id']}/answer"
+        assert app_client.post(url, json={"approve": True, "source": "island"}).status_code == 403
+        assert _pending() == [(card["call_id"], side)], "a refused yes leaves it waiting"
+        assert app_client.post(url, json={"approve": False, "source": "island"}).status_code == 200
+        frames = _collect_until(window, "stream_end")
+        closed, = [f for f in frames if f["type"] == "card_resolved"]
+        assert (closed["call_id"], closed["outcome"]) == (card["call_id"], "declined")
+        assert "did not read it" == "".join(f.get("content") or "" for f in frames if f["type"] == "stream_chunk")
+        assert _allowed(app_client, kept) == []
+
+
+def test_an_answer_in_the_tab_takes_it_off_the_island(app_client, side, model):
+    with app_client.websocket_connect(f"/ws/arslan/{side}") as window:
+        card = _ask(window)
+        window.send_json({"type": "confirm_action", "call_id": card["call_id"], "scope": "once"})
+        _collect_until(window, "stream_end")
+        assert approvals.all_pending() == []
+        late = app_client.post(f"/api/v1/approvals/{card['call_id']}/answer", json={"approve": False, "source": "island"})
+        assert late.status_code == 404
