@@ -49,7 +49,7 @@ _PROMPT = {"system_prompt": None, "injected_kb": None, "injected_kb_sources": nu
 #: that waits asks again every 0.1 s, for 5 s).
 _BATCH, _PAUSE_S = 200, 0.12
 
-_BULKY_STEP_KEYS = ("args_full", "result_raw")
+_BULKY_STEP_KEYS = ("args_full", "result_raw", "net_reached")
 _REVIEW_KEEPS = ("kind", "path", "file_id", "url", "query")      # of tool_review.capture's texts, what the target says too
 
 #: What a step still says once every text is erased, besides its numbers and marks: names and codes the program writes.

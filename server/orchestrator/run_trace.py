@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import itertools
 import json
+import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 
 from server.services.run_recorder import RUN_RAW_CAP
 
+_log = logging.getLogger(__name__)
 _trace: ContextVar[list[dict] | None] = ContextVar("run_trace", default=None)
 # SBX-7: a sandbox denial of the command being run, waiting for that call's entry. A dict, so a note made in a
 # task the call awaits (asyncio.wait_for copies the context) still reaches it. S2a-3 step 3's offline mark rides with it.
@@ -73,6 +75,9 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     if offline:
         entry["offline"] = offline                   # S2a-3 step 3: SBX-8's count of unread commands run offline
     ran_in = held.pop("ran_in", None) if held is not None else None
+    sites = held.pop("net_reached", None) if held is not None else None
+    if sites is not None:
+        entry["net_reached"] = sites                 # `note_net`: as it grows, for a command that outlives its call
     if tool in COMMAND_TOOLS:
         # v0.1.68 (`note_ran`). A call that started nothing says so too: with neither, a step is from before the mark.
         entry |= {"ran_in": ran_in} if ran_in else {"not_started": True}
@@ -164,6 +169,32 @@ def ran_unrecorded() -> str | None:
     return held.get("ran_in") if held is not None else None
 
 
+@contextmanager
+def counting():
+    """v0.1.69: around what is kept for a count (`note_net`): an error there leaves the count out, and never keeps a
+    command from starting or a step or a run from being saved. Its kind is logged alone: its text could name a site."""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 — as above
+        _log.warning("the sites a command reached weren't kept (%s)", type(exc).__name__)
+
+
+def note_net(reached: set) -> None:
+    """v0.1.69: a program of the call being handled has network through Arslan's proxy, and `reached` is the proxy's own
+    record of the sites it opened for it (`net_policy.Run.opened`), which grows while the program runs. It goes on that
+    call's entry and the step's detail, whole however long the output `result_raw` cuts, and never into what the model
+    reads. A record only: no decision reads it."""
+    with counting():
+        if (held := _denial.get()) is not None:
+            held.setdefault("net_reached", []).append(reached)
+
+
+def net_unrecorded() -> list[set] | None:
+    """`note_net` of a call that was stopped before its result was recorded: its step has no entry."""
+    held = _denial.get()
+    return held.get("net_reached") if held is not None else None
+
+
 def note_unfinished(fact: dict) -> None:
     """v0.1.69: the command being run had not ended by itself when its call returned or was stopped: what the line
     under the reply is drawn from (`background_tasks.fact`). Like the marks above it goes on that call's entry and the
@@ -194,6 +225,7 @@ def join_marks(marks: dict) -> None:
     if marks.get("ran_in"):
         note_ran(marks["ran_in"])
     held.update({key: marks[key] for key in ("code", "offline") if marks.get(key)})
+    held["net_reached"] = marks.setdefault("net_reached", [])       # the same list: one that starts later is in it too
 
 
 def note_card_wait(ms: int) -> None:

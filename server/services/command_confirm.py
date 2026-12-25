@@ -145,7 +145,8 @@ class Confirmations:
                     reading=card_purpose.frame_reading(frame, shell),     # the frame's reading, not a second one
                     run_later=run_later),
                 model_title=f"Run `{shell[:80]}` outside the sandbox?{net}", detail=shell,
-                why=why, frame=frame, **({"conversation_ok": False, "once_only": True} if once else {}))
+                why=why, frame=frame, mark_only=False,       # by the command, as in `approvals._command_request`
+                **({"conversation_ok": False, "once_only": True} if once else {}))
         elif remote_host:
             # A remote command takes none of the shortcuts: the local risk grade describes a binary on THIS
             # machine, and `git` over there is not the same program (P3b 裁决③). `remote` is answered this
@@ -159,7 +160,7 @@ class Confirmations:
                 title=card_purpose.phrase(shell, lang=lang, host=remote_host,
                                           reading=card_purpose.frame_reading(frame, shell)),
                 model_title=f"Run `{shell[:80]}` on {remote_host}?",
-                detail=shell,
+                detail=shell, mark_only=False,
                 frame=frame)
         else:
             request = None
