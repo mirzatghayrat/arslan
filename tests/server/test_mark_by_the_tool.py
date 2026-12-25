@@ -777,6 +777,10 @@ async def test_a_turn_that_is_shown_more_of_the_history_reads_the_rest(chat, too
 
     async def small(*args, **kwargs):
         return 60
+
+    async def kept(*args, **kwargs):
+        """The small turn's own after-turn job would fold the first turn away, before or after the third reads it."""
+    monkeypatch.setattr(memory, "maybe_compact", kept)
     with monkeypatch.context() as patch:
         patch.setattr(memory, "turn_budget", small)
         await chat(_Model(chat=_turn(answer="hello")), message="hi")
