@@ -203,9 +203,38 @@ def test_past_the_cap_a_publish_stands_for_the_rest():
 
 
 def test_behind_a_runner_only_the_kinds_that_rest_on_the_card_are_read(monkeypatch):
-    monkeypatch.setattr(tp, "_own_rules", lambda words: {"publish", "shortcuts"} if words[0] == "npm" else set())
-    assert tp._named_rules(("npm", "x")) == {"publish", "shortcuts"}
+    monkeypatch.setattr(tp, "_own_rules", lambda words: set() if words[0] == "npx" else {"publish", "shortcuts", "remote-shell"})
+    assert tp._named_rules(("npx", "heroku")) == {"publish", "remote-shell"}
     assert tp._named_rules(("npx", "npm")) == {"publish"}
+
+
+# ── a shell on a deployed machine ────────────────────────────────────────────────────────────────────────────────
+
+SHELLS = ["fly ssh console", "fly -a x ssh console", "flyctl ssh console -C ls", "heroku run bash", "heroku -a x run bash",
+          "heroku run:detached x", "heroku run:inside web bash"]
+
+
+@pytest.mark.parametrize("runner", ["npx ", "npx --yes ", "npx --other value ", "bunx ", "pnpm dlx ", "pnpm exec ", "yarn dlx ",
+                                    "npm exec -- ", "uv run -- ", "bundle exec "])
+@pytest.mark.parametrize("line", SHELLS)
+def test_a_shell_on_a_deployed_machine_asks_behind_a_runner(runner, line):
+    program, rest = line.split(" ", 1)
+    for text in (runner + line, f"{runner}{program}@8 {rest}"):
+        assert tp.assess(text).rule == "remote-shell" == tp.assess(line).rule, text
+        assert tp.ask_rules(text) == {"remote-shell"}, text
+        for around in (f"cd web && {text}", f"bash -c '{text}'"):
+            assert "remote-shell" in tp.ask_rules(around), around
+        assert "remote-shell" in tp.ask_rules(f"echo ${{x:-1}}; {text}"), text
+
+
+@pytest.mark.parametrize("line", [
+    "npx heroku@8 logs", "npx heroku@8 logs --tail -a x", "npx heroku@8 ps", "npx heroku@8 help run", "npx heroku@8 --help",
+    "npx heroku@8 releases", "npx heroku@8 config -a x", "npx fly status", "npx fly -a x status", "npx fly logs",
+    "npx flyctl version", "npx fly help ssh", "npx fly ssh --help", "bunx heroku@8 apps", "pnpm dlx heroku@8 logs",
+    "npx run bash", "uv run console", "bundle exec rails console"])
+def test_its_everyday_neighbours_ask_nothing(line):
+    assert tp.assess(line).level == "run" and not tp.ask_rules(line)
+    assert tp.ask_rules(f"echo ${{x:-1}}; {line}") == {"unreadable"}
 
 
 # ── a line Arslan stops in ───────────────────────────────────────────────────────────────────────────────────────

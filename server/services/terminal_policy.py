@@ -970,6 +970,7 @@ _RUNNERS = {
     **{program: {("run", None)} for program in ("pipx", "poetry", "pipenv", "pdm", "rye", "hatch", "conda")},
 }
 #: What a command behind a package runner asks for: the kinds the sandbox doesn't hold by itself, so the card must be right.
+#: A shell on a deployed machine (`_DEPLOY_SHELL`) is one too.
 _BEHIND_RUNNER = frozenset({"git-push", "publish", "secret-write", "upload"})
 _STARTS_CAP = 64
 #: The programs with a rule of these kinds.
@@ -1116,8 +1117,9 @@ def _dispatch_args(program: str, args: tuple[str, ...]) -> tuple[tuple[str, ...]
 
 def _named_rules(words: tuple[str, ...]) -> set[str]:
     """What a command asks for by its own words (`_own_rules`), and by those of what it starts from a package."""
-    return _own_rules(words).union(*(_own_rules(command) & _BEHIND_RUNNER for command in _started(words)
-                                     if command[0].lower() in _SENDERS))
+    return _own_rules(words).union(*(
+        _own_rules(command) & (_BEHIND_RUNNER | {"remote-shell"} if command[0].lower() in _DEPLOY_SHELL else _BEHIND_RUNNER)
+        for command in _started(words) if command[0].lower() in _SENDERS))
 
 
 def _own_rules(words: tuple[str, ...]) -> set[str]:
@@ -2092,7 +2094,7 @@ def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> 
     forms = tuple(_BARE_VERCEL.sub(r"\1;\n", form) for form in forms) + shell_copy.every_start(text, forms)
     more |= _layer_two(forms, _command_words(short), text=short, cwd=cwd, outside=outside)
     behind = set().union(*map(_named_rules, _written_commands(forms)))
-    more |= {rule: describe(rule) for rule in ("git-push", "publish") if rule in behind and rule not in more}
+    more |= {rule: describe(rule) for rule in ("git-push", "publish", "remote-shell") if rule in behind and rule not in more}
     more = [(rule, why) for rule, why in more.items() if rule not in dict(found)]
     return found, [] if not found and dict(more).keys() == {"force-kill"} else more
 
