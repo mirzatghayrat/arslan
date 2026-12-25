@@ -508,6 +508,7 @@ async def _tell_left(row: dict) -> None:
                     command=step.ref["unfinished"]["command"] if step else "", started=row["began"])
         task.in_call = bool(row.get("in_call"))
         task.mode, task.offline = row.get("offline"), bool(row.get("offline"))
+        task.group = row.get("group")
         for key in ENDED:
             setattr(task, key, row.get(key))
         if "adds" in row:
@@ -1184,6 +1185,11 @@ def _who_stopped(task: Task) -> str:
             "app_quit": "it was stopped when Arslan closed,"}.get(task.stopped_by or "", "it was stopped")
 
 
+def _stopped_first(task: Task) -> bool:
+    """Handed back while it was still being started, and stopped before it was."""
+    return task.state == "stopped" and task.ended is not None and task.group is None and not task.adds
+
+
 def how_it_ended(task: Task) -> str:
     if task.adds:
         return _how_adding_ended(task)
@@ -1194,6 +1200,8 @@ def how_it_ended(task: Task) -> str:
                 "it was no longer found when Arslan started again, and how it ended wasn't seen: it may have "
                 f"finished, or left something running. It had started at {since}")
     ran = _duration((task.ended or time.time()) - task.started)
+    if _stopped_first(task):
+        return f"{_who_stopped(task).rstrip(',')} before it had started, so nothing ran"
     if task.state == "stopped":
         return f"{_who_stopped(task)} after {ran}"
     if task.state == "time_limit" and task.hour:
@@ -1267,6 +1275,8 @@ def ended_note(task: Task, *, named: bool = True) -> str:
         return f"Adding {_which(task) if named else task.id}: {how_it_ended(task)}." + (f" {ERASED}" if task.erased else "")
     if task.erased:
         return f"Background command {task.id}: {how_it_ended(task)}. {ERASED}"
+    if _stopped_first(task):
+        return f"Background command {_which(task)}: {how_it_ended(task)}."
     whole = "Its whole output" if task.ended is not None else "What it printed until then"
     where = (f"{whole} is in {task.log.path} (read it with read_file)." if task.log.path is not None
              else "Its output wasn't saved to a file.")
