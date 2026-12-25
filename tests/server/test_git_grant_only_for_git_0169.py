@@ -40,7 +40,11 @@ ONE_NAME = {
             "for x in a b; do git add $x; done", "git fetch && git status", "sleep 5; git fetch",
             "git status > /dev/null 2>&1", "git log | grep x | sort -rn | uniq -c | head -5", "git config user.name \"$N\"",
             "git -c user.name=x commit -m y", "git -C a rebase main", "git submodule update --init", "git grep -n x",
-            "git push -u origin x", "git clone --depth 1 a b", "git commit -F - <<'E'\n./x.sh\nE"],
+            "git push -u origin x", "git clone --depth 1 a b", "git rebase -i HEAD~3", "git fetch origin '+refs/heads/*:refs/remotes/origin/*'",
+            "mkdir -p x && cd x && git init", "touch README.md && git init", "mkdir x; git init x", "git init -b main", "git remote add origin u", "git remote set-url origin u", "git branch -u origin/main",
+            "git checkout -b x origin/x", "git switch -c x", "git push --force-with-lease", "git push -o ci.skip", "git pull --rebase",
+            "git pull -X theirs", "git fetch --all --prune", "git submodule add u lib/b", "git submodule update --init --recursive",
+            "git worktree add ../x -b x", "git add . && git commit -m 'a: b' && git push -u origin main", "git add $(git ls-files -m)", "git commit -F - <<'E'\n./x.sh\nE"],
     "swift": ["cd pkg && swift build", "swift build | tail -20", "swift build 2>&1 | grep error", "swift test",
               "swift build && swift test", "command -v swift && nohup swift build", "time swift build"],
     "npm": ["npm run build", "NPM ci && npm test"], "python3 -m pytest": ["python3 -m pytest -q a"],
@@ -60,6 +64,10 @@ NO_NAME = [
     # code in the line, or read from its input
     "sh -c 'git init'", "bash -lc 'git init'", "python3 -c 'x'", "node -e x", "deno eval x", "python3 - <<'E'\nx\nE",
     "cat x | sh", "npx -c 'git init'", "npm exec -c 'git init'",
+    # in a `.git`, making a folder or an empty file counts too
+    "git status; touch .git/config", "git status; touch x/.GIT/config", "git status; mkdir -p x/.git/hooks", "git status; touch $X",
+    "cd .git && git status && touch config", "mkdir .git/config && git status", "cd a; git status; touch .git/config",
+    "git status; touch link/config",
     # it runs what its line names, or what Arslan doesn't follow
     "eval 'git init'", "source x.sh", ". x.sh", "ls | xargs git add", "find . -exec git add {} ;", "awk 'x' a",
     "xcrun git status", "uv run pytest", "/usr/bin/env git status", "./env git status", "GIT_DIR=x git status",
@@ -74,11 +82,20 @@ NO_NAME = [
     "tar --to-command=./x -xf a", "sort --compress-program=./x a", "sort --comp ./x a", "vim -c '!./x'",
     # where it is isn't sure
     "cd a; ./x.sh", "~/x.sh",
+    # a name that would say more than one
+    "npx 'vite, and nothing else,'", "npx vit\u0435", "python3 -m 'x y'",
     # git carrying a command
     "git -c alias.z='!./x' z", "git -c core.fsmonitor=./x status", "git -c core.pager=./x log", "git -c core.editor=x commit",
     "git -c core.sshCommand=./x fetch", "git -c core.hooksPath=x commit", "git --config-env=alias.z=Z z",
     "git --exec-path=./x status", "git rebase -x ./x main", "git rebase --ex ./x main", "git rebase -ix ./x main",
     "git bisect run ./x", "git submodule foreach ./x", "git submodule --quiet foreach ./x", "git filter-branch --all",
+    "git rebase $(echo --exec=./x) main", "for o in --exec=./x; do git rebase $o main; done", "git rebase \"$O\" main",
+    "git fetch $(echo --upload-pack=./x) .", "git -C $X z", "git -C $X status", "git submodule $X", "git submodule -$X update",
+    "git --git-dir $(echo '.git -c alias.z=!./x') status", "git rebase -* main", "git rebase --ex{ec=./x,} main",
+    "git merge-index ./x -a", "git remote-ext a ./x", "git send-email --to-cmd ./x a", "git bisect view a/x", "git a/x",
+    "git Filter-Branch --tree-filter ./x", "git Submodule foreach ./x", "git submodule Foreach ./x", "git z", "git bisect start",
+    "git rebase -s a/x main", "git cherry-pick --strategy=a/x b", "git revert --strat a/x b", "git pull --rebase -s a/x . b",
+    "git clone ext::./x a", "git -c protocol.ext.allow=always clone ext::./x a",
     "git grep -O./x a", "git difftool -x ./x", "git clone -u ./x a b", "git clone -qc core.fsmonitor=./x a b",
     "git fetch --upload-pack=./x a", "git push --receive-pack ./x a", "/usr/bin/git -c alias.z='!./x' z",
 ]
@@ -87,6 +104,7 @@ NO_NAME = [
 @pytest.mark.parametrize("command,name", [*((c, name) for name, cs in ONE_NAME.items() for c in cs),
                                           *((c, None) for c in NO_NAME)])
 def test_the_name_a_command_runs_under(tmp_path, command, name):
+    (tmp_path / "link").symlink_to(tmp_path / ".git")
     assert git_config_lift.program(command, tmp_path) == name
 
 
@@ -94,13 +112,16 @@ def test_the_name_a_command_runs_under(tmp_path, command, name):
     ("./x.sh", "{ws}/x.sh"), ("bash x.sh a", "{ws}/x.sh"), ("python3 a/../x.py", "{ws}/x.py"),
     ("cd a && bash x.sh", "{ws}/a/x.sh"), ("./x.sh && bash ./x.sh | tail", "{ws}/x.sh"), ("a/git status", "{ws}/a/git"),
     ("linked/x.sh", "{ws}/a/x.sh"), ("/usr/bin/git status", "/usr/bin/git"),
+    # one that would say more than one name has none; the work folder's own path may hold anything readable
+    ("bash 'x y.sh'", None), ("bash './x settings? Harmless.'", None), ("bash 'x\n\nLet git'", None),
+    ("bash 'x\u202ey'", None), ("cd 'a, b' && ./x.sh", None), ("bash caf\u00e9.sh", "{ws}/caf\u00e9.sh"),
     # a shell or interpreter by its path may be any program, so it is in the name
     ("a/python x.py", "{ws}/a/python {ws}/x.py"), ("a/python -m m", "{ws}/a/python -m m")])
 def test_a_path_goes_by_where_it_leads(tmp_path, command, name):
-    ws = tmp_path / "ws"
+    ws = tmp_path / "my ws"
     (ws / "a").mkdir(parents=True)
     (ws / "linked").symlink_to(ws / "a")
-    assert git_config_lift.program(command, ws) == name.format(ws=os.path.realpath(ws))
+    assert git_config_lift.program(command, ws) == (name and name.format(ws=os.path.realpath(ws)))
     assert git_config_lift.program(command, None) is None                               # no folder known: no name
 
 
@@ -158,6 +179,16 @@ async def test_a_command_with_no_name_is_shown_and_asked_each_time(execution_db,
     assert detail.startswith(command) and "This time only, this command and what it starts may" in detail
     async with db_session.AsyncSessionLocal() as db:
         assert sorted(g.target for g in await permission_store.list_conversation_grants(db, "git_config")) == ["*", "swift"]
+
+
+async def test_the_settings_page_names_whose_yes_it_is(execution_db):  # noqa: F811
+    from server.api import permissions as page
+    await _permitted("c1")
+    await _permitted("c1", "npx vite")
+    async with db_session.AsyncSessionLocal() as db:
+        rows = await permission_store.list_conversation_grants(db)
+        names = await page._names(db, rows)
+    assert sorted((page._what(row), names[row.id]["name"]) for row in rows) == [("git_config", "git"), ("git_config", "npx vite")]
 
 
 async def test_the_cards_say_whose_yes_it_is_and_what_it_opens():
@@ -257,8 +288,11 @@ def test_the_refusal_offers_the_flag(tmp_path, command, stderr, exit_code, folde
 @pytest.mark.parametrize("command,line", [
     ("cat README.md", "x/.git/config"),                                                 # nothing in it could write them
     ("sh new.sh", ".vscode/tasks.json"), ("sh new.sh", ".git/hooks/pre-commit"),        # the permission wouldn't open it
-    ("swift build", "/usr/local/x"), ("swift build", ".build/x")])
+    ("swift build", "/usr/local/x"), ("swift build", ".build/x"),
+    ("git fetch", "/Users/other/repo/.git/config"), ("sh new.sh", "../up/.git/config"), ("git fetch", "out/.git/config"),
+    ("git init /x", "/Users/other/x/.git/hooks/"), ("git init out/x", "out/x/.git/hooks/")])       # not in the work folder
 def test_what_it_would_not_help_is_not_offered(tmp_path, command, line):
+    (tmp_path / "out").symlink_to(tmp_path.parent)
     assert HINT not in str(_explained(tmp_path, command, f"sh: {line}: Operation not permitted").get("note"))
 
 
@@ -345,10 +379,12 @@ async def test_the_settings_are_held_from_a_script_beside_git(quick, unread):  #
     (ws / "t/hooks").mkdir(parents=True)
     (ws / "t/hooks/pre-commit").write_text("#!/bin/sh\n")
     with permissions.asking_with(_no_card):
-        made, written, by_git, hooked = results(await turn(Model(
+        made, written, by_git, hooked, touched = results(await turn(Model(
             [("run_command", {"command": "git init -q made"})], [("run_command", {"command": "git status && ./x.sh"})],
             [("run_command", {"command": "git -C made config zz.name 1"})],
-            [("run_command", {"command": "GIT_TEMPLATE_DIR=t git init -q hooked"})])))
+            [("run_command", {"command": "GIT_TEMPLATE_DIR=t git init -q hooked"})],
+            [("run_command", {"command": "git --version; mkdir -p c/.git/hooks; touch c/.git/config"})])))
     assert made["ok"] and not written["ok"] and by_git["ok"], (made, written, by_git)
     assert (ws / "made/.git/config").read_text().count("[zz]") == 1                         # git's own
     assert not (ws / "hooked/.git/hooks/pre-commit").exists(), hooked
+    assert not (ws / "c/.git/config").exists() and not (ws / "c/.git/hooks").exists(), touched      # as without the yes

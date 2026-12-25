@@ -35,6 +35,7 @@ const KINDS: Record<string, { icon: LucideIcon; mono?: boolean; note?: string; w
   app: { icon: AppWindow },
   site: { icon: Globe, mono: true },
   shortcut: { icon: Zap },
+  git_config: { icon: Terminal, mono: true },     // git, or one other program by name
   other: { icon: KeyRound, mono: true },
 };
 /** How long a taken-back row takes to fade out before it leaves. */

@@ -1830,16 +1830,20 @@ def _hooks_of_a_new_repository(token: str, cwd: Path) -> bool:
 def git_config_only(held: list[str], cwd: Path) -> bool:
     """HR-1b: every held path git named is a repository config file (`run_later.GIT_CONFIG`), which this
     conversation's git_config grant would let git update. v0.1.69: or the hooks folder of a repository git was making,
-    the first thing a refused `init` or `clone` names; under the grant git makes none (`terminal_exec.GIT_CONFIG_ENV`)."""
-    return bool(held) and all(run_later.is_git_config(os.path.normpath(os.path.join(os.path.abspath(cwd), token)))
-                              or _hooks_of_a_new_repository(token, cwd) for token in held)
+    the first thing a refused `init` or `clone` names; under the grant git makes none (`terminal_exec.GIT_CONFIG_ENV`).
+    Only in the work folder: the grant opens no other."""
+    root = os.path.realpath(cwd).rstrip("/") + "/"
+    paths = {token: os.path.normpath(os.path.join(os.path.abspath(cwd), token)) for token in held}
+    return bool(held) and all(os.path.realpath(path).startswith(root) and (
+        run_later.is_git_config(path) or _hooks_of_a_new_repository(token, cwd)) for token, path in paths.items())
 
 
 #: HR-1b: what a refusal on the repository's config only adds, in the sandbox without the grant.
 GIT_CONFIG_HINT = (" If git needed to update this repository's settings (.git/config: an upstream, a remote, "
                    "user.name), call run_command again with git_config: true and a short why: the user is asked once "
                    "for this conversation, for git or for the one other program the command runs. A command that runs "
-                   "two of them, sets a variable, writes a file with > or holds inline code is asked for each time. "
+                   "two of them, sets a variable, writes a file with > or holds inline code is asked for each time; "
+                   "`git push -u origin NAME` alone, the branch written out, isn't. "
                    "Under it a command can set any setting there, including ones that name programs git runs later "
                    "(hooks, editors, filters, aliases), and nothing is put back.")
 

@@ -1398,6 +1398,7 @@
       "app": "En esta conversación, Arslan puede ver y usar «{{name}}»",
       "site": "En esta conversación, Arslan puede hacer clic y escribir en {{name}}",
       "shortcut": "En esta conversación, Arslan puede ejecutar el atajo «{{name}}»",
+      "git_config": "En esta conversación, {{name}} puede cambiar la configuración de git de los repositorios de la carpeta de trabajo",
       "other": "Permitido en esta conversación: {{name}}"
     },
     "note": {

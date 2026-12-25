@@ -150,19 +150,31 @@ GIT = "git"
 #: Programs that only read and start nothing, whatever their words, but for `_only_reads`' two. Written out: a program
 #: that isn't here counts, at the price of one more card. The shell's own builtins never count (`SAFE_BUILTINS`).
 _READERS = frozenset({"sleep", "cat", "head", "tail", "grep", "wc", "ls", "cut", "tr", "sort", "uniq"})
+#: They make folders and empty files and write no text into a settings file: they don't count but in a `.git`.
+_MAKERS = frozenset({"mkdir", "touch"})
 #: What fetches a package and runs it: the package has the name, with these words ("npx git" is not git).
 _PACKAGES = (("npx",), ("bunx",), ("pnpx",), ("uvx",), ("pnpm", "dlx"), ("yarn", "dlx"), ("npm", "exec"), ("npm", "x"),
              ("bun", "x"), ("pipx", "run"), ("uv", "tool", "run"))
 #: Programs that run the program their line names: no name of their own.
 _RUNS_ANOTHER = (("uv", "run"), ("poetry", "run"), ("pipenv", "run"), ("conda", "run"), ("pnpm", "exec"),
                  ("yarn", "exec"), ("bundle", "exec"), ("direnv", "exec"))
-#: git running a command its line gives: (short letters, long names) by verb, and the verbs that always do.
-_TRANSPORT = ("", ("upload-pack", "receive-pack", "exec"))
-_GIT_RUNS = {"rebase": ("x", ("exec",)), "grep": ("O", ("open-files-in-pager",)), "difftool": ("x", ("extcmd",)),
-             "clone": ("cu", ("config", "upload-pack")),
-             **dict.fromkeys(("fetch", "pull", "push", "ls-remote", "archive", "fetch-pack", "send-pack"), _TRANSPORT)}
-_GIT_RUN_VERBS = (("bisect", "run"), ("submodule", "foreach"), ("filter-branch",))
+#: The git verbs whose line keeps git's name: none runs a program its line names, but for `_GIT_RUNS`' options. Written
+#: out, in git's own letters: another verb (an alias, `bisect run`, a program of its own like `git x`) is asked for.
+_GIT_VERBS = frozenset(
+    "add am apply blame branch checkout cherry cherry-pick clean clone commit config describe diff fetch format-patch "
+    "fsck gc grep init log ls-files ls-remote ls-tree merge merge-base mv notes pull push rebase reflog remote reset "
+    "restore rev-list rev-parse revert rm shortlog show show-ref sparse-checkout stash status submodule switch "
+    "symbolic-ref tag update-index update-ref version worktree".split())
+_SUBMODULE_VERBS = frozenset({"add", "init", "update", "status", "sync", "deinit", "summary", "set-branch", "set-url",
+                              "absorbgitdirs"})
+#: git running a command its line gives: (short letters, long names) by verb. A merge strategy with a / is a path.
+_GIT_RUNS = {"rebase": ("xs", ("exec", "strategy")), "cherry-pick": ("", ("strategy",)), "revert": ("", ("strategy",)),
+             "pull": ("s", ("upload-pack", "strategy")), "push": ("", ("receive-pack", "exec")),
+             "grep": ("O", ("open-files-in-pager",)), "clone": ("cu", ("config", "upload-pack")),
+             **dict.fromkeys(("fetch", "ls-remote"), ("", ("upload-pack", "exec"))), "submodule": ("", ())}
 _NAME_MAX = 300
+#: What a line may write in a name, so that the card's title is one name and nothing else.
+_PLAIN = re.compile(r"[\w@./:+~#=-]+")
 
 
 def _has_option(args, letters: str, names: tuple[str, ...]) -> bool:
@@ -172,7 +184,11 @@ def _has_option(args, letters: str, names: tuple[str, ...]) -> bool:
                for word in args if word.startswith("-"))
 
 
-def _only_reads(program: str, args, fixed: bool) -> bool:
+def _only_reads(program: str, args, fixed: bool, folders, cwd) -> bool:
+    if program in _MAKERS:
+        return fixed and bool(folders) and cwd is not None and not any(
+            ".git" in os.path.realpath(os.path.join(cwd, os.path.expanduser(folder), word)).casefold().split("/")
+            for folder in folders for word in args)
     if program == "sort":           # -o writes, --compress-program runs
         return fixed and not _has_option(args, "o", ("output", "compress-program"))
     if program == "uniq":           # its second file is written
@@ -180,16 +196,23 @@ def _only_reads(program: str, args, fixed: bool) -> bool:
     return program in _READERS
 
 
-def _git_runs_another(args) -> bool:
+def _git_runs_another(args, fixed: bool) -> bool:
+    """git may start a program this line names. A word the shell still changes may be any option, or several."""
     from server.services import terminal_policy as policy
     verb = policy._verb(args, policy._GIT_VALUES)
-    if policy._git_targets(args[:len(args) - len(verb)], ("",)):        # `-c` and its like, by the policy's one list
+    before = args[:len(args) - len(verb)]
+    if any(map(policy._expands, before)) or policy._git_targets(before, ("",)):   # `-c`, by the policy's one list
         return True
-    if not verb or policy._expands(verb[0]):
-        return bool(verb)
-    if any(tuple(word for word in verb if not word.startswith("-"))[:len(runs)] == runs for runs in _GIT_RUN_VERBS):
+    if not verb:
+        return False
+    if verb[0] not in _GIT_VERBS:
         return True
-    return verb[0] in _GIT_RUNS and _has_option(verb[1:], *_GIT_RUNS[verb[0]])
+    if verb[0] == "submodule" and next((word for word in verb[1:] if not word.startswith("-")), "status"
+                                       ) not in _SUBMODULE_VERBS:
+        return True
+    changed = not fixed and any(map(policy._expands, verb))         # not `HEAD~3`, and not a quoted '*'
+    return verb[0] in _GIT_RUNS and (changed or any("::" in word for word in verb)      # `ext::./x` is an address
+                                     or _has_option(verb[1:], *_GIT_RUNS[verb[0]]))
 
 
 def _place(word: str, folders, cwd) -> str | None:
@@ -198,15 +221,17 @@ def _place(word: str, folders, cwd) -> str | None:
         return None
     path = os.path.join(os.path.realpath(cwd), os.path.expanduser(folders[0]), word)
     folder, name = os.path.split(path)
-    return os.path.join(os.path.realpath(folder), name) if name not in ("", ".", "..") else None
+    whole = os.path.join(os.path.realpath(folder), name)
+    written = whole.removeprefix(os.path.realpath(cwd).rstrip("/") + "/")
+    return whole if name not in ("", ".", "..") and _PLAIN.fullmatch(written) else None
 
 
-def _name(words, folders, cwd) -> str | None:
+def _name(words, folders, cwd, fixed: bool) -> str | None:
     from server.services import shell_grammar, terminal_policy
     program, args = words[0], words[1:]
     base = program.rsplit("/", 1)[-1].lower()
     lower = (base, *(word.lower() for word in args))
-    if terminal_policy._option_command((words,)) or base == GIT and _git_runs_another(args):
+    if terminal_policy._option_command((words,)) or base == GIT and _git_runs_another(args, fixed):
         return None
     if any(lower[:len(runs)] == runs for runs in _RUNS_ANOTHER):
         return None
@@ -217,13 +242,13 @@ def _name(words, folders, cwd) -> str | None:
         if lower[:len(runs)] == runs:
             rest = words[len(runs):]
             rest = rest[1:] if rest[:1] and rest[0] in ("-y", "--yes", "--") else rest
-            if not rest or rest[0][0:1] in ("", "-", ".", "/") or terminal_policy._expands(rest[0]):
+            if not rest or rest[0][0:1] in ("-", ".", "/") or not (_PLAIN.fullmatch(rest[0]) and rest[0].isascii()):
                 return None
             return " ".join((own, *runs[1:], rest[0]))
     if not shell_grammar._INTERPRETER.fullmatch(base):
         return own
     if args[0] == "-m":
-        return f"{own} -m {args[1]}"
+        return f"{own} -m {args[1]}" if _PLAIN.fullmatch(args[1]) and args[1].isascii() else None
     if base in shell_grammar._NON_SCRIPT_SUBCOMMANDS and not re.search(r"[./]", args[0]):
         return own                                      # `swift test`: a word of its own, not a file
     script = _place(args[0], folders, cwd)
@@ -234,13 +259,15 @@ def program(command: str, cwd) -> str | None:
     """The one name `command` would run under: "" when nothing in it counts, None when it has none, so that it is asked
     for each time: two programs, a file it writes to, inline code, a program that runs another one its line names, or
     a text Arslan's reading doesn't follow."""
+    from server.orchestrator.untrusted import clean_name
     from server.services import shell_grammar
     reading, started = shell_grammar.programs(command)
     if not reading.understood or any(target != "/dev/null" for target, _ in reading.writes):
         return None
-    names = {_name(words, reading.folders[i], cwd) for i in started
-             if not _only_reads((words := reading.commands[i])[0].lower(), words[1:], reading.fixed[i])}
+    names = {_name(words, reading.folders[i], cwd, reading.fixed[i]) for i in started
+             if not _only_reads((words := reading.commands[i])[0].lower(), words[1:], reading.fixed[i],
+                                reading.folders[i], cwd)}
     if len(names) > 1:
         return None
     name = names.pop() if names else ""
-    return name if name is not None and len(name) <= _NAME_MAX else None
+    return name if name is not None and clean_name(name, _NAME_MAX) == name else None

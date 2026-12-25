@@ -1398,6 +1398,7 @@
       "app": "In diesem Gespräch darf Arslan „{{name}}“ ansehen und bedienen",
       "site": "In diesem Gespräch darf Arslan auf {{name}} klicken und tippen",
       "shortcut": "In diesem Gespräch darf Arslan den Kurzbefehl „{{name}}“ ausführen",
+      "git_config": "In diesem Gespräch darf {{name}} die Git-Einstellungen von Repositorys im Arbeitsordner ändern",
       "other": "In diesem Gespräch erlaubt: {{name}}"
     },
     "note": {
