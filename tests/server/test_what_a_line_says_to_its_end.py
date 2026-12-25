@@ -1,8 +1,13 @@
 """What a line says is read to its end: a redirection bash reads twice, a loop that changes folder, a command
 after an open quote, after a # that starts no comment, or in the arm of a `case`. Text only: nothing here is run."""
+import time
+
 import pytest
 
 from server.services import card_purpose, shell_grammar, terminal_policy as tp
+
+#: What opens and never closes, again and again.
+NEVER_CLOSED = ["a${|#|#(#\n", ")\"f()#\n${"]
 
 LIST = "\n".join(f"- `--flag{i}` sets `value{i}`" for i in range(12))
 
@@ -121,6 +126,13 @@ def test_a_command_beside_its_case_pattern_is_found(arm, before):
 @pytest.mark.parametrize("command", ["sudo ls", "security dump-keychain", "bash -c 'ls; sudo ls'"])
 def test_a_command_beside_its_case_pattern_is_refused(arm, command):
     assert tp.assess("./build.sh; " + arm % command).level == "forbid"
+
+
+@pytest.mark.parametrize("unit", NEVER_CLOSED)
+def test_a_long_text_of_brackets_that_never_close_is_read_fast(unit):
+    start = time.process_time()
+    assert tp.UNREADABLE in tp.ask_rules(("./x `a`; " + unit * tp.MAX_COMMAND_CHARS)[:tp.MAX_COMMAND_CHARS])
+    assert time.process_time() - start < 2
 
 
 @pytest.mark.parametrize("line", ["cat > f.md <<'E'\nit isn't (always) git push\n1) git push\nE\n./build.sh", "./build.sh; echo 'a) git push'; case $x in 1) ls;; esac",

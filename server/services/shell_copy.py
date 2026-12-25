@@ -59,7 +59,7 @@ def without_data(command: str) -> str:
         # start: of the command read now; word: it is a part of a word; letters: a # in it is one (`${…}`, `((…))`)
         return SimpleNamespace(kind=kind, start=start, word=word, letters=letters, out=[], waiting=[])
 
-    def close(depth: int) -> None:
+    def close(depth: int, end: str = "") -> None:
         while len(frames) > depth:
             done = frames.pop()
             text = "".join(done.out)
@@ -73,7 +73,7 @@ def without_data(command: str) -> str:
             elif done.kind == "(":
                 text = f"({text})"
             elif done.kind == "${":
-                text = "${" + text + "}"
+                text = "${" + text + end        # one that never closes stays open: a word up to a far end is read again and again
             frames[-1].out.append(text if done.kind not in ("<<", "run") else "")
 
     frames, runs, bodies, i, in_word = [opened("", 0)], [], [], 0, -1       # in_word: a # there is a letter
@@ -113,7 +113,7 @@ def without_data(command: str) -> str:
         elif not quoted and text[0] == "\\" and (text != "\\\n" or at == in_word or at and command[at - 1] not in " \t\n;&|()<>"):
             in_word = i                 # after `\ `, or a line joined inside a word
         if text == _CLOSES.get(now.kind):
-            close(len(frames) - 1)
+            close(len(frames) - 1, text)
             in_word = i if now.word else in_word
             continue
         if text in ("$(", "`") or text in ('"', "(", "${") and not quoted and (text != "(" or now.kind != "${"):
