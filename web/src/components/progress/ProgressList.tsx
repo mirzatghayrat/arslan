@@ -22,7 +22,7 @@ const IS: Record<Only, (row: ProgressRow) => boolean> = { all: () => true, faile
 /** What one model took in these days, the dearest first; together they are the page's whole cost. `estimated`: some of its tokens are.
  *  `unknown`: that many of its calls have no known price. */
 export interface ModelTotal { provider: string; model: string; tokens: number; estimated: boolean; usd: number; unknown: number }
-/** This many models stand in the line; the rest open from its end. */
+/** This many models stand in the line; the rest open from its end, unless it is only one. */
 const MODELS = 3;
 
 interface Props {
@@ -128,7 +128,7 @@ function Filled({ list, w, only: asked, onOnly, onOpenRun, onOpenConversation }:
 function Models({ models, w }: { models: ModelTotal[]; w: Words }) {
   const [all, setAll] = useState(false);
   if (models.length === 0) return null;
-  const more = all ? 0 : models.length - MODELS;
+  const more = all || models.length <= MODELS + 1 ? 0 : models.length - MODELS;
   const twice = (one: ModelTotal) => models.filter((x) => x.model === one.model).length > 1;
   return (
     <ul aria-label={w("byModel")} data-testid="progress-models" className="mt-3 flex flex-wrap gap-x-[18px] gap-y-1 text-[12.5px] text-muted-foreground">

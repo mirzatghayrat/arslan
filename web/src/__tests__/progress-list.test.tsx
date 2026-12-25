@@ -62,6 +62,9 @@ describe("what each model took", () => {
   });
 
   it("keeps to three, the rest behind the end of the line", () => {
+    const { unmount } = withModels(["a", "b", "c", "d"].map((name) => model(name)));
+    expect(line().map((x) => x[0]), "one more is as short as saying so").toEqual(["a", "b", "c", "d"]);
+    unmount();
     withModels(["a", "b", "c", "d", "e"].map((name) => model(name)));
     expect(line()).toHaveLength(4);
     fireEvent.click(screen.getByRole("button", { name: "2 more models" }));
