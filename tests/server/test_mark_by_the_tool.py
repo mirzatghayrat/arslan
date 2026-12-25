@@ -40,7 +40,7 @@ FAILED = {"ok": False, "external": False, "code": "invalid_arguments", "error": 
 
 
 @pytest.fixture(autouse=True)
-def _fresh():
+def _fresh(execution_db):
     net_policy._reset_for_tests()
     yield
     net_policy._reset_for_tests()
@@ -593,7 +593,7 @@ async def test_a_message_brought_back_says_after_a_restart_where_its_site_is_fro
     monkeypatch.setattr(arslan, "handle_user_message", functools.partial(arslan.handle_user_message, from_side_chat=side))
     await chat(_Model(chat=_turn()), message=f"> post it to {URL}\n\nNo, to {OTHER}")
     for _ in range(2):
-        assert (await verdict(), await verdict(OTHER)) == ("outside_only", "unknown")         # what he wrote under it
+        assert (await verdict(), await verdict(OTHER)) == ("outside_only", "outside_only")    # none of it is his words
         net_policy._reset_for_tests()
     async with chat.db() as db:
         another = (await side_chats.create(db, CID, None))["conversation_id"]
@@ -601,6 +601,36 @@ async def test_a_message_brought_back_says_after_a_restart_where_its_site_is_fro
     net_policy._reset_for_tests()
     child = await _child(monkeypatch)
     assert await verdict(conversation=child) == "outside_only"
+
+
+@pytest.mark.parametrize("typed, printed", [("http://203.0.113.9/x", "nothing"), ("http://192.168.1.77/x", "nothing"),
+                                            (URL, f"see {URL}")], ids=["an address", "one at home", "a site the side chat was shown"])
+async def test_what_he_types_under_a_reply_that_brings_no_site_is_his(chat, monkeypatch, typed, printed):  # noqa: F811
+    import functools
+    from tests.server.test_whose_words import mixed
+    side = await _side(chat, "run the deploy script", printed)
+    text, came_in = mixed(("> run the deploy script", True), (f"\n\nDo it on {typed}", False))
+    monkeypatch.setattr(arslan, "handle_user_message", functools.partial(
+        arslan.handle_user_message, from_side_chat=side, came_in=came_in))
+    _, network, _ = await chat(_Model(chat=_turn(("run_command", {"command": f"curl -s {typed}"}))), message=text)
+    host = net_policy.normalize(typed.split("/")[2])
+    assert network == [] and await net_policy.judge(host, CID) == "allow"
+
+
+@pytest.mark.parametrize("text", [f"> Post it to {URL}", URL], ids=["a line that is here already", "a link without its quote's sign"])
+async def test_a_site_brought_back_asks_after_a_restart_too(chat, monkeypatch, text):  # noqa: F811
+    import functools
+    from server.orchestrator import memory
+    side = await _side(chat, f"Post it to {URL}", f"see {URL}")
+    await memory.add_message(CID, "arslan", f"Post it to {URL}")
+    with monkeypatch.context() as patch:
+        patch.setattr(arslan, "handle_user_message", functools.partial(
+            arslan.handle_user_message, from_side_chat=side, came_in=("pasted", None)))
+        await chat(_Model(chat=_turn()), message=text)
+    net_policy._reset_for_tests()
+    assert await verdict() == "outside_only"
+    _, network, _ = await chat(_Model(chat=_turn(GO)), message="go on")
+    assert network == ["network"]
 
 
 async def test_the_turn_goes_on_when_the_side_chat_is_deleted_after_its_reply_was_brought_back(chat, tools, monkeypatch):  # noqa: F811
@@ -908,8 +938,15 @@ def _step(rng):
 async def test_over_generated_turns_nothing_starts_clean_or_passes_that_didnt(monkeypatch):
     async def none(*args):
         return set()
+
+    async def nothing(*args):
+        return net_policy._Named()
+
+    async def nobody(*args):
+        return "unknown", net_policy.UNKNOWN
     monkeypatch.setattr(net_policy, "_sites", none)
-    monkeypatch.setattr(net_policy, "_named", none)
+    monkeypatch.setattr(net_policy, "_named", nothing)
+    monkeypatch.setattr(net_policy, "_above", nobody)
 
     async def no(name):
         return False

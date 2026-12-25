@@ -1,4 +1,5 @@
 """0.1.56 P4: evidence that moves a project — files, what the user said, runs (§4)."""
+import asyncio
 import os
 import time
 from datetime import datetime, timedelta
@@ -191,12 +192,54 @@ class _Judge:
         return judgment.Verdict(bool(yes), 0.95 if yes else 0.1, len(self.asked))
 
 
-async def _said(execution_db, pid, message, conversation_id="conv-1"):
-    from server.db.models import ArslanMessage
-    async with execution_db() as db:
-        db.add(ArslanMessage(conversation_id=conversation_id, role="user", content=message))
-        await db.commit()
-    return await project_evidence.check_said(pid, conversation_id, message)
+async def _sent(message, conversation_id="conv-1", came_in=("typed", None), source=None) -> int:
+    from server.orchestrator import memory
+    return await memory.add_message(conversation_id, "user", message, came_in=came_in, source=source)
+
+
+async def _said(execution_db, pid, message, conversation_id="conv-1", **how):
+    return await project_evidence.check_said(pid, conversation_id, await _sent(message, conversation_id, **how))
+
+
+@pytest.mark.parametrize("how", [
+    {"came_in": ("pasted", None)}, {"came_in": (None, None)}, {"came_in": ("mixed", "[[0, 999]]")},
+    {"came_in": ("typed", None), "message": "> fun test done"},
+    {"came_in": (None, None), "source": "phone", "message": "Attached from iPhone: fun test done.pdf"},
+], ids=["pasted", "not-known", "places-that-do-not-fit", "a-quoted-reply", "a-files-name"])
+async def test_a_message_without_a_word_of_his_asks_nothing(api, execution_db, monkeypatch, how):
+    pid, _ = await _active(api)
+    judge = _Judge(items=["Fun test"])
+    monkeypatch.setattr(judgment, "judge", judge)
+    out = await _said(execution_db, pid, **{"message": "fun test done", **how})
+    assert (out, judge.asked) == ({"asked": False, "ticked": [], "proposed": False}, [])
+
+
+async def test_only_his_words_are_judged_and_quoted_and_the_message_is_the_turns_own(api, execution_db, monkeypatch):
+    pid, plan = await _active(api)
+    judged = []
+
+    class _Heard(_Judge):
+        async def __call__(self, point, state, **kw):
+            judged.append(state["user_message"])
+            return await super().__call__(point, state, **kw)
+    monkeypatch.setattr(judgment, "judge", _Heard(items=["Fun test"]))
+    text = "The fun test is done. Release notes: every level is cleared"
+    mine = await _sent(text, came_in=("mixed", f"[[{text.index('Release')}, {len(text)}]]"))
+    await _sent("and one more thing")                       # sent while the turn ran
+    out = await project_evidence.check_said(pid, "conv-1", mine)
+    assert out["ticked"] and set(judged) == {"The fun test is done."}
+    evidence = (await api.get(f"/api/v1/projects/{pid}/plan")).json()["levels"][0]["checkpoints"][1]["evidence"]
+    assert (evidence["quote"], evidence["message_id"]) == ("The fun test is done.", mine)
+
+
+async def test_a_message_that_is_gone_or_another_conversations_asks_nothing(api, execution_db, monkeypatch):
+    pid, _ = await _active(api)
+    judge = _Judge(items=["Fun test"])
+    monkeypatch.setattr(judgment, "judge", judge)
+    other = await _sent("fun test done", "conv-2")
+    for message_id in (other, other + 1, None):
+        assert (await project_evidence.check_said(pid, "conv-1", message_id))["asked"] is False
+    assert judge.asked == []
 
 
 async def test_a_no_from_the_gate_asks_nothing_more(api, execution_db, monkeypatch):
@@ -367,11 +410,16 @@ async def test_a_project_turn_looks_for_evidence_after_answering(api, execution_
     order, scheduled = [], []
 
     async def launch(value, emit, body, **_kw):
+        await asyncio.create_task(body(emit))            # as the real one: in a task of its own
         order.append("answer")
         return "answer"
 
-    async def after(project_id, conversation_id, message, *, said):
-        order.append(("evidence", project_id, conversation_id, message, said))
+    async def after(project_id, conversation_id, message_id):
+        order.append(("evidence", project_id, conversation_id, message_id))
+
+    async def turn(*_a, **_k):
+        from server.services.task_context import source_message
+        source_message(7)
     monkeypatch.setattr(task_service, "_launch", launch)
     monkeypatch.setattr(project_evidence, "after_turn", after)
     monkeypatch.setattr(lessons, "later", lambda coro: scheduled.append(coro))
@@ -382,23 +430,23 @@ async def test_a_project_turn_looks_for_evidence_after_answering(api, execution_
     ctx = pc.TaskMemoryContext(task_id="t-ev1", run_id="turn-t-ev1", conversation_id="c-ev", model_is_local=True,
                                project_id=pev)
     with pc.bind(ctx):
-        assert await task_service.run_turn(lambda *a, **k: None, "c-ev", "fun test done", None) == "answer"
+        assert await task_service.run_turn(turn, "c-ev", "fun test done", None) == "answer"
     assert order == ["answer"] and len(scheduled) == 1
     await scheduled.pop()
-    assert order[-1] == ("evidence", pev, "c-ev", "fun test done", True)
+    assert order[-1] == ("evidence", pev, "c-ev", 7)
     token = background_jobs._inside_job.set("job-ev")
     try:
         ctx2 = pc.TaskMemoryContext(task_id="t-ev2", run_id="turn-t-ev2", conversation_id="c-ev2",
                                     model_is_local=True, project_id=pev)
         with pc.bind(ctx2):
-            await task_service.run_turn(lambda *a, **k: None, "c-ev2", "the job goal", None)
+            await task_service.run_turn(turn, "c-ev2", "the job goal", None)
     finally:
         background_jobs._inside_job.reset(token)
     await scheduled.pop()
-    assert order[-1][-1] is False
+    assert order[-1] == ("evidence", pev, "c-ev2", None)            # a job's goal is not the user speaking
     plain = pc.TaskMemoryContext(task_id="t-ev3", run_id="turn-t-ev3", conversation_id="c-pl", model_is_local=True)
     with pc.bind(plain):
-        await task_service.run_turn(lambda *a, **k: None, "c-pl", "hello", None)
+        await task_service.run_turn(turn, "c-pl", "hello", None)
     assert scheduled == []
 
 
@@ -408,7 +456,7 @@ async def test_evidence_after_a_turn_never_raises(api, execution_db, monkeypatch
     async def broken(*_a, **_k):
         raise RuntimeError("judge exploded")
     monkeypatch.setattr(project_evidence, "check_said", broken)
-    await project_evidence.after_turn(pid, "c1", "done", said=True)
+    await project_evidence.after_turn(pid, "c1", 1)
 
 
 async def test_ticks_and_proposals_never_reach_the_inbox(api, execution_db, monkeypatch, tmp_path):
@@ -417,7 +465,7 @@ async def test_ticks_and_proposals_never_reach_the_inbox(api, execution_db, monk
     monkeypatch.setattr(judgment, "judge", _Judge(items=["Fun test", "Prototype:"]))
     for name in ("a", "b", "c"):
         _touch(tmp_path / f"levels/{name}.json")
-    await project_evidence.after_turn(pid, "conv-1", "fun test done, level cleared", said=True)
+    await project_evidence.after_turn(pid, "conv-1", await _sent("fun test done, level cleared"))
     async with execution_db() as db:
         assert await db.scalar(select(func.count()).select_from(ProactiveItem)) == 0
     card = (await api.get("/api/v1/projects/board")).json()["cards"][0]

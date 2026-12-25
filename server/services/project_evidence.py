@@ -199,32 +199,19 @@ def _quote(text: str) -> str:
     return flat if len(flat) <= QUOTE_CHARS else flat[: QUOTE_CHARS - 1] + "…"
 
 
-async def _last_user_message_id(db, conversation_id: str) -> int | None:
-    return (await db.execute(select(ArslanMessage.id).where(
-        ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user",
-    ).order_by(ArslanMessage.id.desc()).limit(1))).scalar()
-
-
-async def _brought_back(conversation_id: str) -> bool:
-    """SIDE-2: this turn's message brings back a side chat's reply carrying outside content (`side_chats.BACK_SOURCE`):
-    not the user's words, so it says nothing of the project's progress."""
-    from server.services import personal_context
-    from server.services.side_chats import BACK_SOURCE
-    turn = personal_context.current()
-    if turn is None or turn.source_message_id is None:
-        return False
-    async with db_session.AsyncSessionLocal() as db:
-        return await db.scalar(select(ArslanMessage.source).where(
-            ArslanMessage.id == turn.source_message_id, ArslanMessage.conversation_id == conversation_id)) == BACK_SOURCE
-
-
-async def check_said(project_id: str, conversation_id: str, user_message: str) -> dict:
-    """§4.3. Returns what it did: {"asked": bool, "ticked": [ids], "proposed": bool}."""
-    from server.services import judgment
+async def check_said(project_id: str, conversation_id: str, message_id: int | None) -> dict:
+    """§4.3, for the message the turn answered. Returns what it did: {"asked": bool, "ticked": [ids], "proposed": bool}.
+    Only the user's own words in it say anything of the project (`whose_words.words`); with none, nothing is asked."""
+    from server.services import judgment, whose_words
     out = {"asked": False, "ticked": [], "proposed": False}
-    if not (user_message or "").strip() or await _brought_back(conversation_id):
-        return out
     async with db_session.AsyncSessionLocal() as db:
+        sent = (await db.execute(select(ArslanMessage.content, ArslanMessage.came_in, ArslanMessage.pasted_at,
+                                        ArslanMessage.source).where(
+            ArslanMessage.id == message_id, ArslanMessage.conversation_id == conversation_id,
+            ArslanMessage.role == "user"))).first()
+        message = whose_words.words(*sent) if sent is not None else ""
+        if not message:
+            return out
         project = await db.get(Project, project_id)
         level = await _current_level(db, project) if project else None
     if level is None:
@@ -233,7 +220,6 @@ async def check_said(project_id: str, conversation_id: str, user_message: str) -
     condition = level["clear_condition"] or ""
     if not open_cps and not condition:
         return out
-    message = user_message.strip()
     out["asked"] = True
     gate = await judgment.judge("project.progress", {
         "level": level["name"], "condition": condition, "open_checkpoints": [cp["text"] for cp in open_cps],
@@ -262,7 +248,7 @@ async def check_said(project_id: str, conversation_id: str, user_message: str) -
         if current is None or current["id"] != level["id"]:
             return out       # the plan moved while the judge was thinking
         evidence = {"kind": "said", "quote": _quote(message), "conversation_id": conversation_id,
-                    "message_id": await _last_user_message_id(db, conversation_id)}
+                    "message_id": message_id}
         for cp_id in done_ids:
             if await project_plan.tick(db, project, cp_id, actor="arslan", evidence=evidence):
                 out["ticked"].append(cp_id)
@@ -313,16 +299,16 @@ async def job_finished(conversation_id: str, job_id: str, goal: str, outcome: st
 
 # ── after a turn ─────────────────────────────────────────────────────────────
 
-async def after_turn(project_id: str, conversation_id: str, user_message: str, *, said: bool) -> None:
-    """Files always; what the user said only for the user's own turns (a job's goal is not
-    the user speaking)."""
+async def after_turn(project_id: str, conversation_id: str, message_id: int | None) -> None:
+    """Files always; what the user said only for the user's own turns: `message_id`, the message the turn answered
+    (None: nobody sent one; a job's goal is not the user speaking)."""
     try:
         async with db_session.AsyncSessionLocal() as db:
             project = await db.get(Project, project_id)
             if project is not None:
                 await check_files(db, project)
                 await db.commit()
-        if said:
-            await check_said(project_id, conversation_id, user_message)
+        if message_id is not None:
+            await check_said(project_id, conversation_id, message_id)
     except Exception:  # noqa: BLE001 — evidence is bookkeeping; the turn is already answered
         logger.warning("project evidence after turn failed", exc_info=True)

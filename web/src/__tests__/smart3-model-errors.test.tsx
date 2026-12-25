@@ -120,13 +120,13 @@ describe('the error banner', () => {
     const { rerender } = render(<OrchestratorChat {...props} chatHistory={history} onSendMessage={onSendMessage}
       conversationId="c-spoken" providerConfigs={configs} />);
     act(() => voice.onFinal?.('Newer spoken message'));
-    expect(onSendMessage).toHaveBeenCalledWith('Newer spoken message', undefined);
+    expect(onSendMessage).toHaveBeenCalledWith('Newer spoken message', undefined, { cameIn: { came_in: 'spoken' } });
     onSendMessage.mockClear();
     const spoken: Message[] = [{ id: 'u9', sender: 'user', senderName: 'You', senderAvatar: '🙂', text: 'Newer spoken message', timestamp: '10:02' }];
     rerender(<OrchestratorChat {...props} chatHistory={spoken} onSendMessage={onSendMessage} conversationId="c-spoken" providerConfigs={configs} />);
     failed({ role: 'chat', provider: 'deepseek', model: 'deepseek-v4-flash' });
     await act(async () => { fireEvent.click(screen.getByTestId('chat-error-switch')); });
-    expect(onSendMessage).toHaveBeenCalledWith('Newer spoken message', undefined);
+    expect(onSendMessage).toHaveBeenCalledWith('Newer spoken message', undefined, { cameIn: { came_in: 'spoken' } });
   });
 
   it("compares with the newest USER message, so an Arslan message after it does not block the retry", async () => {

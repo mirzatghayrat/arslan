@@ -152,7 +152,6 @@ async def create(db, parent_id: str, branch_message_id: int | None) -> dict:
         await db.flush()
         made = _item(row, 0, None)
         await db.commit()
-    await net_policy._named(parent_id)          # after a restart: the sites of a quote brought back there
     net_policy.hand_on(parent_id, made["conversation_id"])
     return made
 

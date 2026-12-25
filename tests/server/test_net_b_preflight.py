@@ -130,7 +130,7 @@ async def test_no_card_for_a_named_listed_package_or_unknown_host(execution_db, 
         await db.commit()
 
     async def named(conversation_id):
-        return frozenset({"named.mine.example"})
+        return net_policy._Named(frozenset({"named.mine.example"}))
     monkeypatch.setattr(net_policy, "_named", named)
     monkeypatch.setattr(untrusted, "_note_outside", lambda c, t: net_policy.note_outside(c, t + " https://pypi.org "
                         "https://docs.mine.example https://named.mine.example"))

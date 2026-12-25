@@ -265,7 +265,6 @@ async def start(parent_id: str, brief: str, *, outside_seen: bool) -> str:
         framed = untrusted.sub_session_brief(brief) if outside_seen else None
         await memory.add_message(child, "user", framed or brief, display_content=brief if framed else None,
                                  source=BRIEF_SOURCE)
-        await net_policy._named(parent_id)      # after a restart: the sites of a quote brought back there
         placed = await placement(child)  # SUB5b: its last await, read before the check below
         if turn in _stopped_runs:        # stopped while this one was being made: it never runs, and owes nothing
             _parents.pop(child, None)

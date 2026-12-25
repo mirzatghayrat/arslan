@@ -203,7 +203,7 @@ async def test_digits_inside_a_name_or_a_word_name_no_address(execution_db, text
     """The user names an address only where they typed one, never one inside a longer name or word. Codex round 2: in
     any script, a dot joining it to a CJK label, or a letter beside it that isn't ASCII."""
     await _user_says(CONV, text)
-    assert [name for name in await net_policy._named(CONV) if net_policy._ip(name) is not None] == []
+    assert [name for name in (await net_policy._named(CONV)).sites if net_policy._ip(name) is not None] == []
 
 
 async def test_a_listed_address_passes_after_outside_content(execution_db):

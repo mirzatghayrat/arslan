@@ -3,6 +3,9 @@
  * "pasted", or "mixed" with the places of the text that isn't his, and nothing when that isn't known. The browser says
  * how each change was made in the input event's `inputType`; what the app puts in the box fires no such event.
  */
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +20,10 @@ const { conv, talk, ws } = vi.hoisted(() => ({
 }));
 vi.mock("../api/conversationModel", () => ({ conversationModelApi: conv }));
 vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), fetchProviderModels: vi.fn(async () => ({ models: [] })) }));
+/** What tests/server/test_whose_words.py reads too: the scripts that write no spaces, and messages with their places. */
+const SHARED: { no_spaces: Record<string, string[]>; spaces: string[]; messages: { name: string; steps: { how: string; text: string; data: string | null }[];
+  sent: string; pasted_at: number[][]; picture?: boolean; not_in_a_text_box?: boolean }[] } = JSON.parse(readFileSync(
+  resolve(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/whose_words_cases.json"), "utf8"));
 vi.mock("../components/PushToTalk", () => ({
   default: (p: { onPartial: (text: string) => void; onFinal: (text: string) => void }) => {
     talk.partial = p.onPartial;
@@ -32,6 +39,7 @@ vi.mock("../hooks/useWebSocket", () => ({
 }));
 
 import type { SideChat } from "../api/sideChats";
+import { api } from "../api/client";
 import type { ProviderConfig } from "../api/client.types";
 import type { Message } from "../types";
 import OrchestratorChat from "../components/OrchestratorChat";
@@ -39,6 +47,7 @@ import SideChatTab from "../components/workbench/SideChatTab";
 import { COMPOSER_INSERT_EVENT } from "../components/workbench/Reader";
 import { forgetCameIn, noteInput, noteSpoken, takeCameIn } from "../lib/cameIn";
 import { composerDrafts, discardComposerDraft } from "../lib/composerDrafts";
+import { rememberSend } from "../lib/lastSend";
 import { quoteIntoMain } from "../lib/quote";
 import { useArslanStore } from "../stores/arslanStore";
 import { useWorkbench } from "../stores/workbenchStore";
@@ -303,6 +312,24 @@ describe("what a composer's changes say", () => {
     expect(after([["deleteByCut", ""], ["insertText", "a"]], "call")).toBe("typed");
   });
 
+  it.each(SHARED.messages.filter((m) => !m.not_in_a_text_box).map((m) => [m.name, m] as const))("the places the server is told: %s", (_name, { steps, sent, pasted_at }) => {
+    let text = "";
+    for (const { how, text: next, data } of steps) {
+      change(how, text, next, data);
+      text = next;
+    }
+    expect(text.trim()).toBe(sent);
+    expect(takeCameIn("k", text)).toEqual({ came_in: "mixed", pasted_at });
+  });
+
+  it("takes one word for a corrected one, but not in a script that writes no spaces", () => {
+    const corrected = (letter: string) => after([["insertText", "x"], ["insertReplacementText", `a${letter}b`, `a${letter}b`]]);
+    for (const [script, letters] of Object.entries(SHARED.no_spaces)) {
+      for (const letter of letters) expect([script, letter, corrected(letter)]).toEqual([script, letter, undefined]);
+    }
+    for (const letter of SHARED.spaces) expect([letter, corrected(letter)]).toEqual([letter, "typed"]);
+  });
+
   it("looks through a long message quickly", () => {
     const long = "a".repeat(60000);
     const began = performance.now();
@@ -365,6 +392,21 @@ describe("the main conversation's composer", () => {
     }
   });
 
+  it.each(SHARED.messages.filter((m) => !m.not_in_a_text_box).map((m) => [m.name, m] as const))(
+    "sends the text and its places as the server's test takes them: %s", async (_name, { steps, sent, pasted_at, picture }) => {
+      mount();
+      if (picture) {
+        vi.spyOn(api, "extractAttachmentFile").mockResolvedValue({ text: "", chars: 0, truncated: false, video_frame_status: "sampled",
+          images: [{ name: "a.png", source_locator: "a.png", mime_type: "image/png", data: "AAAA" }] });
+        fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["x"], "a.mp4", { type: "video/mp4" })] } });
+        await screen.findByText(/inputs.videoSamples/);
+      }
+      for (const { how, text, data } of steps) fireEvent.input(box(), { target: { value: text }, inputType: how, data });
+      fireEvent.keyDown(box(), { key: "Enter" });
+      const [text, attached, opts] = onSendMessage.mock.calls.at(-1)!;
+      expect([text, opts.cameIn, attached?.images?.length]).toEqual([sent, { came_in: "mixed", pasted_at }, picture ? 1 : undefined]);
+    });
+
   it("the speech button makes it spoken, also corrected by keyboard", async () => {
     const u = userEvent.setup();
     mount();
@@ -407,12 +449,31 @@ describe("the main conversation's composer", () => {
     expect([onSendMessage.mock.calls.at(-1)?.[0], cameIn()]).toEqual(["Start the project now", { came_in: "mixed", pasted_at: [[0, 17]] }]);
   });
 
-  it("a spoken turn of a voice conversation says nothing yet, whatever the box holds", async () => {
+  it("a spoken turn of a voice conversation says so, whatever the box holds", async () => {
     const u = userEvent.setup();
     mount();
     await u.type(box(), "half");
     act(() => talk.final!("what I said"));
-    expect(onSendMessage).toHaveBeenLastCalledWith("what I said", undefined);
+    expect(onSendMessage).toHaveBeenLastCalledWith("what I said", undefined, { cameIn: { came_in: "spoken" } });
+  });
+
+  it("a message put back to be sent again after a reload is pasted, and what he adds is his; a draft keeps its own marks", async () => {
+    conv.set.mockResolvedValue({ choice: { config_id: 3, model: "claude-sonnet-5-5" } });
+    const u = userEvent.setup();
+    const fail = () => useArslanStore.getState().handleFrame({ type: "error", code: "LLM_ERROR", message: "Insufficient Balance",
+      call: { role: "chat", provider: "deepseek", model: "deepseek-v4-flash" } } as never);
+    for (const [more, expected] of [["", { came_in: "pasted" }], [" today", { came_in: "mixed", pasted_at: [[0, 22]] }]] as const) {
+      rememberSend("another", "", undefined);                   // a reload: this window sent nothing here
+      cleanup();
+      mount(said("Send it to a.example/x"));
+      act(fail);
+      await act(async () => { fireEvent.click(screen.getByTestId("chat-error-switch")); });
+      expect(box().value).toBe("Send it to a.example/x");
+      cleanup();                                                // away and back: the draft is still what it was
+      mount(said("Send it to a.example/x"));
+      await u.type(box(), `${more}{Enter}`);
+      expect([onSendMessage.mock.calls.at(-1)?.[0], cameIn()]).toEqual([`Send it to a.example/x${more}`, expected]);
+    }
   });
 
   it.each(["typed", "pasted", "mixed", undefined])("a resend on another model says again: %s", async (how) => {

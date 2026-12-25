@@ -22,7 +22,7 @@ from arslan.models import LLMResponse
 from server.db import session as db_session
 from server.db.models import ArslanMessage, CompanionTask, ConversationContext, Project, Run, TaskAttempt, TaskRevision
 from server.orchestrator import arslan, memory, tool_loop, turn_context, turn_replay, untrusted
-from server.services import (approvals, desktop_status, goal_command, lessons, memory_import, net_policy, pasted_images, permissions,
+from server.services import (approvals, desktop_status, goal_command, judgment, lessons, memory_import, net_policy, pasted_images, permissions,
                              personal_context, progress, project_evidence, run_redact, settings_service, side_chats, steering, task_context, task_service, titler, turn_facts,
                              turn_failures)
 from server.services.memory_repository import repository
@@ -225,8 +225,11 @@ def test_what_is_looked_through_after_the_turn_is_his_words(app_client, monkeypa
 def test_a_projects_progress_is_judged_by_his_words(app_client, monkeypatch):
     seen = []
 
-    async def after_turn(_project, _cid, message, *, said):
-        seen.append((message, said))
+    async def judge(point, state, **_kwargs):
+        seen.append((point, state["user_message"]))
+
+    async def level(_db, _project):
+        return {"name": "Draft", "clear_condition": "It is read", "checkpoints": []}
 
     async def in_a_project():
         async with app_client.db_maker() as db:
@@ -235,9 +238,10 @@ def test_a_projects_progress_is_judged_by_his_words(app_client, monkeypatch):
             db.add(ConversationContext(id="p", project_id="project-1"))
             await db.commit()
     app_client.portal.call(in_a_project)
-    monkeypatch.setattr(project_evidence, "after_turn", after_turn)
+    monkeypatch.setattr(judgment, "judge", judge)
+    monkeypatch.setattr(project_evidence, "_current_level", level)
     _turn(app_client, monkeypatch, "Here is the draft", "chapter two is done.pdf", until=lambda: seen)
-    assert seen == [("Here is the draft", True)]
+    assert seen == [("project.progress", "Here is the draft")]
 
 
 def test_the_note_on_a_card_he_answers_by_typing_is_his_words(app_client, monkeypatch):
@@ -405,7 +409,7 @@ async def _said(words: str, name: str, cid: str = "p") -> int:
 async def test_a_site_in_a_files_name_is_not_one_he_named(execution_db):
     net_policy._named_cache.clear()
     await _said("Read notes.example.net please", "files.example.org")
-    named = await net_policy._named("p")
+    named = (await net_policy._named("p")).sites
     assert "notes.example.net" in named and not any("example.org" in site for site in named)
 
 

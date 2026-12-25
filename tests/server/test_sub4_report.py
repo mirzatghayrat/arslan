@@ -517,8 +517,8 @@ async def test_a_sub_sessions_done_ticks_no_checkpoint_and_its_summary_says_noth
                            json={"checkpoint_id": fun, "conversation_id": ROOT})).status_code == 200
     turns = []
 
-    def after_turn(project_id, conversation_id, message, *, said: bool):
-        turns.append((conversation_id, said))
+    def after_turn(project_id, conversation_id, message_id):
+        turns.append((conversation_id, message_id is not None))
         return asyncio.sleep(0)
     monkeypatch.setattr(project_evidence, "after_turn", after_turn)
     _sink(ROOT)
