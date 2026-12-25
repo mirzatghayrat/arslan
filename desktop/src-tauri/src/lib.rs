@@ -527,6 +527,7 @@ async fn install_update(app: tauri::AppHandle) {
     shared.set(&app, "downloading", &update.version, "");
     match update.download_and_install(|_, _| {}, || {}).await {
         Ok(()) => {
+            resident::report_now("update_installed", &update.version, "");
             // The user's click WAS the restart consent ("点安装就直接安装重启").
             app.restart();
         }
@@ -583,11 +584,13 @@ fn check_for_updates(app: tauri::AppHandle, interactive: bool) {
             Ok(u) => u,
             Err(e) => {
                 eprintln!("updater unavailable: {e}");
+                resident::report("update_looked", String::new(), "failed");
                 return;
             }
         };
         match updater.check().await {
             Ok(Some(update)) => {
+                resident::report("update_looked", update.version.clone(), "found");
                 let shared = app.state::<UpdateShared>();
                 shared.set(&app, "available", &update.version, "");
                 shared.pending.lock().unwrap().replace(update);
@@ -595,6 +598,7 @@ fn check_for_updates(app: tauri::AppHandle, interactive: bool) {
                 // the one consistent surface for "there is an update".
             }
             Ok(None) => {
+                resident::report("update_looked", String::new(), "none");
                 if interactive {
                     // Leave "checking" BEFORE the blocking dialog, or the sweep
                     // keeps spinning behind the modal for as long as it is open.
@@ -609,6 +613,7 @@ fn check_for_updates(app: tauri::AppHandle, interactive: bool) {
             }
             Err(e) => {
                 eprintln!("update check failed (offline is normal): {e}");
+                resident::report("update_looked", String::new(), "failed");
                 if interactive {
                     // Back to "none", NOT "error": the pill's error state means
                     // an install failed and offers no way out, while a failed
@@ -1177,6 +1182,7 @@ pub fn run() {
             // arrives here and still stops the backend.
             if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
                 if let Some(mut child) = app.state::<Sidecar>().0.lock().unwrap().take() {
+                    resident::report_now("server_stopping", "", "quit");
                     let _ = child.process.kill();
                     let _ = child.process.wait();
                 }

@@ -28,6 +28,10 @@ NOT_ASKED = (("policy", "deny"), ("away", "expired"))
 #: What Progress lists: those, and (INB8) a card nobody answered in time, or a hushed card would just vanish. It's listed and
 #: nothing more: it records no "Always" set, and `could_not_ask` keeps "Always allow" to NOT_ASKED.
 LISTED = (*NOT_ASKED, ("expired", "expired"))
+#: How a card ends that was decided: by an answer, a rule, the mode, or nobody in time. Every reader keeps to these
+#: (`settled`): a card's row is there from its opening on (`permissions._card_row`), "open", and "stopped" when its turn
+#: or the server ended first, which is no answer and no expiry.
+SETTLED = ("allow", "deny", "expired")
 #: A task grant's turn or job never comes back; its row is pruned after this.
 TASK_GRANT_HOURS = 24
 #: Pruning runs at most once an hour, on a write.
@@ -171,6 +175,24 @@ async def record(db, **fields) -> ApprovalEvent:
     return row
 
 
+def settled():
+    return ApprovalEvent.decision.in_(SETTLED)
+
+
+async def end_card(db, row_id: int, **fields) -> bool:
+    """The answer, the expiry or the stop of a card, on the row its opening wrote; False when that row is not open any
+    more, so whichever end comes first is the one it keeps."""
+    return bool((await db.execute(update(ApprovalEvent).where(
+        ApprovalEvent.id == row_id, ApprovalEvent.decision == "open").values(**fields))).rowcount)
+
+
+async def close_open_cards(db) -> None:
+    """At a start: the cards still open when the last run ended. Nobody saw when: no `wait_ms`, and `created_at` stays
+    the opening."""
+    await db.execute(update(ApprovalEvent).where(ApprovalEvent.decision == "open").values(
+        decision="stopped", decided_by="server_stopped"))
+
+
 #: What an erased row holds in place of its texts (`erase_texts`, and `permissions` for a run erased while it goes). `target`
 #: too: it can be a command, a folder or a site.
 NO_TEXTS = {"target": "", "detail": "", "extra": None, "reviewer": None}
@@ -202,7 +224,7 @@ def app_items(extra) -> list[dict]:
 
 
 async def recent(db, *, limit: int = 200) -> list[ApprovalEvent]:
-    return list((await db.execute(select(ApprovalEvent).order_by(
+    return list((await db.execute(select(ApprovalEvent).where(settled()).order_by(
         ApprovalEvent.created_at.desc(), ApprovalEvent.id.desc()).limit(limit))).scalars().all())
 
 
@@ -241,14 +263,15 @@ async def refused_groups(db, since: datetime, *, limit: int = 500, conversation_
     where = [_listed(), HAS_TEXTS, ApprovalEvent.created_at >= since]
     if conversation_id is not None:
         where.append(ApprovalEvent.conversation_id == conversation_id)
-    groups = (await db.execute(
-        select(func.max(ApprovalEvent.id), func.count(), func.min(ApprovalEvent.created_at))
-        .where(*where)
-        .group_by(ApprovalEvent.kind, ApprovalEvent.target, ApprovalEvent.decided_by)
-        .order_by(func.max(ApprovalEvent.id).desc()).limit(limit))).all()
-    rows = {row.id: row for row in (await db.execute(select(ApprovalEvent).where(
-        ApprovalEvent.id.in_([latest for latest, _, _ in groups])))).scalars().all()}
-    return [(rows[latest], count, first) for latest, count, first in groups if latest in rows]
+    # The latest by its end, not its id: a card's id is from its opening.
+    newest = (ApprovalEvent.created_at.desc(), ApprovalEvent.id.desc())
+    group = (ApprovalEvent.kind, ApprovalEvent.target, ApprovalEvent.decided_by)
+    ranked = select(ApprovalEvent.id, func.count().over(partition_by=group).label("times"),
+                    func.min(ApprovalEvent.created_at).over(partition_by=group).label("first"),
+                    func.row_number().over(partition_by=group, order_by=newest).label("place")).where(*where).subquery()
+    return [tuple(found) for found in await db.execute(
+        select(ApprovalEvent, ranked.c.times, ranked.c.first).join(ranked, ranked.c.id == ApprovalEvent.id)
+        .where(ranked.c.place == 1).order_by(*newest).limit(limit))]
 
 
 async def _prune(db) -> None:

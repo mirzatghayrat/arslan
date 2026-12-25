@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from server.services import desktop_status, run_registry
+from server.services import app_events, desktop_status, run_registry
 
 logger = logging.getLogger(__name__)
 
@@ -362,8 +362,13 @@ def start_placed(conversation_id: str, goal: str, criteria: list[dict], placed: 
               outside_seen=True if outside_seen is None else outside_seen,   # None: nobody knows
               parent_id=parent_id or stored_parent, commander=commander, reports=reports, aside=aside,
               wait_told=wait_told)
+    return _begin(job)
+
+
+def _begin(job: Job) -> Job:
     _forget_old_finished()
     _jobs[job.job_id] = job
+    app_events.note("job_queued", ref=job.job_id, conversation_id=job.conversation_id)
     # A clean context: the job must not inherit the starting turn's task,
     # budget, memory lease or save authority.
     job.begins, job.task = True, asyncio.get_running_loop().create_task(_run(job), context=contextvars.Context())
@@ -381,11 +386,7 @@ def start_goal(conversation_id: str, task_id: str, spec, *, origin: str = "mac",
     job = Job(job_id=task_id, conversation_id=conversation_id, goal=_goal(spec.objective),
               acceptance=goal_mode.acceptance(spec), origin="phone" if origin == "phone" else "mac",
               outside_seen=resume is not None, goal_spec=spec, goal_resume=resume, goal_left=left)
-    _forget_old_finished()
-    _jobs[job.job_id] = job
-    job.begins, job.task = True, asyncio.get_running_loop().create_task(_run(job), context=contextvars.Context())
-    _emit(job)
-    return job
+    return _begin(job)
 
 
 def goal_round(record, items: dict, budget) -> None:
@@ -484,7 +485,7 @@ async def _run(job: Job) -> None:
     token = _inside_job.set(job.job_id)
     from server.services import terminal_exec
     terminal_exec.PYCACHE_APART.set(job.goal_spec is not None)    # L7-5: this job's task only (its own context)
-    final_text, phase, reason = "", "failed", "task_execution_failed"
+    final_text, phase, reason, cut = "", "failed", "task_execution_failed", False
     try:
         if job.stopped_at is not None:
             raise asyncio.CancelledError
@@ -496,6 +497,7 @@ async def _run(job: Job) -> None:
                 raise asyncio.CancelledError
         async with _slots:
             job.phase = "running"
+            app_events.note("job_started", ref=job.job_id, conversation_id=job.conversation_id)
             if job.goal_spec is not None:   # L7-6: a resumed goal's card shows its round and receipts so far
                 from server.services import goal_command
                 try:
@@ -514,7 +516,7 @@ async def _run(job: Job) -> None:
             job.outside_seen = run["seen"]          # S64-0b: or one of its turns read outside content
             job.external_seen = bool(run["seen"])   # SUB4: only a job that ended on its own is believed
     except asyncio.CancelledError:
-        phase, reason = "cancelled", None
+        phase, reason, cut = "cancelled", None, job.stopped_at is None      # by nobody: the server is ending
     except Exception as exc:  # noqa: BLE001 — a job failure is reported, never raised into the loop
         logger.warning("background job %s failed: %s %s", job.job_id, type(exc).__name__,
                        getattr(exc, "code", ""))
@@ -534,6 +536,7 @@ async def _run(job: Job) -> None:
             job.goal_status = goal_mode.status_of(phase, reason)
         job.phase = "finished"
         job.outcome = outcome
+        app_events.note("job_ended", word="cut" if cut else outcome, ref=job.job_id, conversation_id=job.conversation_id)
         job.detail = reason or job.detail
         try:
             _emit(job)

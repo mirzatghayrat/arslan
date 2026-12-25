@@ -29,7 +29,7 @@ STAYS = {
         "context_receipts.receipt",
     "an id, or the name of a model or a tool":
         "action_grants.action_id,attempt_id,confirmation_ref,connection_id,id,owner_id,project_id,task_id "
-        "approval_events.conversation_id,job_id,run_id arslan_messages.conversation_id arslan_summaries.conversation_id "
+        "app_events.conversation_id,ref approval_events.conversation_id,job_id,run_id arslan_messages.conversation_id arslan_summaries.conversation_id "
         "companion_tasks.attempt_id,checkpoint_id,conversation_id,id,owner_id,project_id "
         "context_receipts.conversation_id,id,owner_id,run_id,task_id conversation_events.conversation_id "
         "conversation_models.conversation_id,model conversation_seen.conversation_id distilled_sessions.conversation_id "
@@ -40,7 +40,7 @@ STAYS = {
         "task_attempts.id,run_ids,task_id task_checkpoints.attempt_id,id,task_id task_events.attempt_id,task_id "
         "task_revisions.task_id usage_ledger.conversation_id,model,provider",
     "a code, a time, counts or places the program writes":
-        "action_grants.action,diff_hash,target_hash approval_events.decided_by,decision,kind,mode,scope "
+        "action_grants.action,diff_hash,target_hash app_events.kind,version,version_before,word approval_events.decided_by,decision,kind,mode,scope "
         "arslan_messages.came_in,job_outcome,pasted_at,role,source companion_tasks.budget,pause_reason,phase "
         "conversation_events.kind distilled_sessions.reason judgments.error,mode,outcome,point memory_proposals.kind,status,table_name "
         "permission_grants.kind permission_rules.kind proactive_items.fingerprint,kind,priority,status,title_key "

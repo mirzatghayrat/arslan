@@ -500,18 +500,15 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
         return ready["refused"]
     cand = ready["cand"]
     from server.services import approvals
-    approvals.LAST_OUTCOME.set(None)          # S7 review F2: only this card's own outcome may read as expired
     card["phone"] = phone_fields(card)        # CAP11: what the phone's view-only card shows
     from server.services import card_purpose
     card_purpose.said_on_phone(card, str(card.get("why") or ""))   # v0.1.66: the why as its own row, cleaned
     try:
-        decision = await ask(card)
+        # S7: the card and its answer in the ledger (§5.4) — never the key or the folders it carried back.
+        decision = await permissions.ask_card(ask, card, request, context)
     except BaseException:
         _discard(ready)
         raise
-    # S7: the card's answer in the ledger (§5.4) — never the key or the folders it carried back.
-    await permissions.record_card_outcome(request, context, approved=bool(decision.get("approved")),
-                                          expired=approvals.LAST_OUTCOME.get() == "expired")
     if not decision.get("approved"):
         _discard(ready)
         outcome = approvals.LAST_OUTCOME.get() or "declined"

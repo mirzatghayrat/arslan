@@ -36,7 +36,7 @@ from sqlalchemy import String, and_, cast, delete, func, literal, null, or_, sel
 
 from server.db import session as db_session
 from server.db.companion_models import ConversationContext
-from server.db.models import (ApprovalEvent, ArslanMessage, CompanionTask, Judgment, Run, RunStep, ScheduledTask,
+from server.db.models import (AppEvent, ApprovalEvent, ArslanMessage, CompanionTask, Judgment, Run, RunStep, ScheduledTask,
                               ScheduledTaskRun, TaskAttempt, TaskRevision, TrashedItem)
 from server.services import permission_store
 
@@ -422,6 +422,7 @@ async def sweep(retention_days: int) -> int:
             ApprovalEvent.created_at < cutoff,
             ApprovalEvent.run_id.in_(select(literal("run:") + cast(Run.id, String)).where(old))),
             TrashedItem.run_id.in_(select(Run.id).where(old)))
+        await db.execute(delete(AppEvent).where(AppEvent.conversation_id.is_not(None), AppEvent.at < cutoff))
         await db.commit()
         tool_outputs.erase(ids.__contains__, keep=background_tasks.open_logs())
         await db_session.drop_old_pages(db)
