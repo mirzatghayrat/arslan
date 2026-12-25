@@ -179,6 +179,38 @@ async def test_a_work_folder_in_an_ai_tools_folder_is_written_by_any_name(home, 
     assert cards == [] and isinstance(result, dict) is refused, result
 
 
+@pytest.mark.parametrize("command, opens", [
+    ("cd ~/.ssh && chmod 600 config", [".ssh/config"]), ("cd ~/.ssh && chmod 600 known_hosts", [".ssh/known_hosts"]),
+    ("cd ~/.ssh && chmod 600 id_ed25519", None), ("cd ~/.ssh && chmod u+x config", [".ssh/config"]),
+    ("cd ~/.aws && chmod 600 credentials", [".aws/credentials"]), ("cd ~/.aws && chmod u+x credentials", [".aws/credentials"]),
+    ("cd ~/.aws && chmod go-rwx credentials", [".aws/credentials"]), ("cd ~/.aws && chown me:staff credentials", [".aws/credentials"]),
+    ("cd ~/.aws && chflags hidden credentials", [".aws/credentials"]),
+    ("cd ~/.aws && xattr -w user.a 1 credentials", [".aws/credentials"]), ("chmod 600 ~/.config/gh/600", [".config/gh/600"]),
+    ("cd ~/.config/gh && chmod 644 ./600", [".config/gh/600"]), ("chmod 600 ~/.npmrc", [".npmrc"]),
+    ("chmod 600 $HOME/.npmrc", [".npmrc"])])
+async def test_a_mode_or_an_owner_is_no_file(home, command, opens):
+    """A path from home counts whether something is there or not; None: refused at once."""
+    for name in (".ssh/config", ".ssh/known_hosts", ".ssh/id_ed25519", ".aws/credentials", ".config/gh/600"):
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text("")
+    result, cards = await _check(command)
+    if opens is None:
+        assert cards == [] and f"{home}/.ssh/id_ed25519 stays closed" in result["error"]
+    else:
+        assert [list(card["opens"]) for card in cards] == [[f"{home}/{name}" for name in opens]] and list(result.opens) == [*cards[0]["opens"]]
+
+
+async def test_an_edits_script_and_options_are_no_files(home):
+    (home / ".codex").mkdir()
+    (home / ".codex/AGENTS.md").write_text("")
+    result, cards = await _check("cd ~/.codex && sed -i '' s/a/b/ AGENTS.md")
+    assert cards == [] and result["error"].startswith(f"{home}/.codex/AGENTS.md can't be edited in place")
+    (home / "project/notes.txt").write_text("")
+    for command in ("sed -i '' /etc/d notes.txt", f"cd ~/.codex && sed -i '' s/a/b/ {home}/project/notes.txt"):
+        plan, cards = await _check(command)
+        assert cards == [] and plan.opens == () and plan.confined, command
+
+
 async def test_reading_attributes_is_no_write(home):
     plan, cards = await _check("xattr -l ~/Library/LaunchAgents/x.plist")
     assert cards == [] and plan.opens == ()
@@ -273,6 +305,8 @@ async def test_the_phone_reads_the_card_in_the_folder_it_runs_in(home, command, 
 @pytest.mark.parametrize("command", ["cp k ~/.ssh/authorized_keys", "echo x > ~/.ssh/id_ed25519", "cp a ~/Library/LaunchAgents/a.plist",
                                      "echo x > ~/Library/Cookies/x", "echo x > ~/.zshrc; echo x > ~/.ssh/authorized_keys", "sed -i '' s/a/b/ ~/.ssh/authorized_keys"])
 async def test_a_place_that_never_opens_is_refused_with_no_card(home, command):
+    (home / ".ssh").mkdir()
+    (home / ".ssh/authorized_keys").write_text("")
     result, cards = await _check(command)
     assert cards == [] and result["ok"] is result["executed"] is False
     assert "stays closed" in result["error"] and "outside_sandbox: true" in result["note"]
@@ -288,6 +322,7 @@ async def test_a_place_of_the_system_is_left_to_the_user(home, command):
                                      "perl -pi -e s/a/b/ ~/.zshrc", "perl -i.bak -pe s/a/b/ ~/.zshrc", "perl -0pi -e s/a/b/ ~/.zshrc", "perl -Mutf8 -lpi -e s/a/b/ ~/.zshrc", "perl -e s/a/b/ -pi ~/.zshrc",
                                      "sed --in-place=.bak s/a/b/ ~/.zshrc", "sed s/a/b/ -I '' ~/.zshrc", "ruby -i -pe x ~/.zshrc"])
 async def test_an_edit_in_place_is_refused_with_what_works(home, gate, command):  # noqa: F811
+    (home / ".zshrc").write_text("")
     result, cards = await _check(command)
     assert cards == [] and f"{home}/.zshrc can't be edited in place" in result["error"]
     assert result["note"].startswith("Write the whole file") and "edit_file" not in result["note"]      # not in the work folder

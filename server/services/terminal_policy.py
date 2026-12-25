@@ -2551,6 +2551,8 @@ _EDITORS = {"sed": "ef", "gsed": "ef", "perl": "eEIMmCDFx", "ruby": "eEIrCFKx"}
 
 #: The copiers that put a new file where the old one was.
 _REPLACERS = frozenset({"mv", "install", "gmv", "ginstall"})
+#: What only changes a file that is there, with a mode, an owner, a flag or an attribute among its words.
+_CHANGERS = frozenset({"chmod", "chown", "chgrp", "chflags", "xattr", "gchmod", "gchown", "gchgrp"})
 
 
 def _edits_in_place(program: str, args: tuple[str, ...]) -> bool:
@@ -2598,9 +2600,10 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
             path = real + path[len(home):]
         return [] if _expands(path) else [path]
 
-    def name(into: list[str], words, folders) -> None:
+    def name(into: list[str], words, folders, there: bool = False) -> None:
+        """`there`: a word that is no file's name may be among them, so only what is there counts."""
         for path in (p for word in words for p in paths(word, folders)):
-            if path in into or command_sandbox.opens_on_click(path) is None:
+            if path in into or command_sandbox.opens_on_click(path) is None or there and not os.path.lexists(path):
                 continue
             if not (work and (path + "/").startswith(work) and command_sandbox.in_tool_folder(work)
                     and command_sandbox.in_tool_folder(path)):
@@ -2613,7 +2616,7 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
             continue
         program, args = words[0].lower(), words[1:]
         if program in _EDITORS and _edits_in_place(program, args):
-            name(edited, args, folders)
+            name(edited, filter(None, args), folders, there=True)       # its script and options are words too
         elif program == "git" and "protected-write" in _named_rules(words):
             name(edited, ["/etc/gitconfig" if "--system" in args else "~/.gitconfig"], folders)
         elif not reading.understood:
@@ -2623,7 +2626,8 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
         elif program == "xattr" and not any(re.match(r"-\w*[wdc]", word) for word in args):
             continue                                        # it only reads
         elif program in _FILE_WRITERS:
-            name(written, _non_options(args), folders)
+            for word in _non_options(args):                 # a path from home or `/` is no mode and no owner
+                name(written, [word], folders, there=program in _CHANGERS and word[:1] not in ("~", "/", "$"))
         elif program == "mkdir":                            # what isn't there yet, with the folders on the way
             new = [p for word in _non_options(args) for p in paths(word, folders)]
             made += new

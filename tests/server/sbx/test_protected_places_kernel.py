@@ -299,6 +299,11 @@ async def test_a_project_in_an_ai_tools_folder_is_changed_by_its_whole_path_with
         result, cards = await _through_the_gate(gate, command, work)
         assert result["ok"] and cards == [], (command, result)
     assert (work / "b").read_text() == "new\n"
+    (work / ".git/hooks").mkdir(parents=True)
+    result, cards = await _through_the_gate(gate, f"echo x > {work}/.git/hooks/pre-commit", work)
+    assert cards == [] and not result["ok"] and "use write_file" in result["note"] and "~/.codex is held" not in result["note"]
+    result, _ = await _through_the_gate(gate, f"python3 -c \"open('{home}/.codex/made-up', 'a')\"", work)
+    assert "~/.codex is held" in result["note"]                      # the rest of that folder is
 
 
 @pytest.mark.macos

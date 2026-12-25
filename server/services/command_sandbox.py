@@ -1952,7 +1952,7 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
             names = ", ".join(os.path.relpath(p, _real(workspace)) for p in aliased[:5])
             head += (f" Here some of them link out of their folder ({names}), so they are held inside dependency "
                      "folders (node_modules) too in this run.")
-    return (head + _what_was_refused(refused, temp, opens)
+    return (head + _what_was_refused(refused, temp, opens, _real(workspace))
             + (" This looks like a failed certificate check. If the site's certificate is valid, the sandbox may be "
                "why: it closes macOS's trust service (trustd), which Swift, URLSession, Xcode's tools and Go use, "
                "unless the user allows it in Settings (\"Allow system certificate checks in the sandbox\")."
@@ -1983,7 +1983,7 @@ OPENED_NOTE = (" The user opened {places} for this command, for writing only and
                "the name is a link to another file.")
 
 
-def _what_was_refused(refused: str, temp: str | None, opens=()) -> str:
+def _what_was_refused(refused: str, temp: str | None, opens=(), work: Path | None = None) -> str:
     """What the click opened (`opens`) comes first where a refused line names it or nothing else can be told; then S1-R1 (run 766): what the sandbox refused, named from its EPERM lines, and what to do next; "" when it isn't one
     of these. Since D3 (v0.1.66-beta.4) /tmp is writable, so a write there is no longer named (it was S1-R1's first
     case); a here-document bash couldn't write is (`HEREDOC_NOTE`)."""
@@ -2006,6 +2006,8 @@ def _what_was_refused(refused: str, temp: str | None, opens=()) -> str:
                      + (PLACE_NOTE if opens_on_click(f"{os.path.realpath(home)}/{entry}") else ""))
             break
     else:
+        if work is not None and in_tool_folder(f"{work}/"):     # that folder isn't held here: the run-later rule said no
+            lines = [line for line in lines if f"{work}/" not in line]
         for entry in HOME_PROTECTED:
             if entry not in _SECRETS and any(f"{home}/{entry}" in line or f"~/{entry}" in line for line in lines):
                 said += (f" ~/{entry} is held from sandboxed commands: other programs load it later."
