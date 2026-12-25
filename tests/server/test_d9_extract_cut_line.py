@@ -5,6 +5,8 @@ the beginning was read. The default cap is 40,000 characters."""
 import dataclasses
 from types import SimpleNamespace
 
+import pytest
+
 from server import config
 from server.services import extract
 
@@ -28,18 +30,19 @@ async def test_a_cut_file_keeps_its_start_and_says_how_long_it_was(monkeypatch):
                     "the beginning was read.]")
 
 
-async def test_a_cut_pdf_does_not_send_the_model_to_read_file(monkeypatch):
-    """②Main's review of #302: read_file reads text, so a saved PDF (the phone's usual attachment)
-    would come back as noise; the line says to tell the user only the beginning was read."""
+@pytest.mark.parametrize("name, sent", [("invoice.pdf", True), ("shot.png", False)])
+async def test_a_cut_pdf_sends_the_model_to_read_file_and_a_picture_does_not(monkeypatch, name, sent):
+    """v0.1.69: read_file reads a saved PDF through the same readers (it answered "a PDF" and nothing else before); the
+    text of a picture isn't something it gives."""
     _limit(monkeypatch)
     pages = "p" * 900
     monkeypatch.setattr(extract, "_pdf_inventory", lambda text, layer: text)
     monkeypatch.setattr(extract.ingest, "_pdf_text_layer", lambda data: type("L", (), {"has_text": False, "ocr_pages": [], "pages": ("",)})())
     monkeypatch.setattr(extract.ingest, "_extract_file", lambda fn, data, **kw: pages)
-    text, truncated = await extract.extract_text(filename="invoice.pdf", data=b"%PDF")
-    assert truncated is True and "read the rest from there with read_file" not in text
-    assert text.endswith("of 900 characters of this file are included. The original is not plain text, so "
-                         "read_file cannot read it: tell the user that only the beginning was read.]")
+    text, truncated = await extract.extract_text(filename=name, data=b"%PDF")
+    assert truncated is True and ("read the rest from there with read_file" in text) is sent
+    assert sent or text.endswith("of 900 characters of this file are included. read_file cannot read the rest of it: tell "
+                                 "the user that only the beginning was read.]")
 
 
 async def test_a_file_within_the_cap_comes_back_whole_with_no_line(monkeypatch):
