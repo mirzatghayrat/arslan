@@ -13,7 +13,7 @@ const SIDES = [{ id: "side-1" as SideTab, label: "Side chat 1" }, { id: "side-2"
 const on = { page: vi.fn(), closeExtra: vi.fn(), file: vi.fn(), closeFile: vi.fn(), side: vi.fn(), closeSide: vi.fn() };
 const FILE: ReaderSource = { kind: "path", path: "~/Arslan/notes.md" };
 function Row({ page, running = 0, reader = null }: { page: string | null; running?: number; reader?: ReaderSource | null }) {
-  return <WorkbenchTabs tabs={useTabs({ page, running, extras: ["files"], files: [FILE], reader, sides: SIDES, on })} />;
+  return <WorkbenchTabs tabs={useTabs({ page, running, folder: "workbench.folder", extras: ["files"], files: [FILE], reader, sides: SIDES, on })} />;
 }
 const ground = () => document.querySelector<HTMLElement>(".wb-ground")!.style;
 const css = readFileSync(existsSync("src/index.css") ? "src/index.css" : "web/src/index.css", "utf8");

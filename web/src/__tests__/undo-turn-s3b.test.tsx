@@ -124,11 +124,11 @@ describe("undo this turn", () => {
     await waitFor(() => expect(screen.queryByTestId("undo-turn")).toBeNull());
   });
 
-  it("a refusal says why and keeps the sheet", async () => {
-    undoTurn.mockRejectedValue(new ApiError("refused", 409, { code: "finishing" }));
+  it.each(["finishing", "moved"])("a refusal says why and keeps the sheet: %s", async (code) => {
+    undoTurn.mockRejectedValue(new ApiError("refused", 409, { code }));
     await openSheet(BOTH);
     fireEvent.click(screen.getByTestId("undo-both"));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith("process.undoWhy_finishing"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(`process.undoWhy_${code}`));
     expect(undoTurn).toHaveBeenCalledWith(7, "both", 42, [], []);
     expect(screen.getByTestId("undo-turn")).toBeTruthy();
   });

@@ -384,9 +384,9 @@ async def test_a_turn_holding_one_is_not_stored_for_native_replay(call, monkeypa
                             recovery=None, final_reply=tj.assistant("done"), recalled_lessons=())
     request = SimpleNamespace(turn_receipt={})
     monkeypatch.setattr(turn_replay, "_provider_target", lambda a: ("openai", "e"))
-    assert await turn_replay.capture(request, state, outside=True, known_local=False) is None
+    assert await turn_replay.capture(request, state, outside=True, took_in=True, known_local=False) is None
     data = convo[-1].pop("_images")[0]["data"]
-    stored = await turn_replay.capture(request, state, outside=True, known_local=False)      # the same turn without it
+    stored = await turn_replay.capture(request, state, outside=True, took_in=True, known_local=False)      # the same turn without it
     assert stored and "1 picture passed on" in stored and data not in stored
 
 

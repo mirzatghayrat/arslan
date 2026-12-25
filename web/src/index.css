@@ -74,6 +74,7 @@ button:disabled {
   --color-danger-soft: var(--danger-soft);
   --color-info-strong: var(--info-strong);
   --color-info-soft: var(--info-soft);
+  --color-merged: var(--merged);
   --color-fill: var(--fill);
   --color-fill-strong: var(--fill-strong);
   --color-scrim: var(--scrim);
@@ -2580,6 +2581,11 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
   .wb-ground, .wb-word, .wb-word > span { transition: none; }
   .wb-in[data-from] { animation: none; }
 }
+
+/* What a press opens under its line (the side panel's turns, folders and foot): it comes down a little, once. */
+@keyframes unfold-in { from { opacity: 0; transform: translateY(-4px); } }
+.unfold-in { animation: unfold-in 180ms cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) { .unfold-in { animation: none; } }
 
 /* The permission mode's name beside its icon (modes/PermissionModePill): it opens and folds away without a jump. */
 .mode-name { display: grid; min-width: 0; grid-template-columns: 1fr; transition: grid-template-columns 200ms cubic-bezier(.25, .9, .25, 1), opacity 160ms; }

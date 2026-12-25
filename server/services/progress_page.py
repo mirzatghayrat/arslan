@@ -549,7 +549,8 @@ async def detail(db, run_id: int) -> dict | None:
         # The conversation too, for its index. No card of a run lacks it: a card's row takes the run and the conversation from
         # one context (permissions._filled), so one with neither (a call to a server outside any task) is no run's.
         ApprovalEvent.conversation_id.in_({part.conversation_id for part in parts.values()}),
-        ApprovalEvent.run_id.in_([f"run:{part}" for part in parts])).order_by(ApprovalEvent.id))).all()
+        ApprovalEvent.run_id.in_([f"run:{part}" for part in parts]))
+        .order_by(ApprovalEvent.created_at, ApprovalEvent.id))).all()
     # Of the steps' stored texts only the failed ones' are read: a long run holds thousands of results.
     failed = {step.id: step for step in (await db.execute(select(RunStep).where(RunStep.id.in_(
         [step.id for part in (run, *task.summaries) for step in steps[part.id] if not step.ok])))).scalars()}
@@ -590,7 +591,7 @@ def _detail(task: Task, origin: str, attempts: dict[int, tuple[str, dict | None]
                *sorted(moments, key=lambda one: one["at"].removesuffix("Z"))]
     items = [item for part in parts for item in made.get(part, [])]
     recorded = _recorded(run)
-    return {**row, "title": _title(run.asked), "time": _time(row, run, asked, fails),
+    return {**row, "title": _title(run.asked), "time": _time(row, run, asked, steps, fails),
             "made": {"total": len(items), "items": items[:LIST_MAX]},
             "changed": {**changed, "trashed": _trashed(trashed, steps), "outside": _outside(parts, steps, asked)}, "undo": undo,
             "moments": _first_moments(moments), "moments_total": len(moments),
@@ -624,15 +625,18 @@ def _part(part, held: dict, helpers: Money, attempts: dict[int, tuple[str, dict 
         "state", "reason", "duration_ms", "usd", "cost")}}
 
 
-def _time(row: dict, run, asked: dict[int, list], fails: list[list[dict]]) -> dict | None:
+def _time(row: dict, run, asked: dict[int, list], steps: dict[int, list[Step]], fails: list[list[dict]]) -> dict | None:
     """The bar: where the task waited for the user (each card's measured wait, two at once counted once) and where a step
-    didn't work, from its start. None without an end."""
+    didn't work, from its start. None without an end. Where the ledger has no row of a part any more (its conversation was
+    deleted, or 90 days passed), the wait its steps kept, put at the step's start, which is just before its card."""
     if row["duration_ms"] is None:
         return None
     total, waits = row["duration_ms"], []
-    for start, end in sorted((_ms(run.started_at, event.created_at) - event.wait_ms, _ms(run.started_at, event.created_at))
-                             for events in asked.values() for event in events
-                             if event.decided_by in ASKED and event.wait_ms):
+    spans = [(_ms(run.started_at, event.created_at) - event.wait_ms, _ms(run.started_at, event.created_at))
+             for events in asked.values() for event in events if event.decided_by in ASKED and event.wait_ms]
+    spans += [(_ms(run.started_at, step.started_at), _ms(run.started_at, step.started_at) + step.wait_ms)
+              for part, rows in steps.items() if not asked.get(part) for step in rows if step.wait_ms and step.started_at]
+    for start, end in sorted(spans):
         start, end = max(0, start), min(total, end)
         if waits and start <= waits[-1]["to_ms"]:
             waits[-1]["to_ms"] = max(end, waits[-1]["to_ms"])
@@ -658,6 +662,7 @@ class Step:
     args_full: str | None
     args_summary: str | None
     not_started: bool | None
+    wait_ms: int | None                                    # run_trace.note_card_wait
     error_type: str | None                                 # None: it has no `error` field, so no result was recorded for it
 
     @property
@@ -671,7 +676,8 @@ async def _steps(db, parts) -> dict[int, list[Step]]:
     for run_id, step_id, ref, *rest in (await db.execute(select(
             RunStep.run_id, RunStep.id, RunStep.ref, RunStep.started_at, RunStep.ended_at,
             RunStep.detail["args_full"].as_string(), RunStep.detail["args_summary"].as_string(),
-            RunStep.detail["not_started"].as_boolean(), func.json_type(RunStep.detail, "$.error")).where(RunStep.run_id.in_(parts), RunStep.kind == "tool_call")
+            RunStep.detail["not_started"].as_boolean(), RunStep.detail["card_wait_ms"].as_integer(),
+            func.json_type(RunStep.detail, "$.error")).where(RunStep.run_id.in_(parts), RunStep.kind == "tool_call")
             .order_by(RunStep.run_id, RunStep.seq))).all():
         ref = ref or {}
         out[run_id].append(Step(step_id, ref.get("tool") or "", bool(ref.get("ok")), ref, *rest))

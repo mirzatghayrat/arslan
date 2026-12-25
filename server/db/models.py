@@ -352,13 +352,47 @@ class ApprovalEvent(Base):
     # floor | mode | rule | grant | reviewer | user | expired | policy (§A8), and "away": a card
     # that never opened because an earlier one of its job or turn went unanswered — an expiry
     # (decision "expired"), listed in the Inbox with a policy refusal (permission_store.NOT_ASKED).
+    # The butler's records (spec 2026-12-23, 3.1): the row is there from the card's opening ("open", "open"), and the
+    # answer or the expiry fills it in. A card that got neither is "stopped", by "turn_stopped" (its turn or job ended
+    # first), "server_stopped" (closed at the next start) or "failed" (its answer couldn't be stored: nothing ran, except
+    # after a card to install a capability, to save a skill or to import memories, whose answer stands without its row).
+    # No reader counts or shows an open or a stopped row (`permission_store.settled`).
+    # `created_at` is the opening while it is open, then the moment it ended; `wait_ms` before that it opened.
     decided_by = Column(String(20), nullable=False)
-    decision = Column(String(10), nullable=False)       # allow | deny | expired
+    decision = Column(String(10), nullable=False)       # allow | deny | expired; open | stopped
     scope = Column(String(20), nullable=True)
     rule_id = Column(Integer, nullable=True)
     grant_id = Column(Integer, nullable=True)
     reviewer = Column(JSON, nullable=True)
     wait_ms = Column(Integer, nullable=True)
+
+
+def _plain(column: str, longest: int) -> CheckConstraint:
+    """SQLite keeps any text in a VARCHAR(20). This holds a column to an id, a version or a code: no spaces, no more."""
+    return CheckConstraint(f"{column} IS NULL OR (length({column}) <= {longest} AND {column} NOT GLOB "
+                           "'*[^A-Za-z0-9._:-]*')", name=f"ck_app_events_{column}")
+
+
+class AppEvent(Base):
+    """What happened to the app itself (spec 2026-12-23-butler, 3.1): records only, written by `app_events`, whose
+    lists say which kinds and words there are. No column can hold a sentence (tests/server/test_app_events.py reads
+    the schema): never add one that can."""
+
+    __tablename__ = "app_events"
+    __table_args__ = (_plain("kind", 20), _plain("conversation_id", 100), _plain("ref", 100), _plain("word", 20),
+                      _plain("version", 32), _plain("version_before", 32), {"sqlite_autoincrement": True})
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    at = Column(DateTime, nullable=False, index=True)
+    kind = Column(String(20), nullable=False)
+    conversation_id = Column(String(100), nullable=True, index=True)
+    # The job's, the command's or the notification's id; of a server start, the id macOS gives each start of the Mac.
+    ref = Column(String(100), nullable=True, index=True)
+    word = Column(String(20), nullable=True)
+    version = Column(String(32), nullable=True)
+    version_before = Column(String(32), nullable=True)      # of a server start: the version that ran before
+    until = Column(DateTime, nullable=True)                 # of a sleep: when the Mac woke
+    mac_started = Column(Boolean, nullable=True)            # of a server start: the Mac was started since the last one
 
 
 class ModelCatalogCache(Base):

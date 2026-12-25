@@ -60,7 +60,7 @@ that found it.
    It holds only when `*.key` is the one pattern of the list that the name matches, on the name as the list
    compares it: `id_rsa_deck.key` stays out. Anything else under that name stays out too: a link, and an ordinary
    file under 256 KB. So a small deck is still not found; the note of every search says, in fixed words, that
-   names a key file has are not shown, so the answer is "none shown" and not "there is none". The same function
+   names that key files have may be left out, so the answer is "none shown" and not "there is none". The same function
    gives both tools the kind, "package" for the folder.
 
    What stays closed: reading and writing a `*.key` file, and undo's checkpoint copies none, so nothing such a
@@ -96,7 +96,11 @@ set the record alike; the schema refuses a call with neither `query` nor `glob`.
    documents at most, and dropped when the conversation's reader is dropped or at a restart. Nothing is written
    to disk.
 5. A document that does not finish in a bound of its own, well under the two minutes every tool has, ends the
-   call with that said and with its size, and none of its work goes on afterwards. How that is kept (a child
+   call with that said and with its size, and none of its work goes on afterwards, but for one thing: the
+   recognition of the one page being looked at still finishes in the server, since a thread can't be ended. The
+   bound counts from when the document's turn comes; the wait for its turn has a bound and words of its own. A
+   scan whose pages don't fit in the time gives the ones it has, names the others as not read for want of time,
+   and says at which line the next call goes on with them. How that is kept (a child
    process, or checks inside the reader) is the builder's choice, and it is shown on a file made to be slow.
    The limits on size that the readers have today apply, and passing one is said with the file's size.
 6. The text is outside content, as `read_file`'s is. A document under a credential's name, or in a place that is

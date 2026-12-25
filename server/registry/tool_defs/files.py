@@ -20,10 +20,9 @@ def _readable(offer: Offer) -> bool:
 
 FILES = (
     Tool("read_file",
-         "Read a text file or image. args: {path, offset?, limit?} — an absolute or ~/ "
-         "path in the user's Desktop, Documents, Downloads, or workspace. A long "
-         "file comes in parts (`pages_read`); page with offset and limit "
-         "(in lines). Saved tool outputs are read this way too.",
+         "Read a text file, image, PDF, Word, Excel or PowerPoint file: an absolute or ~/ path in Desktop, Documents, "
+         "Downloads, or workspace. A long one comes in parts (`pages_read`); page with offset and limit (in lines). "
+         "Saved tool outputs are read this way too.",
          {"type": "object", "properties": {
              "path": {"type": "string", "minLength": 1,
                       "description": "File path within the approved readable roots or workspace."},

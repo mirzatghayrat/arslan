@@ -713,7 +713,8 @@ def test_the_next_turn_is_told_of_files_and_not_their_names(app_client, monkeypa
     carrying, later = model.turns
     assert name in carrying["user"] and carrying["outside"] is True
     assert later["history"][0] == f"What does this say?\n\n{_in(folder)}"
-    assert "ZZQ" not in f"{later['history']}{later['user']}" and later["outside"] is False
+    assert "ZZQ" not in f"{later['history']}{later['user']}"
+    assert later["outside"] is True                 # not for the sentence: the reply says that its turn read the file
     with app_client.websocket_connect("/ws/arslan/p") as window:
         assert window.receive_json()["messages"][0]["content"] == sent
 

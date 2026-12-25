@@ -332,7 +332,8 @@ _alone: dict[str, Task] = {}
 ALONE = {"git_config": "it may change the repository's settings",
          "unread": "Arslan can't fully read it",
          "app_data": "an app's private folder is open to it"}
-#: What starts nothing, so it goes on beside such a command: waiting for it, reading files, Arslan's own state.
+#: What starts nothing such a command could reach, so it goes on beside it: waiting for it, reading files (a document's
+#: sandboxed process gets its bytes and opens no file of his), Arslan's own state.
 STARTS_NOTHING = frozenset({"process", "read_file", "list_dir", "my_status", "background_status", "update_plan",
                             "ask_user_choice", "find_tools"})
 #: What starts beside a command Arslan can't read, and beside no other kind: none of these makes Arslan open a port. A
@@ -427,6 +428,7 @@ def boot_sweep() -> int:
     leader is alive with the recorded start time (`_start_time`), so a group id reused by another program is never
     signalled. Returns how many groups were stopped. What was found goes on the record, for `tell_left`: stopped now,
     or gone already, its end seen by nobody."""
+    from server.services import app_events
     global _numbers, _written
     _written, path = None, _record_file()
     try:
@@ -444,6 +446,9 @@ def boot_sweep() -> int:
             killed = _stop_group(row)
             stopped += killed
             row |= {"state": "stopped", "stopped_by": "next_start" if killed else "app_gone"}
+            if "adds" not in row:               # adding a capability is no command
+                app_events.note("command_left", word="stopped" if killed else "gone", ref=row.get("id"),
+                                conversation_id=row.get("conversation_id"))
         if row.get("conversation_id"):
             _left.append(row)
     if _left:       # a new command never has the handle of one that is about to be spoken of

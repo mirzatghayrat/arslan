@@ -178,12 +178,22 @@ pub fn fresh_events(previous: Option<u64>, status: &Status) -> Vec<&Event> {
     }
 }
 
-/// What the shell may post from this poll.
-pub fn events_to_post(previous: Option<u64>, status: &Status) -> Vec<&Event> {
-    fresh_events(previous, status)
-        .into_iter()
-        .filter(|event| !hushed(status, event))
-        .collect()
+/// Why an event of this poll isn't posted, or None: it is.
+pub fn held_back(
+    status: &Status,
+    visible: bool,
+    focused: bool,
+    event: &Event,
+) -> Option<&'static str> {
+    if !status.notifications {
+        Some("off")
+    } else if !should_notify(true, visible, focused) {
+        Some("in_front")
+    } else if hushed(status, event) {
+        Some("quiet_hours")
+    } else {
+        None
+    }
 }
 
 pub fn status_line(locale: &str, status: &Status, holding_sleep: bool) -> String {
@@ -265,6 +275,11 @@ pub fn task_from_id(identifier: &str) -> Option<u64> {
     parts.next()?.parse::<u64>().ok().filter(|task| *task > 0)
 }
 
+/// The event a notification was made of, from its identifier.
+pub fn event_from_id(identifier: &str) -> Option<u64> {
+    identifier.split('|').nth(1)?.parse().ok()
+}
+
 pub fn conversation_from_id(identifier: &str) -> Option<String> {
     let mut parts = identifier.splitn(3, '|');
     if parts.next()? != "arslan" {
@@ -278,6 +293,49 @@ pub fn conversation_from_id(identifier: &str) -> Option<String> {
 
 /// The backend's port, once it is up (for the menu's Stop).
 static BACKEND_PORT: AtomicU16 = AtomicU16::new(0);
+
+/// The butler's records (docs/specs/2026-12-23-butler.md, 3.1): one thing only the shell knows, for the backend to write
+/// down. A kind, an id (a notification's, or a version) and a word, all from the backend's closed lists; never text.
+pub fn event_request(port: u16, token: Option<&str>, kind: &str, id: &str, word: &str) -> String {
+    let auth = token
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
+    let body = serde_json::json!({ "kind": kind, "id": id, "word": word }).to_string();
+    format!(
+        "POST /api/v1/desktop/event HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// Tell the backend now, and wait for it at most this long twice (to connect, to answer): what comes next may end it.
+/// Whatever fails, nothing is told.
+pub fn report_now(kind: &str, id: &str, word: &str) {
+    const AT_MOST: Duration = Duration::from_millis(300);
+    let port = BACKEND_PORT.load(Ordering::SeqCst);
+    if port == 0 {
+        return;
+    }
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    if let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, AT_MOST) {
+        let _ = stream.set_read_timeout(Some(AT_MOST));
+        let token = crate::read_api_token();
+        let request = event_request(port, token.as_deref(), kind, id, word);
+        let _ = stream.write_all(request.as_bytes());
+        let _ = stream.read(&mut [0u8; 64]);
+    }
+}
+
+/// Tell the backend, off this thread. A click can start the app: then once the backend is up, within a minute.
+pub fn report(kind: &'static str, id: String, word: &'static str) {
+    std::thread::spawn(move || {
+        for _ in 0..60 {
+            if BACKEND_PORT.load(Ordering::SeqCst) != 0 {
+                return report_now(kind, &id, word);
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+}
 
 /// The request the menu's "Stop Arslan's hands" sends: the same authenticated
 /// endpoint as the island's Stop button.
@@ -519,20 +577,24 @@ pub fn start(app: tauri::AppHandle, port: u16) {
                 Some(status) => {
                     failures = 0;
                     let locale = native_locale::selected();
-                    if status.notifications {
-                        let window = app.get_webview_window(crate::MAIN_LABEL);
-                        let visible = window
-                            .as_ref()
-                            .and_then(|w| w.is_visible().ok())
-                            .unwrap_or(false);
-                        let focused = window
-                            .as_ref()
-                            .and_then(|w| w.is_focused().ok())
-                            .unwrap_or(false);
-                        if should_notify(true, visible, focused) {
-                            for event in events_to_post(cursor, &status) {
-                                if let Some((title, body)) = notification(locale, event) {
-                                    notify::post(&notification_id(event), &title, &body);
+                    let window = app.get_webview_window(crate::MAIN_LABEL);
+                    let visible = window
+                        .as_ref()
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(false);
+                    let focused = window
+                        .as_ref()
+                        .and_then(|w| w.is_focused().ok())
+                        .unwrap_or(false);
+                    for event in fresh_events(cursor, &status) {
+                        let Some((title, body)) = notification(locale, event) else {
+                            continue;
+                        };
+                        match held_back(&status, visible, focused, event) {
+                            Some(why) => report("note_held", event.id.to_string(), why),
+                            None => {
+                                if notify::post(&notification_id(event), &title, &body) {
+                                    report("note_shown", event.id.to_string(), "");
                                 }
                             }
                         }
@@ -660,7 +722,9 @@ pub mod power {
 #[cfg(not(target_os = "macos"))]
 pub mod notify {
     pub fn install(_app: &tauri::AppHandle) {}
-    pub fn post(_id: &str, _title: &str, _body: &str) {}
+    pub fn post(_id: &str, _title: &str, _body: &str) -> bool {
+        false
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -699,6 +763,9 @@ pub mod notify {
             fn did_receive(&self, _center: &AnyObject, response: &AnyObject, handler: &DynBlock<dyn Fn()>) {
                 if let (Some(app), Some(identifier)) = (APP.get(), response_identifier(response)) {
                     super::show_main(app);
+                    if let Some(event) = super::event_from_id(&identifier) {
+                        super::report("note_clicked", event.to_string(), "");
+                    }
                     if let Some(cid) = super::conversation_from_id(&identifier) {
                         let _ = app.emit_to(crate::MAIN_LABEL, super::OPEN_CONVERSATION_EVENT, cid);
                     } else if let Some(task) = super::task_from_id(&identifier) {
@@ -787,9 +854,10 @@ pub mod notify {
         READY.store(true, Ordering::SeqCst);
     }
 
-    pub fn post(id: &str, title: &str, body: &str) {
+    /// Whether it was handed to macOS, which may still not show it (its own settings, a Focus).
+    pub fn post(id: &str, title: &str, body: &str) -> bool {
         if !READY.load(Ordering::SeqCst) {
-            return;
+            return false;
         }
         objc2::rc::autoreleasepool(|_| {
             let (Some(center), Some(content_class), Some(request_class)) = (
@@ -797,18 +865,18 @@ pub mod notify {
                 AnyClass::get(c"UNMutableNotificationContent"),
                 AnyClass::get(c"UNNotificationRequest"),
             ) else {
-                return;
+                return false;
             };
             let (Some(id), Some(title), Some(body)) =
                 (ns_string(id), ns_string(title), ns_string(body))
             else {
-                return;
+                return false;
             };
             // SAFETY: documented UserNotifications selectors with valid objects;
             // a nil trigger delivers immediately, a nil completion handler is allowed.
             unsafe {
                 let content: Option<Retained<AnyObject>> = msg_send![content_class, new];
-                let Some(content) = content else { return };
+                let Some(content) = content else { return false };
                 let _: () = msg_send![&*content, setTitle: &*title];
                 let _: () = msg_send![&*content, setBody: &*body];
                 let request: Option<Retained<AnyObject>> = msg_send![
@@ -817,11 +885,12 @@ pub mod notify {
                     content: &*content,
                     trigger: None::<&AnyObject>
                 ];
-                let Some(request) = request else { return };
+                let Some(request) = request else { return false };
                 let _: () = msg_send![&*center, addNotificationRequest: &*request,
                     withCompletionHandler: None::<&DynBlock<dyn Fn(*mut AnyObject)>>];
             }
-        });
+            true
+        })
     }
 }
 
@@ -1069,6 +1138,31 @@ mod tests {
     }
 
     #[test]
+    fn an_event_is_told_with_the_token_and_as_json() {
+        let request = event_request(8741, Some("tok"), "note_held", "17", "quiet_hours");
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("POST /api/v1/desktop/event HTTP/1.1\r\n"));
+        assert!(head.contains("Authorization: Bearer tok\r\n"));
+        assert!(head.contains(&format!("Content-Length: {}\r\n", body.len())));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(body).unwrap(),
+            serde_json::json!({"kind": "note_held", "id": "17", "word": "quiet_hours"})
+        );
+        assert!(!event_request(8741, None, "note_shown", "17", "").contains("Authorization"));
+    }
+
+    #[test]
+    fn a_click_names_the_event_it_was_made_of() {
+        assert_eq!(
+            event_from_id("arslan|1798097523098|conv-1"),
+            Some(1798097523098)
+        );
+        assert_eq!(event_from_id("arslan-task|5|9"), Some(5));
+        assert_eq!(event_from_id("arslan|x|conv-1"), None);
+        assert_eq!(event_from_id("something else"), None);
+    }
+
+    #[test]
     fn every_notification_and_tray_key_exists_in_all_six_locales() {
         let catalog: serde_json::Value =
             serde_json::from_str(include_str!("../native_messages.json")).unwrap();
@@ -1199,11 +1293,19 @@ mod tests {
             ],
             ..Status::default()
         };
-        let posted: Vec<u64> = events_to_post(Some(0), &status)
-            .iter()
-            .map(|e| e.id)
-            .collect();
-        assert_eq!(posted, [2, 3]);
+        let held = |status: &Status, visible, focused| -> Vec<Option<&str>> {
+            fresh_events(Some(0), status)
+                .into_iter()
+                .map(|e| held_back(status, visible, focused, e))
+                .collect()
+        };
+        assert_eq!(held(&status, true, false), [Some("off"); 3]);
+        let on = Status {
+            notifications: true,
+            ..status
+        };
+        assert_eq!(held(&on, true, false), [Some("quiet_hours"), None, None]);
+        assert_eq!(held(&on, true, true), [Some("in_front"); 3]);
     }
 
     #[test]

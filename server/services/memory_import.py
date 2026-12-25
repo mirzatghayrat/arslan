@@ -187,10 +187,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
     await _mark_the_same(entries, ctx)
     card = {"kind": KIND, "name": "memories", "why": why, "entries": entries, "left_out": left_out,
             "too_many": too_many, "lines": len(text.splitlines()), "keys": [], "folders": []}
-    approvals.LAST_OUTCOME.set(None)          # only this card's own outcome may read as expired
-    decision = await ask(card)
-    await permissions.record_card_outcome(request, context, approved=bool(decision.get("approved")),
-                                          expired=approvals.LAST_OUTCOME.get() == "expired")
+    decision = await permissions.ask_card(ask, card, request, context)
     if not decision.get("approved"):
         outcome = approvals.LAST_OUTCOME.get() or "declined"
         return {"ok": False, "declined": True, "executed": False, **approvals.unanswered(),

@@ -992,14 +992,15 @@ async def run_native(**kwargs) -> dict:
     from server.services import tool_outputs
     seen = _untrusted.track_turn(request.conversation_id)
     from server.orchestrator import turn_tools
-    # T1: an earlier turn's tool results replayed in the history that came from outside (turn_tools.CARRIED_OUTSIDE)
+    # the replies in the history whose turns read outside content, or whose results are replayed from a marked turn
     framed = [*_untrusted.outside_history(request.history), *turn_tools.carried_outside(request.history)]
     if turn_tools.carried_off_list(request.history):
         _untrusted.mark_off_the_list()      # P2-B: the history replays a result of a call off INB2's allowlist
     if framed or _untrusted.context_from_outside(request.user_content):
         # S64-0b: a job's result framed as outside content, or a summary of one (NET-a: the framed texts' sites; a
         # summary's are recorded by the caller that has its text, `untrusted.outside_summary`, Codex round 1 F5)
-        _untrusted.mark_external("\n".join(framed))
+        _untrusted.mark_external("\n".join(framed), by=_untrusted.REPLAYED if turn_tools.replays_outside(request.history)
+                                 else _untrusted.FOLLOWED)
     sent_is_final = _SENT_IS_FINAL.set(False)
     # v0.1.66 (7): this run's limits are its own (set in _open_turn by its model); the run around it keeps its own.
     from server.orchestrator import context_window
@@ -1013,12 +1014,13 @@ async def run_native(**kwargs) -> dict:
     try:
         result = await _run_native(request, state)
         if isinstance(result, dict):
-            result["external_seen"] = _untrusted.external_seen()
+            result.update(_untrusted.turn_marks())
             result["short_prompt"] = state.short_prompt
             # T1b: the turn's native messages for the next turns' replay (None where it can't be replayed)
             from server.orchestrator import turn_replay
             result["native_turn"] = (await turn_replay.capture(
-                request, state, outside=result["external_seen"], known_local=_untrusted.known_local())
+                request, state, outside=result["external_seen"], took_in=_untrusted.took_in(),
+                known_local=_untrusted.known_local())
                 if result.get("final") and not result.get("escalation") else None)
             _learn_after(request, state, result)
         return result
@@ -1045,7 +1047,7 @@ async def run_native(**kwargs) -> dict:
             _stop_for_limit(task, "task_budget_exhausted", trace)
         return {"final": _after_shown(request, state, text), "escalation": None, "tool_trace": trace,
                 "stop_reason": "task_budget_exhausted", "history_compacted": False,
-                "external_seen": _untrusted.external_seen(), "short_prompt": state.short_prompt}
+                **_untrusted.turn_marks(), "short_prompt": state.short_prompt}
     except asyncio.CancelledError:
         # A job's wall clock ran out: its timeout cancels this turn, so no BudgetExceeded reaches here. The job's
         # report gets the same closing as a budget stop (`background_jobs._execute`). The user's stop is not this.
@@ -1059,7 +1061,7 @@ async def run_native(**kwargs) -> dict:
         ended = await _picture_refused(request, state, exc)
         if ended is None:
             raise
-        return {**ended, "external_seen": _untrusted.external_seen()}
+        return {**ended, **_untrusted.turn_marks()}
     finally:
         # First, so a raise below (end_turn, record_outside) can't leak this run's limits or turn into the run around it.
         this_run.end()                 # #1124 review: a later run's strike counts as a second only after this
@@ -1219,11 +1221,11 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
     from server.orchestrator import turn_replay
     history = await turn_replay.current(history, request.turn_receipt)
     turn_replay.watch(history, a)
-    outside, off_list, outside_text = turn_replay.marks(history, a)
+    outside, took_in, off_list, outside_text = turn_replay.marks(history, a)
     if outside or off_list:
         from server.orchestrator import untrusted as _untrusted
         if outside:
-            _untrusted.mark_external(outside_text)
+            _untrusted.mark_external(outside_text, by=_untrusted.REPLAYED if took_in else _untrusted.FOLLOWED)
         if off_list:
             _untrusted.mark_off_the_list()
     convo: list[dict] = turn_replay.expand(history, a) + [current_request]

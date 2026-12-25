@@ -2,25 +2,32 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslation } from "react-i18next";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { filesApi, type ConversationFile } from "../../api/files";
+import type { ProviderConfig } from "../../api/client.types";
 import { backgroundJobsApi } from "../../api/tasks";
 import { useDividerDrag } from "../../hooks/useDividerDrag";
 import { OPEN_ARTIFACT, validArtifact } from "../../lib/workDock";
 import { useArslanStore } from "../../stores/arslanStore";
 import { MAX_WIDTH, MIN_WIDTH, READER_WIDTH, isSideTab, readerKey, useWorkbench, type SideTab } from "../../stores/workbenchStore";
 import { deleteWithUndo, toast } from "../kit";
+import { isolate } from "../../lib/outsideText";
 import SideChatTab from "./SideChatTab";
 import AddMenu from "./AddMenu";
 import WorkbenchTabs, { useTabs } from "./WorkbenchTabs";
 import { useSidesWaiting } from "./useSidesWaiting";
 import WorkDock from "../WorkDock";
 import FilesTab from "./FilesTab";
-import OverviewTab, { type OverviewModels } from "./OverviewTab";
+import HomePage from "./HomePage";
+import { AllFiles } from "./MadeFiles";
+import ChangesPage, { type ChangesAt } from "./ChangesPage";
+import { useChanges } from "./useChanges";
 import BackgroundPage, { runningCount, type Job } from "../background/BackgroundPage";
 import { useBackgroundTasks } from "../background/useBackgroundTasks";
 import DiffReader from "./DiffReader";
 import Reader from "./Reader";
 
 const EMPTY: never[] = [];
+interface Home { of?: string; path: string | null; project: { id: string; name: string } | null; own?: boolean }
+const NO_HOME: Home = { path: null, project: null };
 const iconButton = "rounded-md p-1.5 text-muted-foreground hover:bg-foreground/5 disabled:opacity-40";
 const REFRESH_MS = 10_000;
 const JOBS_MS = 5_000;
@@ -52,10 +59,10 @@ const sideName = (t: (k: string, o?: Record<string, unknown>) => string, n: numb
  * and side chats are opened from "+" or by a press elsewhere, and closed with ×. Resizable from its left edge; a file
  * widens it while it is shown. It never opens by itself, and the title bar's button closes it.
  */
-export default function Workbench({ conversationId, taskId, temporary, models, onOpenCapabilities, onOpenSettings }: {
+export default function Workbench({ conversationId, taskId, temporary, configs = EMPTY }: {
   conversationId: string; taskId: string | null; temporary: boolean;
-  /** WB1-2: what Overview needs from App (the model chip's props, and where its links go). */
-  models?: OverviewModels; onOpenCapabilities?: () => void; onOpenSettings?: (section: string) => void;
+  /** The models set up here: how much room this conversation's one has (the first page's foot). */
+  configs?: ProviderConfig[];
 }) {
   const { t } = useTranslation();
   const { open, tab, extras, files: openFiles, reader, width, show, close, openReader, closeReader, closeExtra, setWidth, expanded, toggleExpanded } = useWorkbench();
@@ -89,8 +96,13 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
     useWorkbench.getState().startSide(conversationId).catch(() => toast(t("sideChat.startFailed"))).finally(() => setStarting(false));
   };
   const items = useArslanStore((s) => s.items);
-  const [files, setFiles] = useState<ConversationFile[]>([]);
-  const [home, setHome] = useState<{ path: string | null; project: { id: string; name: string } | null }>({ path: null, project: null });
+  // Kept with the conversation they were asked for, so another one's files are never drawn here.
+  const [filesFor, setFilesFor] = useState<{ id: string; files: ConversationFile[] } | null>(null);
+  const filesReady = filesFor?.id === conversationId, files = filesReady ? filesFor.files : EMPTY;
+  const [asked, setHome] = useState<Home>(NO_HOME);
+  const home = asked.of === conversationId ? asked : NO_HOME;      // never another conversation's folder, however late the answer
+  // The project's name only when the folder is the project's own: one it shares, or an older server's answer, is just "Folder".
+  const folderName = home.own && home.project ? isolate(home.project.name) : t("workbench.folder");
 
   // A file card or ArtifactDownloads "preview" opens the delivered file in the reader.
   useEffect(() => {
@@ -102,8 +114,9 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    filesApi.home(conversationId).then((h) => { if (alive) setHome(h); }).catch(() => {});
-    const load = () => filesApi.conversationFiles(conversationId).then((r) => { if (alive) setFiles(r.files); }).catch(() => {});
+    filesApi.home(conversationId).then((h) => { if (alive) setHome({ ...h, of: conversationId }); }).catch(() => {});
+    const load = () => filesApi.conversationFiles(conversationId).then((r) => { if (alive) setFilesFor({ id: conversationId, files: r.files }); })
+      .catch(() => { if (alive) setFilesFor((last) => (last?.id === conversationId ? last : { id: conversationId, files: [] })); });
     void load();
     const timer = setInterval(() => { if (document.visibilityState !== "hidden") void load(); }, REFRESH_MS);
     return () => { alive = false; clearInterval(timer); };
@@ -125,6 +138,9 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
     const timer = setInterval(() => { if (document.visibilityState !== "hidden") void loadJobs(); }, JOBS_MS);
     return () => clearInterval(timer);
   }, [open, loadJobs, storeJobs]);
+
+  const changes = useChanges(conversationId, { shown: open && (shownTab === "overview" || shownTab === "changes"), files: files.length, items: items.length });
+  const [changesAt, setChangesAt] = useState<ChangesAt>({ part: "mine" });
 
   const touched = useMemo(() => new Set(files.map((f) => f.title)), [files]);
   const asideRef = useRef<HTMLElement>(null);
@@ -148,7 +164,7 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
     const desired = window.innerWidth - clientX;
     setWidth(containerWidth > 0 ? clampWorkbenchWidth(desired, containerWidth) : desired);
   });
-  const tabs = useTabs({ page: reader ? null : shownTab, running: runningCount(jobs, tasks), extras, files: openFiles, reader,
+  const tabs = useTabs({ page: reader ? null : shownTab, running: runningCount(jobs, tasks), folder: folderName, extras, files: openFiles, reader,
     sides: sides.map((c, i) => ({ id: c.conversation_id as SideTab, label: sideName(t, numbers?.[c.conversation_id] ?? i + 1),
       waiting: c.conversation_id in waiting })),
     on: { page: show, closeExtra, file: openReader, closeFile: closeReader, side: (id) => useWorkbench.getState().openSide(conversationId, id), closeSide } });
@@ -183,7 +199,7 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
       <header className="flex items-center justify-between gap-2 px-2.5 py-2">
         <WorkbenchTabs tabs={tabs} />
         <span className="flex shrink-0 items-center">
-          <AddMenu onSide={temporary ? undefined : startBlank} starting={starting} />
+          <AddMenu folder={folderName} onSide={temporary ? undefined : startBlank} starting={starting} />
           <button type="button" aria-label={t(expanded ? "sideChat.collapse" : "sideChat.expand")} title={t(expanded ? "sideChat.collapse" : "sideChat.expand")}
             aria-pressed={expanded} data-testid="workbench-expand" onClick={toggleExpanded} className={iconButton}>
             {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
@@ -192,8 +208,10 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
       <div className="relative min-h-0 flex-1">
         {/* The page arrives from the side its tab is on. The browser's does not move: the page in it is placed by measuring. */}
         <div key={shownTab} hidden={!!reader} className={`h-full ${shownTab === "browser" ? "" : "wb-in"}`} data-from={from}>
-          {shownTab === "overview" && <OverviewTab conversationId={conversationId} files={files} home={home.path} models={models}
-            onOpenCapabilities={onOpenCapabilities} onOpenSettings={onOpenSettings} />}
+          {shownTab === "overview" && <HomePage key={conversationId} conversationId={conversationId} files={files} ready={filesReady} changes={changes} home={home.path}
+            configs={configs} onAllFiles={() => show("made")} onAllChanges={(at) => { setChangesAt(at); show("changes"); }} />}
+          {shownTab === "made" && <AllFiles key={conversationId} files={files} />}
+          {shownTab === "changes" && <ChangesPage key={conversationId} conversationId={conversationId} changes={changes} folder={home.path ?? ""} at={changesAt} />}
           {shownTab === "files" && <FilesTab home={home.path} touched={touched} />}
           {shownTab === "progress" && <BackgroundPage key={conversationId} conversationId={conversationId} jobs={jobs} tasks={tasks} reload={loadJobs} />}
           {shownTab === "browser" && <WorkDock embedded open onOpen={() => {}} onClose={close} conversationId={conversationId} taskId={taskId} temporary={temporary} />}

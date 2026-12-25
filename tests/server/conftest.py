@@ -557,6 +557,16 @@ def _no_stopped_run_carried_over():
 
 
 @pytest.fixture(autouse=True)
+def _no_event_line_carried_over():
+    """A test that starts the app's lifespan and leaves it halfway never stops the recording (`app_events.stop`), whose
+    line belongs to that test's closed event loop. So does the ledger's one-time clearing."""
+    from server.services import app_events, ledger_clearing
+    app_events._line = None
+    app_events._tasks.clear()
+    ledger_clearing._work = None
+
+
+@pytest.fixture(autouse=True)
 def _no_used_tool_carried_over():
     """K7 keeps the tools a conversation used on demand in memory by its id, and shows them from its next turn on:
     another test's "c1" would show them too."""
