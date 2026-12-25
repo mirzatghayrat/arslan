@@ -62,6 +62,7 @@ async def test_the_proxy_keeps_why_and_the_kind_of_port_of_each_connection_it_op
                                                                                      monkeypatch):
     _pin_to(monkeypatch, origin[0])
     await _standing(execution_db)
+    await _user_says(CONV, f"{LISTED}:8080 is fine")                                    # that site at that port
     async with _run(asker=_Asker()) as run:
         async def tunnel(target: str) -> bytes:
             return await _through(proxy.port, f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n".encode()

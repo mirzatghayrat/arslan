@@ -1,5 +1,5 @@
 """v0.1.69: where the rules about sites meet another rule in one command or one message: the protected places at home,
-which a click on the command's card opens too."""
+which a click on the command's card opens too, and whose words a site stands in."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -8,12 +8,16 @@ from types import SimpleNamespace
 import pytest
 
 from server.orchestrator import command_gate, tool_loop
-from server.services import permissions, terminal_exec
+from server.services import net_policy, permissions, terminal_exec
 from tests.server.test_hr1b_git_config import _Asker
 from tests.server.test_protected_places import _check, gate, home  # noqa: F401
 from tests.server.test_s1r1_go_and_routers import _turn
+from tests.server.test_sites_in_a_paste import CONV, PASTED, TYPED, _fresh, _run, _sent  # noqa: F401
+from tests.server.test_whose_words import mixed
 
 NPM = "registry.npmjs.org"
+SITE = "git.example"
+AT = f"{SITE}:8443"
 
 
 # ── a click that opens a file and a site ─────────────────────────────────────
@@ -94,3 +98,46 @@ async def test_the_run_gets_each_under_its_own_name_and_the_next_one_neither(exe
                                   replace(_turn([]), confirm_command=yes, resolve_tools=tools))
         assert (terminal_exec.OPENS.get(), terminal_exec.SENDS.get()) == ((), frozenset())
     assert seen == [((f"{home}/.zshrc",), frozenset({NPM})), ((), frozenset())]
+
+
+# ── a port, and whose words it stands in ─────────────────────────────────────
+
+async def _at(*ports) -> list[str]:
+    return [await net_policy.judge(SITE, CONV, port=port) for port in ports]
+
+
+@pytest.mark.parametrize("message, web, there", [
+    ((f"push it to https://{AT}/x.git", TYPED), "allow", "allow"), ((f"https://{AT}/x.git", PASTED), "allow", "allow"),
+    ((f"{AT}/x.git", PASTED), "allow", "allow"), ((f"<ssh://git@{AT}/x.git>.", PASTED), "allow", "allow"),
+    (mixed(("Take it from\n", False), (f"https://{AT}/x.git", True)), "allow", "allow"),
+    ((f"see https://{AT}/x.git", PASTED), "outside_only", "outside_only"), ((f"https://{SITE}/x.git", PASTED), "allow", "port"),
+    (mixed((f"push it to {SITE}\n", False), (f"as in https://{AT}/x.git", True)), "allow", "port"),
+    (mixed((f"push it to {SITE}\n", False), (f"https://{AT}/x.git", True)), "allow", "allow"),
+    # a port the paste gives, or goes on from, isn't his, as a host isn't
+    (mixed((f"push it to {SITE}", False), (":8443", True)), "allow", "port"),
+    (mixed((f"push it to {SITE}:", False), ("8443", True)), "allow", "port"),
+    (mixed((f"push it to {SITE}:84", False), ("43", True)), "allow", "port"),
+    (mixed((f"push it to {SITE}:844", False), ("\uff13", True)), "allow", "port"),
+    ((f"git@{SITE}:8443/x.git", PASTED), "allow", "port"),                             # git reads a path there
+    ((f"https://{SITE}:99999/x.git", PASTED), "allow", "port")])
+async def test_a_port_is_his_where_its_host_and_its_digits_are(execution_db, message, web, there):
+    await _sent(*message)
+    assert await _at(None, 443, 8443) == [web, web, there]
+    assert "allow" not in await _at(84, 844, 8080) and "allow" not in [
+        await net_policy.judge(host, CONV, port=8443) for host in ("example", "else.example", "git.example.else.example")]
+
+
+async def test_a_port_that_only_a_pasted_text_named_asks_for_the_site_he_typed_at_that_port_alone(execution_db):
+    await _sent(*mixed((f"push it to {SITE}\n", False), (f"as in https://{AT}/x.git", True)))
+    run = _run()
+    assert not await net_policy.admits(run, SITE, 8443) and await net_policy.admits(run, SITE, 443)
+    assert run.refused == [AT] and run.pasted == set()
+    assert "web ports" in net_policy.refusal_note(run.refused, pasted=run.pasted)
+
+
+async def test_the_card_for_a_pasted_sites_port_says_it_was_pasted(execution_db):
+    await _sent(f"as in https://{AT}/x.git", PASTED)
+    run = _run()
+    assert not await net_policy.admits(run, SITE, 8443)
+    assert run.refused == [AT] and run.pasted == {AT}
+    assert "pasted" in net_policy.refusal_note(run.refused, pasted=run.pasted)

@@ -383,6 +383,8 @@ UNREAD_REFUSED = (403, "Forbidden by Arslan's sandbox: a command Arslan couldn't
 #: name or path: this line goes to the command.
 SIGN_IN_REFUSED = (403, "Forbidden by Arslan's sandbox: the working folder holds or may hold a sign-in for this site, and the "
                         "user hasn't allowed the site there")
+#: v0.1.69: a port that isn't a web port, of a site nobody approved at that port (`net_policy.at_port`).
+PORT_REFUSED = (403, "Forbidden by Arslan's sandbox: nobody approved this site at this port")
 #: NET-a: no running command's token (none, an unknown one, one whose command ended, or another run's: F1). With its
 #: challenge, so a client that sends credentials only when asked (git's default, curl --proxy-anyauth) sends them.
 NO_TOKEN = (407, "Proxy Authentication Required by Arslan's sandbox proxy")
@@ -532,13 +534,17 @@ class LocalProxy:
         return remote, upstream
 
     @staticmethod
-    async def _judged(run, host: str) -> str | None:
+    async def _judged(run, host: str, port: int = 443, scheme: str = "https") -> str | None:
         """NET-a: the run's judgement of `host`, before this proxy's own checks (`_open`), which still run after it.
         Returns what let it through, for the run's record alone (`net_policy.note_reached`)."""
         why: list[str | None] = []
-        if not await net_policy.admits(run, host, why=why):
-            raise _Refused("a site nobody approved", SIGN_IN_REFUSED if net_policy.refused_for_a_sign_in(run, host)
-                           else UNREAD_REFUSED if run.unread else OUTSIDE_ONLY)
+
+        async def reachable() -> None:
+            await within(asyncio.to_thread(_resolve_pinned, f"{scheme}://{host}:{port}/"), 5)       # as `_open` will
+        if not await net_policy.admits(run, host, port, why=why, reachable=reachable):
+            raise _Refused("a site nobody approved", PORT_REFUSED if port not in net_policy.WEB_PORTS else
+                           SIGN_IN_REFUSED if net_policy.refused_for_a_sign_in(run, host) else
+                           UNREAD_REFUSED if run.unread else OUTSIDE_ONLY)
         return why[0] if why else None
 
     async def _copy(self, reader, writer, last: list[float]):
@@ -590,7 +596,7 @@ class LocalProxy:
                     raise _Refused("another run's token", NO_TOKEN)    # F1: its token, but not its process
                 if method == "CONNECT":
                     host, port = _authority(target, None)
-                    by = await self._judged(run, host)
+                    by = await self._judged(run, host, port)
                     remote, upstream = await self._open(host, port, None)
                     net_policy.note_reached(run, host, port, by)  # beta.4 (item 7): its output came from the network
                     writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -614,7 +620,7 @@ class LocalProxy:
                     if url.scheme != "http" or not url.netloc or "@" in url.netloc:
                         raise _Refused("only absolute http:// requests are forwarded")
                     host, port = _authority(url.netloc, 80)
-                    by = await self._judged(run, host)
+                    by = await self._judged(run, host, port, "http")
                     named = [h.split(":", 1)[1].strip() for h in headers.split("\r\n") if re.match(r"(?i)host\s*:", h)]
                     if run.unread and (len(named) != 1 or not _same_host(named[0].rsplit(":", 1)[0]
                                                                          if not named[0].startswith("[") else

@@ -1427,7 +1427,7 @@
     "devicesDesc": "Los comandos del entorno aislado no pueden conectarse a tu red local por defecto (el router, un NAS, una impresora, otros ordenadores). Un dispositivo que añadas aquí sí, en todos sus puertos. Uno añadido por nombre guarda la dirección que tiene ahora, que se comprueba de nuevo en cada conexión. Las direcciones de este Mac no se pueden añadir.",
     "devicesEmpty": "Aún no hay dispositivos de confianza.",
     "sitesTitle": "Sitios",
-    "sitesDesc": "Los comandos pueden conectarse siempre a estos sitios, incluso después de leer contenido externo.",
+    "sitesDesc": "Los comandos pueden conectarse siempre a estos sitios, incluso después de leer contenido externo. Vale para los puertos 80 y 443; para permitir otro, añádelo al nombre, por ejemplo example.com:8443.",
     "sitesEmpty": "Aún no hay sitios en la lista.",
     "sitesRemembered": "Recordados desde la tarjeta de un sitio (Siempre); cuentan como los sitios de arriba. Retíralos en Ajustes › Respuestas recordadas.",
     "sitesPlaceholder": "Un sitio, como example.com",

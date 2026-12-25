@@ -1427,7 +1427,7 @@
     "devicesDesc": "Les commandes du bac à sable n'atteignent pas ton réseau local par défaut (routeur, NAS, imprimante, autres ordinateurs). Un appareil ajouté ici est joignable, sur tous ses ports. Un appareil ajouté par son nom garde l'adresse qu'il a maintenant, vérifiée de nouveau à chaque connexion. Les adresses de ce Mac ne peuvent pas être ajoutées.",
     "devicesEmpty": "Aucun appareil de confiance pour l'instant.",
     "sitesTitle": "Sites",
-    "sitesDesc": "Les commandes peuvent toujours se connecter à ces sites, même après avoir lu du contenu externe.",
+    "sitesDesc": "Les commandes peuvent toujours se connecter à ces sites, même après avoir lu du contenu externe. Cela vaut pour les ports 80 et 443 ; pour en autoriser un autre, ajoute-le au nom, par exemple example.com:8443.",
     "sitesEmpty": "Aucun site dans la liste pour l'instant.",
     "sitesRemembered": "Mémorisés depuis la carte d’un site (Toujours) ; ils comptent comme les sites ci-dessus. Retire-les dans Paramètres › Réponses mémorisées.",
     "sitesPlaceholder": "Un site, par exemple example.com",
