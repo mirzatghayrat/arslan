@@ -378,6 +378,11 @@ async def lifespan(app: FastAPI):
 
     from server.services import app_events
     await app_events.start()        # the butler's records: before anything below asks, works or is told of
+    from server.services import ledger_clearing
+    try:
+        await ledger_clearing.start()       # as early, and for the same reason; its work goes on in the background
+    except Exception as exc:  # noqa: BLE001 — must never block boot
+        logger.warning("the permission ledger's old rows were not looked at (non-fatal): %s", type(exc).__name__)
 
     # #1193: each active project's folder recorded under the rule before any command, request or MCP server starts (a
     # record a project no longer matches is removed). Best-effort: a failure leaves folders unrecorded, so not reopened.
@@ -592,8 +597,9 @@ async def lifespan(app: FastAPI):
 async def _shutdown_services(app: FastAPI) -> None:
     """A recovery stop is confirmed only after every tracked cleanup succeeds."""
     app.state.shutdown_complete = False
-    from server.services import app_events
+    from server.services import app_events, ledger_clearing
     await app_events.stop()
+    await ledger_clearing.stop()
     cleanup_complete = True
     try:
         from server.services import scheduler as _scheduler
