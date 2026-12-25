@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from server import config
-from server.services import checkpoints, command_sandbox
+from server.services import checkpoints, command_sandbox, root_pin
 from tests.server.undo_tools import made_by_a_tool
 
 
@@ -101,6 +101,36 @@ async def test_a_turn_in_two_folders_is_not_half_undone(top, tmp_path):
     assert not (other / "x.txt").exists()
 
 
+async def test_nor_when_only_a_later_turn_worked_in_the_folder(top, tmp_path):
+    first = tmp_path.resolve() / "first"
+    first.mkdir()
+    (first / "x.txt").write_text("the user's x")
+    await _turn(5, first, "rm x.txt")
+    await _command(6, first, "echo y > y.txt")
+    await _command(6, top, CHANGE)
+    await checkpoints.finish(6)
+    _swap(top)
+    with pytest.raises(checkpoints.Refused):
+        await checkpoints.restore_files(5)
+    assert not (first / "x.txt").exists()
+
+
+async def test_a_folder_moved_as_it_is_opened_is_refused(top, monkeypatch):
+    await _turn(5, top, CHANGE)
+    real, moved = root_pin.open_folder, top.parent.with_name("up-old")
+
+    def then_moved(path):
+        fd = real(path)
+        if path == str(top):
+            top.parent.rename(moved)
+        return fd
+    monkeypatch.setattr(root_pin, "open_folder", then_moved)
+    before = _tree(top.parent)
+    with pytest.raises(checkpoints.Refused):
+        await checkpoints.restore_files(5)
+    assert _tree(moved) == before
+
+
 async def test_swapped_while_it_is_undone_nothing_is_written_moved_or_removed_elsewhere(top, monkeypatch):
     """After the first look, at any later step: each opens the folder itself."""
     (top / ".git").mkdir()
@@ -131,12 +161,41 @@ async def test_a_turn_that_ends_with_a_link_above_its_folder_records_nothing_fro
     await _command(5, other, "echo x > x.txt")
     _swap(top)
     await checkpoints.finish(5)
-    text = (checkpoints._run_dir(5) / "manifest.json").read_text()
-    assert "mine.txt" not in text and "x.txt" in text
+    one, two = checkpoints.manifest(5)["roots"]
+    assert one["finished"] is None and list(two["finished"]) == ["x.txt"]
     _swap_back(top)
     with pytest.raises(checkpoints.Refused) as refused:                   # how it left the folder isn't known
         await checkpoints.restore_files(5)
     assert refused.value.code == "not_finished"
+
+
+@pytest.mark.parametrize("there", ["at the start", "by the end"])
+async def test_nor_when_the_link_comes_or_goes_while_its_folder_is_looked_at(top, monkeypatch, there):
+    (_elsewhere(top) / "node_modules").mkdir()
+    await _command(5, top, CHANGE)
+    entry, real = checkpoints.manifest(5)["roots"][0], checkpoints._finish_root
+
+    def look(*args):
+        if there == "by the end":
+            _swap(top)
+        real(*args)
+        if there == "at the start":
+            _swap_back(top)
+    monkeypatch.setattr(checkpoints, "_finish_root", look)
+    if there == "at the start":
+        _swap(top)
+    await checkpoints.finish(5)
+    assert checkpoints.manifest(5)["roots"] == [entry]
+
+
+async def test_nor_when_a_command_that_outlived_the_turn_ends(top):
+    await _turn(5, top, CHANGE)
+    data = checkpoints.manifest(5)
+    roots = data["roots"]
+    data["commands"].append({"cwd": str(top), "start": time.time(), "end": time.time() + 60, "may_write": True})
+    _swap(top)
+    checkpoints._amend(5, data)
+    assert data["own_bytes"] and checkpoints.manifest(5)["roots"] == roots
 
 
 async def test_a_diff_reads_no_file_elsewhere(top, monkeypatch):
@@ -190,6 +249,27 @@ async def test_a_new_folder_at_the_same_path_is_the_folder(top):
     top.mkdir()
     await checkpoints.restore_files(5)
     assert _tree(top) == {"a.txt": b"the user's a.txt"}
+
+
+async def test_a_folder_named_through_the_data_volume_is_undone(top):
+    named = Path(f"/System/Volumes/Data{top}")
+    if not named.exists():
+        pytest.skip("needs a Mac's data volume")
+    await _turn(5, named, CHANGE)
+    await checkpoints.restore_files(5)
+    assert (top / "a.txt").read_text() == "the user's a.txt"
+
+
+async def test_a_folder_that_is_gone_keeps_nothing_else_from_going_back(top, tmp_path):
+    other = tmp_path.resolve() / "second"
+    other.mkdir()
+    (other / "x.txt").write_text("the user's x")
+    await _command(5, other, "rm x.txt")
+    await _command(5, top, CHANGE)
+    await checkpoints.finish(5)
+    top.rename(top.with_name("proj-old"))
+    [out] = (await checkpoints.restore_files(5))["runs"]
+    assert (other / "x.txt").exists() and "a.txt" in out["failed"] and not top.exists()
 
 
 # ── with the Mac's own sandbox ──────────────────────────────────────────────────────────────────────────────────

@@ -1079,10 +1079,9 @@ def _finish_roots(run_id: int, data: dict, roots: list[dict]) -> None:
     for entry in roots:
         before = copy.deepcopy(entry)
         try:
-            folder = _there(entry["path"])
+            _there(entry["path"])
             _finish_root(run_id, data, entry, known)
-            if _there(entry["path"]) != folder:
-                raise Refused("moved")
+            _there(entry["path"])
         except Refused:
             entry.clear()
             entry.update(before, finished=None)
@@ -1905,20 +1904,15 @@ def _spelled(path: Path) -> str:
     return text.removeprefix("/system/volumes/data") or "/"
 
 
-def _there(path: str) -> tuple[int, int] | None:
-    """Which folder is at a recorded path (`_held`); None when none is, or it can't be opened: what is done in it then
-    fails by itself. Refused("moved") when a link leads elsewhere."""
+def _there(path: str) -> None:
+    """Refused("moved") when a link leads away from a recorded path (`_held`). Not when no folder is there, or none that can
+    be opened: what is done in it then fails by itself."""
     try:
-        fd = _held(Path(path), search=True)
+        os.close(_held(Path(path), search=True))
     except (FileNotFoundError, PermissionError):
-        return None
+        pass
     except OSError:
         raise Refused("moved") from None
-    try:
-        st = os.fstat(fd)
-        return st.st_dev, st.st_ino
-    finally:
-        os.close(fd)
 
 
 def _restore_sync(run_id: int, keep: list[tuple[str, str]] | None = None, add: list[tuple[str, str]] | None = None,
