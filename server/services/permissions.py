@@ -130,7 +130,7 @@ _LIVE_GRANT_TARGETS = {
     "command": lambda t: t == "unsandboxed:*" or t.startswith("text:"),   # approvals._command_request; `rules:…` is once only since S2a-2
     # NET-a's card, one site (`network:<host>`, net_policy.request); every `network:*` card is once only since v0.1.67
     "network": lambda t: t.startswith("network:") and t not in ("network:", "network:*"),
-    "git_config": lambda t: t == "*",                                      # command_gate._git_config_request (HR-1b)
+    "git_config": bool,                                    # "*" is git's, else a program's name (`git_config_lift.program`)
     "schedule": lambda t: t == "*",
     "workspace_write": bool,                                               # the working folder's path (or "*")
     "mcp_tool": lambda t: t.startswith("mcp_"),                            # discovery.mcp_tool_key

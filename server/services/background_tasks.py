@@ -30,8 +30,8 @@ are its own, and the whole group is ended when its shell ends, is stopped or rea
 It is stopped after an hour (`ALONE_LIFE_S`), as long as it could be held before; for a command Arslan can't fully read
 that is today's bound, not settled for good. Two run alone: nothing else starts in their conversation (`beside`), as
 nothing did while they were held, and neither starts while one of the three runs:
-- a command under the `git_config` permission (HR-1b; a git command, or a call that asks): it may write the
-  repository's settings, which another command would run git under; nothing is put back;
+- a command under a `git_config` permission (HR-1b; git's or another program's): it may write the repository's
+  settings, which another command would run git under; nothing is put back;
 - a command under a once-only app-data grant (SBX-5b): the folder is open to it alone.
 The third is a command Arslan can't read (#1149): it reaches loopback, but for the ports Arslan had open when it
 started, so nothing that may make Arslan open one starts beside it, and what it started never outlives it. Commands and
@@ -661,7 +661,7 @@ def started_result(task: Task, *, wait: int, moved: bool) -> dict:
             f" It is stopped {task.limit_s} s after its start, {_given(task, 'you gave')}." if task.limit_s else
             f" It stops after {UNATTENDED_LIFE_S // 60} min in the background: nobody sent this run, so nobody is "
             "watching it." if task.unattended else "")
-    way_out = (" Next time run the part that takes long as a command of its own, without git in it."
+    way_out = (" Next time run a part that takes long and doesn't change git's settings as a command of its own."
                if task.alone == "git_config" else "")
     where = (f"Its output goes to {task.log.path}. With the process tool, wait for it (action wait) if the next step "
              "needs its result, or read what is new (action read); read_file reads the whole file."
@@ -1234,8 +1234,7 @@ def git_told(result: dict) -> str | None:
     the note of a step that failed, how it gets the permission for git's settings, fixed text too."""
     from server.services import command_sandbox as box
     note = result.get("note") or ""
-    return next((told for told in (box.git_note(git_config=True, granted=True), box.git_note(git_config=True),
-                                   box.git_note(), box.GIT_CONFIG_AGAIN_HINT.strip(), box.GIT_CONFIG_HINT.strip())
+    return next((told for told in (box.git_note(git_config=True), box.git_note(), box.GIT_CONFIG_HINT.strip())
                  if told in note), None)
 
 

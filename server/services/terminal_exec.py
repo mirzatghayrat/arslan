@@ -71,9 +71,8 @@ HOLD_RUN_LATER: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_
 # sandbox with no click on its own card (a stored grant, or Full access's yes): the outside floor never starts launchctl.
 HOLD_LAUNCHCTL: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_hold_launchctl", default=False)
 
-# HR-1b: set by the tool loop only, for one call in the sandbox under this conversation's git_config grant. None: the
-# conversation has the grant, and this command isn't a git one, so it runs without it (`CommandPlan.git_config`).
-GIT_CONFIG: contextvars.ContextVar[bool | None] = contextvars.ContextVar("terminal_git_config", default=False)
+# HR-1b: set by the tool loop only, for one call in the sandbox under this conversation's git_config grant.
+GIT_CONFIG: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_git_config", default=False)
 # SBX-5b: set by the tool loop only, for one call in the sandbox whose once-only `app_data` card the user clicked: the
 # one app's listed folder its profile reopens read-only (`command_sandbox.commands_profile(open_once=...)`).
 OPEN_ONCE: contextvars.ContextVar[Path | None] = contextvars.ContextVar("terminal_open_once", default=None)
@@ -976,17 +975,18 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     # them). A step that failed outright on the repository's own config or hooks (clone, init, remote add, a config
     # write) gets the stop note or the floor's instead: the git note is for a tree that may be partly updated, or a
     # step that exited 0 with its upstream or setting unsaved.
-    # v0.1.69: the conversation has the grant, and this command ran without it (a plan-mode one has no way to it)
-    granted = GIT_CONFIG.get() is None and not read_only
-    held = command_sandbox.git_refused_paths(result, command=command, cwd=cwd, hold=hold, granted=granted)
-    git = (bool(held) and (not granted or command_sandbox.is_git(command))
-           and not command_sandbox.git_setup_failed(result, held))
+    held = command_sandbox.git_refused_paths(result, command=command, cwd=cwd, hold=hold)
+    git = bool(held) and not command_sandbox.git_setup_failed(result, held)
     if git and not read_only:       # HR-2b: this conversation's next `git add`/`commit` asks first (B5: none changed)
         from server.services import tool_outputs
         command_sandbox.GIT_REFUSED_IN.add(tool_outputs.conversation.get() or "")
     # HR-1b: refused on the repository's config only, in the sandbox, without the grant: the note offers it.
-    offer = (result.get("sandbox") == "workspace" and not git_config and not read_only
-             and command_sandbox.git_config_only(held, cwd))
+    # v0.1.69: to any command with something in it the card could be for (`git_config_lift.program`).
+    offer = result.get("sandbox") == "workspace" and not git_config and not read_only
+    if offer:
+        from server.services import git_config_lift
+        offer = command_sandbox.git_config_only(held or command_sandbox.git_refused_paths(
+            result, command=command, cwd=cwd, any_program=True), cwd) and git_config_lift.program(command, cwd) != ""
     # v0.1.69 (W7 6.3): leaving wouldn't help: what the gate would refuse to ask for (`_outside_card`) is never offered;
     # nor one whose output says so, unless a network or a macOS service is missing too
     stuck = command_sandbox.cant_work_outside(command) or (None if _went_offline(result) or _SERVICE_FAILED.search(
@@ -1012,10 +1012,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             from server.orchestrator import run_trace
             run_trace.note_denial("proxy" if proxy else "eperm")
         result["note"] = (command_sandbox.CANT_START_NOTE.format(program=stuck) if stuck
-                          else command_sandbox.git_note(git_config=offer, granted=granted) if git
-                          else net if net and proxy
+                          else command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer,
-                                                    granted=granted, read_only=read_only, temp=temp,
+                                                    read_only=read_only, temp=temp,
                                                     terminal=command_sandbox.pty_refused(result),
                                                     refused=f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
         if _launchctl_refused(command, result):   # v0.1.66: the kernel refused launchctl here; the other notes stay
@@ -1053,9 +1052,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         if result.get("sandbox") == "workspace":
             from server.orchestrator import run_trace
             run_trace.note_denial("eperm")
-        result["note"] = command_sandbox.git_note(git_config=offer, granted=granted)
-    elif offer and granted:                 # v0.1.69: it doesn't name git, so whether git was refused isn't known
-        result["note"] = command_sandbox.GIT_CONFIG_AGAIN_HINT.strip()
+        result["note"] = command_sandbox.git_note(git_config=offer)
+    elif offer:                             # v0.1.69: it doesn't name git, so whether git was refused isn't known
+        result["note"] = command_sandbox.GIT_CONFIG_HINT.strip()
     elif _network_off_showed(result):       # v0.1.69: before the floor's own note, which names files
         result["note"] = _network_off_note()
     elif mode == "outside" and stuck:

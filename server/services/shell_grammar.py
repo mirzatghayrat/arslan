@@ -137,10 +137,11 @@ class Reading:
 
 class _Out:
     __slots__ = ("commands", "folders", "writes", "fold_partial", "fold_guard", "effects", "effect_scopes", "backgrounds",
-                 "track_folders", "folders_known", "owners", "carriers", "named_unreadable", "fixed")
+                 "track_folders", "folders_known", "owners", "carriers", "named_unreadable", "fixed", "programs")
 
-    def __init__(self, fold_partial: bool = True, fold_guard=None, *, track_folders=False):
+    def __init__(self, fold_partial: bool = True, fold_guard=None, *, track_folders=False, programs=False):
         self.track_folders = track_folders
+        self.programs: list[int] | None = [] if programs else None      # `programs`: the indexes in `commands`
         self.folders_known = True
         self.fold_partial = fold_partial
         self.fold_guard = fold_guard
@@ -686,6 +687,7 @@ class _Reader:
             word = self.take()[1]
             if not words and word.assigns is not None:
                 _check_assigned(word.assigns)
+                self._no_setting()
                 self.out.effects.append(None)
             else:
                 words.append(word)
@@ -705,7 +707,7 @@ class _Reader:
             name = words[0].literal
             if name is None:
                 raise _NotUnderstood("the program it runs comes from a variable, a substitution or a pattern")
-            if "/" in name:
+            if "/" in name and self.out.programs is None:
                 raise _NotUnderstood("its program word contains a path")
             if not _PROGRAM.fullmatch(name):
                 raise _NotUnderstood("its program name, or a wrapper's option, is not one Arslan reads")
@@ -717,6 +719,11 @@ class _Reader:
             self.out.folders.append(tuple(sorted(self.here)) if self.out.folders_known else ())
             base = name.lower()
             args = words[1:]
+            if base in ("export", "read") and args or base == "env" and args and "=" in args[0].text:
+                self._no_setting()
+            if self.out.programs is not None and ("/" in name or base in ("npx", "bunx")):
+                self._named(base.rsplit("/", 1)[-1], args)
+                return
             self.moves += base in _FOLDER_CHANGES          # counted when the folder is already unknown too: see _rounds
             if self.out.track_folders and self.out.folders_known and base in _FOLDER_CHANGES:
                 self._change_folder(base, args, layers)
@@ -731,7 +738,7 @@ class _Reader:
                 raise _NotUnderstood(f"`{base}` takes a program of its own, which Arslan does not read")
             wrapped = _after_wrapper(base, args)
             if wrapped is None:
-                self._program(base, args)
+                (self._program if self.out.programs is None else self._named)(base, args)
                 return
             if not wrapped:
                 return
@@ -765,6 +772,24 @@ class _Reader:
             self.out.folders_known = False
             return
         self.failed, self.here = self.failed | self.here, moved
+
+    def _no_setting(self) -> None:
+        """For `programs`: any variable may name a program that one of them starts (`CC=./x make`), so none is set."""
+        if self.out.programs is not None:
+            raise _NotUnderstood("it sets a variable, which may change what a program runs")
+
+    def _named(self, base: str, args: list[_Word]) -> None:
+        """For `programs`: a program that isn't read through to another one. A wrapper by its path may be any program;
+        inline code, and code a shell or interpreter reads from its input, has no name."""
+        if base in _LAUNCHERS or base in _PLAIN_WRAPPERS or base in ("env", "timeout", "gtimeout"):
+            raise _NotUnderstood(f"`{base}` takes a program of its own, which Arslan does not read")
+        module = base.startswith(_PYTHONS) and args and args[0].text == "-m"
+        if _INTERPRETER.fullmatch(base):
+            if not _names_something(args[1:] if module else args) or args[0].text == "eval":
+                raise _NotUnderstood(f"it runs a {base} script that is not a file")
+        else:
+            self._program(base, args)
+        self.out.programs.append(len(self.commands) - 1)
 
     def _program(self, base: str, args: list[_Word]) -> None:
         # Prefix mode keeps later argv visible to the independent forbid floor.
@@ -958,6 +983,19 @@ def _read_prefix(text: str) -> PrefixReading:
 def read_prefix(text: str) -> PrefixReading:
     """Read commands before a refusal for additive policy checks only."""
     return _read_prefix(text)
+
+
+def programs(text: str) -> tuple[Reading, tuple[int, ...]]:
+    """v0.1.69: the text read by the same rules, for the names of the programs it starts, and their indexes in
+    `commands`. Not among them: SAFE_BUILTINS, and a wrapper read through to what it starts. Read here only, since
+    what they run is not in the text: a program by its path, an interpreter's script file, and npx or bunx, as
+    programs of their own. No verdict on what they do: only the git settings permission asks this (`git_config_lift`)."""
+    out = _Out(track_folders=True, programs=True)
+    prefix = _read_commands(text, out)
+    if prefix.refused:
+        return Reading(understood=False, why=prefix.why, capped=prefix.capped), ()
+    return Reading(understood=True, commands=tuple(out.commands), folders=tuple(out.folders), writes=tuple(out.writes),
+                   fixed=tuple(out.fixed)), tuple(out.programs)
 
 
 def read(text: str, *, fold_partial: bool = True,
