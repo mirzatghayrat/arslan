@@ -1925,8 +1925,8 @@ def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> 
     return found, [] if not found and dict(more).keys() == {"force-kill"} else more
 
 
-def _assessed(command: str, cwd: str | os.PathLike[str] | None, outside: bool) -> tuple[Assessment, frozenset[str]]:
-    """The verdict and every layer ② rule it comes from, in one reading."""
+def _assessed(command: str, cwd: str | os.PathLike[str] | None, outside: bool, places: bool = True) -> tuple[Assessment, frozenset[str]]:
+    """The verdict and every layer ② rule it comes from, in one reading. `places` False: without `protected-write`."""
     text = str(command or "")
     if not text.strip():
         return Assessment("forbid", "empty", "no command"), frozenset()
@@ -1939,6 +1939,8 @@ def _assessed(command: str, cwd: str | os.PathLike[str] | None, outside: bool) -
     if forbidden is not None:
         return forbidden, frozenset()
     named, more = _ask_found(text, cwd, outside)
+    if not places:
+        named, more = ([found for found in rules if found[0] != "protected-write"] for rules in (named, more))
     # With no named rule, what asks is unreadable: its code is hidden, or the reader does not understand it.
     why = _unparseable(text) or _hidden_code(texts) or _option_command(_command_words(text)) or (
         "" if named else _not_understood(text))
@@ -1969,6 +1971,22 @@ def _not_understood(text: str) -> str:
     Named layer ② rules still read the raw text, so they come first. The same parse as the named rules' (`_parsed`)."""
     prefix = _parsed(text)
     return (prefix.why or "Arslan does not understand all of it") if prefix.refused else ""
+
+
+#: A name that only starts as a protected one does, or may (`~/.ssh-old`, `~/.claude.json.backup.1`, `~/.ssh*`): it asks,
+#: and isn't on the list, so the sandbox doesn't hold it.
+_BESIDE_A_NAME = re.compile(_PROTECTED_NAME + r"(?<!/)(?=[\w.~@+%*?\[{$-])", re.I)
+
+
+def held_reading(command: str, *, cwd: str | os.PathLike[str] | None = None) -> tuple[Assessment, set[str]] | None:
+    """The verdict and the rules without `protected-write`, for a command in the sandbox whose card could open nothing: the
+    commands' profile holds every place on the list, whatever Arslan can read of the line. None when the line has a name
+    that asks and isn't held (`_BESIDE_A_NAME`): that card stays."""
+    text = str(command or "")
+    if any(map(_BESIDE_A_NAME.search, (text, *_detection_texts(text)))):
+        return None
+    verdict, rules = _assessed(text, cwd, False, places=False)
+    return verdict, set(rules)
 
 
 def ask_rules(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> set[str]:
@@ -2531,6 +2549,10 @@ def run_later_targets(command: str) -> list[str]:
 _EDITORS = {"sed": "ef", "gsed": "ef", "perl": "eEIMmCDFx", "ruby": "eEIrCFKx"}
 
 
+#: The copiers that put a new file where the old one was.
+_REPLACERS = frozenset({"mv", "ln", "install", "gmv", "gln", "ginstall"})
+
+
 def _edits_in_place(program: str, args: tuple[str, ...]) -> bool:
     """`sed -i`, `perl -pi -e …`, `ruby -i`: whether an option says so."""
     value = False
@@ -2554,7 +2576,7 @@ def _edits_in_place(program: str, args: tuple[str, ...]) -> bool:
 
 def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
     """The protected places (`command_sandbox.opens_on_click` knows them) that `command` writes by a name on its line, as
-    absolute paths: (written by its name, edited in place). For the card that opens them and for what is refused without
+    absolute paths: (written by its name, edited in place, moved or replaced where the opening doesn't cover that). For the card that opens them and for what is refused without
     one, so a name the shell makes, a script's text or a line Arslan can't read names nothing here. A link isn't
     followed: its own name is what is named."""
     text, home = str(command or ""), str(Path.home())
@@ -2598,12 +2620,16 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
             operands = _non_options(args)
             sources, into = operands[:-1], operands[-1] if len(operands) > 1 else ""
             folder = any(map(os.path.isdir, paths(into, folders)))
+            here: list[str] = []
             if program in ("mv", "gmv"):                    # it takes them away from where they are
-                name(written, sources, folders)
+                name(here, sources, folders)
             elif any(os.path.isdir(path) for source in sources for path in paths(source, folders)):
                 continue                                    # a whole folder's names aren't on the line
-            name(written, [posixpath.join(into, posixpath.basename(s.rstrip("/"))) for s in sources] if folder else [into],
+            name(here, [posixpath.join(into, posixpath.basename(s.rstrip("/"))) for s in sources] if folder else [into],
                  folders)
+            for path in here:                               # the others copy into the file that is there
+                replaced = program in _REPLACERS and (os.path.lexists(path) or program in ("ln", "gln"))
+                name(edited if replaced and command_sandbox.stays_in_place(path) else written, [path], folders)
     return written, edited
 
 

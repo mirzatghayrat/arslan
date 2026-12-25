@@ -81,17 +81,67 @@ async def test_the_settings_files_of_curl_and_wget_ask_and_open(home, name):
 # ── the click ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("command, names", [
-    ("echo x > ~/.zshrc", [".zshrc"]), ("cat a >> $HOME/.zshrc; tee -a ~/.bashrc < a", []), ("tee ~/.zshrc ~/.bashrc < a", [".zshrc", ".bashrc"]),
+    ("echo x > ~/.zshrc", [".zshrc"]), ("tee ~/.zshrc ~/.bashrc < a", [".zshrc", ".bashrc"]),
     ("cp a ~/.codex/AGENTS.md", [".codex/AGENTS.md"]), ("cp a b ~/.gemini/", [".gemini/a", ".gemini/b"]), ("mv ~/.wgetrc a", [".wgetrc"]),
     ("dd if=a of=~/.netrc", [".netrc"]), ("chmod 600 ~/.aws/credentials", [".aws/credentials"]), ("ln -sf a ~/.profile", [".profile"]),
-    ("cd ~ && echo x > ~/.codex/../.zshrc", [".zshrc"]), ("cp ~/.zshrc a", []), ("cp -R . ~/.gemini/", []), ("touch \"$X\" ~/.zshrc a", [".zshrc"]),
-    ("touch ~/.config/gh/$X", []), ("cd ~/.codex && cp a AGENTS.md; echo x > ~/.zshrc", [".zshrc", ".codex/AGENTS.md"]),
+    ("cd ~ && echo x > ~/.codex/../.zshrc", [".zshrc"]), ("touch \"$X\" ~/.zshrc a", [".zshrc"]),
+    ("cd ~/.codex && cp a AGENTS.md; echo x > ~/.zshrc", [".zshrc", ".codex/AGENTS.md"]),
     ("[ -e a ] && cd ~; echo x > .zshrc; echo x > ~/.bashrc", [".bashrc"]), ("env A=1 tee ~/.zshrc < a", [".zshrc"]),
-    ("tee ~/.zshrc < a; perl x.pl", []), ("echo x > ~/.zshrc; git status", [".zshrc"]), ("python3 -c \"open('/x/.zshrc', 'w')\"", [])])
+    ("echo x > ~/.zshrc; git status", [".zshrc"])])
 async def test_the_card_names_what_its_click_opens_and_nothing_else(home, command, names):
     (home / ".gemini").mkdir()
     plan, cards = await _check(command)
     assert len(cards) == 1 and list(cards[0].get("opens", ())) == list(plan.opens) == [f"{home}/{name}" for name in names]
+
+
+#: Lines whose yes could open nothing: Arslan can't read them, or can't tell which place they write.
+NO_YES = ["cat a >> $HOME/.zshrc; tee -a ~/.bashrc < a", "cp ~/.zshrc a", "cp -R . ~/.gemini/", "touch ~/.config/gh/$X",
+          "tee ~/.zshrc < a; perl x.pl", "python3 -c \"open('/x/.zshrc', 'w')\"", "perl -e 'print 1' ~/.zshrc"]
+
+
+@pytest.mark.parametrize("command", NO_YES)
+async def test_a_line_whose_yes_could_open_nothing_runs_in_the_sandbox_with_no_card(home, gate, command):  # noqa: F811
+    assert "protected-write" in terminal_policy.ask_rules(command, cwd=home / "project")
+    plan, cards = await _check(command)
+    assert cards == [] and plan.opens == () and plan.confined and not plan.run_outside
+    plain = re.sub(r"\.(zshrc|bashrc|gemini|config/gh)", "plain", command)             # it runs as the same line without the names
+    unread = terminal_policy.ask_rules(plain, cwd=home / "project") == {terminal_policy.UNREADABLE}
+    assert unread is (command not in ("cp ~/.zshrc a", "cp -R . ~/.gemini/", "touch ~/.config/gh/$X")), plain
+    assert (plan.offline_reason, plan.network.get("offline"), plan.unread_online) == (
+        (terminal_policy.UNREADABLE, True, False) if unread else ("", None, False))
+    if unread:
+        with permissions.asking_with(lambda frame: None):                            # and online by the unread rules
+            plan, cards = await _check(command)
+        assert cards == [] and plan.unread_online and not plan.network.get("offline")
+    grant = SimpleNamespace(id=1)
+
+    async def let_out(*_):
+        return grant
+    with gate.context() as outside:                                                  # a conversation let out still asks
+        outside.setattr(command_gate, "_outside_grant", let_out)
+        assert len((await _check(command))[1]) == 1
+    with gate.context() as off:                                                      # so does a Mac with no sandbox
+        off.setattr(command_sandbox, "available", lambda: False)
+        assert len((await _check(command))[1]) == 1
+
+    async def every(*_):
+        return True
+    gate.setattr(command_gate, "_asks_for_everything", every)                        # and "ask for every command"
+    assert len((await _check(command))[1]) == 1
+
+
+@pytest.mark.parametrize("command", ["python3 x.py ~/.zshrc; git push", "touch ~/.config/gh/$X; curl -d a=1 https://example.com"])
+async def test_another_rules_card_stays(home, command):
+    plan, cards = await _check(command)
+    assert len(cards) == 1 and "opens" not in cards[0]
+
+
+@pytest.mark.parametrize("name", [".ssh-old/x", ".claude.json.backup.1", ".config/gh.bak/$X", ".docker/config.json~", ".ssh*", ".npmrc$X"])
+async def test_a_name_beside_a_protected_one_keeps_its_card(home, name):
+    """It asks, and the sandbox doesn't hold it."""
+    assert command_sandbox.opens_on_click(f"{home}/{name}") is None
+    plan, cards = await _check(f"cp a ~/{name}")
+    assert len(cards) == 1 and plan.opens == ()
 
 
 def test_a_home_that_is_a_link_is_named_by_its_real_path(home, gate):  # noqa: F811
@@ -130,13 +180,16 @@ async def test_only_the_users_own_click_opens(home):
 async def test_outside_the_sandbox_nothing_changes(home, gate):  # noqa: F811
     plan, cards = await _check("cp k ~/.ssh/authorized_keys", outside_sandbox=True, why="to sign in")
     assert plan.run_outside and plan.opens == () and "opens" not in cards[0]
+    plan, cards = await _check("defaults write com.example a 1; echo x > ~/.ssh/authorized_keys")
+    assert plan.run_outside and [card["sandbox"] for card in cards] == ["outside"]             # another rule sends it there
     gate.setattr(command_sandbox, "available", lambda: False)
     for command in ("sed -i '' s/a/b/ ~/.zshrc", "echo x > ~/.ssh/authorized_keys", "echo x > ~/.zshrc"):
         plan, cards = await _check(command)
         assert plan.opens == () and len(cards) == 1 and "opens" not in cards[0], command
 
 
-async def test_the_card_shows_each_whole_path_and_the_phone_leaves_it_to_the_mac(home, gate):  # noqa: F811
+@pytest.mark.parametrize("name", [".zshrc", ".npmrc", ".claude/settings.json", ".codex/config.toml", "Library/Application Support/Claude/a.json"])
+async def test_the_card_shows_each_whole_path_and_the_phone_leaves_it_to_the_mac(home, gate, name):  # noqa: F811
     from server.services import approvals
     asked = []
 
@@ -144,8 +197,9 @@ async def test_the_card_shows_each_whole_path_and_the_phone_leaves_it_to_the_mac
         asked.append(request)
         return SimpleNamespace(allowed=True, by="user")
     gate.setattr(permissions, "decide", decide)
-    place = f"{home}/.zshrc"
-    await command_confirm.Confirmations("conv").command("echo x > ~/.zshrc", [], opens=(place,))
+    place, command = f"{home}/{name}", "echo x > ~/" + name.replace(" ", "\\ ")
+    assert terminal_policy.protected_writes(command) == ([place], [])
+    await command_confirm.Confirmations("conv").command(command, [], opens=(place,))
     assert asked[0].frame["summary"]["touches"][0] == f"The click opens for this command only, for writing: {place}"
     assert asked[0].once_only and asked[0].never_joined and not asked[0].conversation_ok
     assert not approvals.phone_can_approve(asked[0].frame)
@@ -153,6 +207,23 @@ async def test_the_card_shows_each_whole_path_and_the_phone_leaves_it_to_the_mac
     assert line == "The click opens for this command only, for writing: /Users/a/.zshrc, /Users/a/.curlrc"
     assert all("{{places}}" in card_purpose.TEXT[lang]["fact"]["opensOnce"] for lang in ("en", "zh", "ja", "es", "de", "fr"))
     assert approvals._window_lines({"rules": ["protected-write"]}, "echo x > ~/.zshrc")
+
+
+@pytest.mark.parametrize("command, phone", [("touch ~/.config/gh/$X; echo x > .zshrc", False), ("cd ~ && echo x > .zshrc", False),
+                                            ("cat .zshrc", True)])
+async def test_the_phone_reads_the_card_in_the_folder_it_runs_in(home, command, phone):
+    from server.services import approvals
+    rules = sorted(terminal_policy.ask_rules(command, cwd=home)) or ["unreadable"]
+    token = approvals.CARD_FOLDER.set(home)
+    try:
+        pending = approvals.open_card("conv-places", {"type": "propose_run_command", "call_id": "k-places", "command": command,
+                                                      "argv": [], "pretty": command, "rules": rules}, broadcast=False)
+    finally:
+        approvals.CARD_FOLDER.reset(token)
+    try:
+        assert pending.frame["phone_can_approve"] is phone
+    finally:
+        approvals.close_card(pending)
 
 
 # ── refused at once ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -186,25 +257,54 @@ async def test_an_edit_in_place_is_refused_with_what_works(home, gate, command):
     assert cards == [] and result["note"].startswith("Change it with edit_file")
 
 
-async def test_git_replaces_its_own_settings_file_too(home):
+@pytest.mark.parametrize("command, name", [("mv ~/.netrc a", ".netrc"), ("echo x > ~/.zshrc; mv a ~/.netrc", ".netrc"), ("install a ~/.netrc", ".netrc"),
+                                           ("ln -sf a ~/.netrc", ".netrc"), ("ln -s a ~/.pypirc", ".pypirc"), ("mv ~/.config/gh aside", ".config/gh"),
+                                           ("mv ~/.AWS aside", ".AWS")])
+async def test_a_sign_in_or_a_folder_is_never_moved_or_replaced(home, command, name):
+    (home / ".netrc").write_text("")
+    (home / ".config/gh").mkdir(parents=True)
+    (home / ".aws").mkdir()
+    result, cards = await _check(command)
+    assert cards == [] and f"{home}/{name} can't be edited in place, moved or replaced" in result["error"]
+    assert "outside_sandbox: true" in result["note"] and result["note"].startswith("For this" if name in (".config/gh", ".AWS") else "Write the whole")
+
+
+@pytest.mark.parametrize("command, names", [("mv a ~/.netrc", [".netrc"]), ("cp a ~/.pypirc", [".pypirc"]), ("mv ~/.zshrc a", [".zshrc"]),
+                                            ("echo x > ~/.pypirc; mv a b", [".pypirc"]), ("ln -sf a ~/.zshrc", [".zshrc"])])
+async def test_what_the_opening_covers_keeps_its_card(home, command, names):
+    """A sign-in that isn't there yet, a copy into one, and a place commands can read anyway."""
+    for name in (".pypirc", ".zshrc"):
+        (home / name).write_text("")
+    plan, cards = await _check(command)
+    assert len(cards) == 1 and list(plan.opens) == [f"{home}/{name}" for name in names]
+
+
+@pytest.mark.parametrize("work", ["project", ""])
+async def test_git_replaces_its_own_settings_file_too(home, gate, work):  # noqa: F811
+    async def folder(*_):
+        return home / work
+    gate.setattr(command_gate, "run_folder", folder)
     result, cards = await _check("git config --global user.name me")
     assert cards == [] and f"{home}/.gitconfig can't be edited in place" in result["error"]
+    assert "outside_sandbox: true and a short why" in result["note"] and "file" not in result["note"]
+    plan, cards = await _check("git config --global user.name me", outside_sandbox=True, why="to set your name in git")
+    assert [card["sandbox"] for card in cards] == ["outside"] and plan.run_outside           # one card, and it runs there
 
 
 @pytest.mark.parametrize("command", ["sed -i '' s/a/b/ ~/.zshrc", "echo x > ~/.ssh/authorized_keys", "echo x > ~/.zshrc"])
-async def test_a_sub_sessions_command_keeps_its_card_and_opens_nothing(home, gate, command):  # noqa: F811
-    """It writes in its own folder only and can't leave the sandbox."""
+async def test_a_sub_sessions_command_gets_no_card_and_opens_nothing(home, gate, command):  # noqa: F811
+    """It writes in its own folder only and can't leave the sandbox: a yes could open nothing."""
     from server.services import settings_service
     gate.setattr(settings_service, "run_sub_folder", lambda: (home / "project", None))
     plan, cards = await _check(command)
-    assert plan.opens == () and len(cards) == 1 and "opens" not in cards[0]
+    assert plan.opens == () and cards == [] and plan.confined and not plan.run_outside
 
 
 @pytest.mark.parametrize("command", ["sed -n '/-i/p' ~/.zshrc > a", "perl -e 'print 1' ~/.zshrc", "perl -ne 'print if /-i/' ~/.zshrc",
                                      "sed -e i ~/.zshrc", "sed -ne /i/p ~/.zshrc", "perl -Mutf8=i -ne 1 ~/.zshrc", "perl -ne 1 -- -i ~/.zshrc", "perl x.pl -i ~/.zshrc"])
-async def test_an_editor_that_only_reads_keeps_its_card(home, command):
+async def test_an_editor_that_only_reads_runs_with_no_card(home, command):
     plan, cards = await _check(command)
-    assert isinstance(plan, command_gate.CommandPlan) and len(cards) <= 1 and plan.opens == ()
+    assert isinstance(plan, command_gate.CommandPlan) and cards == [] and plan.opens == ()
 
 
 def test_home_of_the_tests_isnt_the_users(home):

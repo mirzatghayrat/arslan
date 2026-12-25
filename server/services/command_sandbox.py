@@ -614,7 +614,8 @@ _UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.
 #:   (a) has a card of its own: what starts at login (`run_later.HOME_NAMES`), another app's data (`_APP_SECRETS`);
 #:   (b) this user can't write anyway: `_SYSTEM_PLACES`;
 #:   (c) lets somebody log in: everything in ~/.ssh but its two settings files.
-#: Every other place opens. A new name goes on this list; only one of those three reasons keeps it from opening.
+#: Every other place opens, for writing where it is: a sign-in or a folder is never moved or replaced (`stays_in_place`).
+#: A new name goes on this list; only one of those three reasons keeps it from opening.
 HOME_PROTECTED = (*run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS, *run_later.HOME_TOOL_FOLDERS,
                   *run_later.HOME_NAMES, *_SECRETS)
 _NEVER_OPENED = (*run_later.HOME_NAMES, "Library/LaunchDaemons", *_APP_SECRETS, ".ssh")
@@ -625,15 +626,28 @@ _SYSTEM_PLACES = ("/etc", "/private/etc", "/Library/LaunchAgents", "/Library/Lau
 def opens_on_click(path: str) -> bool | None:
     """Whether the user's click opens `path` (absolute, `..` folded) for writing in the sandbox; None for a path that
     isn't on the list. By its name, in any letter case: a link is never followed."""
-    def within(names, name: str) -> bool:
-        return any(name == n.casefold() or name.startswith(n.casefold() + "/") for n in names)
-    if within(_SYSTEM_PLACES, path.casefold()):
+    if _within(_SYSTEM_PLACES, path):
         return False
-    home = os.path.realpath(Path.home()).casefold() + "/"
-    name = path.casefold().removeprefix(home)
-    if name == path.casefold() or not within(HOME_PROTECTED, name):
+    name = _home_name(path)
+    if name is None or not _within(HOME_PROTECTED, name):
         return None
-    return name in _SSH_SETTINGS or not within(_NEVER_OPENED, name)
+    return name in _SSH_SETTINGS or not _within(_NEVER_OPENED, name)
+
+
+def stays_in_place(path: str) -> bool:
+    """Whether a place that opens is only written where it is, never moved, replaced or linked: a sign-in, which commands
+    can't read and could where it lands, and a folder, with everything in it."""
+    return _within(_SECRETS, _home_name(path) or "") or os.path.isdir(path)
+
+
+def _within(names, name: str) -> bool:
+    return any(name.casefold() == n.casefold() or name.casefold().startswith(n.casefold() + "/") for n in names)
+
+
+def _home_name(path: str) -> str | None:
+    """`path` from home, folded; None for one that isn't there."""
+    home = os.path.realpath(Path.home()).casefold() + "/"
+    return path.casefold()[len(home):] if path.casefold().startswith(home) else None
 
 
 def unread_secrets() -> list[Path]:
@@ -989,7 +1003,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     reopened): no profile is built. None leaves the profile byte for byte as it was.
 
     `opens`, the protected places the user's click on this command's own card opened for it (`HOME_PROTECTED`): the last
-    rule, writes only, each by its own path, so nothing beside it, nor a link's target. A place that never opens, or one
+    rules, writes only (its size and dates are seen), each by its own path, so nothing beside it, nor a link's target; a
+    sign-in or a folder isn't moved or replaced (`stays_in_place`). A place that never opens, or one
     not on the list, raises ValueError.
 
     v0.1.66, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or set; a pty
@@ -1141,7 +1156,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
         after.deny("file-read* file-read-metadata", literal(items))
     close_private(after, own_run=temp, own_verify=private, own_cache=own_cache)  # #1188, #1190: the temp roots, but its own run or area
     close_trash(after)                      # #1162: after every grant and reopen above
-    after.allow_paths("file-write*", opens, literal)
+    after.allow_paths("file-write* file-read-metadata", opens, literal)     # `cp` and `touch` look at the file first
+    if stay := [literal(place) for place in opens if stays_in_place(str(place))]:
+        after.deny("file-write-unlink file-link", *stay)
+        after.deny("file-write-create", *(f"(require-all (vnode-type SYMLINK) {place})" for place in stay))
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
 
@@ -1931,7 +1949,7 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
             names = ", ".join(os.path.relpath(p, _real(workspace)) for p in aliased[:5])
             head += (f" Here some of them link out of their folder ({names}), so they are held inside dependency "
                      "folders (node_modules) too in this run.")
-    return (head + (OPENED_NOTE.format(places=", ".join(opens)) if opens else _what_was_refused(refused, temp))
+    return (head + _what_was_refused(refused, temp, opens)
             + (" This looks like a failed certificate check. If the site's certificate is valid, the sandbox may be "
                "why: it closes macOS's trust service (trustd), which Swift, URLSession, Xcode's tools and Go use, "
                "unless the user allows it in Settings (\"Allow system certificate checks in the sandbox\")."
@@ -1958,16 +1976,23 @@ PLACE_NOTE = (" To write it, name it by its whole path on the command's line (`>
               "the user is asked, and their click opens it for that command.")
 #: What the model reads when the user's click opened the place and the command was refused all the same.
 OPENED_NOTE = (" The user opened {places} for this command, for writing only and by that name only. It still fails when the "
-               "command reads the file first, writes a new file beside it, or when the name is a link to another file.")
+               "command reads the file first, writes a new file beside it, moves or replaces a sign-in file or a folder, or "
+               "when the name is a link to another file.")
 
 
-def _what_was_refused(refused: str, temp: str | None) -> str:
-    """S1-R1 (run 766): what the sandbox refused, named from its EPERM lines, and what to do next; "" when it isn't one
+def _what_was_refused(refused: str, temp: str | None, opens=()) -> str:
+    """What the click opened (`opens`) comes first where a refused line names it or nothing else can be told; then S1-R1 (run 766): what the sandbox refused, named from its EPERM lines, and what to do next; "" when it isn't one
     of these. Since D3 (v0.1.66-beta.4) /tmp is writable, so a write there is no longer named (it was S1-R1's first
     case); a here-document bash couldn't write is (`HEREDOC_NOTE`)."""
     lines = [line for line in str(refused or "").splitlines() if _DENIED.search(line)]
     said = HEREDOC_NOTE if _HEREDOC_REFUSED.search(str(refused or "")) else ""
     home = str(Path.home())
+    names = [n for p in map(str, opens) for n in (p, *(f"{at}/{p[len(os.path.realpath(home)) + 1:]}" for at in ("~", home)))]
+    others = [line for line in lines if not any(n in line for n in names)]
+    opened = OPENED_NOTE.format(places=", ".join(map(str, opens))) if opens else ""
+    if len(others) < len(lines):
+        said += opened
+    lines = others
     for entry in _SECRETS:
         spellings = (f"{home}/{entry}", f"~/{entry}")
         if any(any(f"{s}/" in line or line.rstrip("'\" :").endswith(s) or f"{s}'" in line or f"{s}:" in line
@@ -1983,7 +2008,7 @@ def _what_was_refused(refused: str, temp: str | None) -> str:
                 said += (f" ~/{entry} is held from sandboxed commands: other programs load it later."
                          + (PLACE_NOTE if opens_on_click(f"{os.path.realpath(home)}/{entry}") else ""))
                 break
-    return said
+    return said or opened
 
 
 def _closed_line(closed) -> str:

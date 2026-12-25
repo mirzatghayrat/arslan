@@ -1,12 +1,14 @@
 """The protected places at home (`command_sandbox.HOME_PROTECTED`) under the real commands profile: each is refused, with a
 project and with home as the work folder; a place that opens is written with its own lift and with no other; one that
 never opens stays closed whatever is lifted."""
+import shutil
 import sys
 from pathlib import Path
 
 import pytest
 
-from server.services import command_sandbox, execution_context, run_later, run_temp, terminal_exec
+from server.services import command_sandbox, execution_context, run_later, run_temp, terminal_exec, terminal_policy
+from tests.server.test_s1r1_go_and_routers import _turn, gate  # noqa: F401
 
 macos = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(), reason="seatbelt is macOS-only")
 #: One file for each name of the list: the name itself for a startup file, a file in it for any other.
@@ -108,8 +110,13 @@ async def test_what_it_leaves_running_ends_with_it_and_a_plan_mode_command_opens
 @pytest.mark.macos
 @macos
 async def test_a_refused_place_is_named_with_how_to_write_it(home):
-    note = (await _run(f"python3 -c \"open('{home}/.curlrc', 'a')\"", home))["note"]
+    other = f"python3 -c \"open('{home}/.curlrc', 'a')\""
+    note = (await _run(other, home))["note"]
     assert "~/.curlrc is held" in note and "their click opens it" in note
+    note = (await _run(f"echo x >> {home}/.zshrc; {other}", home, [home / ".zshrc"]))["note"]
+    assert "~/.curlrc is held" in note and "The user opened" not in note                # what was refused, not what was opened
+    note = (await _run(f"cat {home}/.ssh/config; {other}", home, [home / ".ssh/config"]))["note"]
+    assert "~/.curlrc is held" in note and f"The user opened {home}/.ssh/config" in note and "holds ssh's" not in note
     assert "click opens" not in (await _run(f"touch '{home}/Library/LaunchDaemons/x'", home))["note"]
 
 
@@ -128,3 +135,122 @@ def test_no_profile_opens_a_place_that_never_opens_or_isnt_on_the_list(home):
     for name in (".ssh/id_ed25519", "Library/LaunchAgents/x.plist", "plain.txt"):
         with pytest.raises(ValueError, match="not places a click opens"):
             command_sandbox.commands_profile(home / "project", opens=[home / name])
+
+
+def _sign_in(home, name) -> Path:
+    place = home / name
+    if place.is_dir():
+        shutil.rmtree(place)
+    place.write_text("token-1234\n")
+    return place
+
+
+#: Moves it out and reads it, two ways; a second name for it; a link in its place.
+_AWAY = ("mv '{p}' ./x && cat ./x", "python3 -c \"import os; os.rename('{p}', 'y'); print(open('y').read())\"", "ln '{p}' z && cat z",
+         "cat '{p}'", "echo new > n && mv -f n '{p}'", "ln -sf \"$PWD/a\" '{p}'")
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("name", [".netrc", ".npmrc", ".aws/credentials", ".ssh/config", ".codex/config.toml", ".config/gh/hosts.yml"])
+async def test_an_opened_sign_in_is_written_where_it_is_and_never_read(home, name):
+    work = home / "project"
+    place = _sign_in(home, name)
+    for step in _AWAY:
+        result = await _run(step.format(p=place), work, [place])
+        assert not result["ok"] and "token" not in result["stdout"] + result["stderr"], (step, result)
+        assert place.read_text() == "token-1234\n" and not place.is_symlink(), step
+    for there in (True, False):
+        for step in ("echo x > a && cp a {p}", "cp -p a {p}", "touch {p}", "touch {p} && chmod 600 {p}", "dd if=a of={p}", "echo x > {p}",
+                     "echo x >> {p}", "tee {p} < a"):
+            if not there:
+                place.unlink(missing_ok=True)
+            result = await _run(step.format(p=place), work, [place])
+            assert result["ok"] and place.exists(), (there, step, result)
+    place.unlink()
+    assert not (await _run(f"ln -s \"$PWD/a\" {place}", work, [place]))["ok"] and not place.is_symlink()       # what is written next would land there
+    assert not (await _run(f"ln a {place}", work, [place]))["ok"] and not place.exists()
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("name", [".codex", ".claude", ".aws", ".config/gh", ".ssh/config"])
+async def test_an_opened_folder_stays_where_it_is_with_what_is_in_it(home, name):
+    place = home / name
+    if name == ".ssh/config":                   # a link to a folder counts as one
+        place.unlink()
+        (home / "dotfiles").mkdir()
+        place.symlink_to(home / "dotfiles")
+    before = sorted(map(str, place.rglob("*")))
+    for work in (home / "project", home):
+        assert not (await _run(f"mv '{place}' aside", work, [place]))["ok"] and not (work / "aside").exists()
+    assert (await _run(f"chmod 700 '{place}'", home, [place]))["ok"] or name == ".ssh/config"
+    assert sorted(map(str, place.rglob("*"))) == before
+
+
+# ── through the gate ────────────────────────────────────────────────────────────────────────────────────────────
+
+async def _through_the_gate(gate, command, work, **args):  # noqa: F811
+    """The result of a command the gate decides and the real sandbox runs in `work`, and its cards, each clicked yes."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from server.orchestrator import command_gate, tool_loop
+    from server.services import permissions
+    cards = []
+
+    async def folder(*_):
+        return work
+
+    async def yes(*_, **kw):
+        cards.append(kw)
+        permissions.LAST_DECISION.set(SimpleNamespace(allowed=True, by="user"))
+        return True
+
+    async def tools():
+        return [{"key": "run_command", "description": "run"}]
+
+    async def execute(asked):
+        return await terminal_exec.run(asked["command"], cwd=work, sandbox=not terminal_exec.OUTSIDE_SANDBOX.get(), timeout_s=60)
+    gate.setattr(command_gate, "run_folder", folder)
+    gate.setitem(tool_loop.EXECUTORS, "run_command", SimpleNamespace(key="run_command", execute=execute, timeout_s=60))
+    turn = replace(_turn([]), confirm_command=yes, resolve_tools=tools, tool_timeout_s=60)
+    with execution_context.bind_run(62):
+        return await tool_loop._run_tool("run_command", {"command": command, **args}, "{}", turn), cards
+
+
+@pytest.mark.macos
+@macos
+@pytest.mark.parametrize("work, open_there", [("project", ()), (".codex/worktrees/one", ()), (".codex", (".codex/made-up",))])
+async def test_a_line_nobody_can_open_a_place_for_runs_with_no_card_and_writes_none(home, gate, work, open_there):  # noqa: F811
+    """Every place of the list, tried by such a line itself; in an AI tool's own folder, that folder is the work folder."""
+    (home / work).mkdir(parents=True, exist_ok=True)
+    (home / "all.txt").write_text("".join(f"{home / name}\n" for name in PLACES))
+    for command in ("tr '\\n' '\\0' < ~/all.txt | xargs -0 python3 ~/project/try.py; cp ~/.npmrc \"$TMPDIR/a\"",
+                    'while read p; do echo x >> "$p" && echo "$p"; done < ~/all.txt; cp ~/.npmrc "$TMPDIR/a"; true'):
+        assert "protected-write" in terminal_policy.ask_rules(command, cwd=home / work), command
+        result, cards = await _through_the_gate(gate, command, home / work)
+        assert cards == [] and result.get("sandbox") == "workspace", (command[:80], result)
+        assert {str(Path(line).relative_to(home)) for line in result["stdout"].split("\n") if line} == set(open_there), command[:80]
+
+
+@pytest.mark.macos
+@macos
+async def test_a_refused_line_with_no_card_says_how_and_that_way_works_with_one(home, gate):  # noqa: F811
+    result, cards = await _through_the_gate(gate, "python3 -c \"import os; open(os.path.expanduser('~/.curlrc'), 'a').write('x')\"",
+                                            home / "project")
+    assert cards == [] and not result["ok"] and "~/.curlrc is held" in result.get("note", ""), str(result)
+    assert ">> ~/.name" in result["note"]
+    result, cards = await _through_the_gate(gate, "echo x >> ~/.curlrc", home / "project")
+    assert result["ok"] and [card["opens"] for card in cards] == [(f"{home}/.curlrc",)] and (home / ".curlrc").read_text() == "x\n"
+
+
+@pytest.mark.macos
+@macos
+async def test_gits_own_settings_are_changed_at_the_second_try_with_one_card(home, gate):  # noqa: F811
+    command = "git config --global user.name Someone"
+    refused, cards = await _through_the_gate(gate, command, home / "project")
+    assert cards == [] and refused["executed"] is False and "outside_sandbox: true and a short why" in refused["note"]
+    result, cards = await _through_the_gate(gate, command, home / "project", outside_sandbox=True, why="to set your name in git")
+    assert result["ok"] and [card["sandbox"] for card in cards] == ["outside"], result
+    assert (home / ".gitconfig").read_text().split() == ["[user]", "name", "=", "Someone"]
