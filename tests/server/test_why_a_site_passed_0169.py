@@ -13,25 +13,25 @@ from tests.server.sbx.test_net_a_proxy import (ADDRESS, CONV, _Asker, _auth, _co
 #: Each site, and how it stands in the conversation `_standing` sets up.
 LISTED, NAMED, REMEMBERED, GRANTED, SEEN = ("listed.example", "named.example", "remembered.example", "granted.example",
                                             "seen.example")
-DEVICE, NOBODYS = "192.168.1.5", "nobody.example"
+DEVICE, NAS, NOBODYS = "192.168.1.5", "nas.example", "nobody.example"          # a device by its address, one by name
 
 
 async def _standing(db_maker, *, seen: bool = True) -> None:
     await _user_says(CONV, f"take it from https://{NAMED}/a")
     await _setting("sandbox_allowed_sites", [LISTED])
-    await _setting("sandbox_trusted_devices", [{"address": DEVICE}])
+    await _setting("sandbox_trusted_devices", [{"address": DEVICE}, {"address": "192.168.1.6", "host": NAS}])
     async with db_maker() as db:
         await permission_store.add_rule(db, "network", f"network:{REMEMBERED}")
         await permission_store.add_grant(db, CONV, "", "network", f"network:{GRANTED}", call_id="card")
         await db.commit()
     if seen:
-        net_policy.note_outside(CONV, f"see {REMEMBERED}, {GRANTED}, {SEEN}, {NAMED} and pypi.org")
+        net_policy.note_outside(CONV, f"see {REMEMBERED}, {GRANTED}, {SEEN}, {NAMED}, {NAS} and pypi.org")
 
 
 #: What each site gets, for a command Arslan reads and for one it can't: refused, or let through and why.
 VERDICTS = {"pypi.org": ("free", "free"), "github.com": ("free", None), LISTED: ("his", "his"), NAMED: ("his", "his"),
             f"cdn.{NAMED}": ("his", "his"), REMEMBERED: ("his", "his"), GRANTED: ("grant", "grant"), SEEN: (None, None),
-            NOBODYS: ("unknown", None), DEVICE: ("his", "his"), ADDRESS: (None, None),
+            NOBODYS: ("unknown", None), DEVICE: ("his", "his"), NAS: ("his", "his"), ADDRESS: (None, None),
             "proxy.golang.org": ("free", None)}
 
 

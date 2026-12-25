@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import itertools
 import json
+import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 
 from server.services.run_recorder import RUN_RAW_CAP
 
+_log = logging.getLogger(__name__)
 _trace: ContextVar[list[dict] | None] = ContextVar("run_trace", default=None)
 # SBX-7: a sandbox denial of the command being run, waiting for that call's entry. A dict, so a note made in a
 # task the call awaits (asyncio.wait_for copies the context) still reaches it. S2a-3 step 3's offline mark rides with it.
@@ -167,14 +169,24 @@ def ran_unrecorded() -> str | None:
     return held.get("ran_in") if held is not None else None
 
 
+@contextmanager
+def counting():
+    """v0.1.69: around what is kept for a count (`note_net`): an error there leaves the count out, and never keeps a
+    command from starting or a step or a run from being saved. Its kind is logged alone: its text could name a site."""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 — as above
+        _log.warning("the sites a command reached weren't kept (%s)", type(exc).__name__)
+
+
 def note_net(reached: set) -> None:
     """v0.1.69: a program of the call being handled has network through Arslan's proxy, and `reached` is the proxy's own
     record of the sites it opened for it (`net_policy.Run.opened`), which grows while the program runs. It goes on that
     call's entry and the step's detail, whole however long the output `result_raw` cuts, and never into what the model
     reads. A record only: no decision reads it."""
-    held = _denial.get()
-    if held is not None:
-        held.setdefault("net_reached", []).append(reached)
+    with counting():
+        if (held := _denial.get()) is not None:
+            held.setdefault("net_reached", []).append(reached)
 
 
 def net_unrecorded() -> list[set] | None:

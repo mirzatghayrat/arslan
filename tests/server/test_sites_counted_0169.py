@@ -4,6 +4,7 @@ model isn't given it, the retention sweep takes it with the step's full texts, a
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 from datetime import datetime, timedelta
 
@@ -124,7 +125,7 @@ async def test_a_checks_own_run_counts_as_a_command():
         with run_trace.handling_call():
             call = run_trace.current_call()
             run_trace.note_net({("b.example", "free", True)})
-            run_trace.note_net({("a.example", "his", False), ("b.example", "free", True)})
+            run_trace.note_net({("a.example", "his", False)})
             run_trace.record(tool="verify", args={}, result={"ok": True}, ok=True, error=None, ms=1)
         rec = _recorder([{"type": "tool_call", "tool": "verify", "args_summary": "{}"},
                          {"type": "tool_result", "tool": "verify", "ok": True, "summary": "x"}])
@@ -134,6 +135,72 @@ async def test_a_checks_own_run_counts_as_a_command():
     [step] = [step for step in made if step["kind"] == "tool_call"]
     assert step["detail"]["net_reached"] == [{"site": "a.example", "by": "his", "web": False},
                                              {"site": "b.example", "by": "free", "web": True}]
+
+
+def test_a_run_that_starts_after_the_hand_back_is_in_the_calls_record_too():
+    """The two share one list: what the command's own task notes later is there when the turn is saved."""
+    with run_trace.collecting() as entries, run_trace.handling_call():
+        own = contextvars.copy_context()
+        marks = own.run(run_trace.marks_apart)
+        own.run(run_trace.note_net, {("first.example", "free", True)})
+        run_trace.join_marks(marks)
+        run_trace.record(tool="run_command", args={}, result={"ok": True}, ok=True, error=None, ms=1)
+        own.run(run_trace.note_net, {("second.example", "free", True)})
+    assert [entry["site"] for entry in net_policy.record_of(entries[0]["net_reached"])] == ["first.example", "second.example"]
+
+
+def test_a_step_of_another_tool_takes_none():
+    """Where the two are paired by their order and not by the call."""
+    from tests.server.test_step_sandbox_stop_and_key import _recorder
+    with run_trace.collecting():
+        run_trace._denial.set({"net_reached": [{("a.example", "free", True)}]})
+        run_trace.record(tool="run_command", args={}, result={"ok": True}, ok=True, error=None, ms=1)
+        rec = _recorder([{"type": "tool_call", "tool": "read_file", "args_summary": "{}"},
+                         {"type": "tool_result", "tool": "read_file", "ok": True, "summary": "x"}])
+        made = rec._derive_steps("answer")
+        rec._merge_tool_trace(made)
+    [step] = [step for step in made if step["kind"] == "tool_call"]
+    assert "result_raw" in step["detail"] and "net_reached" not in step["detail"]       # paired, and not taken
+
+
+# ── an error in the counting ─────────────────────────────────────────────────
+
+def _left_out(caplog) -> list[str]:
+    said = [record.getMessage() for record in caplog.records if "weren't kept" in record.getMessage()]
+    assert "pkg.example" not in caplog.text
+    return said
+
+
+async def test_a_record_that_fails_is_left_out_and_the_turn_is_saved(frames, through_the_proxy, monkeypatch, caplog):  # noqa: F811
+    through_the_proxy.reaches = True
+
+    def broken(_records):
+        raise ValueError("pkg.example")
+    monkeypatch.setattr(net_policy, "record_of", broken)
+    await reply(Model([("run_command", {"command": "sleep 2"})]))
+    [step] = await steps()
+    assert step.ref["unfinished"]["state"] == "running" and "net_reached" not in step.detail
+    async with db_session.AsyncSessionLocal() as db:
+        assert (await db.get(Run, step.run_id)).status == "completed"
+    await _ended("b1")
+    [step] = await steps()
+    assert "unfinished" not in step.ref and "net_reached" not in step.detail                # its end is written too
+    assert len(said := _left_out(caplog)) == 2 and all("ValueError" in each for each in said)
+
+
+async def test_a_command_starts_though_its_sites_cant_be_noted(frames, through_the_proxy, monkeypatch, caplog):  # noqa: F811
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 30)
+    real = net_policy.start_run
+
+    async def start_run(*args, **kw):
+        run = await real(*args, **kw)
+        run_trace._denial.get()["net_reached"] = "pkg.example"                  # nothing can be added to it
+        return run
+    monkeypatch.setattr(net_policy, "start_run", start_run)
+    await reply(Model([("run_command", {"command": "echo hello"})]))
+    [step] = await steps()
+    assert step.detail["exit_code"] == 0 and "hello" in step.detail["result_raw"] and "net_reached" not in step.detail
+    assert [each.split("(")[1] for each in _left_out(caplog)][0] == "AttributeError)"
 
 
 # ── what clears it ───────────────────────────────────────────────────────────

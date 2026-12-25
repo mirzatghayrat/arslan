@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import pytest
 
 from server.orchestrator import command_gate, untrusted
-from server.services import approvals, command_sandbox, net_policy, permission_store, permissions, run_redact
+from server.services import approvals, command_confirm, command_sandbox, net_policy, permission_store, permissions, run_redact
 from tests.server.test_net_a_gate import (REFUSED, UNSPELLED, _after_outside_content, _Asker, _Exec, _fresh,  # noqa: F401
                                           _read_a_page)
 
@@ -99,6 +99,40 @@ async def test_the_commands_own_card_never_comes_by_the_mark(execution_db):
         for request in requests:
             await _decide(request)
     assert await _rows(execution_db) == [False] * 4
+
+
+@pytest.mark.parametrize("where", [{}, {"sandbox": "outside"}, {"remote_host": "box", "host": "192.0.2.7"}],
+                         ids=["here", "outside the sandbox", "on another machine"])
+async def test_nor_does_the_one_that_is_shown(execution_db, where):
+    asker = _Asker()
+    with _read_a_page(), permissions.asking_with(asker):
+        await command_confirm.Confirmations("c1").command("git push", ["git", "push"], **where)
+    assert len(asker.frames) == 1 and await _rows(execution_db) == [False]
+
+
+@pytest.mark.parametrize("turn", [_clean, _read_a_page], ids=["a clean turn", "after a page"])
+async def test_where_no_card_came_the_row_says_nothing(execution_db, turn):
+    """The conversation's yes, a rule or the mode answered. The proxy writes such rows too, in the turn that started it."""
+    request = permissions.Request(kind="network", target=f"network:{SITE}", title="?", mark_only=True)
+    async with execution_db() as db:
+        await permission_store.add_grant(db, "c1", "", "network", request.target, call_id="card")
+        await db.commit()
+    with turn():
+        await _decide(request)
+        for by in ("rule", "mode"):
+            await permissions.record_standing(request, permissions.Context("c1"), by=by)
+    async with execution_db() as db:
+        assert [row.decided_by for row in reversed(await permission_store.recent(db))] == ["grant", "rule", "mode"]
+    assert await _rows(execution_db) == [None] * 3
+
+
+async def test_the_turn_counts_where_its_conversation_read_nothing(execution_db):
+    """A sub-session's turn, or a task's: it can carry the mark in from another conversation."""
+    request = permissions.Request(kind="network", target=f"network:{SITE}", title="?", mark_only=True)
+    with _read_a_page(), permissions.asking_with(_Asker(approve=False)):
+        assert not net_policy.outside_seen("c2")
+        await permissions.decide(request, permissions.Context("c2"))
+    assert await _rows(execution_db) == [True]
 
 
 async def test_another_card_says_no_where_there_is_no_mark_and_nothing_where_there_is(execution_db):

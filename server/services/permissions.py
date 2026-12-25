@@ -164,7 +164,7 @@ _TARGET_MAX = 20_000
 #: never a kind or target a client names (`always_from`), and lists it first (`always`).
 ALWAYS_KEY = "always"
 #: v0.1.69: reserved too. Whether this card came only because the turn or its conversation had read outside content
-#: (`Request.mark_only`): true, false, or no key where it isn't known. For counting; nothing decides by it.
+#: (`Request.mark_only`): true, false, or no key where it isn't known or no card came. For counting; nothing decides by it.
 MARK_KEY = "mark_only"
 
 _EXPIRED = ("Nobody answered the card for {title} in {minutes} minutes. This is NOT a refusal. Don't "
@@ -431,6 +431,7 @@ async def note_standing(req: Request, ctx: Context, found: Standing) -> None:
 #: Who may have decided a standing yes that `record_standing` writes, and the scope it records:
 #: an "Always" rule, or the mode (§A8's `decided_by`), which stores nothing and has no scope.
 _STANDING_BY = {"rule": "always", "mode": None}
+_WITHOUT_A_CARD = (*_STANDING_BY, "grant")
 
 
 async def record_standing(req: Request, ctx: Context, *, by: str = "rule") -> None:
@@ -1258,7 +1259,9 @@ async def _record_in(db, req: Request, ctx: Context, mode: str, decision: Decisi
     extra = {k: v for k, v in (_extra(req.extra) or {}).items() if k not in (ALWAYS_KEY, MARK_KEY)}
     if always:
         extra[ALWAYS_KEY] = always
-    if req.mark_only is not None or ctx.unmarked:       # with no mark there is, no card can come from one
+    # With no mark there is, no card can come from one. Where a rule, a grant or the mode answered there was no card, and
+    # the proxy writes some of those rows, in whatever turn started it.
+    if decision.by not in _WITHOUT_A_CARD and (req.mark_only is not None or ctx.unmarked):
         extra[MARK_KEY] = bool(req.mark_only) and not ctx.unmarked
     detail = (req.unseen_detail or req.detail) if away or decision.by == "policy" else req.detail
     run_id = str(ctx.run_id) if ctx.run_id is not None else None
