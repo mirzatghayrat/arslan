@@ -511,13 +511,12 @@ EDIT_LINE = re.compile(r"^(new|[A-Za-z0-9][\w.-]{0,63})(\s*\(mine\))?:\s*(.+)$")
 
 async def _pause(row, say) -> str:
     """`/goal pause`: the running goal's job is stopped and its row waits as paused (`background_jobs._goal_ended`)."""
-    import asyncio
     from server.services import background_jobs
     job = background_jobs.goal_job(row.id) if row is not None else None
     if job is None or job.task is None:
         return say("goal_not_running")
     job.pausing = True
-    job.task.cancel()
+    background_jobs.stop(job.conversation_id, job.job_id)
     await asyncio.wait({job.task}, timeout=15)
     return say("goal_paused")
 
