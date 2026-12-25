@@ -26,7 +26,7 @@ from __future__ import annotations
 import os
 import re
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from server.db import session as db_session
@@ -108,7 +108,8 @@ async def _conversation_read_outside(conversation_id: str | None) -> bool:
     """Whether an earlier turn of this conversation read outside content (#472 F2, R3): "save what we just
     did" usually comes in the turn after the page. Read from what the history keeps: a `<turn_tools>` line
     (an outside tool, a cut block, or the turn's own mark for an attachment or OCR text), a job's result
-    posted under S64-0b's header, or a rolling summary marked as folding one in. With the tools summary
+    posted under S64-0b's header, a message of the user's stored framed as outside content (a side chat's reply
+    brought back, a sub-session's brief), or a rolling summary marked as folding one in. With the tools summary
     switched off there is nothing to read, so the answer is yes (the safe side).
     DELETE-BY: when INB2's `runs.read_outside` lands (#475): read that instead."""
     if not conversation_id:
@@ -120,8 +121,12 @@ async def _conversation_read_outside(conversation_id: str | None) -> bool:
     phrases = (*_HISTORY_OUTSIDE, turn_tools.OUTSIDE, untrusted.JOB_RESULT_FROM_OUTSIDE)
     async with db_session.AsyncSessionLocal() as db:
         hit = await db.scalar(select(ArslanMessage.id).where(
-            ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "arslan",
-            or_(*(ArslanMessage.content.contains(phrase) for phrase in phrases))).limit(1))
+            ArslanMessage.conversation_id == conversation_id, or_(
+                and_(ArslanMessage.role == "arslan",
+                     or_(*(ArslanMessage.content.contains(phrase) for phrase in phrases))),
+                and_(ArslanMessage.role == "user", or_(*(ArslanMessage.content.startswith(frame, autoescape=True)
+                                                         for frame in untrusted.USER_FRAMES)))))
+            .limit(1))
         if hit is None:
             hit = await db.scalar(select(ArslanSummary.id).where(
                 ArslanSummary.conversation_id == conversation_id,
