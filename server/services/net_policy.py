@@ -1703,13 +1703,14 @@ async def offer(hosts, command: str, conversation_id: str | None, *, unread: boo
 async def _without_the_question(hosts: list[str], conversation_id: str | None) -> str:
     """v0.1.69: how a command reaches without a card what one Arslan can't read was refused: only for the sites an
     install, a build or a clone reads from (the own names of `PACKAGE_HOSTS` and `READ_HOSTS`, not an upload host under
-    one), and never round a no: not
+    one; not jsr.io and deno.land, since no `deno` line is read), and never round a no: not
     told after a card that wasn't answered yes (`offer`), nor for a site the user refused in this conversation."""
     from server.db import session as db_session
     from server.services import permission_store
     async with db_session.AsyncSessionLocal() as db:
         refused = await permission_store.refused_by_user(db, conversation_id, "network")
-    names = ", ".join(host for host in hosts if host in PACKAGE_HOSTS | READ_HOSTS and f"network:{host}" not in refused)
+    reached = (PACKAGE_HOSTS | READ_HOSTS) - {"jsr.io", "deno.land"}
+    names = ", ".join(host for host in hosts if host in reached and f"network:{host}" not in refused)
     return (" On a line of its own that Arslan can read, such as the install or the clone alone, a command reaches "
             f"{names} without this question." if names else "")
 

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from server.services import net_policy, sandbox_proxy, terminal_exec
-from tests.server.sbx.test_net_a_proxy import _pin_to, origin, proxy  # noqa: F401 — fixtures
+from tests.server.sbx.test_net_a_proxy import CONV, _pin_to, _user_says, origin, proxy  # noqa: F401 — fixtures
 from tests.server.test_unread_proxy_0166 import ALLOWED, _hello_body, _plain, _record, _tunnel, _unread_run
 
 
@@ -71,8 +71,9 @@ async def test_a_refused_plain_request_is_kept_with_its_case(execution_db, proxy
 async def test_a_passing_connection_keeps_nothing(execution_db, proxy, origin, monkeypatch, unread):  # noqa: F811
     port, _got = origin
     _pin_to(monkeypatch, port)
+    await _user_says(CONV, "use https://typed.example/")
     async with _unread_run(unread=unread) as run:
-        answer = await _tunnel(proxy.port, ALLOWED, run.token,
+        answer = await _tunnel(proxy.port, ALLOWED if unread else "typed.example", run.token,
                                _record(_hello_body(ALLOWED)) if unread else b"plain text, not TLS")
     assert answer.endswith(b"ok") and run.closed == []
 

@@ -54,7 +54,7 @@ async def test_a_command_arslan_cant_read_asks_for_these(execution_db, host):
         assert await net_policy.admits(run, host)
     [frame] = frames
     assert frame["target"] == f"network:{host}" and host in frame["always_label"]
-    assert f"a command reaches {host} without this question" in told
+    assert (f"a command reaches {host} without this question" in told) == host.startswith("fonts.")     # no `deno` line is read
     async with execution_db() as db:
         await permission_store.add_rule(db, "network", f"network:{host}")
         await db.commit()

@@ -3,7 +3,7 @@
 For a command Arslan can't read, the proxy relays a TLS tunnel only after reading the client's whole ClientHello in its
 first record, every length exact, naming exactly the host the CONNECT asked for, with no ECH or ESNI; anything else
 closes the tunnel. A plain-HTTP request needs one Host equal to the URL's host, and only that one request goes on. A
-read command's connections are unchanged.
+read command's connections are unchanged, but to a site that is open without a question (since v0.1.69).
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import struct
 import pytest
 
 from server.services import net_policy, sandbox_proxy
-from tests.server.sbx.test_net_a_proxy import _auth, _pin_to, _turn, origin, proxy  # noqa: F401 — fixtures
+from tests.server.sbx.test_net_a_proxy import CONV, _auth, _pin_to, _turn, _user_says, origin, proxy  # noqa: F401 — fixtures
 
 ALLOWED = "pypi.org"                                        # a package host: `allow` for every run
 
@@ -136,10 +136,12 @@ async def test_an_unread_runs_tunnel_closes_on_anything_else(execution_db, proxy
 
 
 async def test_a_read_commands_tunnel_is_unchanged(execution_db, proxy, origin, monkeypatch):  # noqa: F811
+    """To a site the user named. One to a built-in site shows its name (test_a_name_inside_the_connection_0169)."""
     port, got = origin
     _pin_to(monkeypatch, port)
+    await _user_says(CONV, "use https://typed.example/")
     async with _unread_run(unread=False) as run:
-        answer = await _tunnel(proxy.port, ALLOWED, run.token, b"anything at all")
+        answer = await _tunnel(proxy.port, "typed.example", run.token, b"anything at all")
     assert answer.endswith(b"ok")
 
 
