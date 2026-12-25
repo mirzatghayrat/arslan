@@ -216,6 +216,28 @@ def test_anything_outside_it_is_not_understood_and_says_why(command, why):
     assert reading.commands == ()
 
 
+@pytest.mark.parametrize("command,why", [
+    pytest.param('touch "$${"', "$$ before a bracket", id="a $$ before a brace"),
+    pytest.param('touch "$$("', "$$ before a bracket", id="a $$ before a parenthesis"),
+    pytest.param('touch "$$["', "$$ before a bracket", id="a $$ before a square bracket"),
+    pytest.param("touch $$[", "$$ before a bracket", id="a $$ before a square bracket, no quotes"),
+    pytest.param('touch "$$$${"', "$$ before a bracket", id="two $$ before a brace"),
+    pytest.param('touch "$(touch "$${")"', "$$ before a bracket", id="a $$ before a brace, in a substitution"),
+    pytest.param('touch "$\u00e9"', "isn't ASCII", id="a $ before a letter beyond ASCII"),
+    pytest.param("touch a$\u4f60", "isn't ASCII", id="a $ before a letter beyond ASCII, no quotes"),
+])
+def test_what_bash_32_reads_otherwise_after_a_dollar_is_not_understood(command, why):
+    reading = shell_grammar.read(command)
+    assert not reading.understood and why in reading.why
+
+
+@pytest.mark.parametrize("command", [
+    'touch "$$"', "touch a$$", 'touch "$$ {"', 'touch "$$$x"', 'touch "$$${x}"', 'touch "\\$\u00e9"', "touch '$\u00e9'",
+    'touch "$?{"', 'touch "$!("', 'touch "$#["', 'touch "$1{"', 'touch "x$ \u00e9"', "touch 'a$'", "touch '$${'"])
+def test_what_bash_32_reads_the_same_after_a_dollar_stays_understood(command):
+    assert shell_grammar.read(command).understood
+
+
 @pytest.mark.parametrize("command", [
     "; ls", "ls ; ; pwd", "ls & ; pwd", "| ls", "ls |", "ls &&", "&& ls", "! ", "ls ;; pwd", ")", "(",
     "if ; then ls; fi", "if then ls; fi", "if a; then; fi", "if a; then b; else; fi", "if a; then b", "fi", "then", "else ls",

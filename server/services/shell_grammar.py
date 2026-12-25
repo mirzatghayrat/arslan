@@ -394,6 +394,10 @@ class _Reader:
         nxt = s[i + 1:i + 2]
         if nxt in ("'", '"'):
             raise _NotUnderstood("it uses $'…' or $\"…\" quoting")
+        if not nxt.isascii():
+            raise _NotUnderstood("it has a $ before a character that isn't ASCII")
+        if nxt == "$" and s[i + 2:i + 3] in ("{", "(", "["):
+            raise _NotUnderstood("it has $$ before a bracket")
         if nxt == "[" or s.startswith("((", i + 1):
             raise _NotUnderstood("it uses shell arithmetic")
         if nxt == "(":
