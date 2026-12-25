@@ -1491,7 +1491,6 @@
     "plan": "Plan",
     "planLine": "Reads and writes a plan. Commands run without asking, read-only and offline. Changes nothing until you press Start.",
     "ask": "Ask every step",
-    "askLine": "Asks you before every command and every change, unless an earlier answer on a card covers it.",
     "askRisky": "Ask only when risky",
     "askRiskyLine": "Edits in the work folder and safe commands go ahead. Anything risky asks you first.",
     "fullAccess": "Full access",

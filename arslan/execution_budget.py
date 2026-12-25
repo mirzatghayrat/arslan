@@ -39,6 +39,8 @@ TIERS = {
     "ample": dict(model_requests=240, tool_calls=160, tokens=2_400_000, wall_seconds=3600),
 }
 DEFAULT_TIER = "standard"
+#: The limits that can stop a run: what a budget's `stop_reason` may name.
+STOP_REASONS = frozenset({"model_requests", "tool_calls", "tokens", "artifact_bytes", "wall_seconds"})
 
 
 @dataclass(frozen=True)
@@ -175,12 +177,10 @@ class Budget:
                 setattr(budget, key, value)
         budget.started = time.monotonic() - used["wall_seconds"]
         reason = snapshot.get("stop_reason")
-        if reason is not None and reason not in {"model_requests", "tool_calls", "tokens", "artifact_bytes",
-                                                 "wall_seconds", "usd"}:
+        if reason is not None and not isinstance(reason, str):
             raise ValueError("invalid execution budget stop reason")
-        # A run the old dollar limit stopped can go on under the limits that remain, its counts kept. Its stored row
-        # still says "usd" until it does. DELETE-BY: v0.1.69, with "usd" above (the limit went in v0.1.67).
-        budget.stop_reason = None if reason == "usd" else reason
+        # A stored reason that names no limit stops nothing: the run goes on under its limits, its counts kept.
+        budget.stop_reason = reason if reason in STOP_REASONS else None
         spend = snapshot.get("spend")
         if spend is None:
             return budget

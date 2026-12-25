@@ -101,15 +101,15 @@ describe("AdvancedSection", () => {
     expect(screen.queryByTestId("confirm-sheet")).toBeNull();
   });
 
-  // v0.1.67: "Ask every step" isn't a choice any more.
-  it("a stored default of Ask every step is listed last while selected, so the others never move; opening and confirming it saves nothing", async () => {
+  // "Ask every step" isn't a choice; a stored one is named on the control, never listed.
+  it("a stored default of Ask every step is named, not listed, with no item selected", async () => {
     const props = setup({ defaultPermissionMode: "ask" });
     const control = document.getElementById("settings-default-permission-mode")!;
     expect(control.textContent).toBe("modes.ask");
-    const user = await openModes();
-    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent))
-      .toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess", "modes.ask"]);
-    await user.keyboard("{Enter}");
+    await openModes();
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
+    expect(options.filter((o) => o.getAttribute("aria-selected") === "true")).toEqual([]);
     expect(props.onDefaultPermissionModeChange).not.toHaveBeenCalled();
     expect(screen.queryByTestId("settings-default-mode-unread")).toBeNull();
   });

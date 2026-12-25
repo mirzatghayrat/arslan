@@ -104,13 +104,6 @@ class GoalSpec(Contract):
     protected: ProtectedSet | None = None
     tier: Literal["lean", "standard", "ample"] = DEFAULT_TIER
 
-    @model_validator(mode="before")
-    @classmethod
-    def without_the_old_dollar_cap(cls, data):
-        """A goal saved before v0.1.67 carries `usd_cap`; there is no dollar limit now. DELETE-BY: v0.1.69, once no
-        saved goal carries it."""
-        return {k: v for k, v in data.items() if k != "usd_cap"} if isinstance(data, dict) else data
-
     @model_validator(mode="after")
     def bounded_checks(self):
         ids = [check.id for check in self.checks]

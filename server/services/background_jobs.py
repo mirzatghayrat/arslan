@@ -729,9 +729,7 @@ _CLOCK_LAG_S = 60.0      # a wall-clock stop's saved count may lag the clock by 
 def _reached(budget: dict) -> dict | None:
     """L7-5i: the limit the budget's own counts reached, a hard one always before a soft one: a counted hard limit;
     the hard wall clock (time used within `_CLOCK_LAG_S` of it: None here, the caller's wall-clock stop); then a
-    counted soft limit, the soft dollar limit a run before v0.1.67 had (below), the soft wall time.
-    None when none was reached."""
-    from arslan.execution_budget import HARD_OVER_SOFT
+    counted soft limit, the soft wall time. None when none was reached."""
     used, hard, soft = budget.get("used") or {}, budget.get("limits") or {}, budget.get("soft_limits") or {}
 
     def counted(limits: dict) -> dict | None:
@@ -748,11 +746,6 @@ def _reached(budget: dict) -> dict | None:
         return None                     # the hard clock fired, whatever soft count came before it
     if (stop := counted(soft)) is not None:
         return {**stop, "soft": True}
-    # DELETE-BY: v0.1.69 — only a run saved before v0.1.67 carries a dollar cap (it wrapped up at cap / HARD_OVER_SOFT).
-    spend = budget.get("spend") or {}
-    usd, cap = spend.get("usd"), spend.get("usd_cap")
-    if isinstance(usd, (int, float)) and isinstance(cap, (int, float)) and cap > 0 and usd >= cap / HARD_OVER_SOFT:
-        return {"reason": "usd", "used": f"${usd:.2f}", "limit": f"${cap / HARD_OVER_SOFT:.2f}", "soft": True}
     if timed and isinstance(soft_wall, (int, float)) and wall >= soft_wall:
         return {"reason": "wall_seconds", "used": round(wall), "limit": round(soft_wall), "soft": True}
     return None
@@ -760,6 +753,7 @@ def _reached(budget: dict) -> dict | None:
 
 def budget_stop_of(budget: dict, *, pause_reason: str | None, tier: str) -> dict | None:
     """What a job card says about the limit that stopped it, or None."""
+    from arslan.execution_budget import STOP_REASONS
     reason = budget.get("stop_reason")
     if not reason and pause_reason == "task_budget_exhausted":
         # L7-5i (L7-7 r3, T20): a goal that wrapped up at a soft limit records no stop reason either; it said
@@ -769,14 +763,8 @@ def budget_stop_of(budget: dict, *, pause_reason: str | None, tier: str) -> dict
         if reached is not None:
             return {**reached, "tier": tier}
         reason = "wall_seconds"   # asyncio.timeout ends the turn without recording a stop reason
-    if not reason:
+    if reason not in STOP_REASONS:      # none, or a stored one that names no limit: the card says it without counts
         return None
-    if reason == "usd":     # DELETE-BY: v0.1.69 — a run the dollar limit stopped before v0.1.67 still says so
-        spend = budget.get("spend") or {}
-        used, limit = spend.get("usd") or 0.0, spend.get("usd_cap")
-        if isinstance(limit, (int, float)):
-            return {"reason": reason, "used": f"${max(used, limit):.2f}", "limit": f"${limit:.2f}", "tier": tier}
-        return {"reason": reason, "used": f"${used:.2f}", "limit": None, "tier": tier}
     # A stop reason means that limit was reached; the last saved checkpoint
     # can lag the final count, so never show less than the limit.
     limit = (budget.get("limits") or {}).get(reason)
