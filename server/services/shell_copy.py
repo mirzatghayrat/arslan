@@ -1,5 +1,5 @@
-"""A shorter copy of a command Arslan doesn't understand. It gives the named rules one more look
-(`terminal_policy._ask_found`), which can only add a reason to ask, and is used for nothing else: what it leaves out is
+"""A shorter copy of a command Arslan doesn't understand. It gives the rules one more look (`terminal_policy._assessed`,
+`_ask_found`), which can only add a reason to refuse or to ask, and is used for nothing else: what it leaves out is
 missed as it would be without that look. It never decides that a command is safe."""
 from __future__ import annotations
 
@@ -51,8 +51,8 @@ def _body_is_data(before: str, beside: str, rest: str) -> bool:
 
 
 def without_data(command: str) -> str:
-    """A shorter copy of a command Arslan doesn't understand, in which the named rules look for one more reason to ask.
-    It is used for nothing else, so what it leaves out is missed as before. Out go comments, and what a program takes as
+    """A shorter copy of a command Arslan doesn't understand, in which the rules look for one more reason to refuse or to
+    ask. It is used for nothing else, so what it leaves out is missed as before. Out go comments, and what a program takes as
     data (`_TAKES_TEXT`): a here-document, a quoted text with a line break, the backticks in one. What a substitution
     runs goes on a line of its own, `$X` in its place, so nothing is nested. One pass that knows quoting."""
     def opened(kind: str, start: int, word: bool = False, letters: bool = False) -> SimpleNamespace:

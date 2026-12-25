@@ -1893,6 +1893,17 @@ def _layer_two(texts: tuple[str, ...], commands: tuple[tuple[str, ...], ...], *,
 _BARE_VERCEL = re.compile(r"\b(vercel|vc)\n")
 
 
+@functools.lru_cache(maxsize=64)        # both second looks ask, several times a call
+def _copy(text: str) -> tuple[str, tuple[str, ...]]:
+    """The shorter copy of a command Arslan doesn't understand (`shell_copy.without_data`) and the forms of it the rules
+    read: none where one is past a limit, or where reading them is slow."""
+    short = shell_copy.without_data(text)
+    if short.count("<") + short.count(">") > 200:         # each redirection reads the ones after it again
+        return short, ()
+    forms = _forms(short)
+    return short, (() if _over_limit(forms) else forms)
+
+
 def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> tuple[list[tuple[str, str]], ...]:
     """The named rules a command matches, and those only a second look finds where Arslan doesn't understand it: past a
     limit, a quote that doesn't close, a step the reader stops at. So a long text or an apostrophe hides no other part of
@@ -1904,12 +1915,9 @@ def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> 
     found = [] if unparseable else _layer_two(_detection_texts(text), words, text=text, cwd=cwd, outside=outside)
     if not unparseable and not _parsed(text).refused:
         return found, []
-    short = shell_copy.without_data(text)
+    short, forms = _copy(text)
     more = dict(_layer_two((), words, text=text, cwd=cwd, outside=outside) if unparseable else [])
-    slow = short.count("<") + short.count(">") > 200      # each redirection reads the ones after it again
-    forms = (short,) if slow else _forms(short)
-    forms = ((shell_copy.every_start(short),) if slow or _over_limit(forms) else
-             tuple(_BARE_VERCEL.sub(r"\1;\n", form) for form in forms))
+    forms = tuple(_BARE_VERCEL.sub(r"\1;\n", form) for form in forms) or (shell_copy.every_start(short),)
     more |= _layer_two(forms, _command_words(short), text=short, cwd=cwd, outside=outside)
     more = [(rule, why) for rule, why in more.items() if rule not in dict(found)]
     return found, [] if not found and dict(more).keys() == {"force-kill"} else more
@@ -1924,6 +1932,8 @@ def _assessed(command: str, cwd: str | os.PathLike[str] | None, outside: bool) -
         return Assessment("forbid", "too-long", "command is too long to review"), frozenset()
     texts = _detection_texts(text)
     forbidden = _forbid(text, texts)
+    if forbidden is None and _parsed(text).refused:      # once more, where Arslan doesn't understand it
+        forbidden = _forbid(*_copy(text))
     if forbidden is not None:
         return forbidden, frozenset()
     named, more = _ask_found(text, cwd, outside)
