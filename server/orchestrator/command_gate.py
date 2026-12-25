@@ -771,6 +771,9 @@ def _never_runs(d: _Draft) -> dict | None:
     if verdict.level == "forbid":
         result = {"ok": False, "error": f"Arslan never runs this: {verdict.reason}",
                   "note": "Tell the user what you wanted to do and let them run it themselves."}
+        if terminal_policy.forbidden_by_its_text(command):
+            result["note"] = ("If what is refused is only text this command writes to a file, write that file with "
+                              "write_file. If it is meant to run: ") + result["note"]
         return result
     if terminal_policy.heredoc_in_substitution(command):
         # No card either: it would show text that reads as data, and some of that text would run.

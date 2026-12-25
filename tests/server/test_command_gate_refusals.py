@@ -67,3 +67,19 @@ async def test_the_here_document_note_names_both_ways_to_write_a_multi_line_comm
     assert 'git commit -m "Title" -m "Body"' in note
     for shown in ('git commit -m "Title" -m "Body"', "git commit -F msg.txt"):
         assert terminal_policy.assess(shown).level == "run" and not terminal_policy.ask_rules(shown), shown
+
+
+SCRIPT = "#!/bin/bash\ncase $1 in\n  x) sudo ls ;;\nesac\n"
+
+
+@pytest.mark.parametrize("command, named", [
+    (f"cat > r.sh <<'E'\n{SCRIPT}E", True), (f"tee r.sh <<'E' >/dev/null\n{SCRIPT}E\nchmod +x r.sh", True), ("cat > a.md <<'E'\nsudo ls\nE", True),
+    ("sudo ls", False), (f"cat > r.sh <<'E'\n{SCRIPT}E\nsudo ls", False), (f"cat > r.sh <<'E'\n{SCRIPT}E\nbash r.sh x", False),
+    (f"cat > r.sh <<'E'\n{SCRIPT}E\nbash -c 'sudo ls'", False), (f"cat > r.sh <<'E'\n{SCRIPT}E\n./r.sh x", False),
+    (f"bash -s x <<'E'\n{SCRIPT}E", False), ("cat > a.md <<E\n$(sudo ls)\nE", False)])
+async def test_a_refusal_for_a_text_that_is_only_written_names_the_other_way(command, named):
+    """The way is said as a condition, so it is true whatever the command does."""
+    result = await command_gate.check("run_command", {"command": command}, _turn([], []))
+    assert result["error"].startswith("Arslan never runs this") and result["note"].endswith("and let them run it themselves.")
+    assert result["note"].startswith("If what is refused is only text this command writes to a file, write that file with write_file.") is named
+    assert result["note"].startswith("Tell the user what you wanted to do") is not named
