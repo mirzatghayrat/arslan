@@ -11,9 +11,9 @@ import pytest
 from sqlalchemy import select
 
 from server.db import session as db_session
-from server.db.models import ArslanMessage
+from server.db.models import ArslanMessage, Run
 from server.db.task_models import CompanionTask
-from server.services import approvals, task_context, task_repository, task_service
+from server.services import approvals, run_recorder, task_context, task_repository, task_service
 from tests.server import test_cap8b_memory_import as base
 from tests.server.conftest import build_ws_client
 from tests.server.test_cap8b_registered_tool import _Model, _turn_on
@@ -83,6 +83,39 @@ def _cut_short(window_client, portal, monkeypatch, held_record):
             assert time.monotonic() < deadline, "the turn never reached its finish"
             time.sleep(0.02)
     assert portal.call(_phases)[-1] == "running"   # the record is not written yet
+
+
+def test_a_window_closed_as_the_run_is_written_down_closes_and_the_run_has_its_end(window_client, portal, post_turn,
+                                                                                   monkeypatch):
+    """The server's end of a socket is cancelled again on every turn of the loop until it is out."""
+    _turn_on(monkeypatch, _Model("Hello."))
+    start, written = run_recorder.RunRecorder.start, threading.Event()
+
+    async def started(**kwargs):
+        recorder = await start(**kwargs)
+        written.set()
+        await asyncio.sleep(0.3)                # the window closes meanwhile
+        return recorder
+    monkeypatch.setattr(run_recorder.RunRecorder, "start", started)
+
+    def window():
+        with window_client.websocket_connect("/ws/arslan/main") as socket:
+            socket.receive_json()
+            socket.send_json({"type": "user_message", "content": "Hi"})
+            written.wait(15)
+    closing = threading.Thread(target=window, daemon=True)
+    closing.start()
+    closing.join(20)
+    assert written.is_set() and not closing.is_alive(), "the window never closed"
+
+    async def ends():
+        async with db_session.AsyncSessionLocal() as db:
+            return (await db.execute(select(Run.status, Run.ended_at.is_not(None)))).all()
+    assert portal.call(ends) == [("cancelled", True)]
+    deadline = time.monotonic() + 10
+    while portal.call(_phases) != ["cancelled"]:            # by a task of its own, which the window doesn't wait for
+        assert time.monotonic() < deadline, portal.call(_phases)
+        time.sleep(0.02)
 
 
 def test_the_next_turn_starts_after_the_cancel_record(window_client, portal, post_turn, monkeypatch):

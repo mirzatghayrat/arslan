@@ -127,6 +127,7 @@ class Job:
     started_at: float = field(default_factory=time.time)
     task: asyncio.Task | None = field(default=None, repr=False)
     stopped_at: float | None = field(default=None, repr=False)     # by `stop`: any other cancel is the process ending
+    begins: bool = field(default=False, repr=False)      # `_run` waits for its first step: a cancel now would leave no end
     erased: bool = field(default=False, repr=False)       # "Erase all" came: a run it begins after that is erased when it ends
     # L7-3: a goal job's spec (`goal_mode.GoalSpec`); None for every other job. Only `start_goal` sets it, from the
     # user's Start: `start_background_work`'s goal string never does.
@@ -365,7 +366,7 @@ def start_placed(conversation_id: str, goal: str, criteria: list[dict], placed: 
     _jobs[job.job_id] = job
     # A clean context: the job must not inherit the starting turn's task,
     # budget, memory lease or save authority.
-    job.task = asyncio.get_running_loop().create_task(_run(job), context=contextvars.Context())
+    job.begins, job.task = True, asyncio.get_running_loop().create_task(_run(job), context=contextvars.Context())
     _emit(job)
     return job
 
@@ -382,7 +383,7 @@ def start_goal(conversation_id: str, task_id: str, spec, *, origin: str = "mac",
               outside_seen=resume is not None, goal_spec=spec, goal_resume=resume, goal_left=left)
     _forget_old_finished()
     _jobs[job.job_id] = job
-    job.task = asyncio.get_running_loop().create_task(_run(job), context=contextvars.Context())
+    job.begins, job.task = True, asyncio.get_running_loop().create_task(_run(job), context=contextvars.Context())
     _emit(job)
     return job
 
@@ -421,7 +422,8 @@ def stop(conversation_id: str, job_id: str) -> bool:
     now = time.monotonic()
     if job.stopped_at is None or now - job.stopped_at > STOP_AGAIN_S:
         job.stopped_at = now
-        job.task.cancel()
+        if not job.begins:                      # `_run` sees it as it begins
+            job.task.cancel()
     return True
 
 
@@ -474,6 +476,7 @@ async def _never_began(job: Job) -> None:
 async def _run(job: Job) -> None:
     from server.orchestrator import untrusted
     global _slots, _line
+    job.begins = False
     if _slots is None:
         _slots = asyncio.Semaphore(MAX_CONCURRENT)
     if _line is None:
@@ -483,6 +486,8 @@ async def _run(job: Job) -> None:
     terminal_exec.PYCACHE_APART.set(job.goal_spec is not None)    # L7-5: this job's task only (its own context)
     final_text, phase, reason = "", "failed", "task_execution_failed"
     try:
+        if job.stopped_at is not None:
+            raise asyncio.CancelledError
         if job.goal_spec is None:
             async with _line:
                 if job.wait_told:

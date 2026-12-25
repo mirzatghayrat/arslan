@@ -550,6 +550,13 @@ def _no_run_erased_while_going():
 
 
 @pytest.fixture(autouse=True)
+def _no_stopped_run_carried_over():
+    """So is which runs the user stopped: another test's run 1 would pass for one he stopped."""
+    from server.services import sub_sessions
+    sub_sessions._stopped_runs.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_used_tool_carried_over():
     """K7 keeps the tools a conversation used on demand in memory by its id, and shows them from its next turn on:
     another test's "c1" would show them too."""

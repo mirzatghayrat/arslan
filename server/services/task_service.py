@@ -20,10 +20,11 @@ from dataclasses import asdict, replace
 from sqlalchemy import func, select
 
 from arslan import execution_checkpoint
+from arslan.aio import first_step, uncut
 from arslan.companion.action_policy import ACCOUNT_ACTION_EFFECTS
 from arslan.companion.contracts import ResourceRef, TaskSpec
 from arslan.execution_budget import Budget, BudgetExceeded, current as current_budget, run_budget, scope
-from arslan.execution_budget import paused as paused_budgets, running_clock
+from arslan.execution_budget import paused as paused_budgets, running_clock, wall_clock_expired
 from server.db import session as db_session
 from server.db.models import ArslanMessage, CompanionTask, Run, Setting, TaskAttempt
 from server.registry import tool_defs
@@ -1431,8 +1432,11 @@ async def _record_cancel(task_id: str) -> dict:
         try:
             async with repository() as repo:
                 row = await repo.get(task_id)
-                if row.phase in {"succeeded", "failed", "cancelled"} or (attempt > 1 and row.phase == "waiting_user"):
+                limit = wall_clock_expired()   # a clock around the turn, not the user: recorded as its own clock's end is
+                if row.phase in {"succeeded", "failed", "cancelled"} or (row.phase == "waiting_user" and (attempt > 1 or limit)):
                     return await repo.present(row)
+                if limit:
+                    return await repo.finish(task_id, row.attempt_id, phase="waiting_user", reason="task_budget_exhausted")
                 return await repo.cancel(task_id)
         except TaskError as exc:
             if exc.code != "task_version_conflict" or attempt == CANCEL_RECORD_TRIES:
@@ -1463,14 +1467,33 @@ async def _cancel_recorded(conversation_id: str) -> None:
         await asyncio.wait({record}, timeout=CANCEL_RECORD_WAIT_S)
 
 
-async def _launch(value, emit, body, *, progress=None, context=None):
+async def _stop(_sink):
+    raise asyncio.CancelledError
+
+
+async def _launch(value, emit, body, *, stopped=False, progress=None, context=None):
+    """`stopped`: a stop came as the attempt was written down (`uncut`), so it only gets its end."""
     task_id = value["state"]["task_id"]
     if active(task_id):
         raise TaskError("task_already_running")
-    child = asyncio.create_task(_run(value, emit, body, progress=progress, context=context))
-    _active[task_id] = child
+    began = False
+
+    async def run():
+        nonlocal began
+        began = True
+        return await _run(value, emit, _stop if stopped else body, progress=progress, context=context)
     try:
-        return await child
+        while True:
+            child = asyncio.create_task(run())
+            _active[task_id] = child
+            if stopped:
+                await first_step()
+            try:
+                return await child
+            except asyncio.CancelledError:
+                if began:
+                    raise
+                stopped = True      # cancelled before its first step: once more, for the end alone (as host_run.execute)
     except asyncio.CancelledError:
         parent = asyncio.current_task()
         if parent is not None and parent.cancelling():
@@ -1585,16 +1608,17 @@ async def run_turn(function, conversation_id: str, user_message: str, emit, *arg
                                   lambda sink: function(conversation_id, user_message, sink, *args, **kwargs),
                                   ctx=ctx, driver={"kind": "background", "goal": True}, goal=True)
     if _goal_row is not None:
-        async with repository() as repo:
-            row = await repo.get(_goal_row, owner_id=ctx.owner_id)
-            if (row.id != ctx.task_id or (row.privacy or {}).get("driver") != {"kind": "background", "goal": True}
-                    or row.phase != "waiting_user" or row.pause_reason != "goal_not_started"):
-                raise TaskError("task_cannot_start")
-            value = await repo.start(row.id, row.version, explicit_resume=True, owner_id=ctx.owner_id)
-            ceiling = row.privacy or {}
+        async def begin_goal():
+            async with repository() as repo:
+                row = await repo.get(_goal_row, owner_id=ctx.owner_id)
+                if (row.id != ctx.task_id or (row.privacy or {}).get("driver") != {"kind": "background", "goal": True}
+                        or row.phase != "waiting_user" or row.pause_reason != "goal_not_started"):
+                    raise TaskError("task_cannot_start")
+                return await repo.start(row.id, row.version, explicit_resume=True, owner_id=ctx.owner_id), row.privacy or {}
+        (value, ceiling), stopped = await uncut(begin_goal())
         # a goal starts with no more than it was set with, as a resumed one does
         return await _launch(value, emit, lambda sink: function(conversation_id, user_message, sink, *args, **kwargs),
-                             context=_within(ctx, ceiling))
+                             stopped=stopped, context=_within(ctx, ceiling))
     from server.services.runtime_messages import normalize
     locale = normalize(locale)
     spec = TaskSpec.model_validate({
@@ -1610,25 +1634,27 @@ async def run_turn(function, conversation_id: str, user_message: str, emit, *arg
         # needs real acceptance runs as a background job with its own criteria.
         "acceptance": _acceptance or [ANSWER_DELIVERED],
     })
+
+    async def begin():                                  # one transaction: a refused start rolls the create back too
+        async with repository() as repo:
+            if _driver is not None:                     # a background job: the row it waited under goes with this start
+                await repo.drop_waiting(spec.id)
+            created = await repo.create(spec, conversation_id, budget_snapshot=budget.snapshot(), privacy={
+                "no_learning": ctx.no_learning,
+                "cloud_memory_allowed": ctx.cloud_memory_allowed and not ctx.model_is_local,
+                "cloud_memory_default": ctx.cloud_memory_default and not ctx.model_is_local,
+                "allow_sensitive": ctx.allow_sensitive,
+                "requires_local_model": ctx.model_is_local,
+                "driver": checked_driver(_driver),
+            })
+            return await repo.start(spec.id, created["version"])
     for attempt in (1, 2):
         # A turn cut short just before this one may still be writing its cancel record (v0.1.64). Waited for once:
         # the retry goes straight to the start (CANCEL_RECORD_WAIT_S).
         if attempt == 1:
             await _cancel_recorded(conversation_id)
         try:
-            # One transaction: a refused start rolls the create back too, so a retry starts clean.
-            async with repository() as repo:
-                if _driver is not None:                 # a background job: the row it waited under goes with this start
-                    await repo.drop_waiting(spec.id)
-                created = await repo.create(spec, conversation_id, budget_snapshot=budget.snapshot(), privacy={
-                    "no_learning": ctx.no_learning,
-                    "cloud_memory_allowed": ctx.cloud_memory_allowed and not ctx.model_is_local,
-                    "cloud_memory_default": ctx.cloud_memory_default and not ctx.model_is_local,
-                    "allow_sensitive": ctx.allow_sensitive,
-                    "requires_local_model": ctx.model_is_local,
-                    "driver": checked_driver(_driver),
-                })
-                value = await repo.start(spec.id, created["version"])
+            value, stopped = await uncut(begin())
             break
         except TaskError as exc:
             if exc.code != "task_version_conflict" or attempt == 2:
@@ -1644,7 +1670,7 @@ async def run_turn(function, conversation_id: str, user_message: str, emit, *arg
         emit(event)
     token = _answer_only.set(_acceptance is None)
     try:
-        result = await _launch(value, noting, body, context=ctx)
+        result = await _launch(value, noting, body, stopped=stopped, context=ctx)
     finally:
         _answer_only.reset(token)
     if ctx.project_id:
@@ -1732,11 +1758,11 @@ async def prepare_resume(task_id, expected_version, conversation_id, ctx, *, ins
 async def resume_entry(task_id, expected_version, conversation_id, instruction, emit, body, *, ctx, driver=None,
                        goal=False):
     from server.orchestrator import untrusted
-    value, progress, ctx, _ = await prepare_resume(task_id, expected_version, conversation_id, ctx,
-                                                  instruction=instruction, driver=driver, goal=goal)
+    (value, progress, ctx, _), stopped = await uncut(prepare_resume(
+        task_id, expected_version, conversation_id, ctx, instruction=instruction, driver=driver, goal=goal))
     # S64-0 and NET-a F5: as resume_turn below. No saved progress (`_launch`'s default): only the mark is carried in.
     with untrusted.carried(True, text=progress.model_dump_json() if progress is not None else None):
-        return await _launch(value, emit, body, progress=progress, context=ctx)
+        return await _launch(value, emit, body, stopped=stopped, progress=progress, context=ctx)
 
 
 async def _asked_in(task_id: str) -> tuple[int | None, str | None]:
@@ -1768,12 +1794,14 @@ async def resume_turn(task_id: str, expected_version: int, conversation_id: str,
     from server.orchestrator import arslan, untrusted
     from server.services import task_context
     ctx = await task_context.load(conversation_id)
-    value, progress, ctx, driver = await prepare_resume(task_id, expected_version, conversation_id, ctx)
-    spec = TaskSpec.model_validate(value["spec"])
-    # Retrieval can use the original task text without recreating its old
-    # explicit-save authority. load() above intentionally received no user text.
+    async with repository() as repo:                  # before the attempt: nothing may fail between its start and `_launch`
+        spec = await repo.spec(await repo.get(task_id))
     asked, files = await _asked_in(task_id)
     words = "" if spec.instruction == ONLY_FILES else arslan.split_files(spec.instruction)[0]
+    (value, progress, ctx, _), stopped = await uncut(prepare_resume(task_id, expected_version, conversation_id, ctx,
+                                                                    instruction=spec.instruction))
+    # Retrieval can use the original task text without recreating its old
+    # explicit-save authority. load() above intentionally received no user text.
     ctx = replace(ctx, query=words, asked_message_id=asked)
     # Reference-only recovery: never treat a prior model's output as fresh user
     # authority. Already-completed writes are also fenced in the action journal.
@@ -1790,7 +1818,7 @@ async def resume_turn(task_id: str, expected_version: int, conversation_id: str,
     # attempt records the sites it names in the task's conversation, from the saved checkpoint, so a restart that
     # emptied the record (it lives in memory) leaves none of them unknown.
     with untrusted.carried(True, text=progress.model_dump_json()):
-        return await _launch(value, emit, body, progress=progress, context=ctx)
+        return await _launch(value, emit, body, stopped=stopped, progress=progress, context=ctx)
 
 
 async def progress_for_current(run_id: int | None = None) -> dict:
