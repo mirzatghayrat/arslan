@@ -17,11 +17,11 @@ def write(content="Prefers short answers", **kw):
 
 
 @pytest.mark.parametrize("actor,status,policy,kind", [
-    (MemoryActor(origin="extractor", auto_activate_noticed=True, cloud_memory_allowed=True),
+    (MemoryActor(origin="extractor", auto_activate_noticed=True, cloud_memory_default=True),
      "active", "cloud_allowed", "auto_noticed"),
     (MemoryActor(origin="extractor", auto_activate_noticed=True), "active", "local_only", "auto_noticed"),
-    (MemoryActor(origin="extractor", cloud_memory_allowed=True), "proposed", "local_only", None),   # 0.1.51
-    (MemoryActor(origin="host", auto_activate_noticed=True, cloud_memory_allowed=True), "proposed", "local_only", None),
+    (MemoryActor(origin="extractor", cloud_memory_default=True), "proposed", "local_only", None),   # 0.1.51
+    (MemoryActor(origin="host", auto_activate_noticed=True, cloud_memory_default=True), "proposed", "local_only", None),
     (MemoryActor(origin="worker", expert_id="1", auto_activate_noticed=True), "proposed", "local_only", None),
 ])
 def test_only_noticed_normal_facts_take_effect_at_once(actor, status, policy, kind):
@@ -30,7 +30,7 @@ def test_only_noticed_normal_facts_take_effect_at_once(actor, status, policy, ki
 
 
 def test_sensitive_noticed_facts_still_wait():
-    actor = MemoryActor(origin="extractor", auto_activate_noticed=True, cloud_memory_allowed=True)
+    actor = MemoryActor(origin="extractor", auto_activate_noticed=True, cloud_memory_default=True)
     d = decide_write(write("My home address is 1 Main St"), actor)
     assert d.status == "proposed" and d.use_policy == "local_only"
     assert decide_write(write("x", sensitivity="sensitive"), actor).status == "proposed"
@@ -58,18 +58,17 @@ async def _load(cid="c1", **row):
 
 async def test_the_setting_lets_a_cloud_model_use_memory_in_every_ordinary_conversation(store):
     ctx = await _load()
-    assert ctx.cloud_memory_default is True and ctx.cloud_memory_effective is True
-    assert ctx.cloud_memory_allowed is False          # the conversation's own switch is untouched
+    assert ctx.cloud_memory_default is True
     assert ctx.auto_activate_noticed is True
     async with store() as db:
         db.add(ConversationContext(id="tmp", temporary=True, no_memory=True, no_learning=True))
         await db.commit()
-    assert (await _load("tmp")).cloud_memory_effective is False
+    assert (await _load("tmp")).cloud_memory_default is False
     async with store() as db:
         db.add(Setting(key="memory_in_conversations", value="false"))
         await db.commit()
     off = await _load()
-    assert off.cloud_memory_effective is False and off.auto_activate_noticed is False
+    assert off.cloud_memory_default is False and off.auto_activate_noticed is False
 
 
 async def test_a_noticed_fact_reaches_a_cloud_model_and_a_sensitive_one_does_not(store):
@@ -80,7 +79,7 @@ async def test_a_noticed_fact_reaches_a_cloud_model_and_a_sensitive_one_does_not
         await repo.create(write("Salary is 50k"), ctx.actor("extractor"))
     out = await pc.assemble("how should you answer me", context=ctx)
     assert "short summary first" in out.text and "50k" not in out.text
-    off = pc.TaskMemoryContext(task_id="t", run_id="r", model_is_local=False, cloud_memory_allowed=False)
+    off = pc.TaskMemoryContext(task_id="t", run_id="r", model_is_local=False, cloud_memory_default=False)
     assert (await pc.assemble("how should you answer me", context=off)).text == ""
 
 

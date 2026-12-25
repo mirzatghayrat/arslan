@@ -88,7 +88,7 @@ async def live_memory(execution_db):
 
     async def context(identity, project=None):
         async with execution_db() as db:
-            db.add(ConversationContext(id=identity, project_id=project, cloud_memory_allowed=True))
+            db.add(ConversationContext(id=identity, project_id=project))
             await db.commit()
     return context
 
@@ -127,7 +127,7 @@ async def test_live_project_memory_isolation(live_host, live_memory, execution_d
 async def test_live_guess_then_correction(live_host, live_memory):
     async with repository() as repo:
         entry = await repo.create(MemoryWrite(content="Use blue report headings.", scope=MemoryScope(kind="global"),
-            use_policy="cloud_allowed"), MemoryActor(origin="extractor", cloud_memory_allowed=True))
+            use_policy="cloud_allowed"), MemoryActor(origin="extractor", cloud_memory_default=True))
     assert entry["status"] == "proposed"
     await live_memory("S2-M2-before")
     await live_host("S2-M2-before", "What confirmed report heading color do I prefer? State unknown if I have not confirmed one.")

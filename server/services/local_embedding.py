@@ -1,11 +1,12 @@
 """Local fastembed (ONNX) embedding provider — on-demand download, never
-bundled. fastembed is an OPTIONAL dependency (`pip install -e '.[embeddings]'`);
-absent package or absent model weights both degrade to None (⇒ FTS-only /
-API provider). Weights live under <data-dir>/models — the iron law stands:
+bundled. fastembed is an OPTIONAL dependency (`pip install -e '.[embeddings]'`),
+and the Mac app is built without it (release.yml), so there it is "unavailable";
+absent package or absent model weights both degrade to None (⇒ FTS-only). Weights live under <data-dir>/models — the iron law stands:
 no PyTorch, ever."""
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import logging
 from pathlib import Path
 
@@ -18,13 +19,18 @@ LOCAL_MODEL_ID = "local:multilingual-e5-small"
 # Under a multi-worker deployment each worker has its own _state, so "downloading"
 # is per-worker (disk presence is still shared via model_present()); horizontal
 # scaling needs the transient state moved to the DB (or another shared store).
-_state: dict = {"status": "absent", "error": None}  # absent|downloading|ready|error
+_state: dict = {"status": "absent", "error": None}  # absent|downloading|ready|error ("unavailable": download_status)
 _model = None  # cached fastembed.TextEmbedding
 
 
 def _cache_dir() -> Path:
     from server.config import settings
     return Path(settings.db_path).parent / "models"
+
+
+def engine_present() -> bool:
+    """Whether this build can run the model at all (fastembed is installed)."""
+    return importlib.util.find_spec("fastembed") is not None
 
 
 def model_present() -> bool:
@@ -38,7 +44,10 @@ def download_status() -> dict:
     prior process/test may have recorded "error" before weights existed, or
     before this process's _state was reset). "downloading" is the one
     transient, non-disk-derived state we still report as-is; "error" is only
-    reported while the model remains absent from disk."""
+    reported while the model remains absent from disk. A build without the
+    engine is "unavailable": a download there could only fail."""
+    if not engine_present():
+        return {"status": "unavailable", "error": None}
     if _state["status"] == "downloading":
         return dict(_state)
     if model_present():
@@ -82,5 +91,5 @@ class LocalEmbeddingProvider:
 
 
 def provider_if_ready() -> LocalEmbeddingProvider | None:
-    """Return the local provider iff weights are on disk (else None)."""
-    return LocalEmbeddingProvider() if model_present() else None
+    """Return the local provider iff it can run here and its weights are on disk (else None)."""
+    return LocalEmbeddingProvider() if engine_present() and model_present() else None

@@ -55,9 +55,9 @@ export function buildRunMarkdown(run: UiRun, t: TFn): string {
 
 /** Terminal run statuses (S3-M1): the run row will never change again, so polling
  * must stop. Without cancelled/interrupted here the panel polls those runs forever
- * — they never reach 'scored' or 'score_failed'. */
+ * — they never reach 'scored' or 'score_failed' (nothing does since v0.1.63: "recorded" is where a run ends). */
 const TERMINAL_RUN_STATUSES = new Set([
-  "scored", "score_failed", "cancelled", "interrupted", "replayed",
+  "recorded", "scored", "score_failed", "cancelled", "interrupted", "replayed",
   "completed", "failed",
 ]);
 
@@ -83,7 +83,7 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
   // opened list under the reply. Only a card's measured wait counts (#1096 audit), as the list counted it before.
   // Read once the run's steps are final (recorded or ended), so a run opened live never shows a stale total.
   const [waited, setWaited] = useState(0);
-  const stepsFinal = run != null && (run.status === "recorded" || isTerminalRunStatus(run.status));
+  const stepsFinal = run != null && isTerminalRunStatus(run.status);
   useEffect(() => {
     if (!stepsFinal) return;
     let alive = true;
@@ -107,7 +107,7 @@ export default function RunReplay({ runId, onClose, pollMs = 1500 }: Props) {
       const ui = toUiRun(await api.getRun(runId), t);
       if (cancelledRef.current) return;
       setRun(ui);
-      if (!isTerminalRunStatus(ui.status) && !(ui.noLearning && ui.status === "recorded")) {
+      if (!isTerminalRunStatus(ui.status)) {
         timer.current = setTimeout(load, pollMs);
       }
     } catch (e) {

@@ -59,13 +59,6 @@ async def test_a_child_is_stored_as_a_sub_session_of_its_parent(execution_db):
     assert (row.kind, row.parent_id, row.owner_id) == ("sub", ROOT, "local")
 
 
-async def test_a_child_starts_with_what_its_parent_allows(execution_db):
-    await _root(execution_db, cloud_memory_allowed=True)
-    await _child(execution_db)
-    effective = await _effective(execution_db, CHILD)
-    assert (effective.cloud_memory_allowed, effective.allow_sensitive) == (True, False)
-
-
 async def test_a_parent_with_no_row_yet_gets_one_so_a_missing_row_can_fail_closed(execution_db):
     """An ordinary conversation has no row until a setting is changed. Its default row changes nothing about it."""
     await _child(execution_db, parent="c-never-set")
@@ -107,7 +100,7 @@ async def test_children_and_tree(execution_db):
 def test_every_column_says_how_it_is_inherited():
     """A column added to ConversationContext without a line here fails: it would otherwise be silently the child's own."""
     assert set(sub_sessions.INHERITANCE) == {c.name for c in ConversationContext.__table__.columns}
-    assert set(sub_sessions.INHERITANCE.values()) <= {"strictest_on", "strictest_off", "parent", "own"}
+    assert set(sub_sessions.INHERITANCE.values()) <= {"strictest_on", "parent", "own"}
 
 
 async def test_a_parent_that_tightens_later_reaches_the_child_at_once(execution_db):
@@ -124,15 +117,6 @@ async def test_a_grandparents_setting_reaches_the_grandchild(execution_db):
     await _child(execution_db, parent=CHILD, child=GRANDCHILD)
     await _set(execution_db, ROOT, no_memory=True)
     assert (await _effective(execution_db, GRANDCHILD)).no_memory is True
-
-
-@pytest.mark.parametrize("field", ["cloud_memory_allowed", "allow_sensitive"])
-async def test_a_permission_needs_the_whole_chain(execution_db, field):
-    await _root(execution_db, **{field: True})
-    await _child(execution_db)
-    assert getattr(await _effective(execution_db, CHILD), field) is True
-    await _set(execution_db, ROOT, **{field: False})
-    assert getattr(await _effective(execution_db, CHILD), field) is False
 
 
 async def test_a_child_never_learns_and_its_own_tightening_holds(execution_db):
@@ -159,22 +143,20 @@ async def test_the_project_follows_the_parent(execution_db):
 
 @pytest.mark.parametrize("break_it", ["missing", "cycle"])
 async def test_a_broken_chain_fails_closed(execution_db, break_it):
-    await _root(execution_db, cloud_memory_allowed=True, allow_sensitive=True)
+    await _root(execution_db)
     await _child(execution_db)
-    await _set(execution_db, CHILD, cloud_memory_allowed=True, allow_sensitive=True)
     if break_it == "missing":
         await _set(execution_db, CHILD, parent_id="c-deleted")
     else:
         await _set(execution_db, ROOT, parent_id=CHILD, kind="sub")
     effective = await _effective(execution_db, CHILD)
     assert (effective.no_memory, effective.no_learning) == (True, True)
-    assert (effective.cloud_memory_allowed, effective.allow_sensitive) == (False, False)
 
 
 async def test_an_ordinary_conversation_reads_its_own_row(execution_db):
-    await _root(execution_db, no_memory=True, cloud_memory_allowed=True)
+    await _root(execution_db, no_memory=True)
     effective = await _effective(execution_db, ROOT)
-    assert (effective.no_memory, effective.cloud_memory_allowed, effective.no_learning) == (True, True, False)
+    assert (effective.no_memory, effective.no_learning) == (True, False)
 
 
 # -- the turn reads it -------------------------------------------------------------------------------------------
@@ -193,14 +175,6 @@ async def test_a_child_turn_never_learns_whatever_its_row_says(execution_db):
     await _child(execution_db)
     await _set(execution_db, CHILD, no_learning=False)
     assert (await task_context.load(CHILD, user_message="hello")).no_learning is True
-
-
-async def test_a_child_turn_cannot_use_what_only_it_allows(execution_db):
-    await _root(execution_db)
-    await _child(execution_db)
-    await _set(execution_db, CHILD, cloud_memory_allowed=True, allow_sensitive=True)
-    ctx = await task_context.load(CHILD, user_message="hello")
-    assert (ctx.cloud_memory_allowed, ctx.allow_sensitive) == (False, False)
 
 
 async def test_a_childs_temporary_chain_is_read_each_time(execution_db):
@@ -228,8 +202,7 @@ async def _api_family(client, monkeypatch, **parent):
     ({"no_memory": True}, {"no_memory": False}),
     ({"no_learning": True}, {"no_learning": False}),
     ({}, {"no_learning": False}),                                 # a sub-session never learns
-    ({"cloud_memory_allowed": False}, {"cloud_memory_allowed": True}),
-], ids=["no-memory", "no-learning", "no-learning-always", "cloud"])
+], ids=["no-memory", "no-learning", "no-learning-always"])
 async def test_a_child_cannot_be_set_looser_than_its_chain(client, monkeypatch, parent, looser):
     await _api_family(client, monkeypatch, **parent)
     got = await client.put(f"/api/v1/conversations/{CHILD}/context", json=_settings(1, **{"no_memory": bool(parent.get("no_memory")), **looser}))
@@ -436,24 +409,11 @@ async def test_a_child_with_no_chain_can_change_nothing(client, monkeypatch, par
     assert got.status_code == 422 and got.json()["detail"]["code"] == "sub_session_inherits"
 
 
-async def test_a_parent_that_loosens_later_frees_its_own_setting_but_gives_no_permission(client, monkeypatch):
-    await _api_family(client, monkeypatch, no_memory=True)
-    await _set(client.db_maker, ROOT, no_memory=False, cloud_memory_allowed=True)
-    effective = await _effective(client.db_maker, CHILD)
-    assert (effective.no_memory, effective.cloud_memory_allowed) == (False, False)
-    # Until the child's own setting asks for it, which the chain now allows.
-    got = await client.put(f"/api/v1/conversations/{CHILD}/context", json=_settings(1, cloud_memory_allowed=True))
-    assert got.status_code == 200
-    assert (await _effective(client.db_maker, CHILD)).cloud_memory_allowed is True
-
-
-async def test_a_child_that_started_with_a_permission_gets_it_back_with_its_parent(execution_db):
-    await _root(execution_db, allow_sensitive=True)
+async def test_a_parent_that_loosens_later_frees_its_own_setting(execution_db):
+    await _root(execution_db, no_memory=True)
     await _child(execution_db)
-    await _set(execution_db, ROOT, allow_sensitive=False)
-    assert (await _effective(execution_db, CHILD)).allow_sensitive is False
-    await _set(execution_db, ROOT, allow_sensitive=True)
-    assert (await _effective(execution_db, CHILD)).allow_sensitive is True
+    await _set(execution_db, ROOT, no_memory=False)
+    assert (await _effective(execution_db, CHILD)).no_memory is False
 
 
 async def test_nothing_starts_below_a_chain_gone_temporary(execution_db):
@@ -496,16 +456,13 @@ async def test_depth_counts_a_parent_that_is_gone(execution_db):
 
 
 async def test_more_layers_than_exist_fail_closed(execution_db):
-    allowed = {"cloud_memory_allowed": True, "allow_sensitive": True}
-    await _root(execution_db, **allowed)
+    await _root(execution_db)
     await _child(execution_db)
     await _child(execution_db, parent=CHILD, child=GRANDCHILD)
-    three = await _effective(execution_db, GRANDCHILD)
-    assert (three.no_memory, three.cloud_memory_allowed, three.allow_sensitive) == (False, True, True)
+    assert (await _effective(execution_db, GRANDCHILD)).no_memory is False
     async with execution_db() as session:             # create_child refuses this, so only a row made by hand gets here
-        session.add(ConversationContext(id="c-fourth", kind="sub", parent_id=GRANDCHILD, **allowed))
+        session.add(ConversationContext(id="c-fourth", kind="sub", parent_id=GRANDCHILD))
         await session.commit()
-    four = await _effective(execution_db, "c-fourth")
-    assert (four.no_memory, four.cloud_memory_allowed, four.allow_sensitive) == (True, False, False)
+    assert (await _effective(execution_db, "c-fourth")).no_memory is True
     async with execution_db() as session:
         assert await sub_sessions.depth(session, "c-fourth") == sub_sessions.MAX_DEPTH

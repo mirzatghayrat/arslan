@@ -302,8 +302,7 @@ async def test_the_real_judge_sends_only_the_declared_fields(api, execution_db, 
 
 async def _conversation(api, pid, conversation_id):
     response = await api.put(f"/api/v1/conversations/{conversation_id}/context", json={
-        "expected_version": 0, "project_id": pid, "no_memory": False, "no_learning": False, "temporary": False,
-        "cloud_memory_allowed": False})
+        "expected_version": 0, "project_id": pid, "no_memory": False, "no_learning": False, "temporary": False})
     assert response.status_code == 200, response.text
 
 

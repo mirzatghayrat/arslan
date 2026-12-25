@@ -1,7 +1,6 @@
 """The ONLY knowledge-retrieval gate. Scope filtering is written INTO the SQL
-(never post-filtered): a spawn sees its own well + its bound collections;
-Arslan direct chat (spawn_id=None) sees ALL shared collections and NEVER any
-spawn well. Hybrid FTS5 + vector routes merged by Reciprocal Rank Fusion; the
+(never post-filtered): a turn sees the materials its project holds
+(`usable_materials`) and no others. Hybrid FTS5 + vector routes merged by Reciprocal Rank Fusion; the
 vector route silently drops out when no embedding provider / no vectors —
 leaving exactly today's FTS5 behavior."""
 from __future__ import annotations
@@ -12,10 +11,9 @@ import logging
 import os
 import re
 
-from sqlalchemy import bindparam, text as sa_text
+from sqlalchemy import bindparam, select, text as sa_text
 
 from server.db import session as db_session
-from server.services import embedding_service
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +27,8 @@ _TOKEN_RE = re.compile(r"[0-9A-Za-z]+|[一-鿿]+")
 RRF_K = 60          # standard reciprocal-rank-fusion constant
 CANDIDATES = 20     # per-route candidate pool before fusion
 
-# Recall-biased default: 4 BYOK providers have different similarity scales,
-# openai-3-small true-relevant pairs commonly land 0.15–0.30. Better to let a
+# Recall-biased default, from when several providers' models with different
+# similarity scales were in use (#1378: only the local one is). Better to let a
 # low-quality neighbor through (rerank backstops it) than silently kill a real
 # one. env-tunable, not precision-tuned.
 _MIN_COSINE = float(os.environ.get("ARSLAN_MIN_COSINE", "0.15"))
@@ -71,8 +69,8 @@ def rerank(query: str, candidates: list[tuple[str, str]]) -> list[tuple[str, str
 
 
 def _bind(stmt, params: dict):
-    if "cids" in params:
-        stmt = stmt.bindparams(bindparam("cids", expanding=True))
+    if "mids" in params:
+        stmt = stmt.bindparams(bindparam("mids", expanding=True))
     return stmt
 
 
@@ -90,28 +88,19 @@ async def _fts_route(db, query: str, where: str, params: dict, cap: int = CANDID
 
 async def _vector_route(db, query: str, where: str, params: dict, cap: int = CANDIDATES) -> tuple[list[int], dict]:
     """Cosine top-`cap` (CANDIDATES for retrieval) over the scope's vectors (active model only).
-    Any failure or absence of provider/vectors → empty route (non-fatal)."""
+    Any failure or absence of a local model/vectors → empty route (non-fatal)."""
     if not (query or "").strip():
         return [], {}
-    from server.services.personal_context import current
-    ctx = current()
-    if ctx is None or not ctx.cloud_memory_allowed:
-        # Use already-installed local embeddings only. Resolving a default
-        # API provider must not silently authorize query externalization.
-        from server.services import local_embedding
-        local_provider = local_embedding.provider_if_ready()
-        if local_provider is None:
-            return [], {}
-    else:
-        local_provider = None
+    # Only an installed local embedding model: what is asked goes to the conversation's model and to no one else, so
+    # never to an embeddings API, whatever that model is (#1378).
+    from server.services import local_embedding
+    provider = local_embedding.provider_if_ready()
+    if provider is None:
+        return [], {}
     try:
-        provider = local_provider or await embedding_service.active_provider()
-        if provider is None:
-            return [], {}
         # Fetch the scope's vector rows BEFORE embedding the query: an empty
-        # vector scope (fresh spawn / backfill pending) must not pay a network
-        # embedding call on every dispatch. Provider resolution above is cheap
-        # (pure DB read) and supplies the model_id filter for this SELECT.
+        # vector scope (fresh collection / backfill pending) must not pay an
+        # embedding on every dispatch.
         from server.services.vector_scan import BATCH_SIZE, CosineTopK
         stmt = _bind(sa_text(
             "SELECT kc.id, kc.embedding FROM knowledge_chunks kc "
@@ -153,6 +142,23 @@ async def _vector_route(db, query: str, where: str, params: dict, cap: int = CAN
 RETURNED: contextvars.ContextVar[list | None] = contextvars.ContextVar("knowledge_returned", default=None)
 
 
+async def usable_materials(db, ctx) -> list[int]:
+    """The one rule on who may see which material (#1378, the user's decision of 2026-12-24): putting a material into a
+    project is the permission for that project's conversations to use it with the model they run on, cloud models
+    included. So: the materials the turn's project holds now, by id, whichever model runs it. None for a conversation in
+    no project, in one that isn't active, or with its memory off, nor for a temporary one. Read again at each retrieval
+    and each replay (turn_replay), so taking one out counts from the next request. Personal memory has rules of its own
+    (personal_context); no switch of it opens or closes this."""
+    from server.db.models import Project, ProjectMaterial
+    if ctx is None or ctx.no_memory or ctx.temporary or not ctx.project_id:
+        return []
+    project = await db.get(Project, ctx.project_id)
+    if project is None or project.owner_id != ctx.owner_id or project.status != "active":
+        return []
+    return list((await db.scalars(select(ProjectMaterial.material_id).where(
+        ProjectMaterial.project_id == project.id))).all())
+
+
 async def retrieve_scoped(query: str, *, spawn_id: int | None, k: int = 5,
                           used_ref: str | None = None,
                           record_usage: bool = True) -> list[tuple[str, str]]:
@@ -164,22 +170,12 @@ async def retrieve_scoped(query: str, *, spawn_id: int | None, k: int = 5,
     record_usage=False (S2 E3 hermetic replay): retrieve identically but write NO
     brain_usage rows — a replay must not mutate the Second Brain's usage counters."""
     async with db_session.AsyncSessionLocal() as db:
-        from server.db.models import Project
         from server.services.personal_context import current
         ctx = current()
-        if ctx is None or ctx.no_memory or ctx.temporary:
+        material_ids = await usable_materials(db, ctx)
+        if not material_ids or (spawn_id is not None and str(spawn_id) != ctx.expert_id):
             return []
-        if not ctx.model_is_local and not ctx.cloud_memory_allowed:
-            return []
-        if spawn_id is not None and str(spawn_id) != ctx.expert_id:
-            return []
-        project = await db.get(Project, ctx.project_id) if ctx.project_id else None
-        coll_ids = list(project.collection_ids or []) if (
-            project and project.owner_id == ctx.owner_id and project.status == "active") else []
-        if not coll_ids:
-            return []
-        # No ambient "all shared collections" access in a project task.
-        where, params = "kc.collection_id IN :cids", {"cids": coll_ids}
+        where, params = "kc.material_id IN :mids", {"mids": material_ids}
         fts_ids, meta = await _fts_route(db, query, where, params)
         vec_ids, vmeta = await _vector_route(db, query, where, params)
     meta.update(vmeta)
@@ -207,10 +203,11 @@ async def retrieve_scoped(query: str, *, spawn_id: int | None, k: int = 5,
 
 
 def knowledge_block(chunks: list[tuple[str, str]]) -> str:
-    """Format retrieved (source, text) chunks as a system-prompt section with
-    provenance tags, or '' if none."""
+    """Retrieved (source, text) chunks as a section of the turn's reference block, with provenance tags, or '' if none.
+    A material may be a page or a file someone else wrote, so it is framed as data, as `recall` hands it over."""
     if not chunks:
         return ""
     body = "\n- ".join(f"[{src}] {txt}" for src, txt in chunks)
-    return ("\n\nYour knowledge base (use when relevant; do not fabricate beyond it):\n- "
-            + body)
+    from server.orchestrator.untrusted import wrap_tool_output
+    return ("\n\nYour knowledge base (use when relevant; do not fabricate beyond it):\n"
+            + wrap_tool_output(f"- {body}"))

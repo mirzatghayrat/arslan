@@ -22,15 +22,6 @@ class ConversationContext(Base):
     no_memory = Column(Boolean, nullable=False, default=False)
     no_learning = Column(Boolean, nullable=False, default=False)
     temporary = Column(Boolean, nullable=False, default=False)
-    # v0.1.67: the dialog that set these two is gone. `allow_sensitive` decides nothing now (one switch in Settings does:
-    # settings_service.sensitive_memory_allowed). `cloud_memory_allowed` still opens a project's materials to a cloud
-    # model (knowledge, turn_replay), lets a run be learned from (run_recorder), and in a conversation that had it on
-    # still lets a cloud model see normal entries with "Remember me" off (personal_context.cloud_memory_effective).
-    # DELETE-BY: v0.1.69, both columns and what reads them (the four above, task_context, task_service,
-    # task_repository, task_restore, goal_command, sub_sessions.INHERITANCE, memory_restore, api/companion). The user decided
-    # on 2026-12-24 (#1378): putting materials in a project opens them to its conversations, cloud models included.
-    cloud_memory_allowed = Column(Boolean, nullable=False, default=False)
-    allow_sensitive = Column(Boolean, nullable=False, default=False)
     # 0071 (Q1, SUB): what the conversation is, stored (`quick`, `chat`; SUB adds `sub`). NULL reads as
     # today, worked out on each read. `parent_id`: SUB's link to the conversation that started it.
     kind = Column(String(20), nullable=True)
@@ -81,7 +72,6 @@ class Project(Base):
     kind = Column(String(30), nullable=False, default="general")
     summary = Column(Text, nullable=False, default="")
     workspace_ref = Column(String(200), nullable=True)
-    collection_ids = Column(JSON, nullable=False, default=list)
     app_binding = Column(JSON, nullable=True)
     status = Column(String(20), nullable=False, default="active")
     version = Column(Integer, nullable=False, default=1)
@@ -95,6 +85,8 @@ class Project(Base):
     paused = Column(Boolean, nullable=True)
     done_at = Column(DateTime, nullable=True)
     plan_version = Column(Integer, nullable=True)        # the plan's own optimistic version
+    # 0115 (#1378): it held whole collections before, and now the materials they had; its page hasn't said so yet.
+    materials_notice = Column(Boolean, nullable=True)
 
 
 class ProjectLevel(Base):

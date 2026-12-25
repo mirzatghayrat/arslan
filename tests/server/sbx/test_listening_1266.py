@@ -342,9 +342,8 @@ def test_every_way_arslan_learns_a_model_endpoint_records_its_loopback_port():
     from arslan.llm import locality
     from arslan.llm.adapter import LLMAdapter
     from server.services import provider_config_service, settings_service
-    from server.services.embedding_service import ApiEmbeddingProvider
     LLMAdapter("openai", "m", api_key="k", base_url="http://127.0.0.1:1234/v1")
-    ApiEmbeddingProvider("http://[::1]:8081/v1", "k", "e")
+    locality.note_local_endpoint("http://[::1]:8081/v1")
     provider_config_service.note_endpoint("ollama", "")             # the preset left blank: localhost:11434
     provider_config_service.note_endpoint("openai", "https://api.openai.com/v1")      # not on this Mac
     provider_config_service.note_endpoint("custom", "http://192.168.1.5:8000/v1")     # the LAN: not loopback

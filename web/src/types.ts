@@ -151,7 +151,6 @@ export interface UiRunStep {
 }
 
 export interface UiRun {
-  noLearning?: boolean;
   artifacts?: import('./api/client.types').StoredArtifact[];
   id: number;
   spawnName: string | null;
@@ -230,8 +229,6 @@ export interface AppSettings {
   voiceEndpointSilenceMs: number;
   /** v0.1.66 (7): seconds a tool may run when it declares no limit of its own (10-120, default 20). */
   toolTimeoutS?: number;
-  /** Embedding provider override: "" = auto, "local" = local model, or a provider-config id (as string). */
-  embeddingConfigId?: string;
   /** Per-task model slots. Empty or absent = unset, and that task keeps the exact
    *  behaviour it has today (server/services/llm_factory.py build_slot_adapter
    *  returns None, and every consumer falls through unchanged). */

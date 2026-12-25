@@ -770,7 +770,6 @@ async def get_run(run_id: int, db: AsyncSession = Depends(get_session)) -> RunDe
     return RunDetailOut(
         artifacts=artifact_store.list_artifacts(run_id),
         run=RunOut(
-            no_learning=bool(run.no_learning),
             execution_budget=run.execution_budget,
             id=run.id, conversation_id=run.conversation_id,
             spawn_name=run.spawn_name, user_message=run.user_message, total_ms=run.total_ms,

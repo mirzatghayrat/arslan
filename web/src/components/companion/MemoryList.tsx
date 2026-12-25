@@ -140,8 +140,7 @@ function IndexLine() {
     let alive = true;
     api.embeddingStatus().then(s => {
       if (!alive) return;
-      const total = s?.total ?? ((s?.embedded ?? 0) + (s?.pending ?? 0));
-      setLine(!s ? t("memoryPage.indexUnknown") : total === 0 ? t("memoryPage.indexEmpty")
+      setLine(!s ? t("memoryPage.indexUnknown") : s.total === 0 ? t("memoryPage.indexEmpty")
         : (s.pending ?? 0) > 0 ? t("memoryPage.indexPending", { count: s.pending }) : t("memoryPage.indexOk"));
     }).catch(() => { if (alive) setLine(t("memoryPage.indexUnknown")); });
     return () => { alive = false; };

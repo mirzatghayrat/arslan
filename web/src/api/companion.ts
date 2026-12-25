@@ -83,7 +83,6 @@ export interface ProjectInput {
   kind: "general" | "software" | "research" | "design";
   summary: string;
   workspace_ref: string | null;
-  collection_ids: number[];
   app_binding: { app_id: string | null; bundle_id: string | null; connection_id?: string | null;
     version_id?: string | null; platform?: "IOS" | "MAC_OS" | "TV_OS" | "VISION_OS" | null } | null;
   /** 0.1.56: the level template, and what "done" means in one sentence. */
@@ -98,6 +97,8 @@ export interface Project extends ProjectInput {
   updated_at: string;
   stage?: "idea" | "active" | "done" | "dropped";
   paused?: boolean;
+  /** #1378: it held whole types before v0.1.69 and holds the materials they had then; its page says so once. */
+  materials_notice?: boolean;
 }
 export interface ConversationContext {
   conversation_id: string;
@@ -106,7 +107,6 @@ export interface ConversationContext {
   no_memory: boolean;
   no_learning: boolean;
   temporary: boolean;
-  cloud_memory_allowed: boolean;
   /** 0.1.52: read-only — normal memory is used in every conversation (Settings › Memory). */
   memory_by_default?: boolean;
 }
@@ -127,8 +127,8 @@ export interface MemoryRevision {
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
 // Every field the API writes must be carried: an edit that dropped template / finish_line
 // would clear them (the API stores what it is sent).
-const projectBody = ({ name, kind, summary, workspace_ref, collection_ids, app_binding, template, finish_line }: ProjectInput): ProjectInput =>
-  ({ name, kind, summary, workspace_ref, collection_ids, app_binding, template: template ?? null, finish_line: finish_line ?? null });
+const projectBody = ({ name, kind, summary, workspace_ref, app_binding, template, finish_line }: ProjectInput): ProjectInput =>
+  ({ name, kind, summary, workspace_ref, app_binding, template: template ?? null, finish_line: finish_line ?? null });
 export const companionApi = {
   projects: (includeArchived = false) => request<Project[]>(`/projects${includeArchived ? "?include_archived=true" : ""}`),
   createProject: (body: ProjectInput) => request<Project>("/projects", json("POST", projectBody(body))),

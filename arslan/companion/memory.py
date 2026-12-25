@@ -73,7 +73,7 @@ class MemoryActor:
     explicit_save_ref: str | None = None
     explicit_save_digest: str | None = None
     allow_global_save: bool = False
-    cloud_memory_allowed: bool = False
+    cloud_memory_default: bool = False
     # What the user asks to remember in their own words is for the cloud model they're using, when the setting allows.
     # Saved on a setup with only local models, it stays on this Mac even if they switch to a cloud one later (M07-07).
     saves_reach_cloud: bool = False
@@ -262,7 +262,7 @@ def decide_write(write: MemoryWrite, actor: MemoryActor) -> WriteDecision:
         # The user's own words, always normal here (a sensitive save waits, on this Mac, for the user's answer).
         use_policy, kind = "cloud_allowed" if actor.saves_reach_cloud else "local_only", "explicit_user_request"
     elif auto_noticed or own_note or about_you:
-        use_policy = "cloud_allowed" if actor.cloud_memory_allowed else "local_only"
+        use_policy = "cloud_allowed" if actor.cloud_memory_default else "local_only"
         kind = "auto_noticed" if auto_noticed else "arslan_note" if own_note else "arslan_about_you"
     else:
         use_policy, kind = "local_only", None

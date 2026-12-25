@@ -114,7 +114,8 @@ def _check_empty_user_storage(conn, c: Checks) -> None:
     for name in ("user_facts", "learnings", "legacy_user_facts", "legacy_learnings", "memory_legacy_map"):
         c.ok(name not in objects, f"memory v1 {name} is absent")
     for name in ("arslan_messages", "arslan_summaries", "conversation_events", "runs",
-                 "memory_entries", "memory_revisions", "memory_sources", "notes", "knowledge_chunks"):
+                 "memory_entries", "memory_revisions", "memory_sources", "notes", "knowledge_chunks",
+                 "materials", "project_materials"):
         if not c.ok(objects.get(name) == "table", f"{name} table exists"):
             continue
         count = conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0]  # noqa: S608

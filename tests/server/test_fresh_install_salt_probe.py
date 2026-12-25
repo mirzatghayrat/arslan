@@ -84,7 +84,7 @@ async def test_empty_storage_checks_v1_is_gone_and_the_stores_are_empty(probe, t
         probe._check_empty_user_storage(conn, c)
     if damage is None:
         assert c.failures == []
-        assert len(c.passes) == 23
+        assert len(c.passes) == 27
     elif damage == "v1_table_back":
         assert c.failures == ["memory v1 legacy_user_facts is absent"]
     elif damage == "v1_view_back":

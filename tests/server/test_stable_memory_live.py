@@ -68,12 +68,12 @@ async def test_stable_memory_host(case_id, execution_db, monkeypatch, tmp_path):
     elif case_id == "S2-M2":
         async with repository() as repo:
             entry = await repo.create(MemoryWrite(content=inputs["entry"], scope=MemoryScope(kind="global"),
-                use_policy="cloud_allowed"), MemoryActor(origin="extractor", cloud_memory_allowed=True))
+                use_policy="cloud_allowed"), MemoryActor(origin="extractor", cloud_memory_default=True))
         assert entry["status"] == "proposed"
     else:
         conversation = inputs["turns"][0]["conversation"]
         async with execution_db() as db:
-            db.add(ConversationContext(id=conversation, cloud_memory_allowed=True))
+            db.add(ConversationContext(id=conversation))
             await db.commit()
         original_id = await memory.add_message(conversation, "user", "Remember: " + inputs["entry"])
         async with repository() as repo:
@@ -124,7 +124,7 @@ async def test_stable_memory_host(case_id, execution_db, monkeypatch, tmp_path):
             states.append(corrected)
         async with execution_db() as db:
             if await db.get(ConversationContext, item["conversation"]) is None:
-                db.add(ConversationContext(id=item["conversation"], project_id=item["project"], cloud_memory_allowed=True))
+                db.add(ConversationContext(id=item["conversation"], project_id=item["project"]))
             await db.commit()
         events = []
         answer = await turn(item["conversation"], item["prompt"], events.append)

@@ -39,7 +39,7 @@ const stats = (over: Partial<MemoryStats> = {}): MemoryStats => ({
 
 beforeEach(() => {
   vi.spyOn(companionApi, "projects").mockResolvedValue([{ id: "p1", name: "Game", kind: "general", summary: "", workspace_ref: null,
-    collection_ids: [], app_binding: null, status: "active", version: 1, updated_at: "" }]);
+    app_binding: null, status: "active", version: 1, updated_at: "" }]);
   vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
   vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
   vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });

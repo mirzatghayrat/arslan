@@ -330,7 +330,7 @@ async def _set(conversation_id: str, rest: str, say, *, given: tuple[GoalCheck, 
     ctx = replace(ctx, task_id=task_id)
     async with repository() as repo:
         await repo.create(task, conversation_id, owner_id=ctx.owner_id, budget_snapshot=budget.snapshot(), privacy={
-            "no_learning": ctx.no_learning, "cloud_memory_allowed": ctx.cloud_memory_allowed and not ctx.model_is_local,
+            "no_learning": ctx.no_learning,
             "cloud_memory_default": ctx.cloud_memory_default and not ctx.model_is_local,
             "allow_sensitive": ctx.allow_sensitive, "requires_local_model": ctx.model_is_local,
             "driver": task_service.checked_driver(dict(GOAL_DRIVER))})

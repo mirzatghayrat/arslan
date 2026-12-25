@@ -132,22 +132,16 @@ async def _memory_current(db, scope, memory: dict) -> bool:
 async def _chunks_current(db, scope, chunks: list) -> bool:
     from sqlalchemy import select
 
-    from server.db.companion_models import Project
     from server.db.models import KnowledgeChunk
+    from server.services import knowledge
     if not chunks:
         return True
-    # knowledge.retrieve_scoped's gates: a memory scope, memory on, cloud allowed or a local model, an active project
-    if scope is None or scope.no_memory or scope.temporary or not (scope.model_is_local or scope.cloud_memory_allowed):
-        return False
-    project = await db.get(Project, scope.project_id) if scope.project_id else None
-    if project is None or project.owner_id != scope.owner_id or project.status != "active":
-        return False
-    collections = set(project.collection_ids or [])
+    usable = set(await knowledge.usable_materials(db, scope))
     rows = (await db.execute(select(KnowledgeChunk.id, KnowledgeChunk.source, KnowledgeChunk.text,
-                                    KnowledgeChunk.collection_id).where(
+                                    KnowledgeChunk.material_id).where(
         KnowledgeChunk.id.in_([chunk[0] for chunk in chunks])))).all()
-    now = {chunk_id: _hash(chunk_id, source, text) for chunk_id, source, text, collection in rows
-           if collection in collections}
+    now = {chunk_id: _hash(chunk_id, source, text) for chunk_id, source, text, material in rows
+           if material in usable}
     return all(now.get(chunk_id) == digest for chunk_id, digest in chunks)
 
 

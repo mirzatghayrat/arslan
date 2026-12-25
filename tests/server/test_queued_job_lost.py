@@ -341,7 +341,7 @@ async def test_a_job_that_cannot_be_written_down_runs_all_the_same(runs, full, m
 async def test_the_waiting_row_is_the_strictest_and_only_a_waiting_one_is_dropped(runs, full):  # noqa: F811
     job = await _waits(await _by_the_tool())
     [row] = await _mine(runs, job)
-    assert row.privacy == {"no_learning": True, "cloud_memory_allowed": False, "allow_sensitive": False,
+    assert row.privacy == {"no_learning": True, "allow_sensitive": False,
                            "driver": {"kind": "background"}}
     [began] = await _rows(runs, CompanionTask, CompanionTask.phase == "running")
     for task_id in (began.id, job.job_id):

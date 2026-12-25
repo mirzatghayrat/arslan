@@ -11,7 +11,6 @@ vi.mock("react-i18next", () => {
     (opts?.text ? `${key}:${opts.text}` : opts?.reason ? `${key}:${opts.reason}` : key);
   return { useTranslation: () => ({ t, i18n: { resolvedLanguage: "en" } }) };
 });
-vi.mock("../components/EmbeddingSettings", () => ({ default: () => null }));
 vi.mock("../components/settings/DeletionManifestExport", () => ({ default: () => null }));
 vi.mock("../components/settings/CreateBackupButton", () => ({ default: () => null }));
 
@@ -240,8 +239,7 @@ describe("island: +1 practice", () => {
 });
 
 describe("Settings › Memory › learned practices take effect", () => {
-  const base = { providerConfigs: [], embeddingConfigId: "", onEmbeddingConfigIdChange: vi.fn(),
-    retentionDays: 30, onRetentionDaysChange: vi.fn() };
+  const base = { retentionDays: 30, onRetentionDaysChange: vi.fn() };
   it("is on unless turned off and reports changes", () => {
     const onChange = vi.fn();
     const { rerender } = render(<MemoryDataSection {...base} onLearnedPracticesChange={onChange} />);

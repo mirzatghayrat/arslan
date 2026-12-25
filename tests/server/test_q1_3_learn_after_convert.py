@@ -227,8 +227,7 @@ async def test_the_window_cannot_change_a_conversations_switches_while_something
                             lambda cid: [SimpleNamespace(phase="running")] if cid == "c-mac" else [])
     try:
         got = await client.put("/api/v1/conversations/c-mac/context", json={
-            "expected_version": 0, "no_memory": True, "no_learning": True, "temporary": False,
-            "cloud_memory_allowed": False})
+            "expected_version": 0, "no_memory": True, "no_learning": True, "temporary": False})
     finally:
         if lock.locked():
             lock.release()
@@ -244,8 +243,7 @@ async def test_the_window_cannot_switch_learning_on_for_a_quick_question(client,
     await client.post(f"/api/v1/phone/conversations/{Q}/quick")
     row = await _row(client, Q)
     got = await client.put(f"/api/v1/conversations/{Q}/context", json={
-        "expected_version": row.version, "no_memory": False, "no_learning": no_learning, "temporary": False,
-        "cloud_memory_allowed": False})
+        "expected_version": row.version, "no_memory": False, "no_learning": no_learning, "temporary": False})
     assert got.status_code == status, got.text
     if status == 409:
         assert got.json()["detail"]["code"] == "quick_question_learns_nothing"
@@ -266,8 +264,7 @@ async def test_the_window_cannot_switch_learning_on_for_a_phone_conversation_wit
             await db.commit()
         version = (await _row(client, Q)).version
     got = await client.put(f"/api/v1/conversations/{Q}/context", json={
-        "expected_version": version, "no_memory": False, "no_learning": False, "temporary": False,
-        "cloud_memory_allowed": False})
+        "expected_version": version, "no_memory": False, "no_learning": False, "temporary": False})
     assert got.status_code == 409 and got.json()["detail"]["code"] == "quick_question_learns_nothing"
     row = await _row(client, Q)
     if stored_row:
@@ -303,8 +300,7 @@ async def test_the_window_writes_a_conversations_switches_holding_its_lock(clien
     monkeypatch.setattr(background_jobs, "jobs_for", jobs_for)
     try:
         got = await client.put("/api/v1/conversations/c-mac/context", json={
-            "expected_version": 0, "no_memory": False, "no_learning": True, "temporary": False,
-            "cloud_memory_allowed": False})
+            "expected_version": 0, "no_memory": False, "no_learning": True, "temporary": False})
         await seen["turn"]
     finally:
         ws_arslan._turn_locks.pop("c-mac", None)

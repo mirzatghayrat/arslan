@@ -148,28 +148,14 @@ async def test_media_capabilities_are_read_only_and_honest(api):
 async def test_conversation_settings_are_versioned_and_fail_closed(api):
     base = "/api/v1/conversations/new-conversation/context"
     initial = (await api.get(base)).json()
-    assert initial["version"] == 0 and not initial["cloud_memory_allowed"]
+    assert initial["version"] == 0 and not {"cloud_memory_allowed", "allow_sensitive"} & set(initial)      # 0115
     changed = await api.put(base, json={"expected_version": 0, "no_memory": True, "no_learning": True})
     assert changed.status_code == 200 and changed.json()["version"] == 1
     assert changed.json()["no_memory"] and changed.json()["no_learning"]
-    stale = await api.put(base, json={"expected_version": 0, "cloud_memory_allowed": True})
+    stale = await api.put(base, json={"expected_version": 0, "no_learning": True})
     assert stale.status_code == 409
     missing = await api.put(base, json={"expected_version": 1, "project_id": "missing"})
     assert missing.status_code == 404
-
-
-async def test_revocation_excludes_older_runs_without_regranting_them(api, execution_db):
-    from server.db.models import Run
-    async with execution_db() as db:
-        run = Run(conversation_id="revoke", user_message="Private", no_learning=False)
-        db.add(run)
-        await db.commit()
-        identity = run.id
-    path = "/api/v1/conversations/revoke/context"
-    assert (await api.put(path, json={"expected_version": 0, "no_learning": True})).status_code == 200
-    assert (await api.put(path, json={"expected_version": 1, "cloud_memory_allowed": True})).status_code == 200
-    async with execution_db() as db:
-        assert (await db.get(Run, identity)).no_learning
 
 
 async def test_proposal_pages_have_stable_order(api, execution_db):
@@ -193,9 +179,14 @@ async def test_temporary_setting_cannot_be_relabelled_as_saved(api):
     assert response.status_code == 409
 
 
-async def test_project_cannot_reference_nonexistent_collection(api):
-    response = await api.post("/api/v1/projects", json={"name": "Broken", "collection_ids": [99999]})
+async def test_a_project_body_that_carries_collections_is_refused(api):
+    """#1378: a project holds materials, each put in by itself; a whole type can't come in by the old field."""
+    response = await api.post("/api/v1/projects", json={"name": "Broken", "collection_ids": []})
     assert response.status_code == 422
+    row = (await api.post("/api/v1/projects", json={"name": "A"})).json()
+    assert "collection_ids" not in row
+    edit = {"expected_version": 1, "project": {"name": "A", "collection_ids": [1]}}
+    assert (await api.put(f"/api/v1/projects/{row['id']}", json=edit)).status_code == 422
 
 
 async def test_projects_use_stable_ids_and_optimistic_versions(api):

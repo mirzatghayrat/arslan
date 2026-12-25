@@ -3,7 +3,6 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("../components/EmbeddingSettings", () => ({ default: () => null }));
 vi.mock("../components/settings/DeletionManifestExport", () => ({ default: () => null }));
 vi.mock("../components/settings/CreateBackupButton", () => ({ default: () => null }));
 
@@ -13,8 +12,7 @@ import { FIELD_HOMES } from "../components/settings/sectionRegistry";
 afterEach(() => cleanup());
 
 describe("Remember me and use it in conversations", () => {
-  const base = { providerConfigs: [], embeddingConfigId: "", onEmbeddingConfigIdChange: vi.fn(),
-    retentionDays: 30, onRetentionDaysChange: vi.fn() };
+  const base = { retentionDays: 30, onRetentionDaysChange: vi.fn() };
 
   it("is on unless turned off and reports changes", () => {
     const onChange = vi.fn();
