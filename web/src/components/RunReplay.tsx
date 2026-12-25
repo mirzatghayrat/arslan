@@ -14,7 +14,7 @@ import { fmtDuration } from "../lib/process";
 type TFn = (key: string, opts?: Record<string, unknown>) => string;
 
 /** Human-readable md export of a run — KPIs, steps, prompt/kb. */
-/** The run as Markdown, for the inspector's 「诊断」 export (INB7-c4a) and this replay's own. */
+/** The run as Markdown, for this dialog's export. */
 export function buildRunMarkdown(run: UiRun, t: TFn): string {
   const lines: string[] = [];
   lines.push(`# Run #${run.id}${run.spawnName ? ` · ${run.spawnName}` : ""}`);

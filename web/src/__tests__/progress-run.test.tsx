@@ -40,7 +40,7 @@ const moment = (one: ProgressMoment) => { show(task({ moments: [one], moments_to
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date("2026-12-22T10:00:00Z"), toFake: ["Date"] });
   await i18n.changeLanguage("en");
-  useActivityStore.setState({ pickedRunId: null, pickedRun: null, scroll: {} });
+  useActivityStore.setState({ pickedRunId: null, scroll: {} });
   runProcess.mockResolvedValue({ run_id: 5, status: "completed", entries: [] });
 });
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
@@ -222,7 +222,7 @@ describe("the page", () => {
   });
 
   it("opens the task a reply's link picked, and a file it made in its conversation's reader", async () => {
-    useActivityStore.getState().showRun(5);
+    useActivityStore.getState().setPickedRun(5);
     const open = vi.fn();
     render(<ActivityView waiting={waiting} onOpenConversation={open} />);
     fireEvent.click(await screen.findByRole("button", { name: "Open report.md" }));
@@ -240,13 +240,11 @@ describe("the page", () => {
     expect(await screen.findByTestId("also-waiting-s-7")).toHaveTextContent("Morning mail");
   });
 
-  it("keeps the two records at its foot, read only when opened, and the old page behind a link", async () => {
+  it("keeps the two records at its foot, read only when opened, and nothing below them", async () => {
     render(<ActivityView waiting={waiting} />);
     await screen.findByTestId("progress-row-5");
     expect(screen.getByTestId("activity-hands-records")).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByTestId("activity-judgment-records")).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(screen.getByTestId("progress-swap"));
-    expect(await screen.findByTestId("usage-card")).toBeInTheDocument();
-    expect(screen.queryByTestId("progress-list")).toBeNull();
+    expect(screen.queryByTestId("progress-swap"), "the page before v0.1.68 is gone").toBeNull();
   });
 });

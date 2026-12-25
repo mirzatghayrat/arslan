@@ -152,9 +152,6 @@ const TEXTS: Record<string, Six> = {
   about: ["about {{text}}", "约 {{text}}", "約 {{text}}", "unos {{text}}", "etwa {{text}}", "environ {{text}}"],
   helperCalls_one: ["{{count}} helper call (title, memory, checks): {{usd}}", "{{count}} 次辅助调用（起标题、记忆、检查）：{{usd}}", "補助呼び出し {{count}} 回（タイトル、記憶、確認）：{{usd}}", "{{count}} llamada auxiliar (título, memoria, comprobaciones): {{usd}}", "{{count}} Hilfsaufruf (Titel, Gedächtnis, Prüfungen): {{usd}}", "{{count}} appel auxiliaire (titre, mémoire, vérifications) : {{usd}}"],
   helperCalls_other: ["{{count}} helper calls (title, memory, checks): {{usd}}", "{{count}} 次辅助调用（起标题、记忆、检查）：{{usd}}", "補助呼び出し {{count}} 回（タイトル、記憶、確認）：{{usd}}", "{{count}} llamadas auxiliares (título, memoria, comprobaciones): {{usd}}", "{{count}} Hilfsaufrufe (Titel, Gedächtnis, Prüfungen): {{usd}}", "{{count}} appels auxiliaires (titre, mémoire, vérifications) : {{usd}}"],
-
-  previousPage: ["Show the previous version of this page", "看这个页面原来的样子", "このページの以前の表示", "Ver la versión anterior de esta página", "Vorherige Fassung dieser Seite zeigen", "Voir l’ancienne version de cette page"],
-  newPage: ["Back to the new page", "回到新页面", "新しいページに戻る", "Volver a la página nueva", "Zurück zur neuen Seite", "Revenir à la nouvelle page"],
 };
 
 const pick = (at: number) => Object.fromEntries(Object.entries(TEXTS).map(([key, six]) => [key, six[at]]));

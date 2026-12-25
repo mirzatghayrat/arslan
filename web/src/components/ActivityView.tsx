@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { api } from "../api/client";
 import type { StoredArtifact } from "../api/client.types";
 import type { ProgressDays } from "../api/progress.types";
 import { useProgressList, useProgressRun, type ProgressListView } from "../hooks/useProgress";
@@ -8,31 +9,27 @@ import type { WaitingView } from "../hooks/useWaiting";
 import { openSection } from "../lib/sections";
 import { useActivityStore } from "../stores/activityStore";
 import { useWorkbench } from "../stores/workbenchStore";
-import { useTaskNames, type NeedsProps } from "./activity/NeedsPanel";
 import HandsTraceCard from "./HandsTraceCard";
 import JudgmentsCard from "./JudgmentsCard";
-import PreviousProgress from "./PreviousProgress";
 import ProgressList, { type Only } from "./progress/ProgressList";
 import ProgressRun from "./progress/ProgressRun";
 import { Waits } from "./progress/parts";
 
-type Props = { waiting: WaitingView } & Omit<NeedsProps, "waiting">;
+/** What the page needs to name and open what waits on you: the conversations and projects the app already holds, and how it opens
+ *  each. A scheduled task opens on the Scheduled page. */
+interface Props {
+  waiting: WaitingView;
+  threads?: { id: string; title: string }[];
+  projects?: { id: string; name: string }[];
+  onOpenConversation?: (id: string) => void;
+  onOpenProject?: (id: string) => void;
+}
 
 /**
  * Progress (docs/specs/2026-12-22-progress-page.md): the tasks of the last days, or one of them, never both. Which one is the store's
  * `pickedRunId`, so a reply's "see this turn in Progress" and a scheduled run open here too, and leaving the page keeps it.
  */
 export default function ActivityView(props: Props) {
-  const { t } = useTranslation();
-  // DELETE-BY: v0.1.69, with PreviousProgress.
-  const [previous, setPrevious] = useState(false);
-  const swap = <button type="button" data-testid="progress-swap" onClick={() => setPrevious(!previous)}
-    className="text-[12px] text-muted-foreground hover:text-foreground">{t(previous ? "progressPage.newPage" : "progressPage.previousPage")}</button>;
-  return previous ? <div className="flex h-full min-h-0 flex-1 flex-col"><div className="px-6 pt-4">{swap}</div><PreviousProgress {...props} /></div>
-    : <Page {...props} foot={swap} />;
-}
-
-function Page({ foot, ...props }: Props & { foot: ReactNode }) {
   const { t } = useTranslation();
   const { onOpenConversation } = props;
   const picked = useActivityStore((s) => s.pickedRunId);
@@ -71,7 +68,6 @@ function Page({ foot, ...props }: Props & { foot: ReactNode }) {
           <div className="mx-auto w-full max-w-[720px] space-y-2 px-7 pb-12">
             <FootRecord title={t("activityPage.handsRecords")} testId="activity-hands-records"><HandsTraceCard embedded /></FootRecord>
             <FootRecord title={t("activityPage.judgmentRecords")} testId="activity-judgment-records"><JudgmentsCard embedded /></FootRecord>
-            {foot}
           </div>
         </>}
     </div>
@@ -110,4 +106,19 @@ function FootRecord({ title, testId, children }: { title: string; testId: string
       {open && <div className="mt-3">{children}</div>}
     </section>
   );
+}
+
+/** The scheduled tasks' names, read when the tasks that wait change (the page holds no list of them), keyed on their sorted ids so
+ *  one that starts to wait is named too (#633 review, 1) and the same tasks in another order read nothing. A failed read leaves
+ *  them unnamed. */
+function useTaskNames(waitingIds: string): Record<number, string> {
+  const [names, setNames] = useState<Record<number, string>>({});
+  useEffect(() => {
+    if (!waitingIds) return;
+    let alive = true;
+    api.listScheduledTasks().then((all) => { if (alive) setNames(Object.fromEntries(all.map((task) => [task.id, task.name]))); })
+      .catch(() => { /* named by what it is */ });
+    return () => { alive = false; };
+  }, [waitingIds]);
+  return names;
 }

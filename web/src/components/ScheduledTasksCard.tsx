@@ -16,8 +16,8 @@ import { VERBATIM } from "./ComposerInput";
 
 /**
  * S3-M4 Diagnostics 定时任务卡 — list + create/edit form + execution history.
- * Follows the UsageCard section idiom (usage-card head + diag-table). History
- * rows open their run via onOpenRun (the Scheduled page opens it on Progress, picked in the inspector).
+ * A section with a head and a table (usage-card head + diag-table). History
+ * rows open their run via onOpenRun (the Scheduled page opens it on Progress).
  *
  * Honesty rules mirrored from the backend:
  * - last_outcome == null means "no runs yet" OR "in flight" — render "—",
@@ -299,7 +299,7 @@ function TaskForm({
 
 // ── the card ───────────────────────────────────────────────────────────────────
 interface Props {
-  /** Open a run (the Scheduled page opens it on Progress, picked in the inspector). */
+  /** Open a run (the Scheduled page opens it on Progress). */
   onOpenRun?: (runId: number) => void;
   /** INB3: a dot on the task's row when it needs a look (the Scheduled page decides): red when it failed or paused itself. */
   attention?: (task: ScheduledTaskDto) => "failing" | "look" | null;
