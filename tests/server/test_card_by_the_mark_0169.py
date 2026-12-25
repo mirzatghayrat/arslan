@@ -136,14 +136,13 @@ async def test_the_turn_counts_where_its_conversation_read_nothing(execution_db)
 
 
 async def test_another_card_says_no_where_there_is_no_mark_and_nothing_where_there_is(execution_db):
-    request = permissions.Request(kind="app", target="com.apple.Notes", title="Work in Notes?", extra={"app": "Notes", KEY: True})
-    with _clean():
-        await _decide(request)
-    with _read_a_page():
-        await _decide(request, _Asker(approve=False))
-    with _clean():                      # the turn is clean, its conversation isn't
-        await _decide(request, _Asker(approve=False))
-    assert await _rows(execution_db) == [False, None, None]
+    asker = _Asker(approve=False)
+    for turn, app in ((_clean, "com.example.one"), (_read_a_page, "com.example.two"),
+                      (_clean, "com.example.three")):                   # the third turn is clean, its conversation isn't
+        with turn():
+            await _decide(permissions.Request(kind="app", target=app, title="Work in it?", extra={"app": app, KEY: True}),
+                          asker)
+    assert len(asker.frames) == 3 and await _rows(execution_db) == [False, None, None]
 
 
 async def test_with_no_mark_the_row_says_no_whatever_the_request_said(execution_db):
