@@ -106,7 +106,8 @@ async def test_either_lane_may_bring_its_migration_first(tmp_path):
     """0115 is another lane's: a database that ran 0116 takes it later, and one that ran it takes 0116."""
     def fake(connection):
         connection.exec_driver_sql("CREATE TABLE IF NOT EXISTS another_lane (id INTEGER PRIMARY KEY)")
-    ours = list(runner.MIGRATIONS)
+    registered = list(runner.MIGRATIONS)
+    ours = [one for one in registered if one[0] <= "0116" and one[0] != "0115"]
     both = sorted([*ours, ("0115", fake)], key=lambda one: one[0])
     without = [one for one in both if one[0] != "0116"]
     for first in (ours, without):
@@ -127,7 +128,7 @@ async def test_either_lane_may_bring_its_migration_first(tmp_path):
                 assert applied == ["0115" if first is ours else "0116"]
                 assert {"app_events", "another_lane"} <= have
         finally:
-            runner.MIGRATIONS[:] = ours
+            runner.MIGRATIONS[:] = registered
             engine.dispose()
 
 
