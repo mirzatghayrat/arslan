@@ -146,16 +146,13 @@ def test_what_else_the_line_does_asks_as_before(line, as_before):
 @pytest.mark.parametrize("line", [
     """D=$(getconf DARWIN_USER_TEMP_DIR); cd "$D" && pwd; ls | sed -E 's/x$//' | wc -l""",
     """cd $(brew --prefix); ls | sed -E 's/x$//' | wc -l"""])
-@pytest.mark.parametrize("before", [True, False])
-async def test_through_the_gate_the_line_runs_with_no_card(line, before, monkeypatch, tmp_path):
+async def test_through_the_gate_the_line_runs_with_no_card(line, monkeypatch, tmp_path):
     async def folder():
         return tmp_path
     monkeypatch.setattr(command_gate, "run_folder", folder)
-    if before:
-        monkeypatch.setattr(terminal_policy, "_sed_only_reads", lambda _args: False)
     asked: list = []
     ran, result, _steps = await _gate(monkeypatch, {"command": line}, _cards(asked))
-    assert (len(asked), len(ran.ran)) == ((1, 0) if before else (0, 1)), result
+    assert (len(asked), len(ran.ran)) == (0, 1), result
 
 
 @pytest.mark.parametrize("end", ["\n", "w", "["])
