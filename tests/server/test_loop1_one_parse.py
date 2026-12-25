@@ -25,14 +25,16 @@ def _counted_reads(monkeypatch) -> list[str]:
                                      "python3 report.py", "ls; 'git' push; echo `x`"])
 def test_a_command_is_parsed_once_for_every_reader(monkeypatch, command):
     """Inside and outside the sandbox. Before d2 an understood command was read twice: once for the named rules and
-    once to say it was understood. Since d2b the card's reading reads the same pass."""
+    once to say it was understood. Since d2b the card's reading reads the same pass. Only a command the reader stops in
+    has one more pass, over its shorter copy."""
     passes = _counted_reads(monkeypatch)
     for outside in (False, True):
         tp.assess(command, outside=outside)
         tp.ask_rules(command, outside=outside)
         tp.risk_grade(command, outside=outside)
         card_purpose.summarize(command)
-    assert passes == [command]
+    copy = tp.shell_copy.without_data(command)
+    assert passes == [command] + ([copy] if "`" in command else [])
 
 
 @pytest.mark.parametrize("command, verdict", [

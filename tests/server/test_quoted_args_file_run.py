@@ -256,8 +256,9 @@ def test_multiple_rebuilt_commands_keep_all_ask_rules():
 def test_rebuilt_text_obeys_the_existing_blank_run_limit():
     command = "git " + shlex.quote(" " * 100 + "push")
     started = time.thread_time()
-    assert tp.assess(command).rule == "unreadable"
+    assert tp.assess(command).rule == "git-push"
     assert time.thread_time() - started < 1.0
+    assert tp.ask_rules(command) == {"git-push", "unreadable"}
     assert tp._command_words(command) == (("git", " " * 100 + "push"),)
 
 
