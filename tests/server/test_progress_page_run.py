@@ -117,6 +117,22 @@ async def test_the_bar_says_what_waited_and_what_failed(world):
         (utc(_at(20)), utc(_at(30)), None, "brew install jq"), (utc(_at(25)), utc(_at(40)), "sub-1", "brew install jq")]
 
 
+async def test_the_bar_still_says_what_waited_when_the_ledgers_rows_are_gone(world):
+    """Deleted with their conversation, or past the ledger's ninety days: the steps have what their cards waited, from the
+    step's start. A part with rows goes by them."""
+    root = await world.run(minutes=2)
+    sub = await world.sub("sub-1", "c", 0, started_by=root)
+    await _step(world, root, 20, card_wait_ms=10_000)
+    await _step(world, sub, 25, card_wait_ms=15_000)                       # 25 to 40: at once with the other
+    await _step(world, root, 50)
+    await _step(world, root, 110, card_wait_ms=30_000)                     # cut at the end
+    assert (await _get(world, root))["time"] == {
+        "total_ms": 120_000, "working_ms": 90_000, "waiting_ms": 30_000,
+        "waits": [{"from_ms": 20_000, "to_ms": 40_000}, {"from_ms": 110_000, "to_ms": 120_000}], "failures": []}
+    await _asked(world, root, 32, wait_ms=9_000)                           # 23 to 32
+    assert (await _get(world, root))["time"]["waits"] == [{"from_ms": 23_000, "to_ms": 40_000}]
+
+
 async def test_failures_in_a_row_are_one_moment_and_a_refused_card_is_not_one(world):
     root = await world.run()
     for at in (1, 3):

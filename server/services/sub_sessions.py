@@ -642,6 +642,11 @@ def is_deleted(conversation_id: str, row: ConversationContext | None) -> bool:
     return conversation_id in _deleted or (row is not None and row.kind == DELETED)
 
 
+def tombstones():
+    """The ids of the conversations whose delete was committed, for a statement that leaves them out or clears them."""
+    return select(ConversationContext.id).where(ConversationContext.kind == DELETED)
+
+
 async def tombstone(db, ids) -> int:
     """DELETE /conversations/{id}, in its transaction: each of these conversations' context rows becomes a tombstone
     (kind DELETED, the strictest values, no project, pin, parent, state or learning mark), one written where none

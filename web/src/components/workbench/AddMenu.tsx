@@ -4,8 +4,8 @@ import { Folder, Globe, MessageCircle, Plus } from "lucide-react";
 import { useDismissable } from "../../hooks/useDismissable";
 import { useWorkbench } from "../../stores/workbenchStore";
 
-/** "+": what can be opened beside the conversation. A side chat is not offered where none can be made (`onSide` missing). */
-export default function AddMenu({ onSide, starting }: { onSide?: () => void; starting: boolean }) {
+/** "+": what can be opened beside the conversation. A side chat is not offered where none can be made (`onSide` missing). `folder` is what the working folder is called. */
+export default function AddMenu({ folder, onSide, starting }: { folder: string; onSide?: () => void; starting: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const { anchorRef, floatingRef } = useDismissable<HTMLButtonElement, HTMLDivElement>(open, () => setOpen(false));
@@ -13,7 +13,7 @@ export default function AddMenu({ onSide, starting }: { onSide?: () => void; sta
   const items = [
     ...(onSide ? [{ id: "side", Icon: MessageCircle, name: t("sideChat.new"), run: onSide, off: starting }] : []),
     { id: "browser", Icon: Globe, name: t("workbench.browser"), run: () => show("browser") },
-    { id: "files", Icon: Folder, name: t("workbench.folder"), run: () => show("files") },
+    { id: "files", Icon: Folder, name: folder, run: () => show("files") },
   ];
   return <span className="relative">
     <button ref={anchorRef} type="button" aria-label={t("workbench.add")} title={t("workbench.add")} aria-haspopup="menu" aria-expanded={open}

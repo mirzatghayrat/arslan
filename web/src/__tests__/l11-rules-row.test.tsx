@@ -11,18 +11,16 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k),
     i18n: { resolvedLanguage: "en", language: "en" } }),
 }));
-const { files, jobsApi, mcp, client, conv, toast } = vi.hoisted(() => ({
+const { files, jobsApi, client, conv, toast } = vi.hoisted(() => ({
   files: { list: vi.fn(), read: vi.fn(), stat: vi.fn(), open: vi.fn(), reveal: vi.fn(), home: vi.fn(), conversationFiles: vi.fn(),
     changes: vi.fn() },
   jobsApi: { list: vi.fn(), stop: vi.fn() },
-  mcp: { listMcpServers: vi.fn(), reconnectMcpServer: vi.fn() },
   client: { fetchProviderModels: vi.fn(), updateProviderConfig: vi.fn(), api: { runCheckpoint: vi.fn(), undoTurn: vi.fn() } },
   conv: { get: vi.fn(), set: vi.fn(), clear: vi.fn() },
   toast: vi.fn(),
 }));
 vi.mock("../api/files", () => ({ filesApi: files }));
 vi.mock("../api/tasks", () => ({ backgroundJobsApi: jobsApi }));
-vi.mock("../api/mcp", () => mcp);
 vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), ...client }));
 vi.mock("../api/conversationModel", () => ({ conversationModelApi: conv }));
 vi.mock("../components/BrowserReader", () => ({ default: () => <div /> }));
@@ -47,7 +45,6 @@ beforeEach(() => {
   files.conversationFiles.mockResolvedValue({ files: [] });
   files.changes.mockResolvedValue({ turns: [] });
   jobsApi.list.mockResolvedValue({ jobs: [] });
-  mcp.listMcpServers.mockResolvedValue([]);
   conv.get.mockResolvedValue({ choice: null });
   toast.mockClear();
 });
@@ -64,8 +61,8 @@ describe("no rules card", () => {
       { file: FILE, text: "- 24-hour\n", added: [{ lesson_id: 7, line: "24-hour" }] } as never] });
     useWorkbench.getState().show("overview");
     render(<Workbench conversationId="c1" taskId={null} temporary={false} />);
-    const row = await screen.findByTestId("overview-rules");
-    fireEvent.click(within(row).getByTestId("overview-rules-toggle"));
+    fireEvent.click(await screen.findByTestId("overview-rules"));
+    const row = screen.getByTestId("foot-rules");
     expect(within(row).getAllByTestId("overview-rules-file")).toHaveLength(1);
     expect(within(row).queryByTestId("overview-rules-added")).toBeNull();
     expect(within(row).queryByRole("button", { name: "workbench.ruleRemove" })).toBeNull();
@@ -80,11 +77,15 @@ describe("Overview's row", () => {
       { file: "~/Projects/AGENTS.md", text: "outer" }, { file: FILE, text: "inner" }] });
     useWorkbench.getState().show("overview");
     mount();
-    const row = await screen.findByTestId("overview-rules");
-    expect(row).toHaveTextContent('workbench.rulesRow:{"count":2}');
-    fireEvent.click(within(row).getByTestId("overview-rules-toggle"));
-    expect(row).toHaveTextContent("workbench.rulesNote");
-    fireEvent.click(within(row).getByRole("button", { name: new RegExp(FILE.replace(/[.~/]/g, "\\$&")) }));
+    const button = await screen.findByTestId("overview-rules");
+    expect(button).toHaveTextContent('panelHome.rules:{"count":2}');
+    fireEvent.click(button);
+    const row = screen.getByTestId("foot-rules");
+    expect(row).toHaveTextContent("panelHome.rulesNote");
+    const [outer, inner] = within(row).getAllByRole("button");
+    expect(outer).toHaveTextContent("Projects");                                    // the folder, then its file's name
+    expect(outer).toHaveTextContent("AGENTS.md");
+    fireEvent.click(inner);
     expect(useWorkbench.getState().reader).toEqual({ kind: "text", name: FILE, text: "inner" });
   });
 
@@ -93,11 +94,12 @@ describe("Overview's row", () => {
       { file: `~/Pro${RLO}jects/AGENTS.md`, text: "x" }] });
     useWorkbench.getState().show("overview");
     mount();
-    const row = await screen.findByTestId("overview-rules");
-    fireEvent.click(within(row).getByTestId("overview-rules-toggle"));
+    fireEvent.click(await screen.findByTestId("overview-rules"));
+    const row = screen.getByTestId("foot-rules");
     const file = within(row).getByTestId("overview-rules-file");
     expect(file.textContent).not.toMatch(REORDER);
-    expect(file.textContent).toContain(`${FSI}~/Projects/AGENTS.md${PDI}`);
+    expect(file.textContent).toContain(`${FSI}Projects${PDI}`);
+    expect(within(file).getByRole("button").title).toBe(`${FSI}~/Projects/AGENTS.md${PDI}`);
   });
 
   it("switched off says so; with no rules files there is no row", async () => {

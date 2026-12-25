@@ -2,9 +2,12 @@
 docs/specs/2026-12-23-slow-commands.md): its card and its action have one row each, of the run that asked, also when it
 ends after its turn."""
 import pytest
+from sqlalchemy import select
 
+from server.api import conversations
 from server.db import session as db_session
 from server.db.companion_models import ConversationContext
+from server.db.models import AppEvent
 from server.orchestrator import memory
 from server.services import (app_events, background_tasks, command_confirm, host_run, permissions, personal_context,
                              sandbox_proxy)
@@ -70,6 +73,27 @@ async def test_what_is_handed_back_has_one_row_a_step_with_its_run(adding, check
     for n in range(len(calls)):
         await _ended(f"b{n + 1}")
     assert await _rows() == expected
+
+
+async def test_a_delete_takes_the_rows_of_what_still_runs(adding, check, monkeypatch):  # noqa: F811
+    async def port():
+        return 1
+    monkeypatch.setattr(sandbox_proxy, "port", port)
+    await app_events.start()
+    await _reply(adding, [("run_command", {"command": "sleep 30"} | OUTSIDE), PROPOSE,
+                          ("verify", check("sleep 30") | {"network": True, "why": "It loads a page."})])
+    assert [row[1] for row in await _rows()] == ["outside", "capability", "network"]
+    going = [background_tasks.get(f"b{n}") for n in (1, 2, 3)]
+    assert {task.state for task in going} == {"running"}
+    async with db_session.AsyncSessionLocal() as db:
+        await conversations.delete_conversation(CONV, db=db)
+    assert await _rows() == [] and not {task.state for task in going}.intersection(background_tasks.ACTIVE)
+    for task in going:
+        await _ended(task.id)
+    background_tasks.boot_sweep()
+    assert await _rows() == []
+    async with db_session.AsyncSessionLocal() as db:
+        assert set((await db.scalars(select(AppEvent.conversation_id))).all()) == {None}
 
 
 async def test_the_site_card_of_a_handed_back_command_is_of_the_run_that_read_its_end(adding):  # noqa: F811

@@ -332,7 +332,8 @@ _alone: dict[str, Task] = {}
 ALONE = {"git_config": "it may change the repository's settings",
          "unread": "Arslan can't fully read it",
          "app_data": "an app's private folder is open to it"}
-#: What starts nothing, so it goes on beside such a command: waiting for it, reading files, Arslan's own state.
+#: What starts nothing such a command could reach, so it goes on beside it: waiting for it, reading files (a document's
+#: sandboxed process gets its bytes and opens no file of his), Arslan's own state.
 STARTS_NOTHING = frozenset({"process", "read_file", "list_dir", "my_status", "background_status", "update_plan",
                             "ask_user_choice", "find_tools"})
 #: What starts beside a command Arslan can't read, and beside no other kind: none of these makes Arslan open a port. A

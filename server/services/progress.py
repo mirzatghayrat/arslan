@@ -4,7 +4,7 @@ The INB card's one function: the badge reads it now, and INB7's brief ("要你�
 never a count of their own. A unit is a conversation, a project or a scheduled task, never a row:
 - a conversation waits when it has a card to approve, something it could not ask while you were away that is newer than your last
   look at it (Q8, approved with the INB5 board on 2026-10-31: opening it is "handled"; the entry stays listed until it expires),
-  a job's 👀 open and newer than your last look (INB9-a), or an open "the job stopped" reminder. Only conversations that still exist count (a deleted one keeps its ledger rows and
+  a job's 👀 open and newer than your last look (INB9-a), or an open "the job stopped" reminder. Only conversations that still exist count (a deleted one keeps its
   reminders; #590 review F2), except a pending card, which is live by definition;
 - a conversation in an active project counts as its project. One in an archived project counts by itself: that project has no
   row in the sidebar, where its conversations are listed under 「最近」 (#590 review F3c). INB5b makes the sidebar show every project

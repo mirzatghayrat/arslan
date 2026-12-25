@@ -91,13 +91,14 @@ def note(kind: str, *, word: str | None = None, conversation_id: str | None = No
 
 
 async def _add(db, **row) -> bool:
-    db.add(AppEvent(**row))
-    await db.commit()
-    # Its conversation's delete takes its rows; one written while or after that goes too.
+    # Its conversation's delete takes its rows; one written while or after that goes too (`permission_store.record`).
     from server.services import sub_sessions
-    if row.get("conversation_id") and sub_sessions.deleted(row["conversation_id"]):
-        await db.execute(delete(AppEvent).where(AppEvent.conversation_id == row["conversation_id"]))
-        await db.commit()
+    event = AppEvent(**row)
+    db.add(event)
+    await db.flush()
+    await db.execute(delete(AppEvent).where(AppEvent.id == event.id, AppEvent.conversation_id.in_(sub_sessions.tombstones()))
+                     .execution_options(synchronize_session=False))
+    await db.commit()
     return True
 
 

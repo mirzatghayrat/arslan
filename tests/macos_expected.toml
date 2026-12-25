@@ -699,6 +699,13 @@ markers = 8
 cases = 18
 xfail = 0
 
+# v0.1.69: read_file's document child on real seatbelt (the same text attached and read: 6 cases; slow, stopped, too large
+# in memory, damaged; nothing fetched, written, started or looked up; its answers checked). Counted on a Mac of our own.
+["server/test_read_documents.py"]
+markers = 28
+cases = 38
+xfail = 0
+
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
 # tests (an image and a text file each) run on both platforms; the macOS job runs them against O_NOFOLLOW_ANY and
 # F_GETPATH. An image in ~/.ARSLAN is Arslan's data only on a volume that folds letter case.
@@ -854,6 +861,12 @@ xfail = 0
 ["server/test_trash_closed_1162.py"]
 markers = 2
 cases = 10
+xfail = 0
+
+# Undo works in the folder the turn was saved in, with a real sandboxed command (1). Counted on a Mac; the macOS job confirms.
+["server/test_undo_linked_above.py"]
+markers = 1
+cases = 1
 xfail = 0
 
 # v0.1.68: the name the disk has for a file is read on macOS only.
