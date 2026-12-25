@@ -15,7 +15,6 @@ SHOWS = "shows it to the user, or counts it"
 GIVES = "gives it to a model as the message it is"
 SAME = "looks for the same words again, whoever wrote them"
 FILES = "takes its files' lines, not its words"
-NOTES = "the notes: all he sent but its files' lines, however it came in"
 ELSEWHERE = {
     "api/conversations.py conversation_list": SHOWS,
     "api/desktop.py _under_commanders": SHOWS,
@@ -29,21 +28,17 @@ ELSEWHERE = {
     "orchestrator/memory.py _replayed": GIVES,
     "orchestrator/memory.py add_message": "stores it",
     "orchestrator/memory.py assemble_working_context": GIVES,
+    "orchestrator/memory.py came_in_before": SAME,
     "orchestrator/memory.py maybe_compact": GIVES,
     "services/conversation_search.py search": GIVES,
-    "services/memory_import.py _this_turns_message": NOTES,
-    "services/memory_repository.py _own": NOTES,
-    "services/memory_repository.py _said_at": NOTES,
     "services/phone_reads.py describe": SHOWS,
     "services/progress.py _titles": GIVES,
     "services/progress_page.py _first_words": SHOWS,
     "services/run_redact.py _erase_told": SAME,
-    "services/skill_forge.py _conversation_read_outside": "looks for the marks Arslan put in it",
+    "services/skill_forge.py conversation_read_outside": "looks for the marks Arslan put in it",
     "services/task_service.py _asked_in": FILES,
     "services/task_service.py resume_turn": "the task's own instruction again, and its files' lines",
     "services/titler.py _with_pictures": FILES,
-    "services/turn_facts.py _to_read": NOTES,
-    "services/turn_facts.py extract": NOTES,
     "services/turn_facts.py own_words": SAME,
     "services/turn_facts.py _around_the_deletes": SAME,
     "services/turn_failures.py _ended": SAME,
@@ -114,5 +109,6 @@ def test_every_place_that_takes_a_message_as_his_words_goes_through_the_one_func
                      for name, through in places(path.read_text(encoding="utf-8")).items()}
     beside = {name for name, through in seen.items() if not through}
     assert beside == set(ELSEWHERE), sorted(beside ^ set(ELSEWHERE))
-    assert {"services/net_policy.py _named", "services/project_evidence.py check_said"} <= {
+    assert {"services/net_policy.py _named", "services/project_evidence.py check_said", "services/memory_repository.py _asked_with",
+            "services/memory_import.py _this_turns_message", "services/turn_facts.py _to_read"} <= {
         name for name, through in seen.items() if through}

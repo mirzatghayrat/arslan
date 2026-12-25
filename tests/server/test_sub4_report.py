@@ -22,7 +22,7 @@ from sqlalchemy import select
 from arslan.execution_budget import charge_usd, model_request
 from arslan.execution_checkpoint import save
 from arslan.models import LLMResponse
-from server.db.models import ArslanMessage, MemoryEntry
+from server.db.models import ArslanMessage, MemoryRevision
 from server.orchestrator import arslan as arslan_mod, untrusted
 from server.registry import executors
 from server.services import (approvals, background_jobs, personal_context as pc, project_evidence, run_registry,
@@ -273,8 +273,8 @@ async def test_a_report_from_a_child_that_read_outside_content_starts_the_summar
     await _wait(_settled)
     assert {job.goal: job.external_seen for job in _children()} == {OUTLINE: child_reads_page, COVER: False}
     async with runs() as db:
-        statuses = list((await db.scalars(select(MemoryEntry.status))).all())
-    assert statuses == (["proposed"] if child_reads_page else ["active"])
+        origins = list((await db.scalars(select(MemoryRevision.origin))).all())
+    assert origins == (["read"] if child_reads_page else ["arslan"])
     cards = _cards(shown)
     assert [c.get("perm_kind") for c in cards] == (["network"] if child_reads_page else [])
     assert all(c.get("sub_session") is None for c in cards)       # the commander's own card, as for any job
@@ -300,8 +300,8 @@ async def test_the_flag_is_carried_up_two_levels(runs, monkeypatch, grandchild_r
     [inner, outer] = sorted(_summaries(), key=lambda job: job.started_at)
     assert inner.external_seen is grandchild_reads_page
     async with runs() as db:
-        statuses = list((await db.scalars(select(MemoryEntry.status))).all())
-    assert statuses == (["proposed"] if grandchild_reads_page else ["active"])
+        origins = list((await db.scalars(select(MemoryRevision.origin))).all())
+    assert origins == (["read"] if grandchild_reads_page else ["arslan"])
 
 
 async def test_a_sub_session_nobody_can_vouch_for_counts_as_having_read_outside_content(runs, monkeypatch):
@@ -318,7 +318,7 @@ async def test_a_sub_session_nobody_can_vouch_for_counts_as_having_read_outside_
     await _wait(_settled)
     assert (child.outcome, child.external_seen) == ("stopped", None)
     async with runs() as db:
-        assert list((await db.scalars(select(MemoryEntry.status))).all()) == ["proposed"]
+        assert list((await db.scalars(select(MemoryRevision.origin))).all()) == ["read"]
     assert _cards(shown) == []
 
 

@@ -920,7 +920,8 @@ async def _named(conversation_id: str | None) -> _Named:
             brief = _brief_id(conversation_id, (row.id for row in rows))
             # nothing in one points to a text that is there already: where its sites are from is told by this alone
             back = [_Named(pasted=frozenset(_brought(row.content))) for row in rows if row.source == BACK_SOURCE]
-            sent = [(row.id, (row.content, row.came_in, row.pasted_at))
+            # one of the iPhone's sent again from the window doesn't say either (`memory.came_in_before`)
+            sent = [(row.id, (row.content, None if row.came_in == "phone" else row.came_in, row.pasted_at))
                     for row in rows if row.source != BACK_SOURCE and (
                         row.id != brief and row.source != sub_sessions.BRIEF_SOURCE
                         and not row.content.startswith(untrusted.USER_FRAMES))]

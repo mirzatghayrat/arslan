@@ -51,7 +51,7 @@ async def _said(db, text, cid=CID, role="user", run_id=None):
     """The row a turn stores; its id is what the turn's context names (`task_context.source_message`). A steer is a
     user's row with its run's id."""
     async with db() as session:
-        row = ArslanMessage(conversation_id=cid, role=role, content=text, run_id=run_id)
+        row = ArslanMessage(conversation_id=cid, role=role, content=text, run_id=run_id, came_in="typed")
         session.add(row)
         await session.commit()
         return row.id
@@ -655,7 +655,7 @@ async def _settled():
 async def _turn(monkeypatch, text, ask=None, settle=True):
     model = _TurnModel(ask)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)
-    await arslan.handle_user_message(CID, text, lambda event: None)
+    await arslan.handle_user_message(CID, text, lambda event: None, came_in=("typed", None))
     if settle:
         await _settled()
     return model.out

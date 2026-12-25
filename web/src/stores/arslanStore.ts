@@ -909,6 +909,9 @@ function makeActions(set: SetState, get: GetState) {
             content: frame.content, sensitive: frame.sensitive,
             entryId: frame.entry_id ?? null, version: frame.version ?? null,
             status: frame.type === "memory_proposed" ? "proposed" as const : "active" as const,
+            ...(frame.type === "fact_saved" && frame.replaced ? { replaced: true } : {}),
+            ...(frame.type === "fact_saved" && frame.out_of_view ? { outOfView: true } : {}),
+            ...(frame.type === "fact_saved" && frame.taken_out ? { takenOut: true } : {}),
             // INB2: which proposal it waits as, and why, so the line asks about exactly that one.
             ...(frame.type === "memory_proposed" ? { proposalId: frame.proposal_id ?? null, reason: frame.reason ?? null,
               waitsBecause: (frame as { waits_because?: string | null }).waits_because ?? null } : {}),

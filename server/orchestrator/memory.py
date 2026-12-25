@@ -5,7 +5,7 @@ import logging
 import os
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from arslan.context_budget import clip as clip_context, estimate_tokens
 
@@ -194,6 +194,20 @@ async def add_message(
         from arslan.companion.memory import MemoryError
         raise MemoryError("conversation_deleted")
     return message_id
+
+
+async def came_in_before(conversation_id: str, text: str) -> tuple[str | None, str | None]:
+    """How the newest user message of the conversation that shows exactly this text came in, and its places: what is
+    known of that one, nothing better. One the iPhone sent and said nothing of came in by the "phone"
+    (`services/whose_words.py`). Not known without such a message; an undone or deleted one is none."""
+    shown = func.coalesce(ArslanMessage.display_content, ArslanMessage.content)
+    async with db_session.AsyncSessionLocal() as db:
+        row = (await db.execute(eligible_messages(conversation_id).with_only_columns(
+            ArslanMessage.came_in, ArslanMessage.pasted_at, ArslanMessage.source).where(
+            ArslanMessage.role == "user", shown == text).order_by(ArslanMessage.id.desc()).limit(1))).first()
+    if row is None:
+        return None, None
+    return ("phone", None) if row.came_in is None and row.source == "phone" else (row.came_in, row.pasted_at)
 
 
 async def _latest_summary(db, conversation_id: str) -> ArslanSummary | None:  # noqa: ANN001
@@ -505,22 +519,22 @@ async def facts_text(*, include_sensitive: bool = False,
 
 
 async def facts_context(*, include_sensitive: bool = False, limit_tokens: int = _FACTS_TOKEN_BUDGET,
-                        owners_words: bool = False):
+                        origin: str | tuple[str, ...] | None = None, query: str = ""):
     """facts_text's block with its receipt (which entries are in it); None with no context (#475 recheck, J3).
-    `owners_words`: `personal_context.assemble`."""
+    `origin`, `query`: `personal_context.assemble`."""
     from dataclasses import replace
     from server.services.personal_context import assemble, current
     context = current()
     if context is None:
         return None
-    return await assemble(context=replace(context, allow_sensitive=context.allow_sensitive and include_sensitive),
-                          limit_tokens=limit_tokens, owners_words=owners_words)
+    return await assemble(query, context=replace(context, allow_sensitive=context.allow_sensitive and include_sensitive),
+                          limit_tokens=limit_tokens, origin=origin)
 
 
 async def user_turn_count(conversation_id: str) -> int:
     """Number of user turns so far — the 'turn clock' for temporary grants. Turns taken back by an undo
     still count (S3b, turn_undo): the clock never runs backwards, so an expired grant stays expired."""
-    from sqlalchemy import func, select
+    from sqlalchemy import select
 
     from server.db.models import ArslanMessage
     from server.services.turn_undo import undone_turns_clause

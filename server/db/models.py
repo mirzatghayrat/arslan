@@ -91,8 +91,10 @@ class ArslanMessage(Base):
     # a side chat's reply brought back carrying outside content, or a site only a tool named there (side_chats.BACK_SOURCE).
     source = Column(String(20), nullable=True)
     # 0114: how a message of the user's came in, as its client reported it (ws/protocol.came_in): "typed", "pasted",
-    # "spoken", or "mixed" (his words around text that was pasted or that the app put there). NULL: not known (older
-    # rows, clients that don't say, text that isn't the user's), and every reader treats that as pasted. It is about
+    # "spoken", or "mixed" (his words around text that was pasted or that the app put there); or "phone", which no client says:
+    # word for word a message the iPhone sent (orchestrator/memory.came_in_before). NULL: not known (older rows, clients
+    # that don't say, text that isn't the user's), and every reader treats that as pasted (services/whose_words.py, which
+    # also says what counts for a message from the iPhone). It is about
     # the text he sent; `content` starts with that text, and only the names of pictures sent along follow it (a file's
     # text isn't stored).
     came_in = Column(String(10), nullable=True)

@@ -229,7 +229,7 @@ async def test_no_fact_is_noticed_from_it_then_or_later(execution_db, monkeypatc
         await _turn(PARENT, QUOTE, from_side_chat=side)
     assert not any(HOST in p for p in prompts)
     with personal_context.bind(await task_context.load(PARENT)):
-        await _turn(PARENT, "Thanks, that is all for today.")
+        await _turn(PARENT, "Thanks, that is all for today.", came_in=("typed", None))
     assert prompts and not any(HOST in p for p in prompts)          # nor read back as the user's recent words
 
 
@@ -310,7 +310,7 @@ async def test_the_same_quote_typed_leaves_only_the_users_own_words_to_notice(ex
     _real_loop(monkeypatch)
     prompts = _noticing(monkeypatch)
     with personal_context.bind(await task_context.load(PARENT)):
-        await _turn(PARENT, f"{QUOTE}\n\nI rent an allotment")
+        await _turn(PARENT, f"{QUOTE}\n\nI rent an allotment", came_in=("typed", None))
     assert any("I rent an allotment" in p for p in prompts) and not any(HOST in p for p in prompts)
 
 

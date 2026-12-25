@@ -14,7 +14,7 @@ import json
 
 from sqlalchemy import select
 
-from server.db.models import MemoryEntry
+from server.db.models import MemoryRevision
 from server.orchestrator import untrusted
 from server.registry import executors
 from tests.server.test_s64_0_outside_content_gaps import POISON, _Run, memory  # noqa: F401  (the fixture)
@@ -46,13 +46,13 @@ async def test_a_sub_sessions_report_reaches_the_summary_turn_inside_the_web_con
     assert untrusted.TOOL_OPEN not in sent[:start][-400:], "framed as web content, not as tool output"
 
 
-async def test_after_a_sub_sessions_report_arslans_own_note_waits_for_the_user(runs, monkeypatch):  # noqa: F811
+async def test_after_a_sub_sessions_report_arslans_own_note_says_so(runs, monkeypatch):  # noqa: F811
     _sink(ROOT)
     _a_child_reads_a_page(monkeypatch, NOTE_ADD)
     await _start(OUTLINE)
     await _wait(_settled)
     async with runs() as db:
-        assert list((await db.scalars(select(MemoryEntry.status))).all()) == ["proposed"]
+        assert list((await db.scalars(select(MemoryRevision.origin))).all()) == ["read"]
 
 
 async def test_after_a_sub_sessions_report_a_command_that_reaches_the_network_asks_first(runs, monkeypatch):  # noqa: F811

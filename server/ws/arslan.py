@@ -806,25 +806,21 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
             images = data.get("images") or []
             attached = (data.get("attached_context") or "").strip()
 
-            # INB2: the one place a turn counts as the user's own (server/services/presence.py, the allowlist):
-            # a message typed in the window, or on the iPhone (the Bridge's chat.send, source "phone") that
-            # arrives soon after it was sent.
-            with presence.user_turn() if presence.typed_just_now(data) else contextlib.nullcontext():
-                async with _turn(data):
-                    await run_with_confirm_frames(
-                        arslan.handle_user_message(conversation_id, content, emit,
-                                                   attached_context=attached or None,
-                                                   images=images or None,
-                                                   source=message_source(data),
-                                                   from_side_chat=_from_side_chat(data),
-                                                   said_at=data.get("_said_at"),
-                                                   came_in=protocol.came_in(data), whole=data.get("_whole"),
-                                                   attached=protocol.attached(data),
-                                                   confirm_command=confirm_command,
-                                                   confirm_workspace_write=confirm_workspace_write,
-                                                   confirm_schedule=confirm_schedule),
-                        title=data.get("_whole") or content or None,
-                    )
+            async with _turn(data):
+                await run_with_confirm_frames(
+                    arslan.handle_user_message(conversation_id, content, emit,
+                                               attached_context=attached or None,
+                                               images=images or None,
+                                               source=message_source(data),
+                                               from_side_chat=_from_side_chat(data),
+                                               said_at=data.get("_said_at"),
+                                               came_in=protocol.came_in(data), whole=data.get("_whole"),
+                                               attached=protocol.attached(data),
+                                               confirm_command=confirm_command,
+                                               confirm_workspace_write=confirm_workspace_write,
+                                               confirm_schedule=confirm_schedule),
+                    title=data.get("_whole") or content or None,
+                )
     except WebSocketDisconnect:
         return
     except Exception as exc:  # noqa: BLE001
@@ -860,7 +856,8 @@ def _to_frame(ev: dict) -> dict:
     if t == "fact_saved":
         return protocol.fact_saved(ev.get("content", ""), bool(ev.get("sensitive")),
                                    entry_id=ev.get("entry_id"), version=ev.get("version"),
-                                   reply_message_id=ev.get("reply_message_id"))
+                                   reply_message_id=ev.get("reply_message_id"), replaced=bool(ev.get("replaced")),
+                                   out_of_view=bool(ev.get("out_of_view")), taken_out=bool(ev.get("taken_out")))
     if t == "tool_call":
         return protocol.tool_call(ev.get("tool", ""), ev.get("args_summary", ""), call=ev.get("call"), why=ev.get("why"))
     if t == "tool_result":

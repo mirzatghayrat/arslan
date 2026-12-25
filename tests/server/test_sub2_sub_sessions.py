@@ -428,13 +428,18 @@ async def test_nothing_starts_below_a_chain_gone_temporary(execution_db):
 async def test_a_child_turn_takes_its_project_and_what_follows_from_it_from_the_chain(execution_db):
     await _root(execution_db)
     await _child(execution_db)
-    saying = "remember that lunch is at noon"
-    assert (await task_context.load(CHILD, user_message=saying)).allow_global_save is True
+
+    async def turn():
+        """The turn's context once it has the message the user typed."""
+        with pc.bind(await task_context.load(CHILD)):
+            task_context.source_message(1, "remember that lunch is at noon")
+            return pc.current()
+    assert (await turn()).allow_global_save is True
     async with execution_db() as session:
         session.add(Project(id="p1", name="P"))
         await session.commit()
     await _set(execution_db, ROOT, project_id="p1")                     # the child's own row still says none
-    ctx = await task_context.load(CHILD, user_message=saying)
+    ctx = await turn()
     assert (ctx.project_id, ctx.allow_global_save) == ("p1", False)
 
 

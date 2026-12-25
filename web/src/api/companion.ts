@@ -60,6 +60,12 @@ export interface MemoryEntry extends Omit<MemoryWrite, "sensitivity" | "use_poli
   sources: { id: string; revision_id: string; kind: string; author: string; reference: Record<string, unknown>; observed_at: string | null }[];
   /** How it became active: user_form, explicit_user_request, auto_noticed, arslan_note (null while proposed). */
   confirmation_kind?: string | null;
+  /** v0.1.69: whose words it holds: owner, arslan, kept (from a text the user pasted), read (written by Arslan
+   *  with others' text in view); null when not known. */
+  origin?: string | null;
+  /** v0.1.69: paused only because it goes against this note, which weighs more; the user never turned it off. `content`
+   *  is null once that one no longer says so. */
+  against?: { id: string; content: string | null } | null;
   /** 0.1.55 §13: turns this week whose context carried it (from the turn receipts). */
   uses_this_week?: number;
   last_used_at?: string | null;

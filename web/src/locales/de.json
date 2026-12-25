@@ -177,6 +177,8 @@
     "memoryWhy_not_present": "du nicht da warst, als es geschrieben wurde",
     "memoryWhy_sensitive": "es sensibel ist",
     "memoryWhy_confirmation_required": "es dein OK braucht",
+    "memoryOutOfView": "Mit fremdem Text vor Augen notiert, daher nicht in jedem Gespräch. Dafür im Gedächtnis „Im Blick behalten“ wählen.",
+    "memoryTakenOut": "Nicht mehr in jedem Gespräch: {{text}}",
     "memorySeeInMemory": "Im Gedächtnis ansehen",
     "memoryWhy_contradicts": "es etwas widerspricht, das du schon hast",
     "memoryWhy_same_as_existing": "du es schon hast",

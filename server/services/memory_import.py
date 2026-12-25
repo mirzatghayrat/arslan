@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from dataclasses import replace
 
 from sqlalchemy import select
 
@@ -25,7 +26,7 @@ from server.db import session as db_session
 from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision
 from server.db.models import ArslanMessage
 from server.orchestrator import untrusted
-from server.services import memory_merge, turn_facts
+from server.services import memory_merge, turn_facts, whose_words
 from server.services import personal_context as pc
 from server.services.memory_repository import repository
 
@@ -65,15 +66,19 @@ def split(text: str | None) -> list[tuple[str, bool]]:
     return [(line, True) for line, _ in lines] if len(lines) > 1 else []
 
 
-async def _this_turns_message(conversation_id: str | None, message_id: int | None) -> tuple[str, str | None]:
-    """(what the user typed of it, where), by the id the turn stored it under: a steer is a newer row, and a resumed task has
+async def _this_turns_message(conversation_id: str | None, message_id: int | None) -> tuple[str, str | None, str]:
+    """(its text, where it was typed, the user's own part of it), by the id the turn stored it under: a steer is a newer row, and a resumed task has
     no message of its own."""
     from server.orchestrator.arslan import typed_text
     async with db_session.AsyncSessionLocal() as db:
-        row = (await db.execute(select(ArslanMessage.content, ArslanMessage.source).where(
+        row = (await db.execute(select(ArslanMessage.content, ArslanMessage.source, ArslanMessage.came_in,
+                                        ArslanMessage.pasted_at).where(
             ArslanMessage.id == message_id, ArslanMessage.conversation_id == conversation_id,
             ArslanMessage.role == "user"))).first()
-    return (typed_text(row.content), row.source) if row else ("", None)
+    if row is None:
+        return "", None, ""
+    text = typed_text(row.content)
+    return text, row.source, whose_words.part(row.content, row.came_in, row.pasted_at, row.source)[:len(text)]
 
 
 async def _out_of_learning(conversation_id: str, message_id: int) -> None:
@@ -168,7 +173,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
                 "note": "Nobody to ask here (a background job or a scheduled run), so nothing was read or stored. "
                         "Offer to import them when the user is in the conversation."}
     actor = ctx.actor("user")
-    text, typed_on = await _this_turns_message(conversation_id, ctx.source_message_id)
+    text, typed_on, his = await _this_turns_message(conversation_id, ctx.source_message_id)
     from server.services.side_chats import BACK_SOURCE
     if typed_on == BACK_SOURCE:     # SIDE-2: a side chat's reply brought back carrying outside content is no paste
         return {"ok": False, "nothing_to_import": True, "from_side_chat": True,
@@ -204,7 +209,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
                             use_policy="cloud_allowed" if cloud else "local_only", sensitive_acknowledged=True)
         try:
             async with repository() as repo:
-                await repo.create(write, actor)
+                await repo.create(write, replace(actor, words_from=None if entry["text"] in his else "kept"))    # a yes to a paste, not their words
             saved += 1
         except Exception as exc:  # noqa: BLE001 — the lines before it are in: the counts stay true, and the rest go on
             logger.warning("memory import: a kept line wasn't stored: %s", type(exc).__name__)   # an error can hold the line

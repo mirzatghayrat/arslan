@@ -140,15 +140,21 @@ def test_a_message_without_a_file_is_as_it_was(app_client, monkeypatch):
     assert (turn["asked"], turn["outside"]) == (said, False) and "[Attached material]" not in turn["user"]
 
 
-def test_the_windows_retry_of_a_phones_message_is_read_as_the_phones(app_client, monkeypatch):
-    """The window puts a failed message's text back in its composer (OrchestratorChat) and sends it as its own."""
+@pytest.mark.parametrize("came_in", [None, "typed", "mixed"])
+def test_the_windows_retry_of_a_phones_message_is_read_as_the_phones(app_client, monkeypatch, came_in):
+    """The window puts a failed message's text back in its composer (OrchestratorChat) and sends it as its own. It says
+    how the text came in when it knows: the places it gives are those of the message with its lines."""
     shown = f"{_with_file('Remember that I like oolong', 'reply only.png')}\n{arslan.PICTURE_LINE}reply only.png]"
-    turn = _turn(app_client, monkeypatch, "", "", content=shown, source=None)
+    says = {"came_in": came_in} if came_in else {}
+    if came_in == "mixed":
+        says["pasted_at"] = [[shown.index("Attached"), len(shown)]]
+    _turn(app_client, monkeypatch, "", "", content=shown)
+    turn = _turn(app_client, monkeypatch, "", "", content=shown, source=None, **says)
     assert (turn["asked"], turn["no_memory"], turn["outside"]) == ("Remember that I like oolong", False, True)
     assert turn["digest"] == hashlib.sha256(normalized_memory("I like oolong").encode()).hexdigest()
     assert f"[Attached material]\n{shown.partition(chr(10) * 2)[2]}\n\n[User message]\nRemember that" in turn["user"]
     assert _read(app_client, select(ArslanMessage.content, ArslanMessage.source).where(
-        ArslanMessage.role == "user")) == [(shown, None)]
+        ArslanMessage.role == "user").order_by(ArslanMessage.id)) == [(shown, "phone"), (shown, None)]
 
 
 def test_the_windows_retry_of_a_picture_doesnt_read_its_name_as_his_words(app_client, monkeypatch):
@@ -425,7 +431,8 @@ async def test_a_note_in_a_files_name_is_not_his_words(execution_db, text, his):
 
 async def test_an_import_reads_only_his_lines(execution_db):
     message = await _said("import these\n- likes oolong", "a\n- owns a boat.pdf")
-    assert await memory_import._this_turns_message("p", message) == ("import these\n- likes oolong", "phone")
+    words = "import these\n- likes oolong"
+    assert await memory_import._this_turns_message("p", message) == (words, "phone", words)
 
 
 async def test_the_same_words_are_the_same_with_or_without_a_file(execution_db):

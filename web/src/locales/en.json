@@ -177,6 +177,8 @@
     "memoryWhy_not_present": "you weren't there when it was written",
     "memoryWhy_sensitive": "it is sensitive",
     "memoryWhy_confirmation_required": "it needs your OK",
+    "memoryOutOfView": "It was noted with others' text in view, so it isn't in every conversation. To have it there, choose “Keep in view” in Memory.",
+    "memoryTakenOut": "No longer in every conversation: {{text}}",
     "memorySeeInMemory": "See in Memory",
     "memoryWhy_contradicts": "it contradicts something you have",
     "memoryWhy_same_as_existing": "you already have it",

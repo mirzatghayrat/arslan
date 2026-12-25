@@ -104,7 +104,7 @@ def _files_stored(key: str) -> bool:
     return os.path.lexists(agent_skills.folder(key))
 
 
-async def _conversation_read_outside(conversation_id: str | None) -> bool:
+async def conversation_read_outside(conversation_id: str | None) -> bool:
     """Whether an earlier turn of this conversation read outside content (#472 F2, R3): "save what we just
     did" usually comes in the turn after the page. Read from what the history keeps: a `<turn_tools>` line
     (an outside tool, a cut block, or the turn's own mark for an attachment or OCR text), a job's result
@@ -193,7 +193,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
     card = {"kind": AUTHORED, "key": key, "name": name, "description": description, "body": body, "why": why,
             # This conversation read a page, a file or another tool's result, in this turn or an earlier one:
             # the text may carry what that said. The saved skill keeps it (#472 F1, F2).
-            "outside": untrusted.external_seen() or await _conversation_read_outside(conversation_id)}
+            "outside": untrusted.external_seen() or await conversation_read_outside(conversation_id)}
     from server.services import card_purpose
     card_purpose.said_on_phone(card, str(why or ""))     # v0.1.66: the why as the phone's own row ("Arslan says")
     decision = await permissions.ask_card(ask, card, request, context)

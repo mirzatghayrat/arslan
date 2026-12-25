@@ -177,6 +177,8 @@
     "memoryWhy_not_present": "tu n'étais pas là quand cela a été écrit",
     "memoryWhy_sensitive": "c'est sensible",
     "memoryWhy_confirmation_required": "il faut ton accord",
+    "memoryOutOfView": "Noté avec un texte d'autrui sous les yeux, donc absent des autres conversations par défaut. Pour l'y mettre, choisissez « Garder en vue » dans Mémoire.",
+    "memoryTakenOut": "N'est plus dans toutes les conversations : {{text}}",
     "memorySeeInMemory": "Voir dans Mémoire",
     "memoryWhy_contradicts": "cela contredit quelque chose que tu as déjà",
     "memoryWhy_same_as_existing": "tu l'as déjà",

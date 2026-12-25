@@ -473,12 +473,12 @@ async def test_a_sub_sessions_brief_names_no_site_and_one_the_user_types_there_d
 
 @pytest.mark.parametrize("outside", [True, False], ids=["brief-after-a-page", "clean-brief"])
 async def test_a_turn_typed_in_a_sub_session_counts_its_framed_brief_as_outside_content(chat, child, outside):  # noqa: F811
-    """The consequences: Arslan's own note waits for the user, and a command reaching the network asks first. (A
-    sub-session's real turn never learns, so its note never applies anyway; the chat entry's context here lets it,
-    so the mark can be seen.)"""
+    """The consequence: a command reaching the network asks first. Arslan's own note says that it was written beside
+    either brief: neither is the user's words. (A sub-session's real turn never learns, so its note never applies
+    anyway; the chat entry's context here lets it.)"""
     kid = await child(outside)
     notes, network, runs = await chat(s64b._Model(chat=_turn(NOTE_ADD, COMMAND)))
-    assert (notes, network) == ((["proposed"], ["network"]) if outside else (["active"], []))
+    assert (notes, network) == ((["read"], ["network"]) if outside else (["read"], []))
     assert runs == [(False, False)]
     async with chat.db() as db:
         [brief] = (await db.scalars(select(ArslanMessage).where(ArslanMessage.conversation_id == kid,
