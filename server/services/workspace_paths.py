@@ -167,6 +167,35 @@ def is_refused_name(name: str) -> bool:
     return is_secret_name(name) and not is_env_name(name)
 
 
+#: No private key is this large; a Keynote file with a picture in it is.
+KEYNOTE_MIN_BYTES = 256 * 1024
+
+
+def is_keynote(name: str, st: os.stat_result) -> bool:
+    """`*.key` names a private key and a Keynote file. Which one it is, by the folder's own word (`st`, a link's its own)
+    with nothing opened: a folder (a package), or a file of `KEYNOTE_MIN_BYTES`. Only a name that no other pattern of the
+    list matches: `id_rsa_deck.key` isn't one. It is listed, and stays closed to every read, write and undo's copies."""
+    return ([pattern for pattern in HIDDEN_ON_READ if _named(name, (pattern,))] == ["*.key"]
+            and (stat.S_ISDIR(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_size >= KEYNOTE_MIN_BYTES)))
+
+
+def may_be_listed(name: str, st: os.stat_result) -> bool:
+    """Whether list_dir and the search by name show a file or folder of this name."""
+    return not is_refused_name(name) or is_keynote(name, st)
+
+
+def _listed_keynote(asked: Path, resolved: Path, refuse_closed) -> bool:
+    """Whether the refusal of `resolved` may say what it is: a Keynote file that a listing shows, in no closed place.
+    `refuse_closed` raises for one, so nothing is told of a file there, not even that it exists."""
+    try:
+        refuse_closed()
+        if masked(resolved):
+            return False
+        return all(is_keynote(resolved.name, os.lstat(path)) for path in (asked, resolved))      # `asked`: not a link
+    except (PathEscape, OSError):
+        return False
+
+
 def masked(path: Path, *, secrets=None, asked: Path | None = None) -> bool:
     """#1113: whether the file tools give `path` (resolved) to the model only as its masked view
     (`masked_view`): a project's `.env` or `.env.*` by name, or one of the user's credential files
@@ -1093,8 +1122,15 @@ def resolve_for_read(user_path: str, roots: list[Path], *, base: Path | None = N
             "ambiguous across your folders")
     if not any(_contained(resolved, r) for r in roots):
         raise PathEscape(f"path is outside the readable folders: {user_path}")
+
+    def refuse_closed() -> None:
+        _refuse_arslan_data(resolved, user_path, roots, verb="read", allowed=allowed)
+        _refuse_app_data(resolved, user_path, app_data_ok, app_data)
     if is_refused_name(p.name) or goes_by(resolved, is_refused_name):       # #1113: a project's .env is masked instead
+        asked = p.expanduser() if base is None else base / p.expanduser()
+        if _listed_keynote(asked, resolved, refuse_closed):
+            raise SecretFile(f"Arslan can't read a Keynote file ({resolved.name}). Keynote can export it as PowerPoint "
+                             "or PDF")
         raise SecretFile(f"refusing to read a credential-shaped file: {resolved.name}")
-    _refuse_arslan_data(resolved, user_path, roots, verb="read", allowed=allowed)
-    _refuse_app_data(resolved, user_path, app_data_ok, app_data)
+    refuse_closed()
     return resolved

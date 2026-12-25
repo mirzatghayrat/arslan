@@ -47,6 +47,7 @@ import contextvars
 import dataclasses
 import logging
 import math
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import uuid4
@@ -900,7 +901,6 @@ async def _stop_for_delete(gone: list[str], sub_session: str | None, parent_id: 
     for job in jobs:
         background_jobs.stop(job.conversation_id, job.job_id)
     runs = [run_id for cid in gone for run_id in run_registry.active_for(cid)]
-    turns = {task for run_id in runs if (task := run_registry.get(run_id)) is not None}
     for run_id in runs:
         task_id = task_service.task_for_run(run_id)
         try:
@@ -910,9 +910,11 @@ async def _stop_for_delete(gone: list[str], sub_session: str | None, parent_id: 
         except TaskError:                       # its task can't be cancelled (it ended): the run itself is stopped
             pass
         run_registry.cancel(run_id)
-    if jobs or turns:
-        await asyncio.wait({*(job.task for job in jobs), *turns}, timeout=STOP_WAIT_S)
-        mark()
+    until = time.monotonic() + STOP_WAIT_S      # asked again: a run stopped before its first step ends in another task
+    while (left := until - time.monotonic()) > 0 and (going := {
+            task for task in (*(job.task for job in jobs), *map(run_registry.get, runs)) if task and not task.done()}):
+        await asyncio.wait(going, timeout=left)
+    mark()
 
 
 async def _promote(db, conversation_id: str) -> None:

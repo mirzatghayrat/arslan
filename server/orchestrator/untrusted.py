@@ -415,6 +415,9 @@ _NETWORK_COMMAND = re.compile(
 
 
 def counts_as_external(tool_key: str, args: dict | None, result: dict | None = None) -> bool:
+    if (tool_key == "search_files" and args is not None and not str(args.get("query") or "").strip()
+            and "matches" not in (result or {})):
+        return False            # by name alone: the user's own file names and nothing from inside a file, as list_dir's
     if tool_key in _OUTSIDE_TOOLS or tool_key.startswith(("browser_", "mcp_")):
         return True
     if tool_key == "process":       # L6 (#1266): a background command's output, judged as its `run_command` was

@@ -13,7 +13,7 @@ TERMINAL = (
              "Swift with EventKit, or osascript), downloads and APIs (curl). For files in Desktop, Documents, "
              "Downloads or the working folder use read_file, list_dir, search_files, edit_file and write_file, and "
              "web_extract to read a page: not cat, head, tail, grep, find, ls, echo/heredoc or curl for that. "
-             "Use the shell for files outside those folders, or to find files by name. "
+             "Use the shell for files outside those folders. "
              # 0.1.63 K7: the time limits (F1), outside_sandbox and the network rule (S2a-1) are said by
              # the parameter table (below, from terminal_exec's constants), not again here.
              "Sandboxed commands use the network, write only in "

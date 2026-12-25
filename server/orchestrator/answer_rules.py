@@ -228,12 +228,13 @@ WORK_TOOLS_ARE_THE_TRUTH = (
 # beta.4 (toolcall): Claude Code's rule, the dedicated tools for files and pages, the shell for what needs a command.
 # Real runs since 11-01: run_command was 51% of calls, and about a third of those were cat/ls/find/grep/heredoc/curl.
 # The file tools read Desktop, Documents, Downloads and the working folder, and write only the working folder
-# (file_tools.read_roots / _write_roots): files elsewhere, and finding files by name, are the shell's. "Read a skill that
-# describes a CLI and follow it" left this line: read_skill's own description says to read a skill and follow it.
+# (file_tools.read_roots / _write_roots): files elsewhere are the shell's. v0.1.69: finding a file by its name is
+# search_files' too. "Read a skill that describes a CLI and follow it" left this line: read_skill's own description says
+# to read a skill and follow it.
 WORK_TERMINAL = (
-    "\n- Files in Desktop, Documents, Downloads or the working folder: read_file, list_dir and search_files (path, "
-    "glob) to read and search, edit_file and write_file to change; pages: web_extract. run_command is for build, "
-    "test, git, conversions, scripts, downloads, APIs, files elsewhere and finding files by name; not "
+    "\n- Files in Desktop, Documents, Downloads or the working folder: read_file, list_dir and search_files (by "
+    "name or by text) to find and read, edit_file and write_file to change; pages: web_extract. run_command is for "
+    "build, test, git, conversions, scripts, downloads, APIs and files elsewhere; not "
     "cat/head/tail/grep/find/ls or echo/heredoc where the file tools reach. To delete, use move_to_trash if you have "
     "it, not rm."
 )

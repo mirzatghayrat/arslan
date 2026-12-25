@@ -81,9 +81,6 @@ async def execute(conversation_id, user_message, emit, *, attached_context=None,
                 _append(conversation_id, "assistant", final)
                 emit({"type": "stream_end", "message_id": None, "run_id": run_id,
                       "temporary": True, "usage": arslan._usage_frame(usage_sink.detail())})
-            except asyncio.CancelledError:
-                emit({"type": "run_cancelled", "run_id": run_id})
-                raise
             except Exception:
                 # Provider exceptions can contain request bodies; don't persist or
                 # repeat them in a temporary transcript or application log.
@@ -94,6 +91,8 @@ async def execute(conversation_id, user_message, emit, *, attached_context=None,
     try:
         await task
     except asyncio.CancelledError:
+        if task.cancelled():                     # said here, since one cancelled before its first step says nothing
+            emit({"type": "run_cancelled", "run_id": run_id})
         if asyncio.current_task().cancelling():
             raise
     finally:
