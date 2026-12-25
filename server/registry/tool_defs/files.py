@@ -48,15 +48,14 @@ FILES = (
 
          traits=Traits(effect="read", parallel=True, outside=False, saves=False)),
     Tool("search_files",
-         "Find a literal string in text files: in `path`, else only the working folder. complete=false: "
-         "it stopped early (see note); no match then is not absence.",
+         "Find files by name (`glob` alone: in every folder you can read) or by a literal string inside (`query`: in "
+         "the working folder); `path` looks there instead. complete=false: no match is not absence, see note.",
          {
              "type": "object",
              "properties": {
-                 "query": {"type": "string", "minLength": 1, "description": "Literal text."},
-                 "path": {"type": "string", "description": "Folder or file: absolute, ~/ or relative."},
-                 "glob": {"type": "string", "description": "File name filter, e.g. *.py"}},
-             "required": ["query"],
+                 "query": {"type": "string", "description": "Text inside files, not a name."},
+                 "path": {"type": "string", "description": "Absolute, ~/ or relative."},
+                 "glob": {"type": "string", "description": "Part of a name, or a pattern (*.py)."}},
              "additionalProperties": False,
          },
          offered=_readable,
