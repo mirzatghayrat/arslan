@@ -1280,6 +1280,18 @@ async def test_a_write_over_a_file_that_isnt_text_is_refused(ws, here, name, wha
     assert (ws / name).read_bytes() == data and not [p for p in ws.iterdir() if p.name.endswith(".tmp")]
 
 
+async def test_the_refusal_says_how_text_gets_that_name_and_that_way_works(ws, here):  # noqa: F811
+    (ws / "report.pdf").write_bytes(DOCUMENTS["report.pdf"][0])
+    with chat():
+        assert (await read("report.pdf"))["ok"]
+        refused = await write("report.pdf", "plain words")
+        assert refused["error"].endswith("Use a new file name, or a command that writes that format. For text under this "
+                                         "very name, the old file has to go to the Trash first, if the user wants that.")
+        (ws / "report.pdf").rename(ws.parent / "in-the-trash.pdf")          # a stand-in: never the real Trash
+        assert (await write("report.pdf", "plain words"))["ok"]
+    assert (ws / "report.pdf").read_text() == "plain words"
+
+
 async def test_it_is_the_file_as_it_is_when_the_write_lands(ws, monkeypatch):  # noqa: F811
     """A deck saved over the text file between the first look and the swap; and a text file that was a deck once."""
     data, real = DOCUMENTS["Deck.PPTX"][0], file_tools.checkpoints.replacing

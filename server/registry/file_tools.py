@@ -298,7 +298,8 @@ def _check_as_read(folder: int, path: Path, seen: last_read.Seen | None, edit: b
         if (what := _what_it_is(os.pread(fd, _SNIFF_BYTES, 0), name)) is not None:
             raise NotAsRead(name, "not_text", f"is {what}, not text, so nothing was written: write_file and edit_file "
                                               "would put plain text in its place. Use a new file name, or a command "
-                                              "that writes that format.")
+                                              "that writes that format. For text under this very name, the old file "
+                                              "has to go to the Trash first, if the user wants that.")
         if seen is None or (seen == last_read.NEVER and st.st_size == 0):
             return
         if (same := last_read.version(fd) == seen.version) and seen.whole:
