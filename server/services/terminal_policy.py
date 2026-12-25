@@ -1908,8 +1908,8 @@ def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> 
     """The named rules a command matches, and those only a second look finds where Arslan doesn't understand it: past a
     limit, a quote that doesn't close, a step the reader stops at. So a long text or an apostrophe hides no other part of
     the line. The second look reads the reader's own words, then a shorter copy without what is data
-    (`shell_copy.without_data`), and where that is past a limit too, each word that could start a command as one that
-    does (`shell_copy.every_start`), which may ask too much.
+    (`shell_copy.without_data`), and where that is past a limit too, or a quote or a bracket never closes, each word that
+    could start a command as one that does (`shell_copy.every_start`), which may ask too much.
     It only adds: the command stays `unreadable` too. `force-kill` alone adds nothing, since the sandbox holds it."""
     words, unparseable = _command_words(text), _unparseable(text)
     found = [] if unparseable else _layer_two(_detection_texts(text), words, text=text, cwd=cwd, outside=outside)
@@ -1917,7 +1917,7 @@ def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> 
         return found, []
     short, forms = _copy(text)
     more = dict(_layer_two((), words, text=text, cwd=cwd, outside=outside) if unparseable else [])
-    forms = tuple(_BARE_VERCEL.sub(r"\1;\n", form) for form in forms) or (shell_copy.every_start(short),)
+    forms = tuple(_BARE_VERCEL.sub(r"\1;\n", form) for form in forms) + shell_copy.every_start(text, forms)
     more |= _layer_two(forms, _command_words(short), text=short, cwd=cwd, outside=outside)
     more = [(rule, why) for rule, why in more.items() if rule not in dict(found)]
     return found, [] if not found and dict(more).keys() == {"force-kill"} else more

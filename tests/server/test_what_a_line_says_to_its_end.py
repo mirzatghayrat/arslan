@@ -1,10 +1,12 @@
 """What a line says is read to its end: a redirection bash reads twice, a loop that changes folder, a program written with
 its path, a command after an open quote, after a # that starts no comment, or in the arm of a `case`. Text only: nothing here is run."""
+import json
 import time
+from pathlib import Path
 
 import pytest
 
-from server.services import card_purpose, shell_grammar, terminal_policy as tp
+from server.services import card_purpose, shell_copy, shell_grammar, terminal_policy as tp
 
 #: What opens and never closes, again and again.
 NEVER_CLOSED = ["a${|#|#(#\n", ")\"f()#\n${"]
@@ -75,7 +77,7 @@ def test_a_letter_of_a_word_starts_no_comment(word, before):
                                         '("a ]] b" #c)', "$'\\''(#|$)", "${y:-)}(#|$)", "(a ]] #b)", "x]](#|$)", "a && $y =~ (a #b)"])
 def test_a_letter_of_a_regular_expression_starts_no_comment(expression, before):
     line = f"{before}if [[ $x =~ {expression} ]]; then ls; fi%s git push"
-    assert "git-push" in tp.ask_rules(line % ";")
+    assert "git-push" in tp.ask_rules(line % ";") and not shell_copy._shorter(line % ";")[1]
     assert "git-push" not in tp.ask_rules(line % " #")
 
 
@@ -89,7 +91,7 @@ def test_a_letter_of_a_regular_expression_starts_no_comment(expression, before):
                                   "echo x [[ a =~ b; (a)# it's\nls; git push; a 'b'", "grep \"x [[ a =~ b\" f | (# it's\nls; git push); a 'b'",
                                   "[[ a =~ b ]]; echo a =~ b | (# it's\nls; git push); a 'b'", "echo x[[ a =~ b | (# it's\nls; git push); a 'b'"])
 def test_a_comment_outside_a_regular_expression_is_one(line, before):
-    assert "git-push" in tp.ask_rules(before + line)
+    assert "git-push" in tp.ask_rules(before + line) and not shell_copy._shorter(before + line)[1]
 
 
 @pytest.mark.parametrize("before", ["echo a\t", "echo a\n", "echo a;", "echo a &", "echo a |", "(", " ", "echo a \\\n", "echo a;\\\n", "echo $(a) ", "echo ${x} ", "(a) ", "(a)"], ids=ascii)
@@ -129,6 +131,26 @@ def test_a_command_beside_its_case_pattern_is_found(arm, before):
 @pytest.mark.parametrize("command", ["sudo ls", "security dump-keychain", "bash -c 'ls; sudo ls'"])
 def test_a_command_beside_its_case_pattern_is_refused(arm, command):
     assert tp.assess("./build.sh; " + arm % command).level == "forbid"
+
+
+@pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
+@pytest.mark.parametrize("line", ["cat <(a ${z# # it's}\n) & git push", "echo a${z# $(a #$(a)} & git push", "A=(a $(${z:-\t# it's\n)\n) & git push # it's",
+                                  "echo a$(b &>f\\;\\\t# \"x\n); git push\na 'b'", "echo a`b $((1+(2 # it's)))\n`; bash -c 'a; git push'\na 'b'",
+                                  "cat <(b ${z:-${z# \\\n# \"x}}\n) | bash -c 'a; git push'; a \"b\""])
+def test_a_command_in_a_line_that_never_closes_is_found(line, before):
+    """bash complains there and runs the rest."""
+    assert "git-push" in tp.ask_rules(before + line)
+
+
+def test_a_line_that_closes_is_read_without_that():
+    """So nothing changes for it: the everyday lines, alone and after a step Arslan can't read, and a text with an apostrophe."""
+    fixtures = Path(__file__).parent / "fixtures"
+    lines = [line.partition(" | ")[2].strip().replace("\\n", "\n") for line in (fixtures / "commands52_0166.txt").read_text(encoding="utf-8").splitlines()
+             if not line.startswith("#")] + [row[0] for row in json.loads((fixtures / "full_access_everyday_1272.json").read_text(encoding="utf-8"))]
+    lines += ["mytool <<'E'\nit isn't $(\nE\nls", "cat <<E\nit isn't\nE\nls", "echo \"${x:-it's}\"", "echo it\\'s # it's",
+              "echo ${x:- #1}; ls", "echo `a # it's`; ls", "echo ${z:-(}; ls", "((1 #b)); ls"]
+    assert len(lines) > 400
+    assert [line for line in lines for whole in (line, "./build.sh && " + line) if shell_copy._shorter(whole)[1]] == []
 
 
 @pytest.mark.parametrize("unit", NEVER_CLOSED)

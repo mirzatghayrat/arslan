@@ -3,6 +3,7 @@
 missed as it would be without that look. It never decides that a command is safe."""
 from __future__ import annotations
 
+import functools
 import re
 from types import SimpleNamespace
 
@@ -51,10 +52,17 @@ def _body_is_data(before: str, beside: str, rest: str) -> bool:
 
 
 def without_data(command: str) -> str:
+    """The shorter copy (`_shorter`)."""
+    return _shorter(command)[0]
+
+
+@functools.lru_cache(maxsize=64)        # `without_data` and `every_start` ask, several times a call
+def _shorter(command: str) -> tuple[str, bool]:
     """A shorter copy of a command Arslan doesn't understand, in which the rules look for one more reason to refuse or to
     ask. It is used for nothing else, so what it leaves out is missed as before. Out go comments, and what a program takes as
     data (`_TAKES_TEXT`): a here-document, a quoted text with a line break, the backticks in one. What a substitution
-    runs goes on a line of its own, `$X` in its place, so nothing is nested. One pass that knows quoting."""
+    runs goes on a line of its own, `$X` in its place, so nothing is nested. One pass that knows quoting. And whether a
+    quote or a bracket in the command never closes."""
     def opened(kind: str, start: int, word: bool = False, letters: bool = False) -> SimpleNamespace:
         # start: of the command read now; word: it is a part of a word; letters: a # in it is one (`${…}`, `((…))`)
         return SimpleNamespace(kind=kind, start=start, word=word, letters=letters, out=[], waiting=[])
@@ -77,6 +85,7 @@ def without_data(command: str) -> str:
             frames[-1].out.append(text if done.kind not in ("<<", "run") else "")
 
     frames, runs, bodies, i, in_word = [opened("", 0)], [], [], 0, -1       # in_word: a # there is a letter
+    never_closes = False
     while bodies or i < len(command):
         depth, end, after = bodies[-1] if bodies else (0, len(command), 0)
         if i >= end:                    # a here-document's end
@@ -125,6 +134,8 @@ def without_data(command: str) -> str:
             text = re.sub(r"\\(.)", lambda m: "" if m[1] == "'" else m[0], text[1:], flags=re.S)
         if quoted:
             pass
+        elif text == "'":
+            never_closes = never_closes or not bodies
         elif piece["comment"] or text == "\\\n":     # a line that goes on is one line
             text = ""
         elif piece["ansi"] or piece["single"]:
@@ -135,10 +146,14 @@ def without_data(command: str) -> str:
         elif text in ";&|\n":
             now.start = i
         now.out.append(text)
+    never_closes = never_closes or len(frames) > 1
     close(1)
-    return _squeeze_blank_runs("\n".join(["".join(frames[0].out), *runs]))
+    return _squeeze_blank_runs("\n".join(["".join(frames[0].out), *runs])), never_closes
 
 
-def every_start(command: str) -> str:
-    """Past a limit: each word that could start a command, on a line of its own."""
-    return _squeeze_blank_runs(_separated(_normalize_command_for_detection(command)))
+def every_start(command: str, forms: tuple[str, ...]) -> tuple[str, ...]:
+    """Each word that could start a command, on a line of its own: of the shorter copy where that is past a limit (it has
+    no `forms`), and of a command in which a quote or a bracket never closes. bash complains there, and may run the rest."""
+    short, never_closes = _shorter(command)
+    return tuple(_squeeze_blank_runs(_separated(_normalize_command_for_detection(text)))
+                 for text, wanted in ((short, not forms), (command, never_closes)) if wanted)
