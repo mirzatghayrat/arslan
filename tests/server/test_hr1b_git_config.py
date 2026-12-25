@@ -316,7 +316,7 @@ async def test_outside_the_sandbox_it_is_never_asked_nor_applied(execution_db, g
 
 
 async def test_with_nobody_to_ask_it_is_refused_and_listed_in_the_inbox(execution_db, gate):
-    refused = await command_gate._git_config(ASK, "c1")
+    refused = await command_gate._git_config(ASK, "c1", "git init")
     assert isinstance(refused, dict) and refused["ok"] is False and "nobody to ask" in refused["error"]
     rows = [(r.kind, r.decided_by, r.decision) for r in await _rows()]
     assert rows == [("git_config", "policy", "deny")]
@@ -337,7 +337,7 @@ def test_the_island_never_answers_it_and_it_is_never_auto():
 async def test_the_island_cannot_approve_its_pending_card(execution_db, gate):
     import asyncio
     with permissions.asking_with(approvals.BroadcastAsker("c1")):
-        task = asyncio.ensure_future(command_gate._git_config(ASK, "c1"))
+        task = asyncio.ensure_future(command_gate._git_config(ASK, "c1", "git init"))
         for _ in range(50):
             await asyncio.sleep(0.01)
             pending = [p for p in approvals.all_pending() if p["frame"].get("perm_kind") == "git_config"]

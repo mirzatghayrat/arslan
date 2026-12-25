@@ -429,12 +429,20 @@ def _git_config_request(why: str = ""):
     from server.services import permissions
     return permissions.Request(
         kind="git_config", target="*", title="Let git update this repository's settings?",
-        detail=("For the rest of this conversation, commands in the sandbox may change the git settings of the "
+        detail=("For the rest of this conversation, git commands in the sandbox may change the git settings of the "
                 "repositories in the working folder, and git can make new repositories there (clone, init). That "
                 "includes settings that name a program git runs later (core.hooksPath, core.fsmonitor, hooks set in the "
                 "settings, filters, aliases): Arslan doesn't put any back. Commands still can't write .git/hooks, but "
                 "a hooks folder a setting points somewhere else isn't held."),
         model_title="Let git update this repository's settings (git_config) in this conversation?", why=why)
+
+
+def _under_git_config(args: dict, command: str) -> bool:
+    """v0.1.69: whether this conversation's git_config permission is this call's: it asked (`git_config: true`), or git
+    is among the programs Arslan's one reading of the command lists. A command it doesn't fully read lists none."""
+    from server.services import shell_grammar
+    return args.get("git_config") is True or any(words[0].casefold() == "git"
+                                                 for words in shell_grammar.read(command).commands)
 
 
 async def _has_to_run_alone(d: _Draft, args: dict, conversation_id: str | None) -> dict | None:
@@ -449,6 +457,8 @@ async def _has_to_run_alone(d: _Draft, args: dict, conversation_id: str | None) 
         return refused
     if args.get("app_data_once") is not None:
         return background_tasks.beside("run_command", conversation_id, "app_data")
+    if not _under_git_config(args, d.command):
+        return None
     try:
         stored = await permissions.standing(_git_config_request(), permissions.Context(
             conversation_id, job_id=background_jobs._inside_job.get()))
@@ -457,9 +467,10 @@ async def _has_to_run_alone(d: _Draft, args: dict, conversation_id: str | None) 
     return refused if stored is not None else None
 
 
-async def _git_config(args: dict, conversation_id: str | None) -> bool | dict:
-    """HR-1b: whether this command runs under the git_config grant (stored: every sandboxed command, no card; a failed
-    lookup is none), or the refusal the model reads. Otherwise only `git_config: true` with a why asks: one card."""
+async def _git_config(args: dict, conversation_id: str | None, command: str) -> bool | dict | None:
+    """HR-1b: whether this command runs under the git_config grant (stored: no card, for the calls `_under_git_config`
+    names; a failed lookup is none), or the refusal the model reads. Otherwise only `git_config: true` with a why asks:
+    one card. None: the grant is stored, and this call isn't one of those (`terminal_exec.explain` says how)."""
     from server.orchestrator import untrusted as _untrusted
     from server.services import approvals, background_jobs, permissions
     context = permissions.Context(conversation_id, job_id=background_jobs._inside_job.get())
@@ -469,6 +480,8 @@ async def _git_config(args: dict, conversation_id: str | None) -> bool | dict:
     except Exception:  # noqa: BLE001 — fails closed: no grant read means the configs stay held
         found = None
     if found is not None:
+        if not _under_git_config(args, command):
+            return None
         await permissions.note_standing(request, context, found)
         return True
     if args.get("git_config") is not True:
@@ -566,7 +579,8 @@ class CommandPlan:
     # the outside floor never starts launchctl. Only that click lifts it. Where seatbelt can't start there is no floor.
     holds_launchctl: bool = False
     clicked: bool = False           # he clicked this command's own card: what it said of the sandbox holds
-    git_config: bool = False        # HR-1b: in the sandbox under this conversation's git_config grant
+    #: HR-1b: in the sandbox under this conversation's git_config grant; None: it has one, and this is no git command
+    git_config: bool | None = False
     #: SBX-5b: one app's listed private data folder reopened read-only for this one command in the sandbox
     #: (`commands_profile(open_once=...)`), by the user's click on its once-only `app_data` card. Never stored.
     open_once: Path | None = None
@@ -696,7 +710,8 @@ async def _stages(args: dict, turn: ToolTurn, mode: str) -> dict | CommandPlan:
     if refused is not None:
         return refused
     # HR-1b: after the card (its click is read before this replaces LAST_DECISION), in the sandbox only.
-    git_config = await _git_config(args, turn.conversation_id) if draft.confined and not draft.run_outside else False
+    git_config = (await _git_config(args, turn.conversation_id, command) if draft.confined and not draft.run_outside
+                  else False)
     if isinstance(git_config, dict):
         return git_config
     refused = await _git_refused_card(command, turn.conversation_id)    # HR-2b

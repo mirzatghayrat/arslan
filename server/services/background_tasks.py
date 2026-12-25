@@ -30,8 +30,8 @@ are its own, and the whole group is ended when its shell ends, is stopped or rea
 It is stopped after an hour (`ALONE_LIFE_S`), as long as it could be held before; for a command Arslan can't fully read
 that is today's bound, not settled for good. Two run alone: nothing else starts in their conversation (`beside`), as
 nothing did while they were held, and neither starts while one of the three runs:
-- a command under the `git_config` permission (HR-1b): it may write the repository's settings, which another command
-  would run git under; nothing is put back;
+- a command under the `git_config` permission (HR-1b; a git command, or a call that asks): it may write the
+  repository's settings, which another command would run git under; nothing is put back;
 - a command under a once-only app-data grant (SBX-5b): the folder is open to it alone.
 The third is a command Arslan can't read (#1149): it reaches loopback, but for the ports Arslan had open when it
 started, so nothing that may make Arslan open one starts beside it, and what it started never outlives it. Commands and
@@ -661,12 +661,14 @@ def started_result(task: Task, *, wait: int, moved: bool) -> dict:
             f" It is stopped {task.limit_s} s after its start, {_given(task, 'you gave')}." if task.limit_s else
             f" It stops after {UNATTENDED_LIFE_S // 60} min in the background: nobody sent this run, so nobody is "
             "watching it." if task.unattended else "")
+    way_out = (" Next time run the part that takes long as a command of its own, without git in it."
+               if task.alone == "git_config" else "")
     where = (f"Its output goes to {task.log.path}. With the process tool, wait for it (action wait) if the next step "
              "needs its result, or read what is new (action read); read_file reads the whole file."
              if task.log.path is not None else "Its output couldn't be saved to a file, so only its last "
              "lines will be shown when it ends.")
-    note = (f"{head} {where} You'll get a message when it ends.{alone}{life} Stop it with the process tool (action "
-            "stop) once it isn't needed.")
+    note = (f"{head} {where} You'll get a message when it ends.{alone}{life}{way_out} Stop it with the process tool "
+            "(action stop) once it isn't needed.")
     return {"ok": True, "exit_code": None, "background_task": task.id, "state": "running", "handed_back": moved,
             "log": str(task.log.path) if task.log.path is not None else None,
             "stdout": terminal_exec.fold_repeats(so_far), "stderr": "", "cwd": task.cwd,
@@ -1231,7 +1233,8 @@ def git_told(result: dict) -> str | None:
     that returns (#1252's held-output note), and some name files or hosts unframed (#1267 review 11)."""
     from server.services import command_sandbox
     note = result.get("note") or ""
-    return next((told for told in (command_sandbox.git_note(git_config=True), command_sandbox.git_note())
+    return next((told for told in (command_sandbox.git_note(git_config=True, granted=True),
+                                   command_sandbox.git_note(git_config=True), command_sandbox.git_note())
                  if told in note), None)
 
 

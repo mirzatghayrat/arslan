@@ -1765,7 +1765,7 @@ def _held_for_git(token: str, folder: Path, root: Path, target: Path | None) -> 
                for base in (folder, *folder.parents))
 
 
-def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = False) -> list[str]:
+def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = False, granted: bool = False) -> list[str]:
     """HR-1 (#813 reviews 4 and 5): the held paths a git command's refusal lines name, whatever the exit code. A line
     counts only when it carries the EPERM text (`_DENIED`) and names a file the kernel holds from git; on stdout as well
     as stderr (`2>&1`). checkout and switch exit 0 with a held tracked file left as it was; a tracking checkout, `push
@@ -1773,14 +1773,17 @@ def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = Fal
     LC_ALL) but not the path, and macOS doesn't translate strerror, so "Operation not permitted" ends the line in
     every language git speaks. Without that text a held path is only named (a hook printing its own path, a hint, a
     pathspec error, a diff), not refused. In the workspace sandbox, and under the outside floor when it holds them
-    (`hold`: let out under this conversation's grant with no click on its own card)."""
+    (`hold`: let out under this conversation's grant with no click on its own card). `granted` (v0.1.69): the
+    conversation lets git write its settings, and this command ran without that. One that doesn't name git counts too
+    then, where the repository's config is all it names: a script may have called git."""
     where = result.get("sandbox")
     if not (where == "workspace" or (where == "outside" and hold)):
         return []
     lines = [line for stream in (result.get("stderr") or "", result.get("stdout") or "")
              for line in stream.splitlines() if _DENIED.search(line)]
     tokens = [t for line in lines for t in (run.rstrip(".") for run in _PATH_RUN.findall(line)) if t.strip(".")]
-    if not tokens or not _is_git(command):
+    names_git = bool(tokens) and _is_git(command)
+    if not tokens or not (names_git or granted):
         return []
     folder = Path(os.path.abspath(cwd))
     try:
@@ -1788,7 +1791,8 @@ def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = Fal
     except OSError:
         target = None           # only a note: the profile itself failed closed on this already
     root = _real(folder)
-    return [token for token in tokens if _held_for_git(token, folder, root, target)]
+    held = [token for token in tokens if _held_for_git(token, folder, root, target)]
+    return held if names_git or git_config_only(held, cwd) else []
 
 
 def git_refused(result: dict, *, command: str, cwd: Path, hold: bool = False) -> bool:
@@ -1814,9 +1818,11 @@ def git_setup_failed(result: dict, held: list[str]) -> bool:
 
 def git_config_only(held: list[str], cwd: Path) -> bool:
     """HR-1b: every held path git named is a repository config file (`run_later.GIT_CONFIG`), which this
-    conversation's git_config grant would let git update."""
-    folder = os.path.abspath(cwd)
-    return bool(held) and all(run_later.is_git_config(os.path.normpath(os.path.join(folder, token))) for token in held)
+    conversation's git_config grant would let git update. v0.1.69: or the `.git/hooks` folder itself, the first thing a
+    refused `git init` or `clone` names; under the grant git makes none (`terminal_exec.GIT_CONFIG_ENV`)."""
+    paths = [os.path.normpath(os.path.join(os.path.abspath(cwd), token)) for token in held]
+    return bool(paths) and all(run_later.is_git_config(path) or path.casefold().endswith("/.git/hooks")
+                               for path in paths)
 
 
 #: HR-1b: what a refusal on the repository's config only adds, in the sandbox without the grant.
@@ -1824,20 +1830,28 @@ GIT_CONFIG_HINT = (" If git needed to update this repository's settings (.git/co
                    "user.name), call run_command again with git_config: true and a short why: the user is asked once "
                    "for this conversation. Under it a command can set any setting there, including ones that name "
                    "programs git runs later (hooks, editors, filters, aliases), and nothing is put back.")
+#: v0.1.69: the same where the conversation has the grant, which only a git command and a call with the flag run under.
+GIT_CONFIG_AGAIN_HINT = (" The user already lets git update this repository's settings in this conversation, but this "
+                         "command didn't run under that permission, because Arslan doesn't see that it runs git. If git "
+                         "needed it, call run_command again with git_config: true: it runs without a card.")
 
 
-def git_note(*, git_config: bool = False) -> str:
+def git_note(*, git_config: bool = False, granted: bool = False) -> str:
     """HR-1 (#813 review 4): what the model reads when `git_refused` holds, in the sandbox or under the outside floor,
     at any exit code, except for a setup step that failed outright (`git_setup_failed`). Not the stop note: running it again outside the sandbox doesn't help (the floor holds these files
     too, and only the user's click on that command's own card lifts it), so it ends with the user, not outside_sandbox.
     `git_config` (HR-1b): the refusal was on the repository's config only, in the sandbox with no grant yet, so the
-    note offers the grant (GIT_CONFIG_HINT)."""
+    note offers the grant (GIT_CONFIG_HINT), or, `granted`, says how this command gets the one there is."""
     return ("Commands can't change files that make something run later (git config or hooks, editor or agent "
             "settings), and git needed to change some of them here, so it didn't update them, even if it exited 0: "
             "an upstream, remote or setting may not have been saved, and a tracked file may have kept its old "
             "content, leaving the work tree partly updated. Check `git status`, tell the user which files or settings "
             "weren't updated, and don't commit over them (a `commit -a` now would undo that change)."
-            + (GIT_CONFIG_HINT if git_config else ""))
+            + _git_config_hint(git_config, granted))
+
+
+def _git_config_hint(offer: bool, granted: bool) -> str:
+    return "" if not offer else GIT_CONFIG_AGAIN_HINT if granted else GIT_CONFIG_HINT
 
 
 def links_note(workspace: Path) -> str:
@@ -1856,9 +1870,10 @@ def refused_outside(result: dict) -> bool:
 
 
 def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy: bool = False,
-         git_config: bool = False, read_only: bool = False, terminal: bool = False, refused: str = "",
-         temp: str | None = None) -> str:
-    """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
+         git_config: bool = False, granted: bool = False, read_only: bool = False, terminal: bool = False,
+         refused: str = "", temp: str | None = None) -> str:
+    """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant, or, `granted`,
+    says how the command gets the one there is.
     `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
     note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`).
     S1-R1 (run 766's note): `refused`, the run's output, names what the sandbox refused when it can: a here-document
@@ -1882,7 +1897,7 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
                 + " Commands also can't change files that make something run later (git hooks and config, "
                 "editor tasks, agent and package settings), even in the working folder: if that is what it "
                 "changed, use write_file, which asks the user, or tell the user what to change."
-                + (GIT_CONFIG_HINT if git_config else ""))
+                + _git_config_hint(git_config, granted))
         if too_large_to_map(workspace):
             # #813 review 7: true under HR-1 alone (git init and clone fail in every sandboxed folder); HR-1b revisits.
             head += (" This working folder is too large to map, so Arslan holds the folders those files live in "
