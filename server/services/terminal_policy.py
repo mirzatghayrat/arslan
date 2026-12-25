@@ -1682,9 +1682,10 @@ def _safe_fold_prefix(prefix: str, cwd: str | os.PathLike[str] | None, checked: 
 # The scripts that macOS's sed and GNU's read alike and that write nothing: commands joined by `;`, each one letter or a
 # substitution, after an address or two. Everything else is "not sure": labels, braces, a text or a name, a newline.
 def _sed_field(end: str) -> str:
-    """What stands before the next `end`: no control character, only escapes both know, a bracket only with no `end` in it."""
+    """What stands before the next `end`: no control character, only escapes both know, brackets that hold
+    something and no `end` (`[^]` is still open to both)."""
     plain = rf"(?!{end})[^][\\\x00-\x1f\x7f]"
-    return rf"(?:{plain}|\\(?!{end})[][.*^$(){{}}+?|\\&nt0-9]|\[\^?(?:{plain}|\[(?!{end}):[a-z]+:\])+\])*"
+    return rf"(?:{plain}|\\(?!{end})[][.*^$(){{}}+?|\\&nt0-9]|\[\^?(?!\^)(?:{plain}|\[(?!{end}):[a-z]+:\])+\])*"
 
 
 _SED_ADDRESS = rf"(?:[0-9]+|\$|/{_sed_field('/')}/)"

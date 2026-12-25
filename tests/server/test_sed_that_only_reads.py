@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -70,6 +71,7 @@ UNSURE = {
     "a file word that may be an option": 'sed p "$f"', "unknown option": "sed -l 5 'w f' g", "unknown long option": "sed --posix p f",
     "e": "sed '1e touch f' g", "s///e": "sed 's/a/touch f/e' g", "unknown command": "sed 'p;j' f",
     "slash in brackets": "sed 's/[/]/x/w f' g", "field over a line": "sed 's/a\nw f\n/b/' g", "never closed": "sed 's/a' f",
+    "a bracket that opens with ^]": "sed 's/[^]/a/;s/x/[b]/;s|/w f|y|' g", "a bracket that opens with ^^": "sed 's/[^^]/a/' f",
     "a bracket, then the next -e": "sed -n -e 's/[/]/#\\' -e 'r/;w f' g", "a label ends at a blank": "sed ':a e touch f' g",
     "a label, then w": "sed ':a w f' g", "a branch ends at a blank": "sed 'b w f' g", "a class with the delimiter": "sed 's:[[:x:]]:w f' g",
     "a bracket with a backslash": "sed 's/[\\]/]/w f' g", "a bracket that opens with one": "sed 's/[]/]/b/w f' g",
@@ -149,6 +151,18 @@ async def test_through_the_gate_the_line_runs_with_no_card(line, before, monkeyp
     asked: list = []
     ran, result, _steps = await _gate(monkeypatch, {"command": line}, _cards(asked))
     assert (len(asked), len(ran.ran)) == ((1, 0) if before else (0, 1)), result
+
+
+@pytest.mark.parametrize("end", ["\n", "w", "["])
+@pytest.mark.parametrize("start, again", [
+    ("s/", "[^a]"), ("s/", "[a]"), ("s/", "[[:alpha:]]"), ("s/[", "a"), ("s/[", "[:alpha:]"), ("s/[", "^"), ("s/", "\\."),
+    ("s/", "a"), ("s/a/", "[^a]"), ("s/a/b/", "g"), ("", "1"), ("", "/a/,/a/p;"), ("/[^a]/,/", "[^a]"), ("", " "),
+    ("p", " "), ("", "p ; "), ("", "p;"), ("", "s/[^a]/[^b]/;")])
+def test_a_script_that_fails_at_its_end_takes_no_time(start, again, end):
+    script = start + again * ((990 - len(start)) // len(again)) + end
+    began = time.perf_counter()
+    assert not terminal_policy._sed_only_reads((script, "f"))
+    assert time.perf_counter() - began < 1
 
 
 def _corpus() -> list[str]:
