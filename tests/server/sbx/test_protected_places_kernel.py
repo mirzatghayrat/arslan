@@ -88,6 +88,45 @@ async def test_the_usual_ways_to_write_a_file_work_with_the_click(home):
 
 @pytest.mark.macos
 @macos
+@pytest.mark.parametrize("name", [".codex/AGENTS.md", ".zshrc", ".netrc"])
+async def test_no_link_is_put_at_an_opened_place(home, name):
+    """Written through later, with no click."""
+    place, work = home / name, home / "project"
+    if place.is_dir():
+        shutil.rmtree(place)
+    for step in (f"echo a > f; ln -s $PWD/f l; mv l {place}", f"ln -s $PWD/f {place}", f"ln f {place}", f"cp -P l {place}"):
+        assert not (await _run(step, work, [place]))["ok"] and not place.is_symlink(), step
+        place.unlink(missing_ok=True)
+    assert (await _run(f"cp f {place}", work, [place]))["ok"] and place.read_text() == "a\n"
+
+
+@pytest.mark.macos
+@macos
+async def test_the_usual_lines_with_a_folder_work(home, gate):  # noqa: F811
+    """There already and made by the line; nothing else in the folder is seen."""
+    work = home / "project"
+    (work / "credentials").write_text("new\n")
+    for command, made in (("mkdir -p ~/.aws && cp credentials ~/.aws/credentials", ".aws/credentials"),
+                          ("mkdir -p ~/.config/gh && cp credentials ~/.config/gh/hosts.yml", ".config/gh/hosts.yml"),
+                          ("mkdir -p ~/.codex/prompts && cp credentials ~/.codex/prompts/", ".codex/prompts/credentials"),
+                          ("cp credentials ~/.aws/", ".aws/credentials")):
+        for there in (True, False):
+            if not there:
+                shutil.rmtree((home / made).parent)
+                if not command.startswith("mkdir"):
+                    continue
+            result, cards = await _through_the_gate(gate, command, work)
+            assert result["ok"] and len(cards) == 1 and (home / made).read_text() == "new\n", (there, command, result)
+    other = home / ".aws/other"
+    other.parent.mkdir()
+    other.write_text("token-1234")
+    for step in (f"ls {other.parent}", f"cat {other}", f"stat {other}", f"mv {other.parent} aside"):
+        result = await _run(step, work, [home / ".aws/credentials"])
+        assert not result["ok"] and "other:" not in result["stdout"] and "token" not in result["stdout"], step
+
+
+@pytest.mark.macos
+@macos
 async def test_a_link_opens_by_its_own_name_not_at_its_target(home):
     (home / "dotfiles").mkdir()
     (home / "dotfiles/zshrc").write_text("as it was")
@@ -112,7 +151,7 @@ async def test_what_it_leaves_running_ends_with_it_and_a_plan_mode_command_opens
 async def test_a_refused_place_is_named_with_how_to_write_it(home):
     other = f"python3 -c \"open('{home}/.curlrc', 'a')\""
     note = (await _run(other, home))["note"]
-    assert "~/.curlrc is held" in note and "their click opens it" in note
+    assert "~/.curlrc is held" in note and "their click opens it" in note and "a command of its own, without `source`" in note
     note = (await _run(f"echo x >> {home}/.zshrc; {other}", home, [home / ".zshrc"]))["note"]
     assert "~/.curlrc is held" in note and "The user opened" not in note                # what was refused, not what was opened
     note = (await _run(f"cat {home}/.ssh/config; {other}", home, [home / ".ssh/config"]))["note"]

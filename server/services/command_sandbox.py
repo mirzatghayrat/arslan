@@ -635,7 +635,7 @@ def opens_on_click(path: str) -> bool | None:
 
 
 def stays_in_place(path: str) -> bool:
-    """Whether a place that opens is only written where it is, never moved, replaced or linked: a sign-in, which commands
+    """Whether a place that opens is only written where it is, never moved or replaced: a sign-in, which commands
     can't read and could where it lands, and a folder, with everything in it."""
     return _within(_SECRETS, _home_name(path) or "") or os.path.isdir(path)
 
@@ -1003,8 +1003,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     reopened): no profile is built. None leaves the profile byte for byte as it was.
 
     `opens`, the protected places the user's click on this command's own card opened for it (`HOME_PROTECTED`): the last
-    rules, writes only (its size and dates are seen), each by its own path, so nothing beside it, nor a link's target; a
-    sign-in or a folder isn't moved or replaced (`stays_in_place`). A place that never opens, or one
+    rules, writes only (its size and dates are seen, and its folders'), each by its own path, so nothing beside it, nor a
+    link's target, and no link is put there; a sign-in or a folder isn't moved or replaced (`stays_in_place`). A place that never opens, or one
     not on the list, raises ValueError.
 
     v0.1.66, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or set; a pty
@@ -1157,9 +1157,13 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     close_private(after, own_run=temp, own_verify=private, own_cache=own_cache)  # #1188, #1190: the temp roots, but its own run or area
     close_trash(after)                      # #1162: after every grant and reopen above
     after.allow_paths("file-write* file-read-metadata", opens, literal)     # `cp` and `touch` look at the file first
+    if opens:                               # and at the folders on the way; a link there would be written through later
+        home = Path.home().resolve()
+        after.allow_paths("file-read-metadata", {above for p in map(Path, opens) for above in p.parents if home in above.parents}, literal)
+        after.deny("file-link", *map(literal, opens))
+        after.deny("file-write-create", *(f"(require-all (vnode-type SYMLINK) {literal(place)})" for place in opens))
     if stay := [literal(place) for place in opens if stays_in_place(str(place))]:
-        after.deny("file-write-unlink file-link", *stay)
-        after.deny("file-write-create", *(f"(require-all (vnode-type SYMLINK) {place})" for place in stay))
+        after.deny("file-write-unlink", *stay)
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
 
@@ -1972,8 +1976,8 @@ SECRET_TOOLS = {".ssh": "ssh", ".aws": "aws", ".config/gcloud": "gcloud", ".kube
 
 
 #: How a protected place that opens is written from the sandbox (`HOME_PROTECTED`).
-PLACE_NOTE = (" To write it, name it by its whole path on the command's line (`> ~/.name`, `>> ~/.name`, `cp file ~/.name`): "
-              "the user is asked, and their click opens it for that command.")
+PLACE_NOTE = (" To write it, name it by its whole path (`> ~/.name`, `>> ~/.name`, `cp file ~/.name`) in a command of its "
+              "own, without `source`, `eval` or a script beside it: the user is asked, and their click opens it for that command.")
 #: What the model reads when the user's click opened the place and the command was refused all the same.
 OPENED_NOTE = (" The user opened {places} for this command, for writing only and by that name only. It still fails when the "
                "command reads the file first, writes a new file beside it, moves or replaces a sign-in file or a folder, or "

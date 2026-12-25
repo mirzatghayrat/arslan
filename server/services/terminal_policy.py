@@ -2550,7 +2550,7 @@ _EDITORS = {"sed": "ef", "gsed": "ef", "perl": "eEIMmCDFx", "ruby": "eEIrCFKx"}
 
 
 #: The copiers that put a new file where the old one was.
-_REPLACERS = frozenset({"mv", "ln", "install", "gmv", "gln", "ginstall"})
+_REPLACERS = frozenset({"mv", "install", "gmv", "ginstall"})
 
 
 def _edits_in_place(program: str, args: tuple[str, ...]) -> bool:
@@ -2614,22 +2614,30 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
             continue
         elif program == "dd":
             name(written, [w[3:] for w in args if w.startswith("of=")], folders)
+        elif program == "xattr" and not any(re.match(r"-\w*[wdc]", word) for word in args):
+            continue                                        # it only reads
         elif program in _FILE_WRITERS:
             name(written, _non_options(args), folders)
+        elif program == "mkdir":                            # what isn't there yet, with the folders on the way
+            made = [p for word in _non_options(args) for p in paths(word, folders)]
+            name(written, [str(q) for p in made for q in (*reversed(Path(p).parents), p) if not os.path.lexists(q)], folders)
         elif program in _COPIERS:
             operands = _non_options(args)
             sources, into = operands[:-1], operands[-1] if len(operands) > 1 else ""
-            folder = any(map(os.path.isdir, paths(into, folders)))
+            # the disk is asked about home and what is on the list, never about a share the line only reads
+            folder = into.endswith("/") or any(os.path.isdir(p) for p in paths(into, folders) if (p + "/").startswith(real + "/"))
             here: list[str] = []
             if program in ("mv", "gmv"):                    # it takes them away from where they are
                 name(here, sources, folders)
-            elif any(os.path.isdir(path) for source in sources for path in paths(source, folders)):
-                continue                                    # a whole folder's names aren't on the line
             name(here, [posixpath.join(into, posixpath.basename(s.rstrip("/"))) for s in sources] if folder else [into],
                  folders)
+            if here and program not in ("mv", "gmv") and any(
+                    os.path.isdir(path) for source in sources for path in paths(source, folders)):
+                continue                                    # a whole folder's names aren't on the line
             for path in here:                               # the others copy into the file that is there
-                replaced = program in _REPLACERS and (os.path.lexists(path) or program in ("ln", "gln"))
-                name(edited if replaced and command_sandbox.stays_in_place(path) else written, [path], folders)
+                never = program in ("ln", "gln", "rsync")   # a link; a file made beside it first
+                replaced = program in _REPLACERS and os.path.lexists(path) and command_sandbox.stays_in_place(path)
+                name(edited if never or replaced else written, [path], folders)
     return written, edited
 
 
