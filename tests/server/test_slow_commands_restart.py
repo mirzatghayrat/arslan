@@ -27,6 +27,7 @@ from tests.server.test_slow_commands_reply import frames, line, reply, told  # n
 
 POST = background_tasks._post                    # `wired` replaces it
 COMMAND = "sleep 60; echo Zebra"
+FAILS = "until [ -e go ]; do sleep 0.1; done; exit 3"         # with `ends_in_a_wait`
 MAC = pytest.mark.skipif(sys.platform != "darwin", reason="start times come from macOS's libproc")
 
 
@@ -313,13 +314,24 @@ async def test_the_record_is_written_only_when_it_changed(running):
     assert len(record()) == 1
 
 
+@pytest.fixture
+def ends_in_a_wait(wired, monkeypatch):  # noqa: F811
+    """`FAILS` ends once a turn waits for it, however long the model took to ask for that."""
+    wait = background_tasks.wait
+
+    async def waits(*args, **kw):
+        asyncio.get_running_loop().call_soon((wired["ws"] / "go").touch)        # runs when `wait` has begun to
+        return await wait(*args, **kw)
+    monkeypatch.setattr(background_tasks, "wait", waits)
+
+
 CUT = ["the model fails", "the user stops it", "the server dies"]
 
 
 @pytest.mark.parametrize("cut", CUT)
-async def test_an_end_only_a_wait_saw_is_told_when_its_turn_has_no_answer(frames, monkeypatch, cut):  # noqa: F811
+async def test_an_end_only_a_wait_saw_is_told_when_its_turn_has_no_answer(frames, monkeypatch, ends_in_a_wait, cut):  # noqa: F811
     monkeypatch.setattr(background_tasks, "_post", POST)
-    await reply(Model([("run_command", {"command": "sleep 3; exit 3"})]))
+    await reply(Model([("run_command", {"command": FAILS})]))
     seen = []
 
     async def never(request):
@@ -345,9 +357,9 @@ async def test_an_end_only_a_wait_saw_is_told_when_its_turn_has_no_answer(frames
         await start()                               # and never twice
 
 
-async def test_an_end_a_wait_saw_is_told_by_the_answer_alone(frames, monkeypatch):  # noqa: F811
+async def test_an_end_a_wait_saw_is_told_by_the_answer_alone(frames, monkeypatch, ends_in_a_wait):  # noqa: F811
     monkeypatch.setattr(background_tasks, "_post", POST)
-    await reply(Model([("run_command", {"command": "sleep 3; exit 3"})],
+    await reply(Model([("run_command", {"command": FAILS})],
                       [("process", {"action": "wait", "id": "b1"})], "It failed."))
     for ender in list(background_tasks._enders):
         await ender
@@ -355,7 +367,7 @@ async def test_an_end_a_wait_saw_is_told_by_the_answer_alone(frames, monkeypatch
 
 
 @pytest.fixture
-def chat(frames, monkeypatch):  # noqa: F811
+def chat(frames, monkeypatch, ends_in_a_wait):  # noqa: F811
     """The whole chat handler, with a scripted model: its turn's requests take the replies in order, any other request
     (a repair, the memory's) gets nothing."""
     from arslan.models import LLMResponse
@@ -426,7 +438,7 @@ CLOSED = {"its work limit": ([_limit], "reached its work limit"),
 
 @pytest.mark.parametrize("closed", CLOSED)
 async def test_an_end_only_a_wait_saw_is_told_when_arslan_wrote_the_reply(chat, closed):
-    await chat([("run_command", {"command": "sleep 3; exit 3"})], "It is still running.")
+    await chat([("run_command", {"command": FAILS})], "It is still running.")
     picture = {"images": [{"media_type": "image/png", "data": "iVBORw0KGgo="}]} if "picture" in closed else {}
     then, words = CLOSED[closed]
     assert words in await chat([("process", {"action": "wait", "id": "b1"})], *then, **picture)
@@ -436,14 +448,14 @@ async def test_an_end_only_a_wait_saw_is_told_when_arslan_wrote_the_reply(chat, 
 
 
 async def test_the_models_own_reply_through_the_chat_tells_it_alone(chat):
-    await chat([("run_command", {"command": "sleep 3; exit 3"})], "It is still running.")
+    await chat([("run_command", {"command": FAILS})], "It is still running.")
     shown = await chat([("process", {"action": "wait", "id": "b1"})], "It failed with exit code 3.")
     assert shown.startswith("It failed with exit code 3.") and await ends() == [] and record() == []
 
 
 async def test_a_reply_that_was_never_stored_is_no_answer(chat, monkeypatch):
     from server.orchestrator import turn_replay
-    await chat([("run_command", {"command": "sleep 3; exit 3"})], "It is still running.")
+    await chat([("run_command", {"command": FAILS})], "It is still running.")
 
     async def broken(*_args, **_kw):
         raise RuntimeError("after the model's text was accepted")
@@ -452,10 +464,10 @@ async def test_a_reply_that_was_never_stored_is_no_answer(chat, monkeypatch):
     assert len(await ends()) == 1
 
 
-async def test_a_run_cut_while_the_undo_record_closes_loses_no_end(frames, monkeypatch):  # noqa: F811
+async def test_a_run_cut_while_the_undo_record_closes_loses_no_end(frames, monkeypatch, ends_in_a_wait):  # noqa: F811
     from server.services import checkpoints
     monkeypatch.setattr(background_tasks, "_post", POST)
-    await reply(Model([("run_command", {"command": "sleep 3; exit 3"})]))
+    await reply(Model([("run_command", {"command": FAILS})]))
     closing, kept = asyncio.Event(), []
 
     async def slow(_run_id):

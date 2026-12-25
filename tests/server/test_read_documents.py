@@ -382,7 +382,7 @@ async def test_more_text_than_is_kept_says_so(ws, here, monkeypatch):  # noqa: F
     ("a.plist", b"bplist00\xd1\x01\x02Tnamewords, invented" + b"plain " * 90, "This is a binary property list ("),
     ("a.db", b"SQLite format 3\0" + b"CREATE TABLE notes(words) " * 40, "This is a SQLite database ("),
     ("a.tar", tarred("notes.txt", b"plain " * 900), "This is a tar archive ("),
-])
+], ids=lambda value: value if isinstance(value, str) and " " not in value else "")     # an archive holds the time it was made
 async def test_a_kind_that_stays_unread_says_what_it_is(ws, here, name, data, said):  # noqa: F811
     (ws / name).write_bytes(data)
     result = await read(name)
