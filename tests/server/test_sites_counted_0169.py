@@ -105,6 +105,16 @@ async def test_a_command_takes_only_its_own_sites(frames, through_the_proxy, mon
     assert await reached() == [["pkg.example"], []]
 
 
+def test_the_next_call_of_the_turn_has_none_of_them():
+    with run_trace.collecting() as entries:
+        for tool in ("verify", "read_file"):
+            with run_trace.handling_call():
+                if tool == "verify":
+                    run_trace.note_net({("a.example", "free", True)})
+                run_trace.record(tool=tool, args={}, result={"ok": True}, ok=True, error=None, ms=1)
+    assert ["net_reached" in entry for entry in entries] == [True, False]
+
+
 async def test_a_checks_own_run_counts_as_a_command():
     """`verify` runs its command by the same runner, so what the runner notes is on its step too."""
     from tests.server.test_step_sandbox_stop_and_key import _recorder

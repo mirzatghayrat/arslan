@@ -630,7 +630,9 @@ async def judge(host: str, conversation_id: str | None, *, turn_seen: bool = Fal
 #: v0.1.69: why the proxy let a command through to a site, kept beside the site in the record of what it reached
 #: (`Run.opened`): a built-in host; one the user named, listed, remembered or trusts; one a card's yes for this
 #: conversation opened; one nobody had approved, which passes unasked (so also where such a yes stood or the user
-#: trusts a device by that name, since neither is looked up for a site that passes). For counting; nothing decides by it.
+#: trusts a device by that name, since neither is looked up for a site that passes): a count of the sites nobody had
+#: approved leaves out those the conversation has a yes for, which the ledger tells (`ApprovalEvent`, by conversation and
+#: target). For counting; nothing decides by it.
 FREE, HIS, GRANT, UNKNOWN = "free", "his", "grant", "unknown"
 
 

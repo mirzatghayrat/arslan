@@ -103,6 +103,13 @@ async def test_another_card_says_no_where_there_is_no_mark_and_nothing_where_the
     assert await _rows(execution_db) == [False, None, None]
 
 
+async def test_with_no_mark_the_row_says_no_whatever_the_request_said(execution_db):
+    """There was nothing to come from: a caller that says otherwise read the mark at another moment."""
+    with _clean():
+        await _decide(permissions.Request(kind="network", target=f"network:{SITE}", title="?", mark_only=True))
+    assert await _rows(execution_db) == [False]
+
+
 async def test_one_card_for_several_sites_came_by_the_mark_only_if_each_did(execution_db):
     def site(host, mark_only):
         return permissions.Request(kind="network", target=f"network:{host}", title="?", mark_only=mark_only)
