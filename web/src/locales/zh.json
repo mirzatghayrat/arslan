@@ -1533,6 +1533,8 @@
     "quoted": "已引用到主对话的输入框。",
     "deleted": "旁聊已删除。",
     "deleteFailed": "没能删除这个旁聊。",
+    "cardGoneTitle": "已经不再等你了",
+    "cardGoneBody": "它在别处被回答了，或者时间到了。",
     "startFailed": "没能开始旁聊。"
   }
 }

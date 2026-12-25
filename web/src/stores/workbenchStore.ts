@@ -45,6 +45,9 @@ function savedWidth(): number {
   } catch { return 380; }
 }
 
+/** "expired": it ran out, and that was heard. "gone": it waits no more; it ran out or was answered elsewhere, unheard. */
+export type SideEnd = "expired" | "gone";
+
 /** What stands in the row for one conversation, and which of it is shown. */
 interface Row {
   tab: WorkbenchTab;
@@ -94,6 +97,18 @@ interface WorkbenchState extends Row {
   /** The number in each side chat's name, by conversation: its place among them when it was first seen, kept while the
    * window is open, so deleting one renames none and Undo brings back the name. */
   sideNumbers: Record<string, Record<string, number>>;
+  /** The side chats whose turn waits on the person: their tabs say so, and the title bar's button while the panel is shut. */
+  sideWaiting: Record<string, number>;
+  /** `until`: when the first of its cards runs out; null: none waits. One that is no longer there at its time or later, with
+   * nobody having said how it ended (`known`), is said to wait no more, never that it ran out. */
+  setSideWaiting: (id: string, until: number | null, known?: boolean) => void;
+  /** How a side chat's last card ended when nobody here answered it, until the person closes the line that says so, asks
+   * again, or a card comes. */
+  sideEnded: Record<string, SideEnd>;
+  setSideEnded: (id: string, how: SideEnd | null) => void;
+  /** A side chat's card has the keys (⌘⏎, Esc), so none of the main chat's has. */
+  sideHasKeys: boolean;
+  setSideHasKeys: (has: boolean) => void;
   loadSides: (parentId: string) => Promise<void>;
   /** POST a side chat, branched at `branchMessageId` (none: the newest message, "+"), and select its new tab. */
   startSide: (parentId: string, branchMessageId?: number | null, quote?: string) => Promise<SideTab>;
@@ -163,6 +178,20 @@ export const useWorkbench = create<WorkbenchState>((set, get) => ({
   sides: {},
   sideQuotes: {},
   sideNumbers: {},
+  sideWaiting: {},
+  setSideWaiting: (id, until, known = false) => {
+    const { [id]: was, ...rest } = get().sideWaiting;
+    if (was === (until ?? undefined)) return;
+    set({ sideWaiting: until === null ? rest : { ...rest, [id]: until } });
+    if (until === null && !known && was <= Date.now()) get().setSideEnded(id, "gone");
+  },
+  sideEnded: {},
+  setSideEnded: (id, how) => {
+    const { [id]: was, ...rest } = get().sideEnded;
+    if ((was ?? null) !== how) set({ sideEnded: how ? { ...rest, [id]: how } : rest });
+  },
+  sideHasKeys: false,
+  setSideHasKeys: (sideHasKeys) => set({ sideHasKeys }),
   loadSides: async (parentId) => {
     const asked = new Set((get().sides[parentId] ?? []).map((c) => c.conversation_id));
     const list = await sideChatsApi.list(parentId);
@@ -203,6 +232,8 @@ export const useWorkbench = create<WorkbenchState>((set, get) => ({
     try { await sideChatsApi.remove(id); } catch (err) { deletedSides.delete(id); throw err; }
     get().hideSide(parentId, id);
     get().setSideQuote(id, null);
+    get().setSideWaiting(id, null);
+    get().setSideEnded(id, null);
   },
   setSideQuote: (id, quote) => {
     const { [id]: _gone, ...rest } = get().sideQuotes;

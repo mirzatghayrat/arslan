@@ -121,8 +121,9 @@ export function PlacedCards({ cards, endExtra }: { cards: PlacedCard[]; endExtra
   const doors = useMemo(() => eitherGuard(scope, own), [scope, own]);
   const placed = cards.map((c) => ({ card: c, host: hostFor(api?.hosts, c.stepKey) }));
   const signature = placed.map(({ card, host }) => `${card.key}@${host?.id ?? 0}`).join("|");
-  useLayoutEffect(() => { scope.shown(signature || null); }, [scope, signature]);
-  useLayoutEffect(() => () => scope.shown(null), [scope]);
+  const place = useRef({}).current;
+  useLayoutEffect(() => { scope.shown(signature || null, place); }, [scope, signature, place]);
+  useLayoutEffect(() => () => scope.shown(null, place), [scope, place]);
   const markPlaced = useCardRecords((s) => s.placed);
   const where = placed.map(({ card, host }) => `${card.callId}:${host && host === api?.hosts.end ? "end" : host ? "step" : ""}`).join(" ");
   useEffect(() => {

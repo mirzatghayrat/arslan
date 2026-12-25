@@ -206,7 +206,7 @@ type CardV2 = { options?: string[]; alwaysLabel?: string; title?: string; permKi
  *  question (the server's English title, and the model's own why when it gave one: that is the question,
  *  §A4), its permission kind and the server's own expiry (Unix s → ms). An old frame has none and is
  *  shown and answered exactly as before. */
-function _cardV2(frame: { options?: unknown; always_label?: unknown; title?: unknown; perm_kind?: unknown; why?: unknown; expires_at?: unknown;
+export function _cardV2(frame: { options?: unknown; always_label?: unknown; title?: unknown; perm_kind?: unknown; why?: unknown; expires_at?: unknown;
                           sub_session?: unknown; preselect?: unknown; server_name?: unknown; still_asks?: unknown; runs_code?: unknown; items?: unknown }): CardV2 {
   const options = Array.isArray(frame.options) ? frame.options.filter((o): o is string => typeof o === "string") : [];
   return {

@@ -12,6 +12,8 @@ import DotMark from "../kit/DotMark";
 import MessageBody from "../MessageBody";
 import TurnFailed from "../reply/TurnFailed";
 import { toast } from "../kit";
+import SideCards from "./SideCards";
+import { expires } from "../AskSlot";
 
 const act = "inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[12px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
 const REPLY = "text-[14px] leading-[1.7] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0";
@@ -33,17 +35,31 @@ export function QuoteChip({ text, onRemove }: { text: string; onRemove?: () => v
  * the quote picked in the main conversation waits in its input until the user sends. "Bring back to main" on a reply
  * is the only way anything reaches the main conversation, and only into its input (card, rule 1).
  */
-export default function SideChatTab({ chat }: { chat: SideChat }) {
+export default function SideChatTab({ chat, covered = false }: { chat: SideChat; /** A file's tab is shown over it. */ covered?: boolean }) {
   const { t } = useTranslation();
   const id = chat.conversation_id as SideTab;
   const quote = useWorkbench((s) => s.sideQuotes[id] ?? null);
   const setSideQuote = useWorkbench((s) => s.setSideQuote);
-  const { lines, streaming, busy, send } = useSideChat(id);
+  const { lines, streaming, busy, send, heard, cards, endKnown, answer, ended, expire, dismissEnded } = useSideChat(id);
+  // Whether the person is in this side chat, by the last thing focused or pressed: its card answers to the keyboard only then.
+  const root = useRef<HTMLDivElement>(null);
+  const [here, setHere] = useState(false);
+  useEffect(() => {
+    const at = (e: Event) => setHere(e.target instanceof Node && !!root.current?.contains(e.target));
+    document.addEventListener("focusin", at);
+    document.addEventListener("pointerdown", at, true);
+    return () => { document.removeEventListener("focusin", at); document.removeEventListener("pointerdown", at, true); };
+  }, []);
+  const waiting = cards.length > 0;
+  const setSideWaiting = useWorkbench((s) => s.setSideWaiting);
+  const until = waiting ? Math.min(...cards.map((c) => expires(c) ?? Infinity)) : null;
+  // Not before the server has answered: until then what the panel last heard of it stands.
+  useEffect(() => { if (heard) setSideWaiting(id, until, endKnown.current); }, [id, heard, until, setSideWaiting, endKnown]);
   const [value, setValue] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { input.current?.focus(); }, [id]);
-  useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [lines.length, streaming]);
+  useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [lines.length, streaming, cards.length, ended]);
 
   const submit = () => {
     const content = withQuote(quote, value);
@@ -58,7 +74,7 @@ export default function SideChatTab({ chat }: { chat: SideChat }) {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="side-chat-tab">
+    <div className="flex h-full min-h-0 flex-col" data-testid="side-chat-tab" ref={root}>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-1">
         <p className="flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
           <Lock size={13} className="mt-[3px] shrink-0" aria-hidden />{t("sideChat.scope")}</p>
@@ -79,9 +95,11 @@ export default function SideChatTab({ chat }: { chat: SideChat }) {
                 <CornerUpLeft size={12} aria-hidden />{t("sideChat.bringBack")}</button>
             </div>
           </div>)}
-        {streaming != null && <div data-testid="side-streaming">
+        {streaming != null && (streaming || !waiting) && <div data-testid="side-streaming">
           {streaming ? <MessageBody text={streaming} streaming className={REPLY} />
             : <span className="flex items-center gap-2 text-[13px] text-muted-foreground"><DotMark mark="think" size={20} className="text-foreground" />{t("sideChat.thinking")}</span>}</div>}
+        <SideCards cards={cards} ended={ended} keys={here} covered={covered} answer={answer} expire={expire} dismissEnded={dismissEnded}
+          onNote={() => input.current?.focus()} />
         <div ref={end} />
       </div>
       <div className="px-3 pb-3 pt-1">
