@@ -953,19 +953,21 @@ def test_a_place_mark_comes_after_an_empty_line():
 
 @pytest.fixture
 def recogniser(monkeypatch):
-    """The recogniser: it reads "words of page N" (by the size of the page's picture), and never ends on a page of
-    `stuck`. `looked`: the pages it was given."""
+    """The recogniser: it reads "words of page N" (by the size of the page's picture). On a page of `stuck` the time is
+    over at once, as `within` says it, so how fast this Mac is decides nothing; on one of `endless` it never ends.
+    `looked`: the pages it was given."""
     from PIL import Image
-    state = SimpleNamespace(stuck=set(), looked=[])
+    state = SimpleNamespace(stuck=set(), endless=set(), looked=[])
 
     async def looks(png, *_):
         page = Image.open(io.BytesIO(png)).width - 400
         state.looked.append(page)
         if page in state.stuck:
+            raise TimeoutError
+        if page in state.endless:
             await asyncio.sleep(60)
         return f"words of page {page}\nand a second line", ocr_vision.OK
     monkeypatch.setattr(document_reader, "_recognise", looks)
-    monkeypatch.setattr(document_reader, "RECOGNISE_S", 1.0)
     monkeypatch.setattr(ocr_vision, "is_available", lambda: True)
     return state
 
@@ -1029,9 +1031,22 @@ async def test_a_page_that_came_too_late_to_be_looked_at_isnt_passed_over(ws, re
             await asyncio.sleep(0.8)                        # of the one second for recognition
         return got
     monkeypatch.setattr(document_reader, "_frame", late)
-    recogniser.stuck = {1}
+    monkeypatch.setattr(document_reader, "RECOGNISE_S", 1.0)
+    recogniser.endless = {1}
     (ws / "scan.pdf").write_bytes(numbered(*"##"))
     assert "Not read yet: the pictures or scans on pages 1-2." in (await read("scan.pdf"))["note"]
+
+
+@MAC
+@pytest.mark.macos
+async def test_a_page_that_never_ends_is_left_when_the_time_is_over(ws, recogniser, monkeypatch):  # noqa: F811
+    """On the real clock. Whether page 1 counts as passed over depends on how fast the child started, so it isn't asked."""
+    monkeypatch.setattr(document_reader, "RECOGNISE_S", 3.0)
+    recogniser.endless = {1}
+    (ws / "scan.pdf").write_bytes(numbered(*"##"))
+    result = await read("scan.pdf")
+    assert result["ok"] and "content" not in result and "Not read yet: the pictures or scans on page" in result["note"]
+    assert recogniser.looked in ([1], [])                   # none is begun after it
 
 
 @MAC

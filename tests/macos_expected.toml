@@ -702,8 +702,8 @@ xfail = 0
 # v0.1.69: read_file's document child on real seatbelt (the same text attached and read: 6 cases; slow, stopped, too large
 # in memory, damaged; nothing fetched, written, started or looked up; its answers checked). Counted on a Mac of our own.
 ["server/test_read_documents.py"]
-markers = 27
-cases = 37
+markers = 28
+cases = 38
 xfail = 0
 
 # v0.1.66 (#1135): read_file reads an image or text only through its one checked open file. The two swap-after-check
