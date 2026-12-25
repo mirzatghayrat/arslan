@@ -1032,7 +1032,7 @@ class RunCommandExecutor:
             result["read_only"] = True
         if not result.get("background_task"):
             result["summary"] = f"`{background_tasks.brief(command)}` → " + (
-                result["error"] if result.get("error", "").startswith("stopped") else f"exit {result['exit_code']}")
+                result["error"] if result.get("error", "").startswith(("stopped", "not started")) else f"exit {result['exit_code']}")
         if result.get("git_config_note"):
             result["summary"] += f" · {result['git_config_note']}"    # HR-1b: the user sees it on the step
         if folder_notes:     # #1193: a project folder left out says why, and how the user chooses it again

@@ -606,6 +606,96 @@ async def test_a_declared_output_the_check_writes_is_accepted_and_protected_afte
     assert task.phase == "succeeded" and [a.path for a in record.accepted] == ["tests/revealed/test_step_2.py"]
 
 
+_SANDBOX_DIDNT_START = {"ok": False, "executed": False, "exit_code": None, "stdout": "", "stderr": "",
+                        "code": "sandbox_not_started", **terminal_exec.NOT_STARTED}
+
+
+async def test_a_check_whose_sandbox_didnt_start_is_run_again_at_the_next_verdict(_a_goal_job, monkeypatch, tmp_path):
+    """It says nothing about the work: three times in a row are no rounds without progress, and the goal goes on."""
+    _layout(tmp_path)
+    misses = goal_mode.BLOCKED_AFTER + 1
+    result, task, record, calls = await _check_turn(
+        _a_goal_job, monkeypatch, tmp_path, lambda n: "Working on it.",
+        lambda n: _exit(0, "all stages pass") if n > misses else dict(_SANDBOX_DIDNT_START))
+    assert len(calls["host"]) == misses + 1 and "nothing ran" in calls["turn"][1]
+    assert task.phase == "succeeded" and (record.status, record.round, record.stall) == ("complete", misses + 1, 0)
+
+
+@pytest.mark.parametrize("runs, noted", [("fail none none none fail none pass", None), ("fail fail none fail fail pass", 3),
+                                         ("none none none fail none none none fail none none none pass", None)],
+                         ids=["it adds nothing to the streak", "progress still ends the streak",
+                              "a check that ran sets the count back"])
+async def test_it_leaves_the_streak_of_rounds_without_progress_as_it_is(runs, noted, _a_goal_job, monkeypatch, tmp_path):
+    """`none`: the sandbox didn't start. `noted`: the round in which another check of the goal is met."""
+    _layout(tmp_path)
+    runs = runs.split()
+    notes = GoalCheck(id="c1", description="The notes name INV-07", kind="file_contains", path="notes.md",
+                      phrases=("INV-07",))
+
+    def replies(n):
+        if n == noted:
+            (tmp_path / "notes.md").write_text("INV-07")
+        return "Working on it."
+    result, task, record, calls = await _check_turn(
+        _a_goal_job, monkeypatch, tmp_path, replies, more=(notes,) if noted else (),
+        run=lambda n: {"fail": _exit(1, "FAILED stage 1"), "none": dict(_SANDBOX_DIDNT_START), "pass": _exit(0, "pass")}[runs[n - 1]])
+    assert len(calls["host"]) == len(runs)
+    assert task.phase == "succeeded" and (record.status, record.round) == ("complete", len(runs))
+
+
+@pytest.mark.parametrize("another", [False, True], ids=["alone", "beside a check that runs"])
+async def test_a_check_that_never_starts_blocks_the_goal_and_the_goal_says_why(another, _a_goal_job, monkeypatch, tmp_path):
+    """Three missed starts in a row are excused, the next three are rounds without progress."""
+    _layout(tmp_path)
+    result, task, record, calls = await _check_turn(
+        _a_goal_job, monkeypatch, tmp_path, lambda n: "Working on it.",
+        lambda n: _exit(1, "FAILED") if another and n % 2 else dict(_SANDBOX_DIDNT_START),
+        more=(_line("python3 tests/other.py").model_copy(update={"id": "check-2"}),) if another else ())
+    assert (record.status, record.round, record.stall) == ("blocked", 6, 3) and task.pause_reason == "goal_blocked"
+    assert record.blocker.code == "sandbox_not_started" and "Restart this Mac" in record.step
+    assert "macOS's sandbox isn't starting" in result["final"] and "no progress" not in result["final"]
+
+
+@pytest.mark.parametrize("runs, outputs_first", [("write none ok write write ok", True), ("ok write none ok write write", False)],
+                         ids=["the next line in the same verdict", "the first line of the next verdict"])
+async def test_what_a_check_wrote_before_a_run_that_didnt_start_is_no_change_to_the_next_line(
+        runs, outputs_first, _a_goal_job, monkeypatch, tmp_path):
+    _layout(tmp_path)
+    (tmp_path / "tests" / "revealed").mkdir()
+    stage = tmp_path / "tests" / "revealed" / "test_step_2.py"
+    runs = runs.split()
+
+    def run(n):
+        if runs[n - 1] == "none":
+            return dict(_SANDBOX_DIDNT_START)
+        if runs[n - 1] == "write":
+            stage.write_text("def test_step_2(): ...\n")
+        return _exit(0, "pass")
+    writes, other = _line("python3 tests/run_checks.py", outputs=("tests/revealed/test_step_*.py",)), _line("python3 tests/other.py")
+    lines = (writes, other) if outputs_first else (other, writes)
+    result, task, record, calls = await _check_turn(
+        _a_goal_job, monkeypatch, tmp_path, lambda n: "Working on it.", run, outputs=lines[1].outputs,
+        command=" ".join(lines[1].argv), more=(lines[0].model_copy(update={"id": "check-2"}),))
+    assert (record.status, record.round) == ("complete", 2) and len(calls["host"]) == len(runs)
+    assert [a.path for a in record.accepted] == ["tests/revealed/test_step_2.py"]
+
+
+async def test_what_cant_be_removed_after_such_a_run_stops_the_goal_with_its_name(monkeypatch, tmp_path):
+    monkeypatch.setattr(goal_checks, "KEEP_MAX", 0)
+    host, ran, _ = await _staged(monkeypatch, tmp_path, worker_runs=0, on_run=lambda n, command:
+                                 dict(_SANDBOX_DIDNT_START) if n == 2 else None)
+    assert len(ran) == 2 and host.changed[0] == "tests/revealed/test_step_1.py" and host.accepted == ()
+
+
+@pytest.mark.parametrize("missed", [1, 3])
+async def test_nor_is_it_a_change_when_its_outputs_were_already_removed(missed, monkeypatch, tmp_path):
+    """The worker's outputs are out of the way before the run that didn't start; the next verdict's runs write them."""
+    host, ran, revealed = await _staged(monkeypatch, tmp_path, on_run=lambda n, command:
+                                        dict(_SANDBOX_DIDNT_START) if n == missed else None)
+    assert len(ran) == missed and host.changed == () and host.accepted == ()
+    assert host.runs[-1]["result"]["code"] == "sandbox_not_started" and "nothing ran" in host.printed
+
+
 async def test_a_passing_check_is_run_again_by_the_host_and_a_two_check_goal_completes(
         _a_goal_job, monkeypatch, tmp_path):
     """The fence exemption (reviewer decision): check A passes in round 1, check B is met in round 2; the host runs A

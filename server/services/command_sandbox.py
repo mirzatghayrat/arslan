@@ -31,6 +31,7 @@ conversation's later commands out (`permissions._ONCE_ONLY`).
 """
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import logging
 import os
@@ -40,9 +41,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
-from itertools import chain
+from itertools import chain, repeat
 from pathlib import Path
 
 from server.mcp.spawn_env import path_so_far
@@ -75,7 +78,11 @@ _MEMBERSHIP_SERVICE = '(global-name "com.apple.system.opendirectoryd.membership"
 #: and it serves only programs with Apple's own entitlement for it. Neither is there to fetch or start anything.
 _ACCOUNT_AND_PROCESS_LOOKUPS = ('(global-name "com.apple.system.opendirectoryd.libinfo")',
                                 '(global-name "com.apple.sysmond")')
+#: What the start test said last: None while it has given no answer.
 _available: bool | None = None
+_CARRIED: ContextVar[bool | None] = ContextVar("sandbox_answer", default=None)       # `one_answer`
+#: He clicked this command's own card (`tool_execute`). With no sandbox here it said so, and that holds (`_confines`).
+CLICKED: ContextVar[bool] = ContextVar("sandbox_card_clicked", default=False)
 _log = logging.getLogger(__name__)
 
 # strerror(EPERM): what seatbelt returns for a denied file operation, and what
@@ -1134,10 +1141,10 @@ def _profile_name() -> str:
 _PINS: dict[str, list[root_pin.Pin]] = {}
 
 
-def write_profile(text: str) -> Path:
+def write_profile(text: str, kind: str = "") -> Path:
     """A new file holding `text`, for `sandbox-exec -f`. Raises (FileExistsError for anything already at its path, a
-    link included) without following it; on a failed write the file is removed."""
-    path = profile_folder() / _profile_name()
+    link included) without following it; on a failed write the file is removed. `kind`: what its name begins with."""
+    path = profile_folder() / f"{kind}{_profile_name()}"
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -1236,7 +1243,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
     #1188: `private`, a verify run's own area (`project_verify`): its commands cache is `private/cache` (made already,
     pinned like the shared one) instead of the shared one, and `commands_profile` leaves only that area open in
     verify's root."""
-    if not available():
+    if not _confines():
         return None
     from server.services import run_temp
     cache = run_temp.cache_area(workspace, temp) if private is None else Path(private) / "cache"    # #1190: its folder's
@@ -1430,7 +1437,7 @@ def outside_wrapper(*, offline: bool = False, copies: list[Path] = (),
     command outside the sandbox runs as before). As `wrapper`: `-f` and a file the caller removes; `TooManyLinks`
     past the link cap when it holds the run-later files. SBX-9: the work folder it holds them in is pinned, as in
     `wrapper` (`root_pin.Swapped`)."""
-    if not available():
+    if not _confines():
         return None
     pins = _pin_all([run_later_in] if run_later_in is not None else [])
     try:
@@ -1505,27 +1512,149 @@ def _pty_issue_ops() -> str:
 
 
 def available() -> bool:
-    """Probed once per process: present, and able to start here (it cannot nest
-    inside another sandbox — Arslan under the bench's sandbox-exec, for one).
-    SBX-3: the probe starts the real commands profile, for a scratch working folder,
-    so a profile this macOS cannot start reads as unavailable (today's card path)
-    instead of failing every command."""
-    global _available
-    if _available is None:
-        ok = False
-        if sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists():
-            path = None
+    """Whether commands run in the sandbox here. An open answer counts as yes: a command is judged and started as confined,
+    and where the sandbox can't start after all, `sandbox-exec` ends before the command does anything
+    (`terminal_exec.NOT_STARTED`). Only a definite no is "no sandbox": the test ran and came back with an error (it can't
+    nest inside another sandbox, for one), or there is nothing to test (`_testable`). Never waits for the test."""
+    carried = _CARRIED.get()
+    return carried if carried is not None else _available is not False and _testable()
+
+
+def sure() -> bool:
+    """The test has started the sandbox here."""
+    return _available is True
+
+
+@contextlib.contextmanager
+def one_answer():
+    """One tool call keeps the answer it began with, from its gate to its command's start: what was judged as confined is
+    started through `wrapper` or not at all, whatever the test says meanwhile."""
+    token = _CARRIED.set(_available is not False and _testable())
+    try:
+        yield
+    finally:
+        _CARRIED.reset(token)
+
+
+def _confines() -> bool:
+    """Whether a command starting now is confined: as its call began, and also where the test has started the sandbox
+    since then, unless he clicked a card that said it runs without one."""
+    return available() or _CARRIED.get() is False and sure() and not CLICKED.get()
+
+
+def _testable() -> bool:
+    return sys.platform == "darwin" and Path(_SANDBOX_EXEC).exists()
+
+
+#: What the names of the start test's own profile files begin with, and its time limit.
+_START_TEST = "start-test-"
+_START_TEST_S = 10
+
+
+def _starts(begun=lambda child: None) -> bool | None:
+    """Start the real commands profile (SBX-3), for a scratch working folder, so a profile this macOS can't start reads as
+    no sandbox. None is no answer: out of time, it couldn't be started at all (too many processes, no folder to write
+    in), or killed by a signal. `begun` is given the process, to end it sooner."""
+    path = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="arslan-sandbox-probe-") as scratch:
+            path = write_profile(commands_profile(Path(scratch)), _START_TEST)     # as commands start (`-f`, review 11)
+            child = subprocess.Popen([_SANDBOX_EXEC, "-f", str(path), "/usr/bin/true"], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
-                with tempfile.TemporaryDirectory(prefix="arslan-sandbox-probe-") as scratch:
-                    path = write_profile(commands_profile(Path(scratch)))     # as commands start (`-f`, review 11)
-                    ok = subprocess.run([_SANDBOX_EXEC, "-f", str(path), "/usr/bin/true"],
-                                        capture_output=True, timeout=10).returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                ok = False
+                begun(child)
+                code = child.wait(_START_TEST_S)
             finally:
-                remove_profile(path)
-        _available = ok
-    return _available
+                child.kill()                    # one that has ended is left alone
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    child.wait(1)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        remove_profile(path)
+    return None if code < 0 else code == 0
+
+
+#: How long after each test the next one starts, in seconds; the last from then on.
+_AGAIN_S = (5, 15, 60, 300)
+
+
+class _Asking(threading.Thread):
+    """The one thread that tests: at once, then at `_AGAIN_S` until the sandbox started. After an error too: its cause can
+    pass. `changed` is called, in this thread, when what the windows show about it is no longer right."""
+
+    def __init__(self, changed):
+        super().__init__(name="sandbox-start", daemon=True)
+        self.changed, self.poke, self.stopped, self.child = changed, threading.Event(), False, None
+
+    def begun(self, child) -> None:
+        self.child = child
+        if self.stopped:
+            child.kill()
+
+    def end(self) -> None:
+        """The process of a test under way ends too, and its thread is given a moment to remove its files."""
+        self.stopped = True
+        self.poke.set()
+        if self.child is not None:
+            self.child.kill()
+        if self.is_alive():
+            self.join(1)
+
+    def run(self) -> None:
+        global _available
+        with contextlib.suppress(Exception):            # what a server that was killed during a test left behind
+            for left in profile_folder().glob(f"{_START_TEST}*"):
+                remove_profile(left)
+        for wait in chain(_AGAIN_S, repeat(_AGAIN_S[-1])):
+            try:
+                answer = _starts(self.begun)
+            except Exception:  # noqa: BLE001 — a fault of Arslan's own is no answer, and never the end of the tests
+                _log.warning("the sandbox's start test failed", exc_info=True)
+                answer = None
+            if self.stopped:
+                return
+            if answer is not None and answer is not _available:
+                shown, _available = _available is not False, answer
+                _log.info("the sandbox starts here: %s", answer)
+                if shown is not answer:
+                    with contextlib.suppress(Exception):       # a window's notice never ends the tests
+                        self.changed()
+            if answer:
+                return
+            self.poke.wait(wait)
+            self.poke.clear()
+            if self.stopped:
+                return
+
+
+_asking: _Asking | None = None
+
+
+def start_asking(changed) -> None:
+    """With the server. Nothing where there is nothing to test. Without a thread the answer stays open."""
+    global _asking
+    if not _testable() or _available is True:
+        return
+    stop_asking()
+    _asking = _Asking(changed)
+    try:
+        _asking.start()
+    except RuntimeError:
+        _log.warning("no thread for the sandbox's start test", exc_info=True)
+
+
+def stop_asking() -> None:
+    global _asking
+    if _asking is not None:
+        _asking.end()
+        _asking = None
+
+
+def ask_now() -> None:
+    """A command's sandbox didn't start: test now, not at the next turn."""
+    if _asking is not None:
+        _asking.poke.set()
 
 
 def stopped_by_sandbox(result: dict) -> bool:
@@ -1972,4 +2101,5 @@ def cant_work_outside(command: str) -> str | None:
 
 def _reset_for_tests() -> None:
     global _available
+    stop_asking()
     _available = None

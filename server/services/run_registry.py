@@ -96,6 +96,11 @@ def detach_sink(conversation_id: str, sink: Callable[[dict], None]) -> None:
         _sinks.pop(conversation_id, None)
 
 
+def watched() -> list[str]:
+    """The conversations a window is open on."""
+    return list(_sinks)
+
+
 def make_emit(conversation_id: str, *, skip: Callable[[dict], None] | None = None) -> Callable[[dict], None]:
     """Fan-out emit for one conversation: delivers ev to every currently-attached
     sink. The sink set is snapshotted per call (a sink may detach mid-iteration)

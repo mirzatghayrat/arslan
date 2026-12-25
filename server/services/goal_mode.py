@@ -20,6 +20,7 @@ OBJECTIVE_MAX = 4000
 CRITERIA_MAX = 5                 # as background_jobs.MAX_CRITERIA; the user's `check:` lines come on top
 COMMAND_CHECKS_MAX = 5
 BLOCKED_AFTER = 3                # rounds in a row without progress (Codex's audit)
+STARTS_EXCUSED = 3               # rounds in a row with a check that didn't start, before they count as such
 PROTECTED_FILES_MAX = 2000
 PROTECTED_BYTES_MAX = 50 * 1024 * 1024
 
@@ -126,7 +127,7 @@ class SeenMeasure(Contract):
 
 class GoalBlocker(Contract):
     """L7-6: why a goal stopped short, for its card (`goal_state.blocker`)."""
-    code: Literal["no_progress", "protected_changed", "unprotected", "user_checks", "budget"]
+    code: Literal["no_progress", "sandbox_not_started", "protected_changed", "unprotected", "user_checks", "budget"]
     files: tuple[RelPath, ...] = Field(default=(), max_length=200)
 
 
@@ -136,6 +137,7 @@ class GoalProgress(Contract):
     status: GoalStatus = "not_started"
     round: Annotated[int, Field(ge=0, le=10_000, strict=True)] = 0
     stall: Annotated[int, Field(ge=0, le=BLOCKED_AFTER, strict=True)] = 0   # rounds in a row without progress
+    not_started: Annotated[int, Field(ge=0, le=10_000, strict=True)] = 0    # rounds in a row with a check that didn't start
     unmet: tuple[Identifier, ...] = Field(default=(), max_length=CRITERIA_MAX + COMMAND_CHECKS_MAX)
     ever_met: tuple[Identifier, ...] = Field(default=(), max_length=CRITERIA_MAX + COMMAND_CHECKS_MAX)
     seen: tuple[SeenMeasure, ...] = Field(default=(), max_length=1000)

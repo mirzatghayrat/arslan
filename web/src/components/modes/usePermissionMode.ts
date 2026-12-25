@@ -5,10 +5,10 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { asMode, isSideChat } from "./modes";
 
 /**
- * S5a: one conversation's permission mode, for the pill and the strip above the composer. The server pushes only that
- * undo is off or back (#1266, `permission_mode_changed`); for the rest the window asks again: on a conversation switch, when a turn ends (a
- * sandbox that failed to start is only learnt then), when this window's settings change what the fallback reads,
- * and when the window comes back into view. No polling.
+ * S5a: one conversation's permission mode, for the pill and the strip above the composer. The server says when undo is off
+ * or back (#1266) and when it knows better whether the sandbox starts here, both with `permission_mode_changed`; for the
+ * rest the window asks again: on a conversation switch, when a turn ends, when this window's settings change what the
+ * fallback reads, and when the window comes back into view. No polling.
  */
 export function usePermissionMode(conversationId: string) {
   // Each answer is kept with the conversation it is for, so the first render after a switch already shows nothing of

@@ -842,6 +842,14 @@ def _tell_windows(conversation_id: str, undo_off: bool) -> None:
         logger.warning("permission mode: telling the windows failed", exc_info=True)
 
 
+def ask_windows_again() -> None:
+    """Every open window reads its mode again: whether commands have a sandbox here is known now, or changed. The frame is
+    the one above, with what each conversation's undo is."""
+    from server.services import run_registry
+    for conversation_id in run_registry.watched():
+        _tell_windows(conversation_id, conversation_id in _NO_CHECKPOINT)
+
+
 async def _chosen(conversation_id: str | None) -> str:
     """The mode before a fallback, read along this conversation's chain (`sub_sessions._chain`: it, then its parents).
     Inside the command gate's check, for its conversation, the gate's reading (`GATE_MODE`).
