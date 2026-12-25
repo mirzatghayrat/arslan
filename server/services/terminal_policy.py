@@ -1679,6 +1679,36 @@ def _safe_fold_prefix(prefix: str, cwd: str | os.PathLike[str] | None, checked: 
     return True
 
 
+# The scripts that macOS's sed and GNU's read alike and that write nothing: commands joined by `;`, each one letter or a
+# substitution, after an address or two. Everything else is "not sure": labels, braces, a text or a name, a newline.
+def _sed_field(end: str) -> str:
+    """What stands before the next `end`: no control character, only escapes both know, a bracket only with no `end` in it."""
+    plain = rf"(?!{end})[^][\\\x00-\x1f\x7f]"
+    return rf"(?:{plain}|\\(?!{end})[][.*^$(){{}}+?|\\&nt0-9]|\[\^?(?:{plain}|\[(?!{end}):[a-z]+:\])+\])*"
+
+
+_SED_ADDRESS = rf"(?:[0-9]+|\$|/{_sed_field('/')}/)"
+_SED_READS = re.compile(
+    rf"(?: *(?:{_SED_ADDRESS}(?:,{_SED_ADDRESS})?!?)?(?:[pd=qnNgGhHxDPl]|s(?P<d>[/|,#@%:!]){_sed_field('(?P=d)')}(?P=d)"
+    rf"{_sed_field('(?P=d)')}(?P=d)[gpI0-9]*) *(?:;|\Z))+")
+
+
+def _sed_only_reads(args: tuple[str, ...]) -> bool:
+    """A few options, then a script or each `-e` with one, then files; for words the shell doesn't change
+    (`Reading.fixed`). macOS's sed reads a script in pieces of 2048 bytes, so only short ones."""
+    scripts, i = [], 0
+    while i < len(args) and (option := re.fullmatch(r"-(?:[nErsuz]+|[nErsuz]*(e))", args[i])):
+        i += 1
+        if option[1]:
+            scripts.append(args[i] if i < len(args) else "")
+            i += 1
+    if not scripts:
+        scripts, i = [*args[i:i + 1]], i + 1
+    return (bool(scripts) and len("".join(scripts).encode("utf-8", "surrogatepass")) < 1000
+            and all(_SED_READS.fullmatch(script) for script in scripts)
+            and not any(word.startswith("-") and word != "-" for word in args[i:]))
+
+
 def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outside_run: bool = False) -> tuple[bool, bool]:
     """(deletes outside the working folder, writes a protected file) once a change of folder is followed.
 
@@ -2101,9 +2131,8 @@ def _copier_targets(args: tuple[str, ...], folders: tuple[str, ...], program: st
     return found
 
 
-def _sed_script_writes(script: str) -> tuple[list[str], bool]:
-    """Read command boundaries and substitution fields before interpreting a `w` as a write: the files it writes, and
-    whether every field was closed and every command known (GNU's `e` runs a program)."""
+def _sed_script_targets(script: str, folders: tuple[str, ...]) -> list[str]:
+    """Read command boundaries and substitution fields before interpreting a `w` as a write."""
     def field_end(start: int, delimiter: str) -> int:
         while start < len(script):
             if script[start] == "\\":
@@ -2114,7 +2143,7 @@ def _sed_script_writes(script: str) -> tuple[list[str], bool]:
                 start += 1
         return len(script) + 1
 
-    found, i, sure = [], 0, True
+    found, i = [], 0
     while i < len(script):
         ch = script[i]
         # Addresses, ranges, negation, and groups precede a command. Regex addresses
@@ -2133,7 +2162,6 @@ def _sed_script_writes(script: str) -> tuple[list[str], bool]:
             i = field_end(i, delimiter)
             if ch == "s":
                 while i < len(script) and (script[i] in "gpIiMme \t" or script[i].isdigit()):
-                    sure &= script[i] != "e"
                     i += 1
                 if i < len(script) and script[i] == "w":
                     ch, i = "w", i + 1
@@ -2142,61 +2170,16 @@ def _sed_script_writes(script: str) -> tuple[list[str], bool]:
             end = len(script) if end < 0 else end
             filename = script[i:end].lstrip(" \t")
             if filename:
-                found.append(filename)
+                found += _at(filename, folders, strict=True)
             i = end
         elif ch in ("a", "i", "c", "#", "r", "R"):
             # Text and file operands run to the newline, including any semicolons.
             end = script.find("\n", i)
             i = len(script) if end < 0 else end
         else:
-            sure &= ch in "sy=:bdDgGhHlnNpPqQtTxz"
             while i < len(script) and script[i] not in ";\n{}":
-                sure &= script[i] not in "wW"           # `s/a/b/`, a form feed, `w x`
                 i += 1
-    return found, sure and i <= len(script)
-
-
-def _sed_scripts(args: tuple[str, ...]) -> tuple[list[str], list[str]] | None:
-    """A sed's inline scripts and its operands (the script among them without an `-e`); None for one in a file."""
-    scripts, operands, explicit, ended = [], [], False, False
-    i = 0
-    while i < len(args):
-        word = args[i]
-        i += 1
-        option, equals, value = word.partition("=")
-        if ended or not word.startswith("-") or word == "-":
-            operands.append(word)
-        elif word == "--":
-            ended = True
-        elif option in ("-f", "--file") or (word.startswith("-f") and not word.startswith("--")):
-            return None
-        elif option in ("-e", "--expression"):
-            explicit = True
-            if not equals:
-                if i >= len(args):
-                    return None
-                value, i = args[i], i + 1
-            scripts.append(value)
-        elif word.startswith("-e") and not word.startswith("--"):
-            explicit = True
-            scripts.append(word[2:])
-    if not explicit and operands:
-        scripts.append(operands[0])
-    return scripts, operands
-
-
-def _sed_only_reads(args: tuple[str, ...]) -> bool:
-    """Only what is sure, for words the shell doesn't change (`Reading.fixed`): a few options, all before the files, and
-    scripts of one line. macOS's sed reads a `[/]` whole, this reader doesn't: no `w` after one. And it takes a line in
-    pieces of 2048 bytes, each a new line to it: no scripts near that length."""
-    read, options = _sed_scripts(args), [w for w in args if w.startswith("-") and w != "-"]
-    if read is None:
-        return False
-    scripts, operands = read
-    return (args[len(args) - len(operands):] == tuple(operands)
-            and all(re.fullmatch(r"-[nErsuz]+|-e.*", w) or options == [w] and re.fullmatch(r"-[nErsuz]+e", w) for w in options)
-            and sum(len(script.encode("utf-8", "surrogatepass")) for script in scripts) < 1000
-            and not any(re.search(r"\n|\[.*[wW]", script) or _sed_script_writes(script) != ([], True) for script in scripts))
+    return found
 
 
 def _sed_targets(args: tuple[str, ...], folders: tuple[str, ...]) -> list[str]:
@@ -2208,10 +2191,32 @@ def _sed_targets(args: tuple[str, ...], folders: tuple[str, ...]) -> list[str]:
     for word in args:
         if any(ch in word for ch in " \t\n;"):
             found += [hit for piece in re.split(r"[\s;]+", word) if piece for hit in _at(piece, folders, strict=True)]
-    if (read := _sed_scripts(args)) is None:
-        return [RUN_LATER_UNKNOWN]
-    for script in read[0]:
-        found += [hit for file in _sed_script_writes(script)[0] for hit in _at(file, folders, strict=True)]
+    scripts, operands, explicit, ended = [], [], False, False
+    i = 0
+    while i < len(args):
+        word = args[i]
+        i += 1
+        option, equals, value = word.partition("=")
+        if ended or not word.startswith("-") or word == "-":
+            operands.append(word)
+        elif word == "--":
+            ended = True
+        elif option in ("-f", "--file") or (word.startswith("-f") and not word.startswith("--")):
+            return [RUN_LATER_UNKNOWN]
+        elif option in ("-e", "--expression"):
+            explicit = True
+            if not equals:
+                if i >= len(args):
+                    return [RUN_LATER_UNKNOWN]
+                value, i = args[i], i + 1
+            scripts.append(value)
+        elif word.startswith("-e") and not word.startswith("--"):
+            explicit = True
+            scripts.append(word[2:])
+    if not explicit and operands:
+        scripts.append(operands[0])
+    for script in scripts:
+        found += _sed_script_targets(script, folders)
     return found
 
 
