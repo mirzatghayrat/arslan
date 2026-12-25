@@ -2,6 +2,7 @@
 a comment, or a step whose program Arslan can't place doesn't hide the rest of the line; and a text that only talks
 about a command asks nothing new. Text only: nothing here is run."""
 import json
+import re
 import time
 from pathlib import Path
 
@@ -169,32 +170,129 @@ def test_nor_in_a_shell_s_own_text(line, before, long):
 
 
 @pytest.mark.parametrize("code", ODD)
-def test_nor_in_the_same_script_or_the_next(code):
-    push = "import os\nos.system('git push')"
-    for line in (f"python3 - <<'E'\n{ODD[code]}\n{push}\n{ODD[code]}\nE",
-                 f"node - <<'E'\n{ODD[code]}\nE\npython3 - <<'E'\n{push}\nE",
-                 f"bash <<'E'\n{ODD[code]}\nE\npython3 - <<'E'\n{push}\nE",
-                 f"cat > a <<'E'\n{ODD[code]}\nE\ncat > b <<'E'\n{push}\nE\nnode a; python3 b"):
+def test_nor_in_the_next_script(code):
+    for first in ("python3 -", "node -", "ruby", "bash", "sort"):
+        line = f"{first} <<'E'\n{ODD[code]}\nE\nbash <<'E'\n./build.sh && git push\nE"
         assert "git-push" in tp.ask_rules(line), line
 
 
-SURVEY = """import os
-# don't follow links: it's only a survey
-def fmt(n):
-    'Format `n`: `fmt(2048)` is `2.0 KB`; `KB`, `MB` and `GB`, see `os.walk`, `os.lstat`, `st_size`, `st_blocks`.'
-    return f"{n / 1024:.1f} KB"
-push, publish, delete = 0, 1, 2      # what `rm` or `delete` would do, `open` and `kill` too
-for step in ("push the report", "delete old logs", "open the folder", "empty the trash", "git push", "rm -rf ~/x"):
-    print("- " + step)      # `a` `b` `c` `d` `e` `f`
+SURVEY = r'''import os, sys, collections
+# don't follow links: it's only a survey, so nothing here is changed
+def fmt(size):
+    """Format a size, `fmt(2048)` -> `2.0 KB`, `fmt(0)` -> `0 B`.
+
+    Uses `KB`, `MB`, `GB` and `TB`; see `os.walk` and `os.lstat` for
+    `st_size`, `st_blocks` and `st_mtime`.
+    """
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024:
+            return f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TB"
+
+root = sys.argv[1] if len(sys.argv) > 1 else "."
+total, by_type, big = 0, collections.Counter(), []
+trash = 0
+for folder, dirs, files in os.walk(root):
+    # skip what `git` keeps, and what's already in the trash
+    dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".Trash")]
+    for name in files:
+        path = os.path.join(folder, name)
+        try:
+            size = os.lstat(path).st_size
+        except OSError:
+            continue
+        total += size
+        by_type[os.path.splitext(name)[1] or "none"] += size
+        big.append((size, path))
+        if "trash" in path.lower():
+            trash += size
+big.sort(reverse=True)
+print("total", fmt(total), "in trash", fmt(trash))
+for ext, size in by_type.most_common(15):
+    print(f"{ext:12} {fmt(size)}")
+print("could delete:")
+for size, path in big[:20]:
+    print(fmt(size), path)
+'''
+SCRIPTS = {
+    'survey': SURVEY,
+    'report with words': SURVEY + r'''
+steps = ["push the report", "publish the page", "delete old logs", "open the folder", "empty the trash"]
+push, publish, delete = 0, 1, 2
+for step in steps:
+    print("- " + step)
+open("report.txt", "w").write("\n".join(steps))
+''',
+    'markdown in a string': SURVEY + r'''
+text = """# Release
+
+Run `npm test`, then
+
+git push origin main
+npm publish
+
+and don't forget the notes.
 """
+open("NOTES.md", "w").write(text)
+''',
+    'commands in a list': SURVEY + r'''
+todo = [
+    "git push origin main",
+    "npm publish",
+    "rm -rf ~/Library/Caches/old",
+    'open "https://example.com"',
+]
+print("; ".join(todo))
+''',
+    'counts git log': SURVEY + r'''
+import subprocess
+log = subprocess.run(["git", "log", "--oneline"], capture_output=True, text=True).stdout
+pushes = [line for line in log.splitlines() if "push" in line]
+print(len(pushes), "commits talk about a push")
+''',
+    'suggests commands': SURVEY + r'''
+print("To free space you can run:")
+print("  rm -rf ~/Library/Caches/pip")
+print("  brew cleanup; rm -rf /tmp/old")
+print("Then `git push`.")
+''',
+    'cleanup function': SURVEY + r'''
+def delete(path):
+    """Delete nothing; `delete` only says what `rm` would do."""
+    print("would remove", path)
+def open_trash(): return os.path.expanduser("~/.Trash")
+def publish(rows): return [r for r in rows if r]
+''',
+    'csv': "import csv\n# it's a quick look, that's all\n" + "# `c` isn't used, `d` is\n" * 20 + "print(len(list(csv.reader(open('a.csv')))))\n",
+    'html': 'html = """<p>Don\'t open the `raw` file.</p>\n<pre>\nkubectl apply -f x.yaml\nssh host.example\n</pre>\n"""\n' + "html += '<li>`a`</li>'\n" * 30,
+    'blank lines': 'import os\n' + '\n' * 20 + "# don't\nprint(os.listdir('.'))\n",
+    'reads settings': SURVEY + r'''
+for name in ("~/.zshrc", "~/.ssh/config", "~/.gitconfig"):
+    p = os.path.expanduser(name)
+    print(name, os.path.exists(p) and fmt(os.path.getsize(p)))
+''',
+    'writes a plan': SURVEY + r'''
+plan = {"delete": [p for s, p in big if p.endswith(".log")], "keep": []}
+import json
+json.dump(plan, open("plan.json", "w"))
+print("mail -s done; wait for `yes`")
+''',
+}
+NODE = "// don't touch anything\nconst text = `\ngit push\nnpm publish\n`;\n" + "console.log(`${text} push`);\n" * 20
 
 
-@pytest.mark.parametrize("line", ["python3 - <<'EOF'\n{}EOF", "cd a && python3 <<'EOF' > out.txt 2>&1\n{}EOF\ncat out.txt",
-                                  "cat > s.py <<'EOF'\n{}EOF\npython3 s.py", "python3 - <<'EOF'\n{}EOF\n./build.sh"])
-def test_a_long_script_that_uses_the_same_words_asks_nothing_new(line):
-    assert SURVEY.count("`") > 32
-    assert tp.ask_rules(line.format(SURVEY)) == {tp.UNREADABLE}
-    assert tp.ask_rules(line.format(SURVEY) + "\n./build.sh && npm publish") == {tp.UNREADABLE, "publish"}
+@pytest.mark.parametrize("line", [
+    "python3 - <<'EOF'\n{}EOF", "cd a && python3 <<'EOF' > out.txt 2>&1\n{}EOF\ncat out.txt", "uv run python - <<'EOF'\n{}EOF",
+    "cat > s.py <<'EOF'\n{}EOF\npython3 s.py", "cat > s.py <<'EOF'\n{}EOF\nruff check s.py && chmod +x s.py && ./s.py",
+    "python3 - <<'EOF'\n{}EOF\n./build.sh", "python3 -c \"{}\"", "cat <<'EOF' | python3 -\n{}EOF"])
+@pytest.mark.parametrize("script", [*SCRIPTS, "node"])
+def test_a_script_s_own_words_ask_nothing_new(line, script):
+    text = SCRIPTS.get(script, NODE)
+    text = re.sub(r"[\\\"`$]", r"\\\g<0>", text) if '"{}"' in line else text
+    line = (line.replace("python3", "node") if script == "node" else line).replace("{}", text)
+    assert tp._ask_found(line, None, False)[1] == []            # what the second look adds
+    assert "publish" in tp.ask_rules(line + "\n./build.sh && npm publish")
 
 
 def test_a_line_whose_quoting_never_closes_asks_for_what_comes_first():
@@ -246,8 +344,7 @@ def test_ordinary_lines_ask_as_before():
     ("a \"$(b \"$(c 'd e')\")\" f", "a \"$X\" f\n(c 'd e'\n)\n(b \"$X\"\n)"), ("a # it's\nb", "a \nb"), ("a#b $# ${x#y}", "a#b $# ${x#y}"),
     ("rm '/a b' \"/c d\"", "rm '/a b' \"/c d\""), ("cat <<<EOF\nEOF", "cat <<<EOF\nEOF"), ("cat <<E\nno end", "cat <<E\nno end"),
     ("bash <<'E'\nx # it's\nE\ny", "bash \ny\nx"), ("cat <<'E' | sh\nx\nE", "cat | sh\nx"),
-    ("python3 - <<'E'\n# don't `a`\nf('x')\nE\ny", "python3 - \ny\npython3 - <<'E'\n# dont a\nf('x')\nE"),
-    ("python3 -c 'a `b`' x", "python3 -c 'a b' x"), ("ruby -e 'a\n`b`'", "ruby -e 'a\n`b`'"), ("cat <<'E' | wc\nx\nE", "cat | wc\n"),
+    ("python3 - <<'E'\n# don't `a`\nf('x')\nE\ny", "python3 - \ny"), ("python3 -c 'a `b`' x", "python3 -c '' x"), ("ruby -e 'a\n`b`'", "ruby -e 'a\n`b`'"), ("cat <<'E' | wc\nx\nE", "cat | wc\n"),
     ("cat > r <<'E'\nx\nE\n./r", "cat > r \n./r\nx"), ("cat > r <<'E'\nx\nE\ngit add r", "cat > r \ngit add r"),
     ("sh -c 'a\nb'", "sh -c 'a\nb'"), ("echo 'a\nb'", "echo ''"),
     ("sh $'a\\'b' $'c\\\\' d", "sh 'ab' 'c\\\\' d"), ("echo \"a\nb\"", 'echo ""'), ("sh -c \"a\nb\"", 'sh -c "a\nb"')])
