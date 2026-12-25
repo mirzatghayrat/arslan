@@ -299,6 +299,21 @@ def cache_environment(folder: Path) -> dict[str, str]:
 TOOL_ENV = ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "PIPX_HOME", "PIPX_BIN_DIR", "PIPX_MAN_DIR")
 
 
+#: v0.1.69: the tools' own switches that turn their usage reports off, each as its documentation gives it, for every
+#: command in the sandbox: such a report is no part of an install or a build, and the proxy would refuse some and let
+#: others through by where they go. A command that sets one itself keeps what it sets.
+TELEMETRY_OFF = {
+    "NEXT_TELEMETRY_DISABLED": "1",               # https://nextjs.org/telemetry
+    "ASTRO_TELEMETRY_DISABLED": "1",              # https://astro.build/telemetry/
+    "STORYBOOK_DISABLE_TELEMETRY": "1",           # https://storybook.js.org/docs/configure/telemetry
+    "TURBO_TELEMETRY_DISABLED": "1",              # https://turborepo.dev/docs/telemetry
+    "NUXT_TELEMETRY_DISABLED": "1",               # https://github.com/nuxt/telemetry
+    "EXPO_NO_TELEMETRY": "1",                     # https://docs.expo.dev/more/expo-cli/
+    "WRANGLER_SEND_METRICS": "false",             # https://developers.cloudflare.com/workers/wrangler/
+    "HF_HUB_DISABLE_TELEMETRY": "1",              # https://huggingface.co/docs/huggingface_hub/
+}
+
+
 def tool_environment(folder: Path) -> dict[str, str]:
     """TOOL_ENV pointed into `folder` (the commands cache, which `cache_environment` made and checked)."""
     return {name: str(folder / name.lower()) for name in TOOL_ENV}

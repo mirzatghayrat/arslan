@@ -4,7 +4,8 @@ Every sandboxed run gets a token in its proxy address (`start_run`, `sandbox_pro
 runs and bound to the process it was started for (`bind`): the proxy serves it only to that process's run (`owns`), and
 ends the run's connections with it (`end_run`). The proxy reads each connection's token and asks `admits` about the host
 it names, before its own checks (public addresses, the user's trusted devices), which still run as they did. A host is
-- `allow`: a package registry (`PACKAGE_HOSTS`; for a command Arslan can't read `UNREAD_HOSTS`), a site in Settings (`sandbox_allowed_sites`), or one the user named
+- `allow`: a package registry (`PACKAGE_HOSTS`; for a command Arslan can't read `UNREAD_HOSTS`), another host that
+  installs and builds read from (`DOWNLOAD_HOSTS`), a site in Settings (`sandbox_allowed_sites`), or one the user named
   in what they typed in this conversation (`_named`: not a sub-session's brief, one stored before briefs were tagged
   too, nor a picture's file name);
 - `outside_only`: seen in outside content this conversation read (recorded where that content is marked:
@@ -92,6 +93,35 @@ PACKAGE_HOSTS = frozenset({
 UNREAD_HOSTS = frozenset({
     "pypi.org", "files.pythonhosted.org", "static.crates.io", "index.crates.io", "codeload.github.com",
     "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
+
+#: v0.1.69: hosts that installs and builds read from, by exact name, for a command Arslan reads and for one it can't: a
+#: file of a repository, the fonts a Next.js build fetches, PyTorch's own index, Corepack's Yarn, Prisma's engines, and
+#: JSR's and Deno's modules. None takes an upload; JSR's own API, which publishes, is another host and isn't here.
+DOWNLOAD_HOSTS = frozenset({
+    "raw.githubusercontent.com", "fonts.googleapis.com", "fonts.gstatic.com", "download.pytorch.org",
+    "download-r2.pytorch.org", "repo.yarnpkg.com", "binaries.prisma.sh", "jsr.io", "npm.jsr.io", "deno.land"})
+_RUNNER_DOC = "D: https://docs.github.com/en/actions/reference/runners/self-hosted-runners"
+#: Where each built-in host comes from. "R: a tool": that tool's own request for it was recorded. "D: a page": the
+#: tool's or the host's documentation names it. A name without one doesn't go on a list.
+HOST_SOURCES = {
+    "pypi.org": "R: pip and uv", "files.pythonhosted.org": "D: https://docs.pypi.org/api/index-api/",
+    "registry.npmjs.org": "R: npm, npx and deno", "registry.yarnpkg.com": "D: https://yarnpkg.com/getting-started/qa",
+    "crates.io": "D: https://doc.rust-lang.org/cargo/reference/registry-web-api.html",
+    "static.crates.io": "D: https://forge.rust-lang.org/infra/docs/cdn.html",
+    "index.crates.io": "R: cargo build and cargo install",
+    "proxy.golang.org": "D: https://proxy.golang.org/", "sum.golang.org": "D: https://go.dev/ref/mod",
+    "rubygems.org": "R: gem and bundle", "github.com": "R: git, swift and cargo",
+    "codeload.github.com": _RUNNER_DOC, "objects.githubusercontent.com": _RUNNER_DOC,
+    "release-assets.githubusercontent.com": _RUNNER_DOC,
+    "raw.githubusercontent.com": "R: curl",
+    "fonts.googleapis.com": "D: https://web.dev/articles/font-best-practices",
+    "fonts.gstatic.com": "D: https://web.dev/articles/font-best-practices",
+    "download.pytorch.org": "R: uv, with that index",
+    "download-r2.pytorch.org": "D: https://download.pytorch.org/whl/cpu/torch/",
+    "repo.yarnpkg.com": "D: https://raw.githubusercontent.com/nodejs/corepack/main/config.json",
+    "binaries.prisma.sh": "D: https://www.prisma.io/docs/orm/v6/reference/environment-variables-reference",
+    "jsr.io": "R: deno add", "npm.jsr.io": "D: https://jsr.io/docs/npm-compatibility", "deno.land": "R: deno run",
+}
 
 #: The Public Suffix List as the `tld` package bundles it (a locked dependency: THIRD_PARTY_NOTICES.md): upstream's
 #: file at the commit its `// COMMIT:` line names, MPL-2.0. Codex round 1, F4: the whole list, not a short set kept
@@ -658,7 +688,7 @@ async def _judged_without_rules(host: str, conversation_id: str | None, *, turn_
     ip = _ip(name)
     if ip is not None and ip.is_loopback:
         return "allow", None                    # ⓪Plan's carve-out (a): the proxy's own check refuses it, as today
-    if name is not None and (name in UNREAD_HOSTS if unread else _covers(PACKAGE_HOSTS, name)):
+    if name is not None and (name in DOWNLOAD_HOSTS or (name in UNREAD_HOSTS if unread else _covers(PACKAGE_HOSTS, name))):
         return "allow", FREE
     if name is not None and (_covers(await _sites(), name) or _covers(await _named(conversation_id), name)):
         return "allow", HIS

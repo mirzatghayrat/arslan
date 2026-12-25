@@ -491,6 +491,7 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
             return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd), "sandbox": "workspace",
                     "code": "cache_unusable", "error": f"not started: the commands cache isn't usable ({exc})"}
         env.update(command_sandbox.tool_environment(cache))      # E16: uv's and pipx's tool folders
+        env.update(command_sandbox.TELEMETRY_OFF)
         # SBX-6: online, the sandbox lets TCP out only to Arslan's local proxy, and the child is told to use
         # it (below, with its token); dev servers on loopback are reached directly. No proxy means the profile is offline.
         proxy_port = None if offline else await sandbox_proxy.port()
