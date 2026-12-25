@@ -127,6 +127,7 @@ class Reading:
     commands: tuple[tuple[str, ...], ...] = ()
     folders: tuple[tuple[str, ...], ...] = ()                   # one per command; "" is the work folder
     writes: tuple[tuple[str, tuple[str, ...]], ...] = ()        # (file, its folders) for each redirection that writes
+    fixed: tuple[bool, ...] = ()        # one per command: the shell passes each of its words on as `commands` has it
 
     # Ordered effect observations; None is a write or an assignment of unknown effect.
     effects: tuple[tuple[str, ...] | None, ...] = ()
@@ -136,7 +137,7 @@ class Reading:
 
 class _Out:
     __slots__ = ("commands", "folders", "writes", "fold_partial", "fold_guard", "effects", "effect_scopes", "backgrounds",
-                 "track_folders", "folders_known", "owners", "carriers", "named_unreadable")
+                 "track_folders", "folders_known", "owners", "carriers", "named_unreadable", "fixed")
 
     def __init__(self, fold_partial: bool = True, fold_guard=None, *, track_folders=False):
         self.track_folders = track_folders
@@ -147,6 +148,7 @@ class _Out:
         self.effect_scopes = []
         self.backgrounds = []
         self.commands: list[tuple[str, ...]] = []
+        self.fixed: list[bool] = []
         self.named_unreadable = ""
         self.folders: list[tuple[str, ...]] = []
         self.writes: list[tuple[str, tuple[str, ...]]] = []
@@ -185,13 +187,14 @@ class _NotUnderstood(Exception):
 
 
 class _Word:
-    __slots__ = ("chars", "assigns", "expanded", "globbed", "quoted")
+    __slots__ = ("chars", "assigns", "expanded", "globbed", "tilde", "quoted")
 
     def __init__(self):
         self.chars: list[str] = []
         self.assigns: str | None = None  # NAME of a word that starts NAME=, unquoted
         self.expanded = False            # holds $NAME, ${NAME}, a special parameter or $( … )
         self.globbed = False             # holds an unquoted * ? or [
+        self.tilde = False               # holds an unquoted ~
         self.quoted = False              # any part was quoted or escaped
 
     @property
@@ -349,6 +352,10 @@ class _Reader:
                     self._no_hash_here()             # `\ #` reads as a comment to bash 3.2's scan
                 elif c in "*?[":
                     w.globbed = True
+                elif c == "~":
+                    if (self.i == start or s[self.i - 1] in "=:") and s[self.i + 1:self.i + 2] in tuple("+-0123456789"):
+                        raise _NotUnderstood("it uses ~+, ~- or ~ and a number, the shell's own folders")
+                    w.tilde = True
                 w.chars.append(c)
                 self.i += 1
         if w.chars == ["["]:
@@ -389,6 +396,10 @@ class _Reader:
         nxt = s[i + 1:i + 2]
         if nxt in ("'", '"'):
             raise _NotUnderstood("it uses $'…' or $\"…\" quoting")
+        if not nxt.isascii():
+            raise _NotUnderstood("it has a $ before a character that isn't ASCII")
+        if nxt == "$" and s[i + 2:i + 3] in ("{", "(", "[", "'"):
+            raise _NotUnderstood("it has $$ before a bracket or a quote")
         if nxt == "[" or s.startswith("((", i + 1):
             raise _NotUnderstood("it uses shell arithmetic")
         if nxt == "(":
@@ -693,6 +704,7 @@ class _Reader:
             if len(self.commands) >= MAX_COMMANDS:
                 raise _NotUnderstood("it has more commands than Arslan reads before running", capped=True)
             self.commands.append(tuple(w.text for w in words))
+            self.out.fixed.append(all(w.literal is not None and not w.tilde for w in words))
             self.out.effects.append(tuple(w.text for w in words))
             self.out.folders.append(tuple(sorted(self.here)) if self.out.folders_known else ())
             base = name.lower()
@@ -955,4 +967,4 @@ def read(text: str, *, fold_partial: bool = True,
     # A background part can still be running when any later part of this text starts.
     out.effect_scopes.extend((start, end, end, len(out.effects)) for start, end in out.backgrounds)
     return Reading(understood=True, commands=tuple(out.commands), folders=tuple(out.folders), writes=tuple(out.writes),
-                   effects=tuple(out.effects), effect_scopes=tuple(out.effect_scopes))
+                   fixed=tuple(out.fixed), effects=tuple(out.effects), effect_scopes=tuple(out.effect_scopes))

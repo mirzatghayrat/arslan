@@ -1679,6 +1679,37 @@ def _safe_fold_prefix(prefix: str, cwd: str | os.PathLike[str] | None, checked: 
     return True
 
 
+# The scripts that macOS's sed and GNU's read alike and that write nothing: commands joined by `;`, each one letter or a
+# substitution, after an address or two. Everything else is "not sure": labels, braces, a text or a name, a newline.
+def _sed_field(end: str) -> str:
+    """What stands before the next `end`: no control character, only escapes both know, brackets that hold
+    something and no `end` (`[^]` is still open to both)."""
+    plain = rf"(?!{end})[^][\\\x00-\x1f\x7f]"
+    return rf"(?:{plain}|\\(?!{end})[][.*^$(){{}}+?|\\&nt0-9]|\[\^?(?!\^)(?:{plain}|\[(?!{end}):[a-z]+:\])+\])*"
+
+
+_SED_ADDRESS = rf"(?:[0-9]+|\$|/{_sed_field('/')}/)"
+_SED_READS = re.compile(
+    rf"(?: *(?:{_SED_ADDRESS}(?:,{_SED_ADDRESS})?!?)?(?:[pd=qnNgGhHxDPl]|s(?P<d>[/|,#@%:!]){_sed_field('(?P=d)')}(?P=d)"
+    rf"{_sed_field('(?P=d)')}(?P=d)[gpI0-9]*) *(?:;|\Z))+")
+
+
+def _sed_only_reads(args: tuple[str, ...]) -> bool:
+    """A few options, then a script or each `-e` with one, then files; for words the shell doesn't change
+    (`Reading.fixed`). macOS's sed reads a script in pieces of 2048 bytes, so only short ones."""
+    scripts, i = [], 0
+    while i < len(args) and (option := re.fullmatch(r"-(?:[nErsuz]+|[nErsuz]*(e))", args[i])):
+        i += 1
+        if option[1]:
+            scripts.append(args[i] if i < len(args) else "")
+            i += 1
+    if not scripts:
+        scripts, i = [*args[i:i + 1]], i + 1
+    return (bool(scripts) and len("".join(scripts).encode("utf-8", "surrogatepass")) < 1000
+            and all(_SED_READS.fullmatch(script) for script in scripts)
+            and not any(word.startswith("-") and word != "-" for word in args[i:]))
+
+
 def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outside_run: bool = False) -> tuple[bool, bool]:
     """(deletes outside the working folder, writes a protected file) once a change of folder is followed.
 
@@ -1781,7 +1812,7 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
             starts = _find_starts(args)                    # #1109 review 3: every start, not the first
             outside |= unknown or any(_outside_target(_joined(f, start)) for f in moved for start in starts)
             outside |= any(_links_out(real_folder, f, start) for f in folders for start in starts)
-        elif name in _MOVED_WRITERS:
+        elif name in _MOVED_WRITERS and not (unknown and name == "sed" and reading.fixed[index] and _sed_only_reads(args)):
             protected |= any(_protected(moved, w) or (unknown and _relative(w)) for w in operands)
     protected |= any(_protected(folders, target) or (not folders and _relative(target))
                      for target, folders in reading.writes)

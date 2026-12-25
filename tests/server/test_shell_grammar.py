@@ -216,6 +216,52 @@ def test_anything_outside_it_is_not_understood_and_says_why(command, why):
     assert reading.commands == ()
 
 
+@pytest.mark.parametrize("command,why", [
+    pytest.param('touch "$${"', "$$ before a bracket", id="a $$ before a brace"),
+    pytest.param('touch "$$("', "$$ before a bracket", id="a $$ before a parenthesis"),
+    pytest.param('touch "$$["', "$$ before a bracket", id="a $$ before a square bracket"),
+    pytest.param("touch $$[", "$$ before a bracket", id="a $$ before a square bracket, no quotes"),
+    pytest.param('touch "$$$${"', "$$ before a bracket", id="two $$ before a brace"),
+    pytest.param('touch "$(touch "$${")"', "$$ before a bracket", id="a $$ before a brace, in a substitution"),
+    pytest.param("touch $$'a'", "a bracket or a quote", id="a $$ before a single quote"),
+    pytest.param("touch $(touch $$'a')", "a bracket or a quote", id="a $$ before a single quote, in a substitution"),
+    pytest.param("touch \"$(touch $$'a')\"", "a bracket or a quote", id="a $$ before a single quote, in a quoted substitution"),
+    pytest.param("x=$$'a' touch b", "a bracket or a quote", id="a $$ before a single quote, in an assignment"),
+    pytest.param('touch "$\u00e9"', "isn't ASCII", id="a $ before a letter beyond ASCII"),
+    pytest.param("touch a$\u4f60", "isn't ASCII", id="a $ before a letter beyond ASCII, no quotes"),
+])
+def test_what_bash_32_reads_otherwise_after_a_dollar_is_not_understood(command, why):
+    reading = shell_grammar.read(command)
+    assert not reading.understood and why in reading.why
+
+
+@pytest.mark.parametrize("command", [
+    'touch "$$"', 'touch "/tmp/x.$$"', 'touch $$"a"', "touch a$$", 'touch "$$ {"', 'touch "$$$x"', 'touch "$$${x}"', 'touch "\\$\u00e9"', "touch '$\u00e9'",
+    'touch "$?{"', 'touch "$!("', 'touch "$#["', 'touch "$1{"', 'touch "x$ \u00e9"', "touch 'a$'", "touch '$${'"])
+def test_what_bash_32_reads_the_same_after_a_dollar_stays_understood(command):
+    assert shell_grammar.read(command).understood
+
+
+@pytest.mark.parametrize("command", [
+    pytest.param("touch ~+", id="at a word's start"), pytest.param("touch ~+/a", id="before a slash"),
+    pytest.param("touch ~-", id="with a minus"), pytest.param("touch ~0", id="with a number"),
+    pytest.param("touch ~-1", id="with a minus and a number"), pytest.param("touch a=~+", id="after an equals sign"),
+    pytest.param("touch a=b:~+", id="after a colon"), pytest.param('touch a="b":~+', id="after a quoted part and a colon"),
+    pytest.param("x=~+ touch a", id="in an assignment"), pytest.param("x=a:~- touch a", id="in an assignment, after a colon"),
+    pytest.param("touch a > ~+/b", id="in a redirection"), pytest.param("touch $(touch ~+)", id="in a substitution"),
+])
+def test_a_tilde_that_stands_for_one_of_the_shells_own_folders_is_not_understood(command):
+    reading = shell_grammar.read(command)
+    assert not reading.understood and "the shell's own folders" in reading.why
+
+
+@pytest.mark.parametrize("command", [
+    "touch HEAD~1", "touch HEAD~+x", "touch file~", "touch ~", "touch ~/x", "touch ~name/x", "touch a=~/x", 'touch "~+"',
+    "touch '~-'", "touch \\~+", 'touch a"="~+', 'touch ""~+'])
+def test_any_other_tilde_stays_understood(command):
+    assert shell_grammar.read(command).understood
+
+
 @pytest.mark.parametrize("command", [
     "; ls", "ls ; ; pwd", "ls & ; pwd", "| ls", "ls |", "ls &&", "&& ls", "! ", "ls ;; pwd", ")", "(",
     "if ; then ls; fi", "if then ls; fi", "if a; then; fi", "if a; then b; else; fi", "if a; then b", "fi", "then", "else ls",
