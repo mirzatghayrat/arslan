@@ -31,6 +31,7 @@ conversation's later commands out (`permissions._ONCE_ONLY`).
 """
 from __future__ import annotations
 
+import fnmatch
 import logging
 import os
 import re
@@ -666,13 +667,62 @@ def app_data_folders() -> list[tuple[str, Path]]:
     return out
 
 
+#: What a sandboxed command can't read, as run_command's description and the stop notes say it.
+CANT_READ = "~/.ssh, the keychain, apps' data (Mail, Photos), the Trash or Arslan's data"
+_HOME = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")       # a word's start that is the home folder
+
+
+def closed_classes(closed=()) -> dict[str, list[Path]]:
+    """`closed_to_reads` by what each folder is, in the words `left_out` uses. Each has to be named in run_command's
+    description too (a test). The user's own folders are said there when they are closed; verify's root is Arslan's.
+    `TemporaryItems` isn't one: only its own listing is refused, and what is in it opens (`_temporary_items`)."""
+    from server.services import run_temp
+    from server.services.sandbox_profile import trash_paths
+    return {"the folders closed in Settings": [*closed], "sign-ins and browsers' data": user_secrets(),
+            "other apps' data": app_data(), "the Trash": trash_paths(),
+            "Arslan's data": [*arslan_protected(), _real(run_temp.verify_root())]}
+
+
 def closed_to_reads(closed=()) -> list[Path]:
     """The folders a sandboxed command can't read, for server code that reads for it (`move_report`'s summary): the
     user's closed folders, the protected paths, other apps' data, (#1168 review) every Trash and (#1188 review, F1)
     verify's root."""
-    from server.services import run_temp
-    from server.services.sandbox_profile import trash_paths
-    return [*closed, *default_protected(), *app_data(), *trash_paths(), _real(run_temp.verify_root())]
+    return [path for paths in closed_classes(closed).values() for path in paths]
+
+
+def left_out(command: str, cwd: Path, closed=(), opened=()) -> str | None:
+    """What a finished command's output leaves out, said to the model: the kinds of closed place its own words name (at
+    or below one) or hold (above one that is there). By the path only, whatever the program, and as text: a command
+    `shell_grammar` doesn't read, or a relative word where it can't place the folder, gets no line. `opened`: what this
+    command reads all the same inside a closed place (its work folder, project folders, saved outputs, an app's folder
+    by a click)."""
+    from server.services import shell_grammar
+    from server.services.sandbox_profile import VOLUMES
+    home, named = str(_real(Path.home())), set()
+
+    def parts(path) -> tuple[str, ...]:
+        return Path(os.path.normpath(path).casefold()).parts
+    reading = shell_grammar.read(command)
+    for (program, *words), folders in zip(reading.commands, reading.folders):
+        for word in () if program in ("cd", "pushd", "popd") else words:
+            for folder in folders or ("/dev/null",):        # not known: only a word that is a whole path counts
+                named.add(parts(os.path.join(cwd, *(_HOME.sub(lambda _: home, part) for part in (folder, word)))))
+    inside = [parts(p) for p in opened if p is not None]
+
+    def missed(place: Path) -> bool:
+        top = parts(place)
+        kept = [p for p in inside if p[:len(top)] == top]
+        for word in named:
+            if word[:len(top)] == top:
+                if not any(word[:len(p)] == p for p in kept):
+                    return True
+            # above it, or a pattern that matches it: only one that is there. Another disk is never looked at.
+            elif (all(fnmatch.fnmatchcase(p, w) and (p[0] != "." or w[0] == ".") for w, p in zip(word, top))
+                  and top not in kept and VOLUMES not in place.parents and os.path.lexists(place)):
+                return True
+        return False
+    kinds = [kind for kind, places in closed_classes(closed).items() if any(map(missed, places))] if named else []
+    return f"Commands can't read: {', '.join(kinds)}. What this one printed leaves that out." if kinds else None
 
 
 def app_data() -> list[Path]:
@@ -1672,7 +1722,7 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
     if read_only:
         return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder "
                 + (f"({temp}, $TMPDIR)" if temp else "($TMPDIR)") + ", not even /tmp, and "
-                "cannot read ~/.ssh, the keychain or Arslan's data." + _closed_line(closed)
+                f"cannot read {CANT_READ}." + _closed_line(closed)
                 + (HEREDOC_NOTE if _HEREDOC_REFUSED.search(str(refused or "")) else "")
                 + " Find a way that works inside it if there is one.")
     shut = _closed_line(closed)
@@ -1682,7 +1732,7 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
     else:
         head = ("The sandbox stopped this command: commands may write only inside the working folder "
                 f"({workspace}), this run's temp folder (" + (f"{temp}, $TMPDIR" if temp else "$TMPDIR") + "), /tmp, "
-                "/var/tmp and Arslan's commands cache, and cannot read ~/.ssh, the keychain or Arslan's data." + shut
+                f"/var/tmp and Arslan's commands cache, and cannot read {CANT_READ}." + shut
                 # HR-1: for these, not outside_sandbox.
                 + " Commands also can't change files that make something run later (git hooks and config, "
                 "editor tasks, agent and package settings), even in the working folder: if that is what it "
