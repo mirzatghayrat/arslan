@@ -59,6 +59,9 @@ function typingField(target: EventTarget | null): boolean {
 /** Another card or dialog (the native <dialog> too): a surface with keys of its own. */
 export const SURFACE = '[role="alertdialog"], [role="dialog"], dialog';
 
+/** The last Esc that came through to be an answer. Outside the hook, since a render can fall within one press. */
+let heard: Event | null = null;
+
 /**
  * ⌘⏎ (Ctrl+⏎ elsewhere) allows, Esc declines — user decision 2, 2026-10-05.
  * Plain ⏎ NEVER answers: it would while typing in the composer. Keys typed during
@@ -69,6 +72,8 @@ export const SURFACE = '[role="alertdialog"], [role="dialog"], dialog';
  * asks for) still does. Esc declines from anywhere, as before — except from inside ANOTHER
  * card or dialog, whose keys they are (`within` is this surface's own panel, `null` if it has
  * none). Required, so that a caller who forgets it fails tsc rather than a person.
+ * An Esc that something else took (a search it cleared, a rename or a menu it closed: the event was stopped, or its default
+ * prevented) is not an answer, and neither is a quick second one: it starts the window's hold.
  */
 export function useAnswerKeys(enabled: boolean, { onAllow, onDecline }: KeyHandlers,
                               within: { current: HTMLElement | null } | null) {
@@ -76,6 +81,7 @@ export function useAnswerKeys(enabled: boolean, { onAllow, onDecline }: KeyHandl
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229 || e.repeat) return;
+      if (e.key === "Escape") { if (e.defaultPrevented) return; heard = e; }
       const target = e.target;
       const inside = target instanceof Node && !!within?.current?.contains(target);
       if (!inside && within?.current && target instanceof Element && target.closest(SURFACE)) return;
@@ -88,7 +94,11 @@ export function useAnswerKeys(enabled: boolean, { onAllow, onDecline }: KeyHandl
         onAllow();
       }
     };
+    const onStart = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.repeat) setTimeout(() => { if (heard !== e) windowGuard.hold(); });
+    };
+    window.addEventListener("keydown", onStart, true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onStart, true); window.removeEventListener("keydown", onKey); };
   }, [enabled, onAllow, onDecline, within]);
 }

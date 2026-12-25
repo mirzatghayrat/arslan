@@ -1,5 +1,4 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { windowGuard } from "../components/kit/guard";
 
 /**
  * Outside-click and Escape dismissal for anything that floats over the page.
@@ -63,7 +62,6 @@ export function useDismissable<A extends HTMLElement, F extends HTMLElement>(
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        windowGuard.hold();      // a second quick Esc was meant for this, not for a card that waits behind it
         onCloseRef.current();
       }
     };

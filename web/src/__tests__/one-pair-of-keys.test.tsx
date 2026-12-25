@@ -38,6 +38,8 @@ import ConversationStage from "../components/conversation/ConversationStage";
 import Workbench from "../components/workbench/Workbench";
 import { ANSWER_GUARD_MS, ConfirmSheet, Dialog, ToastHost } from "../components/kit";
 import { cardDrafts } from "../components/kit/cardLook";
+import RenameInput from "../components/RenameInput";
+import { SearchField } from "../components/SidebarSearch";
 
 const SIDE = "/ws/arslan/side-1";
 const chat = (id: string): SideChat => ({ conversation_id: id, parent_id: "c1", branch_message_id: 42,
@@ -267,4 +269,44 @@ it("a second Esc just after one that closed the panel's \"+\" menu is no No to t
   expect(main).not.toHaveBeenCalled();
   await settle(); press("Escape");
   expect(main).toHaveBeenCalledTimes(1);
+});
+
+describe("Esc that something else takes while a card waits", () => {
+  const esc = (at: Element) => fireEvent.keyDown(at, { key: "Escape" });
+  /** `field` before the first Esc; after it the second goes to where the focus would be. */
+  const twice = async (field: Element) => {
+    esc(field); await wait(120);
+    esc(document.contains(field) ? field : document.body); await wait(0);
+    expect(main).not.toHaveBeenCalled();
+    await settle(); esc(document.body);
+    expect(main).toHaveBeenCalledTimes(1);
+  };
+
+  it("in the search field: twice clears it and answers nothing", async () => {
+    await mount(); toMain(mainCard()); await settle();
+    const cleared = vi.fn();
+    render(<SearchField value="invoice" onChange={cleared} />);
+    await twice(screen.getByTestId("sidebar-search"));
+    expect(cleared).toHaveBeenCalledWith("");
+  });
+
+  it("in a rename: twice ends it and answers nothing", async () => {
+    await mount(); toMain(mainCard()); await settle();
+    const field = render(<RenameInput value="Trip" onRename={() => {}} onClose={() => field.unmount()} testId="rename" />);
+    await twice(screen.getByTestId("rename"));
+  });
+
+  it("in the card's own note: twice closes it and answers nothing", async () => {
+    await mount(); toMain(mainCard()); await settle();
+    fireEvent.click(screen.getByTestId("runcmd-note-open"));
+    await twice(screen.getByTestId("runcmd-note-input"));
+    expect(screen.queryByTestId("runcmd-note-input")).toBeNull();
+  });
+
+  it("once in the composer is still a No, at once", async () => {
+    await mount(); toMain(mainCard()); await settle();
+    render(<textarea aria-label="composer" />);
+    esc(screen.getByLabelText("composer"));
+    expect(main).toHaveBeenCalledTimes(1);
+  });
 });
