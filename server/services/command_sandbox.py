@@ -614,7 +614,7 @@ _UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.
 #:   (a) has a card of its own: what starts at login (`run_later.HOME_NAMES`), another app's data (`_APP_SECRETS`);
 #:   (b) this user can't write anyway: `_SYSTEM_PLACES`;
 #:   (c) lets somebody log in: everything in ~/.ssh but its two settings files.
-#: Every other place opens, for writing where it is: a sign-in or a folder is never moved or replaced (`stays_in_place`).
+#: Every other place opens, for writing where it is: it is never moved, replaced or linked.
 #: A new name goes on this list; only one of those three reasons keeps it from opening.
 HOME_PROTECTED = (*run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS, *run_later.HOME_TOOL_FOLDERS,
                   *run_later.HOME_NAMES, *_SECRETS)
@@ -632,12 +632,6 @@ def opens_on_click(path: str) -> bool | None:
     if name is None or not _within(HOME_PROTECTED, name):
         return None
     return name in _SSH_SETTINGS or not _within(_NEVER_OPENED, name)
-
-
-def stays_in_place(path: str) -> bool:
-    """Whether a place that opens is only written where it is, never moved or replaced: a sign-in, which commands
-    can't read and could where it lands, and a folder, with everything in it."""
-    return _within(_SECRETS, _home_name(path) or "") or os.path.isdir(path)
 
 
 def _within(names, name: str) -> bool:
@@ -1004,8 +998,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
 
     `opens`, the protected places the user's click on this command's own card opened for it (`HOME_PROTECTED`): the last
     rules, writes only (its size and dates are seen, and its folders'), each by its own path, so nothing beside it, nor a
-    link's target, and no link is put there; a sign-in or a folder isn't moved or replaced (`stays_in_place`). A place that never opens, or one
-    not on the list, raises ValueError.
+    link's target; it isn't moved, replaced or linked. A place that never opens, or one not on the list, raises ValueError.
 
     v0.1.66, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or set; a pty
     the command opens itself is its own.
@@ -1159,11 +1152,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     after.allow_paths("file-write* file-read-metadata", opens, literal)     # `cp` and `touch` look at the file first
     if opens:                               # and at the folders on the way; a link there would be written through later
         home = Path.home().resolve()
-        after.allow_paths("file-read-metadata", {above for p in map(Path, opens) for above in p.parents if home in above.parents}, literal)
-        after.deny("file-link", *map(literal, opens))
+        after.allow_paths("file-read-metadata",
+                          sorted({above for p in map(Path, opens) for above in p.parents if home in above.parents}), literal)
+        after.deny("file-write-unlink file-link", *map(literal, opens))     # written where it is: a sign-in moved out could be read
         after.deny("file-write-create", *(f"(require-all (vnode-type SYMLINK) {literal(place)})" for place in opens))
-    if stay := [literal(place) for place in opens if stays_in_place(str(place))]:
-        after.deny("file-write-unlink", *stay)
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
 
@@ -1980,8 +1972,8 @@ PLACE_NOTE = (" To write it, name it by its whole path (`> ~/.name`, `>> ~/.name
               "own, without `source`, `eval` or a script beside it: the user is asked, and their click opens it for that command.")
 #: What the model reads when the user's click opened the place and the command was refused all the same.
 OPENED_NOTE = (" The user opened {places} for this command, for writing only and by that name only. It still fails when the "
-               "command reads the file first, writes a new file beside it, moves or replaces a sign-in file or a folder, or "
-               "when the name is a link to another file.")
+               "command reads the file first, writes a new file beside it, moves or replaces it, or when "
+               "the name is a link to another file.")
 
 
 def _what_was_refused(refused: str, temp: str | None, opens=()) -> str:

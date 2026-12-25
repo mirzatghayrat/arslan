@@ -2583,6 +2583,7 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
     reading, real = shell_grammar.read(text), os.path.realpath(home)
     written: list[str] = []
     edited: list[str] = []
+    made: list[str] = []
 
     def paths(word: str, folders: tuple[str, ...]) -> list[str]:
         word = re.sub(r"\A(?:~|\$HOME|\$\{HOME\})(?=/|\Z)", lambda _: real, word)
@@ -2619,13 +2620,15 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
         elif program in _FILE_WRITERS:
             name(written, _non_options(args), folders)
         elif program == "mkdir":                            # what isn't there yet, with the folders on the way
-            made = [p for word in _non_options(args) for p in paths(word, folders)]
-            name(written, [str(q) for p in made for q in (*reversed(Path(p).parents), p) if not os.path.lexists(q)], folders)
+            made += (p for word in _non_options(args) for p in paths(word, folders))
+            name(written, [q for p in made for q in map(str, (*reversed(Path(p).parents), p))
+                           if command_sandbox.opens_on_click(q) is not None and not os.path.lexists(q)], folders)
         elif program in _COPIERS:
             operands = _non_options(args)
             sources, into = operands[:-1], operands[-1] if len(operands) > 1 else ""
             # the disk is asked about home and what is on the list, never about a share the line only reads
-            folder = into.endswith("/") or any(os.path.isdir(p) for p in paths(into, folders) if (p + "/").startswith(real + "/"))
+            folder = into.endswith("/") or any(p in made or os.path.isdir(p) for p in paths(into, folders)
+                                               if (p + "/").startswith(real + "/"))
             here: list[str] = []
             if program in ("mv", "gmv"):                    # it takes them away from where they are
                 name(here, sources, folders)
@@ -2636,7 +2639,7 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
                 continue                                    # a whole folder's names aren't on the line
             for path in here:                               # the others copy into the file that is there
                 never = program in ("ln", "gln", "rsync")   # a link; a file made beside it first
-                replaced = program in _REPLACERS and os.path.lexists(path) and command_sandbox.stays_in_place(path)
+                replaced = program in _REPLACERS and os.path.lexists(path)
                 name(edited if never or replaced else written, [path], folders)
     return written, edited
 

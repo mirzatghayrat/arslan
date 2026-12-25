@@ -147,8 +147,9 @@ async def test_a_name_beside_a_protected_one_keeps_its_card(home, name):
 def test_naming_asks_the_disk_only_about_home_and_what_is_on_the_list(home, gate):  # noqa: F811
     """A share that sleeps would hold the whole server."""
     asked = []
-    gate.setattr("os.path.isdir", lambda path: asked.append(str(path)))
-    assert terminal_policy.protected_writes("echo x > ~/.zshrc; cp /Volumes/nas/a /tmp/b; mv /Volumes/nas/a /Volumes/nas/b")[0]
+    for look in ("isdir", "lexists"):
+        gate.setattr(f"os.path.{look}", lambda path: asked.append(str(path)))
+    assert terminal_policy.protected_writes("echo x > ~/.zshrc; cp /Volumes/nas/a /tmp/b; mv /Volumes/nas/a /Volumes/nas/b; mkdir -p /Volumes/nas/x")[0]
     assert asked == []
     terminal_policy.protected_writes("cp a ~/.zshrc")
     assert asked
@@ -277,9 +278,10 @@ async def test_an_edit_in_place_is_refused_with_what_works(home, gate, command):
 @pytest.mark.parametrize("command, name", [("mv ~/.netrc a", ".netrc"), ("echo x > ~/.zshrc; mv a ~/.netrc", ".netrc"), ("install a ~/.netrc", ".netrc"),
                                            ("ln -sf a ~/.netrc", ".netrc"), ("ln -s a ~/.pypirc", ".pypirc"), ("mv ~/.config/gh aside", ".config/gh"),
                                            ("mv ~/.AWS aside", ".AWS"), ("ln -s a ~/.zshrc", ".zshrc"), ("ln a ~/.claude/CLAUDE.md", ".claude/CLAUDE.md"),
-                                           ("rsync a ~/.zshrc", ".zshrc")])
-async def test_a_sign_in_or_a_folder_is_never_moved_or_replaced_and_no_place_is_linked(home, command, name):
-    (home / ".netrc").write_text("")
+                                           ("rsync a ~/.zshrc", ".zshrc"), ("mv ~/.zshrc a", ".zshrc"), ("install a ~/.zshrc", ".zshrc")])
+async def test_a_place_is_never_moved_replaced_or_linked(home, command, name):
+    for there in (".netrc", ".zshrc"):
+        (home / there).write_text("")
     (home / ".config/gh").mkdir(parents=True)
     (home / ".aws").mkdir()
     result, cards = await _check(command)
@@ -287,13 +289,14 @@ async def test_a_sign_in_or_a_folder_is_never_moved_or_replaced_and_no_place_is_
     assert "outside_sandbox: true" in result["note"] and result["note"].startswith("For this" if name in (".config/gh", ".AWS") else "Write the whole")
 
 
-@pytest.mark.parametrize("command, names", [("mv a ~/.netrc", [".netrc"]), ("cp a ~/.pypirc", [".pypirc"]), ("mv ~/.zshrc a", [".zshrc"]),
-                                            ("echo x > ~/.pypirc; mv a b", [".pypirc"]), ("install a ~/.zshrc", [".zshrc"]),
+@pytest.mark.parametrize("command, names", [("mv a ~/.netrc", [".netrc"]), ("cp a ~/.pypirc", [".pypirc"]), ("mv a ~/.zshenv", [".zshenv"]),
+                                            ("echo x > ~/.pypirc; mv a b", [".pypirc"]), ("install a ~/.zshenv", [".zshenv"]),
                                             ("mkdir -p ~/.aws && cp credentials ~/.aws/", [".aws", ".aws/credentials"]),
                                             ("mkdir -p ~/.codex/prompts && echo x > ~/.codex/prompts/a.md", [".codex/prompts/a.md", ".codex", ".codex/prompts"]),
+                                            ("mkdir -p ~/.claude/commands && cp c.md ~/.claude/commands", [".claude", ".claude/commands", ".claude/commands/c.md"]),
                                             ("mkdir -p ~/.config/gh && cp a ~/.config/gh/a", [".config/gh/a"])])
 async def test_what_the_opening_covers_keeps_its_card(home, command, names):
-    """A sign-in that isn't there yet, a copy into one, and a place commands can read anyway."""
+    """A place that isn't there yet, a copy into one, and a folder the line makes."""
     for name in (".pypirc", ".zshrc"):
         (home / name).write_text("")
     (home / ".config/gh").mkdir(parents=True)

@@ -76,25 +76,28 @@ async def test_the_click_opens_the_named_place_and_no_other(home, one):
 @macos
 async def test_the_usual_ways_to_write_a_file_work_with_the_click(home):
     place = home / ".claude/CLAUDE.md"
-    steps = ("echo 1 > {p} && echo 2 >> {p} && echo 3 | tee -a {p}", "echo new > a && cp a {p}", "echo moved > b && mv b {p}",
+    steps = ("echo 1 > {p} && echo 2 >> {p} && echo 3 | tee -a {p}", "echo new > a && cp a {p}",
              "chmod 600 {p}")
     for step in steps:
         result = await _run(step.format(p=place), home / "project", [place])
         assert result["ok"], (step, result)
-    assert place.read_text() == "moved\n"
-    for step in (f"echo x > '{place}.new'", f"ln '{home / '.zshrc'}' hard"):         # beside it; a second name for one
+    assert place.read_text() == "new\n"
+    assert (await _run(f"echo moved > b && mv b {home}/.claude/new.md", home / "project", [home / ".claude/new.md"]))["ok"]
+    for step in (f"mv '{place}' away", f"echo x > b && mv -f b '{place}'", f"echo x > '{place}.new'", f"ln '{home / '.zshrc'}' hard"):         # beside it; a second name for one
         assert not (await _run(step, home / "project", [place, home / ".zshrc"]))["ok"], step
 
 
 @pytest.mark.macos
 @macos
-@pytest.mark.parametrize("name", [".codex/AGENTS.md", ".zshrc", ".netrc"])
+@pytest.mark.parametrize("name", [".claude/CLAUDE.md", ".zshrc", ".netrc"])
 async def test_no_link_is_put_at_an_opened_place(home, name):
     """Written through later, with no click."""
     place, work = home / name, home / "project"
+    assert (await _run(f"echo 1 > s; echo 2 > t; {_SWAP} s t && cat s", work))["stdout"].strip() == "2"        # it swaps
     if place.is_dir():
         shutil.rmtree(place)
-    for step in (f"echo a > f; ln -s $PWD/f l; mv l {place}", f"ln -s $PWD/f {place}", f"ln f {place}", f"cp -P l {place}"):
+    for step in (f"echo a > f; ln -s $PWD/f l; mv l {place}", f"ln -s $PWD/f {place}", f"ln f {place}", f"cp -P l {place}",
+                 f"touch {place}; ln -s $PWD/f l; {_SWAP} l {place}"):
         assert not (await _run(step, work, [place]))["ok"] and not place.is_symlink(), step
         place.unlink(missing_ok=True)
     assert (await _run(f"cp f {place}", work, [place]))["ok"] and place.read_text() == "a\n"
@@ -184,6 +187,8 @@ def _sign_in(home, name) -> Path:
     return place
 
 
+#: Two names change places in one step (`renamex_np`, RENAME_SWAP).
+_SWAP = ("python3 -c \"import ctypes, os, sys; sys.exit(ctypes.CDLL(None).renamex_np(*map(os.fsencode, sys.argv[1:]), 2) != 0)\"")
 #: Moves it out and reads it, two ways; a second name for it; a link in its place.
 _AWAY = ("mv '{p}' ./x && cat ./x", "python3 -c \"import os; os.rename('{p}', 'y'); print(open('y').read())\"", "ln '{p}' z && cat z",
          "cat '{p}'", "echo new > n && mv -f n '{p}'", "ln -sf \"$PWD/a\" '{p}'")
