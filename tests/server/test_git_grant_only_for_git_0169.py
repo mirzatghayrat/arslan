@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 
 import pytest
 
 from server.db import session as db_session
 from server.orchestrator import command_gate
-from server.services import (background_tasks, command_sandbox, git_config_lift, permission_store, permissions,
+from server.services import (background_tasks, command_sandbox, git_config_lift, permission_store, permissions, run_temp,
                              terminal_exec, tool_outputs)
 from tests.server.test_background_tasks_1266 import CONV, _run, wired  # noqa: F401 — a fixture
 from tests.server.test_hr1b_git_config import _Asker, _dispatch, _rows, gate  # noqa: F401 — a fixture
@@ -123,6 +124,13 @@ def test_a_path_goes_by_where_it_leads(tmp_path, command, name):
     (ws / "linked").symlink_to(ws / "a")
     assert git_config_lift.program(command, ws) == (name and name.format(ws=os.path.realpath(ws)))
     assert git_config_lift.program(command, None) is None                               # no folder known: no name
+
+
+def test_a_name_the_card_cannot_show_whole_is_none(tmp_path):
+    ws = tmp_path / "my\nws"
+    ws.mkdir()
+    assert git_config_lift.program("./x.sh", ws) is None                                # the work folder's own path
+    assert git_config_lift.program("./" + "x" * 300, tmp_path) is None
 
 
 # ── the gate ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -294,6 +302,20 @@ def test_the_refusal_offers_the_flag(tmp_path, command, stderr, exit_code, folde
 def test_what_it_would_not_help_is_not_offered(tmp_path, command, line):
     (tmp_path / "out").symlink_to(tmp_path.parent)
     assert HINT not in str(_explained(tmp_path, command, f"sh: {line}: Operation not permitted").get("note"))
+
+
+@pytest.mark.parametrize("command", ["npm install", "swift build", "git clone u"])
+@pytest.mark.parametrize("name", [".git/config", ".git/hooks/"])
+def test_a_repository_in_the_temp_folder_or_the_cache_is_not_offered(tmp_path, command, name):
+    """Where a package manager clones: the permission doesn't open it, so a card for it would do nothing."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    inside = f"{ws}/x/{name}: Operation not permitted\n"
+    assert HINT in _explained(ws, command, inside)["note"]
+    for folder in (tempfile.gettempdir(), "/private/tmp", run_temp.cache_area(ws)):
+        outside = f"{folder}/x/{name}: Operation not permitted\n"
+        assert HINT not in str(_explained(ws, command, outside).get("note"))
+        assert HINT not in str(_explained(ws, command, inside + outside).get("note"))           # every one, not any
 
 
 @pytest.mark.parametrize("command", ["git init x", "swift build", "sh new.sh"])
