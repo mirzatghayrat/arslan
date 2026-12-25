@@ -71,6 +71,8 @@ def test_the_closed_list_is_those_kinds_and_nothing_else(home):
     ("du -sh ~/Library/Appl*/Arslan", [OURS]),
     ("du -sh ../../.Trash ~/Library/Mail", [APPS, TRASH]),
     ("ls /.Trashes", [TRASH]),
+    ("cut -d / -f1 ~/.ssh/config", [SIGN_INS]),
+    ("du -d1 /", [SIGN_INS, APPS, TRASH, OURS]),
 ])
 def test_a_closed_place_a_command_names(home, command, kinds):
     assert _kinds(command, home / "Projects" / "app") == kinds
@@ -94,6 +96,7 @@ def test_a_folder_above_a_closed_place_that_is_there(home, command, kinds):
     "du ~/Projects", "cd ~ && ls Documents", "du ~/Library/Caches", "ls", "cd ~/.Trash", "cd ~ && ls", "echo .Trash",
     "ls ~/Library/Messages-old", "du ~/Library/Cach*",
     'cd "$D" && du .Trash', "du $D/.Trash",             # where it is isn't in the text
+    "echo a/b | tr / _", "cut -d / -f1 list", "awk -F '/' '{print $1}' list",       # a character, not a folder
     "for f in ~/.Trash/*; do [[ -f $f ]]; done",        # a command Arslan can't read
 ])
 def test_no_line_without_a_closed_place(home, command):
@@ -127,7 +130,9 @@ def test_another_disk_is_named_but_never_looked_at(home, monkeypatch):
 
 def test_a_background_command_says_it_when_it_ends():
     line = "Commands can't read: the Trash. What this one printed leaves that out."
-    assert background_tasks.fixed_told({"note": "", "left_out": line}) == line
+    assert background_tasks.fixed_told({"note": "", "left_out": line}, "run_command") == line
+    # `verify`'s field of that name is another text: its result has it, the end note doesn't
+    assert background_tasks.fixed_told({"note": "", "left_out": "1 folder(s)"}, "verify") is None
     assert background_tasks._outcome(SimpleNamespace(tool="run_command", adds=False), {"left_out": line}) == {"left_out": line}
 
 

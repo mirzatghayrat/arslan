@@ -704,7 +704,8 @@ def left_out(command: str, cwd: Path, closed=(), opened=()) -> str | None:
         return Path(os.path.normpath(path).casefold()).parts
     reading = shell_grammar.read(command)
     for (program, *words), folders in zip(reading.commands, reading.folders):
-        for word in () if program in ("cd", "pushd", "popd") else words:
+        # a bare / of tr or cut is a character, not a folder (awk isn't read at all)
+        for word in () if program in ("cd", "pushd", "popd") else [w for w in words if w != "/" or program not in ("tr", "cut")]:
             for folder in folders or ("/dev/null",):        # not known: only a word that is a whole path counts
                 named.add(parts(os.path.join(cwd, *(_HOME.sub(lambda _: home, part) for part in (folder, word)))))
     inside = [parts(p) for p in opened if p is not None]

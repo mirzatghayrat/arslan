@@ -1019,7 +1019,7 @@ async def _tell(task: Task) -> None:
     else:
         result = future.result() or {}
         task.exit_code = result.get("exit_code")
-        task.note = fixed_told(result)   # #1267 review 10: HR-1's git note, told as beside a foreground command
+        task.note = fixed_told(result, task.tool)   # #1267 review 10: HR-1's git note, told as beside a foreground command
         task.left_note = left_told(result, logged=task.log.path is not None)
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
@@ -1205,14 +1205,14 @@ def git_told(result: dict) -> str | None:
                  if told in note), None)
 
 
-def fixed_told(result: dict) -> str | None:
+def fixed_told(result: dict, tool: str) -> str | None:
     """`git_told`, v0.1.69's note that the command ran with the network off and what it couldn't read
-    (`command_sandbox.left_out`): fixed texts all."""
+    (`command_sandbox.left_out`, a command's only: `verify`'s field of that name is another text): fixed texts all."""
     from server.services import terminal_exec
     note = result.get("note") or ""
     notes = (terminal_exec.NETWORK_OFF_ASK_NOTE, terminal_exec.NETWORK_OFF_NOTE)
     off = next((told for told in notes if told in note), None)
-    return " ".join(filter(None, (git_told(result), off, result.get("left_out")))) or None
+    return " ".join(filter(None, (git_told(result), off, result.get("left_out") if tool == "run_command" else None))) or None
 
 
 #: #1275: a background task ends with its process group; a process it started that left the group (a session of its
