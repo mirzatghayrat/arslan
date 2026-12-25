@@ -72,7 +72,7 @@ def test_a_letter_of_a_word_starts_no_comment(word, before):
 
 @pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
 @pytest.mark.parametrize("expression", ["^(#|$)", "^$|#", "(a)#", "^[[:space:]]*(#.*)?$", "(a |#b)", '^"a b"(#|$)', "^(TODO|FIXME #1)", "(a;#b)", "(a\n#b)", "(\\) #b)",
-                                        '("a ]] b" #c)', "$'\\''(#|$)", "${y:-)}(#|$)", "a && $y =~ (a #b)"])
+                                        '("a ]] b" #c)', "$'\\''(#|$)", "${y:-)}(#|$)", "(a ]] #b)", "x]](#|$)", "a && $y =~ (a #b)"])
 def test_a_letter_of_a_regular_expression_starts_no_comment(expression, before):
     line = f"{before}if [[ $x =~ {expression} ]]; then ls; fi%s git push"
     assert "git-push" in tp.ask_rules(line % ";")
@@ -85,7 +85,9 @@ def test_a_letter_of_a_regular_expression_starts_no_comment(expression, before):
                                   "[[ $x =~ ^a ]] && cat <(# it's\nls); git push", "[[ $x =~ ^a || (# it's\n$y = b ) ]]; git push",
                                   "echo \"x [[ a =~ b\"; (# it's\nls; git push); a 'b'", "echo x [[ a =~ b; (# it's\nls; git push); a 'b'",
                                   "[[ a =~ b && (# it's\n-n a) ]]; ls; git push; a 'b'", "[[ a =~ $(b # it's\n) ]]; ls; git push; a 'b'",
-                                  "[[ a =~ \\( ]] # it's\nls; git push; a 'b'", "[[ a =~ ${y:-(} ]] # it's\nls; git push; a 'b'"])
+                                  "[[ a =~ \\( ]] # it's\nls; git push; a 'b'", "[[ a =~ ${y:-(} ]] # it's\nls; git push; a 'b'",
+                                  "echo x [[ a =~ b; (a)# it's\nls; git push; a 'b'", "grep \"x [[ a =~ b\" f | (# it's\nls; git push); a 'b'",
+                                  "[[ a =~ b ]]; echo a =~ b | (# it's\nls; git push); a 'b'", "echo x[[ a =~ b | (# it's\nls; git push); a 'b'"])
 def test_a_comment_outside_a_regular_expression_is_one(line, before):
     assert "git-push" in tp.ask_rules(before + line)
 
@@ -105,7 +107,8 @@ def test_a_command_after_what_stands_around_a_comment_is_found(line, before):
     assert "git-push" in tp.ask_rules(before + line)
 
 
-@pytest.mark.parametrize("line", ["echo $((1+$(a 1 # it's\n))); bash -c 'a; git push'", "echo ${z:-(}; bash -c 'a; git push' # it's"])
+@pytest.mark.parametrize("line", ["echo $((1+$(a 1 # it's\n))); bash -c 'a; git push'", "echo ${z:-(}; bash -c 'a; git push' # it's",
+                                  "./build.sh; bash -c \"# it's\nls; git push; a 'b'\""])
 def test_a_shells_text_is_read_whole_after_such_a_bracket(line):
     """Nothing in it is left unread: only then does a command that never runs count there too."""
     assert tp.ask_rules(line) == {"git-push"}

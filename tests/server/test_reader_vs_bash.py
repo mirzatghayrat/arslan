@@ -36,7 +36,7 @@ def test_bash_runs_only_what_the_reader_lists(mode, count, lang, tmp_path, capsy
 @pytest.mark.parametrize("kind", ["places", "arms", "around a #"])
 def test_a_command_bash_runs_is_found_by_its_name(kind, tmp_path):
     """Also where Arslan can't read the line, which the reader's own comparison leaves out. Not where a quote or a bracket
-    never closes: bash complains and may run what follows, and a few such lines aren't named."""
+    never closes, about which bash itself complains."""
     if kind == "around a #":
         lines = [*itertools.islice(command_places.around_a_hash(1), 4000)]
     else:
