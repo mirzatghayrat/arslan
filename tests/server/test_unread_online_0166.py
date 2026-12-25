@@ -94,8 +94,8 @@ async def _run(*, unread_run: bool, asks: bool = True) -> net_policy.Run:
     return run
 
 
-@pytest.mark.parametrize("host", ["pypi.org", "files.pythonhosted.org", "registry.npmjs.org", "github.com"])
-async def test_an_unread_run_reaches_package_hosts(execution_db, host):
+@pytest.mark.parametrize("host", ["pypi.org", "files.pythonhosted.org"])       # the rest: test_unread_uploads_0169
+async def test_an_unread_run_reaches_download_hosts(execution_db, host):
     assert await net_policy.admits(await _run(unread_run=True), host)
 
 
