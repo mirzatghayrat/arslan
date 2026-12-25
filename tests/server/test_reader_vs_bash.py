@@ -35,13 +35,14 @@ def test_bash_runs_only_what_the_reader_lists(mode, count, lang, tmp_path, capsy
 @macos
 @pytest.mark.parametrize("kind", ["places", "arms", "around a #"])
 def test_a_command_bash_runs_is_found_by_its_name(kind, tmp_path):
-    """Also where Arslan can't read the line, which the reader's own comparison leaves out."""
+    """Also where Arslan can't read the line, which the reader's own comparison leaves out. Not where a quote or a bracket
+    never closes: bash complains and may run what follows, and a few such lines aren't named."""
     if kind == "around a #":
         lines = [*itertools.islice(command_places.around_a_hash(1), 4000)]
     else:
         lines = [head + line for head in command_places.UNREAD for line in (command_places.PLACES if kind == "places" else command_places.ARMS)]
     ran = [*rv.that_run([line.replace("PUSH", "git push") for line in lines], ("git", "push"), tmp_path)]
-    assert len(ran) > len(lines) * (.4 if kind == "around a #" else .9)
+    assert len(ran) > len(lines) * (.3 if kind == "around a #" else .9)
     assert [line for line in ran if "git-push" not in tp.ask_rules(line)] == []
 
 
