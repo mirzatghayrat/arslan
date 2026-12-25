@@ -125,10 +125,10 @@ def _file_saved_on_disk(rule, trace: list[dict], context: dict) -> tuple[str, st
         return "not_run", "file_target_unresolved", None, None
     named, guesses = _target_candidates(rule.target, trace, context)
     roots = list(context.get("roots") or [])
-    readable, missing = [], False
+    readable, missing, closed = [], False, file_reader._closed_ids()
     for candidate, is_named in [*((p, True) for p in named), *((p, False) for p in guesses)]:
         try:
-            path, _root = file_reader.resolve(str(candidate), roots)
+            path, _root = file_reader.resolve(str(candidate), roots, closed)
         except NotReadable as exc:
             missing = missing or (is_named and exc.code == "missing")
             continue
@@ -157,9 +157,10 @@ def _read_named(target: str, trace: list[dict], context: dict) -> str | None:
     """L7: a named file's text as the host reads it, inside the readable folders only; None when it can't."""
     from server.services import file_reader
     named, guesses = _target_candidates(target, trace, context)
+    closed = file_reader._closed_ids()
     for candidate in dict.fromkeys([*named, *guesses]):
         try:
-            _path, data = file_reader.read_bytes(str(candidate), list(context.get("roots") or []))
+            _path, data = file_reader.read_bytes(str(candidate), list(context.get("roots") or []), closed)
         except (file_reader.NotReadable, OSError):
             continue
         return data.decode("utf-8", errors="replace")

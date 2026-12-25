@@ -2282,8 +2282,9 @@ class AttachFileExecutor:
                 return refused("a relative path needs a workspace; give an absolute or ~/ path")
             path = ws / path
         roots = await file_reader.roots()
+        closed = file_reader._closed_ids()
         try:
-            path, _ = file_reader.resolve(str(path), roots)
+            path, _ = file_reader.resolve(str(path), roots, closed)
         except file_reader.NotReadable as exc:
             if exc.closed is not None:      # #1193: a closed place below the root: say whose it is
                 try:
@@ -2319,7 +2320,7 @@ class AttachFileExecutor:
             real = workspace_paths.judge_fd(fd, raw.strip(), roots)
             # the same refusals as for the name, judged on what was opened (#1202 review: on Linux a swap could land
             # the open on ~/.ssh/config, which the name's checks had never seen)
-            if file_reader._hidden_where(real, roots):
+            if file_reader._hidden_where(real, roots, closed):
                 raise PathEscape("hidden")
             if any(real == folder or folder in real.parents for folder in command_sandbox.default_protected()):
                 raise PathEscape("protected")

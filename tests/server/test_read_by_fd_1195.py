@@ -56,8 +56,8 @@ def swap_after_judging(request, tree, monkeypatch):
     W, C = tree
     judge = file_reader.resolve
 
-    def judged_then_swapped(raw, readable):
-        found = judge(raw, readable)
+    def judged_then_swapped(raw, readable, closed=None):
+        found = judge(raw, readable, closed)
         if (W / "real").is_dir() and not (W / "real").is_symlink():
             _swap(W, C)
         return found
@@ -447,8 +447,8 @@ def test_the_artifact_store_is_readable_only_when_the_caller_carries_it(tree, mo
     _last_part_only(monkeypatch)
     judge = file_reader.resolve
 
-    def judged_then_swapped(raw, readable):
-        found = judge(raw, readable)
+    def judged_then_swapped(raw, readable, closed=None):
+        found = judge(raw, readable, closed)
         os.rename(W / "real", W / "keep")
         os.symlink(store, W / "real")
         return found
@@ -475,8 +475,8 @@ def test_attach_on_linux_refuses_what_the_name_would_have(tmp_path, monkeypatch)
     monkeypatch.setattr(file_reader, "roots", roots)
     judge = file_reader.resolve
 
-    def judged_then_swapped(raw, readable):
-        found = judge(raw, readable)
+    def judged_then_swapped(raw, readable, closed=None):
+        found = judge(raw, readable, closed)
         os.rename(W / "real", W / "keep")
         os.symlink(W / ".ssh", W / "real")
         return found
