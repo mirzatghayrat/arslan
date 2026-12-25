@@ -19,6 +19,7 @@ SECRET = "MODE=made-up\n"
 @pytest.fixture(autouse=True)
 def _checkpoints(ws, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(checkpoints, "_free_bytes", lambda path: 2 * checkpoints.MIN_FREE)
+    monkeypatch.setattr(checkpoints, "root_dir", lambda: tmp_path / "checkpoints")    # each case its own: runs have numbers
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     (tmp_path / "home").mkdir(exist_ok=True)
     checkpoints._reset_for_tests()

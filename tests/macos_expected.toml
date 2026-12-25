@@ -856,6 +856,12 @@ markers = 2
 cases = 10
 xfail = 0
 
+# Undo works in the folder the turn was saved in, with a real sandboxed command (1). Counted on a Mac; the macOS job confirms.
+["server/test_undo_linked_above.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # v0.1.68: the name the disk has for a file is read on macOS only.
 ["server/test_undo_no_secret_copy.py"]
 markers = 1

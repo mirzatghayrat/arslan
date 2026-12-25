@@ -22,7 +22,7 @@ export function showUndone(detail: TurnUndoneDetail | undefined, openConversatio
 
 const SKIPS = new Set(["too_large", "low_disk", "other_volume", "unreadable"]);
 const KNOWN = new Set(["none", "job", "not_own_turn", "already", "summarised", "running", "finishing",
-  "not_finished", "changed", "commands"]);
+  "not_finished", "moved", "changed", "commands"]);
 
 /** What could not be put back, from a files result ("both" refused with files_failed). v0.1.66: a path whose version
  *  went to the Trash and couldn't come back says the name it has there. #1161: so does one that went to the Trash
