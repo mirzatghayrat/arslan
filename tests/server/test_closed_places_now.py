@@ -6,7 +6,7 @@ import shutil
 import pytest
 
 from server.registry import file_tools
-from server.services import artifact_store, execution_context, file_reader, task_validation
+from server.services import artifact_store, execution_context, file_reader, task_validation, workspace_paths
 from tests.server.test_project_folder_pin_1193 import _save, mac  # noqa: F401
 
 
@@ -45,6 +45,8 @@ async def test_a_closed_place_is_closed_from_the_moment_it_is_there(mac, rel, ho
         assert refused.value.code == "outside"
     assert [one["readable"] for one in file_reader.stat([str(target)], roots)] == [False]
     assert task_validation._read_named(str(target), [], {"roots": roots}) is None
+    rule = type("Rule", (), {"target": str(target), "minimum": 1})
+    assert task_validation._file_saved_on_disk(rule, [], {"roots": roots})[0] == "not_run"
     with execution_context.bind_run(1205):
         assert (await file_tools.AttachFileExecutor().execute({"path": str(target)}))["ok"] is False
 
@@ -78,11 +80,13 @@ async def test_one_call_reads_the_closed_places_once(mac, looks, monkeypatch, tm
     looks.clear()
     with execution_context.bind_run(1205):
         assert (await file_tools.AttachFileExecutor().execute({"path": file}))["ok"]
-    assert len(looks) == 1
+    assert len(looks) == 2          # the opened file is judged on its own read: the calls before it take a while
 
 
-async def test_attach_judges_the_file_it_opened(mac, monkeypatch, tmp_path):  # noqa: F811
-    """Where an open follows a link above the file (Linux): what the link leads to is judged again."""
+@pytest.mark.parametrize("made", ["before", "meanwhile"])
+async def test_attach_judges_the_file_it_opened(mac, made, monkeypatch, tmp_path):  # noqa: F811
+    """Where an open follows a link above the file (Linux): what the link leads to is judged again, also a closed place
+    that was made since the path was judged."""
     monkeypatch.setattr(artifact_store, "root", lambda: tmp_path / "store")
     monkeypatch.setattr(file_tools, "_NOFOLLOW", os.O_NOFOLLOW)
     folder, judge = mac / "Work" / "real", file_reader.resolve
@@ -94,8 +98,31 @@ async def test_attach_judges_the_file_it_opened(mac, monkeypatch, tmp_path):  # 
     def judged_then_swapped(*args):
         found = judge(*args)
         folder.rename(folder.with_name("keep"))
+        if made == "meanwhile":
+            (mac / "Documents").rename(mac / "the-old-one")
+            (mac / "Documents").mkdir()
+            (mac / "Documents" / "tax.txt").write_text("CLOSED")
         folder.symlink_to(mac / "Documents")
         return found
     monkeypatch.setattr(file_reader, "resolve", judged_then_swapped)
     with execution_context.bind_run(1205):
         assert (await file_tools.AttachFileExecutor().execute({"path": str(folder / "tax.txt")}))["ok"] is False
+
+
+async def test_a_listing_judges_the_folder_it_opened(mac, monkeypatch):  # noqa: F811
+    """As above, for the reader's list."""
+    monkeypatch.setattr(workspace_paths, "_NOFOLLOW_OPEN", os.O_NOFOLLOW)
+    monkeypatch.setattr(file_tools, "_NOFOLLOW", os.O_NOFOLLOW)
+    above, judge = mac / "Work" / "real", file_reader.resolve
+    (above / "tax").mkdir(parents=True)
+    await _save(mac)
+    roots = await file_reader.roots()
+
+    def judged_then_swapped(*args):
+        found = judge(*args)
+        above.rename(above.with_name("keep"))
+        above.symlink_to(mac / "Documents")
+        return found
+    monkeypatch.setattr(file_reader, "resolve", judged_then_swapped)
+    with pytest.raises(file_reader.NotReadable):
+        file_reader.listing(str(above / "tax"), roots)

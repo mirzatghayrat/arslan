@@ -228,6 +228,15 @@ async def test_arslans_own_data_is_never_attached(ws, monkeypatch):
     assert artifact_store.list_artifacts(RUN) == []
 
 
+async def test_nor_from_a_work_folder_inside_it(ws, monkeypatch):
+    from server import config
+    monkeypatch.setattr(config, "data_dir", lambda: ws.parent)
+    (ws / "shot.png").write_bytes(PNG)
+    result = await attach({"path": "shot.png"})
+    assert result["ok"] is False and "it is in a protected folder" in result["error"]
+    assert artifact_store.list_artifacts(RUN) == []
+
+
 async def test_a_link_swapped_in_after_the_check_is_not_followed(ws, tmp_path, monkeypatch):
     outside = tmp_path / "elsewhere"
     outside.mkdir()

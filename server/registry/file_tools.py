@@ -2320,7 +2320,7 @@ class AttachFileExecutor:
             real = workspace_paths.judge_fd(fd, raw.strip(), roots)
             # the same refusals as for the name, judged on what was opened (#1202 review: on Linux a swap could land
             # the open on ~/.ssh/config, which the name's checks had never seen)
-            if file_reader._hidden_where(real, roots, closed):
+            if file_reader._hidden_where(real, roots, file_reader._closed_ids()):      # there now: read again
                 raise PathEscape("hidden")
             if any(real == folder or folder in real.parents for folder in command_sandbox.default_protected()):
                 raise PathEscape("protected")
