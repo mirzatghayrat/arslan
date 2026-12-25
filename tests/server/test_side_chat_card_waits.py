@@ -4,6 +4,7 @@ A side chat reads only, yet one of its tools can ask: a file in another app's pr
 the tab first, with six seconds of Undo, and deletes the side chat only then. So a tab that goes must leave the card
 waiting, with the time it has left, for the tab that comes back; and the delete must end it with nothing allowed.
 """
+import asyncio
 import json
 import time
 
@@ -13,7 +14,7 @@ from sqlalchemy import select
 from arslan.models import LLMResponse
 from server.db.models import ApprovalEvent, ArslanMessage, PermissionGrant, PermissionRule, Setting
 from server.orchestrator import tool_loop
-from server.services import approvals, run_registry, sub_sessions, turn_journal
+from server.services import approvals, run_registry, side_chats, sub_sessions, turn_journal
 from tests.server.conftest import build_ws_client
 from tests.server.test_run_command_confirm_flow import _collect_until
 
@@ -198,3 +199,50 @@ def test_an_answer_in_the_tab_takes_it_off_the_island(app_client, side, model):
         assert approvals.all_pending() == []
         late = app_client.post(f"/api/v1/approvals/{card['call_id']}/answer", json={"approve": False, "source": "island"})
         assert late.status_code == 404
+
+
+QUOTE = "> From the side chat: the total is 42\n\nPut that in the report."
+
+
+class _ParentStillAtWork(_ReadsThenAnswers):
+    """The parent's turn, known by the quote, is held in its model call until `go`; the side chat's turn asks as before."""
+
+    def __init__(self, path: str):
+        super().__init__(path)
+        self.at_work = self.go = False
+
+    async def chat(self, system, messages, *args, **kwargs):
+        if "the total is 42" not in json.dumps(messages):
+            return await super().chat(system, messages, *args, **kwargs)
+        self.at_work = True
+        while not self.go:
+            await asyncio.sleep(0.02)
+        return LLMResponse(content="it is in the report", usage={}, tool_calls=[])
+
+
+def test_deleting_the_side_chat_leaves_its_main_chat_s_turn_alone(app_client, home, kept, monkeypatch, side):
+    """The turn holds a reply brought back from the side chat being deleted, and goes on to its end."""
+    model = _ParentStillAtWork(str(home / "Library/Messages/chat.txt"))
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)
+
+    with app_client.websocket_connect(f"/ws/arslan/{side}") as window, app_client.websocket_connect(f"/ws/arslan/{PARENT}") as main:
+        card = _ask(window)
+        main.receive_json()
+        main.send_json({"type": "user_message", "content": QUOTE, "from_side_chat": side})
+        _wait(lambda: model.at_work)
+        working = run_registry.active_for(PARENT)
+        assert working and run_registry.active_for(side)
+        _tab_goes(window, side)
+        assert app_client.delete(f"/api/v1/conversations/{side}?side_chat=true").status_code == 200
+        assert _pending() == [] and card["call_id"] not in approvals.known_ids() and not run_registry.active_for(side)
+        assert run_registry.active_for(PARENT) == working, "the same turn, still at work"
+        model.go = True
+        frames = _collect_until(main, "stream_end")
+        assert "it is in the report" == "".join(f.get("content") or "" for f in frames if f["type"] == "stream_chunk")
+        assert not [f for f in frames if f["type"] in ("run_cancelled", "error")]
+
+    async def said():
+        async with kept["maker"]() as db:
+            return [(m.role, m.source) for m in (await db.execute(select(ArslanMessage).where(
+                ArslanMessage.conversation_id == PARENT).order_by(ArslanMessage.id))).scalars()][-2:]
+    assert app_client.portal.call(said) == [("user", side_chats.BACK_SOURCE), ("arslan", None)]
