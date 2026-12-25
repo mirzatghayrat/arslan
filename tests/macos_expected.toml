@@ -715,6 +715,12 @@ markers = 4
 cases = 5
 xfail = 0
 
+# The reader against the real /bin/bash 3.2: generated texts in six modes, and four readings that keep something back.
+["server/test_reader_vs_bash.py"]
+markers = 2
+cases = 10
+xfail = 0
+
 # v0.1.69 (W7 6.2): what is running, read by Arslan from libproc, against processes the test starts.
 ["server/test_running_now_0169.py"]
 markers = 18
