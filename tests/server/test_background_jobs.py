@@ -442,7 +442,7 @@ def test_the_jobs_endpoint_lists_running_work_and_stops_it_by_id(app_client):  #
         await gate.wait()
 
     job = background_jobs.Job(job_id="job-api", conversation_id="main", goal="long work", acceptance=[])
-    job.phase, job.began = "running", True
+    job.phase = "running"
     background_jobs._jobs[job.job_id] = job
     job.task = app_client.portal.start_task_soon(hold)
     listed = app_client.get("/api/v1/background-jobs").json()

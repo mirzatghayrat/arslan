@@ -238,7 +238,7 @@ async def test_a_task_from_the_phone_gets_its_own_conversation_and_a_job(client,
 
 async def test_a_running_task_can_be_stopped_from_the_phone(client):
     task = asyncio.get_running_loop().create_future()
-    background_jobs._jobs["j"] = Job("j", "task-x", "goal", [], phase="running", task=task, began=True)
+    background_jobs._jobs["j"] = Job("j", "task-x", "goal", [], phase="running", task=task)
     assert (await client.post("/api/v1/phone/tasks/j/stop")).json() == {"job_id": "j", "stopped": True}
     assert task.cancelled()
     assert (await client.post("/api/v1/phone/tasks/nope/stop")).status_code == 404
