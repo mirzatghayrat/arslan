@@ -278,7 +278,8 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
         source, message = msgs[index], history[index]
         content = clip_context(message["content"], remaining)
         if content:
-            if content != message["content"] and turn_tools.says_it_read(message["content"]):
+            if content != message["content"] and message["role"] == "assistant" and turn_tools.says_it_read(
+                    message["content"]):
                 content = f"{content}\n\n{turn_tools.MARK_ALONE}"      # a cut takes the end; what it says stays
             bounded.append((index, {**message, "content": content}))
             used.append(source)
@@ -340,6 +341,17 @@ def _natives(msgs, history) -> dict[int, tuple[int, dict, int]]:  # noqa: ANN001
     return out
 
 
+def _answered_since(msgs, then) -> bool:
+    """Whether a turn has replied to a message the user sent after `then`: not a job's report, nor a command's end."""
+    asked = False
+    for m in msgs:
+        if m.role == "user":
+            asked = asked or m.timestamp > then
+        elif asked and m.role == "arslan" and m.job_outcome is None and m.background_end is None:
+            return True
+    return False
+
+
 async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> None:
     """Past three quarters of the history budget (turn_budget; without one, today's fixed budget),
     fold everything older than the latest turns into the rolling summary, once. The latest
@@ -382,7 +394,8 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         to_fold = msgs[:kept]
         new_cutoff = to_fold[-1].id
         from server.orchestrator import turn_tools, untrusted
-        prior = (summ.summary if summ else "").removeprefix(untrusted.SUMMARY_OF_READING).lstrip("\n")
+        standing = summ.summary if summ else ""
+        prior = standing.removeprefix(untrusted.SUMMARY_OF_READING).lstrip("\n")
         # Folded by their outcome lines (`content`), not their results (T1): the summary stays short, and outside
         # content in a result never ends up in it unmarked.
         from server.orchestrator.arslan import later_texts
@@ -418,7 +431,8 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         if untrusted.folds_outside([prior, *(m.content for m in to_fold if m.role == "arslan" or (
                 m.role == "user" and str(m.content or "").startswith(untrusted.USER_FRAMES)))]):
             new_summary = f"{untrusted.SUMMARY_FROM_OUTSIDE}\n{new_summary}"
-        elif any(m.role != "user" and turn_tools.says_it_read(_replayed(m)) for m in to_fold):
+        elif any(m.role != "user" and turn_tools.says_it_read(_replayed(m)) for m in to_fold) or (
+                standing != prior and not _answered_since(msgs, summ.updated_at)):     # no turn has started from it yet
             new_summary = f"{untrusted.SUMMARY_OF_READING}\n{new_summary}"
 
         newer = select(ArslanSummary.id).where(ArslanSummary.conversation_id == conversation_id)

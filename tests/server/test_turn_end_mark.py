@@ -216,6 +216,12 @@ async def test_a_reply_marks_the_next_turn_when_its_results_are_gone(chat, monke
     assert await carries_no_result(chat) and await starts_marked(chat) is marked
 
 
+async def test_a_cut_adds_nothing_to_the_users_own_message(chat):  # noqa: F811
+    await memory.add_message(CID, "user", f"{'word ' * 200}\n\n{turn_tools.MARK_ALONE}")
+    [message] = (await memory.assemble_working_context(CID, budget=40))["history"]
+    assert message["content"].startswith("word word") and turn_tools.OUTSIDE not in message["content"]
+
+
 async def test_it_marks_turn_after_turn(chat):  # noqa: F811
     await chat(_Model(chat=_turn()), attached=POISON)
     await chat(_Model(chat=_turn()), message="Not now")
@@ -310,8 +316,8 @@ async def test_a_replayed_result_is_read_again(chat):  # noqa: F811
 
 @pytest.mark.parametrize("own", [True, False], ids=["from outside", "of a local call"])
 async def test_a_kept_result_of_a_marked_turn_marks_the_next_one(chat, monkeypatch, own):  # noqa: F811
-    """As it has: what a local call returned after outside content may follow from it. Only a result from outside is
-    outside content read again."""
+    """What a local call returned after outside content may follow from it. Only a result from outside is outside
+    content read again."""
     monkeypatch.setitem(executors.EXECUTORS, "list_dir", _Gives(entries=["a.md"]))
     await chat(_Model(chat=_turn()))
     trace = [{"tool": "web_extract" if own else "list_dir", "args": {}, "result": {"ok": True}, "sent": "kept"}]
@@ -344,6 +350,34 @@ async def test_the_turn_after_one_that_read_is_marked_whatever_a_fold_takes(chat
     await _drop_results(chat, monkeypatch)
     assert (await fold(monkeypatch, budget=20)).startswith(untrusted.SUMMARY_OF_READING)
     assert await starts_marked(chat)
+
+
+@pytest.mark.parametrize("standing", ["a report", "a reply", "a turn"])
+@pytest.mark.parametrize("since", ["nothing", "a turn", "a message not answered yet"])
+async def test_a_second_fold_keeps_the_mark_while_no_turn_has_replied_since_the_first(chat, monkeypatch, since, standing):  # noqa: F811
+    """Two long reports in a row fold the conversation twice before the user writes again. What the first fold left
+    standing was said before it."""
+    async def report(text):
+        job = background_jobs.Job(job_id="j", conversation_id=CID, goal="g", acceptance=[], outside_seen=False, run_id=run)
+        job.outcome = "done"
+        await background_jobs._report(job, text + "word " * 30)
+    await chat(_Model(chat=_turn()), attached=POISON)
+    run = (await last(chat)).run_id
+    await plain(chat, {"a report": 0, "a reply": 1, "a turn": 2}[standing])
+    if standing == "a report":
+        await report("It is done. ")
+    first = await fold(monkeypatch, budget=160 if standing == "a turn" else 20)
+    assert first.startswith(untrusted.SUMMARY_OF_READING)
+    left = (await memory.assemble_working_context(CID))["history"]
+    assert [message["role"] for message in left] == (["user"] if standing == "a turn" else []) + ["assistant"]
+    if since == "a turn":
+        await plain(chat)
+    elif since != "nothing":
+        await memory.add_message(CID, "user", "and now?")
+    await report("This one too. ")
+    kept = since != "a turn"
+    assert (await fold(monkeypatch, budget=20)).startswith(untrusted.SUMMARY_OF_READING) is kept
+    assert await starts_marked(chat) is kept
 
 
 async def test_a_report_posted_while_a_turn_runs_marks_the_next_one_after_a_fold(chat, monkeypatch):  # noqa: F811
@@ -401,6 +435,53 @@ def test_a_turn_sent_again_knows_what_the_first_try_read():
         turn = untrusted.track_turn(CID)
         assert untrusted.turn_marks()["read_outside"] and untrusted.took_in()
         untrusted.end_turn(turn)
+
+
+def test_reading_outside_content_is_never_undone_by_following_it():
+    """In the run around a turn, and in the turn itself."""
+    with untrusted.carried(True), untrusted.carried(True, by=untrusted.FOLLOWED):
+        turn = untrusted.track_turn(CID)
+        assert untrusted.turn_marks()["read_outside"]
+        untrusted.end_turn(turn)
+    turn = untrusted.track_turn(CID)
+    untrusted.mark_external()
+    untrusted.mark_external(by=untrusted.FOLLOWED)
+    assert untrusted.turn_marks()["read_outside"]
+    untrusted.end_turn(turn)
+
+
+async def test_a_local_result_of_a_turn_that_only_followed_marks_the_next_one(chat, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(executors.EXECUTORS, "run_command", _Gives(stdout="a.md", exit_code=0))
+    await chat(_Model(chat=_turn()), attached=POISON)
+    first = (await last(chat)).id
+    await chat(_Model(chat=_turn(("run_command", {"command": "ls"}))), message="and the folder?")
+    async with chat.db() as db:                 # what the first turn left is gone, the second's result is kept
+        await db.execute(delete(ArslanMessage).where(ArslanMessage.id <= first))
+        await db.commit()
+    kept = await replayed(chat)
+    assert "a.md" in kept and not turn_tools.says_it_read(kept) and await starts_marked(chat)
+
+
+@pytest.mark.parametrize("outside", [True, False])
+def test_a_turn_stored_before_reading_was_kept_apart_counts_as_one_that_read(outside):
+    """Its results, and its messages as the model got them."""
+    from server.orchestrator import turn_replay
+    stored = json.loads(turn_tools.results([{"tool": "list_dir", "args": {}, "result": {"ok": True}, "sent": "a.md"}],
+                                           outside=outside))
+    assert stored.pop("read") is outside
+    assert turn_tools.says_it_read(turn_tools.render(json.dumps(stored))) is outside
+    native = {"protocol": "p", "endpoint": "e", "messages": [], "outside": outside}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(turn_replay, "_provider_target", lambda adapter: ("p", "e"))
+        patch.setattr(turn_replay, "_groups", lambda history: [(native, [])])
+        assert turn_replay.marks([], None)[:2] == (outside, outside)
+
+
+async def test_a_result_that_says_it_is_from_outside_marks_the_next_turn_whatever_the_tool(chat, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(executors.EXECUTORS, "run_command", _Gives(stdout="a.md", exit_code=0, external=True))
+    await chat(_Model(chat=_turn(("run_command", {"command": "ls"}))))
+    assert json.loads((await last(chat)).tool_results)["calls"][0]["outside"] is True
+    assert await starts_marked(chat)
 
 
 @pytest.mark.parametrize("result, marked", [
@@ -486,6 +567,23 @@ class _Ends(_Model):
         if self.how == "failed":
             raise RuntimeError("the provider failed")
         return LLMResponse(usage={}, content="", tool_calls=[])
+
+
+class _RunsOut(_Model):
+    """Its steps, then the turn's work limit."""
+    async def chat(self, system, user, history=None, tools=None, temperature=0.7):
+        from arslan.execution_budget import BudgetExceeded
+        if len(self.chat_turn) == 1 and any(str(tool).find("run_command") >= 0 for tool in tools or ()):
+            raise BudgetExceeded("Execution budget exhausted: tool_calls.")
+        return await super().chat(system, user, history, tools, temperature)
+
+
+@pytest.mark.parametrize("steps, marked", [((PAGE,), True), ((), False)], ids=["marked", "clean"])
+async def test_a_turn_its_work_limit_ends_says_what_it_read(chat, steps, marked):  # noqa: F811
+    await chat(_RunsOut(chat=_turn(*steps)))
+    said = await last(chat)
+    assert "work limit" in (said.display_content or said.content) and turn_tools.says_it_read(said.content) is marked
+    assert await starts_marked(chat) is marked
 
 
 async def _read_and_ended(chat, how) -> None:  # noqa: F811

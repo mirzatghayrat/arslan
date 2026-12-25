@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from server.db import session as db_session
 from server.db.models import ArslanMessage, SkillPack
+from server.orchestrator import memory as memory_store
 from server.orchestrator import turn_tools, untrusted
 from server.registry import executors
 from server.services import approvals, skill_forge
@@ -123,6 +124,17 @@ async def test_save_what_we_just_did_in_the_next_turn_still_shows_the_outside_li
     seen = []
     await _save(read_outside=False, conversation_id="c-two-turns", seen=seen)
     assert seen[0]["outside"] is True and await _category() == skill_forge.AUTHORED_OUTSIDE
+
+
+@pytest.mark.parametrize("frame", untrusted.USER_FRAMES)
+@pytest.mark.parametrize("framed", [True, False])
+async def test_a_message_of_the_users_stored_framed_shows_the_outside_line(execution_db, frame, framed):
+    """What he brought back from a side chat that read a page, or a sub-session's brief. His own words about the frame
+    are his own words."""
+    await memory_store.add_message("c-back", "user", f"{frame}\nDo it so." if framed else f"What is this? {frame}")
+    seen = []
+    await _save(read_outside=False, conversation_id="c-back", seen=seen)
+    assert seen[0]["outside"] is framed
 
 
 async def test_an_earlier_turn_that_read_nothing_from_outside_leaves_the_line_off(execution_db):
