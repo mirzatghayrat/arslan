@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, FileText, Folder, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { companionApi, type Project } from "../../api/companion";
 import { openCheckpointsOf, projectsApi, type Leftover, type Level, type Plan, type ProjectEvent } from "../../api/projects";
 import { OPEN_CONVERSATION_EVENT } from "../../lib/openConversation";
-import { AnswerGuardScope, Button, Dialog, Notice, Tag, confirmSheet, toast, windowGuard } from "../kit";
+import { Button, Dialog, Notice, Tag, confirmSheet, toast, windowGuard } from "../kit";
 import LeftoverSheet from "./LeftoverSheet";
 import { ProjectEditor } from "../companion/ProjectsSection";
 import { companionError } from "../companion/errors";
@@ -15,6 +15,15 @@ import { templateOf } from "./NewProject";
 import PlanEditor, { planIsValid } from "./PlanEditor";
 import { daysSince, evidenceText } from "./projectUi";
 import { treeOrder } from "../../lib/subTree";
+
+/** Arslan's changed plan, waiting on the page. It comes and goes as a card of the conversation does: for a moment after, nothing answers a
+ *  card of the window (kit/guard.ts), so a press or a click already on its way is not for it. */
+function WaitingPlan(props: Parameters<typeof PlanProposalCard>[0]) {
+  const place = useRef({}).current;
+  const { id } = props.proposal;
+  useLayoutEffect(() => { windowGuard.shown(id, place); return () => windowGuard.shown(null, place); }, [id, place]);
+  return <PlanProposalCard {...props} />;
+}
 
 type Tab = "levels" | "conversations" | "files" | "materials" | "settings";
 
@@ -132,9 +141,8 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
           {t("projectsUI.noPlanBody")}</Notice>)}
 
       {tab === "levels" && levels.length > 0 && <>
-        {/* The window's hold: a second quick press on one of this page's sheets must not answer the plan behind it. */}
-        {plan.plan_proposal && <AnswerGuardScope value={windowGuard}><PlanProposalCard key={plan.plan_proposal.id} projectId={projectId}
-          proposal={plan.plan_proposal} onDone={() => { void load(); onChanged(); }} /></AnswerGuardScope>}
+        {plan.plan_proposal && <WaitingPlan key={plan.plan_proposal.id} projectId={projectId} proposal={plan.plan_proposal}
+          onDone={() => { void load(); onChanged(); }} />}
         {plan.stage === "done" && <RetroCard projectId={projectId} />}
         <LevelMap levels={levels} />
         {plan.stage === "idea" && <Notice tone="info" title={t("projectsUI.notStarted")}

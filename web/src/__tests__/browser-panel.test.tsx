@@ -4,7 +4,7 @@ import "../i18n";
 import BrowserPanel from "../components/BrowserPanel";
 import { browserApi } from "../api/browser";
 import { api } from "../api/client";
-import { AskCard } from "../components/kit";
+import { ANSWER_GUARD_MS, AskCard } from "../components/kit";
 
 vi.mock("../api/browser", () => ({ browserApi: { status: vi.fn(), setup: vi.fn(), start: vi.fn(), visit: vi.fn() } }));
 vi.mock("../api/client", () => ({ api: { cancelRun: vi.fn(), downloadRunArtifact: vi.fn() } }));
@@ -46,7 +46,7 @@ describe("static browser preview", () => {
     await waitFor(() => expect(api.cancelRun).toHaveBeenCalledWith(8));
   });
 
-  it("a card that comes up behind it answers to no key until it is closed", () => {
+  it("a card that comes up behind it answers to no key until it is closed", async () => {
     const answered = vi.fn();
     const card = <AskCard who="Arslan" title="A command" allowLabel="Run" declineLabel="No" onAllow={answered} onDecline={answered} />;
     const press = () => { fireEvent.keyDown(document.body, { key: "Enter", metaKey: true }); fireEvent.keyDown(document.body, { key: "Escape" }); };
@@ -55,6 +55,9 @@ describe("static browser preview", () => {
     press();
     expect(answered).not.toHaveBeenCalled();
     rerender(<><BrowserPanel open={false} onClose={vi.fn()} />{card}</>);
+    press();
+    expect(answered, "nor for a moment after").not.toHaveBeenCalled();
+    await new Promise((done) => { setTimeout(done, ANSWER_GUARD_MS + 50); });
     press();
     expect(answered).toHaveBeenCalled();
   });

@@ -38,6 +38,10 @@ import { beforeEach } from "vitest";
 import { useCardRecords } from "../stores/cardRecords";
 beforeEach(() => { useCardRecords.getState().reset(); });
 
+// The window's hold on its cards outlives a component, and so a test: what closed at the end of one must not hold the next one's card.
+import { windowGuard } from "../components/kit/guard";
+beforeEach(() => { windowGuard.reset(); });
+
 // jsdom lays nothing out: every box is 0 x 0 at the top. A waiting card drawn at no size is not on screen (placement.tsx), so here a
 // waiting card's box is a plain one inside the window; a test that moves it (cards-in-conversation) sets its own.
 const layoutBox = HTMLElement.prototype.getBoundingClientRect;

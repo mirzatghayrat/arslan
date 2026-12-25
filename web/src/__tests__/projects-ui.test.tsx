@@ -364,6 +364,20 @@ describe("a changed plan, proposed (P3)", () => {
     expect(await screen.findByTestId("plan-proposal")).toBeInTheDocument();
   });
 
+  it("a plan that has just come up on the page is not for the press or the click that was already on its way", async () => {
+    const decide = vi.spyOn(projectsApi, "decidePlan").mockResolvedValue(PLAN);
+    mountPage(undefined, { ...PLAN, plan_proposal: PROPOSAL });
+    await screen.findByTestId("plan-proposal");
+    fireEvent.click(screen.getByTestId("plan-proposal-take"));
+    fireEvent.keyDown(document.body, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(decide).not.toHaveBeenCalled();
+    await act(() => new Promise((done) => { setTimeout(done, 550); }));
+    fireEvent.click(screen.getByTestId("plan-proposal-take"));
+    expect(decide.mock.calls).toEqual([["p1", "pp1", true]]);
+    await screen.findByTestId("plan-proposal-decided");
+  });
+
   it.each([["Enter", true], ["Escape", false]] as const)("%s twice on the page's Drop question answers it only, not the waiting plan behind it", async (key, takes) => {
     mountPage(undefined, { ...PLAN, plan_proposal: PROPOSAL });
     const stage = vi.spyOn(projectsApi, "stage").mockResolvedValue(PLAN);
@@ -371,6 +385,7 @@ describe("a changed plan, proposed (P3)", () => {
     await screen.findByTestId("plan-proposal");
     const press = () => { (document.activeElement as HTMLElement | null)?.blur(); fireEvent.keyDown(document.body, { key, metaKey: key === "Enter" }); };
     const wait = (ms: number) => act(() => new Promise((done) => { setTimeout(done, ms); }));
+    await wait(550);                         // past the hold it has when it comes up
     fireEvent.click(screen.getByTestId("project-drop"));
     await screen.findByTestId("confirm-action");
     press();

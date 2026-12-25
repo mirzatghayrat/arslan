@@ -29,7 +29,7 @@ const now = () => (typeof performance !== "undefined" ? performance.now() : Date
 /** The one list of a guard that is told of no other. */
 const ONLY = {};
 
-export function makeAnswerGuard(): AnswerGuardState {
+export function makeAnswerGuard(): AnswerGuardState & { /** For tests only: no card and no hold, as in a window just opened. */ reset(): void } {
   const tops = new Map<object, string>();
   let until = 0;
   let ends: ReturnType<typeof setTimeout> | undefined;
@@ -49,6 +49,7 @@ export function makeAnswerGuard(): AnswerGuardState {
   };
   return {
     hold: arm,
+    reset() { tops.clear(); until = 0; clearTimeout(ends); },
     shown(key, place = ONLY) {
       // The card on top changed — one left, or one came up where none was (a card that appears under the pointer of a click aimed at
       // what was there is not for that click either: the slot opens over the message list whenever a job or a turn asks): the one on
@@ -65,7 +66,6 @@ export function makeAnswerGuard(): AnswerGuardState {
   };
 }
 
-const NEVER: AnswerGuardState = { shown: () => {}, hold: () => {}, held: () => false, subscribe: () => () => {} };
 const GuardContext = createContext<AnswerGuardState | null>(null);
 
 /**
@@ -140,14 +140,14 @@ export function useScrollHold(ref: { current: HTMLElement | null }, own: AnswerG
   useEffect(() => () => { watched.current.observer?.disconnect(); }, []);
 }
 
-/** For a card's doors: whether an answer (a click on Allow, No or a scope, ⌘⏎, Esc, a note) must be ignored right now. Outside a queue it never is. */
+/** For a card's doors: whether an answer (a click on Allow, No or a scope, ⌘⏎, Esc, a note) must be ignored right now. A card
+ *  drawn where nobody provided a guard goes by the window's: one put in a new place is never without a hold (a plan on a project's page was). */
 export function useAnswerGuard(): () => boolean {
-  const guard = useContext(GuardContext);
-  return guard ? guard.held : NEVER.held;
+  return (useContext(GuardContext) ?? windowGuard).held;
 }
 
-/** For a card's looks: whether the hold is on, so Allow and No can show it. It starts and ends on its own. */
+/** For a card's looks: whether that hold is on, so Allow and No can show it. It starts and ends on its own. */
 export function useAnswerHeld(): boolean {
-  const guard = useContext(GuardContext) ?? NEVER;
+  const guard = useContext(GuardContext) ?? windowGuard;
   return useSyncExternalStore(guard.subscribe, guard.held, guard.held);
 }

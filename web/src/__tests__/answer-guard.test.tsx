@@ -18,7 +18,7 @@ vi.mock("react-i18next", () => ({
 
 import AskSlot from "../components/AskSlot";
 import { AskCard, AskQueue, ANSWER_GUARD_MS } from "../components/kit";
-import { AnswerGuardScope, makeAnswerGuard, useQueueGuard, type AnswerGuardState } from "../components/kit/guard";
+import { AnswerGuardScope, makeAnswerGuard, useQueueGuard, windowGuard, type AnswerGuardState } from "../components/kit/guard";
 import { useArslanStore, initialArslanState } from "../stores/arslanStore";
 
 beforeEach(() => {
@@ -578,5 +578,25 @@ describe("a queue builds no guard of its own when a scope above provides one (G5
     rerender(<Probe build={build} seen={seen} />);
     expect(build).toHaveBeenCalledTimes(1);
     expect(new Set(seen).size).toBe(1);
+  });
+});
+
+describe("a card drawn where nobody provided a guard", () => {
+  it("is under the window's: while that holds, no click, Command-Return or Esc answers it, and after it each does", () => {
+    const yes = vi.fn(), no = vi.fn();
+    render(<AskCard who="Arslan" title="A command" allowLabel="Run" declineLabel="No" onAllow={yes} onDecline={no} />);
+    const all = () => {
+      fireEvent.click(screen.getByTestId("ask-allow"));
+      fireEvent.click(screen.getByTestId("ask-decline"));
+      cmdKey({ metaKey: true });
+      fireEvent.keyDown(window, { key: "Escape" });
+    };
+    act(() => { windowGuard.hold(); });
+    expect(screen.getByTestId("ask-allow"), "and it shows it").toHaveAttribute("aria-disabled", "true");
+    all();
+    advance(ANSWER_GUARD_MS - 1); all();
+    expect([yes.mock.calls.length, no.mock.calls.length]).toEqual([0, 0]);
+    advance(1); all();
+    expect([yes.mock.calls.length, no.mock.calls.length]).toEqual([2, 2]);
   });
 });
