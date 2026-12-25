@@ -565,6 +565,15 @@ def _skip_shell_whitespace(command: str, pos: int) -> int:
     return pos
 
 
+# A test's regular expression up to a bracket or a bar: a # after it is a letter, `[[ $l =~ ^(#|$) ]]`.
+_EXPRESSION = re.compile(r"[ \t]=~(?:(?![ \t](?:\]\]|&&|\|\|)).)*[(|)]\Z")
+
+
+def _in_expression(text: str, at: int) -> bool:
+    """Whether the # at `at` is a letter of a test's regular expression. Looks back a little only: a long text stays cheap."""
+    return _EXPRESSION.search(text, max(0, at - 200), at) is not None
+
+
 def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str = "",
                 brace: bool = False, stop_unterminated: bool = False, naive_backtick: bool = False,
                 comments: bool = False):
@@ -576,12 +585,11 @@ def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str
     quote: str | None = None
     i = start
     fresh = not start or text[start - 1] in _BEFORE_COMMENT        # a # here starts a comment
-    starts = " \t\n;&<>" if "=~" in text else _BEFORE_COMMENT       # `[[ $l =~ ^(#|$) ]]`: letters of its expression
     opens: list[tuple[str, bool, bool]] = []        # what closes each open bracket; a # in it is a letter (`${…}`, `((…))`); a word's part
     while i < n:
         ch = text[i]
         kind, j = "char", i + 1
-        if comments and quote is None and ch == "#" and fresh:
+        if comments and quote is None and ch == "#" and fresh and not _in_expression(text, i):
             kind, j = "comment", text.find("\n", i, n)
             if j < 0:
                 j = n
@@ -613,7 +621,7 @@ def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str
                 opens.append((")", before == "(" or letters and before != "$", before in ("$", "<", ">", "=")))
             elif ch == closer:
                 word = opens.pop()[2]
-            fresh = ch in starts and not word and not (opens and opens[-1][1])
+            fresh = ch in _BEFORE_COMMENT and not word and not (opens and opens[-1][1])
         elif comments and not (kind == "esc" and text[i + 1] == "\n"):       # a joined line is as if it weren't there
             fresh = False
         if kind == "quote":

@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
-from server.services.shell_text import _normalize_command_for_detection, _separated, _squeeze_blank_runs
+from server.services.shell_text import _in_expression, _normalize_command_for_detection, _separated, _squeeze_blank_runs
 
 # One piece of shell text outside double quotes (an escape, a single-quoted text, a comment, a here-document's `<<` and
 # its word, a character that means something, plain words), and one inside them or in a here-document's text.
@@ -104,7 +104,7 @@ def without_data(command: str) -> str:
         piece = (_QUOTED_PIECE if quoted else _SHELL_PIECE).match(command, i, end)
         at, text, i = i, piece.group(), piece.end()
         if not quoted and piece["comment"]:
-            if at == in_word or now.letters or "=~" in command and command[at - 1:at] in ("(", "|", ")"):      # `[[ $l =~ ^(#|$) ]]`
+            if at == in_word or now.letters or _in_expression(command, at):
                 now.out.append("#")
                 i = at + 1
                 continue

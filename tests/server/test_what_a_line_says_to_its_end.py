@@ -66,11 +66,18 @@ def test_a_letter_of_a_word_starts_no_comment(word, before):
 
 
 @pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
-@pytest.mark.parametrize("expression", ["^(#|$)", "^$|#", "(a)#", "^[[:space:]]*(#.*)?$"])
+@pytest.mark.parametrize("expression", ["^(#|$)", "^$|#", "(a)#", "^[[:space:]]*(#.*)?$", "(a |#b)", '^"a b"(#|$)'])
 def test_a_letter_of_a_regular_expression_starts_no_comment(expression, before):
     line = f"{before}if [[ $x =~ {expression} ]]; then ls; fi%s git push"
     assert "git-push" in tp.ask_rules(line % ";")
     assert "git-push" not in tp.ask_rules(line % " #")
+
+
+@pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
+@pytest.mark.parametrize("line", ["DIR=~/a; f()# it's\n{ git push; }; f", "[[ $x =~ ^a ]]; case b in a)# it's\nls;; b) git push;; esac",
+                                  "[[ $x =~ ^a ]] && cat <(# it's\nls); git push", "[[ $x =~ ^a || (# it's\n$y = b ) ]]; git push"])
+def test_a_comment_outside_a_regular_expression_is_one(line, before):
+    assert "git-push" in tp.ask_rules(before + line)
 
 
 @pytest.mark.parametrize("before", ["echo a\t", "echo a\n", "echo a;", "echo a &", "echo a |", "(", " ", "echo a \\\n", "echo a;\\\n", "echo $(a) ", "echo ${x} ", "(a) "], ids=ascii)
