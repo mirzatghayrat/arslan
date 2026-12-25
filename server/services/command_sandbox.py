@@ -303,7 +303,11 @@ def cache_environment(folder: Path) -> dict[str, str]:
 #: `UV_TOOL_DIR=…` still wins. Not CACHE_ENV: a capability server keeps its own home and installed Python
 #: (`capability_install`). UV_PYTHON_INSTALL_DIR stays: no measured route writes it, and moving it would hide the
 #: user's uv-managed Pythons. UV_TOOL_BIN_DIR and PIPX_BIN_DIR aren't added to PATH: an installed tool runs by its path.
-TOOL_ENV = ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "PIPX_HOME", "PIPX_BIN_DIR", "PIPX_MAN_DIR")
+#: v0.1.69: clang's module cache too, which the Swift compiler shares: its default is the per-user cache folder, closed to
+#: commands, and a package that imports `CompilerPluginSupport` (one with macros) stopped there as its manifest was
+#: compiled. `SWIFTPM_MODULECACHE_OVERRIDE` isn't needed beside it: it only names SwiftPM's own `-module-cache-path` for a
+#: manifest, which without it takes the compiler's default, this one.
+TOOL_ENV = ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "PIPX_HOME", "PIPX_BIN_DIR", "PIPX_MAN_DIR", "CLANG_MODULE_CACHE_PATH")
 
 
 #: v0.1.69: the tools' own switches that turn their usage reports off, each as its documentation gives it, for every
@@ -1731,6 +1735,33 @@ def trust_service_failed(result: dict) -> bool:
     open online already, so their failure is likely the site's certificate: no card for a switch that won't help."""
     return trust_check_failed(result) and bool(
         _TRUST_SERVICE_FAILED.search(f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
+
+
+#: v0.1.69: a program that says only that it couldn't connect to an https site, on one line with its address (Next.js's
+#: build, fetching a font: "There was an issue establishing a connection while requesting https://…"). Where the proxy
+#: had let that site through in the same run, the closed trust service may be why: with the user's setting on, the
+#: same build passed. The words can't tell it from an ordinary network failure, so it is said as a possibility, with no
+#: card. A line that names another cause isn't one.
+_CANT_CONNECT = re.compile(r"\b(?:issue|error|fail(?:ed|ure)?|unable|cannot|can.t|couldn.t|could not)\b"
+                           r"[^\n]{0,80}?\bconnect(?:ion|ing)?\b[^\n]{0,80}?\bhttps://([^\s/'\"`<>()]+)([^\n]*)", re.I)
+_CONNECT_CAUSE = re.compile(r"timed? ?out|\breset\b|\brefused\b|\bresolve\b", re.I)
+MAYBE_CERTIFICATE_NOTE = (
+    "Arslan let the connection to {site} through, but the program says it failed. That may be the sandbox, which closes "
+    "macOS's trust service (trustd): some programs check a site's certificate through it. It may also be an ordinary "
+    "network failure. "
+    "If the tool can use certificates of its own, by a variable or an option, try that. Otherwise the user can allow it "
+    "in Settings (\"Allow system certificate checks in the sandbox\").")
+
+
+def maybe_certificate(result: dict, reached: set[str]) -> str | None:
+    """The site of `reached` (what the proxy opened in this run) that a sandboxed run's output says it couldn't connect
+    to (`_CANT_CONNECT`), at any exit code; None also where it names a certificate (`trust_check_failed` has it)."""
+    from server.services import net_policy
+    text = f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"
+    if result.get("sandbox") != "workspace" or result.get("offline") or _TRUST_FAILED.search(text):
+        return None
+    return next((site for said in _CANT_CONNECT.finditer(text) if not _CONNECT_CAUSE.search(said[0])
+                 and (site := net_policy.normalize(said[1])) in reached), None)
 
 
 #: HR-1 (#813 review 4): what may be a path in a line of git's, in any language. git translates its words (LANG,
