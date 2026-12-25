@@ -583,7 +583,7 @@ def _alone_for() -> str | None:
     from server.services import terminal_exec
     marked = {"git_config": terminal_exec.GIT_CONFIG.get(), "unread": terminal_exec.UNREAD.get(),
               "app_data": terminal_exec.OPEN_ONCE.get() is not None}
-    return min((kind for kind in ALONE if marked[kind]), key=lambda kind: len(BESIDE.get(kind, ())), default=None)
+    return min((kind for kind in ALONE if marked.get(kind)), key=lambda kind: len(BESIDE.get(kind, ())), default=None)
 
 
 def kept_from_background() -> str | None:
@@ -603,9 +603,9 @@ def beside(tool: str, conversation_id: str | None, kind: str | None = None) -> d
                and task.future is not None and not task.future.done()]
     if not running or tool in STARTS_NOTHING:
         return None
-    full = next((task for task in running if task.alone != "unread"), None)
+    full = next((task for task in running if task.alone not in BESIDE), None)
     kind = (kind or _alone_for()) if tool == "run_command" else None
-    if full is None and tool in BESIDE_UNREAD and kind in (None, "unread"):
+    if full is None and all(tool in BESIDE[task.alone] for task in running) and (kind is None or kind in BESIDE):
         return None
     from server.services import execution_context
     run_id = execution_context.current_run_id()

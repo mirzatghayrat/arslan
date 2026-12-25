@@ -19,11 +19,12 @@ from server.api import runs
 from server.db import session as db_session
 from server.db.models import ArslanMessage
 from server.orchestrator import untrusted
-from server.services import (background_jobs, background_tasks, command_sandbox, run_redact, run_registry,
-                             running_now, sub_sessions)
+from server.services import (background_jobs, background_tasks, command_sandbox, permissions, run_redact,
+                             run_registry, running_now, sub_sessions)
 from server.ws import arslan as ws_arslan
 from tests.server.test_background_tasks_1266 import CONV, _ended, _group_gone, _run, wired  # noqa: F401 — a fixture
 from tests.server.test_slow_commands import Model, app_folder, carrying, quick, turn  # noqa: F401 — fixtures
+from tests.server.test_s2a3_wire import STAND_IN, unread  # noqa: F401 — a fixture
 from tests.server.test_slow_commands_reply import reply
 
 POST = background_tasks._post                    # `wired` replaces it
@@ -253,6 +254,30 @@ async def test_which_kinds_are_kept(quick, app_folder, kind, kept):  # noqa: F81
         task.tool = kind
     assert await background_tasks._listening([task]) == ([task] if kept else [])
     task.tool = "run_command"
+
+
+@pytest.mark.macos
+@MAC
+@pytest.mark.parametrize("opened", [True, False], ids=["an app's folder open", "none open"])
+async def test_an_unread_server_is_ended_when_an_apps_folder_is_open_to_it(
+        stopped, quick, unread, monkeypatch, tmp_path, opened):  # noqa: F811
+    """Through the real gate and the real Stop: it counts as `app_data`, though it can't be read either."""
+    home = tmp_path.resolve() / "home"
+    (home / "Library/Messages").mkdir(parents=True)
+    (home / "Library/Messages/chat.txt").write_text("private")
+    monkeypatch.setenv("HOME", str(home))
+
+    async def ask(frame):
+        return {"approved": True, "by": "mac", "scope": "once", "note": "", "call_id": frame.get("call_id")}
+    tool, args = call(f"{STAND_IN}; {'cat ~/Library/Messages/chat.txt > seen; ' if opened else ''}{SERVER}")
+    with permissions.asking_with(ask):
+        await stopped([(tool, args | {"why": "to test"} | ({"app_data_once": "~/Library/Messages"} if opened else {}))],
+                      up=True)
+    task = background_tasks.get("b1", CONV)
+    assert (task.alone, task.unread) == ("app_data" if opened else "unread", True) and (quick["ws"] / "up").exists()
+    assert states() == ([("stopped", "run_end")] if opened else [("running", None)])
+    assert [one for one, *_ in await left()] == ([] if opened else ["listens"])
+    assert not opened or (quick["ws"] / "seen").read_text() == "private"
 
 
 # ── left outside its group ──────────────────────────────────────────────────────────────────────────────────────────
