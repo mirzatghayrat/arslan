@@ -5,6 +5,7 @@ import json
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,9 @@ READS = {
     "joined -e": "sed -ep notes.txt",
     "group": "sed -n '/a/,/b/{/a/!p;}' notes.txt",
     "loop": "sed ':a;N;s/\\n/ /;ta' notes.txt", "stdin": "sed p -",
+    "last line": "sed '$d' notes.txt", "a pattern in double quotes": 'sed "s/.*x$//" notes.txt',
+    "a pattern in part quotes": "sed s/'a*'/b/ notes.txt", "a name with a star": "sed p '*.txt'",
+    "a name with a tilde": "sed p 'a~'", "under the limit": f"sed 's/a/{'b' * 900}/' notes.txt",
     "outside file": "sed -n 3p /tmp/notes.txt",
 }
 WRITES = {
@@ -48,11 +52,18 @@ NOT_SURE_ENOUGH = {
     "long options": "sed --quiet --regexp-extended 3p notes.txt",
     "newline made": "sed 's/,/\\\n/g' notes.txt",
     "ended options": "sed -n -- p notes.txt",
-    "last line": "sed '$d' notes.txt", "a w beside brackets": "sed 's/[0-9]* words//' notes.txt",
-    "files by a pattern": "sed -n 1p *.txt",
+    "a w beside brackets": "sed 's/[0-9]* words//' notes.txt",
+    "files by a pattern": "sed -n 1p *.txt", "a file under the home folder": "sed -n 1p ~/notes.txt",
+    "a pattern with no quotes": "sed s/a*/b/ notes.txt", "a long script": f"sed 's/a/{'b' * 1000}/' notes.txt",
 }
 UNSURE = {
     "-f": "sed -f script.sed f", "-f joined": "sed -fscript.sed f", "-nf": "sed -nf script.sed f", "--file": "sed --file=s f",
+    "a glob for a script": "sed -n p* f", "a glob in s": "sed s,a*,b, f", "a glob in an address": "sed -n /a*/p f",
+    "a glob for an option": "sed -n* p f", "a glob for an -e": "sed -e p* f", "a glob for a file": "sed p *",
+    "one unquoted star": "sed 's/a/'*'/b/' f", "a question mark": "sed ?p f", "brackets": "sed [1]p f",
+    "a tilde for a script": "sed -n ~+ f", "a tilde for a file": "sed p ~", "a tilde after =": "sed p a=~",
+    "a comment past one piece": f"sed '#{'x' * 2047}w f' g", "an r name past one piece": f"sed 'r{'x' * 2047}w f' g",
+    "long together": f"sed -e '#{'x' * 600}' -e '#{'x' * 600}' f", "long in bytes": f"sed 's/a/{chr(233) * 600}/' f",
     "script expanded": 'sed "s/$a/b/" f', "script substituted": 'sed "$(cat s)" f', "whole script": "sed $s f",
     "a file word that may be an option": 'sed p "$f"', "unknown option": "sed -l 5 'w f' g", "unknown long option": "sed --posix p f",
     "e": "sed '1e touch f' g", "s///e": "sed 's/a/touch f/e' g", "unknown command": "sed 'p;j' f",
@@ -87,6 +98,21 @@ def test_a_sed_that_only_reads_asks_nothing(form, move, as_before):
 @pytest.mark.parametrize("form", WRITES | UNSURE | NOT_SURE_ENOUGH)
 def test_a_sed_that_writes_or_may_write_still_asks(form, move):
     assert asks(f"{move}; {(WRITES | UNSURE | NOT_SURE_ENOUGH)[form]}")
+
+
+@pytest.mark.parametrize("before, command, seds", [
+    ("mkdir -p 'p;w made'", "sed -n p* f", ("darwin", "linux")),
+    ("mkdir -p 's,ab,b,w made'", "sed s,a*,b,* f", ("darwin", "linux")),
+    ("mkdir -p 's/a/b/w made'", "sed s/a/b/* f", ("darwin", "linux")),
+    ("true", f"sed '#{'x' * 2047}w made' f", ("darwin",))])
+def test_what_the_shell_or_the_sed_makes_of_a_script_is_not_taken_for_reading(before, command, seds, tmp_path):
+    """The max review's lines, in a real shell: a planted name takes the place of an unquoted pattern, and macOS's sed
+    cuts a long line into several."""
+    (tmp_path / "f").write_text("ab\n")
+    subprocess.run(["/bin/bash", "-c", f"{before}; {command}"], cwd=tmp_path, stdin=subprocess.DEVNULL,
+                   capture_output=True, timeout=20)
+    assert (tmp_path / "made").exists() == (sys.platform in seds)
+    assert asks(f'cd "$D"; {before}; {command}') and asks(f'cd "$D"; {command}')
 
 
 @pytest.mark.parametrize("script", ["s/a/b/\fw f", "s,a,b,\v w f"])

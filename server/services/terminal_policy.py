@@ -1781,7 +1781,7 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
             starts = _find_starts(args)                    # #1109 review 3: every start, not the first
             outside |= unknown or any(_outside_target(_joined(f, start)) for f in moved for start in starts)
             outside |= any(_links_out(real_folder, f, start) for f in folders for start in starts)
-        elif name in _MOVED_WRITERS and not (unknown and name == "sed" and _sed_only_reads(args)):
+        elif name in _MOVED_WRITERS and not (unknown and name == "sed" and reading.fixed[index] and _sed_only_reads(args)):
             protected |= any(_protected(moved, w) or (unknown and _relative(w)) for w in operands)
     protected |= any(_protected(folders, target) or (not folders and _relative(target))
                      for target, folders in reading.writes)
@@ -2186,17 +2186,17 @@ def _sed_scripts(args: tuple[str, ...]) -> tuple[list[str], list[str]] | None:
 
 
 def _sed_only_reads(args: tuple[str, ...]) -> bool:
-    """Only what is sure: a few options, all before the files, and scripts of one line with nothing in them the shell may
-    make (its words keep no quotes, so `'$d'` counts). macOS's sed reads a `[/]` whole, this reader doesn't: no `w` after one."""
+    """Only what is sure, for words the shell doesn't change (`Reading.fixed`): a few options, all before the files, and
+    scripts of one line. macOS's sed reads a `[/]` whole, this reader doesn't: no `w` after one. And it takes a line in
+    pieces of 2048 bytes, each a new line to it: no scripts near that length."""
     read, options = _sed_scripts(args), [w for w in args if w.startswith("-") and w != "-"]
     if read is None:
         return False
     scripts, operands = read
     return (args[len(args) - len(operands):] == tuple(operands)
             and all(re.fullmatch(r"-[nErsuz]+|-e.*", w) or options == [w] and re.fullmatch(r"-[nErsuz]+e", w) for w in options)
-            and not any(_expands(w) for w in operands if w not in scripts)
-            and not any(re.search(r"\n|\$[\w({!#?@*$-]|`|\[.*[wW]", script)
-                        or _sed_script_writes(script) != ([], True) for script in scripts))
+            and sum(len(script.encode("utf-8", "surrogatepass")) for script in scripts) < 1000
+            and not any(re.search(r"\n|\[.*[wW]", script) or _sed_script_writes(script) != ([], True) for script in scripts))
 
 
 def _sed_targets(args: tuple[str, ...], folders: tuple[str, ...]) -> list[str]:
