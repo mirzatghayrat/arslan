@@ -396,10 +396,11 @@ def _background(args: dict | None, result: dict | None) -> tuple[bool, str, dict
 # ── 0.1.52: did this turn read outside content? ─────────────────────────────────
 # Learned practices and Arslan's own notes take effect at once only when the turn
 # read nothing from outside (task book A3 / decision D2): web pages, the browser,
-# files, MCP tools, earlier conversations (which carry old replies), or a command
-# that reaches the network. Local command output (an AppleScript refusal, a build
-# error) is Arslan's own observation and does not count. The holder is set by
-# run_native for one turn; outside a turn the answer is "yes" (the safe side).
+# files, MCP tools, earlier conversations (which carry old replies), another app's
+# window, another machine, or a command that reaches the network. A local command's
+# output (a build error) and a refusal don't count. Each tool's definition says it
+# (`kind`). The holder is set by run_native for one turn; outside a turn the answer
+# is "yes" (the safe side).
 
 _EXTERNAL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("turn_external_seen", default=None)
 # How a marked turn came by its mark, the holder's `by` (the highest counts). FOLLOWED: only by words that a turn which
@@ -408,9 +409,6 @@ _EXTERNAL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("turn_ex
 # all three; only a turn past FOLLOWED passes it on by its reply's line (`turn_marks`, turn_tools.OUTSIDE), so the mark of
 # a conversation ends with the replies of the turns that read.
 FOLLOWED, REPLAYED, TOOK_IN = 1, 2, 3
-# S64-0: task_progress (a task's earlier outputs, which carry old replies, like conversation_search). LOOP1 a6: each tool's `outside` trait (server/registry/
-# tool_defs), so the browser_* tools are named here too; the prefix test below still covers any browser_ key.
-_OUTSIDE_TOOLS = tool_defs.named(lambda traits: traits.outside)
 # S64-0: outside content already in a run's inputs before its first step: a background job whose goal
 # a turn wrote after reading some (or that no turn started), a resumed task's saved progress. Every
 # turn of that run starts as having read it (`carried`).
@@ -420,21 +418,41 @@ _NETWORK_COMMAND = re.compile(
     r"|requests|urllib\d?|httpx|aiohttp|fetch)\b|https?://", re.I)
 
 
+def kind(tool_key: str, args: dict | None, result: dict | None = None) -> str:
+    """Whose words a call's result is (`tool.Outside`), as the tool's own definition says (`Traits.outside`). An MCP
+    server's tool, and one no definition is found for, is `fetched`; but not Arslan's answer to a call of a tool there is
+    none of (`external: False`, `tool_loop._unavailable`). So is a result that says it holds outside content (`external`),
+    whichever tool's: a skill or a job may or may not."""
+    if tool_key.startswith(("browser_", "mcp_")) or (result or {}).get("external") is True:
+        return "fetched"
+    traits = tool_defs.TRAITS.get(tool_key)
+    if traits is None:
+        return "brought" if (result or {}).get("external") is False else "fetched"
+    said = traits.outside(args, result) if callable(traits.outside) else traits.outside
+    return said if said in ("own", "brought", "read") else "fetched"
+
+
+def command_kind(args: dict | None, result: dict | None) -> str:
+    """run_command's. #1299 audit P3: a site the proxy recorded makes it fetched whatever the command's text; an empty
+    record never makes it less."""
+    online = _reached_sites(result) or reaches_network(str((args or {}).get("command") or ""))
+    return "fetched" if online else "brought"
+
+
+def process_kind(args: dict | None, result: dict | None) -> str:
+    """process's. L6 (#1266): a background command's output, judged as its own call was; v0.1.69: `running` lists names
+    the processes chose themselves."""
+    if (args or {}).get("action") == "running":
+        return "fetched"
+    told, tool, args, result = _background(args, result)
+    if not told:
+        return "brought"
+    return "fetched" if args is None else kind(tool, args, result)
+
+
 def counts_as_external(tool_key: str, args: dict | None, result: dict | None = None) -> bool:
-    if (tool_key == "search_files" and args is not None and not str(args.get("query") or "").strip()
-            and "matches" not in (result or {})):
-        return False            # by name alone: the user's own file names and nothing from inside a file, as list_dir's
-    if tool_key in _OUTSIDE_TOOLS or tool_key.startswith(("browser_", "mcp_")):
-        return True
-    if tool_key == "process":       # L6 (#1266): a background command's output, judged as its `run_command` was
-        if (args or {}).get("action") == "running":     # v0.1.69: a process chooses its own name
-            return True
-        told, tool, args, result = _background(args, result)
-        return told and (args is None or counts_as_external(tool, args, result))
-    if tool_key == "run_command":
-        # #1299 audit P3: a site the proxy recorded raises the mark whatever the command's text; never lowers it
-        return _reached_sites(result) or bool(_NETWORK_COMMAND.search(str((args or {}).get("command") or "")))
-    return False
+    """Whether this result marks the turn that reads it."""
+    return kind(tool_key, args, result) in ("read", "fetched")
 
 
 # #495 F1 (the user's choice: mark odd names): MCP's rule for a tool name (spec 2025-11-25) is 1 to 128 of
@@ -773,6 +791,31 @@ def mark_external(text: str | None = None, *, by: int = TOOK_IN) -> None:
         _note_outside(holder.get("conversation"), text)
 
 
+def marks_turn(tool_key: str, args: dict | None, result: dict) -> bool:
+    """Whether a call's result marks the turn it ran in, and the turns it is replayed to (turn_tools.results).
+    S64-0c: a failure counts once the call reached the outside (an MCP server's error, a network command's output on a
+    non-zero exit); one that never left (`executed: False`) does not, unless it says it holds outside content."""
+    reached = result.get("executed") is not False or result.get("external") is True
+    return reached and counts_as_external(tool_key, args, result)
+
+
+def note_result(tool_key: str, args: dict | None, result: dict, text: str) -> None:
+    """A tool's result as the model is shown it (`text`), by its two rules: it marks the turn (`marks_turn`), and the
+    sites it names are recorded as named by outside content, mark or no mark, unless it is Arslan's own words."""
+    if marks_turn(tool_key, args, result):
+        mark_external(text)
+    elif kind(tool_key, args, result) != "own":
+        note_sites(text)
+
+
+def note_sites(text: str) -> None:
+    """This turn was shown `text`, which doesn't mark it: the sites it names, for its conversation (net_policy)."""
+    from server.services import net_policy
+    holder = _EXTERNAL.get()
+    if holder is not None:
+        net_policy.note_sites(holder.get("conversation"), text)
+
+
 # ── v0.1.64 INB2 (#475 F2): the user's allowlist for "about you" memory ─────────────────────────
 # An "about you" memory Arslan writes takes effect directly only in a clean conversation, and the user
 # decided (2026-10-29) that clean is an allowlist: nothing attached, nothing from off the list put into a turn
@@ -890,6 +933,17 @@ def outside_summary(summary) -> str:
     outside content (`carried`), so the turn records the sites it names, as `context_from_outside` marks the turn."""
     text = str(summary or "")
     return text if SUMMARY_FROM_OUTSIDE in text or SUMMARY_OF_READING in text else ""
+
+
+def note_history(conversation_id: str | None, history) -> None:
+    """The sites named by the tools' output the history replays (a reply's block, a background command's end): this
+    process may have been started since. Asked every turn, since one can be shown more of the history than the turn
+    before was. A site the model typed first stays its own (`net_policy.note_sites`); from before a restart that isn't
+    told, and each counts as named. A reply that carries the mark records its own (`mark_external`)."""
+    from server.services import net_policy
+    said = [str(item.get("content") or "") for item in history or () if isinstance(item, dict)
+            and item.get("role") == "assistant"]
+    net_policy.note_replayed(conversation_id, [text[text.index(TOOL_OPEN):] for text in said if TOOL_OPEN in text])
 
 
 def turn_so_far():

@@ -458,7 +458,7 @@ async def run_arslan_turn(conversation_id: str, prompt: str, *, asked: str | Non
 async def _fire(task: ScheduledTask) -> None:
     from arslan.companion.memory import MemoryError
     from server.orchestrator import command_gate, untrusted
-    from server.services import heartbeat, presence, task_context
+    from server.services import heartbeat, net_policy, presence, skill_forge, task_context
     from server.services.task_repository import TaskError
     cid = task.conversation_id or f"scheduled-{task.id}"
     from server.services import desktop_status
@@ -478,6 +478,10 @@ async def _fire(task: ScheduledTask) -> None:
     # later online command in this conversation (a chat's, say), and pass.
     # Only a scheduled task's own fire runs commands (command_gate.scheduled_fire); the heartbeat runs none.
     # INB2: nobody is there when a stored prompt fires, also when "fire now" ran from a present turn.
+    # A site a clean task's own text names isn't one that stands only in what the fire reads, a file of his that names it
+    # too: noted before anything is read, and in a conversation nothing outside came into, also before a restart.
+    if not task.outside_seen and not await skill_forge._conversation_read_outside(cid):
+        net_policy.note_used(cid, task.prompt)
     fire = (contextlib.nullcontext() if task.name == heartbeat.TASK_NAME else command_gate.scheduled_fire(cid))
     with desktop_status.working(cid, title=task.name, kind="scheduled"), presence.not_present():   # keeps the Mac awake (0.1.41)
         with untrusted.carried(bool(task.outside_seen), text=task.prompt), fire:

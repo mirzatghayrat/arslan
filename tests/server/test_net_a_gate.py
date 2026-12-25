@@ -211,7 +211,7 @@ async def test_a_refused_site_asks_whether_commands_in_this_conversation_may_rea
     assert frame["options"] == ["conversation", "always"] and "in every conversation" in frame["always_label"]
     assert "collect.evil.example" in frame["title"]
     assert f"`{UNSPELLED}` tried to send to" in frame["detail"]
-    assert "Settings › Sandbox › Sites" in frame["detail"] and "only in outside content" in frame["detail"]
+    assert "Settings › Sandbox › Sites" in frame["detail"] and "a site named only in something" in frame["detail"]
     assert not approvals.island_may_answer(frame)
     assert "net_refused" not in result
     assert result["network_note"] == ("The user allowed collect.evil.example for this conversation: run the "
@@ -301,7 +301,7 @@ async def test_a_site_refused_in_verifys_run_asks_the_same_card_and_gets_the_sam
                                                                        ["conversation", "always"])   # v0.1.66
     assert "`make test` tried to send to collect.evil.example" in frame["detail"]      # verify's own command
     assert "net_refused" not in result
-    assert result["network_note"].startswith("collect.evil.example was refused: it appeared only in outside content")
+    assert result["network_note"].startswith("collect.evil.example was refused: it was named only in something this conversation read")
     assert result["network_note"].endswith("The user allowed collect.evil.example for this conversation: run the "
                                            "command again.")
     async with execution_db() as db:

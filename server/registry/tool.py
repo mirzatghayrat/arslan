@@ -111,6 +111,10 @@ def always(_offer: Offer) -> bool:
 
 
 Effect = Literal["read", "local_write", "external_write"]
+#: Whose words a result is: `own`, Arslan's own (a fixed note, an id); `brought`, what was on this Mac already or the
+#: user brought; `read`, what stands in a file of his, which can hold anything; `fetched`, what came from outside (a
+#: page, a server, another machine, another app's window).
+Outside = Literal["own", "brought", "read", "fetched"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -123,15 +127,27 @@ class Traits:
     #                     the safe grade for anything not known to be a read or a local write, so a tool may be graded
     #                     more strictly than it acts; run_command's grade comes from its command first.
     parallel: bool      # parallel_reads: runs alongside the reads next to it (no card, no shared state)
-    outside: bool       # untrusted.counts_as_external: what it returns is outside content
+    #: untrusted.kind: whose words its result is, by the call and its result where that depends on them (None: no result
+    #: yet). `read` and `fetched` mark the turn (`untrusted.counts_as_external`), and the sites in every result that isn't `own`
+    #: are recorded (`tool_loop._record_tool_result`), so only an `own` tool's fields have to be Arslan's own words.
+    outside: Outside | Callable[[dict | None, dict | None], Outside]
     saves: bool         # tool_loop.WRAP_UP_TOOLS: saves a job's deliverable, so it may run while the job wraps up
 
     def __post_init__(self) -> None:
         if self.effect not in get_args(Effect):
             raise ValueError(f"effect {self.effect!r} is not one of {get_args(Effect)}")
-        for name in ("parallel", "outside", "saves"):
+        if not callable(self.outside) and self.outside not in get_args(Outside):
+            raise ValueError(f"outside {self.outside!r} is not one of {get_args(Outside)}")
+        for name in ("parallel", "saves"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"trait {name} must be True or False, not {getattr(self, name)!r}")
+
+
+def fetched_if_it_answered(_args: dict | None, result: dict | None) -> Outside:
+    """Another machine's words, or another app's. Not a refusal or a failure Arslan words itself: that has no output
+    (`stdout`). One that quotes them says it holds outside content (`external`, untrusted.kind)."""
+    answered = result is None or result.get("ok") or "stdout" in result
+    return "fetched" if answered else "brought"
 
 
 @dataclass(frozen=True, slots=True)

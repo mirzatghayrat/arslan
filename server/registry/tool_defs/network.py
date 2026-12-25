@@ -1,6 +1,6 @@
 """Looking at the user's own local network, and reaching machines on it."""
 from server.orchestrator import tool_gates
-from server.registry.tool import Tool, Traits
+from server.registry.tool import Tool, Traits, fetched_if_it_answered
 
 NETWORK = (
     # LAN discovery (P3a): offered only when the user turned it on. Read-only —
@@ -12,7 +12,7 @@ NETWORK = (
          "args: {} — the network is derived from this machine.",
          {"type": "object", "properties": {}, "additionalProperties": False},
          offered=lambda offer: offer.lan,
-         traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),
+         traits=Traits(effect="external_write", parallel=False, outside="brought", saves=False)),
     # SSH reach (P3b): offered only when the user turned it on. ssh_probe looks;
     # ssh_run asks every time — the description says so, because a model that
     # believes a tool is silent will plan around a dialog that is going to appear.
@@ -29,7 +29,7 @@ NETWORK = (
              "additionalProperties": False,
          },
          offered=lambda offer: offer.ssh,
-         traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),
+         traits=Traits(effect="external_write", parallel=False, outside=fetched_if_it_answered, saves=False)),
     Tool("enroll_node",
          "ASK the user to enrol a machine so its host key is "
          "remembered. args: {host, user, name}. This enrols "
@@ -50,7 +50,7 @@ NETWORK = (
              "additionalProperties": False,
          },
          offered=lambda offer: offer.ssh, gate=tool_gates.enrol,
-         traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),
+         traits=Traits(effect="external_write", parallel=False, outside="brought", saves=False)),
     # C3b (⓪Plan's call A on the user's card U3): running needs an enrolled machine, so a first
     # command goes probe → enrol (its host key pinned) → run. With one enrolled, ssh_run still
     # reaches an unenrolled host through its fingerprint card; C3b does not change that.
@@ -72,11 +72,11 @@ NETWORK = (
              "additionalProperties": False,
          },
          offered=lambda offer: offer.enrolled, gate=tool_gates.remote_command,
-         traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),
+         traits=Traits(effect="external_write", parallel=False, outside=fetched_if_it_answered, saves=False)),
     Tool("list_nodes",
          "List the machines the user has enrolled (name, address, "
          "username). READ-ONLY. args: {}.",
          {"type": "object", "properties": {}, "additionalProperties": False},
          offered=lambda offer: offer.enrolled,
-         traits=Traits(effect="read", parallel=True, outside=False, saves=False)),
+         traits=Traits(effect="read", parallel=True, outside="brought", saves=False)),
 )

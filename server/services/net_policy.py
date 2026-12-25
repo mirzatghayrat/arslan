@@ -9,7 +9,8 @@ it names, before its own checks (public addresses, the user's trusted devices), 
   (`sandbox_allowed_sites`), or one the user named in what they typed in this conversation (`_named`: not a
   sub-session's brief, one stored before briefs were tagged too, nor a picture's file name);
 - `outside_only`: seen in outside content this conversation read (recorded where that content is marked:
-  `untrusted.mark_external`, `untrusted.carried`), and none of the above;
+  `untrusted.mark_external`, `untrusted.carried`), or in any tool's result (`note_sites`) unless the model had typed it
+  first (`note_used`), and none of the above;
 - `unknown`: anything else.
 Only `outside_only` is refused (403), unless the user allowed that host for this conversation (a `network:<host>` grant)
 or remembered it for every conversation (a `network:<host>` rule, v0.1.66: `remembered_sites`): a site that appears nowhere was steered by nothing (⓪Plan Q1, as mainstream agents judge it). An
@@ -34,8 +35,12 @@ a guess at where one begins, which outside content's reading takes (in doubt, mo
 
 Known limits:
 - The record lives in memory, as the turn's own mark does: a restart forgets it (as GIT_REFUSED_IN), and a turn after
-  one records again only what it reads, or carries in marked as outside content (a job's result or a sub-session's
-  brief in its history, a rolling summary that folded one in, a resumed task's saved progress: Codex round 1 F5).
+  one records again only what it reads, what it carries in marked as outside content (a job's result or a sub-session's
+  brief in its history, a rolling summary that folded one in, a resumed task's saved progress: Codex round 1 F5), and
+  the tool output its history still replays (`untrusted.note_history`), whoever typed a site in it first. The report of a
+  job that read no outside content is plain text in the history: a site only it still names is `unknown` after one.
+- The sites in a skill are recorded as any other text's from this Mac, unless Arslan shipped it: a skill the user saved
+  himself, too, asks once in a conversation for each site it names.
 - A host spelled so that no reader sees a host ("evil dot example", base64) is `unknown`, so it passes.
 - A host shown only in a picture is `unknown` too, unless the model can't read pictures and this Mac read its text
   (an MCP tool's: model_step._images_to_text). The turn still counts as having read outside content.
@@ -64,6 +69,7 @@ import bisect
 import contextlib
 import functools
 import ipaddress
+import itertools
 import json
 import re
 import secrets
@@ -457,24 +463,31 @@ def _apart(text: str, start: int, end: int) -> bool:
             and (end == len(text) or beside(text[end], text[end - 1] == ".")))
 
 
-def addresses_in(text) -> set[str]:
+def addresses_in(text, *, whole: bool = False) -> set[str]:
     """Codex round 1, F6: the addresses a text spells out, each as the proxy reads a destination (`normalize`), so in
     any spelling: 10.0.0.5, 167772165, 0xa000005, 012.0.0.05, 10.5, [::ffff:a00:5] and ::ffff:10.0.0.5 are each
     10.0.0.5 there, with a port or without. Not one inside a longer name or word, in any script (1.2.3.4.example.com,
     v1.2.3.4, café10.0.0.5, "例子.10.0.0.5": `_apart`). The text is read as `hosts_in` reads it (full-width forms, an
-    ideographic full stop)."""
+    ideographic full stop). `whole`: not the short forms (10.5, 167772165), which are a version or a count as often."""
     found = set()
     text = _host_text(text)
     for match in _ADDRESS.finditer(text):
         if not _apart(text, *match.span()):
             continue
         token = match.group()
+        if whole and token.count(":") < 2 and token.strip(".").count(".") != 3:
+            continue
         name = normalize(token)
         if _ip(name) is None:
             name = normalize(token.strip(".").rstrip(":"))  # one that ends a sentence ("at 10.0.0.5:") or follows "..."
         if _ip(name) is not None:
             found.add(name)
     return found
+
+
+def _plain_addresses(text) -> set[str]:
+    """The addresses nobody takes for another number: written whole (four parts, or IPv6) or in a URL, in any spelling."""
+    return {name for name in hosts_in(text) if _ip(name) is not None} | addresses_in(text, whole=True)
 
 
 def _sites_named(texts) -> set[str]:
@@ -522,6 +535,98 @@ def note_outside(conversation_id: str | None, text: str | None = None) -> None:
             hosts.add(name)
         elif "." in name and not _address_like(name):
             _shared.setdefault(conversation_id, set()).add(name)
+
+
+# ── what every other tool result named, and what the model typed itself ──────
+# The sites in a result that doesn't mark its turn (a command's output, a listing) stand in outside content all the
+# same, so a command that goes to one asks as for a page's. Kept apart from `_outside`: these leave an address as it is
+# judged before outside content (`outside_seen`), and a site the model had typed in a call, or the user on a card, before
+# anything named it isn't one that stands only there: its echo says nothing new. A site a marking result names counts
+# whoever typed it.
+
+_named_by_tools: dict[str, set[str]] = {}
+_used: dict[str, set[str]] = {}
+#: The history's texts whose sites were read, by their hash: every turn is given them all again, hundreds of kilobytes in
+#: a long conversation, and reading them holds up the server (92 ms for 440 KB).
+_replayed: dict[str, set[int]] = {}
+#: The names kept for a conversation (a listing's file names read as hosts too). Past it nothing more is kept, and a host
+#: that isn't known to be typed first counts as named.
+_NAMES_KEPT = 50_000
+
+
+def _told(conversation_id: str, name: str) -> bool:
+    """A tool result that doesn't mark its turn named it, or may have, past `_NAMES_KEPT`."""
+    seen = _named_by_tools.get(conversation_id, ())
+    return len(seen) >= _NAMES_KEPT or _covers(seen, name)
+
+
+def _by_a_mark(conversation_id: str, name: str) -> bool:
+    """Outside content that marked a turn named it (`note_outside`)."""
+    return _covers(_outside.get(conversation_id, ()), name) or name in _shared.get(conversation_id, ())
+
+
+def _recorded(conversation_id: str, name: str) -> bool:
+    """A tool result or other outside content named it, or may have."""
+    return _told(conversation_id, name) or _by_a_mark(conversation_id, name)
+
+
+def _names(text: str) -> set[str]:
+    return {name for name in hosts_in(text, escapes=True) if "." in name and not _address_like(name)} if text else set()
+
+
+def _keep(names: set[str], found: set[str]) -> None:
+    names.update(itertools.islice(found, max(0, _NAMES_KEPT - len(names))))
+
+
+def note_sites(conversation_id: str | None, text: str, *, replayed: bool = False) -> None:
+    """A tool's result this conversation was shown, which doesn't mark the turn."""
+    if conversation_id:
+        names = _names(text) - _used.get(conversation_id, set())
+        _keep(_named_by_tools.setdefault(conversation_id, set()),
+              {name for name in names if not _by_a_mark(conversation_id, name)} if replayed else names)
+
+
+def note_replayed(conversation_id: str | None, texts: list[str]) -> None:
+    """The tool output its history replays (`untrusted.note_history`), each text read once. A reply shows the pages and
+    files its turn read among it, so a site known from those stays known from them alone (`_card` asks which it was);
+    after a restart, so does one that a listing of such a turn named."""
+    if conversation_id:
+        read = _replayed.setdefault(conversation_id, set())
+        note_sites(conversation_id, "\n".join(text for text in texts if hash(text) not in read), replayed=True)
+        read.update(map(hash, texts))
+
+
+def forget_replayed(conversation_id: str) -> None:
+    """The conversation was deleted. The sites stay known: a command of it can still be running."""
+    _replayed.pop(conversation_id, None)
+
+
+def note_used(conversation_id: str | None, text: str) -> None:
+    """What the model typed in its calls, before any of them runs, or the user on a card: a site nothing had named."""
+    if conversation_id and text:
+        _keep(_used.setdefault(conversation_id, set()),
+              {name for name in _names(text) if not _recorded(conversation_id, name)})
+
+
+def hand_on(from_id: str, to_id: str) -> None:
+    """One conversation's words go to another (a sub-session's brief and its report, a side chat's part of its parent):
+    the sites it was shown count there too, unless they were typed there first."""
+    if from_id in _named_by_tools or from_id in _outside:
+        names = _named_by_tools.get(from_id, set()) | _outside.get(from_id, set()) | _shared.get(from_id, set())
+        _keep(_named_by_tools.setdefault(to_id, set()), names - _used.get(to_id, set()))
+
+
+def _outsides(key: str, name: str) -> bool:
+    """This conversation knows `name` from outside content or a tool's result, and from nothing typed before."""
+    return _by_a_mark(key, name) or (_told(key, name) and name not in _used.get(key, ()))
+
+
+async def names_a_shown_site(conversation_id: str, text: str) -> bool:
+    """Whether `text`, words of this conversation, names a site it knows only from what it was shown, or an address the
+    user didn't name there: which addresses it was shown isn't kept."""
+    named = await _named(conversation_id)
+    return any(_outsides(conversation_id, name) and not _covers(named, name) for name in _names(text)) or any(
+        name not in named and not _ip(name).is_loopback for name in _plain_addresses(text))
 
 
 def outside_seen(conversation_id: str | None) -> bool:
@@ -637,6 +742,9 @@ async def _named(conversation_id: str | None) -> frozenset[str]:
                                      .where(*mine))).all()
     except Exception:  # noqa: BLE001 — fails closed: messages that can't be read name no host
         return frozenset()
+    # The record of the sites a tool named is gone after a restart; the message still says its quote was brought back.
+    note_sites(conversation_id, "\n".join(line for _, content, source in rows if source == BACK_SOURCE
+                                          for line in content.split("\n") if line.startswith(">")))
     brief = _brief_id(conversation_id, (row_id for row_id, _, _ in rows))
     named = frozenset(_sites_named(arslan.typed_text(content) for row_id, content, source in rows
                                    if row_id != brief and source not in (sub_sessions.BRIEF_SOURCE, BACK_SOURCE)
@@ -725,8 +833,7 @@ def _unapproved(name: str | None, conversation_id: str | None, *, turn_seen: boo
     """What `name`, which nothing allows, is here: `outside_only` or `unknown`."""
     if _address_like(name):
         return "outside_only" if turn_seen or outside_seen(conversation_id) else "unknown"
-    key = conversation_id or ""
-    return "outside_only" if _covers(_outside.get(key, ()), name) or name in _shared.get(key, ()) else "unknown"
+    return "outside_only" if _outsides(conversation_id or "", name) else "unknown"
 
 
 # ── the runs the proxy serves ────────────────────────────────────────────────
@@ -1015,15 +1122,16 @@ def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False) -> st
     if asks is None:
         asks = permissions.current_asker() is not None
     then = (" The user can allow it for this conversation." if asks else
-            " Nobody could be asked in this run; the user can add it in Settings › Sandbox › Sites.")
+            " Nobody could be asked in this run; the user can add it in Settings › Sandbox › Sites, or name it in "
+            "a message in this conversation.")
     if unread:
         return " ".join(f"{host} was refused: Arslan couldn't read this command, so it may reach only sites the user "
                         "approved, and this isn't one." + then for host in hosts)
     return " ".join(
         f"{host} was refused: " + ("after this conversation read outside content, only an address the user named or "
                                    "listed is allowed." if _address_like(normalize(host)) else
-                                   "it appeared only in outside content this conversation read, and the user didn't "
-                                   "name it.") + then for host in hosts)
+                                   "it was named only in something this conversation read (a page, a file or a "
+                                   "tool's output), not by the user.") + then for host in hosts)
 
 
 #: NET-b (net-design §12): what the user can do besides answering the card.
@@ -1049,8 +1157,8 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en", 
            "named, listed or remembered" if unread else
            f"the address {host}, which you didn't name, after this conversation read outside content"
            if _address_like(normalize(host)) else
-           f"{host}, a site that appeared only in outside content this conversation read (a page, a file or a tool's "
-           "output), not one you named")
+           f"{host}, a site named only in something this conversation read (a page, a file or a tool's output), not by "
+           "you")
     ran = f"`{command[:300]}`" if command else "A command"
     tried = "wants to send to" if before else "tried to send to"
     return permissions.Request(
@@ -1062,7 +1170,15 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en", 
         model_title=card_purpose.heading("netConnect", "en", host=host),
         detail=f"{ran} {tried} {why}. Your answer decides whether commands may send data to {host}: in this "
                "conversation" + (", or with Always in every conversation" if always_label(host) and not sub else "")
-               + f". {SITES_HINT}")
+               + f". {SITES_HINT}",
+        # what the list of steps nobody could answer says of it (a scheduled run's outcome among them): short, since a
+        # row keeps 500 characters for all the sites of one command
+        unseen_detail=f"{host} was refused: " + (
+            "Arslan can't fully read this command, so it reaches only sites you approved" if unread else
+            "you didn't name this address, and outside content had been read" if _address_like(normalize(host)) else
+            "only a page, a file or a tool's output named it, not you")
+            + ". Add it in Settings › Sandbox › Sites, or name it yourself in a message in that conversation."
+            + (f" `{' '.join(command.split())[:50]}`" if command else ""))
 
 
 def always_label(host: str, lang: str = "en") -> str:
@@ -1180,11 +1296,16 @@ async def _card(sites: list[str], command: str, context, *, before: bool = False
     from server.services import card_purpose, permissions
     lang, names = await card_purpose.language(), ", ".join(sites)
     sub = _in_sub_session()
-    # Without the mark a site nothing allows is `unknown` (`_unapproved`), which only a command Arslan can't read is
-    # refused (`admits`), so for any other this card comes by the mark alone.
-    mark = not unread if judged else None
+    key = context.conversation_id or ""
+
+    def by_the_mark(site: str) -> bool | None:
+        """Without the mark a site nothing allows is `unknown` (`_unapproved`), which only a command Arslan can't read is
+        refused (`admits`), unless a result that marks nothing named it."""
+        name = normalize(site) or site.lower()
+        told = not _address_like(name) and _told(key, name) and name not in _used.get(key, ())
+        return not (unread or told) if judged else None
     return await permissions.decide_many([request(site, command, before=before, lang=lang, unread=unread, sub=sub,
-                                                  mark_only=mark) for site in sites],
+                                                  mark_only=by_the_mark(site)) for site in sites],
                                          context, title=card_purpose.heading("netConnect", lang, host=names),
                                          model_title=card_purpose.heading("netConnect", "en", host=names))
 
@@ -1222,4 +1343,7 @@ def _reset_for_tests() -> None:
     _runs.clear()
     _outside.clear()
     _shared.clear()
+    _named_by_tools.clear()
+    _used.clear()
+    _replayed.clear()
     _named_cache.clear()

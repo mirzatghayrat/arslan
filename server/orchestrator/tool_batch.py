@@ -131,6 +131,10 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
         continuation=({"protocol": "gemini", "provider_content": provider_content}
                       if provider_content else getattr(resp, "continuation", None)),
         finish=getattr(resp, "finish_reason", None)))
+    # What the model types itself comes back in what its calls return: noted before any of them runs.
+    from server.services import net_policy
+    await net_policy._named(conversation_id)            # after a restart: first the sites a stored quote brought in
+    net_policy.note_used(conversation_id, "\n".join(str(call["arguments_raw"]) for call in calls))
     marks: list[tuple[int, str]] = []
     # K8b: Claude's progress updates, shown as notes before the calls they introduce; never part of the
     # answer, never spoken, not on the phone (the Bridge maps no `note`).

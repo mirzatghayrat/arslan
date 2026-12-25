@@ -1,6 +1,6 @@
 """Reading, writing and handing over files."""
 from server.orchestrator import tool_gates
-from server.registry.tool import Offer, Tool, Traits
+from server.registry.tool import Offer, Outside, Tool, Traits
 
 # File tools. READS and WRITES now have different gates (spec 2026-08-24):
 #
@@ -18,6 +18,18 @@ def _readable(offer: Offer) -> bool:
     return offer.default_read or offer.workspace
 
 
+def _search_kind(args: dict | None, result: dict | None) -> Outside:
+    """By name alone it says the user's own file names and nothing from inside a file, as list_dir does. With a text to
+    find, or where the call isn't known, it is what stands in the files; so is a result that shows lines of them."""
+    by_name = args is not None and not str(args.get("query") or "").strip() and "matches" not in (result or {})
+    return "brought" if by_name else "read"
+
+
+def _edit_kind(args: dict | None, result: dict | None) -> Outside:
+    """Where it didn't find its text, it shows lines of the file (`there_now`)."""
+    return "read" if "there_now" in (result or {}) else "brought"
+
+
 FILES = (
     Tool("read_file",
          "Read a text file, image, PDF, Word, Excel or PowerPoint file: an absolute or ~/ path in Desktop, Documents, "
@@ -31,7 +43,7 @@ FILES = (
              "limit": {"type": "integer", "minimum": 1, "description": "Maximum lines to return."}},
              "required": ["path"], "additionalProperties": False},
          offered=_readable, gate=tool_gates.file_arguments_then_app_data,
-         traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
+         traits=Traits(effect="read", parallel=True, outside="read", saves=False)),
     Tool("list_dir",
          "List one level of a folder; with no path, the folders you can "
          "see. Absolute or ~/ path in "
@@ -45,7 +57,7 @@ FILES = (
          },
          offered=_readable, gate=tool_gates.app_data,           # SBX-5b: another app's private data asks
 
-         traits=Traits(effect="read", parallel=True, outside=False, saves=False)),
+         traits=Traits(effect="read", parallel=True, outside="brought", saves=False)),
     Tool("search_files",
          "Find files by name (`glob` alone: in every folder you can read) or by a literal string inside (`query`: in "
          "the working folder); `path` looks there instead. complete=false: no match is not absence, see note.",
@@ -58,7 +70,7 @@ FILES = (
              "additionalProperties": False,
          },
          offered=_readable,
-         traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
+         traits=Traits(effect="read", parallel=True, outside=_search_kind, saves=False)),
     # Writers stay workspace-only and gated by the session grant (P1b) —
     # except Arslan's own folder, which needs no grant (0.1.48). The text
     # says which, because "you will be asked" made models hedge or refuse.
@@ -76,7 +88,7 @@ FILES = (
              "content": {"type": "string", "description": "Complete UTF-8 text to write."}},
              "required": ["path", "content"], "additionalProperties": False},
          offered=lambda offer: offer.workspace, gate=tool_gates.file_arguments_then_write,
-         traits=Traits(effect="local_write", parallel=False, outside=False, saves=True)),
+         traits=Traits(effect="local_write", parallel=False, outside="brought", saves=True)),
     Tool("edit_file",
          "Replace a UNIQUE occurrence of `old_string` with `new_string` in a "
          "WORKSPACE file (absolute, ~/ or relative path). Read the file first.",
@@ -92,7 +104,7 @@ FILES = (
              "additionalProperties": False,
          },
          offered=lambda offer: offer.workspace, gate=tool_gates.workspace_write,
-         traits=Traits(effect="local_write", parallel=False, outside=False, saves=True)),
+         traits=Traits(effect="local_write", parallel=False, outside=_edit_kind, saves=True)),
     # Spec 8.9. Where run_command isn't run (the heartbeat: nobody to ask, and not a schedule's own fire), neither is this;
     # a sub-session isn't offered it (`sub_sessions.TOOLS`).
     Tool("move_to_trash",
@@ -103,7 +115,7 @@ FILES = (
              "why": {"type": "string", "description": "One sentence for the user."}},
              "required": ["paths", "why"], "additionalProperties": False},
          offered=lambda offer: offer.workspace and (offer.fire or not offer.nobody_to_ask), gate=tool_gates.trash,
-         traits=Traits(effect="local_write", parallel=False, outside=False, saves=False)),
+         traits=Traits(effect="local_write", parallel=False, outside="brought", saves=False)),
 )
 
 # 0.1.63 D1: a file the user asked for reaches them, not just its Mac path. Offered with the read
@@ -122,4 +134,4 @@ ATTACH_FILE = Tool("attach_file",
                        "title": {"type": "string", "maxLength": 200}},
                        "required": ["path"], "additionalProperties": False},
                    offered=_readable,
-                   traits=Traits(effect="local_write", parallel=False, outside=False, saves=False))
+                   traits=Traits(effect="local_write", parallel=False, outside="brought", saves=False))

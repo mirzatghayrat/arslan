@@ -129,6 +129,42 @@ async def _steps() -> list[dict]:
             RunStep.kind == "tool_call").order_by(RunStep.id))).scalars()]
 
 
+@pytest.mark.parametrize("starts", ["after the turn", "in the turn", "and ends in the turn"])
+async def test_a_command_that_starts_after_it_was_handed_back_still_says_where_it_ran(frames, monkeypatch, starts):
+    """It waited longer than its call did."""
+    from sqlalchemy import select
+
+    from server.db.models import RunStep
+    launch, go = background_tasks.launch, asyncio.Event()
+
+    def later(task, start):
+        async def waits():
+            await go.wait()
+            return await start()
+        return launch(task, waits)
+    monkeypatch.setattr(background_tasks, "launch", later)
+
+    async def says(_request):
+        go.set()
+        await background_tasks.get("b1").spawned.wait()
+        if starts == "and ends in the turn":
+            await _ended("b1")
+        return "Done."
+
+    async def stored():
+        async with db_session.AsyncSessionLocal() as db:
+            [step] = (await db.scalars(select(RunStep).where(RunStep.kind == "tool_call"))).all()
+        return step.ref.get("ran_in"), "not_started" in step.detail
+    await reply(Model([("run_command", {"command": "sleep 1"})], "Done." if starts == "after the turn" else says))
+    ran = ("sandbox", "allowed", "sandbox_off")
+    where, not_started = await stored()                     # as the turn's record has it, before the command's end
+    assert (where in ran, not_started) == ((False, True) if starts == "after the turn" else (True, False))
+    go.set()
+    await _ended("b1")
+    where, not_started = await stored()
+    assert where in ran and not not_started
+
+
 async def test_a_turn_cut_short_stops_what_it_handed_back_and_leaves_what_was_meant_to_run_on(frames, monkeypatch):
     """Not by the user, whose Stop ends both (test_stop_ends_commands.py)."""
     from server.services import terminal_exec

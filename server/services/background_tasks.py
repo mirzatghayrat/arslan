@@ -799,6 +799,13 @@ def as_now(run_id: int, stored: dict | None) -> dict | None:
     return fact(task) if task is not None else stored
 
 
+def started_in(run_id: int, stored: dict | None) -> str | None:
+    """Where the program of a command that was handed back runs (`run_trace.note_ran`): it can start after its call's
+    marks were taken (`run_trace.join_marks`)."""
+    task = _own(run_id, stored)
+    return task.marks.get("ran_in") if task is not None else None
+
+
 def as_read(run_id: int, stored: dict | None) -> dict | None:
     """The stored fact as it is shown. A command written down as running that this process doesn't run went with the
     server that did, and nobody saw its end."""
@@ -833,16 +840,20 @@ async def _settle(run_id: int) -> None:
             stored = step.ref["unfinished"]
             now = as_now(run_id, stored)
             if now is None or now["state"] != "running":
+                # In one write, by the row as it is now: an erase meanwhile took the fact, and nothing comes back to a
+                # step without one.
+                ref, detail = func.json_remove(RunStep.ref, "$.unfinished"), RunStep.detail
+                if now:
+                    ref = func.json_set(ref, "$.unfinished", func.json(json.dumps(now)))
+                if ran_in := started_in(run_id, stored):
+                    ref, detail = func.json_set(ref, "$.ran_in", ran_in), func.json_remove(detail, "$.not_started")
                 task = _own(run_id, stored)
                 if task is not None and task.net is not None and (kept := run_recorder.sites_reached([task.net.opened])):
-                    # What it reached since its turn ended. By the row as it is now: an erase meanwhile took the fact,
-                    # and nothing comes back to a step without one.
-                    sites = func.json(json.dumps(kept["net_reached"]))
-                    await db.execute(update(RunStep).where(
-                        RunStep.id == step.id, func.json_type(RunStep.ref, "$.unfinished") == "object").values(
-                        detail=func.json_set(RunStep.detail, "$.net_reached", sites))
-                        .execution_options(synchronize_session=False))
-                _put(step, now)
+                    # what it reached since its turn ended
+                    detail = func.json_set(detail, "$.net_reached", func.json(json.dumps(kept["net_reached"])))
+                await db.execute(update(RunStep).where(
+                    RunStep.id == step.id, func.json_type(RunStep.ref, "$.unfinished") == "object").values(
+                    ref=ref, detail=detail).execution_options(synchronize_session=False))
             if now:
                 shown.append(now)
         conversation = await db.scalar(select(Run.conversation_id).where(Run.id == run_id)) if steps else None
@@ -1359,10 +1370,12 @@ async def _post(task: Task, note: str, tail: str | None = None) -> None:
 def _stored(task: Task, note: str, tail: str) -> str:
     """The message of its end as the model reads it."""
     from server.orchestrator import untrusted
+    from server.services import net_policy
     if _online(task):
         # Review round 1: framed as a job's result is (S64-0b), so a later turn, and a summary folding it, count it
         # as outside content (`untrusted.outside_history`), as the same output does in the foreground
         return untrusted.job_result(f"{note}\n\nIts last lines:\n{tail}" if tail else note)
+    net_policy.note_sites(task.conversation_id, tail)
     return f"{note}\n\nIts last lines:\n{_framed(task, tail)}" if tail else note
 
 

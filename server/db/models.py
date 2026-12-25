@@ -89,7 +89,7 @@ class ArslanMessage(Base):
     job_outcome = Column(String(20), nullable=True)
     # Mobile bridge: "phone" for a user message forwarded from a paired iPhone; NULL = the window. NET-a: "brief" for a
     # sub-session's brief, the commander's words in the user's role (sub_sessions.BRIEF_SOURCE). SIDE-2: "side_back" for
-    # a side chat's reply brought back carrying outside content (side_chats.BACK_SOURCE).
+    # a side chat's reply brought back carrying outside content, or a site only a tool named there (side_chats.BACK_SOURCE).
     source = Column(String(20), nullable=True)
     # 0114: how a message of the user's came in, as its client reported it (ws/protocol.came_in): "typed", "pasted",
     # "spoken", or "mixed" (his words around text that was pasted or that the app put there). NULL: not known (older

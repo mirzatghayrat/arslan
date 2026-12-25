@@ -1190,6 +1190,7 @@ class ReadSkillExecutor:
         # place that decides, and states the limit (the same trust model as approved MCP servers' text).
         from server.registry import skill_trust
         outside = not skill_trust.reads_as_own(row)
+        own = {"built_in": True} if skill_trust.is_seed(row) else {}       # the stored text, not a folder's file
         body = row.body.strip()
         section = (args.get("section") or "").strip()
         if section.startswith("references/"):
@@ -1227,15 +1228,15 @@ class ReadSkillExecutor:
             if len(sect) > self._READ_SKILL_CAP:  # cap like the other branches
                 sect = (sect[:self._READ_SKILL_CAP].rsplit("\n", 1)[0]
                         + "\n\n[本节过长已截断,用更细 section 读取]")
-            return {"ok": True, "external": outside, "body": sect,
+            return {"ok": True, "external": outside, **own, "body": sect,
                     "summary": f"技能 {skey} · {section}"}
         if len(body) <= self._READ_SKILL_CAP:
-            return {"ok": True, "external": outside, "body": body, "summary": f"技能 {skey}(全文)"}
+            return {"ok": True, "external": outside, **own, "body": body, "summary": f"技能 {skey}(全文)"}
         toc = [ln.strip() for ln in body.splitlines() if _re.match(r"#{2,3}\s+\S", ln.strip())]
         head = body[:self._READ_SKILL_CAP].rsplit("\n", 1)[0]
         note = ("\n\n[正文过长, 以上为前半。请按章节读取: read_skill(key, section='## 标题')。目录:\n"
                 + "\n".join(f"- {t}" for t in toc) + "]")
-        return {"ok": True, "external": outside, "body": head + note,
+        return {"ok": True, "external": outside, **own, "body": head + note,
                 "summary": f"技能 {skey}(前半+目录)"}
 
 

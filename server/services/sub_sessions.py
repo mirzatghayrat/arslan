@@ -242,7 +242,7 @@ async def start(parent_id: str, brief: str, *, outside_seen: bool) -> str:
     async."""
     from server.db import session as db_session
     from server.orchestrator import memory, untrusted
-    from server.services import background_jobs, execution_context
+    from server.services import background_jobs, execution_context, net_policy
     brief = brief.strip()
     if not brief:
         raise SubSessionError("sub_session_brief_required")
@@ -265,12 +265,14 @@ async def start(parent_id: str, brief: str, *, outside_seen: bool) -> str:
         framed = untrusted.sub_session_brief(brief) if outside_seen else None
         await memory.add_message(child, "user", framed or brief, display_content=brief if framed else None,
                                  source=BRIEF_SOURCE)
+        await net_policy._named(parent_id)      # after a restart: the sites of a quote brought back there
         placed = await placement(child)  # SUB5b: its last await, read before the check below
         if turn in _stopped_runs:        # stopped while this one was being made: it never runs, and owes nothing
             _parents.pop(child, None)
             await _set_state([child], None)
             raise SubSessionError("sub_session_stopped")
         _parents[child] = parent_id
+        net_policy.hand_on(parent_id, child)
         background_jobs.start_placed(child, brief, [], placed, outside_seen=outside_seen, parent_id=parent_id, by_run=turn)
     return child
 
@@ -433,6 +435,8 @@ def ended(job, text: str) -> None:
     if job.job_id in _hushed:
         _hushed.discard(job.job_id)
         return
+    from server.services import net_policy
+    net_policy.hand_on(job.conversation_id, job.parent_id)
     _reports.setdefault(job.parent_id, []).append({
         "sub_session": job.conversation_id, "outcome": job.outcome or "blocked", "result": (text or "").strip(),
         "files": list(job.files), "outside": job.external_seen is not False})

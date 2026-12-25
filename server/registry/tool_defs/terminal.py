@@ -4,6 +4,18 @@ from server.orchestrator import command_gate
 from server.registry.tool import Tool, Traits
 from server.services import background_tasks, command_sandbox, terminal_exec
 
+
+def _command(args, result):
+    """Its output came from the network, by its text or by what the proxy opened for it, or it is this Mac's."""
+    from server.orchestrator import untrusted
+    return untrusted.command_kind(args, result)
+
+
+def _process(args, result):
+    from server.orchestrator import untrusted
+    return untrusted.process_kind(args, result)
+
+
 TERMINAL = (
     Tool("run_command",
          lambda offer: (
@@ -67,12 +79,12 @@ TERMINAL = (
           "required": ["command"]},
          # ASK1-b: a scheduled task's own fire is offered it; the heartbeat and other runs with nobody to ask aren't.
          offered=lambda offer: offer.shell and (offer.fire or not offer.nobody_to_ask), gate=command_gate.check,
-         # effect_of grades a command a read when the command policy grades it LOW, and an external write otherwise;
-         # counts_as_external reads the command for the network. Both read the command itself, not these.
-         traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),
+         # effect_of grades a command a read when the command policy grades it LOW, and an external write otherwise: it
+         # reads the command itself, as `outside` does.
+         traits=Traits(effect="external_write", parallel=False, outside=_command, saves=False)),
     # L6 (#1266): the commands this conversation runs in the background (`background_tasks`), as Claude Code's task
     # output and stop tools. Offered with run_command. Its own conversation's tasks only; `read`'s output counts as
-    # outside content as the command's would (`untrusted.counts_as_external`).
+    # outside content as the command's would (`untrusted.process_kind`).
     # v0.1.69 (W7 6.2): `running`, what runs on this Mac (`running_now`), since no command can run ps or top. An action
     # here, not a tool of its own: this one is resident, so it costs a few words and no other name to choose from.
     Tool("process",
@@ -85,5 +97,5 @@ TERMINAL = (
                          "name": {"type": "string"}},
           "required": ["action"], "additionalProperties": False},
          offered=lambda offer: offer.shell and (offer.fire or not offer.nobody_to_ask),
-         traits=Traits(effect="local_write", parallel=False, outside=False, saves=False)),
+         traits=Traits(effect="local_write", parallel=False, outside=_process, saves=False)),
 )

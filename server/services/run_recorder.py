@@ -558,9 +558,11 @@ class RunRecorder:
                 s["detail"]["time_limit"] = True            # whole, like the exit code below: an erase keeps them
             if entry.get("exit_code") is not None and same:
                 s["detail"]["exit_code"] = entry["exit_code"]
-            if entry.get("not_started") and same:
-                s["detail"]["not_started"] = True           # v0.1.68: run_trace.record
             ran_in = entry.get("ran_in") if same else None
+            if same and not ran_in and entry.get("unfinished"):
+                ran_in = background_tasks.started_in(self.run_id, entry["unfinished"])
+            if entry.get("not_started") and same and not ran_in:
+                s["detail"]["not_started"] = True           # v0.1.68: run_trace.record
             # v0.1.69 (slow commands, rule 6): as the command is now, which may have ended since its call returned
             unfinished = (background_tasks.as_now(self.run_id, entry["unfinished"])
                           if same and entry.get("unfinished") else None)
