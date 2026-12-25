@@ -74,6 +74,7 @@ import stat
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import Awaitable, Callable, Collection, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1072,10 +1073,22 @@ async def finish(run_id: int | None) -> None:
 
 
 def _finish_roots(run_id: int, data: dict, roots: list[dict]) -> None:
+    """A folder that a link leads away from (`_there`), at the start or by the end of the look, has nothing recorded: how the
+    run left it isn't known, as for a run that never came to its end."""
     known = _known(data)
     for entry in roots:
-        _finish_root(run_id, data, entry, known)
+        before = copy.deepcopy(entry)
+        try:
+            folder = _there(entry["path"])
+            _finish_root(run_id, data, entry, known)
+            if _there(entry["path"]) != folder:
+                raise Refused("moved")
+        except Refused:
+            entry.clear()
+            entry.update(before, finished=None)
+            continue
         _label(data, entry)
+    roots = [entry for entry in roots if entry["finished"] is not None]
     # A file that only has another name now isn't also one that can't be brought back.
     renamed = {str(Path(entry["path"]) / one["from"]) for entry in roots for one in entry["held"] if one["renamed"]}
     for entry in roots:
@@ -1161,6 +1174,8 @@ def _amend(run_id: int, data: dict) -> None:
         again = copy.deepcopy(roots)
         _finish_roots(run_id, data, again)
         for entry, new in zip(roots, again, strict=True):
+            if new["finished"] is None:             # a link leads away from it now: the record of the turn's end stands
+                continue
             _amend_root(data, entry, new, late, _written_by_others(run_id, entry["path"]))
         data["own_bytes"] = _own_bytes(run_id, data)
         _save(run_id, data)
@@ -1344,7 +1359,7 @@ def _own_bytes(run_id: int, data: dict) -> int:
             rels = [rel for rel, _, _ in _walk(clone, [], set(), [], marked=frozenset(entry.get("marked", [])),
                                                live=False)] + entry["written"]
         else:
-            rels = [rel for rel, left in entry["finished"].items() if left["saved"] is not None]
+            rels = [rel for rel, left in (entry["finished"] or {}).items() if left["saved"] is not None]
         for rel in rels:
             with contextlib.suppress(OSError):
                 total += os.lstat(clone / rel).st_size
@@ -1544,7 +1559,7 @@ def diff(run_id: int, not_before: float, folder: str, rel: str, readable: list[P
     if state.get("saved") is not None:
         if not _CLONE_NAME.fullmatch(str(entry.get("clone"))):   # the manifest can be written outside the sandbox
             raise NoDiff("copy_changed")
-        before = _read_side(_run_dir(run_id), (entry["clone"], *Path(rel).parts))
+        before = _read_side(Path(os.path.realpath(_run_dir(run_id))), (entry["clone"], *Path(rel).parts))
         if before is None or hashlib.sha256(before).hexdigest() != state["saved"]:
             raise NoDiff("copy_changed")
     after = _read_side(root, (*down.parts, *Path(rel).parts))
@@ -1803,7 +1818,8 @@ class Refused(Exception):
     """`code`: none (nothing saved), already (put back before), running (`runs` are changing the
     folder now), commands (a command of `runs` still runs, so what it changes isn't recorded yet: v0.1.69),
     not_finished (`runs` ended without `finish`: how they left the folder is unknown), not_listed (a `dir/` that is
-    not one of this run's folder rows, `_rows_to_paths`; a path an undo never takes away, `_closed`)."""
+    not one of this run's folder rows, `_rows_to_paths`; a path an undo never takes away, `_closed`), moved (a link leads
+    away from where a folder was saved, `_there`)."""
 
     def __init__(self, code: str, runs: list[int] | None = None) -> None:
         super().__init__(code)
@@ -1866,7 +1882,43 @@ def _chain(run_id: int, commands: bool = True) -> list[tuple[int, dict]]:
                                                 for e in d["roots"])]
     if unfinished:
         raise Refused("not_finished", unfinished)
+    for path in {e["path"] for _, d in chain for e in d["roots"] if e["skipped"] is None}:
+        _there(path)                    # every folder, before anything changes in one
     return chain
+
+
+def _held(folder: Path, search: bool = False) -> int:
+    """The one way into a folder recorded by its real path: opened with no link in any part of the path, and where the open
+    folder is now is that path. `search`: for search only when it can't be read. OSError otherwise."""
+    from server.services import delete_to_trash, root_pin
+    from server.services.workspace_paths import fd_path
+    fd = delete_to_trash._open_held(folder) if search else root_pin.open_folder(str(folder))
+    if (now := fd_path(fd)) is None or _spelled(now) != _spelled(folder):
+        os.close(fd)
+        raise OSError(errno.ESTALE, "the folder isn't where it was", str(folder))
+    return fd
+
+
+def _spelled(path: Path) -> str:
+    """One spelling for what a Mac's disk takes as the same path: case, Unicode form, and the data volume's own name."""
+    text = unicodedata.normalize("NFD", unicodedata.normalize("NFD", str(path)).casefold())
+    return text.removeprefix("/system/volumes/data") or "/"
+
+
+def _there(path: str) -> tuple[int, int] | None:
+    """Which folder is at a recorded path (`_held`); None when none is, or it can't be opened: what is done in it then
+    fails by itself. Refused("moved") when a link leads elsewhere."""
+    try:
+        fd = _held(Path(path), search=True)
+    except (FileNotFoundError, PermissionError):
+        return None
+    except OSError:
+        raise Refused("moved") from None
+    try:
+        st = os.fstat(fd)
+        return st.st_dev, st.st_ino
+    finally:
+        os.close(fd)
 
 
 def _restore_sync(run_id: int, keep: list[tuple[str, str]] | None = None, add: list[tuple[str, str]] | None = None,
@@ -2141,8 +2193,9 @@ def _copy_as_saved(clone: Path, rel: str, left: dict) -> bool:
 
 
 def _open_folder(root: Path, parts: tuple[str, ...], create: bool = True) -> int:
-    """A descriptor for root/parts, each folder made where missing and opened without following a link."""
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    """A descriptor for root/parts, `root` by its real path (`_held`), each folder below it made where missing and opened
+    without following a link."""
+    fd = _held(root)
     try:
         for part in parts:
             if create:
@@ -2245,7 +2298,7 @@ def _trash_name(name: str) -> str:
 def _trash_inside(root: Path, rel: str, held: int | None = None) -> Path:
     """To the Trash (moved, never deleted), only when no folder of the path is a link. Where it went; OSError when
     nothing was moved (never a quiet success). #1158 review: through its folder, opened with no link in any component
-    of its path (`delete_to_trash._open_held`, for search only when it can't be read), and decided and moved there (`delete_to_trash.into_trash`), so a folder
+    of its path (`_held`, for search only when it can't be read), and decided and moved there (`delete_to_trash.into_trash`), so a folder
     swapped for a link after a check can't change what moves: never Arslan's data, nor a folder that holds it. On
     another disk, that disk's Trash. #1161: one rename; `delete_to_trash.Unconfirmed` when what is in the Trash under
     that name now isn't what was checked (nothing is moved back). `held` (#1161 review): the caller's own descriptor on
@@ -2260,7 +2313,7 @@ def _trash_inside(root: Path, rel: str, held: int | None = None) -> Path:
     else:
         try:        # no link in any component, the work folder's own path included; for search only when it can't be
             # read (a folder that can be written but not read, 0o300, as beta.1 allowed)
-            folder = delete_to_trash._open_held(Path(os.path.realpath(root), *parts[:-1]))
+            folder = _held(Path(root, *parts[:-1]), search=True)
         except OSError as exc:
             if exc.errno == errno.ELOOP or isinstance(exc, NotADirectoryError):
                 raise OSError(errno.ELOOP, "a folder of the path is a link", rel) from None
@@ -2431,8 +2484,7 @@ def _restore_git(root: Path, clone: Path, entry: dict, out: dict) -> str:
     # #1186 review (P2-1): the work folder held once, for search only when it can't be read (0o300), and both the move
     # out and the move back go through that one hold; opened again to read after the move out, a write-only folder
     # refused it, and `.git` was gone with the saved copy never put back
-    from server.services import delete_to_trash
-    folder = delete_to_trash._open_held(Path(os.path.realpath(root)))
+    folder = _held(root, search=True)
     apart: dict[str, int] = {}                           # what was never copied -> its folder, open through the move
     try:
         try:
