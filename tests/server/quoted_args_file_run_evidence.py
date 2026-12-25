@@ -45,7 +45,7 @@ from tests.server.shell_differential_support import FILE_SEEDS
 from tests.server.quoted_args_baseline_data import levels
 from tests.server.quoted_args_option_profiles import (
     sweep, program_controls, unknowns, render, vercel_directories, implicit_controls, implicit_negative_controls, cluster_controls,
-    DEPLOY_PROGRAMS,
+    DEPLOY_PROGRAMS, PUBLISH_PROGRAMS,
 )
 
 
@@ -290,9 +290,11 @@ def assert_accounting(kind):
         assert tp._fully_accounted(words[0], words[1:]) == expected, case
         if not expected:
             # #821: on a deploy CLI, an unknown option before the verb leaves the verb unplaceable, which asks as
-            # `publish`; heroku's seed, `config:set`, is read past the option as a secret write (#897 review, item 1)
+            # `publish`; heroku's seed, `config:set`, is read past the option as a secret write (#897 review, item 1).
+            # A publish program's verb is read past it too, docker's `push` also behind an option within `image push`
             unplaceable = ({"secret-write" if words[0] == "heroku" else "publish"}
-                           if words[0] in DEPLOY_PROGRAMS and case.endswith("/before") else set())
+                           if words[0] in DEPLOY_PROGRAMS | PUBLISH_PROGRAMS and case.endswith("/before")
+                           or words[0] == "docker" and case.endswith("/within") else set())
             assert tp._named_rules(words) == tp._legacy_named_rules(words) | unplaceable, case
 
 
