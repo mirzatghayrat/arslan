@@ -1,6 +1,6 @@
 """v0.1.66 (the restriction review's loosening 1, remembered sites): NET-a's site card offers "Always" for one listable
 host, from a Mac window only; a remembered site is `allow` in every conversation (and with nobody to ask, as
-Settings › Sites is), is listed in Settings › Remembered answers with when and in which conversation it was given, and
+Settings › What Arslan may do › Sites is), is listed in Settings › Remembered answers with when and in which conversation it was given, and
 taken back there it is judged as before. Design: docs/plans/0166/remembered-approvals.md."""
 from __future__ import annotations
 
@@ -181,8 +181,10 @@ async def test_a_remembered_sites_use_is_counted_once_a_run_with_a_ledger_row(ex
 
 
 async def test_its_use_isnt_counted_where_it_decided_nothing(execution_db):
-    """A host the proxy lets through anyway (no outside content named it here), or a run that isn't judged."""
+    """A host the proxy lets through anyway (the user named it here too), or a run that isn't judged."""
+    from server.orchestrator import memory
     await _answer("c-given", "always")
+    await memory.add_message("c-clean", "user", f"look at https://{HOST}/")
     run = await net_policy.start_run("curl", judged=True)
     run.conversation_id = "c-clean"
     assert await net_policy.admits(run, HOST)

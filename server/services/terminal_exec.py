@@ -986,7 +986,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     DNS), by case; named first, with no card, whether or not the command printed the refusal."""
     from server.services import command_sandbox, net_policy
     net = " ".join(filter(None, (net_policy.refusal_note(net_refused, unread=UNREAD.get(), pasted=net_pasted) if net_refused else "",
-                                 net_policy.closed_note(net_closed))))
+                                 net_policy.closed_note(net_closed, unread=UNREAD.get()))))
     denied = net_policy.denied_note(net_denied)
     # HR-1 (#813 reviews 4 and 5): git's refusal lines name a held file (in the sandbox, or under a floor that holds
     # them). A step that failed outright on the repository's own config or hooks (clone, init, remote add, a config

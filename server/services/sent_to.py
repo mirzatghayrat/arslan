@@ -3,7 +3,8 @@ run (`net_policy.Run.sends`), whatever sign-in the work folder holds: the regist
 goes to, the address an upload names. A registry only a project's file names isn't one: the card doesn't show it.
 Only the first place of the line that the card's sentence can be about: the sentence and this read it with one function
 (`terminal_policy.told_step`). A line without that sentence opens the address of its first upload. The site is then open
-to the whole run, as every site is; no other step's site opens with it.
+to the whole run, as every site is; no other step's site opens with it. Where only outside content named the site, the
+click opens a push's alone (`command_gate._opened_by_the_click`).
 
 Read twice, by the words and by the project's files: as the card is shown and as it is clicked
 (`command_gate._command_card`). Only a site both readings give is opened, and the proxy holds the run to it by its exact
@@ -32,7 +33,7 @@ _TOOLS = {"npm": _NPM, "pnpm": _NPM, "yarn": _Tool("registry.yarnpkg.com", _NPM_
           "twine": _PYPI, "uv": _PYPI, "poetry": _PYPI, "gem": _Tool("rubygems.org", ("*.gemspec",), "push_host")}
 #: A line that signs in to a registry, or the heading over such lines, chooses none.
 _NO_CHOICE = re.compile(r"""\s*(?:["']?(?:https?:)?//|npmRegistries\s*:\s*$|#)""")
-_HOST = re.compile(r"""//([^/\s"':]+)""")
+_HOST = re.compile(r"""//(?:[^/@\s"']*@)?([^/\s"':]+(?::\d{1,5})?)""")
 #: An option that has the tool work on another folder or read other settings than the ones looked at here.
 _ELSEWHERE = re.compile(r"-[CwF]|--(?:prefix|workspaces?|filter|dir|cwd|directory|project|manifest-path|package|config|"
                         r"config-file|userconfig|globalconfig|recursive)(?:=.*)?")
@@ -44,9 +45,9 @@ _FOR_SOME = re.compile(r"""@[^\s:="']+:registry|.\bnpm\w*regist""", re.I)
 
 
 def sites(command: str, folder: Path) -> frozenset[str]:
-    """The hosts `command`, run in `folder`, publishes, pushes or uploads to, as `net_policy.normalize` writes them.
+    """The sites `command`, run in `folder`, publishes, pushes or uploads to, as `net_policy.at_port` writes them.
     Reads files and asks git: off the event loop."""
-    from server.services import git_read, net_policy, shell_grammar
+    from server.services import shell_grammar
     from server.services import terminal_policy as policy
     reading, found = shell_grammar.read(command), set()
     if not reading.understood:
@@ -55,13 +56,27 @@ def sites(command: str, folder: Path) -> frozenset[str]:
         found.add(_published(reading, command, folder, *step[:2]))
     elif not policy.consequence(command):
         found.add(_uploaded(reading.commands))
+    return _as_sites(found) | pushes(command, folder)
+
+
+def pushes(command: str, folder: Path) -> frozenset[str]:
+    """Of `sites`, those a `git push` in it goes to: the ones its card shows as "Push destination"
+    (`command_confirm._pushed_ci`)."""
+    from server.services import git_read
+    from server.services import terminal_policy as policy
+    found = set()
     if "git-push" in policy.ask_rules(command, cwd=folder):
         for url in git_read.push_destination(folder, command) or ():
             try:
-                found.add(urllib.parse.urlsplit(url).hostname)
+                found.add(urllib.parse.urlsplit(url).netloc.rpartition("@")[2])
             except ValueError:
                 continue
-    return frozenset(filter(None, (net_policy.normalize(host) for host in found if host)))
+    return _as_sites(found)
+
+
+def _as_sites(found) -> frozenset[str]:
+    from server.services import net_policy
+    return frozenset(net_policy.at_port(name, port) for name, port in map(net_policy.split_port, found) if name)
 
 
 def _published(reading, command: str, folder: Path, i: int, step: tuple[str, ...]) -> str | None:

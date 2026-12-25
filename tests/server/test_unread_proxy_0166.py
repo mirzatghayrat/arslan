@@ -3,7 +3,7 @@
 For a command Arslan can't read, the proxy relays a TLS tunnel only after reading the client's whole ClientHello in its
 first record, every length exact, naming exactly the host the CONNECT asked for, with no ECH or ESNI; anything else
 closes the tunnel. A plain-HTTP request needs one Host equal to the URL's host, and only that one request goes on. A
-read command's connections are unchanged, but to a site that is open without a question (since v0.1.69).
+read command's connections are unchanged, but to a built-in site (since v0.1.69).
 """
 from __future__ import annotations
 

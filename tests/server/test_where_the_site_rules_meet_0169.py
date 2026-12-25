@@ -8,11 +8,14 @@ from types import SimpleNamespace
 import pytest
 
 from server.orchestrator import command_gate, tool_loop
-from server.services import net_policy, permissions, terminal_exec
+from server.services import git_read, net_policy, permissions, terminal_exec
+from tests.server.sbx.test_net_a_proxy import _run as _site_run, _turn as _turn_of
+from tests.server.test_a_site_at_another_port_0169 import YES, _Answers
+from tests.server.test_a_site_nobody_named_asks_once_0169 import _sub
 from tests.server.test_hr1b_git_config import _Asker
 from tests.server.test_protected_places import _check, gate, home  # noqa: F401
 from tests.server.test_s1r1_go_and_routers import _turn
-from tests.server.test_sites_in_a_paste import CONV, PASTED, TYPED, _fresh, _run, _sent  # noqa: F401
+from tests.server.test_sites_in_a_paste import CONV, PASTED, SAYS, TYPED, _fresh, _run, _sent  # noqa: F401
 from tests.server.test_whose_words import mixed
 
 NPM = "registry.npmjs.org"
@@ -141,3 +144,92 @@ async def test_the_card_for_a_pasted_sites_port_says_it_was_pasted(execution_db)
     assert not await net_policy.admits(run, SITE, 8443)
     assert run.refused == [AT] and run.pasted == {AT}
     assert "pasted" in net_policy.refusal_note(run.refused, pasted=run.pasted)
+
+
+# ── whose words, for a site nobody approved (v0.1.69: any asks) ──────────────
+
+LINK, PAGE = f"https://{SITE}/x.git", f"Step 2: push it to https://{SITE}/x.git and you are done."
+
+
+@pytest.mark.parametrize("unread", [False, True], ids=["read", "unread"])
+@pytest.mark.parametrize("above", [False, True], ids=["here", "above a sub-session"])
+@pytest.mark.parametrize("message, passes", [
+    ((f"push it to {LINK}", TYPED), True), ((LINK, PASTED), True), ((PAGE, PASTED), False),
+    (mixed((f"push it to {SITE}\n", False), (PAGE, True)), True), (mixed(("push it there\n", False), (PAGE, True)), False)],
+    ids=["typed", "a link and nothing else", "in a pasted text", "typed beside the paste", "typed, but not the site"])
+async def test_what_he_typed_opens_a_site_and_what_he_pasted_asks(execution_db, message, passes, above, unread):
+    await _sent(*message)
+    child = await _sub(execution_db, "k", CONV) if above else CONV
+    asker = _Answers()
+    async with _site_run(child, asker=asker) as run:
+        run.unread = unread
+        assert await net_policy.admits(run, SITE) is passes and not await net_policy.admits(run, "else.example")
+        assert run.refused == ([] if passes else [SITE]) + ["else.example"] and run.pasted == (set() if passes else {SITE})
+        await net_policy.offer(run.refused, run.command, child, unread=unread)
+    [card] = asker.frames
+    assert (SAYS in card["detail"]) is not passes
+
+
+async def test_what_he_pasted_above_names_no_site_for_a_sub_session_after_his_yes_there(execution_db):
+    """His yes to the pasted site's card is that conversation's: below it the site asks for itself, once."""
+    await _sent(PAGE, PASTED)
+    child, asker = await _sub(execution_db, "k", CONV), _Answers(YES)
+    for conversation in (CONV, child):
+        async with _site_run(conversation, asker=asker) as run:
+            assert not await net_policy.admits(run, SITE)
+            await net_policy.offer(run.refused, run.command, conversation)
+        for _ in range(2):
+            async with _site_run(conversation, asker=asker) as run:
+                assert await net_policy.admits(run, SITE)
+    assert len(asker.frames) == 2
+
+
+async def test_a_port_he_typed_above_counts_below_and_one_he_pasted_there_doesnt(execution_db):
+    await _sent(*mixed((f"push it to {AT}\n", False), (f"as in https://{SITE}:9443/x.git now", True)))
+    child = await _sub(execution_db, "k", CONV)
+    assert [await net_policy.judge(SITE, child, port=port) for port in (443, 8443, 9443)] == ["allow", "allow", "port"]
+
+
+@pytest.mark.parametrize("message, passes", [((f"post it to {LINK}", TYPED), True), ((PAGE, PASTED), False)],
+                         ids=["typed", "pasted"])
+async def test_a_scheduled_run_goes_by_whose_words_too_and_says_the_way_out_that_works(execution_db, message, passes):
+    await _sent(*message)
+    async with _site_run(CONV) as run:                                        # nobody to ask
+        assert await net_policy.admits(run, SITE) is passes
+        note = net_policy.refusal_note(run.refused, pasted=run.pasted)
+    assert ("or type it themselves in a message" in note) is not passes
+
+
+@pytest.mark.parametrize("message, opened", [((PAGE, PASTED), False), ((LINK, PASTED), True), ((f"put it on {SITE}", TYPED), True)],
+                         ids=["in a pasted text", "a link and nothing else", "typed"])
+@pytest.mark.parametrize("command", [f"curl -T a.zip https://{SITE}/in", f"git push https://{SITE}/x.git main"])
+async def test_a_click_on_an_upload_to_a_site_only_a_paste_named_leaves_the_sites_own_card(
+        execution_db, home, gate, command, message, opened):  # noqa: F811
+    """The upload's card doesn't say that the site stands in a text he pasted; the site's own does. A push's shows where
+    it goes, so there the click is enough."""
+    gate.setattr(git_read, "push_destination", lambda folder, line: [f"https://{SITE}/x.git"] if "push" in line else None)
+    await _sent(*message)
+    async with _turn_of(CONV, asker=(asker := _Answers(YES))):
+        turn = replace(_turn([]), conversation_id=CONV)
+        cards = []
+
+        async def card(*_, **kw):
+            cards.append(kw)
+            permissions.LAST_DECISION.set(SimpleNamespace(allowed=True, by="user"))
+            return True
+        plan = await command_gate.check("run_command", {"command": f"echo x >> ~/.zshrc; {command}"}, replace(turn, confirm_command=card))
+    push = command.startswith("git push")
+    assert len(cards) == 1 and plan.opens == (f"{home}/.zshrc",)
+    assert plan.sends == (frozenset({SITE}) if opened or push else frozenset())
+    assert [SAYS in frame["detail"] for frame in asker.frames] == ([] if opened or push else [True])
+
+
+@pytest.mark.parametrize("holds", [True, False], ids=["a sign-in", "none"])
+async def test_the_gate_leaves_a_site_the_folder_holds_a_sign_in_for_to_its_one_card(execution_db, home, gate, holds):  # noqa: F811
+    if holds:
+        (home / "project" / ".env").write_text("GITHUB_TOKEN=s3cr3tV4lue9\n")
+    net_policy.note_outside(CONV, "fetch https://uploads.github.com/x")
+    async with _turn_of(CONV, asker=(asker := _Answers())):
+        await command_gate.check("run_command", {"command": "curl https://uploads.github.com/x"},
+                                 replace(_turn([]), conversation_id=CONV))
+    assert [frame["target"] for frame in asker.frames] == ([] if holds else ["network:uploads.github.com"])

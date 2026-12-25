@@ -1,7 +1,7 @@
 """v0.1.69: a command Arslan can't read reaches, with no approval, only sites that serve downloads, by exact name: these
 here (`UNREAD_HOSTS`), and those open to every command (`DOWNLOAD_HOSTS`: test_download_hosts_0169), not the built-in
 sites that take uploads. What the user named, listed, remembered or allowed passes, and a command Arslan reads reaches
-every built-in site as before."""
+every built-in site, by exact name too."""
 from __future__ import annotations
 
 import shutil
@@ -19,6 +19,8 @@ DOWNLOADS = ["pypi.org", "files.pythonhosted.org", "static.crates.io", "index.cr
 UPLOADS = ["github.com", "api.github.com", "uploads.github.com", "gist.github.com", "registry.npmjs.org",
            "registry.yarnpkg.com", "crates.io", "rubygems.org", "upload.pypi.org", "test.pypi.org",
            "proxy.golang.org", "sum.golang.org"]
+#: The ones a command Arslan reads asks for as well.
+ASKED = ["uploads.github.com", "gist.github.com", "upload.pypi.org", "test.pypi.org", "proxy.golang.org", "sum.golang.org"]
 HELP = "On a line of its own that Arslan can read"
 
 
@@ -42,9 +44,9 @@ def test_the_two_lists_hold_what_they_say():
     """An allow list of its own: a site added to what a command Arslan reads may reach (`PACKAGE_HOSTS`, `READ_HOSTS`)
     isn't open to such a command by that. One added to `DOWNLOAD_HOSTS` is."""
     assert net_policy.UNREAD_HOSTS == set(DOWNLOADS)
+    assert net_policy.PACKAGE_HOSTS == {*DOWNLOADS, *UPLOADS} - set(ASKED) | {"index.rubygems.org"}
     assert not net_policy.READ_HOSTS & (net_policy.UNREAD_HOSTS | net_policy.DOWNLOAD_HOSTS)
     assert not net_policy.PACKAGE_HOSTS & net_policy.DOWNLOAD_HOSTS
-    assert all(net_policy._covers(net_policy.PACKAGE_HOSTS, host) for host in [*DOWNLOADS, *UPLOADS])
 
 
 @pytest.mark.parametrize("spelled", [str, str.upper, lambda host: f"{host}."], ids=["as is", "capitals", "a dot after"])
@@ -56,13 +58,13 @@ async def test_what_it_reaches_by_the_built_in_lists(execution_db, spelled, seen
     assert [host for host in [*DOWNLOADS, *UPLOADS] if await net_policy.admits(run, spelled(host))] == DOWNLOADS
     assert run.refused == UPLOADS[:net_policy._REFUSED_KEPT]
     read = await _run(unread=False)
-    assert all([await net_policy.admits(read, spelled(host)) for host in [*DOWNLOADS, *UPLOADS]])
+    assert [host for host in [*DOWNLOADS, *UPLOADS] if not await net_policy.admits(read, spelled(host))] == ASKED
 
 
 @pytest.mark.parametrize("host", DOWNLOADS)
 async def test_a_name_under_a_download_site_is_not_that_site(execution_db, host):
     assert not await net_policy.admits(await _run(), f"cdn.{host}")
-    assert await net_policy.admits(await _run(unread=False), f"cdn.{host}")
+    assert not await net_policy.admits(await _run(unread=False), f"cdn.{host}")
 
 
 @pytest.mark.parametrize("how", ["named", "listed", "remembered", "allowed"])
@@ -78,20 +80,23 @@ async def test_a_site_the_user_approved_passes(execution_db, how):
             await db.commit()
     run = await _run()
     assert await net_policy.admits(run, "github.com") and run.refused == []
-    assert await net_policy.admits(run, "api.github.com") is (how != "allowed")         # a card's yes is for one name
+    assert await net_policy.admits(run, "api.github.com")                               # and what is under it
     assert not await net_policy.admits(run, "registry.npmjs.org")
     assert len(run.remembered) == (how == "remembered")                                 # its use is counted
 
 
 @pytest.mark.parametrize("host", ["proxy.golang.org", "sum.golang.org"])
 async def test_the_go_relays_need_this_conversations_yes_as_before(execution_db, host):
-    await _user_says(CONV, f"use https://{host}")
-    await _setting("sandbox_allowed_sites", [host])
+    """v0.1.69: this conversation's yes, or the user's own word for it, as any site."""
     assert not await net_policy.admits(await _run(), host)
     async with execution_db() as db:
         await permission_store.add_grant(db, CONV, "", "network", f"network:{host}")
         await db.commit()
     assert await net_policy.admits(await _run(), host)
+    await _setting("sandbox_allowed_sites", [host])
+    run = await _run()
+    run.conversation_id = "another"
+    assert await net_policy.admits(run, host)
 
 
 NO = {"approved": False, "by": "mac"}
@@ -125,8 +130,7 @@ async def test_with_nobody_to_ask_an_earlier_no_of_the_conversation_still_counts
 
 @pytest.mark.parametrize("answer", [YES, None], ids=["yes", "nobody to ask"])
 async def test_it_names_only_what_an_install_or_a_clone_reads_from(execution_db, answer):
-    fetched = {"github.com", "registry.npmjs.org", "registry.yarnpkg.com", "crates.io", "rubygems.org",
-               "proxy.golang.org", "sum.golang.org"}
+    fetched = {"github.com", "api.github.com", "registry.npmjs.org", "registry.yarnpkg.com", "crates.io", "rubygems.org"}
     for host in [*UPLOADS, "zz.example"]:
         told = await _told([host], answer)
         assert (f"a command reaches {host} without this question" in told) is (host in fetched), host

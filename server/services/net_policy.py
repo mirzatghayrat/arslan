@@ -5,22 +5,26 @@ runs and bound to the process it was started for (`bind`): the proxy serves it o
 ends the run's connections with it (`end_run`). The proxy reads each connection's token and asks `admits` about the host
 it names, before its own checks (public addresses, the user's trusted devices), which still run as they did. A host is
 - `allow`: a package registry (`PACKAGE_HOSTS`; for a command Arslan can't read `UNREAD_HOSTS`), another host that
-  installs and builds read from (`DOWNLOAD_HOSTS`; for a command Arslan reads `READ_HOSTS` too), a site in Settings
-  (`sandbox_allowed_sites`), or one the user named in this conversation (`_named`): in their own words, or by a link they
-  pasted with nothing else (not a sub-session's brief, one stored before briefs were tagged too, nor a file's name);
+  installs and builds read from (`DOWNLOAD_HOSTS`; for a command Arslan reads `READ_HOSTS` too), each by its exact
+  name, a site in Settings (`sandbox_allowed_sites`), or one the user named in this conversation, or in the one a
+  sub-session was started from (`_and_above`; `_named`): in their own words, or by a link they pasted with nothing else
+  (not a sub-session's brief, one stored before briefs were tagged too, nor a file's name);
 - `outside_only`: seen in outside content this conversation read (recorded where that content is marked:
   `untrusted.mark_external`, `untrusted.carried`), or in any tool's result (`note_sites`) unless the model had typed it
   first (`note_used`), or in any other text the user pasted or brought back from a side chat (`_named` too, from the
   stored messages), and none of the above; and in a sub-session or a side chat, one its parent's conversation would
-  refuse now (`_above`);
-- `unknown`: anything else.
-Only `outside_only` is refused (403), unless the user allowed that host for this conversation (a `network:<host>` grant)
-or remembered it for every conversation (a `network:<host>` rule, v0.1.66: `remembered_sites`): a site that appears nowhere was steered by nothing (⓪Plan Q1, as mainstream agents judge it). An
-address is judged apart (`judge`). The command is told why (`refusal_note`), and the user is asked once whether
-commands in this conversation may reach the site (`offer`), or before the run for a site its text names (NET-b:
-`preflight`). The card after a run comes after verify's run too (Codex round 1, F8). Where it can't be asked or isn't answered, the Inbox lists it, and
-its "In this conversation" there stores what the card's would (`allow_from_inbox`, F7): not for a scheduled run's
-entry, since a run with nobody to ask reads no grant (S1).
+  refuse now for one of these (`_above`);
+- `unknown`: anything else, also a site the command's own text names.
+Only `allow` passes (v0.1.69; the user's decision of 2026-12-25). Any other site is refused (403), unless the user
+allowed it for this conversation (a `network:<host>` grant) or remembered it for every conversation (a `network:<host>`
+rule, v0.1.66: `remembered_sites`), each for the host asked about and what is under it (`_opens`). Before, an `unknown`
+one passed: a site that appears nowhere was steered by nothing. It was steered by code nobody had read: a project's
+script, a package's install script, the address a tool has built in. An address is judged apart (`judge`), and what the
+proxy refuses by its name alone is left to it (`_refused_anyway`). The command is told why (`refusal_note`), and the
+user is asked once whether commands in this conversation may reach the site (`offer`), or before the run for a site its
+text connects to (NET-b: `preflight`). The card after a run comes after verify's run too (Codex round 1, F8). Where it
+can't be asked or isn't answered, the Inbox lists it, and its "In this conversation" there stores what the card's would
+(`allow_from_inbox`, F7): not for a scheduled run's entry, since a run with nobody to ask reads no grant (S1).
 
 v0.1.69: what is allowed is allowed at the web ports (`WEB_PORTS`). At another port the same site asks (`port`): a yes, a
 rule, an entry in Settings and a refusal name it with that port (`at_port`), and each is for that port alone. A site the
@@ -55,9 +59,15 @@ Known limits:
   the tool output its history still replays (`untrusted.note_history`), whoever typed a site in it first. The report of a
   job that read no outside content is plain text in the history: a site only it still names is `unknown` after one. So is
   a site that only an unmarked note named, in a turn's block or by `recall`, until the note is shown again.
-- The sites in a skill are recorded as any other text's from this Mac, unless Arslan shipped it: a skill the user saved
-  himself, too, asks once in a conversation for each site it names.
-- A host spelled so that no reader sees a host ("evil dot example", base64) is `unknown`, so it passes.
+- The sites in a skill are recorded as any other text's from this Mac, unless Arslan shipped it: the card for a site in
+  a skill the user saved himself says, too, that only something read named it.
+- A download host is no wall: some publish figures about what was asked of them, so a program can hide a little text in
+  a download request; and the ones that take packages take whole files from a program that brings its own sign-in.
+- The proxy goes by the name a connection is opened for. What it names inside (its TLS hello, a Host header) is compared
+  for a command Arslan can't read, and for one it reads where the site is a built-in one (`held`); there a
+  hidden name passes (`sandbox_proxy._HIDDEN_NAME`), since Chromium's hello always carries that extension.
+- A host spelled so that no reader sees a host ("evil dot example", base64) is `unknown`: it asks, but the card can't
+  say that outside content named it.
 - A host shown only in a picture is `unknown` too, unless the model can't read pictures and this Mac read its text
   (an MCP tool's: model_step._images_to_text). The turn still counts as having read outside content.
 - Only JSON's escapes are undone: a bare host right after an escape in another syntax (%0A in a URL, a Python repr's
@@ -93,7 +103,7 @@ import secrets
 import string
 import unicodedata
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -111,13 +121,14 @@ if TYPE_CHECKING:
 #: github.com stays (⓪Plan Q2): a push already gets HR-2b's once-only push card, which nothing answers automatically, and
 #: the sandbox closes ~/.ssh and gh's credentials, so a command there can fetch but not sign in with a token of the home
 #: folder. With one kept in the project it can.
-#: v0.1.66 (#1104 review): package hosts that fetch from any origin a request names (Go's module proxy and checksum
-#: database relay `go get <any host>/…`), so a command Arslan can't read doesn't reach them unasked.
-UNREAD_RELAYS = frozenset({"proxy.golang.org", "sum.golang.org"})
+#: v0.1.69: by exact name, not their subdomains: upload.pypi.org, uploads.github.com and gist.github.com ask like any
+#: site. So do Go's module proxy and checksum database (`RELAYS`). The test for a host here: installs need it, it opens
+#: no connection of its own to a server the request names, and it takes no upload that somebody else can read without a
+#: sign-in.
 PACKAGE_HOSTS = frozenset({
     "pypi.org", "files.pythonhosted.org", "registry.npmjs.org", "registry.yarnpkg.com", "crates.io",
-    "static.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "github.com", "codeload.github.com",
-    "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
+    "static.crates.io", "index.crates.io", "rubygems.org", "index.rubygems.org", "github.com", "api.github.com",
+    "codeload.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
 #: v0.1.69: what stands in the place of `PACKAGE_HOSTS` and `READ_HOSTS` for a command Arslan can't read, where no push
 #: or publish card came first: these names alone, not their subdomains (upload.pypi.org), and `DOWNLOAD_HOSTS`. Each
 #: serves downloads and takes no package.
@@ -145,8 +156,8 @@ HOST_SOURCES = {
     "crates.io": "D: https://doc.rust-lang.org/cargo/reference/registry-web-api.html",
     "static.crates.io": "D: https://forge.rust-lang.org/infra/docs/cdn.html",
     "index.crates.io": "R: cargo build and cargo install",
-    "proxy.golang.org": "D: https://proxy.golang.org/", "sum.golang.org": "D: https://go.dev/ref/mod",
-    "rubygems.org": "R: gem and bundle", "github.com": "R: git, swift and cargo",
+    "rubygems.org": "R: gem and bundle", "index.rubygems.org": "R: bundle",
+    "github.com": "R: git, swift and cargo", "api.github.com": "R: cargo, for a git dependency",
     "codeload.github.com": _RUNNER_DOC, "objects.githubusercontent.com": _RUNNER_DOC,
     "release-assets.githubusercontent.com": _RUNNER_DOC,
     "raw.githubusercontent.com": "R: curl",
@@ -158,6 +169,19 @@ HOST_SOURCES = {
     "binaries.prisma.sh": "D: https://www.prisma.io/docs/orm/v6/reference/environment-variables-reference",
     "jsr.io": "R: deno add", "npm.jsr.io": "D: https://jsr.io/docs/npm-compatibility", "deno.land": "R: deno run",
 }
+
+#: v0.1.69: hosts that fetch from a server the request names. Never built in; the user's yes to one holds as to any
+#: site, and its card and its row in Settings say so (`KNOWN_FOR`).
+RELAYS = frozenset({"proxy.golang.org", "sum.golang.org"})
+#: Hosts where anybody can have a place of their own to receive what is sent.
+ANYBODYS = frozenset({"storage.googleapis.com"})
+#: Host → the sentence about it, by its key in card-purposes.json (`card`) and in Settings (`sandboxNet`).
+KNOWN_FOR = {**dict.fromkeys(RELAYS, "siteRelay"), **dict.fromkeys(ANYBODYS, "siteAnybody")}
+#: Hosts one tool always asks for together: a yes to one is a yes to all. Hugging Face's as its page gives them
+#: (https://huggingface.co/docs/hub/datasets-downloading).
+TOGETHER = (RELAYS, frozenset({
+    "huggingface.co", "cas-server.xethub.hf.co", "cas-server.xethub-eu.hf.co", "transfer.xethub.hf.co",
+    "transfer.xethub-eu.hf.co", "us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"}))
 
 #: The Public Suffix List as the `tld` package bundles it (a locked dependency: THIRD_PARTY_NOTICES.md): upstream's
 #: file at the commit its `// COMMIT:` line names, MPL-2.0. Codex round 1, F4: the whole list, not a short set kept
@@ -325,6 +349,16 @@ def normalize(text) -> str | None:
         except idna.IDNAError:
             return None
     return host if len(host) <= 253 and _NAME.fullmatch(host) else None
+
+
+def leading_zero(host: str) -> bool:
+    """v0.1.69: `host` is an address with a leading zero in it (`010.1.1.1`): one program reads that part as octal, the
+    next as decimal, so what is judged may be another address than the one connected to. A name never is
+    (`01.example.com`), nor an IPv6 group."""
+    from server.registry import net_pin
+    name = host.strip("[]").rstrip(".")
+    tail = name.rpartition(":")[2]
+    return bool(re.search(r"(?:^|\.)0\d", tail)) and ("." in tail or tail == name) and net_pin._is_ip_literal(tail)
 
 
 def _address_like(name: str | None) -> bool:
@@ -571,6 +605,38 @@ def _open_at(entries, port: int | None) -> set[str]:
     return {name for name, own in map(split_port, entries) if name is not None and own == wanted}
 
 
+def _together(name: str) -> frozenset[str]:
+    """The hosts asked for together with `name`, itself among them; empty: it is in no such group."""
+    return next((group for group in TOGETHER if name in group), frozenset())
+
+
+def _opens(entries, port: int | None, name: str) -> bool:
+    """Whether the user's `entries` (what they listed, remembered or typed, as `at_port` writes them) open `name` at
+    `port`: one of them is that host, one it stands under (`_covers`), or one always asked for together with it."""
+    hosts = _open_at(entries, port)
+    return _covers(hosts, name) or not hosts.isdisjoint(_together(name))
+
+
+def _yes_to(name: str) -> list[str]:
+    """The names a yes for this conversation may stand under that opens `name`, as refusals and grants name a site, the
+    exact one first: that host, each one it stands under within its own site (`_covers`), and those of its group."""
+    host, port = split_port(name) if split_folder(name)[1] is None else (None, None)
+    if host is None:
+        return [name]                                   # a folder's sign-in (`in_folder`), or no host: only itself
+    labels = host.split(".")
+    above = [parent for i in range(1, len(labels)) if _covers({parent := ".".join(labels[i:])}, host)]
+    return [at_port(one, port) for one in dict.fromkeys([host, *above, *sorted(_together(host))])]
+
+
+def _each_once(sites) -> list[str]:
+    """`sites` in order, without one that a yes to another of them opens too (`_yes_to`)."""
+    kept: list[str] = []
+    for site in dict.fromkeys(sites):
+        if not set(_yes_to(site)) & set(kept):
+            kept = [*(one for one in kept if site not in _yes_to(one)), site]
+    return kept
+
+
 #: What may be a port a text gives a host: digits after a colon, with nothing after them that would make them more.
 _PORT = re.compile(r":([0-9]{1,5})(?![\w:@-]|\.\w)")
 _BEFORE_PORT = re.compile(r"[^\s,;()<>'\"`]{1,300}$")
@@ -725,7 +791,7 @@ def outside_hosts(conversation_id: str | None) -> frozenset[str]:
 async def remembered_sites() -> list[str]:
     """v0.1.66 (remembered sites): the hosts the user said "Always" to on a site card (`network:<host>` rules), each
     as `normalize` writes it, read as the Sites list is (`_covers`), in every conversation, and with nobody to ask too
-    (as Settings › Sites already counts there: the design note). A rule that isn't a listable host counts for nothing.
+    (as Settings › What Arslan may do › Sites already counts there: the design note). A rule that isn't a listable host counts for nothing.
     Unreadable means none: the host is then judged without them."""
     return list(await _remembered_rules())
 
@@ -742,7 +808,8 @@ async def _remembered_rules() -> dict[str, int]:
         return {}
     out: dict[str, int] = {}
     for rule in rules:
-        host, port = split_port(rule.target.removeprefix("network:")) if rule.target.startswith("network:") else (None, None)
+        host, port = (split_port(rule.target.removeprefix("network:")) if rule.target.startswith("network:") else
+                      (None, None))
         if host is not None and listable(host):
             out.setdefault(at_port(host, port), rule.id)
     return out
@@ -962,6 +1029,39 @@ async def _quotable(db, conversation_id: str) -> list[tuple[int, str]]:
         ArslanMessage.display_content, ArslanMessage.content)).where(where).order_by(ArslanMessage.id.desc()))]
 
 
+async def _and_above(db, conversation_id: str | None) -> list[str]:
+    """This conversation, and where it is a sub-session the ones it was started from, nearest first: v0.1.69, a site the
+    user typed there counts in it as it does there. Their answers on cards don't (`approvals.SubSessionAsker`: a
+    parent's grants never answer for a sub-session). A chain that isn't whole counts this one alone. A side chat is
+    judged by itself."""
+    from server.db.models import ConversationContext
+    from server.services import sub_sessions
+    if not conversation_id or not conversation_id.startswith(sub_sessions.CHILD_PREFIX):
+        return [conversation_id] if conversation_id else []
+    row = await db.get(ConversationContext, conversation_id)
+    if row is None or row.kind != sub_sessions.SUB:
+        return [conversation_id]
+    chain, whole = await sub_sessions._chain(db, row)
+    above = [one.id for one in chain[1:] if not sub_sessions.is_deleted(one.id, one)]
+    return [conversation_id, *above] if whole and len(above) == len(chain) - 1 else [conversation_id]
+
+
+async def _opens_here(conversation_id: str | None, port: int | None, name: str) -> bool:
+    """Whether what the user typed in this conversation, or in one it was started from (`_and_above`), opens `name`."""
+    if not conversation_id:
+        return False
+    from server.db import session as db_session
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            conversations = await _and_above(db, conversation_id)
+    except Exception:  # noqa: BLE001 — fails closed: one that can't be read adds nothing
+        conversations = [conversation_id]
+    for one in conversations:
+        if _opens((await _named(one)).sites, port, name):
+            return True
+    return False
+
+
 async def _named(conversation_id: str | None) -> _Named:
     """What the user's messages in this conversation (role user) name (`_read`). Codex round 1, F3: never a
     sub-session's brief, the commander's words, framed or not (`sub_sessions.BRIEF_SOURCE`; a framed one also by SUB5b's
@@ -1029,12 +1129,10 @@ async def judge(host: str, conversation_id: str | None, *, turn_seen: bool = Fal
 
 
 #: v0.1.69: why the proxy let a command through to a site, kept beside the site in the record of what it reached
-#: (`Run.opened`): a built-in host; one the user named, listed, remembered or trusts; one a card's yes for this
-#: conversation opened; one nobody had approved, which passes unasked (so also where such a yes stood or the user
-#: trusts a device by that name, since neither is looked up for a site that passes): a count of the sites nobody had
-#: approved leaves out those the conversation has a yes for, which the ledger tells (`ApprovalEvent`, by conversation and
-#: target). For counting; nothing decides by it.
-FREE, HIS, GRANT, UNKNOWN = "free", "his", "grant", "unknown"
+#: (`Run.opened`): a built-in host; one the user named, listed, remembered or trusts, or whose publish, push or upload
+#: card they clicked; one a card's yes for this conversation opened. An older step may hold a fourth, "unknown": a site
+#: nobody had approved, which passed unasked before form D. For counting; nothing decides by it.
+FREE, HIS, GRANT = "free", "his", "grant"
 #: What a refusal rests on when it is for a text the user pasted alone (`_judged`); never why a site passed.
 PASTED = "pasted"
 
@@ -1044,18 +1142,17 @@ async def _judged(host: str, conversation_id: str | None, *, turn_seen: bool = F
                   port: int | None = None) -> tuple[str, int | None, str | None, bool]:
     """`judge`, and the remembered site's rule when that rule is what let it through (#1103 review P2: its use is
     counted): judged without the remembered sites first; one that covers it turns any other verdict into `allow`, and
-    is named only when that verdict was one the proxy refuses (`admits`). One that covers it at the web ports alone
-    leaves another port to ask for (`port`). Then what the verdict rests on (`FREE`, `HIS`, `UNKNOWN`, `PASTED`; None:
-    none of them), for the record alone. Last, whether without that rule it is refused for a text the user pasted alone,
-    which the card and the notes say."""
+    is named with it. One that covers it at the web ports alone leaves another port to ask for (`port`). Then what the
+    verdict rests on (`FREE`, `HIS`, `PASTED`; None: none of them), for the record alone. Last, whether without that rule
+    it is refused for a text the user pasted alone, which the card and the notes say."""
     verdict, by = await _judged_without_rules(host, conversation_id, turn_seen=turn_seen, unread=unread, asks=asks, port=port)
     name = normalize(host)
     if verdict != "allow" and name is not None:
         rules = sites if sites is not None else await _remembered_rules()
         for remembered, rule_id in rules.items():
-            if _covers(_open_at([remembered], port), name):
-                return "allow", rule_id if verdict != "unknown" or unread else None, HIS, by == PASTED
-        if at_port(name, port) != name and _covers(_open_at(rules, None), name) and not await _trusted_device(name):
+            if _opens([remembered], port, name):
+                return "allow", rule_id, HIS, by == PASTED
+        if at_port(name, port) != name and _opens(rules, None, name) and not await _trusted_device(name):
             return "port", None, None, False
     return verdict, None, by, by == PASTED
 
@@ -1069,8 +1166,7 @@ async def _judged_without_rules(host: str, conversation_id: str | None, *, turn_
         # v0.1.69: a port that isn't a web port. What the user listed or typed with that port opens it, and a device
         # they trust is trusted at every port; any other allowed site is open at the web ports alone. One nothing
         # allows is judged as at a web port.
-        if (_covers(_open_at(await _sites(), port), name)
-                or _covers(_open_at((await _named(conversation_id)).sites, port), name)):
+        if _opens(await _sites(), port, name) or await _opens_here(conversation_id, port, name):
             return "allow", HIS
         verdict, by = await _judged_without_rules(host, conversation_id, turn_seen=turn_seen, unread=unread, asks=asks,
                                                   below=below)
@@ -1078,23 +1174,10 @@ async def _judged_without_rules(host: str, conversation_id: str | None, *, turn_
     ip = _ip(name)
     if ip is not None and ip.is_loopback:
         return "allow", None                    # ⓪Plan's carve-out (a): the proxy's own check refuses it, as today
-    if name is not None and (name in DOWNLOAD_HOSTS or (
-            name in UNREAD_HOSTS if unread else name in READ_HOSTS or _covers(PACKAGE_HOSTS, name))):
+    if name in DOWNLOAD_HOSTS or name in (UNREAD_HOSTS if unread else PACKAGE_HOSTS | READ_HOSTS):
         return "allow", FREE                    # before the messages: a package's download waits for none of them
-    if name is not None and _covers(_open_at(await _sites(), None), name):
+    if name is not None and (_opens(await _sites(), None, name) or await _opens_here(conversation_id, None, name)):
         return "allow", HIS
-    named = await _named(conversation_id)
-    if name is not None and _covers(named.sites, name):
-        return "allow", HIS
-    # The user (2026-12-24): a site that stands in a text the user pasted is judged as one in outside content, an
-    # address too. It marks neither the turn nor the conversation.
-    read = _unapproved(name, conversation_id, turn_seen=turn_seen) == "outside_only"
-    pasted = named.pasted is None or (name is not None and _covers(named.pasted, name))
-    refused = "outside_only", None if read or named.pasted is None else PASTED
-    if not _address_like(name):
-        if not (read or pasted):
-            return await _above(name, conversation_id, asks, below)
-        return ("allow", HIS) if await _trusted_device(name) else refused
     # ⓪Plan (2026-11-14), the address rule: after outside content an address in any spelling (dotted, decimal, hex,
     # octal, short, IPv6, IPv4-mapped; and a name ending in a number, which some resolvers read as one) counts as
     # `outside_only` unless the user named that address or listed it. The named risk: the host record can't hold an
@@ -1102,12 +1185,30 @@ async def _judged_without_rules(host: str, conversation_id: str | None, *, turn_
     # carve-outs (Codex round 1, F6): loopback (a, above), and the devices the user trusted (b), which count as listed.
     # A LAN address is none: one the user didn't name, list or trust is refused here first, and the proxy's own check
     # (which refuses an untrusted one and offers its device card) runs only once it is allowed here.
-    # Before outside content an address is judged as today.
-    if ip is not None and await _trusted_device(name):
+    # v0.1.69: before outside content it is `unknown`, which asks too, but one that isn't public (`_refused_anyway`).
+    if name is not None and (ip is not None or not _address_like(name)) and await _trusted_device(name):
         return "allow", HIS
-    if not (read or pasted):
-        return await _above(host, conversation_id, asks, below)
-    return refused
+    # The user (2026-12-24): a site that stands in a text the user pasted is judged as one in outside content, an
+    # address too. It marks neither the turn nor the conversation.
+    named = await _named(conversation_id)
+    read = _unapproved(name, conversation_id, turn_seen=turn_seen) == "outside_only"
+    if read or named.pasted is None or (name is not None and _covers(named.pasted, name)):
+        return "outside_only", None if read or named.pasted is None else PASTED
+    return await _above(host, conversation_id, asks, below)
+
+
+def _refused_anyway(name: str | None) -> bool:
+    """Whether the proxy's own checks refuse `name` whatever the user answers, by its text alone (no lookup: a name
+    nobody approved is never asked of a resolver): a local name, or an address that isn't public. No card asks about it;
+    where it is a device, its own card does (`sandbox_proxy.offer`)."""
+    from server.registry import net_pin
+    if name is None:
+        return False
+    try:
+        net_pin._judge_proxied_name(f"https://{f'[{name}]' if ':' in name else name}/")
+    except (net_pin._BlockedHost, ValueError):
+        return True
+    return False
 
 
 def _unapproved(name: str | None, conversation_id: str | None, *, turn_seen: bool = False) -> str:
@@ -1119,8 +1220,9 @@ def _unapproved(name: str | None, conversation_id: str | None, *, turn_seen: boo
 
 async def _above(host: str, conversation_id: str | None, asks: bool, below: tuple[str, ...]) -> tuple[str, str | None]:
     """For a host nothing in this conversation speaks of. A sub-session (and a side chat) works from what its parent's
-    conversation holds, so a host that one would refuse now is refused here; one it wouldn't, or whose card was answered
-    with a yes there, stays `unknown`: naming a site in one conversation allows it in no other."""
+    conversation holds, so a host that one would refuse now for what it read, or for what the user pasted there, is
+    refused here for the same. One it wouldn't, or whose card was answered with a yes there, stays `unknown` and asks for
+    itself: only what the user typed above a sub-session opens a site in it, which was asked before this (`_opens_here`)."""
     from server.db import session as db_session
     from server.db.models import ConversationContext
     from server.services import sub_sessions
@@ -1130,11 +1232,34 @@ async def _above(host: str, conversation_id: str | None, asks: bool, below: tupl
     except Exception:  # noqa: BLE001 — fails closed: a parent that can't be read may refuse it
         return "outside_only", None
     if row is None or row.kind not in sub_sessions.UNDER or not row.parent_id or row.parent_id in below:
-        return "unknown", UNKNOWN
+        return "unknown", None
     verdict, by = await _judged_without_rules(host, row.parent_id, asks=asks, below=(*below, conversation_id))
     if verdict == "outside_only" and not (asks and await _grant(row.parent_id, normalize(host) or host.lower())):
         return verdict, by
-    return "unknown", UNKNOWN
+    return "unknown", None
+
+
+def outside(site: str, conversation_id: str | None = None, *, turn_seen: bool | None = None) -> bool:
+    """Whether only outside content named `site` (as a refusal names it) in this conversation (None: the one running).
+    `turn_seen`: the turn's mark as a run keeps it, for the proxy, whose own task has no turn."""
+    from server.orchestrator import untrusted
+    from server.services import tool_outputs
+    return _unapproved(split_port(site)[0], conversation_id or tool_outputs.conversation.get(),
+                       turn_seen=untrusted.external_seen() if turn_seen is None else turn_seen) == "outside_only"
+
+
+def _by_the_mark(site: str, conversation_id: str | None, *, unread: bool, mentioned: bool = False) -> bool:
+    """v0.1.69 (`permissions.Request.mark_only`): for a site a card is about to ask about, whether none would come
+    without the mark. Any site nobody approved asks, whatever was read. Left are the two that ask only once something
+    read named them: one the command only mentions (`mentioned`, a card before the run), and one the proxy's own checks
+    refuse (`_refused_anyway`), an address among them. Not where a tool's result that marks nothing had named it: that
+    asks with no mark too."""
+    if split_folder(site)[1] is not None:
+        return False
+    key, name = conversation_id or "", split_port(site)[0]
+    if not _address_like(name) and _told(key, name) and name not in _used.get(key, ()):
+        return False
+    return mentioned or (not unread and _refused_anyway(name))
 
 
 # ── the runs the proxy serves ────────────────────────────────────────────────
@@ -1154,7 +1279,7 @@ class Run:
     unread: bool = False
     #: v0.1.69: its work folder (`folder_signins`): where that holds a sign-in for a built-in site that takes uploads,
     #: the site is no built-in one for this run (`_signs_in`). `sends`: where the user clicked this command's own card,
-    #: the sites that card was about (`sent_to.sites`): that click opens them, by their exact names, to this run.
+    #: the sites that click opens (`command_gate._opened_by_the_click`), by their exact names, to this run.
     folder: Folder | None = None
     sends: frozenset[str] = frozenset()
     refused: list[str] = field(default_factory=list)       # what the proxy refused it, for its note and card
@@ -1241,11 +1366,11 @@ def record_of(records) -> list[dict]:
     """What a step keeps of the sites its command reached, by the records of its runs (`Run.opened`): each site once for
     each reason and kind of port, and no key where something isn't known. The program chooses the name, so only one that
     reads as a host is kept (`normalize`: 253 characters at most, of letters, digits, `-`, `_` and dots, or an address),
-    and `_OPENED_KEPT` of them, those nobody had approved first; of the others, for each reason and kind of port, how
+    and `_OPENED_KEPT` of them, those a card's yes opened first; of the others, for each reason and kind of port, how
     many they were (`more`)."""
     opened = set().union(*records)
     named = sorted((entry for entry in opened if normalize(entry[0]) == entry[0]),
-                   key=lambda entry: (entry[1] != UNKNOWN, *map(str, entry)))[:_OPENED_KEPT]
+                   key=lambda entry: (entry[1] != GRANT, *map(str, entry)))[:_OPENED_KEPT]
     others = Counter(entry[1:] for entry in opened.difference(named))
     kept = [("site", *entry) for entry in sorted(named, key=lambda entry: tuple(map(str, entry)))] + [
         ("more", count, *why) for why, count in sorted(others.items(), key=lambda item: tuple(map(str, item[0])))]
@@ -1290,54 +1415,61 @@ async def owns(run: Run, client, server) -> bool:
 
 
 async def admits(run: Run, host: str, port: int | None = None, *, why: list[str | None] | None = None,
-                 reachable: Callable[[], Awaitable[None]] | None = None) -> bool:
-    """The proxy's question for one connection of `run` to `host`: refused only when `host` is `outside_only` in its
-    conversation and no grant of that conversation lets it through; then it is kept on the run (`refused`).
-    v0.1.66 (loosening 2): for a command Arslan can't read (`run.unread`) an `unknown` host is refused the same way: a
-    send in a spelling the reader can't read reaches only download sites (`UNREAD_HOSTS`, `DOWNLOAD_HOSTS`) and sites
-    the user approved (`allow`: Settings › Sites, sites named in the conversation, remembered sites) or granted for this
-    conversation. A remembered site's use is counted where its rule decided (#1103 P2): for an unread run, an `unknown`
-    it allowed too.
+                 reachable: Callable[[bool], Awaitable[None]] | None = None) -> bool:
+    """The proxy's question for one connection of `run` to `host`: let through when the host is built in (for a command
+    Arslan can't read, `run.unread`, only a download host), the user approved it (`allow`: Settings › What Arslan may do › Sites, sites named
+    in the conversation, remembered sites), or this conversation has a yes for it; else refused, and kept on the run
+    (`refused`). A remembered site's use is counted where its rule decided (#1103 P2). A site that the user's click on
+    the command's own publish, push or upload card opened (`Run.sends`) passes.
     v0.1.69: at a `port` that isn't a web port an allowed site is refused too, and the run keeps, and its card names, the
-    site with the port (`at_port`). `reachable`, the proxy's own checks of the destination, comes before that refusal:
-    one it would refuse whatever the answer raises there, so no card asks for it.
+    site with the port (`at_port`). `reachable`, the proxy's own checks of the destination, comes before a refusal: one
+    it would refuse whatever the answer raises there, so no card asks for it. It looks the name up only for a site that
+    is allowed at the web ports.
     `why` is given what let it through (`FREE` and the rest), for the record."""
     if not run.judged:
         return True
     verdict, rule_id, by, pasted = await _judged(host, run.conversation_id, turn_seen=run.seen(), unread=run.unread,
                                                  asks=run.asks, sites=run.sites, port=port)
+    name = at_port(normalize(host) or host.lower(), port)
     if pasted:
-        run.pasted.add(at_port(normalize(host) or host.lower(), port))
-    if run.unread and verdict == "allow" and _covers(UNREAD_RELAYS, normalize(host) or host.lower()):
-        verdict, rule_id = "unknown", None   # #1104 review: a relay to any host a module path names, not for unread
-    if verdict != "outside_only" and (key := await _signs_in(run, normalize(host))) is not None:
+        run.pasted.add(name)
+    if name in run.sends:
+        verdict, rule_id, by = "allow", None, HIS
+    elif (key := await _signs_in(run, normalize(host))) is not None:
         listed, rule_id = await _his_to_open(run, normalize(host))
-        if not listed and verdict in ("allow", "unknown"):
-            return await _opened_or_refused(run, key, why)
-        if not listed and not await _opened_or_refused(run, key, None):
-            return False                        # its port is asked about next
+        if not listed and (verdict == "allow" or name == normalize(host)):
+            # one question at the web ports, whoever had named the site: its card says so (`_card`)
+            return await _opened_or_refused(run, key, why, reachable)
+        if not listed and not await _opened_or_refused(run, key, None, reachable):
+            return False                                                   # its port is asked about next
         by = HIS
     if rule_id is not None:
-        await _remembered_use(run, at_port(normalize(host) or host.lower(), port), rule_id)
-    if verdict == "allow" or (verdict == "unknown" and not run.unread):
+        await _remembered_use(run, name, rule_id)
+    if verdict == "allow" or (verdict == "unknown" and not run.unread and _refused_anyway(normalize(host))):
         if why is not None:
             why.append(by)
         return True
-    return await _opened_or_refused(run, at_port(normalize(host) or host.lower(), port), why,
-                                    reachable if verdict == "port" else None)
+    return await _opened_or_refused(run, name, why, reachable, look_up=verdict == "port")
 
 
 async def _opened_or_refused(run: Run, name: str, why: list[str | None] | None,
-                             reachable: Callable[[], Awaitable[None]] | None = None) -> bool:
+                             reachable: Callable[[bool], Awaitable[None]] | None = None, *,
+                             look_up: bool = False) -> bool:
     if run.asks and await _granted(run, name):
         if why is not None:
             why.append(GRANT)
         return True
-    if reachable is not None:
-        await reachable()
     if name not in run.refused and len(run.refused) < _REFUSED_KEPT:
-        run.refused.append(name)
+        if reachable is not None and (look_up or await _would_ask(run, name)):
+            await reachable(look_up)
+        if name not in run.refused:                     # not by another connection meanwhile
+            run.refused.append(name)
     return False
+
+
+async def _would_ask(run: Run, name: str) -> bool:
+    """Whether refusing `name` brings a card, or with nobody to ask an entry in the Inbox: not where a no stands."""
+    return not run.asks or not (await _still_to_ask([name], run.conversation_id))[1]
 
 
 # ── a sign-in in the work folder ─────────────────────────────────────────────
@@ -1381,7 +1513,7 @@ async def _signs_in(run: Run, name: str | None) -> str | None:
     if name is None:
         return None
     place = await folder.place(name)
-    if place is None or name in run.sends:
+    if place is None:
         return None
     key = in_folder(name, folder.root)
     if len(_places) >= _PLACES_KEPT and key not in _places:
@@ -1393,10 +1525,10 @@ async def _signs_in(run: Run, name: str | None) -> str | None:
 async def _his_to_open(run: Run, name: str) -> tuple[bool, int | None]:
     """Whether the user listed or remembered the site for every folder, and the remembered one's rule. Its name in what
     he typed isn't that: it says which site he means, not that a command may use a sign-in there."""
-    if _covers(await _sites(), name):
+    if _opens(await _sites(), None, name):
         return True, None
     rules = run.sites if run.sites is not None else await _remembered_rules()
-    return next(((True, rule_id) for site, rule_id in rules.items() if _covers([site], name)), (False, None))
+    return next(((True, rule_id) for site, rule_id in rules.items() if _opens([site], None, name)), (False, None))
 
 
 async def _granted(run: Run, name: str) -> bool:
@@ -1428,20 +1560,25 @@ async def _remembered_use(run: Run, name: str, rule_id: int) -> None:
 
 
 async def _grant(conversation_id: str | None, name: str):
-    """This conversation's `network:<name>` grant, or None (also when it can't be read: fails closed)."""
+    """This conversation's grant that opens `name`: for that site, one it stands under, or one of its group (`_yes_to`).
+    None also when it can't be read: fails closed."""
     from server.db import session as db_session
     from server.services import permission_store
     try:
         async with db_session.AsyncSessionLocal() as db:
-            return await permission_store.find_grant(db, conversation_id, None, "network", f"network:{name}")
+            for site in _yes_to(name):
+                if (grant := await permission_store.find_grant(db, conversation_id, None, "network", f"network:{site}")):
+                    return grant
+            return None
     except Exception:  # noqa: BLE001 — fails closed: a grant that can't be read lets nothing through
         return None
 
 
 # ── what the command and the user are told ───────────────────────────────────
 
-#: #1104 audit follow-up: why the proxy closed a connection of a command Arslan can't read to a site it allowed, by
-#: case, so the model reads which case happened instead of retrying blindly (`closed_note`).
+#: #1104 audit follow-up: why the proxy closed a connection of a command Arslan can't read to a site it allowed (since
+#: v0.1.69 also one of a command it reads, to a built-in site), by case, so the model reads which
+#: case happened instead of retrying blindly (`closed_note`).
 UNREAD_CLOSED: dict[str, str] = {
     "ech": "its TLS hello hid the site's name (Encrypted Client Hello or ESNI). Chromium-based browsers send ECH by "
            "default (possibly other TLS stacks too), so a browser a script starts is refused on every site until ECH "
@@ -1472,6 +1609,8 @@ DENIED_WHY: dict[str, str] = {
                "address only https:// on port 443 is carried, since only TLS proves where it really went; use https://",
     "local": "it is this Mac, the local network or a link-local address (by its name or by what it resolves to), "
              "which the sandbox keeps closed",
+    "leading_zero": "it is an address written with a leading zero, which one program reads as another address than the "
+                    "next; write it without",
 }
 
 
@@ -1480,7 +1619,7 @@ def note_denied(run: Run | None, host: str, case: str) -> None:
     once each, as `refused` is, for the run's note."""
     if run is None:
         return
-    entry = (normalize(host) or host.strip("[]").lower(), case)
+    entry = (None if case == "leading_zero" else normalize(host)) or host.strip("[]").lower(), case
     if entry not in run.denied and len(run.denied) < _REFUSED_KEPT:
         run.denied.append(entry)
 
@@ -1491,13 +1630,24 @@ def denied_note(denied) -> str:
                     for host, case in denied or ())
 
 
-def closed_note(closed) -> str:
-    """What a run's result says for each (host, case) the proxy closed (`note_closed`)."""
+def closed_note(closed, *, unread: bool = True) -> str:
+    """What a run's result says for each (host, case) the proxy closed (`note_closed`). `unread`: of a command Arslan
+    couldn't read."""
     if not closed:
         return ""
     return " ".join(f"The connection to {host} was closed: {UNREAD_CLOSED.get(case, UNREAD_CLOSED_OTHER)}." for host, case in closed) + (
         " Arslan couldn't read this command, so its connections must show the site they go to; retrying the same way "
-        "is closed again.")
+        "is closed again." if unread else
+        " That site is on Arslan's built-in list, so a connection to it must show that site's own name, whoever allowed "
+        "it; retrying the same way is closed again.")
+
+
+def held(run: Run, host: str, port: int = 443) -> bool:
+    """Whether a connection of `run` to `host` must show that site's own name: any of a command Arslan can't read, and
+    one to a built-in site, whatever let it through. Those share their servers with other people's sites, so the name is
+    all that tells which one it goes to. Not at a port that isn't a web port, where the user's yes may be for something
+    other than TLS (git over ssh)."""
+    return run.unread or (run.judged and port in WEB_PORTS and normalize(host) in HOST_SOURCES)
 
 
 def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, pasted=()) -> str:
@@ -1510,7 +1660,7 @@ def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, paste
     if asks is None:
         asks = permissions.current_asker() is not None
     settings = (" The user can allow it for this conversation." if asks else
-                " Nobody could be asked in this run; the user can add it in Settings › Sandbox › Sites.")
+                " Nobody could be asked in this run; the user can add it in Settings › What Arslan may do › Sites.")
 
     def then(host: str) -> str:
         return (settings if asks else
@@ -1532,13 +1682,15 @@ def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, paste
                                    if split_port(host)[1] is not None and host not in pasted else
                                     "it stands in text the user pasted or brought back, not in words they typed." if host in pasted else
                                    "after this conversation read outside content, only an address the user named or "
-                                   "listed is allowed." if _address_like(normalize(host)) else
+                                   "listed is allowed." if outside(host) and _address_like(normalize(host)) else
                                    "it was named only in something this conversation read (a page, a file or a "
-                                   "tool's output), not by the user.") + then(host) for host in hosts)
+                                   "tool's output), not by the user." if outside(host) else
+                                   "a command reaches only the sites the user named in a message, listed or allowed, and hosts that "
+                                   "installs read from, and this is none of them.") + then(host) for host in hosts)
 
 
 #: NET-b (net-design §12): what the user can do besides answering the card.
-SITES_HINT = "You can also add it in Settings › Sandbox › Sites."
+SITES_HINT = "You can also add it in Settings › What Arslan may do › Sites."
 
 
 def _in_sub_session() -> bool:
@@ -1549,11 +1701,11 @@ def _in_sub_session() -> bool:
 
 
 def request(host: str, command: str, *, before: bool = False, lang: str = "en", unread: bool = False,
-            sub: bool = False, mark_only: bool | None = None, port: bool = False, pasted: bool = False):
+            sub: bool = False, mark_only: bool | None = None, port: bool = False, outside: bool = False, pasted: bool = False):
     """The card for one site (`offer` after a refused run, `preflight` before one: `before`), and what a grant's use
     records: only what is known, the site and the command (none, for the Inbox's answer: `allow_from_inbox`), never
     what it would send (the proxy doesn't see it). NET-b (net-design §4, §12): what was blocked, why, what to do.
-    `port`: the site is allowed, and only its port asks.
+    `port`: the site is allowed, and only its port asks. `outside`: only outside content named it.
     ACM (SMART-8): its heading in `lang`, the user's (the web shows a `network` title as already in it); the model's
     texts name it in English. `pasted`: it stands in a text the user pasted, and in nothing this conversation read; the
     card says so in `lang`."""
@@ -1566,21 +1718,35 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en", 
             kind="network", target=f"network:{key}", conversation_only=True, mark_only=mark_only,
             title=card_purpose.heading("netConnect", lang, host=host),
             model_title=card_purpose.heading("netConnect", "en", host=host),
-            detail=f"{ran} tried to connect to {host}. The work folder {folder} {_holds(key)} a sign-in for that site"
+            detail=f"{ran} tried to connect to {host}. "
+                   + (f"{card_purpose._say(lang, 'card', 'netPasted', {})} " if pasted else
+                      "Only something this conversation read named that site (a page, a file or a tool's output), not you. "
+                      if outside else "") +
+                   f"The work folder {folder} {_holds(key)} a sign-in for that site"
                    + (f" ({place})" if place else "") + ". Your yes lets commands in this conversation do there "
                    "what that sign-in allows, publishing and pushing included, while they work in this folder. "
                    "Or keep the sign-in where commands can't read it: under your home folder, where the tool looks for "
-                   f"it, or in the keychain. Settings › Sandbox › Sites opens {host} for every folder.",
-            unseen_detail=f"{host} was refused: the work folder {_holds(key)} a sign-in for it. Move the sign-in to where "
-                          "commands can't read it, or add the site in Settings › Sandbox › Sites, which opens it for every folder."
+                   f"it, or in the keychain. Settings › What Arslan may do › Sites opens {host} for every folder.",
+            unseen_detail=f"{host} was refused: the work folder {_holds(key)} a sign-in for it"
+                          + (", and only text you pasted or brought back names it, not your own words" if pasted else
+                             ", and only a page, a file or a tool's output named it, not you" if outside else "") + ". Move the sign-in to where "
+                          "commands can't read it, or add the site in Settings › What Arslan may do › Sites, which opens it for every folder."
                           + (f" `{' '.join(command.split())[:50]}`" if command else ""))
     why = (f"{host}. The site is allowed, but only its web ports (80 and 443) are open without asking" if port else
            f"{host}, a site you haven't approved: Arslan can't fully read this command, so it may reach only sites you "
            "named, listed or remembered" if unread else host if pasted else
            f"the address {host}, which you didn't name, after this conversation read outside content"
-           if _address_like(normalize(host)) else
+           if outside and _address_like(normalize(host)) else
            f"{host}, a site named only in something this conversation read (a page, a file or a tool's output), not by "
-           "you")
+           "you" if outside else
+           f"{host}, a site you haven't named, listed or allowed")
+    name, own = split_port(host)
+    also = [at_port(one, own) for one in sorted(_together(name or "") - {name})]
+    covered = [*(["its subdomains"] if name is not None and listable(name) else []),
+               *([f"what is always asked for with it ({', '.join(also)})"] if also else [])]
+    covers = f" That covers {' and '.join(covered)} too." if covered else ""
+    known = KNOWN_FOR.get(name or "")
+    about = f" {card_purpose._say('en', 'card', known, {'host': host})}" if known else ""
     tried = "wants to send to" if before else "tried to send to"
     return permissions.Request(
         # #1103 CI: a sub-session's card stays in-this-conversation only (beta.1): it works from a brief the model
@@ -1589,18 +1755,21 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en", 
         always_label="" if sub else always_label(host, lang),
         title=card_purpose.heading("netConnect", lang, host=host),
         model_title=card_purpose.heading("netConnect", "en", host=host),
-        detail=f"{ran} {tried} {why}. " + (f"{card_purpose._say(lang, 'card', 'netPasted', {})} " if pasted else "") + f"Your answer decides whether commands may send data to {host}: in this "
+        detail=f"{ran} {tried} {why}.{about} " + (f"{card_purpose._say(lang, 'card', 'netPasted', {})} " if pasted else "")
+               + f"Your answer decides whether commands may send data to {host}: in this "
                "conversation" + (", or with Always in every conversation" if always_label(host) and not sub else "")
-               + f". {SITES_HINT}",
+               + f".{covers} {SITES_HINT}",
         # what the list of steps nobody could answer says of it (a scheduled run's outcome among them): short, since a
         # row keeps 500 characters for all the sites of one command
         unseen_detail=f"{host} was refused: " + (
             "only a site's web ports (80 and 443) are open without asking" if port else
             "Arslan can't fully read this command, so it reaches only sites you approved" if unread else
             "only text you pasted or brought back names it, not your own words" if pasted else
-            "you didn't name this address, and outside content had been read" if _address_like(normalize(host)) else
-            "only a page, a file or a tool's output named it, not you")
-            + f". Add it in Settings › Sandbox › Sites, or {'type' if pasted else 'name'} it yourself in a message in that conversation."
+            "you didn't name this address, and outside content had been read"
+            if outside and _address_like(normalize(host)) else
+            "only a page, a file or a tool's output named it, not you" if outside else
+            "only sites you listed, allowed or named in a message are open")
+            + f". Add it in Settings › What Arslan may do › Sites, or {'type' if pasted else 'name'} it yourself in a message in that conversation."
             + (f" `{' '.join(command.split())[:50]}`" if command else ""))
 
 
@@ -1608,9 +1777,9 @@ def always_label(host: str, lang: str = "en") -> str:
     """v0.1.66 (remembered sites): what the site card's "Always" says it grants (the card shows it after "Always:"),
     in plain words in the user's `lang`
     (`card_purpose`'s `card.netAlways`), or "" where it isn't offered: only for a host a list can name (`listable`:
-    never a public suffix, a bare TLD or an address). The card shows exactly when a host only outside content named,
-    the injection case, so the label names its whole reach: the site and its subdomains (`_covers`), every
-    conversation, until taken back. A non-ASCII name shows its punycode form too, the name the proxy matches. The host
+    never a public suffix, a bare TLD or an address). The card also shows for a host only outside content named, the
+    injection case, so the label names its reach: the site and its subdomains (`_covers`), every conversation, until
+    taken back; the hosts asked for together with it stand in the card's text (`request`). A non-ASCII name shows its punycode form too, the name the proxy matches. The host
     is cleaned as a name is and set in a bidi isolate (#1103 review P3), so a right-to-left label can't reorder the
     sentence around it."""
     from server.orchestrator import untrusted
@@ -1620,7 +1789,10 @@ def always_label(host: str, lang: str = "en") -> str:
         return ""
     shown = _unicode_name(name)
     text = untrusted.clean_name(at_port(shown, port) + (f" ({name})" if shown != name else ""), card_purpose.HEADING_PART_MAX)
-    return card_purpose._say(lang, "card", "netAlways", {"host": f"\u2068{text}\u2069"})
+    known = KNOWN_FOR.get(name)
+    return " ".join(filter(None, (
+        card_purpose._say(lang, "card", "netAlways", {"host": f"\u2068{text}\u2069"}),
+        known and card_purpose._say(lang, "card", known, {"host": f"\u2068{text}\u2069"}))))
 
 
 def _unicode_name(name: str) -> str:
@@ -1632,6 +1804,24 @@ def _unicode_name(name: str) -> str:
         return name
 
 
+def _addresses(command: str) -> Iterator[tuple[str, str, int | None]]:
+    """The scheme, host and port of each URL in a command's text, as `command_hosts` says; the host as written where it
+    is an address with a leading zero (`leading_zero`)."""
+    text = _host_text(command)
+    for match in _AFTER_SCHEME.finditer(text):
+        host = match.group(1).rstrip(".")           # a trailing dot names the same host (`normalize`)
+        name = normalize(host) if _ip(normalize(host)) is not None else normalize(_typed_name(host, url=True) or "")
+        if name is not None:
+            own = _PORT.match(text, match.end())
+            scheme = re.search(r"[a-z][a-z0-9.-]*$", text[:match.start()].lower())
+            yield (scheme[0] if scheme else "", host if leading_zero(host) else name,
+                   int(own.group(1)) if own else None)
+
+
+def _site(host: str, port: int | None) -> str:
+    return at_port(normalize(host), split_port(f"x.example:{port}")[1] if port is not None else None)
+
+
 def command_hosts(command: str) -> set[str]:
     """NET-b: the hosts a command's text names as a URL's host, for the gate's pre-flight (`preflight`), each as
     `normalize` writes it. Read as what the user typed is (`_typed_hosts`' URL reading), not as outside content
@@ -1640,55 +1830,152 @@ def command_hosts(command: str) -> set[str]:
     a bare name in a command is as often a file (`main.py`, `notes.md`: .py and .md are TLDs), which outside content
     names too. An address in a URL in any spelling counts (`curl http://1572395042/`), a bare number never (a version
     3.11.4 reads as one). What this misses the proxy still refuses, and NET-a's card follows the run (`offer`)."""
-    text, found = _host_text(command), set()
-    for match in _AFTER_SCHEME.finditer(text):
-        host = match.group(1).rstrip(".")           # a trailing dot names the same host (`normalize`)
-        name = normalize(host) if _ip(normalize(host)) is not None else normalize(_typed_name(host, url=True) or "")
-        if name is not None:
-            own = _PORT.match(text, match.end())
-            found.add(at_port(name, split_port(f"x.example:{own.group(1)}")[1] if own else None))
-    return found
+    return {_site(host, port) for _, host, port in _addresses(command)}
 
 
-async def preflight(command: str, conversation_id: str | None) -> dict:
-    """NET-b: before a sandboxed command runs (command_gate), NET-a's card up front for each host its
-    text names (`command_hosts`, with its port where that isn't a web port) that is `outside_only` here and not already allowed for this conversation, so a plain
-    `curl https://evil.example` asks before it runs instead of failing at the proxy. The proxy stays the enforcement:
-    this only asks earlier. {} when every such host is allowed. Else (a no, or with nobody to ask: a scheduled fire,
-    where no grant counts, S1, and the card is refused by policy and listed, as `offer`'s is) the command still runs,
-    without the grant (#949 review 1: a command that only mentions the URL, an `echo` or a commit message, must run;
-    a connection to the host is refused at the proxy): {"hosts": the hosts refused, "note": what the model is told}.
-    The tool loop doesn't ask again after the run for those hosts (`offer`)."""
+#: The programs that connect to the address in their own words, and git's verbs that do.
+_CONNECTS, _GIT_CONNECTS = frozenset({"curl", "wget"}), frozenset({"clone", "fetch", "pull", "push", "ls-remote"})
+
+
+def _connects_to(command: str) -> set[str]:
+    """The sites a line Arslan reads will connect to, by its plain words, as `command_hosts` names them. Any other
+    command that holds an address may only mention it (a commit message, a file it writes): its card follows the run."""
+    from server.services import shell_grammar
+    reading = shell_grammar.read(command)
+    return {host for program, *args in reading.commands if reading.understood
+            and (program in _CONNECTS or program == "git" and args and args[0] in _GIT_CONNECTS)
+            for word in args for host in command_hosts(word)}
+
+
+#: How long `only_https` waits for this Mac's DNS.
+_DNS_WAIT_S = 5
+
+
+async def only_https(scheme: str, host: str, port: int | None) -> bool:
+    """v0.1.69: whether the proxy carries a connection to `host` by https on port 443 alone and this one is another: this
+    Mac's DNS answers names with stand-in addresses (`net_pin._FakeIpOnlyHttps`). A yes to the site couldn't open it, so
+    no card asks. Read without looking `host` up: a name nobody approved is never asked of a resolver. A lookup that
+    fails or takes longer than `_DNS_WAIT_S` counts as ordinary DNS: the card comes, and nothing is let through by it."""
+    from server.registry import net_pin
+    name = normalize(host)
+    if (scheme == "https" and port in (None, 443)) or _address_like(name) or _refused_anyway(name) \
+            or await _trusted_device(name):
+        return False
+    try:
+        return await within(asyncio.to_thread(net_pin._fake_ip_dns), _DNS_WAIT_S)
+    except TimeoutError:
+        return False                                    # not known: it asks
+
+
+async def _none_can_open(command: str, sites: list[str]) -> set[str]:
+    """Those of `sites` that no yes would open, for every URL `command` names them by (`leading_zero`, `only_https`): the
+    proxy refuses them and its note says how to write them. A scheme other than http and https says nothing."""
+    by: dict[str, list[tuple[str, str, int | None]]] = {}
+    for scheme, host, port in _addresses(command):
+        if (site := _site(host, port)) in sites:
+            by.setdefault(site, []).append((scheme, host, port))
+    return {site for site, named in by.items()
+            if all([leading_zero(host) or scheme in ("http", "https") and await only_https(scheme, host, port)
+                    for scheme, host, port in named])}
+
+
+async def _said_no(conversation_id: str | None) -> set[str]:
+    """The sites the user answered no to in this conversation."""
+    from server.db import session as db_session
+    from server.services import permission_store
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            refused = await permission_store.refused_by_user(db, conversation_id, "network")
+    except Exception:  # noqa: BLE001 — not known: it asks again
+        return set()
+    return {target.removeprefix("network:") for target in refused}
+
+
+async def _still_to_ask(sites, conversation_id: str | None) -> tuple[list[str], list[str]]:
+    """`sites` in two: those to ask about, and those the user's no in this conversation stands for: a site asks once, and
+    a no to it is one to what its yes would have opened. They can still open one, by naming it or in Settings. A no to
+    the site itself isn't asked round by a sign-in in the folder, until they have named the site since."""
+    said_no = await _said_no(conversation_id) if sites else set()
+    stands = []
+    for site in dict.fromkeys(sites):
+        host, folder = split_folder(site)
+        if said_no & set(_yes_to(site)) or folder is not None and said_no & set(_yes_to(host)) \
+                and (await _judged(host, conversation_id, unread=True))[0] != "allow":
+            stands.append(site)
+    return [site for site in dict.fromkeys(sites) if site not in stands], stands
+
+
+def _no_stands(sites) -> str:
+    """What the model is told of sites that ask no second time."""
+    return (f"The user said no to {', '.join(split_folder(site)[0] for site in sites)} earlier in this conversation, "
+            "so they weren't asked again. They can still open a site "
+            + ("by naming it in a message or " if any(split_folder(site)[1] is None for site in sites) else "")
+            + "in Settings › What Arslan may do › Sites." if sites else "")
+
+
+async def preflight(command: str, conversation_id: str | None, *, clicked: frozenset[str] = frozenset(),
+                    folder: Path | None = None) -> dict:
+    """NET-b: before a sandboxed command runs (command_gate), NET-a's card up front for each host its text names
+    (`command_hosts`, with its port where that isn't a web port) that is `outside_only` here, and for one nobody
+    approved that it will connect to (`_connects_to`; v0.1.69), where it isn't already allowed for this conversation, so
+    a plain `curl https://evil.example` asks before it runs instead of failing at the proxy; not for one no yes would
+    open (`_none_can_open`), and not for one the work `folder` holds a sign-in for (or may, None: not known): the card
+    for that follows the run and is the only one. `clicked`: the sites the user's click on the command's own card
+    opened. The proxy stays the enforcement: this only asks earlier.
+    {} when every such host is allowed. Else (a no, or with nobody to ask: a scheduled fire, where no grant counts, S1,
+    and the card is refused by policy and listed, as `offer`'s is) the command still runs, without the grant (#949
+    review 1: a command that only mentions the URL, an `echo` or a commit message, must run; a connection to the host is
+    refused at the proxy): {"hosts": the hosts refused, "note": what the model is told}. The tool loop doesn't ask again
+    after the run for those hosts (`offer`)."""
     from server.orchestrator import untrusted
-    from server.services import background_jobs, permissions
+    from server.services import background_jobs, folder_signins, permissions
     asks, seen = permissions.current_asker() is not None, untrusted.external_seen()
-    judged = {site: await _judged(split_port(site)[0], conversation_id, turn_seen=seen, asks=asks, port=split_port(site)[1])
-              for site in sorted(command_hosts(command))}
-    due = [host for host, (verdict, *_) in judged.items() if verdict == "outside_only"
-           and not (asks and await _grant(conversation_id, host) is not None)][:3]
+    held_in = folder_signins.for_turn(folder)
+    connects, due, pasted = _connects_to(command) - clicked, [], set()
+    for site in sorted(command_hosts(command) - clicked):
+        host, port = split_port(site)
+        verdict, *_, his_paste = await _judged(host, conversation_id, turn_seen=seen, asks=asks, port=port)
+        if (verdict == "outside_only" or verdict == "unknown" and site in connects and not _refused_anyway(host)) \
+                and not (asks and await _grant(conversation_id, site) is not None) \
+                and (port is not None or await held_in.place(host) is None):
+            due.append(site)
+            if his_paste:
+                pasted.add(site)
     if not due:
         return {}
+    due, stands = await _still_to_ask(due, conversation_id) if asks else (due, [])
+    useless = await _none_can_open(command, due)
+    due = [site for site in due if site not in useless]
+    if not due and not stands:
+        return {}
+    if not due:
+        return {"hosts": stands, "note": f"{refusal_note(stands, asks=asks, pasted=pasted)} {_no_stands(stands)}"}
+    due = _each_once(due)[:3]
     decisions = await _card(due, command, permissions.Context(conversation_id,
-                                                              job_id=background_jobs._inside_job.get()), before=True)
+                                                              job_id=background_jobs._inside_job.get()), before=True,
+                            mentioned=frozenset(due) - connects)
     refused = next((decision for decision in decisions if not decision.allowed), None)
     if refused is None:
         return {}
     # With nobody to ask the decision's own text says the step "was not done": here the command runs, so it isn't used.
     said = f" {refused.model_text or 'The user did not allow it.'}" if asks else ""
-    names = ", ".join(due)
-    return {"hosts": due, "note": f"{refusal_note(due, asks=asks, pasted=[host for host in due if judged[host][3]])}{said} The command ran without it: any connection "
-                                  f"it makes to {names} is refused."}
+    names, due = ", ".join(due), [*due, *stands]
+    note = " ".join(filter(None, (f"{refusal_note(due, asks=asks, pasted=pasted)}{said}", _no_stands(stands))))
+    return {"hosts": due, "note": f"{note} The command ran without it: any connection it makes to {names} is refused."}
 
 
 async def offer(hosts, command: str, conversation_id: str | None, *, unread: bool = False) -> str:
     """NET-a's card after a run the proxy refused sites in: one card for up to three, "In this conversation" (one
-    `network:<host>` grant each), "Always" on the Mac where each is listable (a rule each, v0.1.66), or no. What the model is told of the answer. With nobody to ask (a
-    scheduled run) the card goes where every card goes there (Codex round 1, F7): refused by policy, with nothing
-    granted, and listed in the Inbox, which offers it no grant (S1: such a run reads none)."""
+    `network:<host>` grant each), "Always" on the Mac where each is listable (a rule each, v0.1.66), or no. What the
+    model is told of the answer. With nobody to ask (a scheduled run) the card goes where every card goes there (Codex
+    round 1, F7): refused by policy, with nothing granted, and listed in the Inbox, which offers it no grant (S1: such a
+    run reads none)."""
     from server.services import background_jobs, permissions
-    shown = list(dict.fromkeys(hosts))[:3]
+    shown, stands = (await _still_to_ask(hosts, conversation_id) if permissions.current_asker() is not None else
+                     (list(hosts), []))
+    shown = _each_once(shown)[:3]
     if not shown:
-        return ""
+        return _no_stands(stands)
     names = ", ".join(split_folder(site)[0] for site in shown)
     decisions = await _card(shown, command, permissions.Context(conversation_id,
                                                                 job_id=background_jobs._inside_job.get()), unread=unread)
@@ -1697,7 +1984,7 @@ async def offer(hosts, command: str, conversation_id: str | None, *, unread: boo
             refused.model_text or f"The user did not allow {names}.")
     if unread and (refused is None or refused.by == "policy"):
         said += await _without_the_question(shown, conversation_id)
-    return said
+    return " ".join(filter(None, (said, _no_stands(stands))))
 
 
 async def _without_the_question(hosts: list[str], conversation_id: str | None) -> str:
@@ -1705,42 +1992,39 @@ async def _without_the_question(hosts: list[str], conversation_id: str | None) -
     install, a build or a clone reads from (the own names of `PACKAGE_HOSTS` and `READ_HOSTS`, not an upload host under
     one; not jsr.io and deno.land, since no `deno` line is read), and never round a no: not
     told after a card that wasn't answered yes (`offer`), nor for a site the user refused in this conversation."""
-    from server.db import session as db_session
-    from server.services import permission_store
-    async with db_session.AsyncSessionLocal() as db:
-        refused = await permission_store.refused_by_user(db, conversation_id, "network")
+    refused = await _said_no(conversation_id)
     reached = (PACKAGE_HOSTS | READ_HOSTS) - {"jsr.io", "deno.land"}
-    names = ", ".join(host for host in hosts if host in reached and f"network:{host}" not in refused)
+    names = ", ".join(host for host in hosts if host in reached and host not in refused)
     return (" On a line of its own that Arslan can read, such as the install or the clone alone, a command reaches "
             f"{names} without this question." if names else "")
 
 
 async def _card(sites: list[str], command: str, context, *, before: bool = False, unread: bool = False,
-                judged: bool = True) -> list:
+                judged: bool = True, mentioned: frozenset[str] = frozenset()) -> list:
     """The card itself, asked before the run (`preflight`), after it (`offer`), or answered from the Inbox
-    (`allow_from_inbox`, for a card judged earlier: `judged` False)."""
+    (`allow_from_inbox`, for a card judged earlier: `judged` False). `mentioned`: the sites the command isn't seen to
+    connect to, which ask up front only where outside content, or a text the user pasted, named them."""
     from server.orchestrator import untrusted
     from server.services import card_purpose, permissions
     lang, names = await card_purpose.language(), ", ".join(split_folder(site)[0] for site in sites)
-    sub, asks = _in_sub_session(), permissions.current_asker() is not None
-    key, brought = context.conversation_id or "", (await _named(context.conversation_id)).pasted
-    seen = judged and untrusted.external_seen()                             # the turn's mark, as `preflight` asks it
-
-    async def one(site: str):
-        """Without the mark a site nothing allows is `unknown` (`_unapproved`), which only a command Arslan can't read is
-        refused (`admits`), unless a result that marks nothing named it, or a text the user pasted. A sign-in in the
-        folder asks with no mark too, and so does a port of an allowed site."""
-        folder = split_folder(site)[1]
-        host, port = split_port(site) if folder is None else (None, None)
-        name = host or site.lower()
-        verdict, *_, pasted = await _judged(host, context.conversation_id, turn_seen=seen, unread=unread, asks=asks,
-                                            port=port) if host else (None, False)
-        alone = verdict == "port"
-        told = not _address_like(name) and _told(key, name) and name not in _used.get(key, ())
-        also = pasted or alone or folder is not None or brought is None or _covers(brought, name)
-        return request(site, command, before=before, lang=lang, unread=unread, sub=sub, port=alone, pasted=pasted,
-                       mark_only=not (unread or told or also) if judged else None)
-    return await permissions.decide_many([await one(site) for site in sites],
+    sub, someone = _in_sub_session(), permissions.current_asker() is not None
+    brought = (await _named(context.conversation_id)).pasted
+    seen, asks = judged and untrusted.external_seen(), []                   # the turn's mark, as `preflight` asks it
+    for site in sites:
+        name, folder = split_folder(site)
+        host, port = split_port(site) if folder is None else (name, None)
+        # a folder's card says who named the site for a built-in one too, which a command Arslan reads isn't asked about
+        verdict, *_, pasted = await _judged(host, context.conversation_id, turn_seen=seen, asks=someone, port=port,
+                                            unread=unread or folder is not None) if host else (None, False)
+        alone = port is not None and verdict in ("port", "allow")
+        # a text the user pasted is there with no mark, and one that can't be read may be
+        his = pasted or brought is None or host is not None and _covers(brought, host)
+        mark = not (alone or his) and _by_the_mark(site, context.conversation_id, unread=unread, mentioned=site in mentioned)
+        asks.append(request(site, command, before=before, lang=lang, unread=unread, sub=sub, port=alone, pasted=pasted,
+                            mark_only=mark if judged else None,
+                            outside=(verdict == "outside_only" if folder is not None else
+                                     outside(site, context.conversation_id))))
+    return await permissions.decide_many(asks,
                                          context, title=card_purpose.heading("netConnect", lang, host=names),
                                          model_title=card_purpose.heading("netConnect", "en", host=names))
 

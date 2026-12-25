@@ -23,7 +23,8 @@ from tests.server.test_net_a_gate import _Cards, _dispatch, _Exec
 
 GITHUB, NPM, YARN, PYPI, CRATES, GEMS = ("github.com", "registry.npmjs.org", "registry.yarnpkg.com", "upload.pypi.org",
                                          "crates.io", "rubygems.org")
-UPLOADS = [GITHUB, NPM, YARN, PYPI, CRATES, GEMS]
+BUILT_IN = [GITHUB, NPM, YARN, CRATES, GEMS]                   # by name; the other asks whatever the folder holds
+UPLOADS = [*BUILT_IN, PYPI]
 FILL = "Zq7" * 14
 GH, FINE, NPM_, PY, CIO, GEM = (f"gh{'p'}_{FILL}", f"github{'_pat_'}{FILL}", f"np{'m_'}{FILL}", f"py{'pi-'}{FILL}", f"ci{'o'}{FILL}",
                                 f"ruby{'gems_'}{'a1' * 24}")
@@ -83,7 +84,7 @@ async def _command(folder: Path | None, conversation: str = CONV, *, asker=None,
             net_policy.end_run(run)
 
 
-async def _reached(run, hosts=UPLOADS) -> list[str]:
+async def _reached(run, hosts=BUILT_IN) -> list[str]:
     return [host for host in hosts if await net_policy.admits(run, host)]
 
 
@@ -91,13 +92,15 @@ async def _reached(run, hosts=UPLOADS) -> list[str]:
 
 def test_a_built_in_site_that_takes_uploads_has_a_row_and_a_download_host_has_none():
     only_downloads = {"static.crates.io", "files.pythonhosted.org", "codeload.github.com", "objects.githubusercontent.com",
-                      "release-assets.githubusercontent.com", "proxy.golang.org", "sum.golang.org"}
-    only_downloads |= {"fonts.googleapis.com", "fonts.gstatic.com", "deno.land"}
+                      "release-assets.githubusercontent.com", "index.crates.io", "fonts.googleapis.com", "fonts.gstatic.com",
+                      "deno.land"}
     rows = {host for site in folder_signins.SITES for host in site.hosts}
-    assert net_policy.PACKAGE_HOSTS | net_policy.READ_HOSTS == rows | only_downloads   # a new host goes to one side or the other
+    under_one = {"api.github.com", "index.rubygems.org"}
+    # a new host goes to one side or the other
+    assert net_policy.PACKAGE_HOSTS | net_policy.READ_HOSTS == rows | under_one | only_downloads
     for host in only_downloads | net_policy.UNREAD_HOSTS | net_policy.DOWNLOAD_HOSTS:
         assert folder_signins.site_of(host) is None, host
-    for host in [*UPLOADS, "jsr.io", "api.github.com", "uploads.github.com", "gist.github.com", "test.pypi.org"]:
+    for host in [*UPLOADS, "jsr.io", "api.github.com", "uploads.github.com", "gist.github.com", "test.pypi.org", *under_one]:
         assert folder_signins.site_of(host) is not None, host
 
 
@@ -280,7 +283,7 @@ def test_the_home_folder_itself_is_never_walked_and_counts(home, monkeypatch):
 
 async def test_a_folder_with_none_asks_nothing_and_a_download_never_looks(execution_db, work, monkeypatch):
     async with _command(work) as run:
-        assert await _reached(run) == UPLOADS and run.refused == []
+        assert await _reached(run) == BUILT_IN and run.refused == []
     _write(work, ".env", f"GITHUB_TOKEN={PLAIN}\n")
     monkeypatch.setattr(folder_signins, "look", lambda *a: pytest.fail("looked"))
     async with _command(work) as run:
@@ -292,7 +295,7 @@ async def test_the_site_asks_its_card_names_the_place_and_the_yes_is_for_this_fo
     _write(work, "packages/api/.env", f"PORT=1\nGITHUB_TOKEN={PLAIN}\n")
     asker = _Answers(YES)
     async with _command(work, asker=asker) as run:
-        assert await _reached(run) == [host for host in UPLOADS if host != GITHUB]
+        assert await _reached(run) == [host for host in BUILT_IN if host != GITHUB]
         assert not await net_policy.admits(run, "api.github.com")
         assert run.refused == [f"{GITHUB} in {work}", f"api.github.com in {work}"]
         note = net_policy.refusal_note(run.refused)
@@ -438,6 +441,7 @@ async def test_a_registry_that_changes_after_the_click_isnt_opened(execution_db,
     ("twine upload $X", set()), ("twine upload *", set()),
     ("twine upload dist/*", {PYPI}), ("uv publish", {PYPI}), ("gem push a.gem", {GEMS}), ("npm run release", set()),
     (f"curl -T a.zip -e https://{NPM} https://uploads.github.com/a && curl https://github.com/x", {"uploads.github.com"}),
+    ("curl -T a.zip https://up.example:8443/a", {"up.example:8443"}),
     ("curl -T a.zip https://$WHERE/a", set()), ("cd $WHERE && npm publish", set()), ("cd lib && npm publish", {NPM}),
     ("gh pr create --fill", set()), ("npm publish; eval $X", set())])
 def test_the_sites_a_commands_own_card_is_about(work, command, sites):
@@ -594,12 +598,12 @@ async def test_with_nobody_to_ask_it_is_refused_with_both_ways_out(execution_db,
         assert not await net_policy.admits(run, NPM)
         note = net_policy.refusal_note(run.refused)
         await net_policy.offer(run.refused, run.command, CONV)
-    assert "Settings › Sandbox › Sites" in note and "move the sign-in" in note
+    assert "Settings › What Arslan may do › Sites" in note and "move the sign-in" in note
     assert "in a message" not in note                                   # naming the site isn't a way here
     async with execution_db() as db:
         [row] = await permission_store.recent(db)
     assert row.detail == (f"{NPM} was refused: the work folder holds a sign-in for it. Move the sign-in to where commands "
-                          "can't read it, or add the site in Settings › Sandbox › Sites, which opens it for every folder. "
+                          "can't read it, or add the site in Settings › What Arslan may do › Sites, which opens it for every folder. "
                           "`npm run release`")
     assert row.kind == "network" and net_policy.listed_sites(row.kind, row.target) == [f"{NPM} in {work}"]
 
@@ -632,7 +636,7 @@ async def test_the_folder_is_looked_at_once_a_turn_and_an_error_counts(execution
     async with _turn(CONV):
         for _ in range(2):
             async with _command(work, turn=False) as run:
-                assert all(await asyncio.gather(*(net_policy.admits(run, host) for host in UPLOADS * 5)))
+                assert all(await asyncio.gather(*(net_policy.admits(run, host) for host in BUILT_IN * 5)))
         assert len(looks) == 1 and looks[0] is not threading.main_thread()
     monkeypatch.setattr(folder_signins, "look", lambda *a: 1 / 0)
     async with _command(work) as run:
@@ -671,7 +675,7 @@ async def test_a_folder_that_takes_too_long_asks_until_it_is_looked_through(exec
             let_go.set()
         await run.folder._look
         async with _command(work, turn=False) as run:
-            assert await _reached(run) == [host for host in UPLOADS if not (held and host in (NPM, YARN))]
+            assert await _reached(run) == [host for host in BUILT_IN if not (held and host in (NPM, YARN))]
             await net_policy.offer(run.refused[:1], run.command, CONV) if run.refused else None
     cards = [card["detail"] for card in asker.frames]
     assert "may hold a sign-in for that site (it took too long to look through)" in cards[0] and "may hold" in note

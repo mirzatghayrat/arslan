@@ -76,6 +76,18 @@ function parseSites(raw: unknown): string[] {
   }
 }
 
+/** The sites of `net_policy.KNOWN_FOR`, each with what the user should know of it (its card says the same). */
+const KNOWN_FOR: Record<string, string> = {
+  'proxy.golang.org': 'sandboxNet.siteRelay', 'sum.golang.org': 'sandboxNet.siteRelay',
+  'storage.googleapis.com': 'sandboxNet.siteAnybody',
+};
+
+function KnownFor({ site }: { site: string }) {
+  const { t } = useTranslation();
+  const key = KNOWN_FOR[site.replace(/:\d+$/, '')];
+  return key ? <span data-testid="site-known-for" className="ml-1.5 text-subtle-foreground">{t(key)}</span> : null;
+}
+
 function AllowedSites() {
   const { t } = useTranslation();
   const [sites, setSites] = useState<string[] | null>(null);
@@ -141,6 +153,7 @@ function AllowedSites() {
             <li key={site} data-testid="allowed-site"
               className="flex min-w-0 items-center gap-2.5 rounded-lg border border-border px-2.5 py-1.5 text-[12px]">
               <span className="min-w-0 truncate font-medium text-foreground">{site}</span>
+              <KnownFor site={site} />
               <span className="flex-1" />
               <button type="button" data-testid={`allowed-site-remove-${site}`} disabled={busy || !loaded}
                 onClick={() => void save(sites.filter((s) => s !== site), site)}
@@ -158,7 +171,7 @@ function AllowedSites() {
             {remembered.map((site) => (
               <li key={site} data-testid="remembered-site" title={isolate(site)}
                 className="min-w-0 truncate rounded-lg border border-dashed border-border px-2.5 py-1.5 text-[12px] text-foreground">
-                {site}
+                {site}<KnownFor site={site} />
               </li>
             ))}
           </ul>

@@ -188,12 +188,12 @@ async def test_with_nobody_to_ask_it_is_refused_and_listed_and_settings_is_the_w
         assert not await net_policy.admits(run, "github.com", 8443)
         note = net_policy.refusal_note(run.refused)
         await net_policy.offer(run.refused, "git push", CONV)
-    assert "github.com:8443" in note and "Settings › Sandbox › Sites" in note
+    assert "github.com:8443" in note and "Settings › What Arslan may do › Sites" in note
     async with execution_db() as db:
         [row] = await permission_store.recent(db)
     assert net_policy.listed_sites(row.kind, row.target) == ["github.com:8443"]
     assert row.detail == ("github.com:8443 was refused: only a site's web ports (80 and 443) are open without asking. Add "
-                          "it in Settings › Sandbox › Sites, or name it yourself in a message in that conversation. "
+                          "it in Settings › What Arslan may do › Sites, or name it yourself in a message in that conversation. "
                           "`git push`")
     await _setting("sandbox_allowed_sites", ["github.com:8443"])
     async with _run() as run:

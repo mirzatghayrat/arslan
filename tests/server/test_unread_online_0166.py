@@ -13,6 +13,7 @@ from server.orchestrator import command_gate
 from server.services import net_policy, permission_store, terminal_exec
 from server.services import terminal_policy as tp
 from tests.server import test_s2a3_wire as wire
+from tests.server.sbx.test_net_a_proxy import _user_says
 from tests.server.test_s2a3_wire import STAND_IN, WHY, _cards, _gate, unread  # noqa: F401  (a fixture)
 
 
@@ -107,7 +108,7 @@ async def test_an_unread_run_reaches_a_listed_site_and_is_refused_an_unknown_one
     assert await net_policy.admits(run, "api.mine.example")
     assert not await net_policy.admits(run, "unknown.example") and run.refused == ["unknown.example"]
     read = await _run(unread_run=False)
-    assert await net_policy.admits(read, "unknown.example")                      # a read command: as before
+    assert not await net_policy.admits(read, "unknown.example")                  # v0.1.69: nor does a read command
 
 
 async def test_this_conversations_grant_lets_an_unread_run_through(execution_db):
@@ -206,7 +207,8 @@ async def test_an_unread_run_is_refused_an_outside_only_host_too(execution_db):
 
 @pytest.mark.parametrize("host", ["proxy.golang.org", "sum.golang.org"])
 async def test_the_go_relays_are_package_hosts_but_not_for_an_unread_run(execution_db, host):
-    assert await net_policy.admits(await _run(unread_run=False), host)
+    """v0.1.69: nor for one Arslan reads."""
+    assert not await net_policy.admits(await _run(unread_run=False), host)
     assert not await net_policy.admits(await _run(unread_run=True), host)
 
 
@@ -218,8 +220,10 @@ def test_an_unread_runs_refusal_says_why_without_blaming_outside_content():
 
 
 @pytest.mark.parametrize("unread_online", [True, False])
-async def test_the_card_after_the_run_is_told_it_was_unread(execution_db, unread, monkeypatch, unread_online):  # noqa: F811
-    """The tool loop hands `unread=` to `offer`, so the card after the run says why (`request(unread=)`)."""
+async def test_the_card_after_the_run_is_told_it_was_unread(unread, monkeypatch, unread_online, execution_db):  # noqa: F811
+    """The tool loop hands `unread=` to `offer`, so the card after the run says why (`request(unread=)`). The user named
+    the site, so the command that is read asks nothing before it runs (v0.1.69)."""
+    await _user_says("c1", "look at zz.example")
     seen = []
 
     async def offer(hosts, command, conversation_id, *, unread=False):

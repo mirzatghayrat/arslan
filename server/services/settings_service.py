@@ -53,7 +53,7 @@ _PLAIN_KEYS = (
                # only by trusted_devices (the Settings list and a card's answer), never by PUT /settings.
                "sandbox_trusted_devices",
                # NET-a (v0.1.64): the sites every sandboxed command may reach, a JSON list of hosts (default empty),
-               # checked and kept in one spelling when PUT /settings saves it (SettingsIn). NET-b: Settings › Sandbox › Sites edits it (SandboxNetworkPanel).
+               # checked and kept in one spelling when PUT /settings saves it (SettingsIn). NET-b: Settings › What Arslan may do › Sites edits it (SandboxNetworkPanel).
                "sandbox_allowed_sites",
                "voice_input_locale", "voice_mode", "voice_endpoint_silence_ms",
                # v0.1.66 (7): seconds a tool may run when it declares no limit of its own (default 20; 10-120).

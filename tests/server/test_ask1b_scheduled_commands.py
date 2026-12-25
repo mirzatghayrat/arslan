@@ -37,7 +37,7 @@ from server.db.models import Base, ScheduledTask, ScheduledTaskRun, Setting
 from server.orchestrator import arslan as arslan_mod
 from server.orchestrator import command_gate, tool_loop, untrusted
 from server.orchestrator.turn_state import ToolTurn
-from server.registry import executors
+from server.registry import executors, net_pin
 from server.services import (command_sandbox, net_policy, permission_store, permissions, settings_service, storage_boot,
                              terminal_exec)
 from tests.server.sbx.test_net_a_proxy import _online, origin  # noqa: F401  (the stand-in server, a fixture)
@@ -55,6 +55,7 @@ def _fresh(execution_db, monkeypatch, tmp_path):
     net_policy._reset_for_tests()                                         # NET-a: the sites outside content named
     monkeypatch.setenv("ARSLAN_DEFAULT_WORKSPACE", str(tmp_path / "Arslan"))
     monkeypatch.setattr(command_sandbox, "available", lambda: True)       # as on a Mac; nothing really runs here
+    monkeypatch.setattr(net_pin, "_fake_ip_dns", lambda: False)           # ordinary DNS, whatever this Mac's is
     yield
     net_policy._reset_for_tests()
 
@@ -195,11 +196,13 @@ async def test_with_net_a_a_fires_harmless_command_runs_offline_after_outside_co
 async def test_with_net_a_a_fires_network_command_after_outside_content_runs_offline_and_is_told(
         judged, tmp_path, seen):
     """The ruling's case: a command that reaches the network, after outside content, runs offline with the note that
-    says why (S2a-1's nobody-to-ask path), no card and no row. Clean, it runs online, judged at the proxy."""
+    says why (S2a-1's nobody-to-ask path), no card and no row. Clean, it runs online, judged at the proxy; a site the
+    user hasn't approved is refused and listed (v0.1.69)."""
     out = await _fire("curl -s https://example.org/", seen=seen)
     assert judged == [("curl -s https://example.org/", True, seen, _own(tmp_path))]
     assert [token[1:] for token in judged.tokens] == ([] if seen else [(False, False, True)])
-    assert out.get("ok") is not False and await _rows() == []
+    assert out.get("ok") is not False and [(row.kind, row.target, row.decided_by, row.decision) for row in await _rows()] == (
+        [] if seen else [("network", "network:example.org", "policy", "deny")])
     assert ("ran without network" in json.dumps(out)) is seen, out
 
 
@@ -628,14 +631,15 @@ def started(monkeypatch):
 
 @pytest.mark.skipif(shutil.which("curl") is None, reason="no curl on this machine")
 @pytest.mark.parametrize("source", ["a page its turn read", "its prompt, after outside content", "its prompt, clean"])
-async def test_a_fires_command_after_outside_content_runs_offline_and_a_clean_fire_reaches_the_site(
+async def test_a_fires_command_after_outside_content_runs_offline_and_a_clean_one_reaches_an_approved_site(
         api, origin, monkeypatch, started, source):  # noqa: F811 (the fixtures imported above)
     """NET-a through ASK1-b's fire: scheduler._fire, the real executor, terminal_exec and LocalProxy (only
     seatbelt's wrapper is stood in), nobody to ask. After outside content (a page the fire's own turn read, or the
     prompt of a task written after outside content) the command runs offline (⓪Plan's ruling, as ASK1-b decided): no
     proxy token, the site never reached, no refusal at the proxy, no row, nothing in the Inbox, the task not waiting on
     the user, and the model told it ran without network. The grant for that site a chat in this conversation stored
-    changes nothing. A clean task's prompt names the same site: the command runs online and reaches it."""
+    changes nothing. A clean task's prompt names the same site: the command runs online. v0.1.69: the prompt isn't the
+    user's word for the site, so it is refused and listed by name, and reached once the user has it in Settings."""
     from server.services import scheduler
     port, got = origin
     async with db_session.AsyncSessionLocal() as db:
@@ -656,11 +660,19 @@ async def test_a_fires_command_after_outside_content_runs_offline_and_a_clean_fi
     async with db_session.AsyncSessionLocal() as db:
         waiting = (await progress.waiting_on_user(db)).scheduled
     told = model.inputs[-1]                                                  # what the model read after the run
-    assert listed == [] and waiting == set() and [r for r in await _rows() if r.kind == "network"] == []
     if source == "its prompt, clean":
-        assert len(got) == 1 and got[0].startswith(b"GET /in "), got        # reached: unknown, it passes
-        assert started == [CURL] and "ran without network" not in told
+        assert got == [] and started == [CURL] and "ran without network" not in told
+        assert [entry["site_names"] for entry in listed] == [[SITE]] and waiting == {task.id}
+        assert f"{SITE} was refused" in told and "the user can add it in Settings" in told
+        async with db_session.AsyncSessionLocal() as db:
+            await settings_service._set_raw(db, "sandbox_allowed_sites", json.dumps([SITE]))
+            await db.commit()
+        monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _Steps(("run_command", {"command": CURL})))
+        async with _online(monkeypatch, port):
+            await scheduler._fire(task)
+        assert len(got) == 1 and got[0].startswith(b"GET /in "), got
         return
+    assert listed == [] and waiting == set() and [r for r in await _rows() if r.kind == "network"] == []
     assert got == [] and started == [], (got, started)                       # offline: no token, never reached
     assert "ran without network" in told and "was refused" not in told, told
 
