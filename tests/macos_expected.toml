@@ -188,6 +188,12 @@ markers = 2
 cases = 2
 xfail = 0
 
+# The protected places at home under the real commands profile: held each, opened by the click by its own name only.
+["server/sbx/test_protected_places_kernel.py"]
+markers = 15
+cases = 33
+xfail = 0
+
 # #1263 (v0.1.66-beta.3): a run's temp folder stays while a leftover that left its group (setsid, a double fork) is
 # alive, at the run's end and at the next start (4 + 4 cases: the hold alone and TMPDIR alone), at a command's end
 # outside any run, a run with nothing left still removes it, and `nohup` keeps it by its group. #1286 review: a `/bin/sh`
@@ -958,10 +964,4 @@ xfail = 0
 ["server/test_write_no_links.py"]
 markers = 1
 cases = 1
-xfail = 0
-
-# The protected places at home under the real commands profile: held each, opened by the click by its own name only.
-["server/sbx/test_protected_places_kernel.py"]
-markers = 15
-cases = 33
 xfail = 0
