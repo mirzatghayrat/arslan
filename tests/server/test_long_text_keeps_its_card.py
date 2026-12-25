@@ -1,6 +1,7 @@
 """A line Arslan doesn't understand still asks for what it names. A long text (a README, a commit message), an apostrophe in
 a comment, or a step whose program Arslan can't place doesn't hide the rest of the line; and a text that only talks
 about a command asks nothing new. Text only: nothing here is run."""
+import ast
 import json
 import re
 import time
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from server.orchestrator import command_gate
-from server.services import permissions, shell_text, terminal_policy as tp
+from server.services import permissions, shell_copy, shell_text, terminal_policy as tp
 
 #: One ordinary command for each rule that asks by name, and the publishes that can work inside the sandbox.
 COMMANDS = {
@@ -349,12 +350,12 @@ def test_ordinary_lines_ask_as_before():
     ("sh -c 'a\nb'", "sh -c 'a\nb'"), ("echo 'a\nb'", "echo ''"),
     ("sh $'a\\'b' $'c\\\\' d", "sh 'ab' 'c\\\\' d"), ("echo \"a\nb\"", 'echo ""'), ("sh -c \"a\nb\"", 'sh -c "a\nb"')])
 def test_the_copy_itself(text, copy):
-    assert " ".join(shell_text.without_data(text).split()) == " ".join(copy.split())
+    assert " ".join(shell_copy.without_data(text).split()) == " ".join(copy.split())
 
 
 def test_the_copy_has_no_long_blank_run_and_loses_nothing_that_never_closes():
-    assert shell_text.without_data("a   b\n" + "# c\n" * 20 + "d") == "a b\nd"
-    assert shell_text.without_data('a "b $(c (d') == 'a "b $X"\n(c (d)\n)'
+    assert shell_copy.without_data("a   b\n" + "# c\n" * 20 + "d") == "a b\nd"
+    assert shell_copy.without_data('a "b $(c (d') == 'a "b $X"\n(c (d)\n)'
 
 
 @pytest.mark.parametrize("unit", ["<<A ", "cat <<A\nA\n", "cat <<A\n", "$(", '"$(', "`", "'a\n' ", "(", "a='", "\\`", "# '\n", "cat > r <<A\nA\nr\n",
@@ -362,7 +363,7 @@ def test_the_copy_has_no_long_blank_run_and_loses_nothing_that_never_closes():
 def test_the_copy_is_quick(unit):
     line = (unit * 8000)[:tp.MAX_COMMAND_CHARS]
     started = time.perf_counter()
-    shell_text.without_data(line)
+    shell_copy.without_data(line)
     assert time.perf_counter() - started < 1.5
 
 
@@ -373,3 +374,21 @@ def test_no_text_makes_the_whole_reading_slow(unit):
     started = time.perf_counter()
     tp.ask_rules(line)
     assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize("command, rule", [("git push", "git-push"), ("npm publish", "publish"), ("rm -rf ~/x", "delete-outside")])
+def test_where_the_copy_is_past_a_limit_too_each_command_in_it_is_read(command, rule):
+    line = "./tool '" + "`a` " * 20 + f"'\n./build.sh && {command}"      # no program known to take that text as data
+    assert shell_text.too_complex(shell_copy.without_data(line))
+    assert tp.ask_rules(line) == {rule, tp.UNREADABLE}
+
+
+def test_the_copy_only_ever_adds_a_reason_to_ask():
+    """One place uses it, the one that looks for a named rule once more."""
+    root = Path(__file__).parents[2]
+    files = [f for top in ("server", "arslan", "scripts") for f in (root / top).rglob("*.py") if "shell_copy" in f.read_text(encoding="utf-8")]
+    assert files == [root / "server/services/terminal_policy.py"]
+    tree = ast.parse(files[0].read_text(encoding="utf-8"))
+    uses = lambda node: sum(isinstance(n, ast.Name) and n.id == "shell_copy" for n in ast.walk(node))  # noqa: E731
+    assert uses(tree) == 2 == uses(next(n for n in tree.body if getattr(n, "name", "") == "_ask_found"))
+    assert not [a for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names if n.module.endswith("shell_copy") or a.asname]
