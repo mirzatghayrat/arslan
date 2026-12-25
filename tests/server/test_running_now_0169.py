@@ -147,6 +147,14 @@ async def _until(check, within: float = 10.0):
     raise AssertionError("not seen in time")
 
 
+async def _listed(pid: int) -> dict:
+    """The answer once `pid` is in it: a program that only starts can have another name for a moment."""
+    async def there():
+        answer = await _ask(name=_name())
+        return _row(answer, pid) and answer
+    return await _until(there)
+
+
 def _started(answer: dict) -> list[dict]:
     return [row for row in answer["processes"] if "started_here" in row]
 
@@ -226,7 +234,7 @@ async def test_what_he_starts_later_in_an_app_a_command_opened_only_descends(wir
     (box / "part").write_text(MARK)
     os.rename(box / "part", box / "ask")
     child = await _pid_in(box / "child")
-    answer = await _ask(name=_name())
+    answer = await _listed(child)
     for pid in (opened, child):
         assert _row(answer, pid)["descends_from_started"] is True
         assert not {"started_here", "command_as_written"} & set(_row(answer, pid))
@@ -242,7 +250,7 @@ async def test_what_a_finished_command_left_in_its_group_is_started_here(wired):
     written = f"{sys.executable} {script} {box} >/dev/null 2>&1 & sleep 0.5"
     assert (await _run({"command": written}))["ok"]
     pid = await _pid_in(box)                    # before the list is read: a slow machine starts it late
-    row = _row(await _ask(name=_name()), pid)
+    row = _row(await _listed(pid), pid)
     assert row["started_here"] is True and row["command_as_written"] == terminal_exec.brief(written)
 
 
@@ -293,7 +301,7 @@ async def test_a_group_one_made_for_itself_after_it_was_kept_is_not_the_commands
     assert _row(await _ask(name=_name()), late)["started_here"] is True
     (box / "go").touch()
     born = await _pid_in(box / "born")          # before the list is read: a slow machine starts it late
-    row = _row(await _ask(name=_name()), born)
+    row = _row(await _listed(born), born)
     assert row["descends_from_started"] is True and not {"started_here", "command_as_written"} & set(row)
 
 
