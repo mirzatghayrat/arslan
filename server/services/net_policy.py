@@ -4,7 +4,7 @@ Every sandboxed run gets a token in its proxy address (`start_run`, `sandbox_pro
 runs and bound to the process it was started for (`bind`): the proxy serves it only to that process's run (`owns`), and
 ends the run's connections with it (`end_run`). The proxy reads each connection's token and asks `admits` about the host
 it names, before its own checks (public addresses, the user's trusted devices), which still run as they did. A host is
-- `allow`: a package registry (`PACKAGE_HOSTS`), a site in Settings (`sandbox_allowed_sites`), or one the user named
+- `allow`: a package registry (`PACKAGE_HOSTS`; for a command Arslan can't read `UNREAD_HOSTS`), a site in Settings (`sandbox_allowed_sites`), or one the user named
   in what they typed in this conversation (`_named`: not a sub-session's brief, one stored before briefs were tagged
   too, nor a picture's file name);
 - `outside_only`: seen in outside content this conversation read (recorded where that content is marked:
@@ -75,15 +75,21 @@ import idna
 
 from arslan.aio import within
 
-#: Package registries and code hosts every sandboxed command may reach. github.com stays (⓪Plan Q2): a push already
-#: gets HR-2b's once-only push card, which nothing answers automatically, and the sandbox closes ~/.ssh and gh's
-#: credentials, so a command there can fetch but not sign in.
+#: Package registries and code hosts every sandboxed command may reach, but one Arslan can't read (`UNREAD_HOSTS`).
+#: github.com stays (⓪Plan Q2): a push already gets HR-2b's once-only push card, which nothing answers automatically, and
+#: the sandbox closes ~/.ssh and gh's credentials, so a command there can fetch but not sign in with a token of the home
+#: folder. With one kept in the project it can.
 #: v0.1.66 (#1104 review): package hosts that fetch from any origin a request names (Go's module proxy and checksum
 #: database relay `go get <any host>/…`), so a command Arslan can't read doesn't reach them unasked.
 UNREAD_RELAYS = frozenset({"proxy.golang.org", "sum.golang.org"})
 PACKAGE_HOSTS = frozenset({
     "pypi.org", "files.pythonhosted.org", "registry.npmjs.org", "registry.yarnpkg.com", "crates.io",
     "static.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "github.com", "codeload.github.com",
+    "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
+#: v0.1.69: what stands in `PACKAGE_HOSTS`' place for a command Arslan can't read, where no push or publish card came
+#: first: these names alone, not their subdomains (upload.pypi.org). Each serves downloads and takes no package.
+UNREAD_HOSTS = frozenset({
+    "pypi.org", "files.pythonhosted.org", "static.crates.io", "index.crates.io", "codeload.github.com",
     "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
 
 #: The Public Suffix List as the `tld` package bundles it (a locked dependency: THIRD_PARTY_NOTICES.md): upstream's
@@ -626,7 +632,7 @@ async def _judged(host: str, conversation_id: str | None, *, turn_seen: bool = F
     """`judge`, and the remembered site's rule when that rule is what let it through (#1103 review P2: its use is
     counted): judged without the remembered sites first; one that covers it turns any other verdict into `allow`, and
     is named only when that verdict was `outside_only`, the one the proxy refuses (`admits`)."""
-    verdict = await _judged_without_rules(host, conversation_id, turn_seen=turn_seen)
+    verdict = await _judged_without_rules(host, conversation_id, turn_seen=turn_seen, unread=unread)
     name = normalize(host)
     if verdict != "allow" and name is not None:
         for remembered, rule_id in (sites if sites is not None else await _remembered_rules()).items():
@@ -635,12 +641,14 @@ async def _judged(host: str, conversation_id: str | None, *, turn_seen: bool = F
     return verdict, None
 
 
-async def _judged_without_rules(host: str, conversation_id: str | None, *, turn_seen: bool = False) -> str:
+async def _judged_without_rules(host: str, conversation_id: str | None, *, turn_seen: bool = False,
+                                unread: bool = False) -> str:
     name = normalize(host)
     ip = _ip(name)
     if ip is not None and ip.is_loopback:
         return "allow"                          # ⓪Plan's carve-out (a): the proxy's own check refuses it, as today
-    if name is not None and (_covers(PACKAGE_HOSTS, name) or _covers(await _sites(), name)
+    if name is not None and ((name in UNREAD_HOSTS if unread else _covers(PACKAGE_HOSTS, name))
+                             or _covers(await _sites(), name)
                              or _covers(await _named(conversation_id), name)):
         return "allow"
     if not _address_like(name):
@@ -782,8 +790,8 @@ async def admits(run: Run, host: str) -> bool:
     """The proxy's question for one connection of `run` to `host`: refused only when `host` is `outside_only` in its
     conversation and no grant of that conversation lets it through; then it is kept on the run (`refused`).
     v0.1.66 (loosening 2): for a command Arslan can't read (`run.unread`) an `unknown` host is refused the same way: a
-    send in a spelling the reader can't read reaches only sites the user approved (`allow`: package registries,
-    Settings › Sites, sites named in the conversation, remembered sites) or granted for this conversation. A
+    send in a spelling the reader can't read reaches only download sites (`UNREAD_HOSTS`) and sites the user approved
+    (`allow`: Settings › Sites, sites named in the conversation, remembered sites) or granted for this conversation. A
     remembered site's use is counted where its rule decided (#1103 P2): for an unread run, an `unknown` it allowed too."""
     if not run.judged:
         return True
@@ -1050,9 +1058,24 @@ async def offer(hosts, command: str, conversation_id: str | None, *, unread: boo
     decisions = await _card(shown, command, permissions.Context(conversation_id,
                                                                 job_id=background_jobs._inside_job.get()), unread=unread)
     refused = next((decision for decision in decisions if not decision.allowed), None)
-    if refused is None:
-        return f"The user allowed {names} for this conversation: run the command again."
-    return refused.model_text or f"The user did not allow {names}."
+    said = (f"The user allowed {names} for this conversation: run the command again." if refused is None else
+            refused.model_text or f"The user did not allow {names}.")
+    if unread and (refused is None or refused.by == "policy"):
+        said += await _without_the_question(shown, conversation_id)
+    return said
+
+
+async def _without_the_question(hosts: list[str], conversation_id: str | None) -> str:
+    """v0.1.69: how a command reaches without a card what one Arslan can't read was refused: only for the sites an
+    install or a clone reads from (`PACKAGE_HOSTS`' own names, not an upload host under one), and never round a no: not
+    told after a card that wasn't answered yes (`offer`), nor for a site the user refused in this conversation."""
+    from server.db import session as db_session
+    from server.services import permission_store
+    async with db_session.AsyncSessionLocal() as db:
+        refused = await permission_store.refused_by_user(db, conversation_id, "network")
+    names = ", ".join(host for host in hosts if host in PACKAGE_HOSTS and f"network:{host}" not in refused)
+    return (" On a line of its own that Arslan can read, such as the install or the clone alone, a command reaches "
+            f"{names} without this question." if names else "")
 
 
 async def _card(sites: list[str], command: str, context, *, before: bool = False, unread: bool = False) -> list:
