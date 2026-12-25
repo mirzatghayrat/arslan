@@ -565,13 +565,13 @@ def _skip_shell_whitespace(command: str, pos: int) -> int:
     return pos
 
 
-# A test's regular expression up to a bracket or a bar: a # after it is a letter, `[[ $l =~ ^(#|$) ]]`.
-_EXPRESSION = re.compile(r"[ \t]=~(?:(?![ \t](?:\]\]|&&|\|\|)).)*[(|)]\Z")
+# An open test and its regular expression, up to the end: a # after a bracket or a bar in it is a letter, `[[ $l =~ ^(#|$) ]]`.
+_EXPRESSION = re.compile(r"(?<![^\s;&|(){}!`])\[\[\s(?:(?!\s\]\])[\s\S])*?\s=~(?:(?![ \t](?:\]\]|&&|\|\|)).)*\Z")
 
 
 def _in_expression(text: str, at: int) -> bool:
     """Whether the # at `at` is a letter of a test's regular expression. Looks back a little only: a long text stays cheap."""
-    return _EXPRESSION.search(text, max(0, at - 200), at) is not None
+    return text[at - 1:at] in ("(", "|", ")") and _EXPRESSION.search(text, max(0, at - 200), at) is not None
 
 
 def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str = "",
@@ -584,7 +584,7 @@ def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str
     n = len(text) if end is None else end
     quote: str | None = None
     i = start
-    fresh = not start or text[start - 1] in _BEFORE_COMMENT        # a # here starts a comment
+    fresh = True                                    # a # here starts a comment; a scan starts where a command does
     opens: list[tuple[str, bool, bool]] = []        # what closes each open bracket; a # in it is a letter (`${…}`, `((…))`); a word's part
     while i < n:
         ch = text[i]

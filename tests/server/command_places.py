@@ -53,8 +53,16 @@ BEFORE_A_HASH = [
     "\\#", "<(a)", ">(a)", "${z:- ", "${z:- }", "${z:-\t", "${x# }", "A=(1 2)", "(1 2)", "$((1))", "$((1", "$[1]", "$[1 ", "((x=1))", "[[ -n a ]]", "[[ ", "<<<a", "<<<' '", ">f", ">f ", "&",
     "&>f", "`a ", "$(a ", "$(", "\\\n ", " \\\n",
 ]
-AFTER_IT = ["", "1", " 1", " it's", ' "', "'x'", "$(a)", "\\", " b\\", "#", " `", "`a`"]
+AFTER_IT = ["", "1", " 1", " it's", ' "x', "'x'", "$(a)", "\\", " b\\", "#", " `", "`a`"]
+#: What the # stands in, with what closes it, and what a word there may open in its turn.
+AROUND = [("echo a", "")] * 6 + [
+    ("((1+", "))"), ("((1 ", "))"), ("(b ", "\n)"), ("(", "\n)"), ("cat <(b ", "\n)"), ("A=(b ", "\n)"), ("[[ a =~ (", ") ]]"), ("[[ a =~ b|", " ]]"), ("f()", "\n{ a; }"),
+    ("case b in b)", "\na;; esac"), ("b \\\n", ""), ("b x\\\n\\\n", ""), ("b \\ \\\n", "")]
+IN_A_WORD = [("", "")] * 4 + [("$((1+", "))"), ("$((1 ", "))"), ("$(b ", "\n)"), ("$(", "\n)"), ("`b ", "\n`"), ("${z:-", "}"), ("${z:-(", "}"), ("${z# ", "}"), ("$((1+(2 ", ")))")]
 THEN = ["; ", "\n", " && ", ";", " | ", " & "]
+#: The command as it stands and as a shell's text, which is found another way; and what follows it, where a quote read wrongly would end.
+COMMANDS = ["PUSH", "PUSH", "a; PUSH", "bash -c 'a; PUSH'"]
+AFTER_ALL = ["", "", "\na 'b'", "; a \"b\"", "; a 'b' \"c\"", " # it's"]
 HEADS = ["", "./b.sh; ", "y=${z:-1}; ", "python3 - <<'P'\n# don't\nP\n", "cat > f.md <<'E'\nit isn't\nE\n./b.sh; "]
 
 
@@ -62,8 +70,10 @@ def around_a_hash(seed: int):
     """Lines with a # somewhere: bash decides whether it starts a comment or is a letter, and so whether PUSH runs."""
     r = random.Random(seed)
     while True:
-        middle = "".join(r.choice(BEFORE_A_HASH) for _ in range(r.randint(0, 3)))
-        line = f"echo a{middle}#{r.choice(AFTER_IT)}{r.choice(THEN)}PUSH"
+        middle = "".join(r.choice(BEFORE_A_HASH) for _ in range(r.choice((0, 0, 1, 1, 2, 3))))
+        (start, end), *words = r.choice(AROUND), *(r.choice(IN_A_WORD) for _ in range(2))
+        opened, closed = "".join(o for o, _ in words), "".join(c for _, c in reversed(words))
+        line = f"{start}{opened}{middle}#{r.choice(AFTER_IT)}{closed}{end}{r.choice(THEN)}{r.choice(COMMANDS)}{r.choice(AFTER_ALL)}"
         kind = r.random()
         line = line if kind < .7 else f"X=$({line}\n)" if kind < .85 else f"({line}\n)" if kind < .93 else f"if true; then {line}\nfi"
         yield r.choice(HEADS) + line

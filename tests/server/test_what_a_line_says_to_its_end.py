@@ -74,16 +74,33 @@ def test_a_letter_of_a_regular_expression_starts_no_comment(expression, before):
 
 
 @pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
-@pytest.mark.parametrize("line", ["DIR=~/a; f()# it's\n{ git push; }; f", "[[ $x =~ ^a ]]; case b in a)# it's\nls;; b) git push;; esac",
+@pytest.mark.parametrize("line", ["DIR=~/a; f()# it's\n{ git push; }; f", "echo 'a =~ b'; f()# it's\n{ git push; }; f",
+                                  "[[ $x =~ ^a ]]; case b in a)# it's\nls;; b) git push;; esac",
                                   "[[ $x =~ ^a ]] && cat <(# it's\nls); git push", "[[ $x =~ ^a || (# it's\n$y = b ) ]]; git push"])
 def test_a_comment_outside_a_regular_expression_is_one(line, before):
     assert "git-push" in tp.ask_rules(before + line)
 
 
-@pytest.mark.parametrize("before", ["echo a\t", "echo a\n", "echo a;", "echo a &", "echo a |", "(", " ", "echo a \\\n", "echo a;\\\n", "echo $(a) ", "echo ${x} ", "(a) "], ids=ascii)
+@pytest.mark.parametrize("before", ["echo a\t", "echo a\n", "echo a;", "echo a &", "echo a |", "(", " ", "echo a \\\n", "echo a;\\\n", "echo $(a) ", "echo ${x} ", "(a) ", "(a)"], ids=ascii)
 @pytest.mark.parametrize("head", READ_OR_NOT[:2], ids=["read", "after a step"])
 def test_a_command_named_in_a_comment_asks_nothing(before, head):
-    assert "git-push" not in tp.ask_rules(head + before + "# it's x; git push\nls" + ")" * (before == "("))
+    for comment in ("# it's x; git push\nls", "#'x'; git push\nls"):
+        assert "git-push" not in tp.ask_rules(head + before + comment + ")" * (before == "(")), comment
+
+
+@pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
+@pytest.mark.parametrize("line", ["((1 #b)); git push", "a x\\\n\\\n# 1; git push", "a \\\n# \"x\n(git push); a \"b\"", "a; \\\n# \"x\na; git push; a \"b\"",
+                                  "a ${z:-(} # \"x\na; git push; a \"b\"", "bash -c ${cat:-\"a\nb; git push\"}"])
+def test_a_command_after_what_stands_around_a_comment_is_found(line, before):
+    """Each of these goes wrong when one bracket, one joined line or one start of a command is read otherwise."""
+    assert "git-push" in tp.ask_rules(before + line)
+
+
+@pytest.mark.parametrize("line", ["echo $((1+$(a 1 # it's\n))); bash -c 'a; git push'", "echo ${z:-(}; bash -c 'a; git push' # it's"])
+def test_a_shells_text_is_read_whole_after_such_a_bracket(line):
+    """Nothing in it is left unread: only then does a command that never runs count there too."""
+    assert tp.ask_rules(line) == {"git-push"}
+    assert tp.assess(line.replace("git push", "sudo ls")).level == "forbid"
 
 
 ARMS = ["case $x in 1) %s;; esac", "case $x in\n  1|2) %s ;;\n  *) ls ;;\nesac", "r() { case $1 in (a) %s;; esac; }; r a"]
@@ -103,7 +120,7 @@ def test_a_command_beside_its_case_pattern_is_refused(arm, command):
 
 
 @pytest.mark.parametrize("line", ["cat > f.md <<'E'\nit isn't (always) git push\n1) git push\nE\n./build.sh", "./build.sh; echo 'a) git push'; case $x in 1) ls;; esac",
-                                  "./build.sh; grep -n '(a) git push' f"])
+                                  "./build.sh; grep -n '(a) git push' f", "./build.sh; cat <(a) git push"])
 def test_a_text_that_names_a_command_after_a_bracket_asks_nothing(line):
     assert "git-push" not in tp.ask_rules(line)
 
@@ -116,7 +133,8 @@ def test_a_redirection_bash_reads_otherwise_is_not_understood(line):
 
 @pytest.mark.parametrize("line", ["a 2>&1", "a <&-", "a >&-", "a > 'log'", "a >&log", "a &> 'my log'", "a 2>&'1'", "a >&'log'", 'a >& "my log.txt"'])
 def test_an_ordinary_redirection_is_understood_as_before(line):
-    assert shell_grammar.read(line).understood
+    read = shell_grammar.read(line)
+    assert read.understood and (line not in ("a 2>&1", "a <&-", "a >&-", "a 2>&'1'") or not read.writes)
 
 
 @pytest.mark.parametrize("name", ["\u0661", "\uff11", "\u00b2", "\u0661\u0661", "1\u0661"], ids=ascii)
