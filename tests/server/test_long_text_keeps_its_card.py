@@ -40,6 +40,9 @@ SHORT = {
     "a comment": "# don't forget the tag\n./build.sh && ", "one behind a command": "npm ci  # don't skip it\n./build.sh && ",
     "a note": "cat > N.md <<'EOF'\n- Don't crash\nEOF\n./build.sh && ", "node": "# don't\nnode build.js && ",
     "a note whose end isn't quoted": "cat > N.md <<EOF\n- Don't crash\nEOF\n./build.sh && ",
+    "a script": "python3 - <<'EOF'\n# don't count links\nprint(1)\nEOF\n./build.sh && ",
+    "a script in a file": "cat > a.py <<'EOF'\n# it's a survey\nprint(1)\nEOF\npython3 a.py && ./build.sh && ",
+    "a shell script": "bash <<'EOF'\n# don't stop\necho hi\nEOF\n./build.sh && ",
     "a message": "git commit -m $'Don\\'t crash' && ",
     "six values": """VERSION=$(node -p "require('./package.json').version")
 LAST=$(git describe --match "v*")
@@ -114,6 +117,86 @@ def test_a_text_that_is_run_stays_in_what_is_read(how):
         assert rule in tp.ask_rules(CODE[how].format(command)), command
 
 
+ODD = {"an apostrophe": "# don't stop", "a plural": "# the users' list", "a bracket": "f((", "a backquote": "# a ` here",
+        "a quote": "# 5\" disk", "a text of several lines": "x = '''a", "all": "# don't ( [ { ` \" '"}
+HOLDS = {
+    "a here-document": "{p} - <<'E' > out.txt\n{t}\nE\n", "whose end isn't quoted": "{p} - <<E\n{b}\nE\n",
+    "with tabs": "{p} - <<-'E'\n{t}\n\tE\n", "in a substitution": "X=$({p} - <<'E'\n{t}\nE\n)\n",
+    "a here-string": "{p} <<<'{s}' && ", "in double quotes": '{p} <<<"{d}" && ',
+    "an option": "{p} -c '{s}' && ", "an option in double quotes": '{p} -c "{d}" && ',
+    "a file": "cat > a.x <<'E'\n{t}\nE\n{p} a.x && ", "a file run by its name": "tee a.x <<'E'\n{t}\nE\nchmod +x a.x && ./a.x && ",
+    "a pipe": "cat <<'E' | {p}\n{t}\nE\n", "a pipe from echo": "echo '{s}' | {p} && ",
+}
+
+
+@pytest.mark.parametrize("code", ODD)
+@pytest.mark.parametrize("holds", HOLDS)
+def test_a_text_one_program_runs_hides_nothing_beside_it(holds, code):
+    t = ODD[code] + "\n1"
+    b = t.replace("`", "\\`")
+    for p in ("python3", "node", "bash", "ruby"):
+        held = HOLDS[holds].format(p=p, t=t, b=b, s=t.replace("'", "'\\''"), d=b.replace('"', '\\"'))
+        for line in (f"{held}git push", f"{held}./build.sh && git push", f"./build.sh && git push\n{held}ls"):
+            assert "git-push" in tp.ask_rules(line), line
+
+
+TEXT = "<<'E'\n{t}\nE\n"
+BESIDE = [head + " " + TEXT for head in (
+    "sort", "awk '{{print $1}}'", "sed 's/a/b/'", "column -t", "patch -p1", "kubectl apply -f -", "docker build -", "psql db", "xargs", '"$TOOL"',
+    "./tool", "command cat > a", "env cat > a", "while read -r l; do echo x; done", "for i in 1; do cat; done > a",
+    "{{ cat; }} > a", "(cat) > a", "if true; then cat; fi > a", "f", "cat | sort", "cat |& tee a")] + [
+    f"cat > f.md {TEXT}{then}\n" for then in (
+        "npx prettier --check f.md", "pandoc f.md", "test -s f.md", "[ -s f.md ]", "[[ -f f.md ]]", "sed -i '' 's/a/b/' f.md", "for x in f.md; do ls; done",
+        "X=f.md", "cat > b <<'B'\nSee f.md\nB", ". ./f.md", "source f.md")] + [
+    f"bash <(cat {TEXT})\n", f"python3 <(cat {TEXT})\n", f"ruby {TEXT}python3 - {TEXT}", f"sort {TEXT}bash {TEXT}",
+    f"exec 3{TEXT}", f"cat <<'A' 3{TEXT}".replace("{t}", "it isn't\nA\n{t}")]
+
+
+@pytest.mark.parametrize("code", ODD)
+@pytest.mark.parametrize("beside", BESIDE)
+def test_nor_does_a_text_any_other_program_reads(beside, code):
+    line = beside.format(t=ODD[code].replace("x = '''a", "x = 'a"))
+    for text in ("", "./build.sh && "):
+        assert "git-push" in tp.ask_rules(line + text + "git push"), line
+
+
+@pytest.mark.parametrize("line", ["bash <<'E'\n{}\nE", "sh -s <<E\n{}\nE", "cat <<'E' | bash\n{}\nE", "X=$(bash <<'E'\n{}\nE\n)", "source <(cat <<'E'\n{}\nE\n)",
+                                  "cat > f <<'E'\n{}\nE\nbash f", "cat > f <<'E'\n{}\nE\n. ./f", "f() {{\n{}\n}}\nf", "{}"])
+@pytest.mark.parametrize("before", ["# don't", "npm ci # don't", '# say "x', "cat > n.md <<'N'\nIt isn't.\nN", "echo $'don\\'t'"])
+@pytest.mark.parametrize("long", ["", "# `a` b\n" * 20])
+def test_nor_in_a_shell_s_own_text(line, before, long):
+    assert "git-push" in tp.ask_rules(line.format(f"{long}{before}\n./build.sh && git push")), line
+
+
+@pytest.mark.parametrize("code", ODD)
+def test_nor_in_the_same_script_or_the_next(code):
+    push = "import os\nos.system('git push')"
+    for line in (f"python3 - <<'E'\n{ODD[code]}\n{push}\n{ODD[code]}\nE",
+                 f"node - <<'E'\n{ODD[code]}\nE\npython3 - <<'E'\n{push}\nE",
+                 f"bash <<'E'\n{ODD[code]}\nE\npython3 - <<'E'\n{push}\nE",
+                 f"cat > a <<'E'\n{ODD[code]}\nE\ncat > b <<'E'\n{push}\nE\nnode a; python3 b"):
+        assert "git-push" in tp.ask_rules(line), line
+
+
+SURVEY = """import os
+# don't follow links: it's only a survey
+def fmt(n):
+    'Format `n`: `fmt(2048)` is `2.0 KB`; `KB`, `MB` and `GB`, see `os.walk`, `os.lstat`, `st_size`, `st_blocks`.'
+    return f"{n / 1024:.1f} KB"
+push, publish, delete = 0, 1, 2      # what `rm` or `delete` would do, `open` and `kill` too
+for step in ("push the report", "delete old logs", "open the folder", "empty the trash", "git push", "rm -rf ~/x"):
+    print("- " + step)      # `a` `b` `c` `d` `e` `f`
+"""
+
+
+@pytest.mark.parametrize("line", ["python3 - <<'EOF'\n{}EOF", "cd a && python3 <<'EOF' > out.txt 2>&1\n{}EOF\ncat out.txt",
+                                  "cat > s.py <<'EOF'\n{}EOF\npython3 s.py", "python3 - <<'EOF'\n{}EOF\n./build.sh"])
+def test_a_long_script_that_uses_the_same_words_asks_nothing_new(line):
+    assert SURVEY.count("`") > 32
+    assert tp.ask_rules(line.format(SURVEY)) == {tp.UNREADABLE}
+    assert tp.ask_rules(line.format(SURVEY) + "\n./build.sh && npm publish") == {tp.UNREADABLE, "publish"}
+
+
 def test_a_line_whose_quoting_never_closes_asks_for_what_comes_first():
     assert "git-push" in tp.ask_rules('git push\necho "it')
     assert tp.ask_rules("ls\necho it's") == {tp.UNREADABLE}
@@ -162,8 +245,10 @@ def test_ordinary_lines_ask_as_before():
     ("cat > R <<'E'\nit's `x`\nE\nls", "cat > R \nls"), ("echo 'a b' \"c d\"", "echo 'a b' \"c d\""),
     ("a \"$(b \"$(c 'd e')\")\" f", "a \"$X\" f\n(c 'd e'\n)\n(b \"$X\"\n)"), ("a # it's\nb", "a \nb"), ("a#b $# ${x#y}", "a#b $# ${x#y}"),
     ("rm '/a b' \"/c d\"", "rm '/a b' \"/c d\""), ("cat <<<EOF\nEOF", "cat <<<EOF\nEOF"), ("cat <<E\nno end", "cat <<E\nno end"),
-    ("bash <<'E'\nx\nE", "bash <<'E'\nx\nE"), ("cat <<'E' | sh\nx\nE", "cat <<'E' | sh\nx\nE"), ("cat <<'E' | wc\nx\nE", "cat | wc\n"),
-    ("cat > r <<'E'\nx\nE\n./r", "cat > r <<'E'\nx\nE\n./r"), ("cat > r <<'E'\nx\nE\ngit add r", "cat > r \ngit add r"),
+    ("bash <<'E'\nx # it's\nE\ny", "bash \ny\nx"), ("cat <<'E' | sh\nx\nE", "cat | sh\nx"),
+    ("python3 - <<'E'\n# don't `a`\nf('x')\nE\ny", "python3 - \ny\npython3 - <<'E'\n# dont a\nf('x')\nE"),
+    ("python3 -c 'a `b`' x", "python3 -c 'a b' x"), ("ruby -e 'a\n`b`'", "ruby -e 'a\n`b`'"), ("cat <<'E' | wc\nx\nE", "cat | wc\n"),
+    ("cat > r <<'E'\nx\nE\n./r", "cat > r \n./r\nx"), ("cat > r <<'E'\nx\nE\ngit add r", "cat > r \ngit add r"),
     ("sh -c 'a\nb'", "sh -c 'a\nb'"), ("echo 'a\nb'", "echo ''"),
     ("sh $'a\\'b' $'c\\\\' d", "sh 'ab' 'c\\\\' d"), ("echo \"a\nb\"", 'echo ""'), ("sh -c \"a\nb\"", 'sh -c "a\nb"')])
 def test_the_copy_itself(text, copy):

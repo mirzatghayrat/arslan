@@ -268,23 +268,47 @@ _CLOSES = {'"': '"', "(": ")", "$(": ")", "`": "`"}
 #: Programs that take a text as data, never as code. An allowlist: with any other, the text stays in the copy.
 _TAKES_TEXT = frozenset({"cat", "tee", "echo", "printf", "read", "grep", "egrep", "fgrep", "wc", "head", "tail", "cut", "tr",
                          "jq", "git", "gh", "ls", "chmod", "cp", "mv", "rm", "open"})
+#: Programs whose code isn't shell: a backtick or `$(` in it runs nothing, so it goes and the rest is read as in a short one.
+_OWN_LANGUAGE = re.compile(r"python[\d.]*|node|deno|bun")
+_QUOTES_CLOSE = re.compile(r"""(?:[^'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")*+""", re.S)
 _PROGRAM = re.compile(r"(?:[\s!{]|(?:if|then|else|elif|do|while|until|time)\s|\w+=\S*\s)*(?:[^\s/;&|()]*/)*([\w.+-]*)")
 _ONE_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 _WRITTEN_FILE = re.compile(r"""(?:>\s*|\btee\s+(?:-a\s+)?)["']?([^\s;&|<>"']+)""")
 
 
-def _takes_text(command: str, start: int = 0) -> bool:
-    return _PROGRAM.match(command, start).group(1) in _TAKES_TEXT
+def _program(command: str, start: int = 0) -> str:
+    return _PROGRAM.match(command, start).group(1)
 
 
-def _body_is_data(before: str, beside: str, rest: str) -> bool:
-    """A here-document's text nobody runs: its command, and those it is piped to, take it as data, and no other program
-    in the `rest` names the file it goes to (`cat > r.sh <<'EOF'` … `bash r.sh`)."""
+def _own_language(programs: set[str]) -> bool:
+    return all(map(_OWN_LANGUAGE.fullmatch, programs))
+
+
+def _closed(text: str) -> str:
+    """A text whose lines hide nothing of the next ones: one with an open quote (`# don't`) is kept without its quotes."""
+    return "".join(line if _QUOTES_CLOSE.fullmatch(line) else re.sub("['\"]", "", line) for line in text.splitlines(True))
+
+
+def _kept(text: str, programs: set[str]) -> str:
+    """A text that `programs` run, as the copy keeps it."""
+    return _closed(re.sub(r"\\?`|\$(?=\()", "", text)) if _own_language(programs) else text
+
+
+def _quoted(text: str, command: str, start: int) -> str:
+    """A quoted text of the command at `start`, as the copy keeps it: "" when it is long and data."""
+    if not re.search(r"[`\n]|\$\(", text):
+        return text
+    return "" if (program := _program(command, start)) in _TAKES_TEXT else _kept(text, {program})
+
+
+def _runners(before: str, beside: str, rest: str) -> set[str]:
+    """The programs that may run a here-document's text: its command, and those it is piped to, unless they take it as
+    data, and any other in the `rest` that names the file it goes to (`cat > r.sh <<'EOF'` … `bash r.sh`)."""
     line = before + beside
     rest = re.sub(r"^[^;&|]*", "", beside) + "\n" + rest
     names = [name.rsplit("/", 1)[-1] for name in _WRITTEN_FILE.findall(line)]
-    return all(map(_takes_text, _ONE_PIPE.split(line))) and not any(
-        name in part and not _takes_text(part) for name in names if name in rest for part in re.split(r"[;&|\n(]", rest))
+    parts = [part for name in names if name in rest for part in re.split(r"[;&|\n(]", rest) if name in part]
+    return {_program(part) for part in _ONE_PIPE.split(line) + parts} - _TAKES_TEXT
 
 
 def _without_data(command: str) -> str:
@@ -302,13 +326,15 @@ def _without_data(command: str) -> str:
             if done.kind in ("$(", "`"):
                 runs.append(f"({text}\n)")
                 text = "$X"
+            elif done.kind == "run":
+                runs.append(text if _QUOTES_CLOSE.fullmatch(text) else _closed(text))
             elif done.kind == '"':
-                text = '""' if re.search(r"\\`|\n", text) and _takes_text(command, done.start) else f'"{text}"'
+                text = f'"{_quoted(text, command, done.start)}"'
             elif done.kind == "(":
                 text = f"({text})"
-            frames[-1].out.append(text if done.kind != "<<" else "")
+            frames[-1].out.append(text if done.kind not in ("<<", "run") else "")
 
-    frames, runs, bodies, i = [opened("", 0)], [], [], 0
+    frames, runs, scripts, bodies, i = [opened("", 0)], [], [], [], 0
     while bodies or i < len(command):
         depth, end, after = bodies[-1] if bodies else (0, len(command), 0)
         if i >= end:                    # a here-document's end
@@ -324,14 +350,14 @@ def _without_data(command: str) -> str:
                 now.waiting.clear()
                 continue
             after = min(ends.end() + 1, end)
-            if not _body_is_data(*around, command[after:]):
-                now.out.append(command[i:after])
-            else:
-                now.out[at] = ""
-                if not here["quote"]:   # what it substitutes runs
-                    bodies.append((len(frames), ends.start(), after))
-                    frames.append(opened("<<", i))
-                    continue
+            runners = _runners(*around, command[after:])
+            now.out[at] = ""
+            if runners and _own_language(runners):
+                scripts.append(around[0] + here.group() + around[1] + "\n" + _kept(command[i:after], runners))
+            elif runners or not here["quote"]:      # shell, or a text whose substitutions run
+                bodies.append((len(frames), ends.start(), after))
+                frames.append(opened("run" if runners else "<<", i))
+                continue
             i = now.start = after
             continue
         quoted = now.kind in ('"', "<<")
@@ -341,7 +367,7 @@ def _without_data(command: str) -> str:
             close(len(frames) - 1)
             continue
         if text in ("$(", "`") or text in ('"', "(") and not quoted:
-            frames.append(opened(text, now.start if text == '"' else i))
+            frames.append(opened(text, now.start if text == '"' or command[i - 2:i] == "<(" else i))    # `bash <(cat …)`
             continue
         if not quoted and piece["ansi"]:   # `$'don\'t'`: a plain text, its escaped quote out
             text = re.sub(r"\\(.)", lambda m: "" if m[1] == "'" else m[0], text[1:], flags=re.S)
@@ -350,7 +376,7 @@ def _without_data(command: str) -> str:
         elif piece["comment"]:
             text = ""
         elif piece["ansi"] or piece["single"]:
-            text = "''" if re.search(r"[`\n]|\$\(", text) and _takes_text(command, now.start) else text
+            text = f"'{_quoted(text[1:-1], command, now.start)}'"
         elif piece["word"]:
             stop = command.find("\n", i)
             now.waiting.append((piece, len(now.out), command[now.start:piece.start()], command[i:stop if stop >= 0 else end]))
@@ -358,7 +384,7 @@ def _without_data(command: str) -> str:
             now.start = i
         now.out.append(text)
     close(1)
-    return _squeeze_blank_runs("\n".join(["".join(frames[0].out), *runs]))
+    return _squeeze_blank_runs("\n".join(["".join(frames[0].out), *runs, *scripts]))
 
 
 _BACKTICK_RUN = re.compile(r"``+")
