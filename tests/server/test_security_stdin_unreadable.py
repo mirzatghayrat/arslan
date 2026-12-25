@@ -203,8 +203,15 @@ def test_ambiguous_operation_selection(args, outside):
 
 
 @pytest.mark.parametrize("outside", (False, True))
-def test_ambiguous_operation_precedes_named_ask(outside):
-    assert_unreadable("git push; security $MODE", outside)
+def test_ambiguous_operation_stays_beside_a_named_ask(outside):
+    text = "git push; security $MODE"
+    reading, result = sg.read(text), tp.assess(text, outside=outside)
+    assert not reading.understood
+    assert reading.why == "its security reads operations from stdin"
+    assert not sg.read_prefix(text).refused
+    assert (result.level, result.rule) == ("ask", "git-push")
+    assert tp.ask_rules(text, outside=outside) == {"git-push", tp.UNREADABLE}
+    assert tp.risk_grade(text, outside=outside) == "MEDIUM"
 
 
 @pytest.mark.parametrize("outside", (False, True))
@@ -264,9 +271,10 @@ def test_shared_reading_keeps_literalness_in_one_pass(case, text, monkeypatch):
             "ask", tp.UNREADABLE, "its security reads operations from stdin")
         assert tp.ask_rules(text, outside=outside) == {tp.UNREADABLE}
         assert tp.risk_grade(text, outside=outside) == "MEDIUM"
-    assert len(passes) == 1
     command, prefix = passes[0]
     assert command == text
+    copy = tp.shell_copy.without_data(text)
+    assert [read for read, _ in passes[1:]] == ([copy] if copy != text else [])      # one pass over the text, one over its copy
     assert not prefix.refused
     assert prefix.named_unreadable == "its security reads operations from stdin"
 

@@ -125,9 +125,11 @@ def test_what_the_shell_or_the_sed_makes_of_a_script_is_not_taken_for_reading(be
 
 @pytest.mark.parametrize("script", ["s/a/b/\fw f", "s,a,b,\v w f"])
 def test_a_blank_the_reader_skips_hides_no_write(script):
-    """The line itself asks as unreadable for such a character; the sed isn't taken for one that reads either."""
+    """The line itself is unreadable for such a character; the sed isn't taken for one that reads either, so it asks."""
     assert not terminal_policy._sed_only_reads((script, "g"))
-    assert terminal_policy.assess(f"cd \"$D\"; sed '{script}' g", cwd="/tmp/work").rule == terminal_policy.UNREADABLE
+    command = f"cd \"$D\"; sed '{script}' g"
+    assert terminal_policy.assess(command, cwd="/tmp/work").rule == "protected-write"
+    assert terminal_policy.ask_rules(command, cwd="/tmp/work") == {"protected-write", terminal_policy.UNREADABLE}
 
 
 @pytest.mark.parametrize("line", [
