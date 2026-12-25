@@ -353,6 +353,8 @@ class _Reader:
                 elif c in "*?[":
                     w.globbed = True
                 elif c == "~":
+                    if (self.i == start or s[self.i - 1] in "=:") and s[self.i + 1:self.i + 2] in tuple("+-0123456789"):
+                        raise _NotUnderstood("it uses ~+, ~- or ~ and a number, the shell's own folders")
                     w.tilde = True
                 w.chars.append(c)
                 self.i += 1
@@ -396,8 +398,8 @@ class _Reader:
             raise _NotUnderstood("it uses $'…' or $\"…\" quoting")
         if not nxt.isascii():
             raise _NotUnderstood("it has a $ before a character that isn't ASCII")
-        if nxt == "$" and s[i + 2:i + 3] in ("{", "(", "["):
-            raise _NotUnderstood("it has $$ before a bracket")
+        if nxt == "$" and s[i + 2:i + 3] in ("{", "(", "[", "'"):
+            raise _NotUnderstood("it has $$ before a bracket or a quote")
         if nxt == "[" or s.startswith("((", i + 1):
             raise _NotUnderstood("it uses shell arithmetic")
         if nxt == "(":

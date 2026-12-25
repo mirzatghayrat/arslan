@@ -64,7 +64,7 @@ UNSURE = {
     "a glob for a script": "sed -n p* f", "a glob in s": "sed s,a*,b, f", "a glob in an address": "sed -n /a*/p f",
     "a glob for an option": "sed -n* p f", "a glob for an -e": "sed -e p* f", "a glob for a file": "sed p *",
     "one unquoted star": "sed 's/a/'*'/b/' f", "a question mark": "sed ?p f", "brackets": "sed [1]p f",
-    "a tilde for a script": "sed -n ~+ f", "a tilde for a file": "sed p ~", "a tilde after =": "sed p a=~",
+    "a tilde for a script": "sed -n ~ f", "a tilde for a file": "sed p ~", "a tilde after =": "sed p a=~",
     "a comment past one piece": f"sed '#{'x' * 2047}w f' g", "an r name past one piece": f"sed 'r{'x' * 2047}w f' g",
     "long together": f"sed -e '#{'x' * 600}' -e '#{'x' * 600}' f", "long in bytes": f"sed 's/a/{chr(233) * 600}/' f",
     "script expanded": 'sed "s/$a/b/" f', "script substituted": 'sed "$(cat s)" f', "whole script": "sed $s f",
