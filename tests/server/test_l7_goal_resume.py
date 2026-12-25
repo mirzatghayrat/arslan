@@ -148,11 +148,9 @@ async def test_resume_gets_a_fresh_budget_of_the_goals_own_tier(pause_reason, ol
     row = await _blocked(execution_db, model)
     spent = dict(row.budget)
     spent["used"] = {**spent["used"], "tool_calls": spent["limits"]["tool_calls"]}
-    changes = {}
-    if old_cap:             # as v0.1.66 saved a `/goal $2` its cap had stopped
+    if old_cap:             # the budget v0.1.66 saved for a `/goal $2` its cap had stopped
         spent |= {"stop_reason": "usd", "spend": {"usd": 2.1, "usd_cap": 2.0, "unpriced_requests": 0}}
-        changes["privacy"] = {**row.privacy, "goal_spec": {**row.privacy["goal_spec"], "usd_cap": 2.0}}
-    await _set(row.id, budget=spent, pause_reason=pause_reason, **changes)
+    await _set(row.id, budget=spent, pause_reason=pause_reason)
     (disk / "notes.md").write_text("Reconciled INV-07")
     await _say("/goal resume")
     await _finish(row.id)

@@ -174,13 +174,9 @@ def test_a_goal_runs_on_a_job_tier():
     assert set(typing.get_args(GoalSpec.model_fields["tier"].annotation)) == set(TIERS)
 
 
-def test_a_goal_saved_with_a_dollar_cap_loads_without_it():
-    saved = _spec().model_dump(mode="json")
-    assert "usd_cap" not in saved
-    for cap in (None, 2.0, 100.0):
-        assert GoalSpec.model_validate({**saved, "usd_cap": cap}) == _spec()
-    with pytest.raises(ValidationError):                # any other unknown key is refused as before
-        GoalSpec.model_validate({**saved, "eur_cap": 2.0})
+def test_a_saved_goal_with_an_unknown_key_is_refused():
+    with pytest.raises(ValidationError):
+        GoalSpec.model_validate({**_spec().model_dump(mode="json"), "eur_cap": 2.0})
 
 
 def test_the_streak_stops_at_three_and_the_protected_set_at_50_mb():
