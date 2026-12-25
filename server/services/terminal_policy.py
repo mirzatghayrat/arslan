@@ -1973,8 +1973,8 @@ def _not_understood(text: str) -> str:
     return (prefix.why or "Arslan does not understand all of it") if prefix.refused else ""
 
 
-#: A name that only starts as a protected one does, or may (`~/.ssh-old`, `~/.claude.json.backup.1`, `~/.ssh*`): it asks,
-#: and isn't on the list, so the sandbox doesn't hold it.
+#: A name that only starts as a protected one does, or may (`~/.ssh-old`, a numbered backup of Claude Code's own file,
+#: `~/.ssh*`): it asks, and isn't on the list, so the sandbox doesn't hold it.
 _BESIDE_A_NAME = re.compile(_PROTECTED_NAME + r"(?<!/)(?=[\w.~@+%*?\[{$-])", re.I)
 
 
