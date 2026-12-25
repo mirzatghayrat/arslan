@@ -110,7 +110,7 @@ def test_a_path_goes_by_where_it_leads(tmp_path, command, name):
                                      "trap './x.sh' EXIT; git status", "PATH=./bin git status",
                                      "git status; echo x > .git/config", "git -c alias.z='!./x' z"])
 async def test_gits_yes_is_for_git_alone(execution_db, gate, monkeypatch, command):  # noqa: F811
-    """`git status && ./x.sh` rode it, and x.sh wrote the settings with no card."""
+    """A line that runs another program beside git isn't git's: that program would write the settings with no card."""
     await _permitted("c1")
     with permissions.asking_with(_no_card):
         assert (await _dispatch(monkeypatch, {"command": "git status"}, "c1"))[0] == [True]
@@ -137,6 +137,12 @@ async def test_a_programs_yes_is_asked_once_and_covers_its_commands(execution_db
         assert await ran("git status", **FLAG) == [True] and len(asker.frames) == 2         # git's own card
     rows = [(r.target, r.decided_by) for r in await _rows() if r.kind == "git_config"]
     assert rows == [("swift", "user"), *[("swift", "grant")] * 4, ("*", "user")]            # counted by name
+
+
+@pytest.mark.parametrize("command", ["ls -la", "cat a | wc -l"])
+async def test_the_flag_on_a_line_where_nothing_counts_asks_nothing(execution_db, gate, monkeypatch, command):  # noqa: F811
+    monkeypatch.setattr(permissions, "decide", _no_card)
+    assert (await _dispatch(monkeypatch, {"command": command, **FLAG}, "c1"))[0] == [False]
 
 
 async def test_a_command_with_no_name_is_shown_and_asked_each_time(execution_db, gate, monkeypatch):  # noqa: F811
@@ -235,8 +241,13 @@ def _explained(tmp_path, command, stderr, exit_code=1, **kw):
 @pytest.mark.parametrize("stderr,exit_code", [
     ("error: could not write config file .git/config: Operation not permitted\n", 0),
     ("error: could not lock config file x/.git/config: Operation not permitted\n", 128),
-    ("x/.git/hooks/: Operation not permitted\n", 1)])       # what a refused `git init` names
-def test_the_refusal_offers_the_flag(tmp_path, command, stderr, exit_code):
+    ("{ws}/x/.git/hooks/: Operation not permitted\n", 1),       # what a refused `git init` names, and a clone in a build
+    ("error: 'p': Failed to clone repository u:\n    {ws}/.build/checkouts/p/.git/hooks/: Operation not permitted\n", 1)])
+@pytest.mark.parametrize("folder", ["ws", "my own ws"])
+def test_the_refusal_offers_the_flag(tmp_path, command, stderr, exit_code, folder):
+    tmp_path /= folder
+    (tmp_path / "x/.git").mkdir(parents=True)               # a refused `init` leaves this, with no HEAD
+    stderr = stderr.format(ws=tmp_path)
     result = _explained(tmp_path, command, stderr, exit_code)
     assert result["note"].count(HINT) == 1 and HINT in background_tasks.git_told(result)    # and its end note
     assert "git_config" not in str(_explained(tmp_path, command, stderr, exit_code, read_only=True).get("note"))
@@ -249,6 +260,30 @@ def test_the_refusal_offers_the_flag(tmp_path, command, stderr, exit_code):
     ("swift build", "/usr/local/x"), ("swift build", ".build/x")])
 def test_what_it_would_not_help_is_not_offered(tmp_path, command, line):
     assert HINT not in str(_explained(tmp_path, command, f"sh: {line}: Operation not permitted").get("note"))
+
+
+@pytest.mark.parametrize("command", ["git init x", "swift build", "sh new.sh"])
+@pytest.mark.parametrize("folder", ["ws", "my own ws"])
+@pytest.mark.parametrize("line", ["{ws}/x/.git/hooks/", "{ws}/.git/hooks", "{ws}/x/.GIT/hooks", ".git/hooks", "x/.git/hooks",
+                                  "ws/.git/hooks", "{ws}/x/.git/hooks/pre-commit", "{ws}/new/.git/hooks/pre-commit"])
+def test_the_hooks_of_a_repository_that_was_there_are_not_offered(tmp_path, command, folder, line):
+    """HEAD is what tells it from one git was making; a hook's own file is never what git fails at there."""
+    ws = tmp_path / folder
+    for git in (ws / ".git", ws / "x/.git", ws / "ws/.git"):
+        git.mkdir(parents=True)
+        (git / "HEAD").symlink_to("nowhere")                # an old kind of HEAD, whatever it leads to
+    said = _explained(ws, command, f"chmod: {line.format(ws=ws)}: Operation not permitted\n").get("note")
+    assert HINT not in str(said)
+
+
+def test_a_short_path_that_may_be_either_is_not_offered(tmp_path):
+    """`ws/.git/hooks` in "my own ws": the end of its own path, or a repository in it that was there."""
+    ws = tmp_path / "my own ws"
+    (ws / "ws/.git").mkdir(parents=True)
+    line = "chmod: ws/.git/hooks: Operation not permitted\n"
+    assert HINT in _explained(ws, "sh new.sh", line)["note"]
+    (ws / "ws/.git/HEAD").write_text("")
+    assert HINT not in str(_explained(ws, "sh new.sh", line).get("note"))
 
 
 @pytest.mark.parametrize("command", ["swift build", "npm ci", "sh new.sh", "git fetch"])

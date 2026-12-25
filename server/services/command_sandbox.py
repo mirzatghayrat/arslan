@@ -1814,13 +1814,25 @@ def git_setup_failed(result: dict, held: list[str]) -> bool:
         any(part.casefold() == ".git" for part in Path(token).parts) for token in held)
 
 
+def _hooks_of_a_new_repository(token: str, cwd: Path) -> bool:
+    """`token` is the `.git/hooks` folder itself, as git names it, by its whole path, when it can't copy its template
+    into a repository it is making. That comes before git writes HEAD, and what a failed clone made is removed, so
+    where a HEAD is, the repository isn't new."""
+    if not token.rstrip("/").casefold().endswith("/.git/hooks"):
+        return False
+    bases = {os.path.abspath(cwd), os.path.realpath(cwd)}
+    whole = [token] if os.path.isabs(token) else [      # or what is left of it after the last space in the work folder's
+        base + token[len(last):] for base in bases if (last := base.split()[-1]) != base and token.startswith(last + "/")]
+    return bool(whole) and not any(os.path.lexists(os.path.join(os.path.dirname(os.path.normpath(path)), "HEAD"))
+                                   for path in (*whole, *(os.path.join(base, token) for base in bases)))
+
+
 def git_config_only(held: list[str], cwd: Path) -> bool:
     """HR-1b: every held path git named is a repository config file (`run_later.GIT_CONFIG`), which this
-    conversation's git_config grant would let git update. v0.1.69: or the `.git/hooks` folder itself, the first thing a
-    refused `git init` or `clone` names; under the grant git makes none (`terminal_exec.GIT_CONFIG_ENV`)."""
-    paths = [os.path.normpath(os.path.join(os.path.abspath(cwd), token)) for token in held]
-    return bool(paths) and all(run_later.is_git_config(path) or path.casefold().endswith("/.git/hooks")
-                               for path in paths)
+    conversation's git_config grant would let git update. v0.1.69: or the hooks folder of a repository git was making,
+    the first thing a refused `init` or `clone` names; under the grant git makes none (`terminal_exec.GIT_CONFIG_ENV`)."""
+    return bool(held) and all(run_later.is_git_config(os.path.normpath(os.path.join(os.path.abspath(cwd), token)))
+                              or _hooks_of_a_new_repository(token, cwd) for token in held)
 
 
 #: HR-1b: what a refusal on the repository's config only adds, in the sandbox without the grant.
