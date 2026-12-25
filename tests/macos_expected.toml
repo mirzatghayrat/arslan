@@ -905,6 +905,12 @@ markers = 6
 cases = 17
 xfail = 0
 
+# v0.1.69: a sandboxed command's result says which closed place its words name; real seatbelt, a scratch home folder.
+["server/test_what_a_command_cannot_read.py"]
+markers = 4
+cases = 4
+xfail = 0
+
 # v0.1.69: a sub-session's command, which runs only in the sandbox, keeps its session's mark until the report is posted.
 ["server/test_woken_turn_mark.py"]
 markers = 1

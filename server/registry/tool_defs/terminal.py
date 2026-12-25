@@ -2,7 +2,7 @@
 reads and when the tool is offered."""
 from server.orchestrator import command_gate
 from server.registry.tool import Tool, Traits
-from server.services import background_tasks, terminal_exec
+from server.services import background_tasks, command_sandbox, terminal_exec
 
 TERMINAL = (
     Tool("run_command",
@@ -16,9 +16,9 @@ TERMINAL = (
              "that. Use the shell for files outside those folders, or to find files by name. "
              # 0.1.63 K7: the time limits (F1), outside_sandbox and the network rule (S2a-1) are said by
              # the parameter table (below, from terminal_exec's constants), not again here.
-             "Commands run in a sandbox: they read files and use the network, but write only in "
+             "Sandboxed commands use the network, write only in "
              "the working folder, $TMPDIR, /tmp, /var/tmp and its cache, and can't read "
-             "~/.ssh, the keychain or Arslan's data. If the sandbox stops a command, find another way or "
+             f"{command_sandbox.CANT_READ}. If the sandbox stops one, find another way or "
              "use outside_sandbox. In the working folder an install runs with no card. To delete, use "
              "move_to_trash if you have it: rm is permanent. A few things (sudo, wiping disks, reading passwords) are never run — ask "
              "the user to do those. A long output is cut and the whole of it is saved: read a saved tool output with "

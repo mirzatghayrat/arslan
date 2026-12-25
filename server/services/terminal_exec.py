@@ -564,6 +564,12 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
                                 offline=offline, closed=closed, mode=mode, hold_run_later=hold_run_later,
                                 hold_launchctl=hold_launchctl, read_only=read_only,
                                 git_config_ok=git_config_ok, net_run=run, end_group=private is not None, fell=fell)
+        if mode == "workspace" and private is None and result.get("exit_code") is not None \
+                and command_sandbox.CANT_READ not in (result.get("note") or ""):
+            with contextlib.suppress(Exception):        # what it couldn't read, whatever it did with the refusal
+                if said := await _in_pool(command_sandbox.left_out, command, cwd, closed,
+                                          [cwd, *readable, *copies, open_once]):
+                    result["left_out"] = said
         if fell and isinstance(result, dict):
             # the tool loop tells the model so (`command_gate`), for a command it reads as for one it can't (audit
             # P2-3: a read one was told nothing)

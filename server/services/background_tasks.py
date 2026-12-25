@@ -340,7 +340,7 @@ BESIDE_UNREAD = frozenset({"run_command", "search_files", "write_file", "edit_fi
 BESIDE = {"unread": BESIDE_UNREAD}
 #: What a foreground call's result says beside the output, given by `process read` and `wait` once it has ended.
 OUTCOME = ("exit_code", "error", "code", "note", "sandbox_denied", "git_config_note", "network_note",
-           "output_held", "left_running", "left_running_more", "left_check", "net_refused")
+           "left_out", "output_held", "left_running", "left_running_more", "left_check", "net_refused")
 _numbers = itertools.count(1)
 #: Rule 6: the rows of commands the last start left behind, until their conversations were told (`tell_left`).
 _left: list[dict] = []
@@ -1122,12 +1122,13 @@ def git_told(result: dict) -> str | None:
 
 
 def fixed_told(result: dict) -> str | None:
-    """`git_told`, and v0.1.69's note that the command ran with the network off: fixed texts both."""
+    """`git_told`, v0.1.69's note that the command ran with the network off and what it couldn't read
+    (`command_sandbox.left_out`): fixed texts all."""
     from server.services import terminal_exec
     note = result.get("note") or ""
     notes = (terminal_exec.NETWORK_OFF_ASK_NOTE, terminal_exec.NETWORK_OFF_NOTE)
     off = next((told for told in notes if told in note), None)
-    return " ".join(filter(None, (git_told(result), off))) or None
+    return " ".join(filter(None, (git_told(result), off, result.get("left_out")))) or None
 
 
 #: #1275: a background task ends with its process group; a process it started that left the group (a session of its
