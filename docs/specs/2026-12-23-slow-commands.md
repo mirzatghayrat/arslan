@@ -46,7 +46,7 @@ model.
    it loses nothing, and it is not settled: the first real command of his that dies at that hour, or a run of the
    release gate that shows one, reopens it.
    The first two run alone: nothing else starts beside them, and neither starts while one of the three runs, which is
-   said before any card. Beside a command Arslan cannot read, other commands (a second one it cannot read too) and the
+   said before any card. A command of several kinds goes by the strictest of them. Beside a command Arslan cannot read, other commands (a second one it cannot read too) and the
    file tools start, and nothing else does (`BESIDE_UNREAD` in `server/services/background_tasks.py`, a list of what is
    allowed, so a tool added later is refused until someone has looked at it). The reason for that kind is narrow: it
    reaches every port on this Mac but the ones Arslan had open when it started, so nothing that may make Arslan open

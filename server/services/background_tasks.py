@@ -243,6 +243,7 @@ class Task:
     left_note: str | None = None     # #1275: what its command left holding its output or running (`left_told`)
     left: dict = field(default_factory=dict, repr=False)        # the same, read as it was stopped: no result says it
     alone: str | None = None         # why not everything starts in its conversation while it runs (a key of `ALONE`)
+    unread: bool = False             # Arslan can't read it: what it is asked about sites, whatever `alone` says
     erased: bool = False             # its run's details were erased: nothing it says names its command or its output
     group_started: float | None = None
     cursor: int = 0
@@ -335,6 +336,8 @@ STARTS_NOTHING = frozenset({"process", "read_file", "list_dir", "my_status", "ba
 #: What starts beside a command Arslan can't read, and beside no other kind: none of these makes Arslan open a port. A
 #: list of what is allowed, so any other tool, one added later too, is refused.
 BESIDE_UNREAD = frozenset({"run_command", "search_files", "write_file", "edit_file", "move_to_trash", "attach_file"})
+#: By kind, what starts beside it. A kind that isn't here, one added later too, lets nothing start.
+BESIDE = {"unread": BESIDE_UNREAD}
 #: What a foreground call's result says beside the output, given by `process read` and `wait` once it has ended.
 OUTCOME = ("exit_code", "error", "code", "note", "sandbox_denied", "git_config_note", "network_note",
            "output_held", "left_running", "left_running_more", "left_check", "net_refused")
@@ -562,8 +565,10 @@ def begin(command: str, *, conversation_id: str | None, cwd, run_id: int | None,
           background: bool) -> Task:
     """A task for a command about to run: listed once it is one (`run_in_background`, or handed back)."""
     from server.orchestrator import untrusted
+    from server.services import terminal_exec
     task = Task(id=f"b{next(_numbers)}", conversation_id=conversation_id or "", command=command, cwd=str(cwd),
-                run_id=run_id, unattended=unattended, alone=_alone_for(), seen=untrusted.turn_so_far(),
+                run_id=run_id, unattended=unattended, alone=_alone_for(), unread=terminal_exec.UNREAD.get(),
+                seen=untrusted.turn_so_far(),
                 outside=True if run_id is None else None)       # no run says how its turn ends: not known
     if background:
         task.origin = "model"
@@ -571,13 +576,12 @@ def begin(command: str, *, conversation_id: str | None, cwd, run_id: int | None,
 
 
 def _alone_for() -> str | None:
-    """The key of `ALONE` for the command of this call, as the tool loop marked it from the gate's plan."""
+    """The key of `ALONE` for the command of this call, as the tool loop marked it from the gate's plan. One that is of
+    several kinds goes by the strictest: the one beside which the least starts (`BESIDE`)."""
     from server.services import terminal_exec
-    if terminal_exec.GIT_CONFIG.get():
-        return "git_config"
-    if terminal_exec.UNREAD.get():
-        return "unread"
-    return "app_data" if terminal_exec.OPEN_ONCE.get() is not None else None
+    marked = {"git_config": terminal_exec.GIT_CONFIG.get(), "unread": terminal_exec.UNREAD.get(),
+              "app_data": terminal_exec.OPEN_ONCE.get() is not None}
+    return min((kind for kind in ALONE if marked[kind]), key=lambda kind: len(BESIDE.get(kind, ())), default=None)
 
 
 def kept_from_background() -> str | None:
@@ -1444,7 +1448,7 @@ def read(task: Task) -> dict:
         task.heard.add(execution_context.current_run_id())
         out |= {"ended": how_it_ended(task), **task.outcome}
         if task.outcome.pop("net_refused", None):       # for one card (`tool_execute`), as after a foreground run
-            out |= {"net_refused_by": task.command, "net_unread": task.alone == "unread"}
+            out |= {"net_refused_by": task.command, "net_unread": task.unread}
     path = task.log.path
     if path is None:
         # #1275: its log couldn't be written; what it printed is kept in memory (its head and its end), as the moved

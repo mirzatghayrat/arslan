@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextlib
+import itertools
 import re
 import socket
 import sys
@@ -23,6 +24,7 @@ from server.services import (background_tasks, command_sandbox, execution_contex
 from tests.server.test_background_tasks_1266 import CONV, _ended, _group_gone, _run, wired  # noqa: F401 — a fixture
 from tests.server.test_slow_commands import (Model, _yes, app_folder, carrying, quick, results,  # noqa: F401 — fixtures
                                              turn)
+from tests.server.test_s2a3_wire import STAND_IN, unread  # noqa: F401 — a fixture
 from tests.server.test_two_minutes import ANSWERED_BY_THE_LOOP
 
 SLOW = "echo started; sleep 30"
@@ -166,6 +168,83 @@ async def test_nothing_starts_beside_one_of_the_other_kinds(quick, app_folder, k
         with carrying(second, app_folder):
             out = await _run({"command": "touch beside.txt"})
     assert out["code"] == "command_running" and not (quick["ws"] / "beside.txt").exists()
+
+
+@pytest.fixture
+def running(monkeypatch):
+    """`running(kinds)`: a command of these kinds at once runs here, in the background."""
+    async def run(kinds, folder):
+        with contextlib.ExitStack() as marks:
+            for kind in kinds:
+                marks.enter_context(carrying(kind, folder))
+            out = await _run({"command": SLOW})
+        return background_tasks.get(out["background_task"], CONV)
+    return run
+
+
+@pytest.mark.parametrize("kinds", [pair for pair in itertools.product(background_tasks.ALONE, repeat=2)],
+                         ids="+".join)
+async def test_a_command_of_two_kinds_goes_by_the_strictest(quick, app_folder, running, kinds):  # noqa: F811
+    """One rule over every pair, a kind added to `ALONE` too: what starts beside it is what both let start."""
+    assert set(background_tasks.BESIDE) <= set(background_tasks.ALONE)
+    task = await running(kinds, app_folder)
+    both = frozenset.intersection(*(frozenset(background_tasks.BESIDE.get(kind, ())) for kind in kinds))
+    starts = {tool for tool in _registered() if background_tasks.beside(tool, CONV) is None}
+    assert starts == background_tasks.STARTS_NOTHING | both
+    assert task.alone in kinds and task.unread is ("unread" in kinds)
+    second = await _run({"command": "touch beside.txt"})
+    assert (second.get("code") != "command_running") is ("run_command" in both)
+    assert (quick["ws"] / "beside.txt").exists() is ("run_command" in both)
+
+
+async def test_one_of_two_kinds_waits_for_what_runs_too(quick, app_folder, running):  # noqa: F811
+    task = await _unread()
+    with carrying("unread"), carrying("app_data", app_folder):
+        out = await _run({"command": "touch beside.txt"})
+    assert out["code"] == "command_running" and task.id in out["error"]
+    assert background_tasks.ALONE["app_data"] in out["error"] and not (quick["ws"] / "beside.txt").exists()
+
+
+@pytest.mark.parametrize("kinds", [("unread",), ("unread", "app_data"), ("unread", "git_config"), ("app_data",)],
+                         ids="+".join)
+async def test_the_sites_it_was_refused_are_asked_for_as_an_unread_commands(
+        quick, app_folder, running, monkeypatch, kinds):  # noqa: F811
+    asked = []
+
+    async def offer(_hosts, _command, _conversation, **kw):
+        asked.append(kw["unread"])
+        return ""
+    monkeypatch.setattr(net_policy, "offer", offer)
+    task = await running(kinds, app_folder)
+    await background_tasks.stop(task, by="user")
+    task.outcome["net_refused"] = ["zz.example"]
+    await turn(Model([("process", {"action": "read", "id": task.id})]))
+    assert asked == ["unread" in kinds]
+
+
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(), reason="seatbelt is macOS-only")
+async def test_an_unread_command_with_an_apps_folder_open_runs_alone_through_its_real_gate(
+        quick, unread, monkeypatch, tmp_path):  # noqa: F811
+    home = tmp_path.resolve() / "home"
+    (home / "Library/Messages").mkdir(parents=True)
+    (home / "Library/Messages/chat.txt").write_text("private")
+    monkeypatch.setenv("HOME", str(home))
+
+    async def ask(frame):
+        return {"approved": True, "by": "mac", "scope": "once", "note": "", "call_id": frame.get("call_id")}
+    both = {"command": f"{STAND_IN}; cat ~/Library/Messages/chat.txt; sleep 30", "why": "to test",
+            "app_data_once": "~/Library/Messages"}
+    model = Model([("run_command", both)], [("run_command", {"command": "touch beside.txt"}),
+                                            ("run_command", {"command": f"{STAND_IN}; touch beside.txt"})])
+    with permissions.asking_with(ask):
+        out = await turn(model)
+    first, *others = results(out)
+    assert first["handed_back"] is True and first["stdout"].strip().endswith("private"), first
+    task = background_tasks.get(first["background_task"], CONV)
+    assert (task.alone, task.unread) == ("app_data", True)
+    assert [(one["code"], one["executed"]) for one in others] == [("command_running", False)] * 2
+    assert not (quick["ws"] / "beside.txt").exists() and task.state == "running"
 
 
 @pytest.mark.parametrize("asks", ["git_config", "a stored git_config grant", "app_data"])
