@@ -206,3 +206,33 @@ async def test_history_rows_carry_each_replys_files(client, tmp_path, monkeypatc
     rows = await _history("c")
     assert "files" not in rows[0]
     assert [f["title"] for f in rows[1]["files"]] == ["报告/a.md"]
+
+
+@pytest.mark.parametrize("case", ["no-conversation", "no-project", "own-folder", "no-folder-set", "unusable-folder"])
+async def test_home_says_whether_the_path_is_the_projects_own_folder(client, tmp_path, monkeypatch, case):
+    """`own` is true only when `path` is the project's own folder: a project with no folder, or one that can't be used,
+    falls back to the shared workspace while `project` stays set."""
+    from server.db import session as db_session
+    from server.db.companion_models import ConversationContext, Project
+    from server.services import settings_service
+
+    shared, own = (tmp_path / "shared").resolve(), (tmp_path / "mine").resolve()
+    shared.mkdir()
+    own.mkdir()
+
+    async def workspace_dir(_db):
+        return shared
+    monkeypatch.setattr(settings_service, "workspace_dir", workspace_dir)
+    ref = {"own-folder": str(own), "unusable-folder": str(tmp_path / "gone")}.get(case)
+    async with db_session.AsyncSessionLocal() as db:
+        db.add(Project(id="p1", name="Trip", workspace_ref=ref))
+        await db.flush()
+        db.add(ConversationContext(id="c1", project_id=None if case == "no-project" else "p1"))
+        await db.commit()
+    params = {} if case == "no-conversation" else {"conversation_id": "c1"}
+    body = (await client.get("/api/v1/files/home", params=params)).json()
+    assert body == {
+        "path": file_reader._home(own if case == "own-folder" else shared),
+        "project": None if case in ("no-conversation", "no-project") else {"id": "p1", "name": "Trip"},
+        "own": case == "own-folder",
+    }

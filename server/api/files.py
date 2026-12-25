@@ -150,7 +150,8 @@ async def reveal(body: PathIn) -> dict:
 
 @router.get("/files/home")
 async def home(conversation_id: str | None = Query(None, max_length=100), db: AsyncSession = Depends(get_session)) -> dict:
-    """Where the 文件 tab starts for a conversation: its project's folder, else the workspace."""
+    """Where the Files tab starts for a conversation: its project's folder, else the workspace. `own`: `path` is the
+    project's own folder."""
     from server.db.companion_models import ConversationContext, Project
     from server.services import settings_service
     folder = None
@@ -165,10 +166,11 @@ async def home(conversation_id: str | None = Query(None, max_length=100), db: As
                 found = await project_folders.folder(db, row)     # #1193: as the user chose it
                 if found is not None:
                     folder = file_reader._home(found)
+    own = folder is not None
     if folder is None:
         ws = await settings_service.workspace_dir(db)
         folder = file_reader._home(ws.resolve()) if ws else None
-    return {"path": folder, "project": project}
+    return {"path": folder, "project": project, "own": own}
 
 
 @router.get("/conversations/{conversation_id}/files")

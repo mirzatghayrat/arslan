@@ -75,7 +75,7 @@ export const filesApi = {
   },
   open: (path: string) => request<{ ok: boolean }>("/files/open", json({ path })),
   reveal: (path: string) => request<{ ok: boolean }>("/files/reveal", json({ path })),
-  home: (conversationId?: string) => request<{ path: string | null; project: { id: string; name: string } | null }>(
+  home: (conversationId?: string) => request<{ path: string | null; project: { id: string; name: string } | null; own: boolean }>(
     `/files/home${conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : ""}`),
   /** WB1-3: what each turn of this conversation changed in the user's folders, newest first; only turns
    *  that can still be undone (server: GET /conversations/{id}/changes). */
