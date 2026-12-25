@@ -93,7 +93,7 @@ describe("the sidebar's projects", () => {
   });
 });
 
-const PROJECT = { id: "p1", name: "Tidepool", kind: "general", summary: "", workspace_ref: null, collection_ids: [], app_binding: null,
+const PROJECT = { id: "p1", name: "Tidepool", kind: "general", summary: "", workspace_ref: null, app_binding: null,
   status: "active", version: 3, updated_at: "", template: "game", finish_line: "Ship", stage: "active" } as Project;
 const plan = (secondDone: boolean): Plan => ({
   project_id: "p1", version: 5, stage: "active", paused: false, column: "doing", levels: [
@@ -107,6 +107,7 @@ function mountPage(p: Plan, events: unknown[] = []) {
   vi.spyOn(projectsApi, "plan").mockResolvedValue(p);
   vi.spyOn(projectsApi, "events").mockResolvedValue(events as never);
   vi.spyOn(projectsApi, "conversations").mockResolvedValue([]);
+  vi.spyOn(projectsApi, "materials").mockResolvedValue([]);
   render(<><ProjectPage projectId="p1" onBack={() => {}} onStart={vi.fn()} onPlan={() => {}} onChanged={() => {}} /><ConfirmHost /><ToastHost /></>);
 }
 

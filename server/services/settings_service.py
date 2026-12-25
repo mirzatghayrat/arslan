@@ -25,7 +25,6 @@ _PLAIN_KEYS = (
                # v0.1.64 ROUTE1: "pending" when migration 0086 cleared the old model roles; Settings says so once, then
                # writes "seen".
                "model_roles_reset_notice",
-               "embedding_config_id",
                # Per-task model slots (spec ②). Registered here AND on both
                # pydantic schemas — being on only one is how github_token became
                # a settings field that looked saveable and was not.

@@ -100,7 +100,9 @@ async def _gone() -> bool:
 
 # ── the hand-back, the wait, and the end ────────────────────────────────────────────────────────────────────────────
 
-async def test_one_that_is_in_before_the_wait_answers_as_before(adding):
+async def test_one_that_is_in_before_the_wait_answers_as_before(adding, monkeypatch):
+    from server.services import terminal_exec
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 30)        # the shipped one: it is in long before that, on any machine
     adding["go"].set()
     out = await _turn(adding, Model([PROPOSE]))
     [result] = results(out, "propose_capability")

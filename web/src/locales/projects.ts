@@ -66,8 +66,13 @@ const en: Messages = {
   dropTitle: "Drop this project?", dropBody: "It moves to Dropped. You can reopen it any time.",
   untitled: "Untitled conversation", noConversations: "No conversations in this project yet.",
   noFolder: "No folder set. Set one in Settings.", missingFolder: "The folder {{folder}} does not exist.", folderChanged: "This folder was replaced or became a link since you chose it, so Arslan doesn't open it. Choose Edit project, check the folder and save.", truncated: "Showing the first {{count}}.",
-  materialsBody_one: "{{count}} collection is this project's material.", materialsBody_other: "{{count}} collections are this project's material.",
-  chooseMaterials: "Choose materials", typeLabel: "Type", editProject: "Edit project",
+  materialsKept_one: "This project holds files, no longer whole types. It holds 1 file now. Files you add later aren't in it until you put them in.",
+  materialsKept_other: "This project holds files, no longer whole types. It holds {{count}} files now. Files you add later aren't in it until you put them in.",
+  materialsStay: "Marking the project done, paused or dropped doesn't change that.",
+  materialsStop: "Taking a material out stops work that is running in this project.", noMaterials: "No materials in this project.",
+  takeOut: "Take out", tookOut: "{{name}} is out of this project. It's still in Materials.", tookOutStops: "Work running here stops. {{name}} is out of this project.", seeMaterials: "See materials",
+  materialsUse: "Conversations in this project use these materials with the model you chose, cloud models included.",
+  typeLabel: "Type", editProject: "Edit project",
 };
 
 const zh: Messages = {
@@ -134,7 +139,12 @@ const zh: Messages = {
   dropTitle: "放弃这个项目？", dropBody: "它会放到「放弃」里，随时能重新打开。",
   untitled: "未命名对话", noConversations: "这个项目里还没有对话。",
   noFolder: "还没设文件夹，在「设定」里设。", missingFolder: "文件夹 {{folder}} 不存在。", folderChanged: "这个文件夹在你选定之后被替换或变成了链接，Arslan 不会打开它。点「编辑项目」，确认文件夹后保存。", truncated: "只显示前 {{count}} 个。",
-  materialsBody: "{{count}} 个资料集是这个项目的资料。", chooseMaterials: "选资料", typeLabel: "类型", editProject: "编辑项目",
+  materialsKept: "这个项目现在按文件记资料，不再按类型，现有 {{count}} 份。以后添加的资料，放进这个项目才算。",
+  materialsStay: "把项目标成完成、暂停或放弃都不影响。",
+  materialsStop: "移出一份资料，会停下这个项目里正在进行的工作。", noMaterials: "这个项目里没有资料。",
+  takeOut: "移出", tookOut: "已把 {{name}} 移出这个项目，它还在「资料」里。", tookOutStops: "这里正在进行的工作会停下。已移出 {{name}}。", seeMaterials: "看资料",
+  materialsUse: "这个项目的对话会用这些资料，并发给你选的模型，包括云端模型。",
+  typeLabel: "类型", editProject: "编辑项目",
 };
 
 const ja: Messages = {
@@ -201,7 +211,12 @@ const ja: Messages = {
   dropTitle: "このプロジェクトを中止しますか？", dropBody: "「中止」に移ります。いつでも再開できます。",
   untitled: "無題の会話", noConversations: "このプロジェクトにはまだ会話がありません。",
   noFolder: "フォルダ未設定です。設定で指定してください。", missingFolder: "フォルダ {{folder}} がありません。", folderChanged: "このフォルダは選んだ後に置き換えられたかリンクになったため、Arslan は開きません。「プロジェクトを編集」でフォルダを確認して保存してください。", truncated: "最初の {{count}} 件を表示。",
-  materialsBody: "{{count}} 個のコレクションがこのプロジェクトの資料です。", chooseMaterials: "資料を選ぶ", typeLabel: "種類", editProject: "プロジェクトを編集",
+  materialsKept: "このプロジェクトは種類ごとではなくファイルごとに資料を持つようになりました。今は {{count}} 件あります。あとから追加した資料は、このプロジェクトに入れるまで含まれません。",
+  materialsStay: "プロジェクトを完了、一時停止、中止にしても変わりません。",
+  materialsStop: "資料を外すと、このプロジェクトで実行中の作業は停止します。", noMaterials: "このプロジェクトに資料はありません。",
+  takeOut: "外す", tookOut: "{{name}} をこのプロジェクトから外しました。「資料」には残っています。", tookOutStops: "実行中の作業は停止します。{{name}} を外しました。", seeMaterials: "資料を見る",
+  materialsUse: "このプロジェクトの会話では、選んだモデル（クラウドのモデルを含む）でこれらの資料を使います。",
+  typeLabel: "種類", editProject: "プロジェクトを編集",
 };
 
 const es: Messages = {
@@ -269,8 +284,13 @@ const es: Messages = {
   dropTitle: "¿Abandonar este proyecto?", dropBody: "Pasa a Abandonados. Puedes reabrirlo cuando quieras.",
   untitled: "Conversación sin título", noConversations: "Aún no hay conversaciones en este proyecto.",
   noFolder: "Sin carpeta. Ponla en Ajustes.", missingFolder: "La carpeta {{folder}} no existe.", folderChanged: "Esta carpeta se reemplazó o pasó a ser un enlace después de elegirla, así que Arslan no la abre. Pulsa Editar proyecto, revisa la carpeta y guarda.", truncated: "Se muestran los primeros {{count}}.",
-  materialsBody_one: "{{count}} colección es el material de este proyecto.", materialsBody_other: "{{count}} colecciones son el material de este proyecto.",
-  chooseMaterials: "Elegir materiales", typeLabel: "Tipo", editProject: "Editar proyecto",
+  materialsKept_one: "Este proyecto guarda archivos sueltos, ya no tipos enteros. Ahora tiene 1 archivo. Lo que añadas después no entra hasta que lo pongas aquí.",
+  materialsKept_other: "Este proyecto guarda archivos sueltos, ya no tipos enteros. Ahora tiene {{count}} archivos. Lo que añadas después no entra hasta que lo pongas aquí.",
+  materialsStay: "Marcar el proyecto como hecho, en pausa o abandonado no cambia esto.",
+  materialsStop: "Quitar un material detiene el trabajo en curso de este proyecto.", noMaterials: "Este proyecto no tiene materiales.",
+  takeOut: "Quitar", tookOut: "{{name}} ya no está en este proyecto. Sigue en Materiales.", tookOutStops: "El trabajo en curso aquí se detiene. {{name}} ya no está en este proyecto.", seeMaterials: "Ver materiales",
+  materialsUse: "Las conversaciones de este proyecto usan estos materiales con el modelo que elegiste, incluidos los modelos en la nube.",
+  typeLabel: "Tipo", editProject: "Editar proyecto",
 };
 
 const de: Messages = {
@@ -338,8 +358,13 @@ const de: Messages = {
   dropTitle: "Dieses Projekt abbrechen?", dropBody: "Es kommt zu Abgebrochen. Du kannst es jederzeit wieder öffnen.",
   untitled: "Gespräch ohne Titel", noConversations: "Noch keine Gespräche in diesem Projekt.",
   noFolder: "Kein Ordner gesetzt. Setze ihn in den Einstellungen.", missingFolder: "Der Ordner {{folder}} existiert nicht.", folderChanged: "Dieser Ordner wurde nach deiner Auswahl ersetzt oder ist jetzt ein Link, daher öffnet Arslan ihn nicht. Wähle „Projekt bearbeiten“, prüfe den Ordner und speichere.", truncated: "Die ersten {{count}} werden gezeigt.",
-  materialsBody_one: "{{count}} Sammlung ist das Material dieses Projekts.", materialsBody_other: "{{count}} Sammlungen sind das Material dieses Projekts.",
-  chooseMaterials: "Material wählen", typeLabel: "Typ", editProject: "Projekt bearbeiten",
+  materialsKept_one: "Dieses Projekt enthält einzelne Dateien, keine ganzen Typen mehr. Jetzt ist es 1 Datei. Was du später hinzufügst, gehört erst dazu, wenn du es hineinlegst.",
+  materialsKept_other: "Dieses Projekt enthält einzelne Dateien, keine ganzen Typen mehr. Jetzt sind es {{count}} Dateien. Was du später hinzufügst, gehört erst dazu, wenn du es hineinlegst.",
+  materialsStay: "Das bleibt so, wenn das Projekt fertig, pausiert oder abgebrochen ist.",
+  materialsStop: "Wenn du ein Material herausnimmst, stoppt die laufende Arbeit in diesem Projekt.", noMaterials: "Dieses Projekt hat kein Material.",
+  takeOut: "Herausnehmen", tookOut: "{{name}} ist nicht mehr in diesem Projekt. Es bleibt unter Materialien.", tookOutStops: "Laufende Arbeit hier stoppt. {{name}} ist nicht mehr in diesem Projekt.", seeMaterials: "Material ansehen",
+  materialsUse: "Gespräche in diesem Projekt nutzen dieses Material mit dem gewählten Modell, auch in der Cloud.",
+  typeLabel: "Typ", editProject: "Projekt bearbeiten",
 };
 
 const fr: Messages = {
@@ -407,8 +432,13 @@ const fr: Messages = {
   dropTitle: "Abandonner ce projet ?", dropBody: "Il passe dans Abandonnés. Vous pouvez le rouvrir à tout moment.",
   untitled: "Conversation sans titre", noConversations: "Pas encore de conversation dans ce projet.",
   noFolder: "Aucun dossier. Choisissez-en un dans Réglages.", missingFolder: "Le dossier {{folder}} n’existe pas.", folderChanged: "Ce dossier a été remplacé ou est devenu un lien depuis votre choix, donc Arslan ne l’ouvre pas. Choisissez Modifier le projet, vérifiez le dossier et enregistrez.", truncated: "Les {{count}} premiers sont affichés.",
-  materialsBody_one: "{{count}} collection est le matériel de ce projet.", materialsBody_other: "{{count}} collections sont le matériel de ce projet.",
-  chooseMaterials: "Choisir les documents", typeLabel: "Type", editProject: "Modifier le projet",
+  materialsKept_one: "Ce projet contient des fichiers, et non plus des types entiers. Il en contient 1 maintenant. Ce que vous ajoutez ensuite n’en fait pas partie tant que vous ne l’y mettez pas.",
+  materialsKept_other: "Ce projet contient des fichiers, et non plus des types entiers. Il en contient {{count}} maintenant. Ce que vous ajoutez ensuite n’en fait pas partie tant que vous ne l’y mettez pas.",
+  materialsStay: "Marquer le projet comme terminé, en pause ou abandonné n’y change rien.",
+  materialsStop: "Retirer un document arrête le travail en cours dans ce projet.", noMaterials: "Aucun document dans ce projet.",
+  takeOut: "Retirer", tookOut: "{{name}} n’est plus dans ce projet. Il reste dans Documents.", tookOutStops: "Le travail en cours ici s’arrête. {{name}} n’est plus dans ce projet.", seeMaterials: "Voir les documents",
+  materialsUse: "Les conversations de ce projet utilisent ces documents avec le modèle choisi, modèles cloud compris.",
+  typeLabel: "Type", editProject: "Modifier le projet",
 };
 
 export const projectsMessages: Record<"en" | "zh" | "ja" | "es" | "de" | "fr", Messages> = { en, zh, ja, es, de, fr };

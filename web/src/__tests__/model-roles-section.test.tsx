@@ -162,16 +162,6 @@ describe("nothing configured yet", () => {
   });
 });
 
-describe("the embedding pointer", () => {
-  it("names the section embeddings actually live in", () => {
-    // Without this line the new section silently has a sixth slot the user cannot
-    // see, and the promise was one screen showing which model does what.
-    render(<ModelRolesSection {...base} />);
-    const el = screen.getByTestId("embedding-pointer");
-    expect((el.textContent ?? "").trim().length).toBeGreaterThan(0);
-  });
-});
-
 describe("locale coverage", () => {
   it("ships every slot label and purpose in all six languages, none blank", async () => {
     for (const lang of ["de", "en", "es", "fr", "ja", "zh"]) {
@@ -187,12 +177,11 @@ describe("locale coverage", () => {
     }
   });
 
-  it("ships the fallback sentences and the pointer in all six languages", async () => {
+  it("ships the fallback sentences in all six languages", async () => {
     const KEYS = [
       "slotFallbackFollowsPrimary",
       "slotFallbackFollowsConversation",
       "slotFallbackNoConfigs",
-      "modelRolesEmbeddingPointer",
       "modelRolesLede",
       "slotGoToProviders",
       "navModelRoles",

@@ -129,6 +129,7 @@ from .versions._0111_trashed_items import upgrade_sync as _m0111
 from .versions._0112_bring_back_own_words import upgrade_sync as _m0112
 from .versions._0113_note_origin_and_reads import upgrade_sync as _m0113
 from .versions._0114_message_came_in import upgrade_sync as _m0114
+from .versions._0115_project_materials_permission import upgrade_sync as _m0115
 from .versions._0116_app_events import upgrade_sync as _m0116
 
 # VERBATIM order from the old main.py boot chain — do NOT reorder/add/drop.
@@ -237,7 +238,7 @@ MIGRATIONS: list[tuple[str, Callable]] = [
     ("0112", _m0112),
     ("0113", _m0113),
     ("0114", _m0114),
-    # 0115 is another lane's: either merge order works (see 0102).
+    ("0115", _m0115),
     ("0116", _m0116),
 ]
 
@@ -307,7 +308,8 @@ def prepare_upgrade_backup(conn) -> None:
     """Called before create_all AND defensively by apply_pending. Read-only first.
 
     Connection-scoped marker covers a single boot connection (fresh databases
-    must not become apparent upgrades after create_all). No provider/config read.
+    must not become apparent upgrades after create_all). No provider/config read; of the
+    settings only the version that ran last, for the backup's name.
     """
     assert_supported_schema(conn)
     tables = sa.inspect(conn).get_table_names()
@@ -324,7 +326,7 @@ def prepare_upgrade_backup(conn) -> None:
         rows = conn.execute(sa.text("PRAGMA database_list")).all()
         filename = next((row[2] for row in rows if row[1] == "main"), "")
         if filename and Path(filename).is_file():
-            upgrade_backup.create(Path(filename), max(applied, default="legacy"), head())
+            upgrade_backup.create(Path(filename), max(applied, default="legacy"), head(), upgrade_backup.ran_last(conn))
     conn.info["upgrade_backup_prepared"] = marker
 
 

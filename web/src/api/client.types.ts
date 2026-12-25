@@ -479,8 +479,6 @@ export interface AppSettings {
   voice_mode?: string;            // "off" | "push_to_talk" | "conversation" (default push_to_talk)
   voice_endpoint_silence_ms?: string; // integer ms as a string (default "900")
   tool_timeout_s?: string; // v0.1.66 (7): seconds a tool may run when it declares no limit (default "20"; 10-120)
-  /** Embedding provider override: "" (or absent) = auto, "local", or a provider-config id. */
-  embedding_config_id?: string;
   router_model?: string;
   vision_model?: string;
   router_config_id?: string;
@@ -1086,7 +1084,6 @@ export interface RunStepDto {
 }
 
 export interface RunDto {
-  no_learning?: boolean;
   id: number;
   conversation_id: string;
   spawn_name: string | null;
@@ -1129,18 +1126,16 @@ export interface CollectionOut {
   spawn_ids: number[];
 }
 
-/** Embedding ops status: active provider/model, backfill counts, reindex + local-model download progress. */
+/** The local embedding model: how much of the materials it indexed, its reindex and its download. */
 export interface EmbeddingStatus {
-  provider: string | null;
   model: string | null;
   embedded: number;
-  /** NULL-or-STALE rows when a provider is active — a stale row is ALSO counted in
-   * `embedded`, so `embedded + pending` is not the corpus size. Use `total`. */
+  /** What the local model would still index; 0 without one (the words of every material are searched as they are). */
   pending: number;
-  /** real corpus size (COUNT of knowledge_chunks). Optional because an older backend
-   * does not send it; the UI falls back rather than inventing a denominator. */
-  total?: number;
+  /** real corpus size (COUNT of knowledge_chunks) */
+  total: number;
   reindex: { running: boolean; done: number; total: number; error: string | null };
+  /** "unavailable": this build can't run it. */
   local_model: { status: string; error: string | null };
 }
 export interface EvolveGate {

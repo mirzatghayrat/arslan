@@ -30,6 +30,15 @@ def quick(wired, monkeypatch):  # noqa: F811 — the fixture imported above
     return wired
 
 
+async def _started() -> None:
+    """Every command that was handed back has started: at a wait of one second, a slow machine hands it back before."""
+    starting = [asyncio.ensure_future(task.spawned.wait()) for task in background_tasks._tasks.values() if not task.adds]
+    if starting:
+        _, late = await asyncio.wait(starting, timeout=20)
+        for one in late:
+            one.cancel()
+
+
 class Model:
     """Each request takes the next reply: a list of (tool, args) calls, a text, or what a function of the request's
     messages gives. `requests` keeps what each request carried."""
@@ -38,6 +47,7 @@ class Model:
         self.replies, self.requests = list(replies), []
 
     async def chat(self, system, user, history=None, **kwargs):
+        await _started()
         messages = [*(history or []), {"role": "user", "content": user}]
         self.requests.append(str([system, messages]))
         reply = self.replies.pop(0) if self.replies else "Done."

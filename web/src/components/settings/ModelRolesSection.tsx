@@ -158,13 +158,6 @@ export default function ModelRolesSection({
           </div>
         );
       })}
-
-      <p
-        data-testid="embedding-pointer"
-        className="text-[10px] text-subtle-foreground font-sans leading-relaxed pt-2 border-t border-border/50"
-      >
-        {t('settings.modelRolesEmbeddingPointer')}
-      </p>
     </div>
   );
 }

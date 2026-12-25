@@ -53,7 +53,7 @@ const scoredWithBreakdown: RunDetailDto = {
 
 const recording: RunDetailDto = {
   ...scored,
-  run: { ...scored.run, status: "recorded" },
+  run: { ...scored.run, status: "recording" },
 };
 
 const scoredWithP2: RunDetailDto = {
@@ -123,7 +123,7 @@ describe("RunReplay", () => {
     expect(screen.queryByTestId("echart-stub")).toBeNull();
   });
 
-  it("keeps reading a recorded run until it ends, and never says it is scoring", async () => {
+  it("keeps reading a running run until it ends, and never says it is scoring", async () => {
     // The refreshed answer is held until this test asks for it, so the order does not depend on how busy the host is.
     let release!: () => void;
     const endedLater = new Promise<RunDetailDto>((resolve) => {
@@ -268,15 +268,13 @@ describe("RunReplay", () => {
 
   // S3-M1: cancelled/interrupted are terminal — the panel must not poll them forever.
   it("isTerminalRunStatus: terminal statuses stop polling, in-flight ones do not", () => {
-    for (const s of ["scored", "score_failed", "cancelled", "interrupted", "replayed"]) {
+    for (const s of ["recorded", "scored", "score_failed", "cancelled", "interrupted", "replayed"]) {
       expect(isTerminalRunStatus(s)).toBe(true);
     }
-    for (const s of ["recording", "recorded"]) {
-      expect(isTerminalRunStatus(s)).toBe(false);
-    }
+    expect(isTerminalRunStatus("recording")).toBe(false);
   });
 
-  for (const status of ["cancelled", "interrupted"] as const) {
+  for (const status of ["recorded", "cancelled", "interrupted"] as const) {
     it(`schedules no further poll for a ${status} run`, async () => {
       const terminal: RunDetailDto = {
         ...scored,
@@ -291,16 +289,6 @@ describe("RunReplay", () => {
       expect(api.getRun).toHaveBeenCalledTimes(1);
     });
   }
-
-  it("stops polling a private recorded run without claiming scoring is pending", async () => {
-    vi.mocked(api.getRun).mockResolvedValue({ ...recording,
-      run: { ...recording.run, no_learning: true } });
-    render(<RunReplay runId={7} onClose={() => {}} pollMs={10} />);
-    await screen.findByText("replay.title");
-    expect(screen.queryByText("replay.scoring")).toBeNull();
-    await new Promise(resolve => setTimeout(resolve, 60));
-    expect(api.getRun).toHaveBeenCalledTimes(1);
-  });
 
   // S3-M1 Task 7: a cancelled/interrupted run will never be scored — the eval
   // section must show the interrupted badge, not an eternal "评分中…". (i18n is

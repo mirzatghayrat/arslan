@@ -17,6 +17,7 @@ import SettingsShell from './settings/SettingsShell';
 import SearchToolsSection from './settings/SearchToolsSection';
 import ModelRolesSection from './settings/ModelRolesSection';
 import AppearanceSection from './settings/AppearanceSection';
+import EmbeddingSettings from './EmbeddingSettings';
 import MemoryDataSection from './settings/MemoryDataSection';
 import AdvancedSection from './settings/AdvancedSection';
 import { SECTION_ANCHORS, SETTINGS_SECTIONS, resolveSection, type SettingsSectionId } from './settings/sectionRegistry';
@@ -202,9 +203,6 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         bare only={only}
       />;
   const memoryData = (only: MemoryBlock[]) => <MemoryDataSection
-        providerConfigs={providerConfigs}
-        embeddingConfigId={localSettings.embeddingConfigId ?? ''}
-        onEmbeddingConfigIdChange={(v) => saveField({ embeddingConfigId: v })}
         retentionDays={localSettings.runDebugRetentionDays ?? 30}
         onRetentionDaysChange={(v) => saveField({ runDebugRetentionDays: v })}
         memoryInConversations={localSettings.memoryInConversations ?? true}
@@ -282,7 +280,7 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         // names the problem and offers nothing to do about it.
         onGoToProviders={() => setActiveSection('models')}
       />
-        <SettingsGroup>{memoryData(['embedding'])}</SettingsGroup>
+        <EmbeddingSettings />
       </div>
     ),
     abilities: (

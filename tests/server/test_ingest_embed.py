@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 import server.db.session as db_session
 from server.db.models import Base, Collection
+from server.services import local_embedding
 
 
 class FakeProvider:
@@ -53,9 +54,9 @@ async def test_ingest_requires_exactly_one_target(maker):
 async def test_ingest_embeds_when_provider_available(maker, monkeypatch):
     from server.services import embedding_service, ingest
     provider = FakeProvider()
-    async def _fake_active():
+    def _fake_active():
         return provider
-    monkeypatch.setattr(embedding_service, "active_provider", _fake_active)
+    monkeypatch.setattr(local_embedding, "provider_if_ready", _fake_active)
     long_text = "深井内容。" * 400  # chunk_text splits at ~800 chars → multiple chunks
     n = await ingest.ingest_text(1, "b.txt", long_text)
     assert n > 1
@@ -71,14 +72,14 @@ async def test_ingest_embeds_when_provider_available(maker, monkeypatch):
 
 async def test_ingest_survives_embed_failure(maker, monkeypatch):
     """Provider blows up → chunks land with NULL embedding (FTS-only)."""
-    from server.services import embedding_service, ingest
+    from server.services import ingest
     class Boom:
         model_id = "boom"
         async def embed(self, texts):
-            raise RuntimeError("api down")
-    async def _fake_active():
+            raise RuntimeError("model broken")
+    def _fake_active():
         return Boom()
-    monkeypatch.setattr(embedding_service, "active_provider", _fake_active)
+    monkeypatch.setattr(local_embedding, "provider_if_ready", _fake_active)
     n = await ingest.ingest_text(1, "c.txt", "内容")
     assert n == 1
     async with maker() as s:

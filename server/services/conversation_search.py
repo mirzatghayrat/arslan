@@ -51,7 +51,7 @@ def refusal(ctx) -> dict | None:
     other conversations (conversation_search, progress_report) answer with this."""
     if ctx is not None and (ctx.no_memory or ctx.temporary):
         return {"ok": False, "external": False, "error": "memory is off for this conversation"}
-    if ctx is not None and not ctx.model_is_local and not ctx.cloud_memory_effective:
+    if ctx is not None and not ctx.model_is_local and not ctx.cloud_memory_default:
         return {"ok": False, "external": False, "error": "using past conversations is turned off (Settings › Memory)"}
     return None
 

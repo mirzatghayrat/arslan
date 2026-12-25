@@ -347,7 +347,8 @@ async def test_private_knowledge_moves_to_one_unbound_collection(upgraded):
     assert _rows(db, "SELECT spawn_id, collection_id, origin_label, embedding FROM knowledge_chunks WHERE id=41") == [
         (None, cid, "Research Analyst", b"\x00\x00\x80?")]
     assert _rows(db, "SELECT rowid FROM knowledge_chunks_fts WHERE knowledge_chunks_fts MATCH 'speech'") == [(41,)]
-    assert all(cid not in json.loads(ids or "[]") for (ids,) in _rows(db, "SELECT collection_ids FROM projects"))
+    assert _rows(db, "SELECT p.project_id FROM project_materials p JOIN materials m ON m.id = p.material_id "
+                     f"WHERE m.collection_id = {cid}") == []
 
 
 async def test_relayed_answers_become_arslan_replies_with_the_prefix_in_context_only(upgraded):

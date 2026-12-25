@@ -60,8 +60,8 @@ async def _before_0076(db_path) -> None:
             m0063.upgrade_sync(conn)        # makes project_habits; project_levels exists, so it stays as above
             conn.exec_driver_sql("DELETE FROM schema_version WHERE version = '0076'")
             conn.exec_driver_sql(
-                "INSERT INTO projects (id, owner_id, name, kind, summary, collection_ids, status, version,"
-                " created_at, updated_at) VALUES ('p1', 'local', 'Sample', 'general', '', '[]', 'active', 1,"
+                "INSERT INTO projects (id, owner_id, name, kind, summary, status, version,"
+                " created_at, updated_at) VALUES ('p1', 'local', 'Sample', 'general', '', 'active', 1,"
                 " '2026-10-01 00:00:00', '2026-10-01 00:00:00')")
             conn.exec_driver_sql(
                 "INSERT INTO project_levels (id, project_id, position, name, description, band,"

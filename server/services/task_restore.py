@@ -25,8 +25,7 @@ def quarantine_sync(connection):
             status="needs_attention", version=CompanionConnection.version + 1))
     rows = connection.execute(stored_rows(connection, CompanionTask)).mappings().all()
     for row in rows:
-        privacy = {**(row["privacy"] or {}), "no_learning": True,
-                   "cloud_memory_allowed": False, "allow_sensitive": False}
+        privacy = {**(row["privacy"] or {}), "no_learning": True, "allow_sensitive": False}
         cancelled = row["phase"] == "cancelled" or row["cancel_requested"]
         sequence = row["sequence"] + 1
         phase = "cancelled" if cancelled else "waiting_user"

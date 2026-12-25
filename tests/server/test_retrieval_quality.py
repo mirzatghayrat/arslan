@@ -6,11 +6,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 import server.db.session as db_session
 from server.db.models import Base, Collection, KnowledgeChunk
-from server.services import embedding_service, knowledge
+from server.services import embedding_service, local_embedding, knowledge
 from server.services import personal_context as pc
 from server.services.knowledge import rerank
 
-from .v2_retrieval import context, project
+from .v2_retrieval import context, hold
 
 
 def test_rerank_orders_by_token_overlap():
@@ -49,7 +49,6 @@ async def min_cosine_db(tmp_path, monkeypatch):
     monkeypatch.setattr(db_session, "AsyncSessionLocal", m)
     async with m() as s:
         s.add(Collection(id=20, name="库"))
-        s.add(project([20]))                    # memory v2 reads the turn project's collections
         await s.flush()
         # kept: cosine(query, vec) = 1.0 (>= _MIN_COSINE=0.15) — must survive.
         s.add(KnowledgeChunk(
@@ -66,6 +65,7 @@ async def min_cosine_db(tmp_path, monkeypatch):
         # No FTS rows inserted for either chunk — the probe query below shares
         # no tokens with them, so only the vector route contributes candidates
         # and the assertion below is unambiguously about _MIN_COSINE filtering.
+        await hold(s, 20)
         await s.commit()
     return m
 
@@ -74,9 +74,7 @@ async def test_min_cosine_filters_and_logs(min_cosine_db, monkeypatch, caplog):
     """_vector_route must drop below-threshold neighbors from the returned scope
     and leave a debug trace (not a silent drop) — per the round's rule that
     skips must leave a trace."""
-    async def _fake_active():
-        return _AlignedProvider()
-    monkeypatch.setattr(embedding_service, "active_provider", _fake_active)
+    monkeypatch.setattr(local_embedding, "provider_if_ready", _AlignedProvider)
     caplog.set_level(logging.DEBUG, logger="server.services.knowledge")
 
     with pc.bind(context()):

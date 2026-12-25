@@ -49,7 +49,7 @@ def router(monkeypatch):
 
 
 LOCAL = pc.TaskMemoryContext(task_id="t", run_id="r", conversation_id="c-judge1", model_is_local=True)
-CLOUD_OFF = dataclasses.replace(LOCAL, model_is_local=False, cloud_memory_allowed=False, cloud_memory_default=False)
+CLOUD_OFF = dataclasses.replace(LOCAL, model_is_local=False, cloud_memory_default=False)
 
 
 async def _stored(db, status="active") -> int:

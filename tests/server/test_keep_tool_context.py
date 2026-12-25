@@ -502,6 +502,7 @@ async def receipt_world(execution_db):
     from server.services import lessons, personal_context
     from server.services.memory_migration import migrate_legacy_sync
     from server.services.memory_repository import repository
+    from tests.server.v2_retrieval import hold
     async with execution_db.kw["bind"].begin() as conn:
         await conn.run_sync(migrate_legacy_sync)
     async with execution_db() as db:
@@ -512,7 +513,8 @@ async def receipt_world(execution_db):
         lesson = Lesson(situation="ferry questions", advice="give the pier", polarity="do", source="detour",
                         status="active")
         summary = ArslanSummary(conversation_id="world", summary="Earlier: ferries.", up_to_message_id=1)
-        db.add_all([chunk, lesson, summary, Project(id="harbor", name="Harbor", collection_ids=[collection.id])])
+        db.add_all([chunk, lesson, summary, Project(id="harbor", name="Harbor")])
+        await hold(db, collection.id, project_id="harbor")
         await db.commit()
         ids = {"chunk": chunk.id, "lesson": lesson.id, "summary": summary.id, "collection": collection.id}
         chunk_row = (chunk.id, chunk.source, chunk.text)
@@ -546,7 +548,7 @@ async def test_a_native_turn_is_current_while_its_own_receipt_is(receipt_world, 
     from sqlalchemy import delete, update
 
     from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
-    from server.db.models import KnowledgeChunk, Lesson, MemoryEntry, MemoryRevision, Project
+    from server.db.models import KnowledgeChunk, Lesson, MemoryEntry, MemoryRevision, ProjectMaterial
     from server.orchestrator import turn_replay
     from server.services import personal_context
     from server.services.memory_repository import repository
@@ -569,7 +571,7 @@ async def test_a_native_turn_is_current_while_its_own_receipt_is(receipt_world, 
             await db.execute(update(KnowledgeChunk).where(KnowledgeChunk.id == ids["chunk"])
                              .values(source="other.md", text="Another document's words"))
         elif change == "chunk left the project":
-            await db.execute(update(Project).where(Project.id == "harbor").values(collection_ids=[]))
+            await db.execute(delete(ProjectMaterial).where(ProjectMaterial.project_id == "harbor"))
         elif change == "practice stale":
             await db.execute(update(Lesson).where(Lesson.id == ids["lesson"]).values(status="stale"))
         elif change == "practice edited":

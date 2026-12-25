@@ -77,7 +77,7 @@ async def test_cloud_requires_task_and_entry_permission(memories):
     await create("Cloud eligible", use_policy="cloud_allowed")
     ctx = replace(context(), model_is_local=False)
     assert (await pc.assemble("Cloud eligible local", context=ctx)).text == ""
-    result = await pc.assemble("Cloud eligible local", context=replace(ctx, cloud_memory_allowed=True))
+    result = await pc.assemble("Cloud eligible local", context=replace(ctx, cloud_memory_default=True))
     assert "Cloud eligible" in result.text and "Local only" not in result.text
     assert result.receipt.cloud_use == "approved"
 

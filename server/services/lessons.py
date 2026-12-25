@@ -692,6 +692,16 @@ async def after_turn(*, conversation_id: str | None, user_request: str, trace: l
     if ctx is None or ctx.no_memory or ctx.no_learning or ctx.temporary:
         return
     try:
+        if external_seen and ctx.project_id:
+            # #1378: the calls of a turn that carried a material may repeat its words, and what is asked here goes to the
+            # router model, now or from a later conversation. So such a turn makes no practice from Arslan's own detours
+            # and doesn't count how a used one did. A practice he types is learned elsewhere (turn_facts) and is kept.
+            # Goes with step B of the notes design (learning from what Arslan did): that is shown tool names and the
+            # class of an outcome, never the text of an argument, an output or an error.
+            from server.services import knowledge
+            async with db_session.AsyncSessionLocal() as db:
+                if await knowledge.usable_materials(db, ctx):
+                    return
         if recalled:
             await record_applied(recalled, trace, ok=ok, conversation_id=conversation_id)
         found = detours(trace)

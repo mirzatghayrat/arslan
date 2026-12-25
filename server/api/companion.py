@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from arslan.companion.contracts import Contract
 from arslan.companion.memory import MemoryActor, MemoryError, MemoryScope, MemoryWrite
 from server.auth import require_auth
-from server.db.models import Collection, ConversationContext, MemoryEntry, MemoryProposal, Project
+from server.db.models import ConversationContext, MemoryEntry, MemoryProposal, Project
 from server.services.memory_repository import repository
 
 router = APIRouter(dependencies=[Depends(require_auth)])
@@ -54,7 +54,6 @@ class ProjectInput(Contract):
     kind: Literal["general", "software", "research", "design"] = "general"
     summary: Annotated[str, Field(max_length=10000)] = ""
     workspace_ref: Annotated[str, Field(max_length=200)] | None = None
-    collection_ids: tuple[Annotated[int, Field(gt=0, strict=True)], ...] = ()
     app_binding: AppBinding | None = None
     # 0.1.56: the project's type (its level template) and what "done" means, in one sentence.
     template: Literal["game", "app", "website", "research", "writing", "video", "skill", "trip", "job",
@@ -77,10 +76,9 @@ class ProjectEdit(Contract):
 
 def _project(row):
     return {"id": row.id, "name": row.name, "kind": row.kind, "summary": row.summary,
-            "workspace_ref": row.workspace_ref, "collection_ids": row.collection_ids,
-            "app_binding": row.app_binding, "status": row.status, "version": row.version,
+            "workspace_ref": row.workspace_ref, "app_binding": row.app_binding, "status": row.status, "version": row.version,
             "template": row.template, "finish_line": row.finish_line, "stage": row.stage or "idea",
-            "paused": bool(row.paused),
+            "paused": bool(row.paused), "materials_notice": bool(row.materials_notice),
             "created_at": row.created_at.isoformat() + "Z", "updated_at": row.updated_at.isoformat() + "Z"}
 
 
@@ -90,13 +88,6 @@ def _project_values(body):
         raise HTTPException(422, detail={"code": "project_name_required"})
     data["name"] = data["name"].strip()
     return data
-
-
-async def _validate_collections(repo, identifiers):
-    if identifiers:
-        existing = set((await repo.db.execute(select(Collection.id).where(Collection.id.in_(identifiers)))).scalars())
-        if existing != set(identifiers):
-            raise HTTPException(422, detail={"code": "project_collection_not_found"})
 
 
 @router.get("/connections/app-store-connect/capabilities")
@@ -123,7 +114,6 @@ async def list_projects(include_archived: bool = False, repo=Depends(_repository
 
 @router.post("/projects", status_code=201)
 async def create_project(body: ProjectInput, repo=Depends(_repository, scope="function")):
-    await _validate_collections(repo, body.collection_ids)
     row = Project(id=str(uuid4()), owner_id=USER.owner_id, **_project_values(body))
     repo.db.add(row)
     await repo.db.flush()
@@ -145,7 +135,6 @@ async def edit_project(project_id: str, body: ProjectEdit, repo=Depends(_reposit
     row = await repo.db.get(Project, project_id)
     if row is None or row.owner_id != USER.owner_id:
         raise MemoryError("project_not_available")
-    await _validate_collections(repo, body.project.collection_ids)
     typed = (body.project.workspace_ref or "").strip() != (row.workspace_ref or "").strip()
     result = await repo.db.execute(update(Project).where(
         Project.id == project_id, Project.owner_id == USER.owner_id, Project.version == body.expected_version,
@@ -165,16 +154,14 @@ class ConversationSettings(Contract):
     no_memory: bool = False
     no_learning: bool = False
     temporary: bool = False
-    cloud_memory_allowed: bool = False
 
 
 def _conversation(row, conversation_id, memory_by_default: bool = False):
     return {"conversation_id": conversation_id, "version": row.version if row else 0,
             "project_id": row.project_id if row else None,
             **{key: bool(getattr(row, key, False)) for key in (
-                "no_memory", "no_learning", "temporary", "cloud_memory_allowed")},
-            # 0.1.52 (D1): read-only — "Remember me and use it in conversations" is on, so
-            # normal memory is used here without the per-conversation cloud switch.
+                "no_memory", "no_learning", "temporary")},
+            # 0.1.52 (D1): read-only — "Remember me and use it in conversations" is on, so normal memory is used here.
             "memory_by_default": memory_by_default}
 
 
@@ -202,8 +189,13 @@ async def _conversation_lock(conversation_id: str):
     lock = ws_arslan._turn_lock(conversation_id)
     if lock.locked():
         raise HTTPException(409, detail={"code": "conversation_running"})
+    others: list = []          # held until the write is committed too: what a move takes along (update_conversation_context)
     async with lock:
-        yield
+        try:
+            yield others
+        finally:
+            for other in others:
+                other.release()
 
 
 class ConversationPin(Contract):
@@ -234,7 +226,7 @@ async def pin_conversation(conversation_id: str, body: ConversationPin, repo=Dep
 
 @router.put("/conversations/{conversation_id}/context")
 async def update_conversation_context(conversation_id: str, body: ConversationSettings,
-                                      _lock=Depends(_conversation_lock, scope="function"),
+                                      held=Depends(_conversation_lock, scope="function"),
                                       repo=Depends(_repository, scope="function")):
     from server.services import conversation_busy, phone_ids
     # A job or task may run on after a turn (#490 recheck).
@@ -255,8 +247,10 @@ async def update_conversation_context(conversation_id: str, body: ConversationSe
         # #490 review, 5: a quick question learns nothing until the user turns it into a chat (phone.py, Q1 #3).
         # Read as every turn reads it (#486 review, G1): one the phone made with no kind stored counts as one.
         raise HTTPException(409, detail={"code": "quick_question_learns_nothing"})
+    if row and row.project_id != body.project_id and not await conversation_busy.hold_below(repo.db, conversation_id, held):
+        # #1378: its sub-sessions and side chats go along, so one of them running refuses the move as its own turn does.
+        raise HTTPException(409, detail={"code": "conversation_running"})
     if row and row.kind == "sub":
-        from server.services import sub_sessions
         # SUB2: a sub-session can be stricter than the conversation that started it, never looser.
         if await sub_sessions.looser_than_chain(repo.db, row, body.model_dump()):
             raise HTTPException(422, detail={"code": "sub_session_inherits"})
@@ -283,16 +277,11 @@ async def update_conversation_context(conversation_id: str, body: ConversationSe
           .execution_options(synchronize_session=False))
     if result.rowcount != 1:
         raise HTTPException(409, detail={"code": "conversation_version_conflict"})
-    if body.no_learning or body.temporary or not body.cloud_memory_allowed:
-        from server.db.models import Run
-        await repo.db.execute(update(Run).where(Run.conversation_id == conversation_id)
-                              .values(no_learning=True))
     if row and (row.no_learning or row.no_memory) and not (body.no_learning or body.no_memory):
         from server.services import memory_history
         await memory_history.pass_over(repo.db, conversation_id)      # what was said while it was off stays unread
     if row and row.project_id != body.project_id:
         # SUB2: a sub-session follows the conversation that started it into a project.
-        from server.services import sub_sessions
         below = [cid for cid in await sub_sessions.tree(repo.db, conversation_id) if cid != conversation_id]
         if below:
             await repo.db.execute(update(ConversationContext).where(ConversationContext.id.in_(below))

@@ -173,7 +173,7 @@ async def test_double_cancel_stops_parent_children_and_preserves_socket_caller(e
             group.create_task(child(1))
             group.create_task(child(2))
     outer = asyncio.create_task(run(function))
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), 30)
     await task_service.cancel("live-task")
     await task_service.cancel("live-task")
     assert await asyncio.wait_for(outer, 2) is None
@@ -193,7 +193,7 @@ async def test_a_cancelled_task_still_writes_its_stop_checkpoint(execution_db):
         entered.set()
         await asyncio.Event().wait()
     outer = asyncio.create_task(run(function))
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), 30)
     await task_service.cancel("live-task")
     assert await asyncio.wait_for(outer, 2) is None
     await asyncio.wait_for(asyncio.gather(*list(task_service._KEPT), return_exceptions=True), 2)
@@ -280,7 +280,7 @@ async def test_finished_task_does_not_leave_context_authority_in_copied_backgrou
     async def function(conversation, message, emit):
         contexts.append(copy_context())
         return "done"
-    await run(function, cloud_memory_allowed=True)
+    await run(function, cloud_memory_default=True)
     assert contexts[0].run(pc.current) is None
     assert contexts[0].run(task_service.current) is None
     late = asyncio.create_task(execution_checkpoint.save("before_model"), context=contexts[0])

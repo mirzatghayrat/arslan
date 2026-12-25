@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from sqlalchemy import text as sa_text
+from sqlalchemy.exc import IntegrityError
 
 from server.api.media_type import is_multipart_form
 from server.auth import require_auth
 from server.db import session as db_session
-from server.db.models import Collection
+from server.db.models import Collection, Project
 from server.schemas import CollectionIn, CollectionOut, CollectionPatch, IngestOut, KnowledgeIn, KnowledgeSourceOut
-from server.services import ingest
+from server.services import ingest, materials
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -20,6 +21,25 @@ async def _get_or_404(db, collection_id: int) -> Collection:
     if row is None:
         raise HTTPException(status_code=404, detail="collection not found")
     return row
+
+
+async def _project_or_404(project_id: str | None) -> str | None:
+    """The project a new material goes into, looked up before anything is read or sent to be read."""
+    if not project_id:
+        return None
+    async with db_session.AsyncSessionLocal() as db:
+        row = await db.get(Project, project_id)
+    if row is None or row.owner_id != "local":
+        raise HTTPException(status_code=404, detail={"code": "project_not_available"})
+    return row.id
+
+
+async def _fed(feeding) -> int:
+    """What `feeding` stored. The collection or the project may have been deleted since the look above: then nothing was."""
+    try:
+        return await feeding
+    except IntegrityError as exc:
+        raise HTTPException(status_code=404, detail="the collection or the project is gone") from exc
 
 
 @router.post("/collections", response_model=CollectionOut)
@@ -59,31 +79,21 @@ async def patch_collection(collection_id: int, body: CollectionPatch) -> Collect
         return CollectionOut(id=row.id, name=row.name, description=row.description)
 
 
-async def _delete_fts_for(db, ids: list[int]) -> None:
-    for rid in ids:
-        await db.execute(sa_text("DELETE FROM knowledge_chunks_fts WHERE rowid = :rid"), {"rid": rid})
-
-
 @router.delete("/collections/{collection_id}")
 async def delete_collection(collection_id: int) -> dict:
     async with db_session.AsyncSessionLocal() as db:
         row = await _get_or_404(db, collection_id)
-        ids = [r[0] for r in (await db.execute(sa_text(
-            "SELECT id FROM knowledge_chunks WHERE collection_id = :cid"),
-            {"cid": collection_id})).all()]
-        await _delete_fts_for(db, ids)
-        # Explicit delete rather than relying on ON DELETE CASCADE: SQLite defaults
-        # foreign_keys=OFF and this engine does not opt in, so cascade would not fire.
-        await db.execute(sa_text(
-            "DELETE FROM knowledge_chunks WHERE collection_id = :cid"), {"cid": collection_id})
+        removed = await materials.remove(db, collection_id)
         await db.delete(row)
         await db.commit()
-    return {"deleted": True, "chunks_removed": len(ids)}
+    return {"deleted": True, "chunks_removed": removed}
 
 
 @router.post("/collections/{collection_id}/ingest", response_model=IngestOut)
 async def ingest_collection(collection_id: int, request: Request) -> IngestOut:
-    """Mirror of the per-spawn knowledge ingest: JSON {text}|{url} or multipart file."""
+    """Mirror of the per-spawn knowledge ingest: JSON {text}|{url} or multipart file. With `project_id` the new material
+    goes into that project too (#1378). What can't be read stores nothing: 400 with the reason, or `chunks_added` 0 where
+    there was no text in it."""
     async with db_session.AsyncSessionLocal() as db:
         await _get_or_404(db, collection_id)
     # Ask the question the way Starlette's form parser answers it — a substring test
@@ -95,9 +105,12 @@ async def ingest_collection(collection_id: int, request: Request) -> IngestOut:
             raise HTTPException(status_code=400, detail="provide a 'file' field in the form")
         data = await file.read()
         compress = str(form.get("compress", "")).lower() in ("1", "true", "yes")
+        project_id = await _project_or_404(form.get("project_id"))
         try:
-            n = await ingest.ingest_file(None, file.filename or "upload", data,
-                                         collection_id=collection_id, compress=compress)
+            n = await _fed(ingest.ingest_file(None, file.filename or "upload", data, collection_id=collection_id,
+                                              compress=compress, project_id=project_id))
+        except HTTPException:
+            raise
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
@@ -111,15 +124,17 @@ async def ingest_collection(collection_id: int, request: Request) -> IngestOut:
         body = KnowledgeIn(**payload)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    project_id = await _project_or_404(body.project_id)
     if body.url:
         try:
-            n = await ingest.ingest_url(None, body.url, collection_id=collection_id, compress=body.compress)
+            n = await _fed(ingest.ingest_url(None, body.url, collection_id=collection_id, compress=body.compress,
+                                             project_id=project_id))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return IngestOut(source=body.url, chunks_added=n)
     if body.text:
-        n = await ingest.ingest_text(None, body.source or "text", body.text,
-                                     collection_id=collection_id, compress=body.compress)
+        n = await _fed(ingest.ingest_text(None, body.source or "text", body.text, collection_id=collection_id,
+                                          compress=body.compress, project_id=project_id))
         return IngestOut(source=body.source or "text", chunks_added=n)
     raise HTTPException(status_code=400, detail="provide url, text, or a file")
 
@@ -135,13 +150,8 @@ async def list_collection_knowledge(collection_id: int) -> list[KnowledgeSourceO
 
 @router.delete("/collections/{collection_id}/knowledge")
 async def delete_collection_source(collection_id: int, source: str) -> dict:
+    """The line of the Materials page: everything of that name in the collection, two files of one name both."""
     async with db_session.AsyncSessionLocal() as db:
-        ids = [r[0] for r in (await db.execute(sa_text(
-            "SELECT id FROM knowledge_chunks WHERE collection_id = :cid AND source = :src"),
-            {"cid": collection_id, "src": source})).all()]
-        await _delete_fts_for(db, ids)
-        await db.execute(sa_text(
-            "DELETE FROM knowledge_chunks WHERE collection_id = :cid AND source = :src"),
-            {"cid": collection_id, "src": source})
+        removed = await materials.remove(db, collection_id, source)
         await db.commit()
-    return {"deleted": len(ids)}
+    return {"deleted": removed}

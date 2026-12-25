@@ -368,7 +368,7 @@ async def test_local_only_memory_is_filtered_from_cloud_prompt(runtime, executio
     await runtime("local", f"Remember: {content}", save=content)
     async with execution_db() as db:
         await db.execute(update(ProviderConfig).values(provider="openai", base_url="", model="fixture-cloud"))
-        db.add(ConversationContext(id="cloud", cloud_memory_allowed=True, allow_sensitive=True))
+        db.add(ConversationContext(id="cloud"))
         db.add(Setting(key="sensitive_memory_in_conversations", value="true"))
         await db.commit()
     cloud = await runtime("cloud", "Prepare a report.")
@@ -381,14 +381,12 @@ async def test_local_only_memory_is_filtered_from_cloud_prompt(runtime, executio
 async def test_sensitive_project_memory_needs_both_switches(
     remember, sensitive_allowed, runtime, execution_db,
 ):
-    # M07-07, v0.1.67: the two switches in Settings, actual outbound synthetic-adapter input. What an old row still
-    # says (its own tick, which no window shows any more) decides nothing.
+    # M07-07, v0.1.67: the two switches in Settings, actual outbound synthetic-adapter input.
     content = "Synthetic sensitive project report preference: blue headings."
     async with execution_db() as db:
         db.add(Project(id="sensitive-project", name="Sensitive fixture"))
         await db.flush()
-        db.add(ConversationContext(id="sensitive-task", project_id="sensitive-project",
-                                   allow_sensitive=not sensitive_allowed))
+        db.add(ConversationContext(id="sensitive-task", project_id="sensitive-project"))
         db.add(Setting(key="memory_in_conversations", value=str(remember).lower()))
         db.add(Setting(key="sensitive_memory_in_conversations", value=str(sensitive_allowed).lower()))
         await db.execute(update(ProviderConfig).values(provider="openai", base_url="", model="fixture-cloud"))

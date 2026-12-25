@@ -60,12 +60,12 @@ export class NothingIngestedError extends Error {
   }
 }
 
-/** Feed a file into its type bucket.
+/** Feed a file into its type bucket, and with `projectId` into that project in the same step (#1378).
  * Throws on unsupported type, and on an accepted-but-empty ingest. */
-export async function feedFile(file: File, t: TranslateFn) {
+export async function feedFile(file: File, t: TranslateFn, projectId?: string) {
   const b = bucketForFile(file.name);
   if (!b) throw new Error(t("feed.unsupported_format", { name: file.name }));
-  const result = await api.ingestCollectionFile(await bucketCollectionId(t(BUCKET[b])), file);
+  const result = await api.ingestCollectionFile(await bucketCollectionId(t(BUCKET[b])), file, projectId);
   if (!result.chunks_added) {
     // Images get the specific reason, which the S4.3-a spec already required
     // ("must not silently return empty") and which nothing implemented.
@@ -77,13 +77,13 @@ export async function feedFile(file: File, t: TranslateFn) {
   return result;
 }
 
-/** Feed pasted text or a URL into its bucket (文本 / 网页). */
-export async function feedTextOrUrl(input: string, t: TranslateFn) {
+/** Feed pasted text or a URL into its bucket (文本 / 网页), and with `projectId` into that project too. */
+export async function feedTextOrUrl(input: string, t: TranslateFn, projectId?: string) {
   const trimmed = input.trim();
   const web = /^https?:\/\//.test(trimmed);
   const id = await bucketCollectionId(t(web ? BUCKET.web : BUCKET.text));
   const result = await api.ingestCollection(
-    id, web ? { url: trimmed } : { source: t("feed.paste_source"), text: trimmed });
+    id, { ...(web ? { url: trimmed } : { source: t("feed.paste_source"), text: trimmed }), ...(projectId ? { project_id: projectId } : {}) });
   if (!result.chunks_added) {
     throw new NothingIngestedError(trimmed, t("feed.nothing_read", { name: trimmed.slice(0, 40) }));
   }

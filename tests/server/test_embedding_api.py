@@ -45,9 +45,9 @@ async def test_status_shape(client):
     r = await client.get("/api/v1/embedding/status")
     assert r.status_code == 200
     body = r.json()
-    assert {"provider", "model", "embedded", "pending", "reindex", "local_model"} <= set(body)
-    assert body["provider"] is None  # test DB has no provider config
-    assert body["local_model"]["status"] in ("absent", "ready", "downloading", "error")
+    assert set(body) == {"model", "embedded", "pending", "total", "reindex", "local_model"}
+    assert body["model"] is None
+    assert body["local_model"]["status"] in ("unavailable", "absent", "ready", "downloading", "error")
 
 
 async def test_reindex_returns_accepted(client):
@@ -56,13 +56,12 @@ async def test_reindex_returns_accepted(client):
     assert r.json()["started"] in (True, False)  # no provider → False, never crashes
 
 
-async def test_pending_reflects_stale_model_after_switch(client, monkeypatch):
-    """With an active provider, 'pending' counts the real embed_missing backlog
-    (NULL or stale-model), not just NULL — so a model switch honestly shows work
-    remaining even though every row already has *some* vector."""
+async def test_what_waits_is_what_the_local_model_would_still_index(client, monkeypatch):
+    """A vector an API made before #1378 can't be searched with, so it waits too. With no local model nothing waits:
+    the words of every material are searched, and the Memory page says the index is up to date."""
     from sqlalchemy import text as sa_text
 
-    from server.services import embedding_service
+    from server.services import local_embedding
 
     async with client.db_maker() as s:
         await s.execute(sa_text("INSERT INTO collections (id, name) VALUES (1, 'notes')"))
@@ -73,19 +72,44 @@ async def test_pending_reflects_stale_model_after_switch(client, monkeypatch):
             {"b": b"\x00\x00\x80?"})
         await s.commit()
 
-    class NewProvider:
-        model_id = "new-model"
-        async def embed(self, texts):  # pragma: no cover — status path doesn't embed
-            return [[0.0] for _ in texts]
-
-    async def _fake_active():
-        return NewProvider()
-    monkeypatch.setattr(embedding_service, "active_provider", _fake_active)
-
+    monkeypatch.setattr(local_embedding, "provider_if_ready", lambda: None)
     body = (await client.get("/api/v1/embedding/status")).json()
-    assert body["model"] == "new-model"
-    assert body["embedded"] == 2          # naive NOT-NULL count
-    assert body["pending"] == 3           # all 3 need (re)embedding under new-model
+    assert (body["model"], body["embedded"], body["pending"], body["total"]) == (None, 0, 0, 3)
+
+    monkeypatch.setattr(local_embedding, "provider_if_ready", local_embedding.LocalEmbeddingProvider)
+    body = (await client.get("/api/v1/embedding/status")).json()
+    assert body["model"] == local_embedding.LOCAL_MODEL_ID
+    assert (body["embedded"], body["pending"], body["total"]) == (0, 3, 3)
+
+
+async def test_installing_the_local_model_indexes_the_materials_already_there(client, monkeypatch):
+    import asyncio
+
+    from sqlalchemy import text as sa_text
+
+    from server.api import embedding
+    from server.services import local_embedding
+    async with client.db_maker() as s:
+        await s.execute(sa_text("INSERT INTO collections (id, name) VALUES (1, 'notes')"))
+        await s.execute(sa_text("INSERT INTO knowledge_chunks (collection_id, source, chunk_index, text) "
+                                "VALUES (1,'a',0,'x')"))
+        await s.commit()
+    installed = []
+
+    class Local:
+        model_id = local_embedding.LOCAL_MODEL_ID
+
+        async def embed(self, texts):
+            return [[1.0] for _ in texts]
+
+    async def download():
+        installed.append(True)
+    monkeypatch.setattr(local_embedding, "download_local_model", download)
+    monkeypatch.setattr(local_embedding, "provider_if_ready", lambda: Local() if installed else None)
+    assert (await client.post("/api/v1/embedding/download-model")).json()["started"] is True
+    await asyncio.gather(*list(embedding._bg_tasks))
+    async with client.db_maker() as s:
+        assert (await s.execute(sa_text("SELECT embedding_model FROM knowledge_chunks"))).scalars().all() == [Local.model_id]
 
 
 async def test_download_model_kicks_state(client, monkeypatch):
@@ -102,5 +126,5 @@ async def test_download_model_kicks_state(client, monkeypatch):
     assert body["started"] is True
     # Prove the response carries the download-status contract (a synchronous
     # read): {status: {status: <enum>, error: ...}}.
-    assert body["status"]["status"] in ("absent", "downloading", "ready", "error")
+    assert body["status"]["status"] in ("unavailable", "absent", "downloading", "ready", "error")
     assert "error" in body["status"]

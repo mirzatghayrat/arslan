@@ -964,7 +964,7 @@
         plain: 'Searches your project documents by both exact keywords and semantic meaning, and turns your corrections into reusable lessons so Arslan avoids repeating mistakes.',
         dev: 'Combines SQLite FTS5 full-text search with embedding cosine similarity via Reciprocal Rank Fusion (RRF), gracefully falling back to full-text when embeddings are absent.',
         ai: 'Recalls up to 5 lessons (~800 chars) into dynamic status. Post-turn lightweight judgment filters value/duplication; lessons influenced by external content become proposals. Iron rule: lessons improve method, never grant permissions.',
-        limits: 'Project knowledge recall runs only in collections bound to a project, and cloud models require explicit per-chat cloud memory permission.'
+        limits: 'Project knowledge recall runs only on the materials put into a project. Putting one in is the permission: that project\'s conversations use it with the chosen model, cloud models included.'
       },
       undo: {
         x: 730, y: 584, w: 224, h: 86, layer: '05 Recovery & Undo',
@@ -1311,7 +1311,7 @@
             title: 'Hybrid local RAG (FTS5 + Embeddings + RRF) & Lessons',
             nodes: ['sqlite', 'rag', 'memory'], secondary: ['builtin'], wires: ['w-sqlite-mem', 'w-rag-mem'], packetColor: 'success',
             plain: 'Project documents are searched by both exact words and semantic similarity, merged fairly by rank. Corrections become short reusable lessons—never new permissions.',
-            dev: 'knowledge.py combines SQLite FTS5 and cosine vector scan through Reciprocal Rank Fusion (RRF), gracefully degrading to full-text when no embedding model is configured.',
+            dev: 'knowledge.py combines SQLite FTS5 and cosine vector scan through Reciprocal Rank Fusion (RRF), gracefully degrading to full-text when no local embedding model is installed.',
             ai: 'Zero external vector DB required; lessons cap at 5 items (~800 chars) and route to proposals whenever influenced by external data.'
           },
           {

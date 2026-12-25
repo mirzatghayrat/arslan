@@ -265,7 +265,7 @@ async def test_a_cloud_model_with_memory_off_for_conversations_is_refused_as_con
         searched = await EXECUTORS["conversation_search"].execute({"query": "plan"})
     assert got == searched and got["ok"] is False and "Settings" in got["error"]
     for allowed in (dict(model_is_local=True), dict(model_is_local=False, cloud_memory_default=True),
-                    dict(model_is_local=False, cloud_memory_allowed=True)):
+                    dict(model_is_local=False, cloud_memory_default=True)):
         with pc.bind(ctx(**allowed)):
             assert _ids((await _tool())["running"]) == [("conversation", "chat-open")], allowed
 

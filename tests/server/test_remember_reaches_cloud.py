@@ -132,15 +132,6 @@ async def test_the_same_for_memory_note(memory, monkeypatch):
     assert WORDS in await _next_prompt(monkeypatch, "What is 2 + 2?")     # always in view, no matching words needed
 
 
-async def test_the_conversations_own_switch_allows_it_with_remember_me_off(memory, monkeypatch):
-    await _set_up(memory, Setting(key="memory_in_conversations", value="false"),
-                  ConversationContext(id=CID, cloud_memory_allowed=True),
-                  ConversationContext(id=ELSEWHERE, cloud_memory_allowed=True))
-    await _turn(monkeypatch, ASK, *_remember())
-    assert (await _stored(memory))[WORDS].use_policy == "cloud_allowed"
-    assert WORDS in await _next_prompt(monkeypatch)
-
-
 # -- what holds it back still does ----------------------------------------------------------------------------------
 
 async def test_with_remember_me_off_it_stays_on_this_mac(memory, monkeypatch):
@@ -184,7 +175,7 @@ async def test_a_conversation_that_learns_nothing_stores_nothing(memory, monkeyp
 
 async def test_a_worker_cant_use_the_users_request(memory):
     write = MemoryWrite(content=WORDS, scope=MemoryScope(kind="global"))
-    decision = decide_write(write, MemoryActor(origin="worker", explicit_save_ref="message:1", cloud_memory_allowed=True,
+    decision = decide_write(write, MemoryActor(origin="worker", explicit_save_ref="message:1", cloud_memory_default=True,
                                                explicit_save_digest=DIGEST, allow_global_save=True))
     assert (decision.status, decision.use_policy) == ("proposed", "local_only")
 
@@ -212,11 +203,9 @@ async def test_a_project_conversations_note_doesnt_become_global(memory, monkeyp
 
 @pytest.mark.parametrize("switches, use", [
     ({"model_is_local": False, "cloud_memory_default": True}, "cloud_allowed"),
-    ({"model_is_local": False, "cloud_memory_allowed": True}, "cloud_allowed"),
     ({"model_is_local": False}, "local_only"),
     ({"model_is_local": True, "cloud_memory_default": True}, "local_only"),
-    ({"model_is_local": True, "cloud_memory_allowed": True}, "local_only"),
-], ids=["remember-me", "this-conversation", "no-setting", "local-remember-me", "local-this-conversation"])
+], ids=["remember-me", "no-setting", "local-remember-me"])
 def test_a_save_is_for_the_cloud_only_with_a_cloud_model_and_a_setting_allowing_it(switches, use):
     """A save on a local setup stays on this Mac, even if the user switches provider later:
     test_memory_multiturn_runtime's test_local_only_memory_is_filtered_from_cloud_prompt runs that through real turns."""
@@ -229,7 +218,7 @@ def test_a_save_is_for_the_cloud_only_with_a_cloud_model_and_a_setting_allowing_
 @pytest.mark.parametrize("use", ["local_only", "cloud_allowed"])
 def test_the_users_own_form_still_decides_for_itself(use):
     write = MemoryWrite(content=WORDS, scope=MemoryScope(kind="global"), use_policy=use)
-    assert decide_write(write, MemoryActor(origin="user", cloud_memory_allowed=True)).use_policy == use
+    assert decide_write(write, MemoryActor(origin="user", cloud_memory_default=True)).use_policy == use
 
 
 async def test_saying_it_again_doesnt_widen_what_the_user_kept_on_this_mac(memory, monkeypatch):

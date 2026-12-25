@@ -92,9 +92,7 @@ async def load(conversation_id: str, *, user_message="", retrieval_query: str | 
         no_learning=(bool(settings and settings.no_learning)
                      or phone_ids.kind_of(conversation_id, row.kind if row else None) == "quick"),
         temporary=settings.temporary if settings else False,
-        cloud_memory_allowed=settings.cloud_memory_allowed if settings else False,
-        # On: a cloud model may use NORMAL entries in every conversation; the
-        # per-conversation switches (no memory, temporary) keep their meaning.
+        # On: a cloud model may use NORMAL entries in every conversation but a temporary one.
         cloud_memory_default=remember and not (settings and settings.temporary),
         auto_activate_noticed=remember,
         # v0.1.67: the one switch in Settings, read each turn. A phone's quick question never gets them, as before.

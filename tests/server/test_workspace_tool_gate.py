@@ -11,7 +11,7 @@ is tool_loop._WORKSPACE_WRITE_TOOLS. Both lists are pinned here so a writer
 cannot quietly become ungated by leaving one of them.
 """
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import server.db.session as db_session
 from server.db.models import Base, Setting
@@ -22,7 +22,7 @@ T1 = {"write_file", "edit_file"}
 
 async def _wire(tmp_path, monkeypatch, *, workspace: str | None,
                 default_read: bool | None = None):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path/'gate.db'}")
+    engine = db_session.build_engine(f"sqlite+aiosqlite:///{tmp_path/'gate.db'}")      # as the app's
     m = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

@@ -23,6 +23,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from arslan.aio import uncut
 from server.services import app_events, desktop_status, run_registry
 
 logger = logging.getLogger(__name__)
@@ -528,8 +529,10 @@ async def _run(job: Job) -> None:
             await _never_began(job)
         outcome = outcome_of(phase, job.results, reason, glances=job_glances(job))
         # Judged before the job reads as finished, so nothing shows "done" in between.
-        if outcome == "done" and await _goal_not_reached(job, final_text):
+        if outcome == "done" and job.stopped_at is None and await _goal_not_reached(job, final_text):
             outcome, reason = "blocked", "goal_not_reached"
+        if job.stopped_at is not None:          # wherever the stop landed: after the work too, whose answer is still posted
+            phase, reason, outcome = "cancelled", None, "stopped"
         if job.goal_spec is not None:
             phase, reason = await _goal_ended(job, phase, reason)
             from server.services import goal_mode
@@ -564,11 +567,14 @@ async def _goal_ended(job: Job, phase: str, reason: str | None) -> tuple[str, st
     if not job.pausing or phase != "cancelled":
         return phase, reason
     from server.services.task_repository import repository
-    try:
+
+    async def pause():
         async with repository() as repo:
             await repo.pause_goal(job.job_id)
+    try:
+        await uncut(pause())                    # a second stop doesn't leave it between the two
         return "waiting_user", "goal_paused"
-    except Exception as exc:  # noqa: BLE001 — not paused: it stays stopped, as Stop leaves it
+    except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 — not paused: it stays stopped, as Stop leaves it
         logger.warning("goal %s not paused: %s", job.job_id, type(exc).__name__)
         return phase, reason
 
@@ -617,15 +623,18 @@ async def _goal_not_reached(job: Job, text: str) -> bool:
     """A job with no checks of its own is "done" as soon as it answers, also when the answer says
     it could not do it (seen 2026-10-04: "复制没做成" under a green check). The judge reads the goal
     and the answer (with what the user said on the job's cards, L7-5f: then as `job.accomplished.noted`); only a
-    confident "no" changes the word, and no answer leaves it as it was.
+    confident "no" changes the word, and no answer leaves it as it was. A stop ends the judging, not the job (`_run`).
     A job with its own checks was judged by them already."""
     if any(check.get("id") != "answer-delivered" for check in job.acceptance) or not text.strip():
         return False
     from server.services import judgment
     point, facts = (("job.accomplished.noted", {"goal": job.goal, "answer": text, "user_notes": list(job.user_notes)})
                     if job.user_notes else ("job.accomplished", {"goal": job.goal, "answer": text}))
-    verdict = await judgment.judge(point, facts,
-                                   ref=job.job_id, conversation_id=job.conversation_id, run_id=job.run_id)
+    try:
+        verdict = await judgment.judge(point, facts,
+                                       ref=job.job_id, conversation_id=job.conversation_id, run_id=job.run_id)
+    except asyncio.CancelledError:
+        return False
     return verdict is not None and goal_missed(verdict.answer, verdict.probability)
 
 
@@ -659,8 +668,11 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
     confirmations = approvals.JobConfirmations(job.conversation_id, job_id=job.job_id,
                                                **({"ask_in": job.parent_id} if job.parent_id else {}))
     downstream = run_registry.make_emit(job.conversation_id)
+    output, cut = None, False
 
     async def function(conversation_id, instruction, emit):
+        nonlocal output
+
         async def body(sink):
             job.run_id = job.run_id or execution_context.current_run_id()       # also of one that calls no tool
             job.runs.add(execution_context.current_run_id())
@@ -686,7 +698,8 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
                     job.files = list(dict.fromkeys((*job.files, *sub_sessions.files_written(runtime.trace))))
                     if runtime.limit_reason == "output_cut":     # file saved, last reply cut: the card says so
                         job.detail = "output_cut"
-        return await host_run.execute(conversation_id, instruction, emit, body, announce=False)
+        output = await host_run.execute(conversation_id, instruction, emit, body, announce=False)
+        return output
 
     # 0.1.61: everything the job asks (permissions.decide, Hands too) asks on its own card surface.
     with personal_context.bind(ctx), desktop_status.working(job.conversation_id, title=job.goal, kind="job",
@@ -704,7 +717,7 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
                                                                                  job.goal_spec.objective)}
                                                                 if job.goal_resume is not None else {}))
         except asyncio.CancelledError:
-            raise
+            cut = True                          # the task's row knows whether its work had ended by then
         except Exception as exc:  # noqa: BLE001 — the task row records the failure; read it below
             logger.exception("background job %s execution raised %s %s", job.job_id, type(exc).__name__,
                              getattr(exc, "code", ""))
@@ -716,18 +729,23 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
         finally:
             if goal_row:
                 steering.close_box(job.job_id)  # a note it never read goes back to the job's own queue
-    async with repository() as repo:
-        row = await repo.get(job.job_id)
-        if row.phase == "queued":               # its start was refused: this is still the row it waited under
-            return "", "failed", "task_execution_failed"
-        for result in row.results or ():
-            job.results[result.get("check_id")] = result.get("status")
-        if row.results:
-            from server.services import task_validation
-            job.report = await task_validation.latest_report(repo, row)
-        job.budget_stop = budget_stop_of(row.budget or {}, pause_reason=row.pause_reason, tier=tier) or job.budget_stop
-        text = output if isinstance(output, str) else (output or {}).get("final") if isinstance(output, dict) else ""
-        return text or "", row.phase, row.pause_reason
+
+    async def ended():
+        async with repository() as repo:
+            row = await repo.get(job.job_id)
+            if cut and (output is None or row.phase in {"running", "verifying", "cancelled"}):
+                raise asyncio.CancelledError
+            if row.phase == "queued":           # its start was refused: this is still the row it waited under
+                return "", "failed", "task_execution_failed"
+            for result in row.results or ():
+                job.results[result.get("check_id")] = result.get("status")
+            if row.results:
+                from server.services import task_validation
+                job.report = await task_validation.latest_report(repo, row)
+            job.budget_stop = budget_stop_of(row.budget or {}, pause_reason=row.pause_reason, tier=tier) or job.budget_stop
+            text = output if isinstance(output, str) else (output or {}).get("final") if isinstance(output, dict) else ""
+            return text or "", row.phase, row.pause_reason
+    return (await uncut(ended()))[0]            # a stop from here on doesn't lose the answer (`_run`)
 
 
 _COUNTED = ("model_requests", "tool_calls", "tokens")

@@ -147,6 +147,14 @@ async def _until(check, within: float = 10.0):
     raise AssertionError("not seen in time")
 
 
+async def _listed(pid: int) -> dict:
+    """The answer once `pid` is in it: a program that only starts can have another name for a moment."""
+    async def there():
+        answer = await _ask(name=_name())
+        return _row(answer, pid) and answer
+    return await _until(there)
+
+
 def _started(answer: dict) -> list[dict]:
     return [row for row in answer["processes"] if "started_here" in row]
 
@@ -206,7 +214,7 @@ for fd in (0, 1, 2): os.dup2(null, fd)
 (box / "app").write_text(f"{os.getpid()}\\n")
 end = time.time() + 15
 while time.time() < end and not (box / "ask").exists(): time.sleep(0.05)
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)", (box / "ask").read_text()],
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)", (box / "ask").read_text()],
                          start_new_session=sys.argv[3] == "apart")
 (box / "child").write_text(f"{child.pid}\\n")
 child.wait()
@@ -226,7 +234,7 @@ async def test_what_he_starts_later_in_an_app_a_command_opened_only_descends(wir
     (box / "part").write_text(MARK)
     os.rename(box / "part", box / "ask")
     child = await _pid_in(box / "child")
-    answer = await _ask(name=_name())
+    answer = await _listed(child)
     for pid in (opened, child):
         assert _row(answer, pid)["descends_from_started"] is True
         assert not {"started_here", "command_as_written"} & set(_row(answer, pid))
@@ -241,7 +249,8 @@ async def test_what_a_finished_command_left_in_its_group_is_started_here(wired):
     script.write_text(CODE)
     written = f"{sys.executable} {script} {box} >/dev/null 2>&1 & sleep 0.5"
     assert (await _run({"command": written}))["ok"]
-    row = _row(await _ask(name=_name()), await _pid_in(box))
+    pid = await _pid_in(box)                    # before the list is read: a slow machine starts it late
+    row = _row(await _listed(pid), pid)
     assert row["started_here"] is True and row["command_as_written"] == terminal_exec.brief(written)
 
 
@@ -283,7 +292,7 @@ async def test_a_reused_number_is_not_this_conversations(wired, start):  # noqa:
 async def test_a_group_one_made_for_itself_after_it_was_kept_is_not_the_commands(wired, tmp_path):  # noqa: F811
     code = ("import os,subprocess,sys,time;from pathlib import Path;b=Path(sys.argv[1]);(b/'late').write_text(f'{os.getpid()}\\n')\n"
             "while not (b/'go').exists(): time.sleep(0.05)\n"
-            "os.setsid();c=subprocess.Popen([sys.executable,'-c','import time; time.sleep(8)'])\n"
+            "os.setsid();c=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)'])\n"
             "(b/'born').write_text(f'{c.pid}\\n');c.wait()")
     box = wired["ws"]
     (box / "late.py").write_text(code)
@@ -291,7 +300,8 @@ async def test_a_group_one_made_for_itself_after_it_was_kept_is_not_the_commands
     late = await _pid_in(box / "late")
     assert _row(await _ask(name=_name()), late)["started_here"] is True
     (box / "go").touch()
-    row = _row(await _ask(name=_name()), await _pid_in(box / "born"))
+    born = await _pid_in(box / "born")          # before the list is read: a slow machine starts it late
+    row = _row(await _listed(born), born)
     assert row["descends_from_started"] is True and not {"started_here", "command_as_written"} & set(row)
 
 

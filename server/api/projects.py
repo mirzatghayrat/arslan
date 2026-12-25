@@ -1,6 +1,6 @@
 """Projects in two layers (0.1.56): the board, a project's plan, and how it moves.
 
-The project row itself (name, type, summary, folder, collections) keeps its routes in
+The project row itself (name, type, summary, folder) keeps its routes in
 companion.py; everything here writes the plan's own tables and `plan_version`, never
 `projects.version` (which pins running tasks).
 """
@@ -16,9 +16,10 @@ from sqlalchemy import func, select
 
 from arslan.companion.memory import MemoryError
 from server.api.companion import USER, _repository
+from server.api.permissions import _titles
 from server.auth import require_auth
 from server.db.models import ArslanMessage, ConversationContext, Project, ProjectEvent
-from server.services import project_plan, project_templates
+from server.services import materials, project_plan, project_templates, sub_sessions
 from server.services.project_plan import PlanError
 
 router = APIRouter(dependencies=[Depends(require_auth)])
@@ -205,6 +206,43 @@ async def stage(project_id: str, body: StageIn, repo=Depends(_repository, scope=
     except PlanError as exc:
         raise _error(exc) from exc
     return await project_plan.plan_of(repo.db, project)
+
+
+@router.post("/projects/{project_id}/materials-notice-shown", status_code=204)
+async def materials_notice_shown(project_id: str, repo=Depends(_repository, scope="function")) -> None:
+    """#1378: the page said once that this project's conversations use its materials with any model (0115)."""
+    (await _project(repo, project_id)).materials_notice = None
+
+
+# ── its materials (#1378, docs/specs/2026-12-24-project-files.md) ─────────────
+
+@router.get("/materials")
+async def all_materials(repo=Depends(_repository, scope="function")) -> list[dict]:
+    """Every material by its id, for choosing some for a project: two files of one name are two, told apart by the day."""
+    return await materials.listed(repo.db)
+
+
+@router.get("/projects/{project_id}/materials")
+async def project_materials(project_id: str, repo=Depends(_repository, scope="function")) -> list[dict]:
+    return await materials.listed(repo.db, (await _project(repo, project_id)).id)
+
+
+@router.put("/projects/{project_id}/materials/{material_id}", status_code=204)
+async def put_material(project_id: str, material_id: int, repo=Depends(_repository, scope="function")) -> None:
+    """The permission: this project's conversations may use it from their next look-up on. Asking twice is one link."""
+    if not await materials.put_in(repo.db, (await _project(repo, project_id)).id, material_id):
+        raise HTTPException(404, detail={"code": "material_not_found"})
+
+
+@router.delete("/projects/{project_id}/materials/{material_id}")
+async def take_material_out(project_id: str, material_id: int, repo=Depends(_repository, scope="function")) -> dict:
+    """Out of this project, nothing deleted. One that isn't in it is a success and stops nothing. `stopped`: the
+    conversations with work running here, which stops; for a sub-session or a side chat the one it is under, which he can
+    open."""
+    running = await materials.take_out(repo.db, (await _project(repo, project_id)).id, material_id)
+    shown = list(dict.fromkeys([await sub_sessions.root_of(repo.db, cid) for cid in running]))
+    titles = await _titles(repo.db, set(shown))
+    return {"stopped": [{"conversation_id": cid, "title": titles.get(cid, "")} for cid in shown]}
 
 
 @router.get("/projects/{project_id}/events")

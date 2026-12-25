@@ -81,6 +81,12 @@ def restore_child_tables(db_path) -> None:
         conn.execute("DELETE FROM schema_version WHERE version >= '0103'")
         for name in RETIRED_TRIGGERS:
             conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+        # 0115: a project held whole collections, and a material had no row (the frozen chunks table has no column for it)
+        conn.execute("DROP INDEX IF EXISTS ix_knowledge_chunks_material_id")
+        for name in ("project_materials", "materials"):
+            conn.execute(f"DROP TABLE IF EXISTS {name}")
+        if "collection_ids" not in {row[1] for row in conn.execute("PRAGMA table_info(projects)")}:
+            conn.execute("ALTER TABLE projects ADD COLUMN collection_ids JSON NOT NULL DEFAULT '[]'")
         if "origin_label" in {row[1] for row in conn.execute("PRAGMA table_info(knowledge_chunks)")}:
             conn.execute("ALTER TABLE knowledge_chunks DROP COLUMN origin_label")
         conn.commit()

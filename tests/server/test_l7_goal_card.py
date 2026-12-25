@@ -10,8 +10,10 @@ import json
 
 import pytest
 
-from server.services import background_jobs, goal_command, goal_mode
+from server.orchestrator import arslan
+from server.services import background_jobs, goal_command, goal_mode, task_service
 from server.services.goal_mode import GoalBlocker, GoalCheck, GoalProgress, GoalSpec
+from server.services.task_repository import TaskRepository
 
 from tests.server import test_l7_goal_resume as resume
 from tests.server import test_l7_goal_start as start
@@ -151,6 +153,60 @@ async def test_a_goal_paused_before_its_first_step_leaves_no_job_behind(executio
     await goal_command._pause(row, lambda code, **_kw: code)
     assert (job.phase, job.outcome) == ("finished", "stopped") and background_jobs.goal_job(row.id) is None
     assert not job.runs and (await _row(execution_db)).pause_reason == "goal_not_started"
+
+
+async def test_a_goal_cut_before_its_attempt_began_does_not_end_as_its_row_waits(execution_db, active, model, disk, monkeypatch):
+    """The process ends: no `stop` says so, and the row still waits as it did before."""
+    starting = asyncio.Event()
+
+    async def run_turn(*_args, **_kwargs):
+        starting.set()
+        await asyncio.Event().wait()
+    monkeypatch.setattr(task_service, "run_turn", run_turn)
+    await _say(f"/goal {PROMPT}")
+    row = await _row(execution_db)
+    job = background_jobs.start_goal(CID, row.id, GoalSpec.model_validate(row.privacy["goal_spec"]))
+    await asyncio.wait_for(starting.wait(), 10)
+    job.task.cancel()
+    await asyncio.wait({job.task}, timeout=10)
+    assert (job.phase, job.outcome, job.detail) == ("finished", "stopped", None)
+    assert (await _row(execution_db)).pause_reason == "goal_not_started"
+
+
+@pytest.mark.parametrize("written", [True, False])
+async def test_a_second_stop_while_the_pause_is_written_leaves_no_job_behind(execution_db, active, model, disk, monkeypatch,
+                                                                             written):
+    model.draft = resume.NOTES
+    pause, pausing, go_on, working_now = TaskRepository.pause_goal, asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def slow(self, task_id, **kw):
+        pausing.set()
+        await go_on.wait()
+        if not written:
+            raise RuntimeError("database is locked")
+        await pause(self, task_id, **kw)
+
+    async def working(*_args, **_kwargs):
+        working_now.set()
+        await asyncio.Event().wait()
+    monkeypatch.setattr(TaskRepository, "pause_goal", slow)
+    monkeypatch.setattr(background_jobs, "STOP_AGAIN_S", -1.0)
+    monkeypatch.setattr(arslan, "background_body", working)
+    await _say(f"/goal {PROMPT}")
+    await _say("/goal start")
+    row = await _row(execution_db)
+    job = background_jobs.goal_job(row.id)
+    await asyncio.wait_for(working_now.wait(), 10)
+    saying = asyncio.create_task(goal_command._pause(row, lambda code, **_kw: code))
+    await asyncio.wait_for(pausing.wait(), 10)
+    assert background_jobs.stop(CID, job.job_id)
+    await asyncio.sleep(0)
+    go_on.set()
+    await asyncio.wait_for(saying, 10)
+    assert (job.phase, job.outcome) == ("finished", "stopped") and background_jobs.goal_job(row.id) is None
+    row = await _row(execution_db)
+    assert (row.phase, row.pause_reason, job.goal_status) == (
+        ("waiting_user", "goal_paused", "paused") if written else ("cancelled", "user_cancelled", "cleared"))
 
 
 async def test_stop_is_not_pause_a_stopped_goal_is_cleared(execution_db, active, model, disk, monkeypatch):

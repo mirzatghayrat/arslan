@@ -11,7 +11,7 @@ from sqlalchemy import text as sa_text
 
 from arslan.core.chunking import chunk_text
 from server.db import session as db_session
-from server.db.models import KnowledgeChunk
+from server.db.models import KnowledgeChunk, Material, ProjectMaterial
 from server.services import ocr_fallback, ocr_vision
 from server.services.input_formats import REGISTRY as INPUT_FORMATS
 from server.services.llm_factory import build_adapter
@@ -541,10 +541,14 @@ async def _compress(text: str) -> str:
 
 
 async def ingest_text(spawn_id: int | None, source: str, text: str, *,
-                      collection_id: int | None = None, compress: bool = False) -> int:
+                      collection_id: int | None = None, compress: bool = False,
+                      project_id: str | None = None) -> int:
     """Strip private blocks, chunk, store into EXACTLY ONE of a spawn's private
     well (spawn_id) or a shared collection (collection_id), then best-effort
-    embed the new chunks. Returns number of chunks stored."""
+    embed the new chunks. Returns number of chunks stored.
+
+    0115 (#1378): in a collection it is a material of its own, also under a name that is there already. With
+    `project_id` it goes into that project too, in the same commit: after a crash it is in the project or nowhere."""
     if (spawn_id is None) == (collection_id is None):
         raise ValueError("provide exactly one of spawn_id / collection_id")
     cleaned = _strip_private(text)
@@ -555,9 +559,16 @@ async def ingest_text(spawn_id: int | None, source: str, text: str, *,
         return 0
     ids_texts: list[tuple[int, str]] = []
     async with db_session.AsyncSessionLocal() as db:
+        material = None
+        if collection_id is not None:
+            material = Material(collection_id=collection_id, name=source)
+            db.add(material)
+            await db.flush()
+            if project_id is not None:
+                db.add(ProjectMaterial(project_id=project_id, material_id=material.id))
         for i, chunk in enumerate(chunks):
             row = KnowledgeChunk(spawn_id=spawn_id, collection_id=collection_id,
-                                 source=source, chunk_index=i, text=chunk)
+                                 material_id=material.id if material else None, source=source, chunk_index=i, text=chunk)
             db.add(row)
             await db.flush()  # populate row.id for the FTS rowid
             # Defensive: clear any stale FTS row at this rowid first. knowledge_chunks
@@ -579,7 +590,7 @@ async def ingest_text(spawn_id: int | None, source: str, text: str, *,
 
 
 async def _embed_new_chunks(ids_texts: list[tuple[int, str]]) -> None:
-    """Vectorize freshly stored chunks. Best-effort: any failure leaves the
+    """Vectorize freshly stored chunks with the installed local model. Best-effort: any failure leaves the
     embedding NULL and the chunks retrievable via FTS only. All chunks from one
     ingest are sent as a single un-chunked provider batch, so an oversized
     input can fail the whole batch at once; recovery relies on the
@@ -587,8 +598,8 @@ async def _embed_new_chunks(ids_texts: list[tuple[int, str]]) -> None:
     if not ids_texts:
         return
     try:
-        from server.services import embedding_service
-        provider = await embedding_service.active_provider()
+        from server.services import embedding_service, local_embedding
+        provider = local_embedding.provider_if_ready()
         if provider is None:
             return
         vecs = await provider.embed([t for _, t in ids_texts])
@@ -605,7 +616,8 @@ async def _embed_new_chunks(ids_texts: list[tuple[int, str]]) -> None:
 
 
 async def ingest_url(spawn_id: int | None, url: str, *,
-                     collection_id: int | None = None, compress: bool = False) -> int:
+                     collection_id: int | None = None, compress: bool = False,
+                     project_id: str | None = None) -> int:
     """Fetch + extract a web page via the SSRF-guarded WebExtractExecutor (per-hop
     host revalidation + private-IP block — NEVER a raw httpx request), then ingest.
     Raises ValueError on fetch failure / private-address rejection."""
@@ -614,11 +626,12 @@ async def ingest_url(spawn_id: int | None, url: str, *,
     if not res.get("ok"):
         raise ValueError(res.get("error") or "fetch failed")
     return await ingest_text(spawn_id, url, res.get("text", ""),
-                             collection_id=collection_id, compress=compress)
+                             collection_id=collection_id, compress=compress, project_id=project_id)
 
 
 async def ingest_file(spawn_id: int | None, filename: str, data: bytes, *,
-                      collection_id: int | None = None, compress: bool = False) -> int:
+                      collection_id: int | None = None, compress: bool = False,
+                      project_id: str | None = None) -> int:
     """Extract text from a supported file then ingest. Raises ValueError on
     unsupported extension; extraction errors propagate (API maps to 400)."""
     if filename.lower().endswith(".pdf"):
@@ -633,7 +646,7 @@ async def ingest_file(spawn_id: int | None, filename: str, data: bytes, *,
                     await ocr_fallback.current_ui_language(),
                     await ocr_fallback.current_ocr_languages())
             return await ingest_text(spawn_id, filename, body,
-                                     collection_id=collection_id, compress=compress)
+                                     collection_id=collection_id, compress=compress, project_id=project_id)
         # No text layer ⇒ a scan. Rasterise under the cap and let the model read
         # the pages, saying plainly when only part of the document was read.
         try:
@@ -658,7 +671,7 @@ async def ingest_file(spawn_id: int | None, filename: str, data: bytes, *,
                         body = f"{note}\n\n{body}"
                     return await ingest_text(
                         spawn_id, ocr_fallback.ocr_source(filename), body,
-                        collection_id=collection_id, compress=compress)
+                        collection_id=collection_id, compress=compress, project_id=project_id)
             logger.warning("scanned PDF reading failed (stored nothing): %s", exc)
             return 0
         if not described:
@@ -667,7 +680,7 @@ async def ingest_file(spawn_id: int | None, filename: str, data: bytes, *,
         if note:
             body = f"{note}\n\n{body}"
         return await ingest_text(spawn_id, described_source(filename), body,
-                                 collection_id=collection_id, compress=compress)
+                                 collection_id=collection_id, compress=compress, project_id=project_id)
 
     if _IMAGE_EXT_RE.search(filename):
         # Tier 1: the MODEL reads the picture (vision round).
@@ -687,13 +700,13 @@ async def ingest_file(spawn_id: int | None, filename: str, data: bytes, *,
                     # retrieval time (decision ②A).
                     return await ingest_text(
                         spawn_id, ocr_fallback.ocr_source(filename), text,
-                        collection_id=collection_id, compress=compress)
+                        collection_id=collection_id, compress=compress, project_id=project_id)
                 logger.warning("tier-2 OCR stored nothing: %s", status)
                 return 0
             logger.warning("image description failed (stored nothing): %s", exc)
             return 0
         return await ingest_text(spawn_id, described_source(filename), described,
-                                 collection_id=collection_id, compress=compress)
+                                 collection_id=collection_id, compress=compress, project_id=project_id)
     extracted = _extract_file(filename, data)
     return await ingest_text(spawn_id, filename, extracted,
-                             collection_id=collection_id, compress=compress)
+                             collection_id=collection_id, compress=compress, project_id=project_id)

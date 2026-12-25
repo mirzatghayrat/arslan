@@ -847,8 +847,7 @@ def _page_headers(headers: dict[str, str] | None = None) -> dict[str, str]:
     The version is only a token in a header, so it is made to fit one and can never fail a read.
     What is not `[0-9A-Za-z.+_-]` is dropped (a CR or LF in it would make h11 refuse EVERY page
     read, and a non-ASCII character the ASCII codec), it is cut to 40 characters, and whatever goes
-    wrong (the config will not import; a `tauri.conf.json` whose root is not an object makes
-    `_app_version()` raise TypeError) reads `unknown`.
+    wrong (the config will not import) reads `unknown`.
     """
     merged = dict(headers or {})
     named = {name.lower() for name in merged}

@@ -7,7 +7,8 @@ sandboxed command may write (/tmp and /var/tmp are writable again since D3, v0.1
 `command_sandbox.shared_tmp`). It sits outside every protected root, because the last rule wins and a
 folder under Arslan's data would be denied. Every command of the run shares it.
 
-The folder goes when the run ends and nothing its commands started is left (`_in_use`). A command can leave a process
+The folder goes when the run ends, none of its commands is under way (`for_command`: one that was handed back may not
+even have started) and nothing they started is left (`_Uses`). A command can leave a process
 running (`cmd &`, `nohup`, a dev server, one that daemonizes itself): then the folder stays, and a later run's end or the
 next start's `sweep()` removes it once those processes are gone. S3's checkpoint does not cover temp, so this is what
 keeps anything a run left in temp from outliving it.
@@ -50,6 +51,10 @@ logger = logging.getLogger(__name__)
 
 _folders: dict[int, Path] = {}
 _one_off = itertools.count(-1, -1)          # keys for commands outside any run
+#: The folders of commands under way, from before their start to their end, with how many; and those of them whose run
+#: is over, which go with the last of these commands.
+_busy: dict[Path, int] = {}
+_over: set[Path] = set()
 #: #1263: folders whose run ended while something of it was left: tried again at each later run's end.
 _kept: set[Path] = set()
 #: #1263: runs a command started in without a hold (its file couldn't be made): kept for this start, then judged by the
@@ -541,10 +546,15 @@ def _remove(path: Path) -> None:
 
 
 def finish(key: int | None) -> None:
-    """Run `key` ended, however it ended: its folder goes now, unless something its commands started is left (`_Uses`);
-    then it is kept, logged, and tried again at each later run's end and at the next start (#1263). Folders kept
-    earlier are tried again here too."""
-    path = _folders.pop(key, None) if key is not None else None
+    """Run `key` ended, however it ended: its folder goes now, or once the last of its commands under way has ended
+    (`for_command`), unless something its commands started is left (`_Uses`); then it is kept, logged, and tried again
+    at each later run's end and at the next start (#1263). Folders kept earlier are tried again here too."""
+    path = _folders.get(key) if key is not None else None
+    if path in _busy:
+        _over.add(path)
+        path = None
+    elif path is not None:
+        del _folders[key]
     uses = _Uses()
     if path is not None:
         why = "can't tell: a command of it started without a hold" if key in _unheld else uses.why(path)
@@ -588,13 +598,19 @@ def _remove_run_cache(temp: Path) -> None:
 @contextmanager
 def for_command(run_id: int | None) -> Iterator[tuple[int, Path]]:
     """The key and temp folder for one command: its run's, or, outside any run, a folder of its own that
-    goes with it."""
+    goes with it. A run that ends before this command does leaves it the folder (`finish`)."""
     key = run_id if run_id is not None else next(_one_off)
+    path = folder(key)
+    _busy[path] = _busy.get(path, 0) + 1
     try:
-        yield key, folder(key)
+        yield key, path
     finally:
-        if run_id is None:
-            finish(key)
+        _busy[path] -= 1
+        if not _busy[path]:
+            del _busy[path]
+            if run_id is None or path in _over:
+                _over.discard(path)
+                finish(key)
 
 
 def sweep() -> int:
@@ -640,6 +656,8 @@ def _sweep_runs() -> int:
 def _reset_for_tests() -> None:
     global _anchor
     _folders.clear()
+    _busy.clear()
+    _over.clear()
     _kept.clear()
     _unheld.clear()
     _unheld_kept.clear()

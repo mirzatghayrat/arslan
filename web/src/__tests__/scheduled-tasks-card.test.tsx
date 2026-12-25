@@ -247,6 +247,16 @@ describe("ScheduledTasksCard — a task whose conversation was deleted (SUB5a)",
       expect.objectContaining({ conversation_id: null })));
   });
 
+  it("#1378: a run stopped because its project changed says so in the job card's words", async () => {
+    vi.mocked(api.listScheduledTasks).mockResolvedValue([{ ...TASKS[0], id: 4 }] as never);
+    vi.mocked(api.getScheduledTaskRuns).mockResolvedValue([
+      { id: 12, started_at: "2026-11-10T05:00:00", finished_at: "2026-11-10T05:00:00", outcome: "error", run_id: null,
+        reason: "task_project_changed" }] as never);
+    render(<ScheduledTasksCard />);
+    fireEvent.click(await screen.findByTestId("sched-expand-4"));
+    expect(await screen.findByTestId("sched-history")).toHaveTextContent("jobs.detail.task_project_changed");
+  });
+
   it("has the reason's words in every locale", async () => {
     for (const lang of ["en", "zh", "ja", "es", "de", "fr"]) {
       const loc = (await import(`../locales/${lang}.json`)).default as Record<string, any>;
