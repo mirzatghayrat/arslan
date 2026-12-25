@@ -1491,7 +1491,6 @@
     "plan": "Planifier",
     "planLine": "Lit et écrit un plan. Les commandes s’exécutent sans demander, en lecture seule et hors ligne. Ne change rien tant que vous n’appuyez pas sur Démarrer.",
     "ask": "Demander à chaque étape",
-    "askLine": "Vous demande avant chaque commande et chaque modification, sauf si une réponse précédente sur une carte la couvre.",
     "askRisky": "Demander seulement si risqué",
     "askRiskyLine": "Les modifications dans le dossier de travail et les commandes sûres s’exécutent. Tout ce qui est risqué vous demande d’abord.",
     "fullAccess": "Accès complet",

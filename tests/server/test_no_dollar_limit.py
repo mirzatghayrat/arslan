@@ -211,24 +211,10 @@ async def test_a_task_past_its_token_limit_is_not_started_again(execution_db):
             await repo.start("task-one", created["version"])
 
 
-def test_a_jobs_dollar_stop_shows_dollars():
+def test_a_stored_dollar_stop_shows_no_counts_on_a_job_card():
     from server.services import background_jobs
-    stop = background_jobs.budget_stop_of({"stop_reason": "usd", "spend": {"usd": 0.1149, "usd_cap": 0.1}},
-                                          pause_reason="task_budget_exhausted", tier="standard")
-    assert stop == {"reason": "usd", "used": "$0.11", "limit": "$0.10", "tier": "standard"}
-
-
-@pytest.mark.parametrize("locale", ["en", "zh", "ja", "es", "de", "fr"])
-async def test_a_job_stopped_by_the_old_limit_says_so_in_dollars(monkeypatch, locale):
-    from server.services import background_jobs, runtime_messages
-
-    async def selected():
-        return locale
-    monkeypatch.setattr(runtime_messages, "selected_locale", selected)
-    job = background_jobs.Job(job_id="j", conversation_id="c", goal="collect prices", acceptance=[])
-    job.budget_stop = {"reason": "usd", "used": "$0.11", "limit": "$0.10", "tier": "standard"}
-    note = await background_jobs._budget_note(job)
-    assert "$0.11" in note and "$0.10" in note and runtime_messages.render("budget_usd", locale) in note
+    assert background_jobs.budget_stop_of(_stopped_by_money(), pause_reason="task_budget_exhausted",
+                                          tier="standard") is None
 
 
 # -- settings -----------------------------------------------------------------------------------------------------

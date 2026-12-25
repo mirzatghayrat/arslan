@@ -1491,7 +1491,6 @@
     "plan": "Planificar",
     "planLine": "Lee y escribe un plan. Los comandos se ejecutan sin preguntar, solo de lectura y sin conexión. No cambia nada hasta que pulses Empezar.",
     "ask": "Preguntar en cada paso",
-    "askLine": "Te pregunta antes de cada comando y de cada cambio, salvo que una respuesta anterior en una tarjeta ya lo cubra.",
     "askRisky": "Preguntar solo si hay riesgo",
     "askRiskyLine": "Las ediciones en la carpeta de trabajo y los comandos seguros siguen adelante. Lo arriesgado te pregunta antes.",
     "fullAccess": "Acceso total",

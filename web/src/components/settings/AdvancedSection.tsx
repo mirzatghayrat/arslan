@@ -23,7 +23,7 @@ import SandboxNetworkPanel from './SandboxNetworkPanel';
 import BrowserPanel from '../BrowserPanel';
 import type { VoiceMode } from '../../types';
 import type { ChoosableMode, PermissionMode } from '../../api/permissionMode';
-import { listedModes } from '../modes/modes';
+import { MODES, modeInfo } from '../modes/modes';
 
 export type BackgroundJobBudget = 'lean' | 'standard' | 'ample';
 // Mirrors arslan/execution_budget.TIERS (the soft limits; K4a: a chat turn's too). A backend test
@@ -391,9 +391,9 @@ export default function AdvancedSection({
           <Select
             id="settings-default-permission-mode"
             value={defaultUnread ? '' : defaultPermissionMode}
-            placeholder={t('modes.askForNow')}
-            onChange={(v) => { if (v !== 'ask') onDefaultPermissionModeChange(v as ChoosableMode); }}
-            options={listedModes(defaultPermissionMode, defaultUnread, true).map((m) => ({ value: m.mode, label: t(m.name) }))}
+            placeholder={t(defaultUnread ? 'modes.askForNow' : modeInfo(defaultPermissionMode).name)}
+            onChange={(v) => onDefaultPermissionModeChange(v as ChoosableMode)}
+            options={MODES.map((m) => ({ value: m.mode, label: t(m.name) }))}
             className="w-56"
             triggerClassName="min-h-[44px]"
             ariaLabel={t('settings.labelDefaultPermissionMode')}

@@ -14,20 +14,11 @@ export const MODES: ModeInfo<ChoosableMode>[] = [
   { mode: "full_access", name: "modes.fullAccess", line: "modes.fullAccessLine", icon: Zap, tone: "text-danger" },
 ];
 
-/** "Ask every step": the server's strict mode. Not a choice since v0.1.67, but still one that can apply. */
-export const ASK: ModeInfo<"ask"> = { mode: "ask", name: "modes.ask", line: "modes.askLine", icon: Hand, tone: "" };
+/** "Ask every step": the server's strict mode. No menu lists it (not a choice since v0.1.67), but it can still apply,
+ *  so it has a name and an icon. */
+const ASK: Omit<ModeInfo<"ask">, "line"> = { mode: "ask", name: "modes.ask", icon: Hand, tone: "" };
 
-export const modeInfo = (mode: PermissionMode): ModeInfo => MODES.find((m) => m.mode === mode) ?? ASK;
-
-/** DELETE-BY: v0.1.69 — what a menu lists. An "Ask every step" someone chose before v0.1.67 is listed too while it
- *  is the selected one; once left it is gone. It sits at the end away from the control (first in the
- *  composer's menu, which opens upwards; last in Settings, which opens down), so coming or going it moves no other row.
- *  One nobody chose (`temporary`) is never an item.
- *  Before deleting: "ask" can still be stored without a menu, by the conversation's mode route and the Settings
- *  schema (both accept it) and by `sub_sessions._promote` (a sub-session that outlives its parent gets its chain's
- *  strictest mode). */
-export const listedModes = (selected: PermissionMode, temporary: boolean, opensDown = false): ModeInfo[] =>
-  selected !== "ask" || temporary ? MODES : opensDown ? [...MODES, ASK] : [ASK, ...MODES];
+export const modeInfo = (mode: PermissionMode): Omit<ModeInfo, "line"> => MODES.find((m) => m.mode === mode) ?? ASK;
 
 export const REASON: Record<Exclude<FallbackReason | AskReason, "">, string> = {
   sandbox_off: "modes.reasonSandboxOff",
