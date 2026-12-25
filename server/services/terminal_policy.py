@@ -78,7 +78,7 @@ _RAW_DISK = r"/dev/r?disk\d"
 _FORBID = [
     ("keychain-secrets", _POS + r"security\s+(?:[^\n]*\s)?(?:find-(?:generic|internet)-password[^\n]*\s-[wg]\b|"
                                 # options written together: `-ws NAME`; a letter that takes a value ends them (`-sw`)
-                                r"find-(?:generic|internet)-password[^\n;&|#]*\s(?-i:-h*[wg][wgh]*(?:[acCdDGjlpPrst]\S*)?)"
+                                r"find-(?:generic|internet)-password[^\n;&|#]*\s(?P<q>['\"]?)(?-i:-h*[wg][wgh]*(?:[acCdDGjlpPrst]\S*?)?)(?P=q)"
                                 r"(?=$|[\s;&|)`'\"<>])|dump-keychain|export\b)",
      "reads passwords out of the keychain", False),
     ("arslan-keys", r"(?:\.arslan/secret_key|\.arslan-updater\.key|arslan-signing-backup)",
@@ -1696,7 +1696,7 @@ def _sed_only_reads(args: tuple[str, ...]) -> bool:
             i += 1
     if not scripts:
         scripts, i = [*args[i:i + 1]], i + 1
-    return (bool(scripts) and len("".join(scripts).encode("utf-8", "surrogatepass")) < 1000
+    return (len("".join(scripts).encode("utf-8", "surrogatepass")) < 1000
             and all(_SED_READS.fullmatch(script) for script in scripts)
             and not any(word.startswith("-") and word != "-" for word in args[i:]))
 
@@ -1887,6 +1887,10 @@ def _layer_two(texts: tuple[str, ...], commands: tuple[tuple[str, ...], ...], *,
     return [(k, w) for k, w in found if not (k in seen or seen.add(k))]
 
 
+# `vercel` alone on a line publishes. Read in the copy only: in the text itself such a line may be data.
+_BARE_VERCEL = re.compile(r"\b(vercel|vc)\n")
+
+
 def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> tuple[list[tuple[str, str]], ...]:
     """The named rules a command matches, and those only a second look finds where Arslan doesn't understand it: past a
     limit, a quote that doesn't close, a step the reader stops at. So a long text or an apostrophe hides no other part of
@@ -1902,7 +1906,8 @@ def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> 
     more = dict(_layer_two((), words, text=text, cwd=cwd, outside=outside) if unparseable else [])
     slow = short.count("<") + short.count(">") > 200      # each redirection reads the ones after it again
     forms = (short,) if slow else _forms(short)
-    forms = (shell_copy.every_start(short),) if slow or _over_limit(forms) else forms
+    forms = ((shell_copy.every_start(short),) if slow or _over_limit(forms) else
+             tuple(_BARE_VERCEL.sub(r"\1;\n", form) for form in forms))
     more |= _layer_two(forms, _command_words(short), text=short, cwd=cwd, outside=outside)
     more = [(rule, why) for rule, why in more.items() if rule not in dict(found)]
     return found, [] if not found and dict(more).keys() == {"force-kill"} else more

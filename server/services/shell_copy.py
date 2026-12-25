@@ -21,7 +21,7 @@ _TAKES_TEXT = frozenset({"cat", "tee", "echo", "printf", "read", "grep", "egrep"
                          "jq", "git", "gh", "ls", "chmod", "cp", "mv", "rm", "open"})
 #: Programs, and files, whose code isn't shell. The first look judges it; here it is as data, so its words ask nothing new.
 _OTHER_LANGUAGE = re.compile(r"python[\d.]*|node|deno|bun|-|.+\.(?:py|[cm]?js|ts)")
-_A_SHELL = re.compile(r"\s*(?:\S*/)?(?:source|\.|\w*sh)\s")
+_A_SHELL = re.compile(r"\s*(?:\S*/)?(?:source|\.|\w*sh)\s|.*[\s/](?:ba|z|da|k)?sh\s")      # `time bash x.py` too
 _QUOTES_CLOSE = re.compile(r"""(?:[^'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")*+""", re.S)
 _PROGRAM = re.compile(r"(?:[\s!{]|(?:if|then|else|elif|do|while|until|time|(?:uv|poetry)\s+run)\s|\w+=\S*\s)*(?:[^\s/;&|()]*/)*([\w.+-]*)")
 _ONE_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
@@ -63,7 +63,7 @@ def without_data(command: str) -> str:
             done = frames.pop()
             text = "".join(done.out)
             if done.kind in ("$(", "`"):
-                runs.append(f"({text}\n)")
+                runs.append(f"({_closed(text)}\n)")
                 text = "$X"
             elif done.kind == "run":
                 runs.append(_closed(text))
@@ -110,7 +110,7 @@ def without_data(command: str) -> str:
             text = re.sub(r"\\(.)", lambda m: "" if m[1] == "'" else m[0], text[1:], flags=re.S)
         if quoted:
             pass
-        elif piece["comment"]:
+        elif piece["comment"] or text == "\\\n":     # a line that goes on is one line
             text = ""
         elif piece["ansi"] or piece["single"]:
             text = "''" if re.search(r"[`\n]|\$\(", text) and _takes_text(command, now.start) else text

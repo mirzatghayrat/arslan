@@ -76,6 +76,9 @@ UNSURE = {
     "a label, then w": "sed ':a w f' g", "a branch ends at a blank": "sed 'b w f' g", "a class with the delimiter": "sed 's:[[:x:]]:w f' g",
     "a bracket with a backslash": "sed 's/[\\]/]/w f' g", "a bracket that opens with one": "sed 's/[]/]/b/w f' g",
     "a backslash at the end": "sed -e 's/a/b\\' -e 'w f' g", "GNU's \\c": "sed 's/a/\\c/w f' g", "a missing -e": "sed p -e",
+    "long together, each fine": f"sed -e 's/a/{'b' * 600}/' -e 's/a/{'b' * 600}/' f",
+    "a class with the delimiter alone": "sed 's:[[:alpha:]]:b:' f", "a letter after a backslash": "sed 's/a\\db/c/' f",
+    "a brace that opens": "sed '{p;}' f", "a brace that closes": "sed 'p;}' f", "a brace after a command": "sed 'p}' f",
     "text over lines": "sed 'a\\\ns/\nw f\n#//' g", "a label runs to its line's end": "sed ':x;scac\\\nw fc' g",
     "b too": "sed 'b x;scac\\\nw fc\n:x' g", "t too": "sed 'tx;scac\\\nw fc\n:x' g",
 }
