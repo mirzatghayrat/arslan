@@ -6,6 +6,7 @@ A whole run (`host_run.execute`) with a scripted model and real commands, stoppe
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import signal
 import sys
@@ -234,20 +235,21 @@ async def test_what_the_user_stops_later_is_told_as_ever(stopped, quick):  # noq
 @pytest.mark.macos
 @MAC
 @pytest.mark.parametrize("kind, kept", [("unread", True), ("git_config", False), ("app_data", False), ("verify", False),
-                                        ("propose_capability", False)])
+                                        ("propose_capability", False), ("unread and app_data", False),
+                                        ("unread and git_config", False)])
 async def test_which_kinds_are_kept(quick, app_folder, kind, kept):  # noqa: F811
     """Never one whose permission was for that command alone, nor what isn't a command of the model's."""
     (quick["ws"] / "server.py").write_text(CODE)
-    if kind in background_tasks.ALONE:
-        with carrying(kind, app_folder):
-            out = await _run(call(SERVER)[1])
-    else:
+    kinds = [one for one in kind.split(" and ") if one in background_tasks.ALONE]
+    with contextlib.ExitStack() as marks:
+        for one in kinds:
+            marks.enter_context(carrying(one, app_folder))
         out = await _run(call(SERVER)[1])
     task = background_tasks.get(out["background_task"])
     while not (quick["ws"] / "up").exists():
         await asyncio.sleep(0.05)
-    assert task.alone == (kind if kind in background_tasks.ALONE else None)
-    if kind not in background_tasks.ALONE:
+    assert task.alone == (kinds[-1] if kinds else None)
+    if not kinds:
         task.tool = kind
     assert await background_tasks._listening([task]) == ([task] if kept else [])
     task.tool = "run_command"
@@ -267,11 +269,61 @@ async def test_a_process_that_left_the_group_is_named_and_its_end_starts_nothing
         async with db_session.AsyncSessionLocal() as db:
             [row] = [one for one in (await db.scalars(ArslanMessage.__table__.select().with_only_columns(
                 ArslanMessage.content))).all() if "pid" in one]
-        assert row == (f"The user stopped the turn. pid {pid} still runs: it had left its command's group, so the stop "
+        assert row == (f"The turn was stopped. pid {pid} still runs: it had left its command's group, so the stop "
                        "didn't reach it.")                      # not its name, which is its own choice
         assert background_tasks.listed(CONV)["tasks"][0]["state"] == "stopped"
     finally:
         os.kill(pid, signal.SIGKILL)
+    await said()
+    assert quick["posted"] == [] and quick["woken"] == []
+
+
+@pytest.mark.parametrize("found", ["seven", "unreadable"])
+async def test_more_than_five_or_a_check_that_failed_is_said_too(stopped, quick, monkeypatch, found):  # noqa: F811
+    from server.services import leftover_processes
+
+    def left_by(group, _marker, began):
+        if found == "unreadable":
+            raise leftover_processes.Unreadable("no list")
+        return [leftover_processes.Proc(pid=90000 + n, ppid=1, pgid=90000 + n, started=began, command="node x.js")
+                for n in range(7)]
+    monkeypatch.setattr(leftover_processes, "left_by", left_by)
+    monkeypatch.setattr(running_now, "keep", lambda *_args: None)
+    await stopped([call("sleep 60")])
+    lines = [row for row in await ws_arslan._history(CONV) if row.get("background_end")]
+    if found == "unreadable":
+        assert await left() == [("unknown", "sleep 60", "running")]
+        assert lines[0]["content"] == ("The turn was stopped. Arslan couldn't check whether b1 (`sleep 60`) left a "
+                                       "process running.")
+    else:
+        assert await left() == [*(("outside", f"node (pid {90000 + n})", "running") for n in range(5)),
+                                ("more", "sleep 60", "running")]
+        assert lines[-1]["background_end"]["more"] == 2 and lines[-1]["content"].endswith("reach them: 2.")
+    assert quick["posted"] == [] and quick["woken"] == []
+
+
+# ── what a sub-session of the turn started ──────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("whose", ["over", "still at work", "another turn's", "a job of the conversation's own"])
+async def test_what_a_sub_session_that_is_over_left_ends_with_the_turn(quick, monkeypatch, whose):  # noqa: F811
+    """By the run that started the sub-session. One still at work has a stop of its own."""
+    out = await _run(call("sleep 60")[1])
+    task = background_tasks.get(out["background_task"])
+    task.run_id, task.conversation_id = 8, "child"
+    grandchild = background_tasks.get((await _run(call("sleep 60")[1]))["background_task"])
+    grandchild.run_id, grandchild.conversation_id = 9, "grandchild"
+
+    def job(by_run, run, conversation, phase="finished"):
+        name = f"{background_jobs.BY_RUN}{by_run}-00000000-0000-0000-0000-{run:012d}"
+        monkeypatch.setitem(background_jobs._jobs, name, background_jobs.Job(
+            name, conversation, "goal", [], phase=phase, parent_id="parent", runs={run}))
+    job(6 if whose == "another turn's" else 7, 8, CONV if whose.startswith("a job") else "child",
+        "running" if whose == "still at work" else "finished")
+    job(8, 9, "grandchild")
+    await background_tasks.stop_run(7, CONV, by_user=True)
+    ended = whose == "over"
+    assert [one.stopped_by for one in (task, grandchild)] == [("run_end" if ended else None)] * 2
+    assert (task.quiet, grandchild.quiet) == (ended, ended)
     await said()
     assert quick["posted"] == [] and quick["woken"] == []
 
@@ -318,6 +370,25 @@ async def test_an_erase_takes_the_command_from_the_line(a_line):
     assert await left() == [("listens", "", "running")]
     [message] = [row for row in await ws_arslan._history(CONV) if row.get("background_end")]
     assert "went on after a stop" in message["content"] and "Zebra" not in str(await ws_arslan._history(CONV))
+
+
+async def test_an_erase_while_the_line_is_stored_reaches_it(stopped, monkeypatch):
+    from server.orchestrator import memory
+    real = memory.add_message
+
+    async def add(*args, **kw):
+        stored = await real(*args, **kw)
+        if kw.get("background_end"):
+            background_tasks.get("b1").erased = True            # as `background_tasks.forget` marks it
+        return stored
+
+    async def all_of_them(tasks):
+        return tasks
+    monkeypatch.setattr(memory, "add_message", add)
+    monkeypatch.setattr(background_tasks, "_listening", all_of_them)
+    await stopped([call("sleep 60; echo Zebra")])
+    assert await left() == [("listens", "", "running")]
+    assert "Zebra" not in str([row for row in await ws_arslan._history(CONV) if row.get("background_end")])
 
 
 async def test_the_line_is_not_taken_for_its_end_at_the_next_start(a_line, monkeypatch):

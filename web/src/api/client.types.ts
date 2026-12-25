@@ -915,9 +915,10 @@ export interface BackgroundEnd {
   command: string;
   state: "running" | "exited" | "failed" | "stopped" | "time_limit";
   exit_code: number | null;
-  /** `running`, after the user's Stop of its turn: a command kept because it listens on a port, or a process one of
-   *  them left outside its group (`command` names the program). */
-  left?: "listens" | "outside";
+  /** `running`, after the user's Stop of its turn: a command kept because it listens on a port; a process one of them
+   *  left outside its group (`command` names the program), or how many more it left; or that this couldn't be read. */
+  left?: "listens" | "outside" | "more" | "unknown";
+  more?: number;
   /** next_start, app_gone: found at Arslan's next start, still running then, or gone with nobody having seen its end. */
   stopped_by: "user" | "model" | "conversation" | "undo" | "run_end" | "app_quit" | "next_start" | "app_gone" | null;
   /** Seconds since the epoch; none on a notice from before v0.1.69. */

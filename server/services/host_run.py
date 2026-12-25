@@ -152,7 +152,7 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                 # v0.1.69: what stops with it in the background (`stop_run`), as a command its call still waited for does
                 from server.services import background_jobs, sub_sessions
                 by_user = not limit and (sub_sessions.was_stopped(recorder.run_id) or background_jobs.was_stopped())
-                stopping = background_tasks.stop_run(recorder.run_id, by_user=by_user)
+                stopping = background_tasks.stop_run(recorder.run_id, conversation_id, by_user=by_user)
                 try:
                     await asyncio.shield(stopping)
                 except asyncio.CancelledError:

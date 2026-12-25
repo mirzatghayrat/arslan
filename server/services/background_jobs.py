@@ -48,6 +48,17 @@ def started_by(job_id: str) -> int | None:
     return match and int(match[1])
 
 
+def with_its_sub_sessions(run_id: int, conversation_id: str) -> set[int]:
+    """This run of this conversation, and the runs of the sub-sessions it started that are over, theirs included. One
+    still at work is stopped by itself (`sub_sessions.stop_tree`), with what its own run started."""
+    runs = {run_id}
+    for job in _jobs.values():          # in the order they were started
+        if job.parent_id and job.conversation_id != conversation_id and started_by(job.job_id) in runs \
+                and job.phase == "finished":
+            runs |= job.runs
+    return runs
+
+
 def inside_job() -> bool:
     return _inside_job.get() is not None
 

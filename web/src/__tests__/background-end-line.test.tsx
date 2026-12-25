@@ -39,10 +39,14 @@ describe("what the user's Stop of a turn left running", () => {
   it("a command that was kept says where to stop it; a process outside its group says no such thing", () => {
     files.stat.mockResolvedValue({ items: [] });
     render(<><BackgroundEndLine end={{ ...LEFT, left: "listens" }} />
-      <BackgroundEndLine end={{ ...LEFT, command: "python3 (pid 41)", log: null, left: "outside" }} /></>);
-    const [kept, outside] = screen.getAllByTestId("background-end").map((line) => line.textContent);
+      <BackgroundEndLine end={{ ...LEFT, command: "python3 (pid 41)", log: null, left: "outside" }} />
+      <BackgroundEndLine end={{ ...LEFT, log: null, left: "more", more: 2 }} />
+      <BackgroundEndLine end={{ ...LEFT, log: null, left: "unknown" }} /></>);
+    const [kept, outside, more, unknown] = screen.getAllByTestId("background-end").map((line) => line.textContent);
     expect(kept).toContain("npm test· running.leftListening");
     expect(outside).toBe("python3 (pid 41)· running.leftOutside");
+    expect(more).toBe("npm test· running.leftMore:2");
+    expect(unknown).toBe("npm test· process.leftUnchecked");
   });
 });
 
