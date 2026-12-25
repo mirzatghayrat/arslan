@@ -175,6 +175,38 @@ def test_the_card_reaches_no_window_of_the_main_chat(app_client, side, model):
             assert app_client.delete(f"/api/v1/conversations/{side}?side_chat=true").status_code == 200
 
 
+def test_a_window_that_connects_while_it_waits_gets_only_its_own_conversation_s_card(app_client, side, model):
+    other = app_client.post(f"/api/v1/conversations/{PARENT}/side-chats", json={}).json()["conversation_id"]
+    with app_client.websocket_connect(f"/ws/arslan/{side}") as window:
+        card = _ask(window)
+        _tab_goes(window, side)
+        for conversation, gets in ((PARENT, []), (other, []), (side, [card["call_id"]])):
+            with app_client.websocket_connect(f"/ws/arslan/{conversation}") as late:
+                late.send_json({"type": "session_ended", "conversation_id": conversation})
+                frames = _collect_until(late, "session_ended_ack")
+                assert [f["call_id"] for f in frames if f["type"] == "propose_action"] == gets, conversation
+                late.close(1000)
+        assert app_client.delete(f"/api/v1/conversations/{side}?side_chat=true").status_code == 200
+
+
+def test_a_yes_from_the_phone_does_nothing(app_client, side, model, kept):
+    """Another app's private data is for the Mac's own window; the phone can only say no."""
+    with app_client.websocket_connect(f"/ws/arslan/{side}") as window:
+        card = _ask(window)
+        yes = {"type": "confirm_action", "call_id": card["call_id"], "scope": "once", "source": "phone"}
+        for conversation in (side, PARENT):
+            with app_client.websocket_connect(f"/ws/arslan/{conversation}") as phone:
+                phone.send_json(yes)
+                phone.send_json({"type": "session_ended", "conversation_id": conversation})
+                _collect_until(phone, "session_ended_ack")
+                assert _pending() == [(card["call_id"], side)], conversation
+                phone.close(1000)
+        assert model.turns == 1 and _allowed(app_client, kept) == []
+        window.send_json({"type": "confirm_action", "call_id": card["call_id"], "scope": "once"})
+        said = _collect_until(window, "stream_end")
+        assert "read it" == "".join(f.get("content") or "" for f in said if f["type"] == "stream_chunk")
+
+
 def test_the_island_can_only_decline_it_and_that_closes_the_tab_s_card(app_client, side, model, kept):
     with app_client.websocket_connect(f"/ws/arslan/{side}") as window:
         card = _ask(window)

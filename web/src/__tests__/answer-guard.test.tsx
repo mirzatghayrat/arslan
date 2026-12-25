@@ -412,6 +412,16 @@ describe("what the guard remembers", () => {
     expect(told).toHaveBeenCalledTimes(4);                           // nobody is told once they have left
   });
 
+  it("several lists of cards tell one guard: an empty one says nothing about another's card, which holds when it leaves", () => {
+    const guard = makeAnswerGuard(), main = {}, side = {};
+    guard.shown("a", main);
+    advance(ANSWER_GUARD_MS);
+    guard.shown(null, side);
+    expect(guard.held(), "an empty list came: no card moved").toBe(false);
+    guard.shown(null, main);
+    expect(guard.held(), "and a leaving is still one").toBe(true);
+  });
+
   it("a second card leaving moves the end of the hold: one end, 500 ms after the last", () => {
     const guard = makeAnswerGuard();
     const told = vi.fn();

@@ -35,12 +35,12 @@ export function QuoteChip({ text, onRemove }: { text: string; onRemove?: () => v
  * the quote picked in the main conversation waits in its input until the user sends. "Bring back to main" on a reply
  * is the only way anything reaches the main conversation, and only into its input (card, rule 1).
  */
-export default function SideChatTab({ chat }: { chat: SideChat }) {
+export default function SideChatTab({ chat, covered = false }: { chat: SideChat; /** A file's tab is shown over it. */ covered?: boolean }) {
   const { t } = useTranslation();
   const id = chat.conversation_id as SideTab;
   const quote = useWorkbench((s) => s.sideQuotes[id] ?? null);
   const setSideQuote = useWorkbench((s) => s.setSideQuote);
-  const { lines, streaming, busy, send, heard, cards, answer, expired, expire, dismissExpired } = useSideChat(id);
+  const { lines, streaming, busy, send, heard, cards, endKnown, answer, ended, expire, dismissEnded } = useSideChat(id);
   // Whether the person is in this side chat, by the last thing focused or pressed: its card answers to the keyboard only then.
   const root = useRef<HTMLDivElement>(null);
   const [here, setHere] = useState(false);
@@ -54,12 +54,12 @@ export default function SideChatTab({ chat }: { chat: SideChat }) {
   const setSideWaiting = useWorkbench((s) => s.setSideWaiting);
   const until = waiting ? Math.min(...cards.map((c) => expires(c) ?? Infinity)) : null;
   // Not before the server has answered: until then what the panel last heard of it stands.
-  useEffect(() => { if (heard) setSideWaiting(id, until); }, [id, heard, until, setSideWaiting]);
+  useEffect(() => { if (heard) setSideWaiting(id, until, endKnown.current); }, [id, heard, until, setSideWaiting, endKnown]);
   const [value, setValue] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { input.current?.focus(); }, [id]);
-  useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [lines.length, streaming, cards.length, expired]);
+  useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [lines.length, streaming, cards.length, ended]);
 
   const submit = () => {
     const content = withQuote(quote, value);
@@ -98,7 +98,7 @@ export default function SideChatTab({ chat }: { chat: SideChat }) {
         {streaming != null && (streaming || !waiting) && <div data-testid="side-streaming">
           {streaming ? <MessageBody text={streaming} streaming className={REPLY} />
             : <span className="flex items-center gap-2 text-[13px] text-muted-foreground"><DotMark mark="think" size={20} className="text-foreground" />{t("sideChat.thinking")}</span>}</div>}
-        <SideCards cards={cards} expired={expired} keys={here} answer={answer} expire={expire} dismissExpired={dismissExpired}
+        <SideCards cards={cards} ended={ended} keys={here} covered={covered} answer={answer} expire={expire} dismissEnded={dismissEnded}
           onNote={() => input.current?.focus()} />
         <div ref={end} />
       </div>

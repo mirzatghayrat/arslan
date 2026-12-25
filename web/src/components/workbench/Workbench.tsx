@@ -75,8 +75,11 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
       commit: () => deleteSide(conversationId, id).catch((err) => { toast(t("sideChat.deleteFailed")); throw err; }) });
   };
   const [starting, setStarting] = useState(false);
+  // With the conversation, not only when the panel opens: the title bar's button says that one waits while the panel is shut.
+  const listed = useRef<string | null>(null);
   useEffect(() => {
-    if (!open || temporary) return;
+    if (temporary || (!open && listed.current === conversationId)) return;
+    listed.current = conversationId;
     void Promise.resolve().then(() => useWorkbench.getState().loadSides(conversationId)).catch(() => { /* keep the last list */ });
   }, [open, temporary, conversationId]);
   // "+", then New side chat: a blank one at the newest message (the user, 2026-11-11, A).
@@ -194,7 +197,7 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
           {shownTab === "files" && <FilesTab home={home.path} touched={touched} />}
           {shownTab === "progress" && <BackgroundPage key={conversationId} conversationId={conversationId} jobs={jobs} tasks={tasks} reload={loadJobs} />}
           {shownTab === "browser" && <WorkDock embedded open onOpen={() => {}} onClose={close} conversationId={conversationId} taskId={taskId} temporary={temporary} />}
-          {sideChat && <SideChatTab key={sideChat.conversation_id} chat={sideChat} />}
+          {sideChat && <SideChatTab key={sideChat.conversation_id} chat={sideChat} covered={!!reader} />}
         </div>
         {/* keyed per file: a new file starts from "reading…", never from the last file's view */}
         {reader && <div className="absolute inset-0 bg-background">{reader.kind === "diff" || reader.kind === "repo-diff"

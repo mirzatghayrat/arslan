@@ -1533,6 +1533,8 @@
     "quoted": "Citado en el campo de la conversación principal.",
     "deleted": "Chat lateral eliminado.",
     "deleteFailed": "No se pudo eliminar el chat lateral.",
+    "cardGoneTitle": "Ya no te espera",
+    "cardGoneBody": "Se respondió en otro sitio o se le acabó el tiempo.",
     "startFailed": "No se pudo empezar un chat lateral."
   }
 }

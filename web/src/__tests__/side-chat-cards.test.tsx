@@ -15,7 +15,7 @@ const { files, jobsApi, client, sides, ws } = vi.hoisted(() => ({
   jobsApi: { list: vi.fn(), stop: vi.fn() },
   client: { request: vi.fn() },
   sides: { list: vi.fn(), create: vi.fn(), remove: vi.fn() },
-  ws: { handlers: new Map<string, (m: unknown) => void>(), sends: [] as { path: string; frame: unknown }[] },
+  ws: { handlers: new Map<string, (m: unknown) => void>(), sends: [] as { path: string; frame: unknown }[], away: false },
 }));
 vi.mock("../api/files", () => ({ filesApi: files }));
 vi.mock("../api/tasks", () => ({ backgroundJobsApi: jobsApi }));
@@ -27,7 +27,7 @@ vi.mock("../hooks/useWebSocket", async () => {
   return { useWebSocket: (path: string, onMessage: (m: unknown) => void) => {
     ws.handlers.set(path, onMessage);
     useEffect(() => () => { ws.handlers.delete(path); }, [path]);
-    return { send: (frame: unknown) => ws.sends.push({ path, frame }), reconnecting: false, setLastMessageId: () => {} };
+    return { send: (frame: unknown) => ws.sends.push({ path, frame }), reconnecting: ws.away, setLastMessageId: () => {} };
   } };
 });
 
@@ -47,6 +47,9 @@ const card = (id = "k1", extra: object = {}) => ({ type: "propose_action", call_
   expires_at: Math.floor(Date.now() / 1000) + 1800, ...extra });
 const frame = (f: object) => act(() => { ws.handlers.get(SIDE)!(f); });
 const sent = () => ws.sends.map((s) => ({ ...s }));
+const waitingCards = () => [...document.querySelectorAll<HTMLElement>("[data-waiting-card]")].map((el) => el.dataset.waitingCard);
+/** The cards that draw the keys. */
+const withHints = () => [...document.querySelectorAll<HTMLElement>("[data-waiting-card]")].filter((el) => el.textContent?.includes("⌘⏎")).map((el) => el.dataset.waitingCard);
 /** Past the hold a card has when it comes up. */
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(ANSWER_GUARD_MS + 50); });
 const mount = async (tab: string = "side-1") => {
@@ -65,7 +68,7 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ top: 10, bottom: 200, left: 0, right: 300, width: 300, height: 190, x: 0, y: 10, toJSON: () => ({}) });
   useArslanStore.setState(initialArslanState(), true);
   useWorkbench.setState({ open: true, tab: "overview", reader: null, extras: [], files: [], sides: { c1: [chat("side-1"), chat("side-2")] },
-    sideNumbers: { c1: { "side-1": 1, "side-2": 2 } }, sideWaiting: {}, sideExpired: {}, sideQuotes: {} });
+    sideNumbers: { c1: { "side-1": 1, "side-2": 2 } }, sideWaiting: {}, sideEnded: {}, sideHasKeys: false, sideQuotes: {} });
   files.home.mockResolvedValue({ path: null, project: null });
   files.conversationFiles.mockResolvedValue({ files: [] });
   jobsApi.list.mockResolvedValue({ jobs: [] });
@@ -74,6 +77,7 @@ beforeEach(() => {
   client.request.mockResolvedValue([]);
   ws.handlers.clear();
   ws.sends.length = 0;
+  ws.away = false;
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
@@ -157,6 +161,65 @@ describe("a card a side chat's turn waits on", () => {
     expect(screen.queryByTestId("side-ask-expired")).toBeNull();
   });
 
+  it.each([["a yes", "action-allow", "confirm_action"], ["a No", "action-deny", "cancel_action"]])("of two in one side chat, %s names the card pressed and leaves the other", async (_, button, type) => {
+    await mount();
+    frame(card("k1"));
+    frame(card("k2"));
+    await settle();
+    fireEvent.click(screen.getAllByTestId(button)[1]);
+    expect(sent()).toEqual([{ path: SIDE, frame: expect.objectContaining({ type, call_id: "k2" }) }]);
+    expect(waitingCards()).toEqual(["k1"]);
+    frame(card("k3"));
+    frame({ type: "card_resolved", call_id: "k1", outcome: "declined", by: "island" });
+    expect(waitingCards()).toEqual(["k3"]);
+  });
+
+  it("of two in one side chat, the keys are the first one's, and only it draws them", async () => {
+    await mount();
+    act(() => { screen.getByTestId("side-input").focus(); });
+    frame(card("k1"));
+    frame(card("k2"));
+    await settle();
+    expect(withHints()).toEqual(["k1"]);
+    fireEvent.keyDown(screen.getByTestId("side-input"), { key: "Escape" });
+    expect(sent()).toEqual([{ path: SIDE, frame: { type: "cancel_action", call_id: "k1" } }]);
+    expect(withHints()).toEqual(["k2"]);
+  });
+
+  it("of two in one side chat, the one whose time ends first leaves first", async () => {
+    await mount();
+    frame(card("k1", { expires_at: Math.floor(Date.now() / 1000) + 600 }));
+    frame(card("k2", { expires_at: Math.floor(Date.now() / 1000) + 60 }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(63_000); });
+    expect(waitingCards()).toEqual(["k1"]);
+  });
+
+  it.each([["the path", {}, "/tmp/home/Library/Group Containers/notes/store"], ["the time left", { expires_at: Math.floor(Date.now() / 1000) + 119 }, 'cards.timeLeft:{"time":"1:5'],
+    ["Arslan's reason", { why: "to answer from your notes" }, "to answer from your notes"]])("shows %s", async (_, extra, text) => {
+    await mount();
+    frame(card("k1", extra));
+    expect(screen.getByTestId("action-card")).toHaveTextContent(text);
+  });
+
+  it("a No carries the note typed on it", async () => {
+    await mount();
+    frame(card());
+    await settle();
+    fireEvent.click(screen.getByTestId("action-note-open"));
+    fireEvent.change(screen.getByTestId("action-note-input"), { target: { value: "only the last week" } });
+    fireEvent.keyDown(screen.getByTestId("action-note-input"), { key: "Enter" });
+    expect(sent()).toEqual([{ path: SIDE, frame: { type: "cancel_action", note: "only the last week", call_id: "k1" } }]);
+  });
+
+  it("a new message takes away the line that the last one ran out", async () => {
+    await mount();
+    act(() => { useWorkbench.getState().setSideEnded("side-1", "expired"); });
+    expect(screen.getByTestId("side-ask-expired")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("side-input"), { target: { value: "try again" } });
+    fireEvent.click(screen.getByTestId("side-send"));
+    expect(screen.queryByTestId("side-ask-expired")).toBeNull();
+  });
+
   it("a new connection starts from the cards the server still has, each once", async () => {
     await mount();
     frame(card("k1"));
@@ -199,6 +262,17 @@ describe("where it says that a side chat waits", () => {
     expect(useWorkbench.getState()).toMatchObject({ open: true, tab: "side-2" });
   });
 
+  it("the button says so with the panel shut since the start: the side chats are listed with the conversation, once", async () => {
+    client.request.mockResolvedValue([{ call_id: "k1", conversation_id: "side-2" }]);
+    useWorkbench.setState({ open: false, sides: {}, sideNumbers: {} });
+    await mount("overview");
+    await waitFor(() => expect(screen.getByTestId("workbench-toggle-waiting")).toBeInTheDocument());
+    expect(sides.list.mock.calls).toEqual([["c1"]]);
+    await act(async () => { useWorkbench.getState().show(); });
+    await act(async () => { useWorkbench.getState().close(); });
+    expect(sides.list, "again when it opens, not when it shuts").toHaveBeenCalledTimes(2);
+  });
+
   it("of two that wait, a press on the button opens the one whose time ends first", async () => {
     client.request.mockResolvedValue([{ call_id: "k1", conversation_id: "side-1", expires_at: Date.now() / 1000 + 900 },
       { call_id: "k2", conversation_id: "side-2", expires_at: Date.now() / 1000 + 300 }]);
@@ -224,12 +298,63 @@ describe("where it says that a side chat waits", () => {
     expect(asked()).toBe(shut + 1);
   });
 
+  it("a tab just opened keeps its mark until its own socket has answered, and an answer asked for before it opened changes nothing", async () => {
+    client.request.mockResolvedValue([{ call_id: "k1", conversation_id: "side-1" }]);
+    await mount("overview");
+    await waitFor(() => expect(Object.keys(useWorkbench.getState().sideWaiting)).toEqual(["side-1"]));
+    let answer: (rows: unknown[]) => void = () => {};
+    client.request.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });      // asked, and not answered yet
+    const old = answer;
+    act(() => { useWorkbench.getState().openSide("c1", "side-1"); });
+    expect(Object.keys(useWorkbench.getState().sideWaiting)).toEqual(["side-1"]);
+    await act(async () => { old([]); });
+    expect(Object.keys(useWorkbench.getState().sideWaiting)).toEqual(["side-1"]);
+    frame({ type: "history", messages: [] });
+    expect(useWorkbench.getState().sideWaiting).toEqual({});
+  });
+
   it("a conversation with no side chat asks the server nothing", async () => {
     sides.list.mockResolvedValue([]);
     useWorkbench.setState({ sides: {} });
     await mount("overview");
     await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
     expect(client.request).not.toHaveBeenCalledWith("/approvals/pending");
+  });
+});
+
+describe("how it ended, said only as far as it is known", () => {
+  it("declined on the Island while the window was hidden, looked at again after its time: it waits no more", async () => {
+    client.request.mockResolvedValue([{ call_id: "k1", conversation_id: "side-2", expires_at: Date.now() / 1000 + 60 }]);
+    await mount("overview");
+    await waitFor(() => expect(screen.getByTestId("workbench-side-waiting")).toBeInTheDocument());
+    const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    client.request.mockResolvedValue([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    seen.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await vi.advanceTimersByTimeAsync(10); });
+    expect(useWorkbench.getState().sideEnded).toEqual({ "side-2": "gone" });
+  });
+
+  it.each([["the connection is away", () => { ws.away = true; }, 0], ["its clock comes late, the Mac having slept", () => {}, 60_000]])("when %s it is not said to have run out", async (_, how, slept) => {
+    how();
+    await mount();
+    frame(card("k1", { expires_at: Math.floor(Date.now() / 1000) + 60 }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    if (slept) vi.setSystemTime(Date.now() + slept);
+    await act(async () => { await vi.advanceTimersByTimeAsync(33_000); });
+    expect(waitingCards()).toEqual([]);
+    expect(screen.queryByTestId("side-ask-expired")).toBeNull();
+    expect(screen.getByTestId("side-ask-gone")).toHaveTextContent("sideChat.cardGoneBody");
+  });
+
+  it("a No heard only after its time says nothing: it is known that it was answered", async () => {
+    await mount();
+    frame({ type: "history", messages: [] });
+    frame(card("k1", { expires_at: Math.floor(Date.now() / 1000) + 60 }));
+    vi.setSystemTime(Date.now() + 61_000);
+    frame({ type: "card_resolved", call_id: "k1", outcome: "declined", by: "island" });
+    expect(useWorkbench.getState().sideEnded).toEqual({});
   });
 });
 
@@ -251,7 +376,7 @@ describe("closing the tab while its card waits", () => {
     expect(sides.remove).not.toHaveBeenCalled();
   });
 
-  it("a card whose time ran out before Undo is gone, and the tab says so as the main chat does", async () => {
+  it("a card whose time went by before Undo is gone, and the tab says that it waits no more, not that it ran out: nobody heard", async () => {
     await mount();
     frame({ type: "history", messages: [] });
     frame(card("k1", { expires_at: Date.now() / 1000 + 3 }));
@@ -263,10 +388,10 @@ describe("closing the tab while its card waits", () => {
     frame({ type: "history", messages: [] });
     expect(screen.queryByTestId("action-card")).toBeNull();
     expect(screen.queryByTestId("workbench-side-waiting")).toBeNull();
-    expect(screen.getByTestId("side-ask-expired")).toHaveTextContent("kit.expiredTitle");
+    expect(screen.getByTestId("side-ask-gone")).toHaveTextContent("sideChat.cardGoneTitle");
     expect(sent()).toEqual([]);
-    fireEvent.click(screen.getByTestId("side-ask-expired-close"));
-    expect(screen.queryByTestId("side-ask-expired")).toBeNull();
+    fireEvent.click(screen.getByTestId("side-ask-gone-close"));
+    expect(screen.queryByTestId("side-ask-gone")).toBeNull();
   });
 
   it("one that was answered elsewhere while another tab was in front does not say it ran out", async () => {
@@ -280,6 +405,7 @@ describe("closing the tab while its card waits", () => {
     act(() => { useWorkbench.getState().openSide("c1", "side-1"); });
     frame({ type: "history", messages: [] });
     expect(screen.queryByTestId("side-ask-expired")).toBeNull();
+    expect(screen.queryByTestId("side-ask-gone")).toBeNull();
   });
 
   it("with no Undo the side chat is deleted, which ends its turn; no yes and no No was sent", async () => {
@@ -289,6 +415,6 @@ describe("closing the tab while its card waits", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(6_500); });
     expect(sides.remove).toHaveBeenCalledWith("side-1");
     expect(sent()).toEqual([]);
-    expect(screen.queryByTestId("workbench-side-waiting")).toBeNull();
+    expect(useWorkbench.getState().sideWaiting).toEqual({});
   });
 });

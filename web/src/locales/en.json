@@ -1533,6 +1533,8 @@
     "quoted": "Quoted in the main input.",
     "deleted": "Side chat deleted.",
     "deleteFailed": "Couldn’t delete the side chat.",
+    "cardGoneTitle": "Not waiting any more",
+    "cardGoneBody": "It was answered somewhere else, or its time ran out.",
     "startFailed": "Couldn’t start a side chat."
   }
 }

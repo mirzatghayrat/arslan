@@ -1533,6 +1533,8 @@
     "quoted": "Cité dans le champ de la conversation principale.",
     "deleted": "Discussion annexe supprimée.",
     "deleteFailed": "Impossible de supprimer la discussion annexe.",
+    "cardGoneTitle": "N’attend plus",
+    "cardGoneBody": "La question a reçu une réponse ailleurs, ou le temps est écoulé.",
     "startFailed": "Impossible de démarrer une discussion annexe."
   }
 }

@@ -4,7 +4,8 @@ import { announceProactiveChange } from "../api/proactive";
 import type { TurnFailure } from "../types";
 import type { CameIn } from "../lib/cameIn";
 import { _cardV2, type PendingAction } from "../stores/arslanStore";
-import { useWorkbench } from "../stores/workbenchStore";
+import { cardDrafts } from "../components/kit/cardLook";
+import { useWorkbench, type SideEnd } from "../stores/workbenchStore";
 import { useWebSocket } from "./useWebSocket";
 
 export interface SideLine { id: number; role: "user" | "arslan"; text: string; cancelled?: boolean; failed?: TurnFailure }
@@ -31,9 +32,17 @@ export function useSideChat(id: string) {
   const [busy, setBusy] = useState(false);
   const [cards, setCards] = useState<PendingAction[]>([]);
   const [heard, setHeard] = useState(false);
-  // In the store: a card can run out while its tab is closed or another is in front, and the tab says so when it is back.
-  const expired = useWorkbench((s) => !!s.sideExpired[id]);
-  const setExpired = useCallback((on: boolean) => useWorkbench.getState().setSideExpired(id, on), [id]);
+  // In the store: a card can end while its tab is closed or another is in front, and the tab says so when it is back.
+  const ended = useWorkbench((s) => s.sideEnded[id]);
+  const setEnded = useCallback((how: SideEnd | null) => useWorkbench.getState().setSideEnded(id, how), [id]);
+  /** Whether it was heard how the last card to go ended; not when a new connection simply no longer brings it. */
+  const endKnown = useRef(true);
+  /** A card ended here or was told to: what was typed on it goes, and the others stay. */
+  const over = useCallback((callId: string) => {
+    endKnown.current = true;
+    cardDrafts.delete(callId);
+    setCards((prev) => prev.filter((p) => p.callId !== callId));
+  }, []);
   const live = useRef<string | null>(null);
 
   const onFrame = useCallback((raw: unknown) => {
@@ -51,6 +60,7 @@ export function useSideChat(id: string) {
         setStreaming(null);
         setBusy(false);
         setCards([]);      // those that still wait come right after
+        endKnown.current = false;
         setHeard(true);
         setLines((f.messages ?? []).filter((m) => m.role === "user" || m.role === "arslan")
           .map((m) => ({ id: m.message_id, role: m.role as SideLine["role"], text: m.content,
@@ -83,15 +93,15 @@ export function useSideChat(id: string) {
         const c = raw as ActionFrame;
         const card: PendingAction = { callId: c.call_id, kind: c.kind, target: c.target, detail: c.detail,
           background: c.background === true, ..._cardV2(c), receivedAt: Date.now() };
-        setExpired(false);
+        setEnded(null);
         setHeard(true);
         setCards((prev) => (prev.some((p) => p.callId === card.callId) ? prev.map((p) => (p.callId === card.callId ? card : p)) : [...prev, card]));
         break;
       }
       case "card_resolved": {
         const { call_id, outcome } = raw as ResolvedFrame;
-        setCards((prev) => prev.filter((p) => p.callId !== call_id));
-        if (outcome === "expired") setExpired(true);
+        over(call_id);
+        if (outcome === "expired") setEnded("expired");
         announceProactiveChange();
         break;
       }
@@ -103,29 +113,30 @@ export function useSideChat(id: string) {
         });
         break;
     }
-  }, [setExpired]);
+  }, [setEnded, over]);
 
-  const { send: wsSend } = useWebSocket(`/ws/arslan/${id}`, onFrame);
+  const { send: wsSend, reconnecting } = useWebSocket(`/ws/arslan/${id}`, onFrame);
   const send = useCallback((content: string, cameIn?: CameIn) => {
     if (!content.trim()) return;
     setLines((prev) => [...prev, { id: clientSeq--, role: "user", text: content }]);
     setBusy(true);
-    setExpired(false);
+    setEnded(null);
     wsSend({ type: "user_message", content, ...cameIn });
-  }, [wsSend, setExpired]);
+  }, [wsSend, setEnded]);
 
   /** The person's answer to one of `cards`, which leaves with it. */
   const answer = useCallback((callId: string, frame: Record<string, unknown>) => {
     wsSend({ ...frame, call_id: callId });
-    setCards((prev) => prev.filter((p) => p.callId !== callId));
+    over(callId);
     announceProactiveChange();
-  }, [wsSend]);
-  /** A card whose time is up: the server says nothing to the window that asked, so it leaves by its own clock. */
-  const expire = useCallback((callId: string) => {
-    setCards((prev) => prev.filter((p) => p.callId !== callId));
-    setExpired(true);
-  }, [setExpired]);
-  const dismissExpired = useCallback(() => setExpired(false), [setExpired]);
+  }, [wsSend, over]);
+  /** A card whose time is up: the server says nothing to the window that asked, so it leaves by its own clock. That it ran out is
+   *  known only if nothing was missed: not while the connection is away, nor when the clock itself comes late (the Mac slept). */
+  const expire = useCallback((callId: string, late: boolean) => {
+    over(callId);
+    setEnded(late || reconnecting ? "gone" : "expired");
+  }, [over, setEnded, reconnecting]);
+  const dismissEnded = useCallback(() => setEnded(null), [setEnded]);
 
-  return { lines, streaming, busy, send, heard, cards, answer, expired: expired && !cards.length, expire, dismissExpired };
+  return { lines, streaming, busy, send, heard, cards, endKnown, answer, ended: cards.length ? undefined : ended, expire, dismissEnded };
 }

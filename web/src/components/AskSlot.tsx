@@ -16,6 +16,7 @@ import { CardHostsProvider, FoldedCardRow, PlacedCards, WaitingJump, useCardHost
 import { recordCardEnd } from "../stores/arslanStore";
 import { turnsIn, useCardRecords } from "../stores/cardRecords";
 import { useQueueGuard } from "./kit/guard";
+import { useWorkbench } from "../stores/workbenchStore";
 
 /** A window's own card gets no word from the server when it runs out; it leaves this slot
  *  this long after its expiry, so the server has closed it first. */
@@ -35,6 +36,9 @@ export function expires(p: { receivedAt?: number; expiresAt?: number }): number 
   const own = p.expiresAt && p.expiresAt > 0 && (!p.receivedAt || p.expiresAt >= p.receivedAt - MAX_PAST_MS) ? p.expiresAt : null;
   return own === null ? wait : wait === null ? own : Math.min(own, wait);
 }
+
+/** The cards that waited in this slot when it was last drawn. Kept outside it: a card can end while another section is open. */
+let waitedHere = new Set<string>();
 
 /** The chat's message box (OrchestratorChat): the one under an open conversation, or the first-run one. */
 function focusComposer() {
@@ -104,6 +108,8 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   const turns = useArslanStore((s) => turnsIn(s.items));
   const hostsApi = useCardHosts();
   const hosted = hostsApi !== null;
+  // The keys are one card's in the whole window: not this list's while a side chat's card has them (workbench/SideCards).
+  const sideHasKeys = useWorkbench((s) => s.sideHasKeys);
 
   // Every card here runs out on its own clock (the Mac waits 30 minutes: approvals.TIMEOUT_S; a proposal to enrol a
   // machine is held as long). The soonest to run out leaves the slot then.
@@ -209,7 +215,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
   const cards: PlacedCard[] = placedOrder.map((item, i) => {
     const record = records[item.callId];
     return {
-      key: item.key, callId: item.callId, seq: item.seq, stepKey: record?.stepKey, keys: i === 0,
+      key: item.key, callId: item.callId, seq: item.seq, stepKey: record?.stepKey, keys: i === 0 && !sideHasKeys,
       tag: item.background ? t("kit.step.fromJob") : undefined,
       noteScope: (words: string) => { scopeWords.current.set(item.callId, words); },
       noteDrawn: (options: string[]) => { drawnScopes.current.set(item.callId, options); },
@@ -218,9 +224,10 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
     };
   });
   const waiting = new Set(items.map((item) => item.callId));
-  // What was typed or ticked on a card is kept while it waits (it may be drawn again elsewhere), and dropped when it ends.
+  // What was typed or ticked on a card is kept while it waits (it may be drawn again elsewhere), and dropped when it ends. Only of
+  // cards that waited here: a side chat's are its own (hooks/useSideChat).
   const waitingIds = [...waiting].sort().join(" ");
-  useEffect(() => { for (const id of [...cardDrafts.keys()]) if (!waiting.has(id)) cardDrafts.delete(id); }, [waitingIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { for (const id of waitedHere) if (!waiting.has(id)) cardDrafts.delete(id); waitedHere = waiting; }, [waitingIds]); // eslint-disable-line react-hooks/exhaustive-deps
   const folded = hosted ? Object.values(records)
     .filter((r) => r.outcome && !waiting.has(r.callId) && r.placedAt === "end" && r.conversationId === openConversation)
     .filter((r) => r.turn === undefined || r.turn >= turns)   // #1369: an earlier turn's row stays in that turn (cards/placement `rowsBeforeMessages`)

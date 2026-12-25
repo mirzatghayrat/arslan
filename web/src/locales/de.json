@@ -1533,6 +1533,8 @@
     "quoted": "Im Eingabefeld der Hauptunterhaltung zitiert.",
     "deleted": "Nebenchat gelöscht.",
     "deleteFailed": "Der Nebenchat ließ sich nicht löschen.",
+    "cardGoneTitle": "Wartet nicht mehr",
+    "cardGoneBody": "Die Frage wurde anderswo beantwortet, oder die Zeit ist abgelaufen.",
     "startFailed": "Der Nebenchat ließ sich nicht starten."
   }
 }
