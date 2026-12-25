@@ -366,7 +366,7 @@ OFFLINE_UNREAD_NOTE = ("ran offline in the sandbox: Arslan can't fully read this
 #: v0.1.66 (loosening 2): what the model reads when an unread command ran online, judged by destination.
 UNREAD_ONLINE_NOTE = ("ran in the sandbox with no card, online through Arslan's proxy: Arslan can't fully read this "
                       "command ({why}), so it may reach only sites the user approved (Settings › Sites, "
-                      "sites named in this conversation, remembered sites) and a few that only serve downloads. Any "
+                      "sites named in this conversation, remembered sites) and a few built-in download hosts. Any "
                       "other site it tried is refused, and the user is asked about it after the run. Servers on this Mac (localhost, 127.0.0.1, ::1), "
                       "such as a dev server or a local database, it can reach, except Arslan's own ports and a proxy "
                       "set in the Mac's settings.")

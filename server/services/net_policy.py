@@ -5,9 +5,9 @@ runs and bound to the process it was started for (`bind`): the proxy serves it o
 ends the run's connections with it (`end_run`). The proxy reads each connection's token and asks `admits` about the host
 it names, before its own checks (public addresses, the user's trusted devices), which still run as they did. A host is
 - `allow`: a package registry (`PACKAGE_HOSTS`; for a command Arslan can't read `UNREAD_HOSTS`), another host that
-  installs and builds read from (`DOWNLOAD_HOSTS`), a site in Settings (`sandbox_allowed_sites`), or one the user named
-  in what they typed in this conversation (`_named`: not a sub-session's brief, one stored before briefs were tagged
-  too, nor a picture's file name);
+  installs and builds read from (`DOWNLOAD_HOSTS`; for a command Arslan reads `READ_HOSTS` too), a site in Settings
+  (`sandbox_allowed_sites`), or one the user named in what they typed in this conversation (`_named`: not a
+  sub-session's brief, one stored before briefs were tagged too, nor a picture's file name);
 - `outside_only`: seen in outside content this conversation read (recorded where that content is marked:
   `untrusted.mark_external`, `untrusted.carried`), and none of the above;
 - `unknown`: anything else.
@@ -77,7 +77,7 @@ import idna
 
 from arslan.aio import within
 
-#: Package registries and code hosts every sandboxed command may reach, but one Arslan can't read (`UNREAD_HOSTS`).
+#: Package registries and code hosts a sandboxed command that Arslan reads may reach; for one it can't, `UNREAD_HOSTS`.
 #: github.com stays (⓪Plan Q2): a push already gets HR-2b's once-only push card, which nothing answers automatically, and
 #: the sandbox closes ~/.ssh and gh's credentials, so a command there can fetch but not sign in with a token of the home
 #: folder. With one kept in the project it can.
@@ -88,18 +88,24 @@ PACKAGE_HOSTS = frozenset({
     "pypi.org", "files.pythonhosted.org", "registry.npmjs.org", "registry.yarnpkg.com", "crates.io",
     "static.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "github.com", "codeload.github.com",
     "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
-#: v0.1.69: what stands in `PACKAGE_HOSTS`' place for a command Arslan can't read, where no push or publish card came
-#: first: these names alone, not their subdomains (upload.pypi.org). Each serves downloads and takes no package.
+#: v0.1.69: what stands in the place of `PACKAGE_HOSTS` and `READ_HOSTS` for a command Arslan can't read, where no push
+#: or publish card came first: these names alone, not their subdomains (upload.pypi.org), and `DOWNLOAD_HOSTS`. Each
+#: serves downloads and takes no package.
 UNREAD_HOSTS = frozenset({
     "pypi.org", "files.pythonhosted.org", "static.crates.io", "index.crates.io", "codeload.github.com",
     "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
 
 #: v0.1.69: hosts that installs and builds read from, by exact name, for a command Arslan reads and for one it can't: a
-#: file of a repository, the fonts a Next.js build fetches, PyTorch's own index, Corepack's Yarn, Prisma's engines, and
-#: JSR's and Deno's modules. None takes an upload; JSR's own API, which publishes, is another host and isn't here.
+#: file of a repository, PyTorch's own index, Corepack's Yarn, Prisma's engines, and JSR's modules for npm.
+#: A host goes here only when it takes no package under its own name and isn't known to share its servers with services
+#: anybody can set up. Else, where installs or builds read from it, it goes to `READ_HOSTS`.
 DOWNLOAD_HOSTS = frozenset({
-    "raw.githubusercontent.com", "fonts.googleapis.com", "fonts.gstatic.com", "download.pytorch.org",
-    "download-r2.pytorch.org", "repo.yarnpkg.com", "binaries.prisma.sh", "jsr.io", "npm.jsr.io", "deno.land"})
+    "raw.githubusercontent.com", "download.pytorch.org", "download-r2.pytorch.org", "repo.yarnpkg.com",
+    "binaries.prisma.sh", "npm.jsr.io"})
+#: The same, by exact name, for a command Arslan reads alone; one it can't read asks. jsr.io serves modules and takes
+#: packages too; the hosts of Google's fonts share their servers with other services; whether deno.land shares its
+#: servers with Deno's hosting isn't documented.
+READ_HOSTS = frozenset({"jsr.io", "fonts.googleapis.com", "fonts.gstatic.com", "deno.land"})
 _RUNNER_DOC = "D: https://docs.github.com/en/actions/reference/runners/self-hosted-runners"
 #: Where each built-in host comes from. "R: a tool": that tool's own request for it was recorded. "D: a page": the
 #: tool's or the host's documentation names it. A name without one doesn't go on a list.
@@ -688,7 +694,8 @@ async def _judged_without_rules(host: str, conversation_id: str | None, *, turn_
     ip = _ip(name)
     if ip is not None and ip.is_loopback:
         return "allow", None                    # ⓪Plan's carve-out (a): the proxy's own check refuses it, as today
-    if name is not None and (name in DOWNLOAD_HOSTS or (name in UNREAD_HOSTS if unread else _covers(PACKAGE_HOSTS, name))):
+    if name is not None and (name in DOWNLOAD_HOSTS or (
+            name in UNREAD_HOSTS if unread else name in READ_HOSTS or _covers(PACKAGE_HOSTS, name))):
         return "allow", FREE
     if name is not None and (_covers(await _sites(), name) or _covers(await _named(conversation_id), name)):
         return "allow", HIS
@@ -872,9 +879,9 @@ async def admits(run: Run, host: str, *, why: list[str | None] | None = None) ->
     """The proxy's question for one connection of `run` to `host`: refused only when `host` is `outside_only` in its
     conversation and no grant of that conversation lets it through; then it is kept on the run (`refused`).
     v0.1.66 (loosening 2): for a command Arslan can't read (`run.unread`) an `unknown` host is refused the same way: a
-    send in a spelling the reader can't read reaches only download sites (`UNREAD_HOSTS`) and sites the user approved
-    (`allow`: Settings › Sites, sites named in the conversation, remembered sites) or granted for this conversation. A
-    remembered site's use is counted where its rule decided (#1103 P2): for an unread run, an `unknown` it allowed too.
+    send in a spelling the reader can't read reaches only download sites (`UNREAD_HOSTS`, `DOWNLOAD_HOSTS`) and sites
+    the user approved (`allow`: Settings › Sites, sites named in the conversation, remembered sites) or granted for this
+    conversation. A remembered site's use is counted where its rule decided (#1103 P2): for an unread run, an `unknown` it allowed too.
     `why` is given what let it through (`FREE` and the rest), for the record."""
     if not run.judged:
         return True
@@ -1154,13 +1161,14 @@ async def offer(hosts, command: str, conversation_id: str | None, *, unread: boo
 
 async def _without_the_question(hosts: list[str], conversation_id: str | None) -> str:
     """v0.1.69: how a command reaches without a card what one Arslan can't read was refused: only for the sites an
-    install or a clone reads from (`PACKAGE_HOSTS`' own names, not an upload host under one), and never round a no: not
+    install, a build or a clone reads from (the own names of `PACKAGE_HOSTS` and `READ_HOSTS`, not an upload host under
+    one), and never round a no: not
     told after a card that wasn't answered yes (`offer`), nor for a site the user refused in this conversation."""
     from server.db import session as db_session
     from server.services import permission_store
     async with db_session.AsyncSessionLocal() as db:
         refused = await permission_store.refused_by_user(db, conversation_id, "network")
-    names = ", ".join(host for host in hosts if host in PACKAGE_HOSTS and f"network:{host}" not in refused)
+    names = ", ".join(host for host in hosts if host in PACKAGE_HOSTS | READ_HOSTS and f"network:{host}" not in refused)
     return (" On a line of its own that Arslan can read, such as the install or the clone alone, a command reaches "
             f"{names} without this question." if names else "")
 
