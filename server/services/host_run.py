@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
+from arslan.aio import first_step, uncut
 from arslan.llm import usage_sink
 from arslan.execution_budget import BudgetExceeded, governed, wall_clock_expired
 from server.orchestrator import run_trace
@@ -84,10 +85,12 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                   body: Callable[[Callable[[dict], None]], Awaitable[str | None]],
                   *, has_images: bool = False, kind: str = "host", name: str = "Arslan",
                   announce: bool = True) -> str | None:
-    recorder = await run_recorder.RunRecorder.start(
+    # A stop may land at any await, and a run whose row exists gets its end: `run` below writes it.
+    recorder, stopped = await uncut(run_recorder.RunRecorder.start(
         conversation_id=conversation_id, spawn_name=name,
         user_message=user_message, kind=kind, has_images=has_images,
-    )
+    ))
+    began = False
     tee = recorder.tee(emit)
     chunks: list[str] = []
     summary_id = None
@@ -129,7 +132,8 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
         )
 
     async def run() -> str | None:
-        nonlocal error, answered, stopping
+        nonlocal error, answered, stopping, began
+        began = True
         _failure.set(failure)
         _accepted.set(accepted)
         from server.services import personal_context
@@ -140,6 +144,10 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
             if announce:  # background jobs (0.1.42) show a card, never a typing bubble
                 tee({"type": "stream_start", "source": "arslan", "run_id": recorder.run_id})
             try:
+                if stopped or getattr(recorder.refused, "code", None) == "task_cancelled":
+                    raise asyncio.CancelledError
+                if recorder.refused is not None:
+                    raise recorder.refused
                 output = await body(capture)
                 await finalize(output or "".join(chunks))
                 answered = bool(accepted) and not error      # an error after it: its text was not the reply
@@ -175,11 +183,19 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                 # one that left its group, `run_temp._Uses`).
                 run_temp.finish(recorder.run_id)
 
-    task = asyncio.create_task(run())
-    # A background job (announce=False) is not the chat's turn: never replayed on reconnect.
-    run_registry.register(recorder.run_id, conversation_id, task, recorder=recorder, replay=announce)
     try:
-        return await task
+        while True:
+            task = asyncio.create_task(run())
+            # A background job (announce=False) is not the chat's turn: never replayed on reconnect.
+            run_registry.register(recorder.run_id, conversation_id, task, recorder=recorder, replay=announce)
+            if stopped:
+                await first_step()
+            try:
+                return await task
+            except asyncio.CancelledError:
+                if began:
+                    raise
+                stopped = True      # cancelled before its first step, so nothing in `run` ran: once more, for the end alone
     except asyncio.CancelledError:
         current = asyncio.current_task()
         if current is not None and current.cancelling():

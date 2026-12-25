@@ -240,7 +240,7 @@
  "search_files": [
   "glob: string",
   "path: string",
-  "query: string required"
+  "query: string"
  ],
  "ssh_probe": [
   "host: string required"

@@ -144,6 +144,15 @@ async def test_pause_stops_the_running_goal_and_it_waits_as_paused_for_resume(ex
     await resume._finish(row.id)
 
 
+async def test_a_goal_paused_before_its_first_step_leaves_no_job_behind(execution_db, active, model, disk):
+    await _say(f"/goal {PROMPT}")
+    row = await _row(execution_db)
+    job = background_jobs.start_goal(CID, row.id, GoalSpec.model_validate(row.privacy["goal_spec"]))
+    await goal_command._pause(row, lambda code, **_kw: code)
+    assert (job.phase, job.outcome) == ("finished", "stopped") and background_jobs.goal_job(row.id) is None
+    assert not job.runs and (await _row(execution_db)).pause_reason == "goal_not_started"
+
+
 async def test_stop_is_not_pause_a_stopped_goal_is_cleared(execution_db, active, model, disk, monkeypatch):
     model.draft = resume.NOTES
     gate = asyncio.Event()

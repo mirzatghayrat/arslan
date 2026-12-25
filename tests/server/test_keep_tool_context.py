@@ -5,6 +5,7 @@ editing; every other provider: the tool loop's local bound, by the same numbers)
 the earlier turns' calls returned, not an outcome line, while it fits; near the limit the oldest results go first, and
 compaction folds the oldest turns. What came from outside stays framed as outside content. Synthetic data only.
 """
+import asyncio
 import json
 
 import pytest
@@ -877,9 +878,9 @@ async def test_a_turn_whose_history_replays_an_off_list_result_is_off_the_list(e
     seen: list[bool] = []
     real = turn_replay.capture
 
-    async def watched(request, state, *, outside, known_local):
+    async def watched(request, state, *, known_local, **marks):
         seen.append(known_local)
-        return await real(request, state, outside=outside, known_local=known_local)
+        return await real(request, state, known_local=known_local, **marks)
     monkeypatch.setattr(turn_replay, "capture", watched)
     param_heal.forget()
     sent: list[dict] = []
@@ -898,6 +899,67 @@ async def test_a_turn_whose_history_replays_an_off_list_result_is_off_the_list(e
     await arslan.handle_user_message("off-list", "thanks", lambda event: None)
     assert "harbor-notes.md" in json.dumps(sent[first:])          # turn 2 does carry the listing
     assert seen == [False, False]                                  # turn 1 took it in; turn 2 replays it
+
+
+@pytest.mark.parametrize("held, read", [("a page", True), ("an attached text", True), ("a listing", False)])
+async def test_a_turn_sent_natively_marks_the_next_by_what_its_own_messages_hold(execution_db, monkeypatch, held, read):
+    """With a page or an attached text in them the next turn is given it again, and its reply says so. Those of a turn that only followed
+    one that read mark the next turn too, and its reply doesn't."""
+    from arslan.llm import param_heal
+    from server.orchestrator import turn_replay
+    from server.registry import executors
+    param_heal.forget()
+    marks, real = [], turn_replay.marks
+
+    def watched(history, adapter):
+        marks.append(real(history, adapter)[:2])
+        return *marks[-1], False, ""
+    monkeypatch.setattr(turn_replay, "marks", watched)
+    attached = held == "an attached text"
+    _claude(monkeypatch, [], [*([] if attached else [_use("toolu_1", "https://ferry.test/a")]), _end("At 07:40.")])
+    if not read:
+        monkeypatch.setitem(executors.EXECUTORS, "web_extract", _Listing())
+        monkeypatch.setattr(untrusted, "counts_as_external", lambda *_: False)
+    with untrusted.carried(not read, by=untrusted.FOLLOWED):
+        await arslan.handle_user_message("native-mark", "when is the first ferry?", lambda event: None,
+                                         attached_context=PAGE if attached else None)
+    _claude(monkeypatch, [], [_end("Sure.")])
+    await arslan.handle_user_message("native-mark", "thanks", lambda event: None)
+    async with execution_db() as db:
+        reply = (await db.scalars(select(ArslanMessage).where(ArslanMessage.role == "arslan")
+                                  .order_by(ArslanMessage.id.desc()).limit(1))).one()
+    assert marks == [(False, False), (True, read)] and turn_tools.says_it_read(reply.content) is read
+
+
+@pytest.mark.parametrize("how, marked", [("stopped", False), ("failed", False), ("empty", True)])
+async def test_a_turn_that_ends_without_a_reply_on_the_native_path(execution_db, monkeypatch, how, marked):
+    """Stopped or failed after a page: no message, so nothing of it is sent again. Replies with nothing in them: Arslan's
+    closing words carry the page and the line, as text."""
+    from arslan.llm import param_heal
+    param_heal.forget()
+    ends, run_native = [], tool_loop.run_native
+
+    async def watched(**kwargs):
+        ends.append(await run_native(**kwargs))
+        return ends[-1]
+    monkeypatch.setattr(tool_loop, "run_native", watched)
+
+    class Replies(list):
+        def pop(self, _index):
+            if self:
+                return super().pop(0)
+            if how == "stopped":
+                raise asyncio.CancelledError
+            if how == "failed":
+                raise RuntimeError("the provider failed")
+            return {**_end(""), "content": []}
+    sent: list[dict] = []
+    _claude(monkeypatch, sent, Replies([_use("toolu_1", "https://ferry.test/a")]))
+    await arslan.handle_user_message("no-reply", "when is the first ferry?", lambda event: None)
+    first = len(sent)
+    _claude(monkeypatch, sent, [_end("Sure.")])
+    await arslan.handle_user_message("no-reply", "thanks", lambda event: None)
+    assert ("pier nine" in json.dumps(sent[first:])) is marked and ends[-1]["external_seen"] is marked
 
 
 def test_a_listing_of_only_allowlisted_or_bodiless_calls_keeps_a_turn_on_the_list():

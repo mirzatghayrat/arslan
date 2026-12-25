@@ -96,6 +96,7 @@ class RunRecorder:
         self._finalizing = False
         self._finalized = False
         self._checkpoint_task: asyncio.Task | None = None
+        self.refused: Exception | None = None       # why its task didn't take it (stopped meanwhile): the run ends with it
 
     @classmethod
     async def start(
@@ -146,9 +147,13 @@ class RunRecorder:
         if continuation:
             _continuation_run_ids.add(run_id)
         from server.services.task_service import current as current_task
+        recorder = cls(run_id, started, spawn_name, continuation, kind, snapshot_token)
         if current_task() is not None:
-            await current_task().link_run(run_id)
-        return cls(run_id, started, spawn_name, continuation, kind, snapshot_token)
+            try:
+                await current_task().link_run(run_id)
+            except Exception as exc:  # noqa: BLE001 — raised by `host_run.execute`, which writes the run's end first
+                recorder.refused = exc
+        return recorder
 
     def tee(self, emit: Callable[[dict], None]) -> Callable[[dict], None]:
         def _emit(ev: dict) -> None:

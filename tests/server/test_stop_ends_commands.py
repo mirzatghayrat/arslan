@@ -54,12 +54,6 @@ def call(command: str, asked: bool = True) -> tuple:
     return "run_command", {"command": command, **({"run_in_background": True} if asked else {})}
 
 
-@pytest.fixture(autouse=True)
-def _stopped_runs(monkeypatch):
-    """Run numbers start again in the next test's database."""
-    monkeypatch.setattr(sub_sessions, "_stopped_runs", set())
-
-
 @pytest.fixture
 def stopped(quick, monkeypatch):  # noqa: F811
     """`await stopped(calls)`: a turn that makes them is stopped by the user while its model answers. Whether the

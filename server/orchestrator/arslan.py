@@ -403,7 +403,8 @@ async def handle_user_message(
     active_context = personal_context.current()
     if active_context is not None and task_context.precise_text_request(user_message):
         from dataclasses import replace
-        with personal_context.bind(replace(active_context, no_memory=True)), untrusted.carried(back, text=user_message):
+        with personal_context.bind(replace(active_context, no_memory=True)), \
+                untrusted.carried(back, text=user_message, by=untrusted.FOLLOWED):
             await _handle_answer(conversation_id, user_message, emit, attached_context=attached_context,
                                  images=images, confirm_command=confirm_command,
                                  confirm_workspace_write=confirm_workspace_write, confirm_schedule=confirm_schedule,
@@ -423,7 +424,7 @@ async def handle_user_message(
         if reply["run"] is None and type(event.get("run_id")) is int:
             reply["run"] = event["run_id"]   # v0.1.64: the turn's run, which host_run puts on each of its events
         emit(event)
-    with untrusted.carried(back, text=user_message):
+    with untrusted.carried(back, text=user_message, by=untrusted.FOLLOWED):
         await _handle_answer(conversation_id, user_message, watch, attached_context=attached_context,
                              images=images, confirm_command=confirm_command,
                              confirm_workspace_write=confirm_workspace_write, confirm_schedule=confirm_schedule,
@@ -1109,11 +1110,13 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         # names, and those of the text OCR read off a refused picture (`ocr_text`, the retry below).
         # SIDE-1 (card, rule 3): every turn of a side chat that started marked starts marked.
         # D4: so is a turn carrying a picture of an earlier turn, sent again or as the text read off it.
+        # Of these, a summary and a side chat's start are words written after reading, not such content itself.
         summary = untrusted.outside_summary(ctx["summary"])
+        given = bool(attached_context or images) or rule_files > 0 or turn.earlier_text is not None
         with request_policy.prompt_cache(long=True), untrusted.carried(
-                bool(attached_context or images or summary) or rule_files > 0 or turn.earlier_text is not None
-                or (side and outside_at_start is not False),
-                text="\n".join(filter(None, (attached_context, turn.rules, summary, ocr_text, turn.earlier_text)))), \
+                given or bool(summary) or (side and outside_at_start is not False),
+                text="\n".join(filter(None, (attached_context, turn.rules, summary, ocr_text, turn.earlier_text))),
+                by=untrusted.TOOK_IN if given else untrusted.FOLLOWED), \
                 untrusted.off_list_in(bool(kb_block) or bool(card) or traced):
             return await _run_answer(user_content, history)
 
@@ -1228,21 +1231,22 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
 
 async def _store_end(conversation_id: str, result: dict, text: str, *, shown: str | None = None,
                      asks: bool = False) -> int:
-    """The message a chat turn ends with: stored here only, from what the loop returned, so no ending forgets the mark
-    of a turn that read outside content. K2: the block with it and the turn's tools rides after the text in `content`
-    (the model's history); display_content keeps what the user saw (`shown`, or `text`). None for an empty reply: readers
-    fall back to `content` when display_content is empty, and would show it. A turn that ends on a question (`asks`)
-    keeps the mark alone, and no run."""
-    outside, columns = result.get("external_seen") is True, {}
+    """The message a chat turn ends with: stored here only, from what the loop returned, so no ending forgets that the
+    turn read outside content; one that only followed such a turn doesn't say so (`untrusted.FOLLOWED`). K2: the block
+    with it and the turn's tools rides after the text in `content` (the model's history); display_content keeps what the
+    user saw (`shown`, or `text`). None for an empty reply: readers fall back to `content` when display_content is empty,
+    and would show it. A turn that ends on a question (`asks`) keeps that line alone, and no run."""
+    marked, columns = result.get("external_seen") is True, {}
+    read = marked and result.get("read_outside") is not False
     if asks:
-        block = turn_tools.MARK_ALONE if outside else ""
+        block = turn_tools.MARK_ALONE if read else ""
     else:
         from server.services import execution_context
-        block = turn_tools.block(result.get("tool_trace"), outside=outside) if text else ""
+        block = turn_tools.block(result.get("tool_trace"), outside=read) if text else ""
         # from the first: a stop right after this commit leaves the row tied
         columns["run_id"] = execution_context.current_run_id()
         if block:   # T1: what the calls returned, which the next turns' history replays while it fits (turn_tools.results)
-            columns["tool_results"] = turn_tools.results(result.get("tool_trace"), outside=outside)
+            columns["tool_results"] = turn_tools.results(result.get("tool_trace"), outside=marked, read=read)
         if text and result.get("native_turn"):      # T1b: the same turn as the model saw it (turn_replay)
             columns["native_turn"] = result["native_turn"]
     if block:

@@ -100,7 +100,8 @@ async def _started_marked(db, parent_id: str, branch: int) -> bool:
     if unclean is not None:
         return True
     part = await _part(db, parent_id, branch)
-    return untrusted.folds_outside([part.summary.summary if part.summary else "", *(m.content for m in part.messages)])
+    return bool(part.summary and untrusted.outside_summary(part.summary.summary)) or untrusted.folds_outside(
+        m.content for m in part.messages)
 
 
 def _item(row: ConversationContext, message_count: int, last_at) -> dict:

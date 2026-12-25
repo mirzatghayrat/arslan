@@ -9,8 +9,8 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import delete, event, select, update
 
+from arslan import execution_budget
 from arslan.companion.contracts import CheckResult
-from arslan.execution_budget import Budget, Limits
 from arslan.execution_budget import current as current_budget
 from arslan.llm import prices
 from server import config
@@ -636,8 +636,11 @@ async def test_a_limit_that_ended_the_run_itself_is_told_as_one(world, driver, b
     """A whole turn: the clock cancels it from outside, whatever status its run is stored with; a count, or a memory changed under it, raises out of it."""
     async def turn(conversation, message, emit):
         async def body(sink):
-            if broken == "clock":
-                await asyncio.sleep(60)
+            if broken == "clock":                       # its time is up now, however long the start took
+                for clock in execution_budget._clocks.get():
+                    clock.budget.started -= clock.budget.limits.wall_seconds
+                    clock.timeout.reschedule(asyncio.get_running_loop().time())
+                await asyncio.Event().wait()
             if broken == "count":
                 current_budget().stop("tool_calls")
             raise TaskError("task_memory_changed")
@@ -646,8 +649,7 @@ async def test_a_limit_that_ended_the_run_itself_is_told_as_one(world, driver, b
     await world.add(ArslanMessage(conversation_id="live", role="user", content="Create a verified result"))
     context = personal_context.TaskMemoryContext(task_id="live-task", run_id="initial", conversation_id="live")
     with pytest.raises((Exception, asyncio.CancelledError)), personal_context.bind(context):
-        await task_service.run_turn(turn, "live", "Create a verified result", lambda event: None, _driver=driver,
-                                    _budget=Budget(limits=Limits(wall_seconds=0.5)) if broken == "clock" else None)
+        await task_service.run_turn(turn, "live", "Create a verified result", lambda event: None, _driver=driver)
     async with world.maker() as db:
         run = (await db.execute(select(Run))).scalar_one()
         assert run.status in ("cancelled", "failed") and (run.execution_budget or {}).get("stop_reason") == recorded
