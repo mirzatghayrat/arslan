@@ -94,7 +94,7 @@ function Filled({ list, w, only: asked, onOnly, onOpenRun, onOpenConversation }:
         {totals.not_in_tasks.calls > 0 && <p>{w("notInTasks", { count: totals.not_in_tasks.calls, usd: money(totals.not_in_tasks, w) })}</p>}
         {list.left_out.side_chats.runs > 0 && <p>{w("sideChats", { count: list.left_out.side_chats.runs, usd: money(list.left_out.side_chats, w) })}</p>}
       </div>
-      {kinds.length > 0 && <div role="group" aria-label={w("onlyLabel")} data-testid="progress-only" className="mt-7 flex gap-1">
+      {kinds.length > 0 && <div role="group" aria-label={w("onlyLabel")} data-testid="progress-only" className="-ml-2.5 mt-7 flex gap-1">
         {(["all", ...kinds] as const).map((kind) => (
           <button key={kind} type="button" aria-pressed={only === kind} onClick={() => onOnly(kind)}
             className={`h-7 rounded-[8px] px-2.5 text-[12.5px] ${only === kind ? "bg-fill text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
