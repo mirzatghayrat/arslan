@@ -24,7 +24,7 @@ async def test_restore_quarantines_revisions_revokes_cloud_and_suppresses_old_so
     async with execution_db() as db:
         db.add(Project(id="p", name="Project"))
         await db.flush()
-        db.add(ConversationContext(id="old", project_id="p", cloud_memory_allowed=True, allow_sensitive=True))
+        db.add(ConversationContext(id="old", project_id="p"))
         db.add(ArslanMessage(id=301, conversation_id="old", role="user", content="Original conversation"))
         db.add(ArslanSummary(conversation_id="old", summary="Derived memory", up_to_message_id=301))
         await db.commit()
@@ -43,8 +43,7 @@ async def test_restore_quarantines_revisions_revokes_cloud_and_suppresses_old_so
     async with execution_db() as db:
         assert await db.scalar(select(ArslanSummary.id)) is None
         assert (await db.get(ArslanMessage, 301)).content == "Original conversation"
-        context = await db.get(ConversationContext, "old")
-        assert not context.cloud_memory_allowed and not context.allow_sensitive and context.version == 2
+        assert (await db.get(ConversationContext, "old")).project_id == "p"
         assert (await db.get(Project, "p")).status == "archived"
     with pytest.raises(MemoryError, match="memory_source_deleted"):
         async with repository() as repo:

@@ -329,7 +329,7 @@ async def test_a_sensitive_fact_reworded_makes_one_card(active_memory, judge, re
     assert other.status == "proposed" and await active_contents() == []
 
 
-CLOUD = dataclasses.replace(NOTICED, model_is_local=False, cloud_memory_allowed=True)
+CLOUD = dataclasses.replace(NOTICED, model_is_local=False, cloud_memory_default=True)
 
 
 async def _turned_off(text, **write) -> None:

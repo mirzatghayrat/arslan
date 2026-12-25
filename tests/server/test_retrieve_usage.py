@@ -10,7 +10,7 @@ from server.db.models import Base
 from server.services import brain_usage, knowledge
 from server.services import personal_context as pc
 
-from .v2_retrieval import context, project
+from .v2_retrieval import context, hold
 
 
 @pytest_asyncio.fixture
@@ -39,7 +39,7 @@ async def test_retrieve_records_material_usage(maker):
         rid = (await db.execute(sa_text("SELECT id FROM knowledge_chunks WHERE source='okx.pdf'"))).scalar_one()
         await db.execute(sa_text("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:r, :t)"),
                          {"r": rid, "t": "OKX 永续合约 保证金 杠杆"})
-        db.add(project([1]))                    # memory v2 reads the turn project's collections
+        await hold(db, 1)                       # the turn's project holds it
         await db.commit()
 
     with pc.bind(context()):

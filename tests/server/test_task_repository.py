@@ -96,7 +96,7 @@ async def test_restore_keeps_budget_and_cancellation_but_invalidates_prior_succe
     async with repository() as repo:
         row = await repo.get("task-one")
         assert row.phase == "waiting_user" and row.pause_reason == "backup_restore_review_required"
-        assert row.results == [] and row.privacy["no_learning"] and not row.privacy["cloud_memory_allowed"]
+        assert row.results == [] and row.privacy["no_learning"] and not row.privacy["allow_sensitive"]
         assert row.budget["id"] == initial["budget"]["id"]
         assert (await repo.get("cancelled-task")).phase == "cancelled"
         assert await repo.recover_interrupted() == 0

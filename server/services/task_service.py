@@ -1562,7 +1562,7 @@ async def record_waiting(task_id: str, conversation_id: str, instruction: str, a
         "locale": "en", "memory_mode": "disabled", "acceptance": acceptance})
     async with repository() as repo:
         await repo.create(spec, conversation_id, privacy={
-            "no_learning": True, "cloud_memory_allowed": False, "allow_sensitive": False,
+            "no_learning": True, "allow_sensitive": False,
             "driver": checked_driver({"kind": "background"})})
         await sub_sessions.summing(task_id, repo.db)
 
@@ -1641,7 +1641,6 @@ async def run_turn(function, conversation_id: str, user_message: str, emit, *arg
                 await repo.drop_waiting(spec.id)
             created = await repo.create(spec, conversation_id, budget_snapshot=budget.snapshot(), privacy={
                 "no_learning": ctx.no_learning,
-                "cloud_memory_allowed": ctx.cloud_memory_allowed and not ctx.model_is_local,
                 "cloud_memory_default": ctx.cloud_memory_default and not ctx.model_is_local,
                 "allow_sensitive": ctx.allow_sensitive,
                 "requires_local_model": ctx.model_is_local,
@@ -1693,7 +1692,6 @@ def _within(ctx, ceiling: dict):
     """`ctx` with nothing the task did not have when it was created (its row's `privacy`; an old task's missing key is
     no): the stricter of then and now."""
     return replace(ctx, no_learning=ctx.no_learning or ceiling.get("no_learning", True),
-                   cloud_memory_allowed=ctx.cloud_memory_allowed and ceiling.get("cloud_memory_allowed", False),
                    cloud_memory_default=ctx.cloud_memory_default and ceiling.get("cloud_memory_default", False),
                    allow_sensitive=ctx.allow_sensitive and ceiling.get("allow_sensitive", False))
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, FileText, Folder, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { companionApi, type Project } from "../../api/companion";
-import { openCheckpointsOf, projectsApi, type Leftover, type Level, type Plan, type ProjectEvent } from "../../api/projects";
+import { openCheckpointsOf, projectsApi, type Leftover, type Level, type Material, type Plan, type ProjectEvent } from "../../api/projects";
 import { OPEN_CONVERSATION_EVENT } from "../../lib/openConversation";
 import { Button, Dialog, Notice, Tag, confirmSheet, toast } from "../kit";
 import LeftoverSheet from "./LeftoverSheet";
@@ -40,13 +40,20 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
   const [error, setError] = useState<string | null>(null);
   // 0.1.58 §5: the open checkpoints the "提前过关…" sheet asks about (null = closed).
   const [leftover, setLeftover] = useState<{ id: string; text: string }[] | null>(null);
+  const [materials, setMaterials] = useState<Material[]>([]);
+  // #1378: whole types were linked before v0.1.69 — this visit says what the project holds now, and no later one does.
+  const [materialsNotice, setMaterialsNotice] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [all, p, ev, conv] = await Promise.all([companionApi.projects(true), projectsApi.plan(projectId),
-        projectsApi.events(projectId, 40), projectsApi.conversations(projectId)]);
-      setProject(all.find(x => x.id === projectId) ?? null);
-      setPlan(p); setEvents(ev); setConversations(conv);
+      const [all, p, ev, conv, held] = await Promise.all([companionApi.projects(true), projectsApi.plan(projectId),
+        projectsApi.events(projectId, 40), projectsApi.conversations(projectId), projectsApi.materials(projectId)]);
+      const found = all.find(x => x.id === projectId) ?? null;
+      setProject(found); setPlan(p); setEvents(ev); setConversations(conv); setMaterials(held);
+      if (found?.materials_notice && held.length) {
+        setMaterialsNotice(true);
+        void projectsApi.materialsNoticeShown(projectId).catch(() => undefined);     // not recorded: it says it again
+      }
     } catch (cause) { setError(companionError(cause)); }
   }, [projectId]);
   useEffect(() => { void load(); }, [load]);
@@ -76,6 +83,15 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
     setBusy(true); setError(null);
     try { await op(); await load(); onChanged(); } catch (cause) { setError(companionError(cause)); }
     finally { setBusy(false); }
+  }
+
+  /** Out of this project only, and back with one click. */
+  function takeOut(m: Material) {
+    return act(async () => {
+      const { stopped } = await projectsApi.takeMaterialOut(projectId, m.id);
+      toast(t(stopped.length ? "projectsUI.tookOutStops" : "projectsUI.tookOut", { name: m.name }), {
+        action: { label: t("projectsUI.undo"), onClick: () => void act(() => projectsApi.putMaterial(projectId, m.id)) } });
+    });
   }
 
   if (!project || !plan) return <section className="p-8 text-[13px] text-muted-foreground" role="status">
@@ -126,6 +142,9 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
             ? "border-foreground font-semibold" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{x.label}</button>)}
       </nav>
       {error && <Notice tone="error">{t(error)}</Notice>}
+      {materialsNotice && materials.length > 0 && <Notice testId="project-materials-notice"
+        action={tab !== "materials" && <Button size="sm" onClick={() => setTab("materials")}>{t("projectsUI.seeMaterials")}</Button>}>
+        {t("projectsUI.materialsKept", { count: materials.length })} {t("projectsUI.materialsUse")}</Notice>}
 
       {tab === "levels" && !levels.length && (
         <Notice tone="info" title={t("projectsUI.noPlan")} action={<Button size="sm" onClick={() => onPlan(project)}>{t("projectsUI.planIt")}</Button>}>
@@ -240,8 +259,14 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
       </div>}
 
       {tab === "materials" && <div className="flex flex-col gap-2" data-testid="project-materials">
-        <p className="text-[13px] text-muted-foreground">{t("projectsUI.materialsBody", { count: project.collection_ids.length })}</p>
-        <Button size="sm" className="self-start" onClick={() => setSettings(true)}>{t("projectsUI.chooseMaterials")}</Button>
+        <p className="text-[13px] text-muted-foreground" data-testid="materials-use">{t("projectsUI.materialsUse")} {t("projectsUI.materialsStay")}{materials.length > 0 && ` ${t("projectsUI.materialsStop")}`}</p>
+        {!materials.length && <Notice tone="info">{t("projectsUI.noMaterials")}</Notice>}
+        {materials.length > 0 && <ul className="overflow-hidden rounded-xl border border-border bg-background">
+          {materials.map(m => <li key={m.id} className="flex items-center gap-2 border-t border-border px-4 py-2 text-[13px] first:border-t-0">
+            <FileText size={14} className="shrink-0 text-subtle-foreground" /><span className="min-w-0 flex-1 truncate" title={m.name}>{m.name}</span>
+            <span className="shrink-0 text-[12px] text-subtle-foreground">{m.type}{m.added_at && ` · ${new Date(m.added_at).toLocaleDateString()}`}</span>
+            <Button size="sm" disabled={busy} onClick={() => void takeOut(m)}>{t("projectsUI.takeOut")}</Button></li>)}
+        </ul>}
       </div>}
 
       {tab === "settings" && <div className="flex flex-col gap-2" data-testid="project-settings">

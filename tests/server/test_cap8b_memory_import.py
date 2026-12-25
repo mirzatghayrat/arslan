@@ -573,7 +573,7 @@ async def test_a_kept_line_reaches_a_cloud_model(memory):
     """The default setup, as a turn loads it: a provider not known to be local, and "Remember me" on."""
     paste = await _said(memory, PASTE)
     ctx = await task_context.load(CID, user_message=PASTE)
-    assert ctx.model_is_local is False and ctx.cloud_memory_effective is True
+    assert ctx.model_is_local is False and ctx.cloud_memory_default is True
     out = await _import(_ask(), ctx=_ctx(model_is_local=False, cloud_memory_default=True, source_message_id=paste))
     assert out["saved"] == 3
     assert {entry.use_policy for entry in (await _stored(memory)).values()} == {"cloud_allowed"}

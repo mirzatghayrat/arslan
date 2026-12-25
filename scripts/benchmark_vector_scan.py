@@ -25,7 +25,7 @@ async def measure(size: int, algorithm: str) -> dict:
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-    from server.services import embedding_service, knowledge
+    from server.services import knowledge, local_embedding
 
     rng = np.random.default_rng(20260914)
     query = rng.normal(size=384).astype("<f4")
@@ -54,10 +54,7 @@ async def measure(size: int, algorithm: str) -> dict:
             async def embed(self, texts):
                 return [query.tolist() for _ in texts]
 
-        async def provider():
-            return FakeProvider()
-
-        embedding_service.active_provider = provider
+        local_embedding.provider_if_ready = FakeProvider
         samples, result = [], []
         async with maker() as session:
             for _ in range(6):

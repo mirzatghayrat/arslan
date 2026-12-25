@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import OrchestratorChat from "../components/OrchestratorChat";
 import SideChatTab from "../components/workbench/SideChatTab";
 import { toUiMessages } from "../api/adapters";
+import { taskMessages } from "../locales/tasks";
 import { uiMessages } from "../locales/ui";
 import { initialArslanState, useArslanStore } from "../stores/arslanStore";
 
@@ -74,6 +75,20 @@ describe("a reopened conversation with a failed turn", () => {
     useArslanStore.setState({ error: null });
     reopen([row(1, "user", "sum up", { turn_failed: { ...failed, reason } })]);
     expect(within(screen.getByTestId("turn-failed")).getByText(title)).toBeTruthy();
+  });
+
+  it("#1378: a turn stopped by its project says it live and reopened, and never to restore a project", () => {
+    const code = "task_project_changed";
+    useArslanStore.setState({ error: code });
+    reopen([row(1, "user", "sum up")]);
+    expect(screen.getByTestId("chat-error")).toHaveTextContent("ui.needsYourChecktasks.projectChanged");
+    cleanup();
+    useArslanStore.setState({ error: null });
+    reopen([row(1, "user", "sum up", { turn_failed: { ...failed, reason: code } })]);
+    expect(screen.getByTestId("turn-failed")).toHaveTextContent("ui.needsYourChecktasks.projectChanged");
+    expect(taskMessages.en.projectChanged).toBe(
+      "This stopped because its project changed, or a material was taken out of it. Send your message again to go on.");
+    expect(new Set(Object.values(taskMessages).map((said) => said.projectChanged)).size).toBe(6);
   });
 
   it("has its words in all six languages", () => {

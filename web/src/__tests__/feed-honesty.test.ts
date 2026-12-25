@@ -58,6 +58,7 @@ describe("feed entry point discloses where images go", () => {
     const en = ((await import("../locales/en.json")).default as unknown) as Record<string, Record<string, string>>;
     expect(en.feed.image_goes_to_model.toLowerCase()).toContain("model");
     expect(en.feed.image_goes_to_model.toLowerCase()).toContain("configured");
+    expect(en.feed.image_goes_to_model).toContain("scanned PDFs");       // read by the model too, page by page (#1378)
   });
 
   it("no longer claims this build cannot read images", async () => {

@@ -44,7 +44,7 @@ CASES = [
     # The last three IDs stay stable; their tests were rewritten for memory v2 in C2a (#237, #307).
     ("context-fact-cap", "context_budget", "an_oversized_top_ranked_fact_cannot_bypass_budget"),
     ("memory-spawn-scope", "retrieve_scoped", "no_context_no_project_or_another_expert_retrieves_nothing"),
-    ("memory-host-scope", "retrieve_scoped", "a_turn_sees_its_projects_collections_only_never_wells"),
+    ("memory-host-scope", "retrieve_scoped", "a_turn_sees_its_projects_materials_only_never_wells"),
 ]
 
 

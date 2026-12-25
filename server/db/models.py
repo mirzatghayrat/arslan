@@ -431,9 +431,9 @@ class Run(Base):
     total_ms = Column(Integer, nullable=True)
     task_tokens = Column(Integer, nullable=False, default=0)   # router+dispatch+tools (NOT judge)
     execution_budget = Column(JSON, nullable=True)
-    # Immutable per-attempt privacy ceiling. Background judges/replay must not
-    # recover authority from a detached context or a later settings change.
-    no_learning = Column(Boolean, nullable=False, default=False, server_default="0")
+    # Unused since #1378: nothing learns from runs (the judges went in v0.1.63; what Arslan learns comes from the turn,
+    # by its own settings), so every run says so. The column goes with a later migration.
+    no_learning = Column(Boolean, nullable=False, default=True, server_default="0")
     status = Column(String(20), nullable=False, default="recording")
     # "recording" | "recorded" | "replayed" | "cancelled" | "interrupted"; "scored"/"score_failed" are historic
     # (nothing writes them since C7c-5a).
@@ -534,6 +534,29 @@ class Collection(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class Material(Base):
+    """One thing he fed (0115, #1378): every feeding makes a row, also under a name that is there already. Its text is the
+    chunks that carry its id. An id is never given out twice, so no link can come to mean another material."""
+
+    __tablename__ = "materials"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True)
+    collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(200), nullable=False)              # its chunks' `source`
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ProjectMaterial(Base):
+    """A material he put into a project: the permission for that project's conversations to use it
+    (knowledge.usable_materials)."""
+
+    __tablename__ = "project_materials"
+
+    project_id = Column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    material_id = Column(Integer, ForeignKey("materials.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
 class KnowledgeChunk(Base):
     """One chunk of ingested knowledge. Exactly one of spawn_id (private well)
     / collection_id (shared collection) is set — enforced by CHECK."""
@@ -550,11 +573,13 @@ class KnowledgeChunk(Base):
     # nothing writes it any more.
     spawn_id = Column(Integer, nullable=True, index=True)
     collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=True, index=True)
+    # 0115: the material it is part of; NULL only for a chunk from before collections, which no project can hold.
+    material_id = Column(Integer, ForeignKey("materials.id", ondelete="CASCADE"), nullable=True, index=True)
     source = Column(String(200), nullable=False)
     chunk_index = Column(Integer, nullable=False)
     text = Column(Text, nullable=False)
     embedding = Column(LargeBinary, nullable=True)          # float32 LE bytes
-    embedding_model = Column(String(80), nullable=True)     # provider model id
+    embedding_model = Column(String(80), nullable=True)     # local_embedding.LOCAL_MODEL_ID (an API model's before #1378)
     created_at = Column(DateTime, default=datetime.utcnow)
     # 0103 (C7c-5c): the former expert's name on a chunk moved out of its private well; NULL otherwise.
     origin_label = Column(String(100), nullable=True)

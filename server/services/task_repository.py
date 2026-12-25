@@ -161,7 +161,7 @@ class TaskRepository:
             project_id=spec.scope.project_id, spec_revision=spec.revision,
             project_version=project.version if spec.scope.project_id else None,
             attempt_id=identity(), budget=budget.snapshot(),
-            privacy=privacy or {"no_learning": True, "cloud_memory_allowed": False, "allow_sensitive": False},
+            privacy=privacy or {"no_learning": True, "allow_sensitive": False},
             results=[], phase="queued", sequence=0, version=1,
         )
         self.db.add(row)

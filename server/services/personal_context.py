@@ -43,13 +43,11 @@ class TaskMemoryContext:
     temporary: bool = False
     # Unknown provider locality is treated as cloud, never assumed local.
     model_is_local: bool = False
-    # The conversation's OWN "allow cloud memory" switch: nothing in the app sets it since v0.1.67 (companion_models).
-    cloud_memory_allowed: bool = False
     # v0.1.67: the one switch in Settings › Memory, as read when the turn began (settings_service.
     # sensitive_memory_allowed). It covers cloud models too, as its text says.
     allow_sensitive: bool = False
-    # 0.1.52 (D1): "Remember me and use it in conversations" — a cloud model may
-    # use NORMAL entries without the per-conversation switch. Sensitive ones need allow_sensitive as well.
+    # 0.1.52 (D1): "Remember me and use it in conversations" — a cloud model may see NORMAL memory entries in this task.
+    # Sensitive ones need allow_sensitive as well. A project's materials don't ask it (#1378, knowledge.usable_materials).
     cloud_memory_default: bool = False
     # 0.1.52 (D1): normal noticed facts take effect at once (see MemoryActor).
     auto_activate_noticed: bool = False
@@ -71,11 +69,6 @@ class TaskMemoryContext:
     # be named (its chain can't be read): it gets no folder at all.
     sub_folder: tuple[str, ...] | None = ()
 
-    @property
-    def cloud_memory_effective(self) -> bool:
-        """May a cloud model see normal memory in this task at all?"""
-        return self.cloud_memory_allowed or self.cloud_memory_default
-
     def actor(self, origin="extractor") -> MemoryActor:
         return MemoryActor(
             origin=origin, owner_id=self.owner_id, task_id=self.task_id,
@@ -83,8 +76,8 @@ class TaskMemoryContext:
             explicit_save_ref=self.explicit_save_ref if origin == "host" else None,
             explicit_save_digest=self.explicit_save_digest if origin == "host" else None,
             allow_global_save=self.allow_global_save if origin == "host" else False,
-            cloud_memory_allowed=self.cloud_memory_effective,
-            saves_reach_cloud=self.cloud_memory_effective and not self.model_is_local,
+            cloud_memory_default=self.cloud_memory_default,
+            saves_reach_cloud=self.cloud_memory_default and not self.model_is_local,
             auto_activate_noticed=self.auto_activate_noticed if origin == "extractor" else False,
             no_learning=self.no_learning, temporary=self.temporary,
             source_message_id=self.source_message_id,
@@ -161,7 +154,7 @@ class MemoryReadScope:
     expert_id: str | None
     model_is_local: bool
     allow_sensitive: bool
-    cloud_memory_effective: bool
+    cloud_memory_default: bool
 
     @classmethod
     def from_context(cls, ctx):
@@ -387,14 +380,14 @@ def may_show_memory(ctx: TaskMemoryContext | None) -> bool:
     about stored lessons (JUDGE1) and MEM1's merge judge ask it too; `model_is_local` already covers every configured
     slot, the judge's router slot included (llm_factory.memory_models_are_local, which fails closed)."""
     return (ctx is not None and (ctx.lease is None or ctx.lease.active) and not ctx.temporary and not ctx.no_memory
-            and (ctx.model_is_local or ctx.cloud_memory_effective))
+            and (ctx.model_is_local or ctx.cloud_memory_default))
 
 
 def shown_to_model(ctx: TaskMemoryContext) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(sensitivities, use policies) a model may be shown in this context. Sensitive needs allow_sensitive AND, for
     a cloud model, that cloud models may be shown memory at all; local_only never goes to a cloud model, whatever
     the switches say."""
-    sensitive_ok = ctx.allow_sensitive and (ctx.model_is_local or ctx.cloud_memory_effective)
+    sensitive_ok = ctx.allow_sensitive and (ctx.model_is_local or ctx.cloud_memory_default)
     return (("normal", "sensitive") if sensitive_ok else ("normal",),
             ("local_only", "cloud_allowed") if ctx.model_is_local else ("cloud_allowed",))
 
@@ -413,7 +406,7 @@ async def assemble(query: str = "", *, context: TaskMemoryContext | None = None,
                              memory_mode=mode)
     if mode != "normal" or limit_tokens <= 0:
         return PersonalContext("", receipt)
-    if not ctx.model_is_local and not ctx.cloud_memory_effective:
+    if not ctx.model_is_local and not ctx.cloud_memory_default:
         return PersonalContext("", receipt.model_copy(update={"filter_reasons": ("permission",)}))
     now = datetime.utcnow()
     effective_query = query or ctx.query

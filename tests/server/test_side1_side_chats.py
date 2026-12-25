@@ -169,7 +169,7 @@ async def test_a_side_chat_is_its_own_conversation_under_its_parent_at_its_newes
     assert (row.kind, row.parent_id, row.branch_message_id) == ("side", PARENT, ids[-1])
     # Learning off on its own row; memory and the rest are read through its parent, never copied.
     assert (row.no_memory, row.no_learning, row.temporary, row.project_id) == (False, True, False, None)
-    assert (row.cloud_memory_allowed, row.allow_sensitive, row.pinned) == (False, False, False)
+    assert row.pinned is False
 
 
 async def test_a_blank_one_branches_at_the_newest_message_its_parent_would_read(execution_db):
@@ -292,7 +292,7 @@ async def test_a_side_turn_runs_end_to_end_on_its_parents_part(execution_db, mon
         parents = (await session.execute(select(ArslanMessage.id).where(ArslanMessage.conversation_id == PARENT)
                                          )).scalars().all()
     assert said[0] == "what did that mean?" and said[-1].startswith("It meant the first one.")
-    assert run.no_learning is True and parents == ids
+    assert run.id and parents == ids
 
 
 # -- the outside-content mark (card, rule 3) ---------------------------------------------------------------------
@@ -551,7 +551,7 @@ async def test_it_writes_no_memory_and_no_lesson_even_were_its_row_to_allow_lear
     async with execution_db.kw["bind"].begin() as db:
         await db.run_sync(migrate_legacy_sync)
     async with execution_db() as session:
-        session.add(ConversationContext(id=PARENT, kind="chat", cloud_memory_allowed=True, allow_sensitive=True))
+        session.add(ConversationContext(id=PARENT, kind="chat"))
         await session.commit()
     await _talk(execution_db)
     side = (await _start(execution_db))["conversation_id"]

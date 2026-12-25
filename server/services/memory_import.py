@@ -199,7 +199,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask) -> dict:
             continue
         # On the card, read and kept: that's the user's yes for a sensitive line too. A cloud model is shown what
         # "Remember me" allows, as for a noticed fact (decide_write), and never a sensitive line.
-        cloud = ctx.cloud_memory_effective and not sensitive_words(entry["text"])
+        cloud = ctx.cloud_memory_default and not sensitive_words(entry["text"])
         write = MemoryWrite(content=entry["text"], kind="preference", scope=MemoryScope(kind="global"),
                             use_policy="cloud_allowed" if cloud else "local_only", sensitive_acknowledged=True)
         try:

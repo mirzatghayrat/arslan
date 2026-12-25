@@ -554,7 +554,6 @@ async def _job_context(conversation_id: str, user_message: str, turn):
         no_memory=turn.no_memory or now.no_memory, no_learning=turn.no_learning or now.no_learning,
         temporary=turn.temporary or now.temporary,
         model_is_local=turn.model_is_local and now.model_is_local,
-        cloud_memory_allowed=turn.cloud_memory_allowed and now.cloud_memory_allowed,
         cloud_memory_default=turn.cloud_memory_default and now.cloud_memory_default,
         allow_sensitive=turn.allow_sensitive and now.allow_sensitive,
         auto_activate_noticed=turn.auto_activate_noticed and now.auto_activate_noticed,
@@ -967,8 +966,10 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     # K10-1 (D3): a folder's rules are outside content, so a job that read them starts as having read some.
     # NET-a (Codex round 1 F5): so is a marked rolling summary, whose sites the job's turn records too.
     summary = untrusted.outside_summary(ctx["summary"])
+    # #1378: so are the project's materials (a page, a PDF), as when `recall` returns them.
     with request_policy.prompt_cache(long=False), untrusted.off_list_in(bool(kb_block) or bool(card) or traced), \
-            untrusted.carried(rule_files > 0 or bool(summary), text="\n".join(filter(None, (rules, summary)))):
+            untrusted.carried(rule_files > 0 or bool(summary) or bool(kb_block),
+                              text="\n".join(filter(None, (rules, summary, kb_block)))):
         result = await tool_loop.run_native(
             system=system, user_content=_with_turn_context(context, goal), history=history, emit=emit,
             on_chunk=pieces.append, resolve_tools=_sub_session_tools if sub_session else _background_tools,
@@ -1110,12 +1111,13 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         # names, and those of the text OCR read off a refused picture (`ocr_text`, the retry below).
         # SIDE-1 (card, rule 3): every turn of a side chat that started marked starts marked.
         # D4: so is a turn carrying a picture of an earlier turn, sent again or as the text read off it.
+        # #1378: so are the project's materials (a page, a PDF), as when `recall` returns them.
         # Of these, a summary and a side chat's start are words written after reading, not such content itself.
         summary = untrusted.outside_summary(ctx["summary"])
-        given = bool(attached_context or images) or rule_files > 0 or turn.earlier_text is not None
+        given = bool(attached_context or images or kb_block) or rule_files > 0 or turn.earlier_text is not None
         with request_policy.prompt_cache(long=True), untrusted.carried(
                 given or bool(summary) or (side and outside_at_start is not False),
-                text="\n".join(filter(None, (attached_context, turn.rules, summary, ocr_text, turn.earlier_text))),
+                text="\n".join(filter(None, (attached_context, turn.rules, summary, kb_block, ocr_text, turn.earlier_text))),
                 by=untrusted.TOOK_IN if given else untrusted.FOLLOWED), \
                 untrusted.off_list_in(bool(kb_block) or bool(card) or traced):
             return await _run_answer(user_content, history)

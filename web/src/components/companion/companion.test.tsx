@@ -12,9 +12,9 @@ import { ProjectEditor } from "./ProjectsSection";
 vi.mock("./Materials", () => ({ default: () => <div>materials</div> }));
 
 const project: Project = { id: "p-1", name: "Local project", kind: "software", summary: "Build a local tool", workspace_ref: null,
-  app_binding: null, collection_ids: [], status: "active", version: 2, updated_at: "2026-09-14T00:00:00Z" };
+  app_binding: null, status: "active", version: 2, updated_at: "2026-09-14T00:00:00Z" };
 const context: ConversationContext = { conversation_id: "new", version: 0, project_id: null, no_memory: false,
-  no_learning: false, temporary: false, cloud_memory_allowed: false };
+  no_learning: false, temporary: false };
 
 beforeEach(() => { localStorage.clear(); vi.spyOn(companionApi, "projects").mockResolvedValue([project]); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -182,7 +182,6 @@ describe("memory controls", () => {
 
 describe("project controls", () => {
   it("stores an explicit App version and shows the account-access gate", async () => {
-    vi.spyOn(api, "listCollections").mockResolvedValue([]);
     const save = vi.spyOn(companionApi, "editProject").mockResolvedValue(project);
     // 0.1.56: the editor opens from a project's Settings tab; it is the same component.
     render(<ProjectEditor project={{ ...project, template: "game", finish_line: "Shipped" }} onClose={() => {}} onSaved={() => {}} />);
@@ -197,15 +196,16 @@ describe("project controls", () => {
     // An edit keeps the project's type and finish line (the API stores what it is sent).
     expect(save.mock.calls[0][1]).toMatchObject({ template: "game", finish_line: "Shipped" });
   });
-  it("creates a project with user-chosen collection identifiers", async () => {
-    vi.spyOn(api, "listCollections").mockResolvedValue([{ id: 7, name: "Documents", chunks: 1, sources: 1, spawn_ids: [] }]);
+  it("#1378: the editor offers no types and sends none: a project's materials are put in one by one", async () => {
+    const lists = vi.spyOn(api, "listCollections");
     const create = vi.spyOn(companionApi, "createProject").mockResolvedValue(project);
     render(<ProjectEditor onClose={() => {}} onSaved={() => {}} />);
     fireEvent.change(screen.getByLabelText("companion.name"), { target: { value: "New project" } });
-    fireEvent.click(await screen.findByLabelText("Documents"));
+    expect(screen.queryByRole("checkbox")).toBeNull();
     fireEvent.click(screen.getByText("companion.save"));
     await waitFor(() => expect(create).toHaveBeenCalled());
-    expect(create.mock.calls[0][0]).toMatchObject({ name: "New project", collection_ids: [7], app_binding: null });
+    expect(create.mock.calls[0][0]).not.toHaveProperty("collection_ids");
+    expect(lists).not.toHaveBeenCalled();
   });
 });
 

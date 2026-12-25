@@ -14,11 +14,6 @@ def activate_sync(connection):
     if phase == "active":
         return
     migrate_legacy_sync(connection)
-    columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(runs)")}
-    if "no_learning" in columns:
-        # Existing attempts have no v2 privacy receipt. Keep their history, but
-        # never retroactively authorize background reuse.
-        connection.exec_driver_sql("UPDATE runs SET no_learning=1")
     # Only where the legacy expert preferences still exist: a new install has no `spawns` table since C7c-5b
     # (v0.1.64), and the `spawns(id)` stub C7c-5c leaves on an upgraded one has no `memory_facts`.
     spawn_columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(spawns)")}

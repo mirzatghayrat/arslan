@@ -25,7 +25,7 @@ from tests.server.memory_outcome import became, version_of  # noqa: F401
 
 TEXT = "Synthetic: the user takes the early train"
 OFF = {"no_memory": True}
-CLOUD = {"model_is_local": False, "cloud_memory_default": True, "cloud_memory_allowed": True}
+CLOUD = {"model_is_local": False, "cloud_memory_default": True}
 
 # writer -> (tool, extra args, kind, core)
 WRITERS = {
@@ -154,7 +154,7 @@ async def test_i1_a_noticed_repeat_lands_on_a_restricted_entry_unchanged_and_say
     never stored again beside it."""
     from server.services import turn_facts
     hidden_id = await _hidden_twin(memory, "remember", "secret-never")
-    with pc.bind(dataclasses.replace(_ctx(), auto_activate_noticed=True, cloud_memory_allowed=True)):
+    with pc.bind(dataclasses.replace(_ctx(), auto_activate_noticed=True, cloud_memory_default=True)):
         assert await turn_facts.save_facts([{"content": TEXT}]) == []
     assert [row.id for row in await _rows(memory, TEXT)] == [hidden_id]
 

@@ -280,7 +280,7 @@ async def test_finished_task_does_not_leave_context_authority_in_copied_backgrou
     async def function(conversation, message, emit):
         contexts.append(copy_context())
         return "done"
-    await run(function, cloud_memory_allowed=True)
+    await run(function, cloud_memory_default=True)
     assert contexts[0].run(pc.current) is None
     assert contexts[0].run(task_service.current) is None
     late = asyncio.create_task(execution_checkpoint.save("before_model"), context=contexts[0])

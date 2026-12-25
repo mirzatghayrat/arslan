@@ -75,8 +75,7 @@ export default function NewProject({ project, onDone, onCancel }: {
     try {
       const body: ProjectInput = {
         name: name.trim(), kind: project?.kind ?? KIND[template] ?? "general", summary: project?.summary ?? "",
-        workspace_ref: folder.trim() || null, collection_ids: project?.collection_ids ?? [],
-        app_binding: project?.app_binding ?? null, template, finish_line: finish.trim() || null,
+        workspace_ref: folder.trim() || null, app_binding: project?.app_binding ?? null, template, finish_line: finish.trim() || null,
       };
       const saved = project ? await companionApi.editProject(project, body) : await companionApi.createProject(body);
       await projectsApi.savePlan(saved.id, 0, levels);

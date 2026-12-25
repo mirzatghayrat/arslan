@@ -65,6 +65,7 @@ export default function Materials({ mode = "browse" }: { mode?: "browse" | "feed
           <textarea ref={feedBox} data-testid="materials-feed" className={inputClass} rows={3} value={text} aria-label={t("brain.feed_ph")} placeholder={t("brain.feed_ph")} onChange={event => setText(event.target.value)} />
           <div className="flex flex-wrap gap-2"><button className={primaryClass} disabled={busy || !text.trim()}><Plus size={14} />{t("brain.feed_btn")}</button>
             <button type="button" className={buttonClass} disabled={busy} onClick={() => fileInput.current?.click()}><Upload size={14} />{t("brain.upload_title")}</button></div>
+          <p className="text-xs text-muted-foreground" data-testid="materials-pictures">{t("feed.image_goes_to_model")}</p>
           <input ref={fileInput} type="file" multiple accept={INPUT_ACCEPT} className="hidden" onChange={event => {
             const files = Array.from(event.target.files ?? []); event.target.value = "";
             void act(async () => { for (const file of files) await feedFile(file, t); });

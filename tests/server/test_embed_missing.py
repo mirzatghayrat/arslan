@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 import server.db.session as db_session
 from server.db.models import Base, Collection, KnowledgeChunk
+from server.services import local_embedding
 
 
 class FakeProvider:
@@ -37,9 +38,9 @@ async def maker(tmp_path, monkeypatch):
 async def test_embed_missing_backfills_null_and_stale(maker, monkeypatch):
     from server.services import embedding_service as es
     provider = FakeProvider()
-    async def _fake_active():
+    def _fake_active():
         return provider
-    monkeypatch.setattr(es, "active_provider", _fake_active)
+    monkeypatch.setattr(local_embedding, "provider_if_ready", _fake_active)
     done = await es.embed_missing(batch_size=2)
     assert done == 4  # 3 NULL + 1 stale-model
     assert provider.calls == 2  # batch_size=2 → ceil(4/2) batches, batched not per-row
@@ -70,9 +71,9 @@ async def test_embed_missing_short_vector_response_terminates(maker, monkeypatch
             self.calls += 1
             return [[0.1, 0.2] for _ in texts[:-1]]  # always one vector short
     provider = ShortProvider()
-    async def _fake_active():
+    def _fake_active():
         return provider
-    monkeypatch.setattr(es, "active_provider", _fake_active)
+    monkeypatch.setattr(local_embedding, "provider_if_ready", _fake_active)
     done = await es.embed_missing(batch_size=2)
     assert done == 0  # guard raises before any row of the batch is committed
     assert provider.calls == 1  # first bad batch aborts the run
@@ -100,9 +101,9 @@ async def test_embed_missing_partial_progress_honest_on_later_batch_failure(make
             return [[0.1, 0.2] for _ in texts[:-1]]  # batch 2: one vector short
 
     provider = FlakyProvider()
-    async def _fake_active():
+    def _fake_active():
         return provider
-    monkeypatch.setattr(es, "active_provider", _fake_active)
+    monkeypatch.setattr(local_embedding, "provider_if_ready", _fake_active)
     done = await es.embed_missing(batch_size=2)
     assert done == 2  # exactly batch 1's committed rows — not 0, not all 4
     assert provider.calls == 2

@@ -404,15 +404,17 @@ export const api = {
   patchCollection: (id: number, patch: { name?: string; description?: string }) =>
     request<CollectionOut>(`/collections/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteCollection: (id: number) => request<{ deleted: boolean; chunks_removed: number }>(`/collections/${id}`, { method: "DELETE" }),
-  ingestCollection: (id: number, body: { source?: string; text?: string; url?: string }) =>
+  /** `project_id`: into that project too, in the same step (#1378). */
+  ingestCollection: (id: number, body: { source?: string; text?: string; url?: string; project_id?: string }) =>
     request<IngestResult>(`/collections/${id}/ingest`, { method: "POST", body: JSON.stringify(body) }),
   /** Multipart upload: build the fetch by hand so
    *  the browser sets its own multipart Content-Type (with boundary) rather
    *  than the JSON header `request` applies by default. */
-  ingestCollectionFile: async (id: number, file: File): Promise<IngestResult> => {
+  ingestCollectionFile: async (id: number, file: File, projectId?: string): Promise<IngestResult> => {
     const token = useAuthStore.getState().token;
     const form = new FormData();
     form.append("file", file);
+    if (projectId) form.append("project_id", projectId);
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     const resp = await fetch(`${BASE}/collections/${id}/ingest`, {

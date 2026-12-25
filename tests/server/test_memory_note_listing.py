@@ -45,7 +45,7 @@ async def _listed(ctx):
     ({}, ["Lives near the station", "Short answers"]),                                   # local model
     ({"allow_sensitive": True}, ["Lives near the station", "Short answers", "Takes blood pressure pills"]),
     ({"model_is_local": False, "cloud_memory_default": True}, ["Short answers"]),        # cloud: cloud_allowed only
-    ({"model_is_local": False, "cloud_memory_default": True, "cloud_memory_allowed": True, "allow_sensitive": True},
+    ({"model_is_local": False, "cloud_memory_default": True, "allow_sensitive": True},
      ["Short answers"]),
     ({"model_is_local": False, "cloud_memory_default": False}, []),                      # cloud, cloud memory off
     ({"no_memory": True}, []),                                                           # memory off

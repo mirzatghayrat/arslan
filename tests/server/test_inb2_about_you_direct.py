@@ -384,7 +384,7 @@ async def test_arslan_never_widens_what_the_user_kept_for_this_mac_only(memory):
     assert (mine["status"], mine["sensitivity"], mine["use_policy"]) == ("active", "sensitive", "local_only")
     # A context that shows the user's entry (sensitive allowed, a local model): one it can't show is left alone and the
     # note is a fresh write instead (test_a_repeat_of_a_hidden_entry_is_a_fresh_write_and_leaves_it_alone).
-    await _write("memory_note", "The user is pregnant", ctx=_ctx(cloud_memory_allowed=True, allow_sensitive=True))
+    await _write("memory_note", "The user is pregnant", ctx=_ctx(cloud_memory_default=True, allow_sensitive=True))
     assert await _entry(memory, mine["id"]) == ("active", "sensitive", "local_only", "The user is pregnant")
     assert await _pending(memory, mine["id"]) == 1         # putting it "in view" is an edit: it waits for the user
     # #475 recheck, G1: the proposal asks about what the entry already is, so the user's yes keeps it so.
@@ -419,7 +419,7 @@ async def test_a_sensitive_waiting_entry_noticed_again_stays_waiting(memory):
         waiting = await repo.create(MemoryWrite(content="The user is pregnant", kind="preference",
                                                 scope=MemoryScope(kind="global"), sensitivity="sensitive"),
                                     MemoryActor(origin="extractor"))
-    noticed = MemoryActor(origin="extractor", auto_activate_noticed=True, cloud_memory_allowed=True)
+    noticed = MemoryActor(origin="extractor", auto_activate_noticed=True, cloud_memory_default=True)
     async with repository() as repo:
         out = await repo.revise(waiting["id"], waiting["version"], MemoryWrite(
             content="The user is pregnant", kind="preference", scope=MemoryScope(kind="global")), noticed)
@@ -434,7 +434,7 @@ async def test_only_the_user_widens_an_entrys_use(memory):
         waiting = await repo.create(MemoryWrite(content="The user prefers short answers", kind="preference",
                                                 scope=MemoryScope(kind="global")), MemoryActor(origin="extractor"))
     assert (waiting["status"], waiting["use_policy"]) == ("proposed", "local_only")
-    noticed = MemoryActor(origin="extractor", auto_activate_noticed=True, cloud_memory_allowed=True)
+    noticed = MemoryActor(origin="extractor", auto_activate_noticed=True, cloud_memory_default=True)
     async with repository() as repo:
         await repo.revise(waiting["id"], waiting["version"], MemoryWrite(
             content="The user prefers short answers", kind="preference", scope=MemoryScope(kind="global"),

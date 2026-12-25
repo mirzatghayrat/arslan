@@ -86,9 +86,10 @@ const INPUT_CLS =
   "w-full bg-background border border-border-strong rounded-xl px-3 py-2 text-xs font-sans text-foreground focus:outline-none focus:border-primary";
 
 // SUB5a: a reason the server writes as a code; any other reason is shown as it was written.
-const REASON_CODES = new Set(["conversation_deleted"]);
+const REASON_CODES: Record<string, string> = {
+  conversation_deleted: "scheduled.reason.conversation_deleted", task_project_changed: "jobs.detail.task_project_changed" };
 function reasonText(reason: string | null, t: (key: string) => string): string | null {
-  return reason && REASON_CODES.has(reason) ? t(`scheduled.reason.${reason}`) : reason;
+  return reason && reason in REASON_CODES ? t(REASON_CODES[reason]) : reason;
 }
 
 /** A task that writes into a conversation of its own (scheduler.own_conversation): the form leaves the field empty. */

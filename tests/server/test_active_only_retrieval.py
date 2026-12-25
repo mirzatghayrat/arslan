@@ -3,7 +3,7 @@ must not mutate the Second Brain's usage counters).
 
 0.1.63 C2a and C2a-2 removed this file's v1 tests (superseded_by scans on user_facts and learnings, the 心得
 route, POST /facts/dedup's backfill): every launch runs memory v2, and that code is gone. The regression below
-runs on memory v2's retrieval scope, the turn project's collections.
+runs on memory v2's retrieval scope, the turn project's materials.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import server.db.session as db_session
 from server.db.models import Base
 from server.services import personal_context as pc
 
-from .v2_retrieval import context, project
+from .v2_retrieval import context, hold
 
 
 @pytest_asyncio.fixture
@@ -37,7 +37,7 @@ async def memdb(tmp_path, monkeypatch):
         rid = (await db.execute(sa_text("SELECT id FROM knowledge_chunks WHERE source='policy.txt'"))).scalar_one()
         await db.execute(sa_text("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:r, :t)"),
                          {"r": rid, "t": "Refund policy is 30 days for all orders."})
-        db.add(project([1]))
+        await hold(db, 1)
         await db.commit()
     return m
 

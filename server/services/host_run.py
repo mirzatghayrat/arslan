@@ -131,8 +131,16 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
             read_outside=run_trace.outside(),         # INB2: None when no turn of the run ended
         )
 
+    async def stop_background(*, by_user: bool) -> None:
+        nonlocal stopping
+        stopping = background_tasks.stop_run(recorder.run_id, conversation_id, by_user=by_user)
+        try:
+            await asyncio.shield(stopping)
+        except asyncio.CancelledError:
+            pass                    # stopped twice: that goes on, and the run's record is still written
+
     async def run() -> str | None:
-        nonlocal error, answered, stopping, began
+        nonlocal error, answered, began
         began = True
         _failure.set(failure)
         _accepted.set(accepted)
@@ -160,16 +168,16 @@ async def execute(conversation_id: str, user_message: str, emit: Callable[[dict]
                 # v0.1.69: what stops with it in the background (`stop_run`), as a command its call still waited for does
                 from server.services import background_jobs, sub_sessions
                 by_user = not limit and (sub_sessions.was_stopped(recorder.run_id) or background_jobs.was_stopped())
-                stopping = background_tasks.stop_run(recorder.run_id, conversation_id, by_user=by_user)
-                try:
-                    await asyncio.shield(stopping)
-                except asyncio.CancelledError:
-                    pass                    # stopped twice: that goes on, and the record below is still written
+                await stop_background(by_user=by_user)
                 await finalize("".join(chunks), cancelled=not limit)
                 tee({"type": "run_cancelled", "run_id": recorder.run_id})
                 raise
             except Exception as exc:
                 error = _said(exc)
+                # #1378: a material was taken out of its project, or the project changed: a stop as the user's own is, so
+                # what it had in the background ends with it, and nothing that is left wakes a turn
+                if getattr(exc, "code", None) == "task_project_changed":
+                    await stop_background(by_user=True)
                 await finalize("".join(chunks))
                 raise
             finally:

@@ -47,15 +47,14 @@ class SettingsIn(BaseModel):
     model_roles_reset_notice: str | None = None     # v0.1.64 ROUTE1: "pending" / "seen" (migration 0086's notice)
     background_job_budget: str | None = None
     run_debug_retention_days: int | None = None
-    # 🔴 The slot and embedding keys below were once in _PLAIN_KEYS (so update_settings would
+    # 🔴 The slot keys below were once in _PLAIN_KEYS (so update_settings would
     # store them) but on NEITHER schema, and the PUT route feeds update_settings `body.model_dump()` —
     # so pydantic dropped them and the write path was dead. The frontend has been
-    # sending embedding_config_id since the embedding settings shipped; the value
+    # sending one of them all along; the value
     # never reached the database. Same defect class as the D-round write-only int
     # keys, mirrored: that one lost the READ side, this one lost the WRITE side.
     router_model: str | None = None
     vision_model: str | None = None
-    embedding_config_id: str | None = None
     router_config_id: str | None = None
     vision_config_id: str | None = None
     mcp_server_enabled: bool | None = None
@@ -134,7 +133,6 @@ class SettingsOut(BaseModel):
     run_debug_retention_days: int = 30
     router_model: str = ""
     vision_model: str = ""
-    embedding_config_id: str = ""
     router_config_id: str = ""
     vision_config_id: str = ""
     mcp_server_enabled: bool = False
@@ -376,7 +374,6 @@ class RunStepOut(BaseModel):
 
 
 class RunOut(BaseModel):
-    no_learning: bool = False
     execution_budget: dict | None = None
     id: int
     conversation_id: str
@@ -414,6 +411,7 @@ class KnowledgeIn(BaseModel):
     text: str | None = None
     url: str | None = None
     compress: bool = False
+    project_id: str | None = None      # #1378: the project it goes into, too
 
 
 class IngestOut(BaseModel):

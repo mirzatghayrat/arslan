@@ -103,18 +103,3 @@ async def test_a_full_chunk_pool_says_the_list_may_be_incomplete(seeded, monkeyp
 async def test_a_query_longer_than_500_characters_is_refused(seeded):
     assert (await seeded.get("/api/v1/brain/search", params={"q": "x" * 501})).status_code == 422
     assert (await seeded.get("/api/v1/brain/search", params={"q": "x" * 500})).status_code == 200
-
-
-async def test_without_a_task_context_no_cloud_embedding_provider_is_asked(seeded, monkeypatch):
-    """The query never leaves the machine: with no local embedding model installed, the vector route stops before it
-    would resolve the configured (possibly cloud) provider."""
-    from server.services import embedding_service, local_embedding
-    asked = []
-
-    async def cloud():
-        asked.append(True)
-        return object()
-    monkeypatch.setattr(embedding_service, "active_provider", cloud)
-    monkeypatch.setattr(local_embedding, "provider_if_ready", lambda: None)
-    body = await brain_api.brain_search(q="crypto_salt", limit=20)
-    assert asked == [] and body["ranking"] == "lexical"

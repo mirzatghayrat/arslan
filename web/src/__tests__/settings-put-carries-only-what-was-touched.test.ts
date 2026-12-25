@@ -108,7 +108,6 @@ describe("every settings field the UI can edit is mappable", () => {
       orchestrator_shell_enabled: { orchestratorShellEnabled: false },
       default_permission_mode: { defaultPermissionMode: "ask" },
       background_job_budget: { backgroundJobBudget: "lean" },
-      embedding_config_id: { embeddingConfigId: "1" },
       router_config_id: { routerConfigId: "1" },
       vision_config_id: { visionConfigId: "1" },
       keep_awake_enabled: { keepAwakeEnabled: false },

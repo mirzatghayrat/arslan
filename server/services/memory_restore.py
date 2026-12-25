@@ -58,13 +58,9 @@ def mark_restored_sync(connection) -> dict:
         if table in tables and column in _columns(connection, table):
             connection.exec_driver_sql(f"""INSERT OR IGNORE INTO memory_restore_sources(source_kind,source_id)
                 SELECT '{kind}',CAST({column} AS TEXT) FROM {table} WHERE {column} IS NOT NULL""")
-    # Prior task-level cloud permissions and linked projects need a fresh choice.
-    if "conversation_contexts" in tables:
-        connection.exec_driver_sql("""UPDATE conversation_contexts
-            SET cloud_memory_allowed=0,allow_sensitive=0,version=version+1""")
     if "settings" in tables:   # v0.1.67: the one switch for sensitive entries is a fresh choice too (off when absent)
         connection.exec_driver_sql("DELETE FROM settings WHERE key='sensitive_memory_in_conversations'")
-    if "projects" in tables:
+    if "projects" in tables:   # their materials reach a model again only once the user takes them out of the archive
         connection.exec_driver_sql("UPDATE projects SET status='archived',version=version+1 WHERE status='active'")
     if "scheduled_tasks" in tables:
         columns = _columns(connection, "scheduled_tasks")
@@ -79,8 +75,6 @@ def mark_restored_sync(connection) -> dict:
         from server.orchestrator.turn_replay import FORGET_ALL
         connection.exec_driver_sql(FORGET_ALL)
     if "runs" in tables:
-        if "no_learning" in _columns(connection, "runs"):
-            connection.exec_driver_sql("UPDATE runs SET no_learning=1")
         cached = [column for column in ("system_prompt", "injected_kb", "injected_kb_sources")
                   if column in _columns(connection, "runs")]
         if cached:

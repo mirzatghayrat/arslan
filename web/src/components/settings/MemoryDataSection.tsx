@@ -2,8 +2,7 @@
  * MemoryDataSection — the "Memory & Data" settings section.
  *
  * Self-contained card lifted verbatim out of SettingsScreen's `memory` slot.
- * Per spec B1 this section groups: the semantic-retrieval embedding config
- * (<EmbeddingSettings/>, rendered as-is) and the run-debug detail retention-days
+ * Per spec B1 this section holds the run-debug detail retention-days
  * input. (The session-end distillation toggle went with C8-4, v0.1.63.)
  *
  * Copy fix (spec B3): the retention label + hint were hardcoded Chinese inline;
@@ -19,17 +18,10 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Database } from 'lucide-react';
-import type { ProviderConfig } from '../../api/client.types';
-import EmbeddingSettings from '../EmbeddingSettings';
 import DeletionManifestExport from './DeletionManifestExport';
 import CreateBackupButton from './CreateBackupButton';
 
 export interface MemoryDataSectionProps {
-  /** Multi-model provider configurations (for the embedding-provider picker). */
-  providerConfigs: ProviderConfig[];
-  /** Currently selected embedding config id (empty string = built-in local). */
-  embeddingConfigId: string;
-  onEmbeddingConfigIdChange: (value: string) => void;
   /** Days before the boot sweep redacts sensitive/bulky run fields. */
   retentionDays: number;
   onRetentionDaysChange: (value: number) => void;
@@ -47,12 +39,9 @@ export interface MemoryDataSectionProps {
   bare?: boolean;
 }
 
-export type MemoryBlock = 'remember' | 'practices' | 'data' | 'embedding' | 'retention';
+export type MemoryBlock = 'remember' | 'practices' | 'data' | 'retention';
 
 export default function MemoryDataSection({
-  providerConfigs,
-  embeddingConfigId,
-  onEmbeddingConfigIdChange,
   retentionDays,
   onRetentionDaysChange,
   memoryInConversations = true,
@@ -103,13 +92,6 @@ export default function MemoryDataSection({
     ['data', (<>
       <DeletionManifestExport />
       <CreateBackupButton />
-    </>)],
-    ['embedding', (<>
-      <EmbeddingSettings
-        providerConfigs={providerConfigs}
-        embeddingConfigId={embeddingConfigId}
-        onEmbeddingConfigIdChange={onEmbeddingConfigIdChange}
-      />
     </>)],
     ['retention', (<>
       {/* Run debug detail retention — days before boot sweep redacts sensitive/bulky run fields */}

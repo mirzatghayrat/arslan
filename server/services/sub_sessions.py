@@ -5,8 +5,8 @@ Its settings are read through its parents each time they are used, never copied 
 reaches the child's next turn. `INHERITANCE` says how each column of ConversationContext behaves, and a test fails when
 a column is added without a line here.
 
-A chain that can't be read (a parent gone, a loop, more layers than exist) fails closed: no memory, no learning, none of
-the permissions.
+A chain that can't be read (a parent gone, a loop, more layers than exist) fails closed: no memory (so no project
+materials either) and no learning.
 
 SUB3: `start` opens one and runs it as a background job of its own conversation (`background_jobs.start` with a
 `parent_id`). Its cards are asked in the parent's conversation and answered for the sub-session
@@ -90,8 +90,7 @@ _starting: asyncio.Lock | None = None
 #: sub-session. INTERRUPTED: a restart found it WORKING.
 WORKING, SUMMING, INTERRUPTED = "working", "summing", "interrupted"
 
-#: How a child reads each column. strictest_on: on if anyone along the chain has it on. strictest_off: on only if
-#: everyone along the chain has it on. parent: the top of the chain's value. own: the child's own.
+#: How a child reads each column. strictest_on: on if anyone along the chain has it on. parent: the top of the chain's value. own: the child's own.
 INHERITANCE: dict[str, str] = {
     "id": "own",
     "owner_id": "parent",
@@ -99,8 +98,6 @@ INHERITANCE: dict[str, str] = {
     "no_memory": "strictest_on",
     "no_learning": "strictest_on",
     "temporary": "strictest_on",
-    "cloud_memory_allowed": "strictest_off",
-    "allow_sensitive": "strictest_off",
     "kind": "own",
     "parent_id": "own",
     "learns_after_message_id": "own",
@@ -117,7 +114,6 @@ INHERITANCE: dict[str, str] = {
     "updated_at": "own",
 }
 _ON = tuple(name for name, how in INHERITANCE.items() if how == "strictest_on")
-_OFF = tuple(name for name, how in INHERITANCE.items() if how == "strictest_off")
 
 
 class SubSessionError(Exception):
@@ -132,8 +128,6 @@ class EffectiveSettings:
     no_memory: bool
     no_learning: bool
     temporary: bool
-    cloud_memory_allowed: bool
-    allow_sensitive: bool
     #: This conversation, or one it was started from, is a phone's quick question (`phone_ids.kind_of`).
     quick: bool = False
 
@@ -160,13 +154,11 @@ async def effective_settings(db, row: ConversationContext) -> EffectiveSettings:
     """What this conversation's settings are right now. An ordinary conversation reads its own row."""
     chain, whole = await _chain(db, row)
     on = {name: any(bool(getattr(r, name)) for r in chain) for name in _ON}
-    off = {name: all(bool(getattr(r, name)) for r in chain) for name in _OFF}
     if row.kind in UNDER:
         on["no_learning"] = True              # a sub-session or a side chat never learns, whatever its row says
     if not whole:
         on["no_memory"] = True
-        off = dict.fromkeys(_OFF, False)
-    return EffectiveSettings(project_id=chain[-1].project_id, **on, **off,
+    return EffectiveSettings(project_id=chain[-1].project_id, **on,
                              quick=any(phone_ids.kind_of(r.id, r.kind) == "quick" for r in chain))
 
 
@@ -201,8 +193,7 @@ async def create_child(db, parent_id: str, child_id: str | None = None) -> Conve
         raise SubSessionError("sub_session_depth")
     child = ConversationContext(
         id=child_id or f"{CHILD_PREFIX}{uuid4()}", owner_id=parent.owner_id, kind=SUB, parent_id=parent_id,
-        project_id=effective.project_id, no_learning=True, sub_state=WORKING,
-        cloud_memory_allowed=effective.cloud_memory_allowed, allow_sensitive=effective.allow_sensitive)
+        project_id=effective.project_id, no_learning=True, sub_state=WORKING)
     db.add(child)
     await db.flush()
     return child
@@ -609,8 +600,7 @@ async def looser_than_chain(db, row: ConversationContext, values: dict) -> bool:
     chain = await effective_settings(db, parent)
     if not values.get("no_learning") or values.get("project_id") != chain.project_id:
         return True
-    return (any(getattr(chain, name) and not values.get(name) for name in _ON)
-            or any(values.get(name) and not getattr(chain, name) for name in _OFF))
+    return any(getattr(chain, name) and not values.get(name) for name in _ON)
 
 
 # -- SUB5a: restart, stop, delete -----------------------------------------------------------------------------------
@@ -659,7 +649,7 @@ async def tombstone(db, ids) -> int:
         ConversationContext.id.in_(ids), ConversationContext.kind.is_distinct_from(DELETED)))
     now = datetime.utcnow()
     values = dict(kind=DELETED, project_id=None, parent_id=None, no_memory=True, no_learning=True, temporary=False,
-                  cloud_memory_allowed=False, allow_sensitive=False, pinned=False, sub_state=None,
+                  pinned=False, sub_state=None,
                   learns_after_message_id=None, branch_message_id=None, outside_at_start=None, updated_at=now)
     for cid in ids:
         statement = insert(ConversationContext).values(id=cid, version=1, created_at=now, **values)
