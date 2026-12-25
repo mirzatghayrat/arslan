@@ -5,7 +5,7 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { ProgressDay, ProgressDays, ProgressList as Listing, ProgressMoney, ProgressRow, ProgressState, ProgressWaiting } from "../../api/progress.types";
+import type { ProgressDay, ProgressDays, ProgressList as Listing, ProgressModel, ProgressMoney, ProgressRow, ProgressState, ProgressWaiting } from "../../api/progress.types";
 import type { ProgressListView } from "../../hooks/useProgress";
 import { uiDate, uiLocale } from "../../lib/localeFormatting";
 import { fmtTok, fmtUsd } from "../../lib/usageFormat";
@@ -19,9 +19,6 @@ const TALLEST: Record<ProgressDays, number> = { 7: 12, 30: 14 };
 export type Only = "all" | "failed" | "scheduled";
 const IS: Record<Only, (row: ProgressRow) => boolean> = { all: () => true, failed: (row) => row.state === "failed", scheduled: (row) => row.origin === "scheduled" };
 
-/** What one model took in these days, the dearest first; together they are the page's whole cost. `estimated`: some of its tokens are.
- *  `unknown`: that many of its calls have no known price. */
-export interface ModelTotal { provider: string; model: string; tokens: number; estimated: boolean; usd: number; unknown: number }
 /** This many models stand in the line; the rest open from its end, unless it is only one. */
 const MODELS = 3;
 
@@ -96,7 +93,7 @@ function Filled({ list, w, only: asked, onOnly, onOpenRun, onOpenConversation }:
         {STATES.filter((state) => totals[state] > 0).map((state) => (
           <li key={state} className="flex items-center gap-[7px]"><StateMark state={state} size={10} />{w(`state_${state}`)}</li>))}
       </ul>
-      <Models models={(list as { by_model?: ModelTotal[] }).by_model ?? []} w={w} />
+      <Models models={list.by_model ?? []} w={w} />
       <div className="mt-3 space-y-0.5 text-[12.5px] text-muted-foreground">
         {totals.not_in_tasks.calls > 0 && <p>{w("notInTasks", { count: totals.not_in_tasks.calls, usd: money(totals.not_in_tasks, w) })}</p>}
         {list.left_out.side_chats.runs > 0 && <p>{w("sideChats", { count: list.left_out.side_chats.runs, usd: money(list.left_out.side_chats, w) })}</p>}
@@ -125,17 +122,17 @@ function Filled({ list, w, only: asked, onOnly, onOpenRun, onOpenConversation }:
 }
 
 /** One line: each model with its tokens and its cost, the chosen days' whole. */
-function Models({ models, w }: { models: ModelTotal[]; w: Words }) {
+function Models({ models, w }: { models: ProgressModel[]; w: Words }) {
   const [all, setAll] = useState(false);
   if (models.length === 0) return null;
   const more = all || models.length <= MODELS + 1 ? 0 : models.length - MODELS;
-  const twice = (one: ModelTotal) => models.filter((x) => x.model === one.model).length > 1;
+  const twice = (one: ProgressModel) => models.filter((x) => x.model === one.model).length > 1;
   return (
     <ul aria-label={w("byModel")} data-testid="progress-models" className="mt-3 flex flex-wrap gap-x-[18px] gap-y-1 text-[12.5px] text-muted-foreground">
       {(more > 0 ? models.slice(0, MODELS) : models).map((one) => {
         const tokens = w("tokensN", { n: fmtTok(one.tokens) });
-        return <li key={`${one.provider}/${one.model}`} title={one.provider} className="flex min-w-0 flex-wrap gap-x-1.5">
-          <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">{one.model || one.provider}{one.model && twice(one) && <span className="text-muted-foreground">{` (${one.provider})`}</span>}</span>
+        return <li key={`${one.provider}/${one.model}`} title={one.provider ?? undefined} className="flex min-w-0 flex-wrap gap-x-1.5">
+          <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">{one.model ?? w("modelUnknown")}{one.provider && twice(one) && <span className="text-muted-foreground">{` (${one.provider})`}</span>}</span>
           <span>{one.estimated ? w("about", { text: tokens }) : tokens}</span>
           <span>{one.unknown > 0 && one.usd === 0 ? w("priceUnknown") : money(one, w)}</span>
         </li>;

@@ -3,8 +3,8 @@ import { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ProgressCounts, ProgressDays, ProgressList as Listing, ProgressRow, ProgressState } from "../api/progress.types";
-import ProgressList, { type ModelTotal, type Only } from "../components/progress/ProgressList";
+import type { ProgressCounts, ProgressDays, ProgressList as Listing, ProgressModel, ProgressRow, ProgressState } from "../api/progress.types";
+import ProgressList, { type Only } from "../components/progress/ProgressList";
 import { costWords, reasonWords, span } from "../components/progress/parts";
 import type { ProgressListView } from "../hooks/useProgress";
 import i18n from "../i18n";
@@ -47,8 +47,8 @@ beforeEach(async () => {
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
 
 describe("what each model took", () => {
-  const model = (name: string, over: Partial<ModelTotal> = {}): ModelTotal => ({ provider: "acme", model: name, tokens: 1_200_000, estimated: false, usd: 3.1, unknown: 0, ...over });
-  const withModels = (models: ModelTotal[]) => show(listing([row()], 7, { by_model: models } as Partial<Listing>));
+  const model = (name: string, over: Partial<ProgressModel> = {}): ProgressModel => ({ provider: "acme", model: name, tokens: 1_200_000, estimated: false, usd: 3.1, unknown: 0, ...over });
+  const withModels = (models: ProgressModel[]) => show(listing([row()], 7, { by_model: models }));
   const line = () => within(screen.getByTestId("progress-models")).getAllByRole("listitem").map((li) => [...li.children].map((x) => x.textContent).join(" "));
 
   it("says its tokens and its cost, as sure as they are, in the server's order", () => {
@@ -59,6 +59,11 @@ describe("what each model took", () => {
   it("a free model costs $0, and one name from two providers says which", () => {
     withModels([model("twin", { usd: 1 }), model("twin", { provider: "local", usd: 0 })]);
     expect(line()).toEqual(["twin (acme) 1.2M tokens $1.00", "twin (local) 1.2M tokens $0"]);
+  });
+
+  it("a model that wasn't recorded is said so, with its cost still in the line", () => {
+    withModels([model("large"), model("", { provider: null, model: null, usd: 0, unknown: 1 }), model("", { model: null, usd: 0.1 })]);
+    expect(line().slice(1)).toEqual(["Model not recorded 1.2M tokens Price unknown", "Model not recorded (acme) 1.2M tokens $0.10"]);
   });
 
   it("keeps to three, the rest behind the end of the line", () => {

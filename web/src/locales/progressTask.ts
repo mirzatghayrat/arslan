@@ -147,6 +147,7 @@ const TEXTS: Record<string, Six> = {
   tokensOut: ["{{n}} tokens out", "输出 {{n}} token", "出力 {{n}} トークン", "{{n}} tokens de salida", "{{n}} Token raus", "{{n}} tokens en sortie"],
   byModel: ["By model", "按模型", "モデル別", "Por modelo", "Nach Modell", "Par modèle"],
   tokensN: ["{{n}} tokens", "{{n}} token", "{{n}} トークン", "{{n}} tokens", "{{n}} Token", "{{n}} tokens"],
+  modelUnknown: ["Model not recorded", "没记下模型", "モデルの記録なし", "Modelo no registrado", "Modell nicht erfasst", "Modèle non enregistré"],
   modelsMore: ["{{count}} more models", "还有 {{count}} 个模型", "ほか {{count}} モデル", "{{count}} modelos más", "{{count}} weitere Modelle", "{{count}} autres modèles"],
   about: ["about {{text}}", "约 {{text}}", "約 {{text}}", "unos {{text}}", "etwa {{text}}", "environ {{text}}"],
   helperCalls_one: ["{{count}} helper call (title, memory, checks): {{usd}}", "{{count}} 次辅助调用（起标题、记忆、检查）：{{usd}}", "補助呼び出し {{count}} 回（タイトル、記憶、確認）：{{usd}}", "{{count}} llamada auxiliar (título, memoria, comprobaciones): {{usd}}", "{{count}} Hilfsaufruf (Titel, Gedächtnis, Prüfungen): {{usd}}", "{{count}} appel auxiliaire (titre, mémoire, vérifications) : {{usd}}"],
