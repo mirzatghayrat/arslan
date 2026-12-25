@@ -11,11 +11,11 @@ from server.services.shell_text import _normalize_command_for_detection, _separa
 # One piece of shell text outside double quotes (an escape, a single-quoted text, a comment, a here-document's `<<` and
 # its word, a character that means something, plain words), and one inside them or in a here-document's text.
 _SHELL_PIECE = re.compile(
-    r"""\\.|(?P<ansi>\$'(?:\\.|[^\\'])*')|(?P<single>'[^']*')|(?P<comment>(?<![^\s;&|()])\#[^\n]*)"""
-    r"""|(?<!<)<<(?P<tabs>-?)[ \t]*(?P<quote>['"\\]?)(?P<word>(?<=['"])[^'"\n]+|[^\s;&|()<>'"`\\]+)['"]?|\$\(|[^\\'"`$()\#<;&|\n]+|.""", re.S)
+    r"""\\.|(?P<ansi>\$'(?:\\.|[^\\'])*')|(?P<single>'[^']*')|(?P<comment>(?<![^ \t\n;&|()<>])\#[^\n]*)"""
+    r"""|(?<!<)<<(?P<tabs>-?)[ \t]*(?P<quote>['"\\]?)(?P<word>(?<=['"])[^'"\n]+|[^\s;&|()<>'"`\\]+)['"]?|\$[({]|[^\\'"`$(){}\#<;&|\n]+|.""", re.S)
 _QUOTED_PIECE = re.compile(r"""\\.|\$\(|[^"\\$`]+|.""", re.S)
 #: What closes each thing that opens.
-_CLOSES = {'"': '"', "(": ")", "$(": ")", "`": "`"}
+_CLOSES = {'"': '"', "(": ")", "$(": ")", "`": "`", "${": "}"}
 #: Programs that take a text as data, never as code. An allowlist: with any other, the text stays in the copy.
 _TAKES_TEXT = frozenset({"cat", "tee", "echo", "printf", "read", "grep", "egrep", "fgrep", "wc", "head", "tail", "cut", "tr",
                          "jq", "git", "gh", "ls", "chmod", "cp", "mv", "rm", "open"})
@@ -55,8 +55,9 @@ def without_data(command: str) -> str:
     It is used for nothing else, so what it leaves out is missed as before. Out go comments, and what a program takes as
     data (`_TAKES_TEXT`): a here-document, a quoted text with a line break, the backticks in one. What a substitution
     runs goes on a line of its own, `$X` in its place, so nothing is nested. One pass that knows quoting."""
-    def opened(kind: str, start: int) -> SimpleNamespace:
-        return SimpleNamespace(kind=kind, start=start, out=[], waiting=[])     # start: of the command read now
+    def opened(kind: str, start: int, word: bool = False, letters: bool = False) -> SimpleNamespace:
+        # start: of the command read now; word: it is a part of a word; letters: a # in it is one (`${…}`, `((…))`)
+        return SimpleNamespace(kind=kind, start=start, word=word, letters=letters, out=[], waiting=[])
 
     def close(depth: int) -> None:
         while len(frames) > depth:
@@ -71,9 +72,11 @@ def without_data(command: str) -> str:
                 text = '""' if re.search(r"\\`|\n", text) and _takes_text(command, done.start) else f'"{text}"'
             elif done.kind == "(":
                 text = f"({text})"
+            elif done.kind == "${":
+                text = "${" + text + "}"
             frames[-1].out.append(text if done.kind not in ("<<", "run") else "")
 
-    frames, runs, bodies, i = [opened("", 0)], [], [], 0
+    frames, runs, bodies, i, in_word = [opened("", 0)], [], [], 0, -1       # in_word: a # there is a letter
     while bodies or i < len(command):
         depth, end, after = bodies[-1] if bodies else (0, len(command), 0)
         if i >= end:                    # a here-document's end
@@ -99,12 +102,24 @@ def without_data(command: str) -> str:
             continue
         quoted = now.kind in ('"', "<<")
         piece = (_QUOTED_PIECE if quoted else _SHELL_PIECE).match(command, i, end)
-        text, i = piece.group(), piece.end()
+        at, text, i = i, piece.group(), piece.end()
+        if not quoted and piece["comment"]:
+            if at == in_word or now.letters or "=~" in command and command[at - 1:at] in ("(", "|", ")"):      # `[[ $l =~ ^(#|$) ]]`
+                now.out.append("#")
+                i = at + 1
+                continue
+            if any(frame.kind == "`" for frame in frames) and (ends := re.search(r"(?<!\\)`", text)):    # its text ends there first
+                i = at + ends.start()
+        elif not quoted and text[0] == "\\" and (text != "\\\n" or at == in_word or at and command[at - 1] not in " \t\n;&|()<>"):
+            in_word = i                 # after `\ `, or a line joined inside a word
         if text == _CLOSES.get(now.kind):
             close(len(frames) - 1)
+            in_word = i if now.word else in_word
             continue
-        if text in ("$(", "`") or text in ('"', "(") and not quoted:
-            frames.append(opened(text, now.start if text == '"' or command[i - 2:i] == "<(" else i))    # `bash <(cat …)`
+        if text in ("$(", "`") or text in ('"', "(", "${") and not quoted and (text != "(" or now.kind != "${"):
+            frames.append(opened(text, now.start if text in ('"', "${") or command[i - 2:i] == "<(" else i,     # `bash <(cat …)`
+                                 text in ("$(", "`", "${") or text == "(" and i > 1 and command[i - 2] in "<>=",
+                                 text == "${" or text == "(" and (now.letters or i > 1 and command[i - 2] == "(")))
             continue
         if not quoted and piece["ansi"]:   # `$'don\'t'`: a plain text, its escaped quote out
             text = re.sub(r"\\(.)", lambda m: "" if m[1] == "'" else m[0], text[1:], flags=re.S)
