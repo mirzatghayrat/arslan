@@ -1,6 +1,6 @@
 """v0.1.69: a card's row in the ledger says whether the card came only because the turn or its conversation had read
-outside content (`permissions.MARK_KEY`): yes, no, or nothing where that isn't known. It is the same judgement that opens
-the card, made again without the mark, and a record only: the card is the same with it."""
+outside content (`permissions.MARK_KEY`): yes, no, or nothing where that isn't known. It is said where
+the card is opened, and a record only: the card is the same with it."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -70,6 +70,15 @@ async def test_an_address_after_outside_content_asks_only_by_the_mark(execution_
     with _clean("c2"), permissions.asking_with(_Asker(approve=False)):
         assert await net_policy.preflight("curl http://93.184.216.34/", "c2") == {}
     assert await _rows(execution_db) == [True]
+
+
+async def test_every_name_outside_content_gave_comes_with_the_mark():
+    """What makes a site `outside_only` can't be there without what the flag means: a site, and a shared one's name."""
+    for name, held in (("a.example", net_policy._outside), ("s3.us-east-1.amazonaws.com", net_policy._shared)):
+        with _clean("c9"):
+            untrusted.mark_external(f"see https://{name}/x")
+        assert name in held["c9"] and net_policy.outside_seen("c9")
+        net_policy._outside.clear(), net_policy._shared.clear()
 
 
 async def test_from_a_command_arslan_cant_read_the_site_would_ask_in_a_clean_turn_too(execution_db):

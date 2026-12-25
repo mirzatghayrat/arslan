@@ -2,6 +2,8 @@
 that did, and whether at a web port. A record only: every verdict is the same with it."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from server.services import net_policy, permission_store
@@ -100,19 +102,24 @@ async def test_a_name_that_is_no_host_is_not_kept(host):
     run = await net_policy.start_run("zz")
     net_policy.note_reached(run, host, 443, net_policy.UNKNOWN)
     net_policy.end_run(run)
-    assert net_policy.record_of([run.opened]) == [{"by": "unknown", "web": True}]
+    assert net_policy.record_of([run.opened]) == [{"more": 1, "by": "unknown", "web": True}]
 
 
 async def test_a_program_that_opens_any_number_of_sites_leaves_a_bounded_record():
+    """50 names, those nobody had approved first, and how many the others were for each reason and kind of port."""
     run = await net_policy.start_run("zz")
-    first = [f"s{n:04}.example" for n in range(net_policy._OPENED_KEPT)]
-    for host in [*first, *(f"t{n:04}.example" for n in range(500)), *first]:
-        net_policy.note_reached(run, host, 443, net_policy.UNKNOWN)
-    net_policy.note_reached(run, "last.example", 8443, net_policy.FREE)                 # why and the port still are
+    for by, name, count in ((net_policy.FREE, "a", 30), (net_policy.UNKNOWN, "u", 40), (net_policy.HIS, "h", 30)):
+        for n in [*range(count), *range(count)]:
+            net_policy.note_reached(run, f"{name}{n:04}.example", 443, by)
+    net_policy.note_reached(run, "a..b", 8443, net_policy.HIS)
     net_policy.end_run(run)
-    kept = net_policy.record_of([run.opened])
-    assert [entry["site"] for entry in kept if "site" in entry] == first
-    assert [entry for entry in kept if "site" not in entry] == [{"by": "free", "web": False}, {"by": "unknown", "web": True}]
+    kept = net_policy.record_of([run.opened, set(run.opened)])
+    named = [entry["site"] for entry in kept if "site" in entry]
+    assert named == [*(f"a{n:04}.example" for n in range(10)), *(f"u{n:04}.example" for n in range(40))]
+    assert [entry for entry in kept if "site" not in entry] == [
+        {"more": 20, "by": "free", "web": True}, {"more": 1, "by": "his", "web": False}, {"more": 30, "by": "his", "web": True}]
+    long = {(f"{'x' * 60}.{'y' * 60}.{'z' * 60}.{n:060}.example", net_policy.UNKNOWN, True) for n in range(5_000)}
+    assert len(json.dumps(net_policy.record_of([long]))) < 20_000
 
 
 def test_what_is_not_known_has_no_key():

@@ -67,6 +67,7 @@ import json
 import re
 import secrets
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import resources
@@ -683,22 +684,12 @@ def _by(verdict: str) -> str | None:
     return UNKNOWN if verdict == "unknown" else None
 
 
-def _unapproved(name: str | None, conversation_id: str | None, *, turn_seen: bool = False, marked: bool = True) -> str:
-    """What `name`, which nothing allows, is here: `outside_only` or `unknown`. `marked` False: the same without the
-    mark, as in a turn and a conversation that had read no outside content, which would have named no site either."""
-    if not marked:
-        return "unknown"
+def _unapproved(name: str | None, conversation_id: str | None, *, turn_seen: bool = False) -> str:
+    """What `name`, which nothing allows, is here: `outside_only` or `unknown`."""
     if _address_like(name):
         return "outside_only" if turn_seen or outside_seen(conversation_id) else "unknown"
     key = conversation_id or ""
     return "outside_only" if _covers(_outside.get(key, ()), name) or name in _shared.get(key, ()) else "unknown"
-
-
-def _mark_only(host: str, conversation_id: str | None, *, unread: bool) -> bool:
-    """v0.1.69 (`permissions.Request.mark_only`): for a host a card is about to ask about, whether none would come
-    without the mark. What allowed nothing before (the lists, the user's words) reads no mark, so only the rest of the
-    judgement is made again; from a command Arslan can't read an `unknown` site is refused too (`admits`)."""
-    return not unread and _unapproved(normalize(host), conversation_id, marked=False) == "unknown"
 
 
 # ── the runs the proxy serves ────────────────────────────────────────────────
@@ -737,10 +728,10 @@ class Run:
     #: sandbox the proxy is the way out to the internet, so this is what the command reached through it; loopback
     #: stays open, so a local forwarder isn't in it (`untrusted.from_the_web` reads the command's text for that).
     reached: set[str] = field(default_factory=set)
-    #: v0.1.69: the same connections, for the record on the command's step (`record_of`): (the site, why it was let
-    #: through (`FREE` and the rest), whether at a web port), each once. None: not known, or for a site a name that
-    #: isn't kept. Nothing decides by it.
-    opened: set[tuple[str | None, str | None, bool | None]] = field(default_factory=set)
+    #: v0.1.69: the same connections, for the record on the command's step (`record_of`): (the site as in `reached`, why
+    #: it was let through (`FREE` and the rest), whether at a web port), each once. None: not known. Nothing decides by
+    #: it.
+    opened: set[tuple[str, str | None, bool | None]] = field(default_factory=set)
 
 
 _runs: dict[str, Run] = {}
@@ -781,27 +772,34 @@ def end_run(run: Run | None) -> None:
             connection.cancel()
 
 
-#: How many of a command's sites its step's record keeps by name: a program can open any number.
-_OPENED_KEPT = 1000
+#: How many of a command's sites its step's record keeps by name: a program can open any number, and a run's page is
+#: sent its steps' records whole.
+_OPENED_KEPT = 50
 WEB_PORTS = frozenset({80, 443})
 
 
 def note_reached(run: Run, host: str, port: int | None = None, by: str | None = None) -> None:
     """beta.4 (item 7): the proxy opened a connection to `host` for `run` (`Run.reached`). `port`, `by`: for the record
-    (`Run.opened`). The program chooses the name, so the record keeps only one that reads as a host (`normalize`: 253
-    characters at most, of letters, digits, `-`, `_` and dots, or an address), and no more than `_OPENED_KEPT` of them;
-    for any other it keeps why and the port alone."""
-    name = normalize(host)
-    run.reached.add(name or host.lower())
-    entry = (name, by, None if port is None else port in WEB_PORTS)
-    run.opened.add(entry if entry in run.opened or len(run.opened) < _OPENED_KEPT else (None, *entry[1:]))
+    (`Run.opened`)."""
+    name = normalize(host) or host.lower()
+    run.reached.add(name)
+    run.opened.add((name, by, None if port is None else port in WEB_PORTS))
 
 
 def record_of(records) -> list[dict]:
     """What a step keeps of the sites its command reached, by the records of its runs (`Run.opened`): each site once for
-    each reason and kind of port, and no key where something isn't known."""
-    return [{key: value for key, value in zip(("site", "by", "web"), entry, strict=True) if value is not None}
-            for entry in sorted(set().union(*records), key=lambda entry: tuple(map(str, entry)))]
+    each reason and kind of port, and no key where something isn't known. The program chooses the name, so only one that
+    reads as a host is kept (`normalize`: 253 characters at most, of letters, digits, `-`, `_` and dots, or an address),
+    and `_OPENED_KEPT` of them, those nobody had approved first; of the others, for each reason and kind of port, how
+    many they were (`more`)."""
+    opened = set().union(*records)
+    named = sorted((entry for entry in opened if normalize(entry[0]) == entry[0]),
+                   key=lambda entry: (entry[1] != UNKNOWN, *map(str, entry)))[:_OPENED_KEPT]
+    others = Counter(entry[1:] for entry in opened.difference(named))
+    kept = [("site", *entry) for entry in sorted(named, key=lambda entry: tuple(map(str, entry)))] + [
+        ("more", count, *why) for why, count in sorted(others.items(), key=lambda item: tuple(map(str, item[0])))]
+    return [{key: value for key, value in ((which, what), ("by", by), ("web", web)) if value is not None}
+            for which, what, by, web in kept]
 
 
 #: One for each command Arslan can't read that has network, in any conversation, from when Arslan's ports are about to be
@@ -1144,9 +1142,11 @@ async def _card(sites: list[str], command: str, context, *, before: bool = False
     from server.services import card_purpose, permissions
     lang, names = await card_purpose.language(), ", ".join(sites)
     sub = _in_sub_session()
+    # Without the mark a site nothing allows is `unknown` (`_unapproved`), which only a command Arslan can't read is
+    # refused (`admits`), so for any other this card comes by the mark alone.
+    mark = not unread if judged else None
     return await permissions.decide_many([request(site, command, before=before, lang=lang, unread=unread, sub=sub,
-                                                  mark_only=_mark_only(site, context.conversation_id, unread=unread)
-                                                  if judged else None) for site in sites],
+                                                  mark_only=mark) for site in sites],
                                          context, title=card_purpose.heading("netConnect", lang, host=names),
                                          model_title=card_purpose.heading("netConnect", "en", host=names))
 

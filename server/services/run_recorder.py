@@ -59,7 +59,8 @@ def shown_text(events) -> str:
 
 
 def _sites(records: list[set] | None) -> dict:
-    """The sites a command reached, whole (`run_trace.note_net`): none is an answer too, no record at all isn't."""
+    """The sites a command reached (`run_trace.note_net`, `net_policy.record_of`): none is an answer too, no
+    record at all isn't."""
     from server.services import net_policy
     return {"net_reached": net_policy.record_of(records)} if records else {}
 

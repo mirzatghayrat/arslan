@@ -1,4 +1,4 @@
-"""v0.1.69: the sites a command reached, by the record of Arslan's proxy, are whole on its step (`net_reached`), however
+"""v0.1.69: the sites a command reached, by the record of Arslan's proxy, are all counted on its step (`net_reached`), however
 long its output, and also where the command outlives its call or its turn or is stopped. A record for counting only: the
 model isn't given it, the retention sweep takes it with the step's full texts, and an erase takes it for good."""
 from __future__ import annotations
@@ -20,6 +20,8 @@ from tests.server.test_slow_commands import Model, quick, through_the_proxy, tur
 from tests.server.test_slow_commands_reply import frames, reply  # noqa: F401 — a fixture
 
 SITES = [f"site{n:03}.example" for n in range(200)]
+#: What a step keeps of them.
+KEPT = [*({"site": site} for site in SITES[:net_policy._OPENED_KEPT]), {"more": len(SITES) - net_policy._OPENED_KEPT}]
 
 
 async def steps() -> list[RunStep]:
@@ -51,7 +53,7 @@ async def test_every_site_is_on_the_step_though_its_output_is_cut(frames, reachi
     model = Model([("run_command", {"command": "yes | head -c 9000"})])
     await reply(model)
     [step] = await steps()
-    assert [entry["site"] for entry in step.detail["net_reached"]] == SITES
+    assert step.detail["net_reached"] == KEPT
     assert len(step.detail["result_raw"]) == RUN_RAW_CAP and SITES[-1] not in step.detail["result_raw"]
     assert "net_reached" not in step.ref and SITES[0] not in str(model.requests)       # the model is told nothing of it
 
@@ -146,7 +148,7 @@ async def test_the_sweep_and_an_erase_take_it(frames, reaching, monkeypatch):  #
         await db.commit()
     await run_redact.sweep(30)
     swept, kept = await steps()
-    assert "net_reached" not in swept.detail and swept.detail["exit_code"] == 0 and len(kept.detail["net_reached"]) == len(SITES)
+    assert "net_reached" not in swept.detail and swept.detail["exit_code"] == 0 and kept.detail["net_reached"] == KEPT
     await run_redact.redact_run(new.run_id)
     assert SITES[0] not in json.dumps([[step.ref, step.detail] for step in await steps()])
 
