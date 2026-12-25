@@ -307,7 +307,8 @@ def prepare_upgrade_backup(conn) -> None:
     """Called before create_all AND defensively by apply_pending. Read-only first.
 
     Connection-scoped marker covers a single boot connection (fresh databases
-    must not become apparent upgrades after create_all). No provider/config read.
+    must not become apparent upgrades after create_all). No provider/config read; of the
+    settings only the version that ran last, for the backup's name.
     """
     assert_supported_schema(conn)
     tables = sa.inspect(conn).get_table_names()
@@ -324,7 +325,7 @@ def prepare_upgrade_backup(conn) -> None:
         rows = conn.execute(sa.text("PRAGMA database_list")).all()
         filename = next((row[2] for row in rows if row[1] == "main"), "")
         if filename and Path(filename).is_file():
-            upgrade_backup.create(Path(filename), max(applied, default="legacy"), head())
+            upgrade_backup.create(Path(filename), max(applied, default="legacy"), head(), upgrade_backup.ran_last(conn))
     conn.info["upgrade_backup_prepared"] = marker
 
 

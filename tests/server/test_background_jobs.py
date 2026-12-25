@@ -13,10 +13,10 @@ from sqlalchemy import select
 
 from arslan.execution_budget import current as current_budget
 from arslan.models import LLMResponse
-from server.db.models import ArslanMessage, CompanionTask, RunStep
+from server.db.models import AppEvent, ArslanMessage, CompanionTask, RunStep
 from server.orchestrator import tool_loop
 from server.registry.task_tools import StartBackgroundWorkExecutor
-from server.services import (approvals, background_jobs, permissions, desktop_status, personal_context as pc, run_process,
+from server.services import (app_events, approvals, background_jobs, permissions, desktop_status, personal_context as pc, run_process,
                              run_registry, runtime_messages,
                              task_context, task_service)
 
@@ -1184,3 +1184,159 @@ async def test_a_forget_that_raises_changes_nothing_about_how_a_job_ends(executi
     assert job.phase == "finished" and job.outcome == ending
     assert any(f["type"] == "job_spoken" and f["job_id"] == job.job_id for f in frames)
     assert "task grants not forgotten" in caplog.text
+
+
+# ------------------------------------------------------------------ stopped after its work ended
+
+@pytest.fixture
+async def recorded(execution_db):
+    """The app's records are written, as while a server runs."""
+    await app_events.start()
+    yield
+    await app_events._reset_for_tests()
+
+
+async def _job_events(execution_db, job) -> list[str]:
+    await app_events.submit(lambda db: asyncio.sleep(0))           # everything in line until now is written
+    async with execution_db() as db:
+        rows = (await db.scalars(select(AppEvent).where(AppEvent.ref == job.job_id).order_by(AppEvent.id))).all()
+    return [f"{row.kind} {row.word or ''}".strip() for row in rows]
+
+
+async def _ends(execution_db, frames, job) -> dict:
+    """What says how the job ended, each as often as it was said."""
+    async with execution_db() as db:
+        posted = (await db.execute(select(ArslanMessage.content, ArslanMessage.job_outcome).where(
+            ArslanMessage.run_id.in_(job.runs)).order_by(ArslanMessage.id))).all()
+        row = await db.scalar(select(CompanionTask.phase).where(CompanionTask.id == job.job_id))
+    mine = [f for f in frames if f.get("job_id") == job.job_id]
+    assert await _job_events(execution_db, job) == ["job_queued", "job_started", f"job_ended {job.outcome}"]
+    return {"job": (job.phase, job.outcome, job in background_jobs.active()), "posted": [tuple(one) for one in posted], "task": row,
+            "finished": [f["outcome"] for f in mine if f["type"] == "job_update" and f["phase"] == "finished"],
+            "spoken": [f["outcome"] for f in mine if f["type"] == "job_spoken"]}
+
+
+@pytest.mark.parametrize("swallowed, stops, outcome", [(False, True, "stopped"), (True, True, "stopped"), (False, False, "done")],
+                         ids=["stopped", "stopped, and it comes out as no verdict", "the process ends"])
+async def test_a_job_cut_while_its_answer_is_judged_has_its_end_and_keeps_the_answer(execution_db, recorded, active, frames, monkeypatch,
+                                                                                     swallowed, stops, outcome):
+    from server.services import judgment
+    judging = asyncio.Event()
+
+    async def judge(*_args, **_kwargs):
+        judging.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            if not swallowed:
+                raise
+    monkeypatch.setattr(judgment, "judge", judge)
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: JobAdapter())
+    job = await background_jobs.start(CID, "Tidy my notes into a report", [], outside_seen=False)
+    await _wait(judging.is_set)
+    assert background_jobs.stop(CID, job.job_id) if stops else job.task.cancel()
+    await _wait(lambda: job.task.done())
+    assert await _ends(execution_db, frames, job) == {
+        "job": ("finished", outcome, False), "posted": [(f"Done: {PHRASE}", outcome)], "task": "succeeded",
+        "finished": [outcome], "spoken": [outcome]}
+    assert not background_jobs.stop(CID, job.job_id), "it has ended"
+
+
+async def test_a_job_stopped_while_its_answer_is_checked_was_not_done_and_posts_none(execution_db, recorded, active, frames, monkeypatch):
+    """Up to its row's end the job is at work: its card alone says that it was stopped."""
+    checking, checkpoint = asyncio.Event(), task_service.TaskRuntime.checkpoint
+
+    async def as_its_checks_begin(self, reason, **kwargs):
+        if reason == "attempt_output":
+            checking.set()
+            await asyncio.Event().wait()
+        await checkpoint(self, reason, **kwargs)
+    monkeypatch.setattr(task_service.TaskRuntime, "checkpoint", as_its_checks_begin)
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: JobAdapter())
+    job = await background_jobs.start(CID, "Tidy my notes into a report", [], outside_seen=False)
+    await _wait(checking.is_set)
+    assert background_jobs.stop(CID, job.job_id)
+    await _wait(lambda: job.task.done())
+    assert await _ends(execution_db, frames, job) == {
+        "job": ("finished", "stopped", False), "posted": [], "task": "cancelled", "finished": ["stopped"], "spoken": ["stopped"]}
+
+
+@pytest.mark.parametrize("answered", [False, True], ids=["while its card is open", "after its card was answered"])
+async def test_one_stop_ends_a_jobs_card_row_once_and_only_an_open_one(execution_db, recorded, active, frames, monkeypatch,
+                                                                       answered):
+    from server.db.models import ApprovalEvent
+    from server.orchestrator import arslan as arslan_mod
+    from server.services import judgment
+    judging = asyncio.Event()
+
+    async def body(conversation_id, goal, emit, confirmations):
+        await permissions.decide(permissions.Request(kind="app", target="com.apple.Notes", title="Use Notes?"),
+                                 permissions.Context(conversation_id=conversation_id, job_id=background_jobs._inside_job.get()))
+        return f"Done: {PHRASE}"
+
+    async def judge(*_args, **_kwargs):
+        judging.set()
+        await asyncio.Event().wait()
+
+    async def card_rows():
+        async with execution_db() as db:
+            return [(row.job_id, row.decision, row.decided_by) for row in (await db.scalars(select(ApprovalEvent))).all()]
+    monkeypatch.setattr(arslan_mod, "background_body", body)
+    monkeypatch.setattr(judgment, "judge", judge)
+    job = await background_jobs.start(CID, "Tidy my notes into a report", [], outside_seen=False)
+    shown = lambda: next((f for f in frames if f.get("type") == "propose_action"), None)  # noqa: E731
+    await _wait(shown)
+    if answered:
+        approvals.answer({"type": "confirm_action", "call_id": shown()["call_id"], "scope": "once"})
+        await _wait(judging.is_set)
+        before = await card_rows()
+    assert background_jobs.stop(CID, job.job_id)
+    await _wait(lambda: job.task.done())
+    assert (await _ends(execution_db, frames, job))["job"] == ("finished", "stopped", False)
+    assert await card_rows() == [(job.job_id, "allow", "user") if answered else (job.job_id, "stopped", "turn_stopped")]
+    assert not answered or before == await card_rows()
+
+
+async def test_wherever_a_stop_lands_after_the_work_the_job_ends_once_as_stopped(execution_db, recorded, active, frames, monkeypatch):
+    """The stop lands at the end of the n-th step after the task's row has its end, for every n until the job has its own."""
+    from server.services import judgment
+    from server.services.task_repository import TaskRepository
+    from tests.server.test_run_stopped_at_its_start import _Counted
+    finish, ended, loop, steps = TaskRepository.finish, [], asyncio.get_running_loop(), 0
+
+    async def finished(self, task_id, *args, **kwargs):
+        value = await finish(self, task_id, *args, **kwargs)
+        ended.append(task_id)
+        return value
+
+    async def judge(*_args, **_kwargs):
+        assert job.stopped_at is None, "nothing is judged after a stop"
+        await asyncio.sleep(0)
+
+    def stepped() -> None:
+        nonlocal steps
+        if ended and job.phase != "finished" and job.stopped_at is None:
+            steps += 1
+            if steps == step:
+                assert background_jobs.stop(CID, job.job_id)
+    monkeypatch.setattr(TaskRepository, "finish", finished)
+    monkeypatch.setattr(judgment, "judge", judge)
+    monkeypatch.setattr(tool_loop, "_get_adapter", lambda: JobAdapter())
+    seen = []
+    for step in range(1, 1000):
+        steps = 0
+        ended.clear()
+        loop.set_task_factory(lambda loop, coro, **kw: asyncio.Task(_Counted(coro, stepped), loop=loop, **kw))
+        try:
+            job = await background_jobs.start(CID, "Tidy my notes into a report", [], outside_seen=False)
+            await _wait(lambda: job.task.done())
+        finally:
+            loop.set_task_factory(None)
+        if job.stopped_at is None:
+            break
+        seen.append(await _ends(execution_db, frames, job))
+    assert [one["task"] for one in seen].count("succeeded") > 5, "no stop landed after the work"
+    for step, one in enumerate(seen, 1):
+        kept = [(f"Done: {PHRASE}", "stopped")] if one["task"] == "succeeded" else []
+        assert one == {"job": ("finished", "stopped", False), "posted": kept, "task": one["task"], "finished": ["stopped"],
+                       "spoken": ["stopped"]}, f"stopped at step {step}"

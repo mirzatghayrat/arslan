@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from server import secret_bootstrap
-from server.profile_paths import default_data_dir, resolve_data_dir
+from server.profile_paths import app_version, default_data_dir, resolve_data_dir
 
 
 def _default_data_dir() -> Path:
@@ -42,24 +42,8 @@ def _resolve_data_dir() -> Path:
 
 
 def _app_version() -> str:
-    """The version this backend reports (D2, 0.1.55).
-
-    The packaged app passes its own bundle version (``ARSLAN_APP_VERSION``, set by
-    the desktop shell from tauri.conf.json at build time), so the sidecar can never
-    disagree with the app around it. A source checkout has no bundle: it reports the
-    last released version from tauri.conf.json with ``-dev``, which is the honest
-    answer for "work after that release". Before 0.1.55 this was a hard-coded
-    "0.1.0", and Arslan told users it was an old version.
-    """
-    explicit = os.environ.get("ARSLAN_APP_VERSION", "").strip()
-    if explicit:
-        return explicit
-    conf = Path(__file__).resolve().parent.parent / "desktop" / "src-tauri" / "tauri.conf.json"
-    try:
-        import json
-        return str(json.loads(conf.read_text())["version"]) + "-dev"
-    except (OSError, ValueError, KeyError):
-        return "unknown"
+    """The version this backend reports, as everything after the boot asks for it (`profile_paths.app_version`)."""
+    return app_version(Path(__file__).resolve().parent.parent)
 
 
 def data_dir() -> Path:
