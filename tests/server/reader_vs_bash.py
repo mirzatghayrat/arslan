@@ -44,7 +44,7 @@ import time
 PROGRAMS = "a b c echo cat mark printf env nice nohup command test bash sh cd pushd popd sed".split()
 PLACES = ("w/s/t", "w/t", "h/s")          # in a text's own folder: w is the work folder, h is home
 ODD_NAMES = ["p", "p;w MADE", "[", "a", "b", "~", "~+", "x=~", "p q", "-n", "-e", "*", "?", "[a]", "a=b", "x", "1p", "$d", "a\\b", ".h", "\u00e9", "\u4e2dp", "'", '"', "=", "a:b", "!", "#p"]
-DRIVER = "".join(f"{n}() {{ rec {n} \"$@\"; }}\n" for n in PROGRAMS if n not in ("bash", "sh", "cd", "pushd", "popd", "test")) + r"""
+DRIVER = "".join(f"{n}() {{ rec {n} \"$@\"; }}\n" for n in (*PROGRAMS, "git", "python3") if n not in ("bash", "sh", "cd", "pushd", "popd", "test")) + r"""
 rec() { builtin printf '%s\0' "C$(($# + 1))" "$PWD" "${@//$'\n'/<LINE>}" >&9; }
 no() { rec no "$@"; return 1; }
 test() { rec test "$@"; builtin test "$@"; }
@@ -65,7 +65,7 @@ while IFS= read -r -d '' d && IFS= read -r -d '' t; do
   builtin cd "$d/w" || exit 3
   OLDPWD=$HOME                           # else `cd -` leads into the folder of the text before
   err=$( { ulimit -t 2; set $GLOBS; eval "$t"; } 2>&1 >/dev/null </dev/null )
-  case "$err" in *"syntax error"*|*"unexpected EOF"*|*"unexpected end of file"*) builtin printf 'S\0' >&9 ;; esac
+  case "$err" in *"unexpected EOF"*|*"no closing"*) builtin printf 'O\0' >&9 ;; *"syntax error"*|*"unexpected end of file"*) builtin printf 'S\0' >&9 ;; esac
   n=$((n+1))
 done
 builtin printf 'Z\0' >&9
@@ -98,8 +98,8 @@ class Shell:
         return folder
 
     def run(self, texts):
-        """For each text by its number: the commands bash ran as (folder, words), whether it was a syntax error, the
-        files that appeared, and its folder."""
+        """For each text by its number: the commands bash ran as (folder, words), "S" for a syntax error or "O" where
+        something never closes, the files that appeared, and its folder."""
         folders = [self.folder() for _ in texts]
         env = {"PATH": self.base + "/nothing", "HOME": self.base, "x": "1", "GLOBS": "+f" if self.globs else "-f"}
         if self.lang != "none":
@@ -115,13 +115,13 @@ class Shell:
             w = data[i]
             if w[:1] == "T" and w[1:].isdigit():
                 n = int(w[1:])
-                got[n] = [[], False]
+                got[n] = [[], ""]
             elif w[:1] == "C" and w[1:].isdigit() and n is not None:
                 k = int(w[1:])
                 got[n][0].append((data[i + 1], tuple(w.replace(LINE, "\n") for w in data[i + 2:i + 1 + k])))
                 i += k
-            elif w == "S" and n is not None:
-                got[n][1] = True
+            elif w in ("S", "O") and n is not None:
+                got[n][1] = w
             elif w == "Z":
                 whole = i == len(data) - 1
             else:
@@ -456,6 +456,15 @@ def compare(read, texts, scratch, seconds=float("inf"), *, lang="en_US.UTF-8", g
                 count["of those fine for bash"] += 1
                 price[refused[n][1]].append(refused[n][0])
     return count, found, syntax, price
+
+
+def that_run(texts, words, scratch, batch=400):
+    """Those of the texts in which bash runs these words, without those it says a quote or a bracket in never closes."""
+    shell, texts = Shell(scratch), iter(texts)
+    while some := list(itertools.islice(texts, batch)):
+        for n, (ran, wrong, *_) in shell.run(some).items():
+            if wrong != "O" and any(command == words for _, command in ran):
+                yield some[n]
 
 
 def main():

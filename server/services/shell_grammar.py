@@ -666,7 +666,7 @@ class _Reader:
                 raise _NotUnderstood("its redirection has text after the -, which bash reads as a program")
             if op == ">&" and word.quoted and not re.fullmatch(r"\d+|[A-Za-z_./][\w./ +,:@%=-]*", word.text, re.A):
                 raise _NotUnderstood("its redirection to a quoted name after >& is expanded twice by bash")
-            if op != "<" and not (op in ("<&", ">&") and (word.text.isdigit() or word.text == "-")):
+            if op != "<" and not (op in ("<&", ">&") and re.fullmatch("-|[0-9]+", word.text)):
                 self.out.writes.append((word.text, tuple(sorted(self.here)) if self.out.folders_known else ()))
                 self.out.owners.append(-1)           # a simple command's own: `_simple` says which
                 self.out.effects.append(None)

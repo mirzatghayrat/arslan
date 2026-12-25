@@ -1940,6 +1940,15 @@ def assess(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: 
     return _assessed(command, cwd, outside)[0]
 
 
+def forbidden_by_its_text(command: str) -> bool:
+    """Whether a forbidden command is one by a text it only passes on: Arslan understands it, and the commands it runs and
+    the files they write, without that text, aren't forbidden. For a note to the model, never for a verdict."""
+    if "<<" not in command or len(command) > MAX_COMMAND_CHARS or (read := _parsed(command)).refused:
+        return False
+    steps = [*map(shlex.join, read.commands), *("> " + shlex.quote(name) for name, _ in read.writes)]
+    return assess("\n".join(steps)).level != "forbid"
+
+
 def _not_understood(text: str) -> str:
     """S2a-3 step 3 (design point 4): why shell_grammar's reader does not understand the command, or "". With no named
     rule, such a command is `unreadable`, so its card, the approvals, the Island and the risk grade all read one table.

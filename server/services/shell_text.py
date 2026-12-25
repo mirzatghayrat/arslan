@@ -253,7 +253,11 @@ def _blank_run_over_limit(command: str) -> bool:
 
 def _squeeze_blank_runs(command: str) -> str:
     """Each blank run as one blank, a newline if it held one, so no form read past the limit has a long run."""
-    return _BLANK_RUN.sub(lambda run: "\n" if "\n" in run.group() else " ", command)
+    def one(run: re.Match[str]) -> str:
+        blanks = run.group()
+        letter = blanks[-1] if command.startswith("#", run.end()) and blanks[-1] not in " \t\n" else ""     # as bash reads it
+        return ("\n" if "\n" in blanks else " " if blanks != letter else "") + letter
+    return _BLANK_RUN.sub(one, command)
 
 
 _BACKTICK_RUN = re.compile(r"``+")
@@ -537,7 +541,7 @@ def _execution_flag_findings(command: str):
     """The payloads program-bearing options carry: a shell's `-c` string and a read tool's program option
     (`sort --compress-program`, `rg --pre`, `ag --pager`, `man -P`)."""
     for segment in _iter_top_level_shell_segments(command):
-        for start, _, word in _iter_shell_command_word_spans(segment):
+        for start, _, word in _iter_shell_command_word_spans(segment, "esac" in command):     # cut from its esac
             executable_name = os.path.basename(_deobfuscate_shell_word_for_detection(word)).lower()
             if executable_name not in _SHELL_NAMES and executable_name not in _READ_TOOL_EXEC_FLAGS:
                 continue
@@ -561,6 +565,33 @@ def _skip_shell_whitespace(command: str, pos: int) -> int:
     return pos
 
 
+# Where a test may start, and the pieces after it: a quoted text, an escape, `$(`, `${`, what starts or ends an expression, other signs.
+_TEST = re.compile(r"(?<![^\s;&|(){}!`])\[\[(?=\s)")
+_TEST_PIECE = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\$'(?:[^'\\]|\\.)*'|\\.|\$[({]|\s(?:=~|\]\]|&&|\|\|)|[^\s'"\\$(){};]+|.""", re.S)
+
+
+def _in_expression(text: str, at: int) -> bool:
+    """Whether the # at `at` is a letter of a test's regular expression, `[[ $l =~ ^(#|$) ]]`: after a bracket or a bar in it,
+    and anywhere in its open brackets. Looks back a little only: a long text stays cheap."""
+    before = text[max(0, at - 200):at]
+    for test in _TEST.finditer(before) if "=~" in before else ():
+        inside, opens = False, []
+        for piece in _TEST_PIECE.findall(before, test.end()):
+            sign = piece[1:] if piece[0].isspace() else ""
+            if piece in ("'", '"') or sign == "]]" and not opens:
+                break                   # a quote still open: that was no test but a part of a text; or the test ended
+            if not opens and (sign or piece in (";", "\n")):
+                inside = sign == "=~"
+            elif inside and piece in ("(", "$(", "${") and (piece != "(" or opens[-1:] != ["${"]):        # a lone ( in ${…} is a letter
+                opens.append(piece)
+            elif opens and piece == ("}" if opens[-1] == "${" else ")"):
+                opens.pop()
+        else:
+            if inside and "$(" not in opens and (opens or before[-1] in "|)"):
+                return True
+    return False
+
+
 def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str = "",
                 brace: bool = False, stop_unterminated: bool = False, naive_backtick: bool = False,
                 comments: bool = False):
@@ -571,10 +602,12 @@ def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str
     n = len(text) if end is None else end
     quote: str | None = None
     i = start
+    fresh = True                                    # a # here starts a comment; a scan starts where a command does
+    opens: list[tuple[str, bool, bool]] = []        # what closes each open bracket; a # in it is a letter (`${…}`, `((…))`); a word's part
     while i < n:
         ch = text[i]
         kind, j = "char", i + 1
-        if comments and quote is None and _is_shell_comment_start(text, i):
+        if comments and quote is None and ch == "#" and fresh and not _in_expression(text, i):
             kind, j = "comment", text.find("\n", i, n)
             if j < 0:
                 j = n
@@ -597,6 +630,18 @@ def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str
                 yield ("subst", i, None, quote)
                 return
         yield (kind, i, j, quote)
+        if comments and quote is None and kind == "char":
+            before, word = text[i - 1:i], False
+            closer, letters, _ = opens[-1] if opens else ("", False, False)
+            if ch == "{" and before == "$":
+                opens.append(("}", True, True))
+            elif ch == "(" and (before == "$" or closer != "}"):        # a lone ( in ${…} is a letter
+                opens.append((")", before == "(" or letters and before != "$", before in ("$", "<", ">", "=")))
+            elif ch == closer:
+                word = opens.pop()[2]
+            fresh = ch in _BEFORE_COMMENT and not word and not (opens and opens[-1][1])
+        elif comments and not (kind == "esc" and text[i + 1] == "\n"):       # a joined line is as if it weren't there
+            fresh = False
         if kind == "quote":
             quote = None if quote else ch
         i = j
@@ -693,16 +738,19 @@ def _deobfuscate_shell_word_for_detection(word: str) -> str:
     return word
 
 
+_BEFORE_COMMENT = " \t\n;&|()<>"          # what bash takes for a blank or an operator; `\v` or U+00A0 is a letter to it
+
+
 def _is_shell_comment_start(command: str, index: int) -> bool:
-    return command[index] == "#" and (index == 0 or command[index - 1].isspace()
-                                      or command[index - 1] in ";&|()<>")
+    return command[index] == "#" and (index == 0 or command[index - 1] in _BEFORE_COMMENT)
 
 
 @functools.lru_cache(maxsize=32)        # the forms of a command repeat
-def _iter_shell_command_starts(command: str) -> tuple[int, ...]:
+def _iter_shell_command_starts(command: str, arms: bool = False) -> tuple[int, ...]:
     if _substitutions_over_limit(command):      # past it `too_complex` says it isn't read at all
         return ()
     starts = [0]
+    arms = arms or "esac" in command        # `a) git push ;;`: after a case pattern's bracket a command starts
 
     def scan(start: int, end: int) -> None:
         skip = -1
@@ -717,6 +765,8 @@ def _iter_shell_command_starts(command: str) -> tuple[int, ...]:
                 # `{` opens a group only as its own word: `${IFS}` and `-{delete,print}` stay one word.
                 if command[i] in "(;\n" or (command[i] == "{" and (i == 0 or command[i - 1].isspace()
                                                                    or command[i - 1] in "(;&|)")):
+                    starts.append(i + 1)
+                elif command[i] == ")" and arms:
                     starts.append(i + 1)
                 elif command[i] in "&|":
                     repeated = i + 1 < end and command[i + 1] == command[i]
@@ -783,10 +833,10 @@ def _mask_quoted_newlines_span(command: str, start: int, end: int) -> str:
 
 
 @functools.lru_cache(maxsize=32)        # the forms of a command repeat
-def _iter_shell_command_word_spans(command: str) -> tuple[tuple[int, int, str], ...]:
+def _iter_shell_command_word_spans(command: str, arms: bool = False) -> tuple[tuple[int, int, str], ...]:
     """The command-position words that may be executable names."""
     spans = []
-    for pos in _iter_shell_command_starts(command):
+    for pos in _iter_shell_command_starts(command, arms):
         wrapper, positionals = None, 0
         options, skip_arg = True, False
         while pos < len(command):
