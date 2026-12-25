@@ -74,7 +74,8 @@ model.
    how it went.
 6. **An unfinished command cannot be hidden.** If a reply is written while a command of that turn is still running, or
    after one was stopped by a limit, by the app or by the run's end, the app puts its own line under the reply, from
-   stored facts, naming the command. A command that ended by itself or that the model stopped gets no line. A command
+   stored facts, naming the command. A command that ended by itself, or that the model or the user (on the Background
+   page) stopped, gets no line: the message of its end names it, or the model's own wait was told (rule 4). A command
    is on record from its launch, not from its hand-back. When Arslan quits, its commands are stopped with it. After a
    crash, what is still found at the next start is stopped then, and what is no longer found is said to be just that:
    nobody saw it stop, and it may have finished or left something running. Either way the app says so once, in that

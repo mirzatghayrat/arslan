@@ -92,11 +92,15 @@ async def test_a_command_the_model_stopped_and_replaced_gets_no_line(frames, mon
     assert background_tasks.get("b1").state == "stopped" and await line() == []
 
 
-async def test_a_command_the_user_stopped_is_named(frames):
+async def test_a_command_the_user_stopped_on_the_background_page_is_named_once(frames, wired):  # noqa: F811
+    """By the message of its end, so the reply's own line goes."""
     await reply(Model([("run_command", {"command": "sleep 60"})]))
+    assert told(await line()) == [("sleep 60", "running", None)]
     await background_tasks.stop(background_tasks.get("b1"), by="user")
     await _ended("b1")
-    assert told(await line()) == [("sleep 60", "stopped", "user")]
+    assert await line() == [] and frames[-1]["commands"] == []
+    [(_, end)] = [row[:2] for row in wired["posted"]]
+    assert "sleep 60" in end and "the user stopped it" in end
 
 
 async def test_a_command_that_ends_while_the_steps_are_written_is_not_left_running(frames, monkeypatch):

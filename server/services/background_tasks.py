@@ -767,8 +767,9 @@ def to_background(task: Task, *, moved: bool) -> None:
 
 def fact(task: Task) -> dict | None:
     """Rule 6: what the line under its turn's reply is drawn from, kept on the step that started it (`RunStep.ref`).
-    None once nothing is unfinished: it ended by itself, the model stopped it, or its run's details were erased."""
-    if task.erased or task.state == "exited" or task.stopped_by == "model":
+    None once nothing is unfinished: it ended by itself, the model or the user stopped that one command (the message of
+    its end names it, or the model's own `wait` was told), or its run's details were erased."""
+    if task.erased or task.state == "exited" or task.stopped_by in ("model", "user"):
         return None
     return {"id": task.id, "command": task.summary, "state": "running" if task.state in ACTIVE else task.state,
             "stopped_by": task.stopped_by, "exit_code": None, "started": task.started, "ran_s": task.ran_s,
