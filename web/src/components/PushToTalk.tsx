@@ -17,6 +17,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Mic, Loader2 } from 'lucide-react';
 import { parseLine, errorMessage } from '../lib/voiceLine';
+import { shellAvailable, startListening, stopListening, subscribeListening } from '../lib/shell';
 export { parseLine, errorMessage };   // push-to-talk.test.ts imports them from here
 
 export interface PushToTalkProps {
@@ -42,76 +43,85 @@ export default function PushToTalk({
   const [held, setHeld] = useState(false);
   const [arming, setArming] = useState(false);
   const holdingRef = useRef(false);
+  // The chat is drawn again with every word it shows. The subscription stays, and reads the newest of these.
+  const latest = useRef({ onPartial, onFinal, onError, t });
+  latest.current = { onPartial, onFinal, onError, t };
+  const lines = useRef<Promise<() => void> | null>(null);
+  /** Starts and stops reach the shell one after the other: a stop that overtook its start would leave the microphone open. */
+  const turn = useRef<Promise<void>>(Promise.resolve());
 
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let cancelled = false;
-    (async () => {
-      const tauri = (window as any).__TAURI__;
-      if (!tauri?.event?.listen) return;
-      const un = await tauri.event.listen('voice://line', (e: { payload: string }) => {
-        const line = parseLine(e.payload);
-        if (!line) return;
-        if (line.t === 'ready') setArming(false);
-        else if (line.t === 'partial') onPartial(line.text);
-        else if (line.t === 'final') {
-          setArming(false);
-          onFinal(line.text);
-        } else if (line.t === 'error') {
-          setArming(false);
-          setHeld(false);
-          holdingRef.current = false;
-          onError(errorMessage(line.code, line.msg, t));
-        }
-      });
-      if (cancelled) un();
-      else unlisten = un;
-    })();
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, [onPartial, onFinal, onError, t]);
+  const letGo = useCallback(() => {
+    holdingRef.current = false;
+    setHeld(false);
+    setArming(false);
+  }, []);
 
-  const press = useCallback(async () => {
+  const release = useCallback(() => {
+    if (!holdingRef.current) return;
+    letGo();
+    turn.current = turn.current.then(stopListening).catch(() => { /* the helper exits on its own when our stdin closes */ });
+  }, [letGo]);
+
+  const press = useCallback(() => {
     if (disabled || holdingRef.current) return;
     holdingRef.current = true;
     setHeld(true);
     setArming(true);
-    try {
-      await (window as any).__TAURI__?.core?.invoke('voice_start', { locale });
-    } catch (e) {
-      holdingRef.current = false;
-      setHeld(false);
-      setArming(false);
-      onError(String(e));
-    }
-  }, [disabled, locale, onError]);
+    turn.current = turn.current.then(async () => {
+      try {
+        await lines.current;
+        if (holdingRef.current) await startListening(locale);
+      } catch (e) {
+        letGo();
+        latest.current.onError(String(e));
+      }
+    });
+  }, [disabled, locale, letGo]);
 
-  const release = useCallback(async () => {
-    if (!holdingRef.current) return;
-    holdingRef.current = false;
-    setHeld(false);
-    try {
-      await (window as any).__TAURI__?.core?.invoke('voice_stop');
-    } catch {
-      /* the helper exits on its own when our stdin closes */
-    }
-  }, []);
+  const inApp = shellAvailable();
+  useEffect(() => {
+    if (!inApp) return;
+    const mine = subscribeListening((raw) => {
+      const line = parseLine(raw);
+      const now = latest.current;
+      if (!line) return;
+      if (line.t === 'ready') setArming(false);
+      else if (line.t === 'partial') now.onPartial(line.text);
+      else if (line.t === 'final') {
+        setArming(false);
+        if (line.text) now.onFinal(line.text);       // empty: he let go before a word, and his draft stays
+      } else if (line.t === 'error') {
+        release();                                   // the line may be from the helper of the hold before this one
+        now.onError(errorMessage(line.code, line.msg, now.t));
+      }
+    });
+    lines.current = mine;
+    mine.catch(() => { /* `press` says so */ });
+    return () => {
+      release();
+      mine.then((un) => un(), () => {});
+    };
+  }, [inApp, release]);
 
   // Releasing outside the button still counts as letting go, otherwise the
-  // microphone stays open when the pointer drifts off while speaking.
+  // microphone stays open when the pointer drifts off while speaking. So does a
+  // window that is hidden or loads its page again.
   useEffect(() => {
     if (!held) return;
-    const up = () => void release();
-    window.addEventListener('mouseup', up);
-    window.addEventListener('blur', up);
+    const hidden = () => { if (document.visibilityState === 'hidden') release(); };
+    window.addEventListener('mouseup', release);
+    window.addEventListener('blur', release);
+    window.addEventListener('pagehide', release);
+    document.addEventListener('visibilitychange', hidden);
     return () => {
-      window.removeEventListener('mouseup', up);
-      window.removeEventListener('blur', up);
+      window.removeEventListener('mouseup', release);
+      window.removeEventListener('blur', release);
+      window.removeEventListener('pagehide', release);
+      document.removeEventListener('visibilitychange', hidden);
     };
   }, [held, release]);
 
+  if (!inApp) return null;                           // a plain browser has no helper to listen with
   return (
     <button
       type="button"
@@ -120,8 +130,8 @@ export default function PushToTalk({
       aria-label={t('voice.holdToTalk')}
       title={`${t('voice.holdToTalk')} · ${locale}`}
       disabled={disabled}
-      onMouseDown={() => void press()}
-      onMouseUp={() => void release()}
+      onMouseDown={press}
+      onMouseUp={release}
       className={[
         'flex items-center gap-1 px-2.5 py-1 rounded-full border text-[10px] font-mono transition-colors select-none',
         held
