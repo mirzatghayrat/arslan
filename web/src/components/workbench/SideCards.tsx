@@ -53,7 +53,7 @@ export default function SideCards({ cards, expired, keys, answer, expire, dismis
   };
   return (
     <AnswerGuardScope value={guard}>
-      {cards.length > 0 && <p data-testid="side-waiting" className="m-0 flex items-center gap-2 text-[13px] text-ask">
+      {cards.length > 0 && <p data-testid="side-waiting" className="m-0 flex items-center gap-2 text-[13px] text-info-strong">
         <DotMark mark="wait" size={20} />{t("process.ra_waiting")}</p>}
       <PlacedCards endExtra={null} cards={cards.map((c, i) => ({
         key: `act:${c.callId}`, callId: c.callId, seq: i, keys: keys && i === 0,

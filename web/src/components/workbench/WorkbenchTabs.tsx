@@ -59,7 +59,7 @@ export function useTabs({ page, running, extras, files, reader, sides, on }: {
         close: { label: closeOf(name), run: () => on.closeFile(key) } }; }),
     // One that waits on the person says so, and moves (as in the main chat).
     ...sides.map(({ id, label, waiting }) => ({ id, name: label, on: page === id, show: () => on.side(id),
-      icon: waiting ? <DotMark mark="wait" size={16} className="text-ask" testId="workbench-side-waiting" /> : <MessageCircle {...icon} />,
+      icon: waiting ? <DotMark mark="wait" size={16} className="text-info-strong" testId="workbench-side-waiting" /> : <MessageCircle {...icon} />,
       ...(waiting ? { label: `${label}: ${t("process.ra_waiting")}` } : {}),
       close: { label: t("sideChat.closeTab"), run: () => on.closeSide(id) } })),
   ];

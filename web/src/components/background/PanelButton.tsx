@@ -24,7 +24,7 @@ export default function PanelButton({ conversationId }: { conversationId: string
     onClick={() => { const panel = useWorkbench.getState(); if (asking) panel.openSide(conversationId, asking as SideTab); else if (moving) panel.show("progress"); else panel.toggle(); }}
     className={`flex h-7 w-8 items-center justify-center rounded-lg transition-colors ${
       open ? "bg-fill text-foreground" : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground"}`}>
-    {asking ? <DotMark mark="wait" size={18} className="text-ask" testId="workbench-toggle-waiting" />
+    {asking ? <DotMark mark="wait" size={18} className="text-info-strong" testId="workbench-toggle-waiting" />
       : moving ? <DotMark mark="think" size={18} className="text-foreground" testId="workbench-toggle-busy" /> : <PanelRight size={16} strokeWidth={1.6} aria-hidden />}
   </button>;
 }
