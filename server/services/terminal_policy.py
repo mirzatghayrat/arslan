@@ -76,8 +76,10 @@ _RAW_DISK = r"/dev/r?disk\d"
 # (rule, pattern, why, quote_masked): a positionless rule (no command word to anchor: a redirect,
 # a function definition) is matched with quoted prose masked out, so `echo "x > /dev/disk2"` is data.
 _FORBID = [
-    ("keychain-secrets", _POS + r"security\s+(?:[^\n]*\s)?(?:find-(?:generic|internet)-password[^\n]*\s-w\b|"
-                                r"find-(?:generic|internet)-password[^\n]*\s-g\b|dump-keychain|export\b)",
+    ("keychain-secrets", _POS + r"security\s+(?:[^\n]*\s)?(?:find-(?:generic|internet)-password[^\n]*\s-[wg]\b|"
+                                # options written together: `-ws NAME`; a letter that takes a value ends them (`-sw`)
+                                r"find-(?:generic|internet)-password[^\n;&|#]*\s(?-i:-h*[wg][wgh]*(?:[acCdDGjlpPrst]\S*)?)"
+                                r"(?=$|[\s;&|)`'\"<>])|dump-keychain|export\b)",
      "reads passwords out of the keychain", False),
     ("arslan-keys", r"(?:\.arslan/secret_key|\.arslan-updater\.key|arslan-signing-backup)",
      "touches Arslan's own key files", False),
@@ -938,6 +940,10 @@ def _options(args: tuple[str, ...], values: frozenset[str]):
                 yield option, value
 
 
+#: The find-…-password options that take a value, even one that looks like another option.
+_SECURITY_VALUES = frozenset("-" + letter for letter in "acCdDGjlpPrst")
+
+
 def _security_verb(args: tuple[str, ...]) -> tuple[str, ...]:
     return shell_grammar.security_operation(args)[0]
 
@@ -981,7 +987,7 @@ def _named_rules(words: tuple[str, ...]) -> set[str]:
         subcommand = operation[0].lower() if operation else ""
         add("keychain-secrets", subcommand in {"dump-keychain", "export"} or
             subcommand in {"find-generic-password", "find-internet-password"} and
-            any(w in {"-w", "-g"} for w in _security_flags(operation[1:])))
+            any(option in {"-w", "-g"} for option, _ in _options(operation[1:], _SECURITY_VALUES)))
         add("keychain-write", bool(re.fullmatch(r"(?:add-|delete-|set-)[\w-]+|import", subcommand)))
     if program in _DELETE_PROGRAMS:
         targets = _operands(args)
@@ -1049,21 +1055,6 @@ def _named_rules(words: tuple[str, ...]) -> set[str]:
                    "chmod", "chown", "chflags", "xattr", "dd", "sed", "perl", "ruby"}:
         add("protected-write", any(re.match(_PROTECTED_PATH, w.split("=", 1)[-1], re.I) for w in args))
     return found
-
-
-def _security_flags(args: tuple[str, ...]) -> tuple[str, ...]:
-    # These options consume a value, even when that value looks like another option.
-    flags = []
-    skip = False
-    for word in args:
-        if skip:
-            skip = False
-        elif word == "--":
-            break
-        elif word.startswith("-"):
-            flags.append(word)
-            skip = word in {"-a", "-s", "-c", "-C", "-D", "-j", "-l", "-r", "-p", "-P", "-t"}
-    return tuple(flags)
 
 
 def _api_writes(args: tuple[str, ...]) -> bool:
