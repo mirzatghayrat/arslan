@@ -235,6 +235,11 @@ def skips_phone(frame: dict) -> bool:
 CARD_FOLDER: ContextVar = ContextVar("card_folder", default=None)
 
 
+#: The butler's records (spec 2026-12-23, 3.1): called once this ask's card is on screen, its own or the one it joined,
+#: so its ledger row is there from then on (`permissions._card_row`). It only puts the write in line.
+ON_OPEN: ContextVar[Callable[[], None] | None] = ContextVar("card_on_open", default=None)
+
+
 def card_folder(frame: dict):
     """The folder `frame`'s command runs in, kept by its waiting card; None (the text alone) for any other frame."""
     pending = _pending.get(str(frame.get("call_id") or ""))
@@ -326,6 +331,8 @@ def open_card(conversation_id: str, frame: dict, *, broadcast: bool = True,
     A request identical to one still waiting in this conversation (the same `dedupe` key,
     0.1.61 §A4: parallel calls, a job and its window) opens no second card: the caller
     waits on the one already on screen, and gets that card back (with ITS call_id)."""
+    if (opened := ON_OPEN.get()) is not None:
+        opened()
     existing = joining(conversation_id, frame)
     if existing is not None:
         existing.waiters += 1                  # the same question, already on screen: one card

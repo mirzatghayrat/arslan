@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, select
 from server.auth import require_auth
 from server.db.session import get_session
 from server.db.models import (
+    AppEvent,
     ArslanMessage,
     ArslanSummary,
     ConversationEvent,
@@ -293,7 +294,8 @@ async def delete_conversation(
         res = await db.execute(
             delete(model).where(model.conversation_id.in_(ids)))
         deleted[model.__tablename__] = res.rowcount or 0
-    await db.execute(delete(MemoryRead).where(MemoryRead.conversation_id.in_(ids)))
+    for model in (MemoryRead, AppEvent):
+        await db.execute(delete(model).where(model.conversation_id.in_(ids)))
     await db.execute(delete(MemorySuppression).where(       # the digests of its undone words (turn_undo._keep_digests)
         MemorySuppression.source_kind == "undone_words", MemorySuppression.entry_id.in_(ids)))
     # Its runs stay (above), but not the paths of what they moved to the Trash (`trashed_items`).
