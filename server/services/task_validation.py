@@ -1,6 +1,7 @@
 """Task-owned deterministic evidence. Model prose cannot manufacture a verdict."""
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -125,7 +126,7 @@ def _file_saved_on_disk(rule, trace: list[dict], context: dict) -> tuple[str, st
         return "not_run", "file_target_unresolved", None, None
     named, guesses = _target_candidates(rule.target, trace, context)
     roots = list(context.get("roots") or [])
-    readable, missing, closed = [], False, file_reader._closed_ids()
+    readable, missing, closed = [], False, functools.cache(file_reader._closed_ids)     # read once, at the first in a root
     for candidate, is_named in [*((p, True) for p in named), *((p, False) for p in guesses)]:
         try:
             path, _root = file_reader.resolve(str(candidate), roots, closed)

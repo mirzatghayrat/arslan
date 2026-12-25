@@ -77,6 +77,8 @@ async def test_one_call_reads_the_closed_places_once(mac, looks, monkeypatch, tm
     assert count(lambda: task_validation._read_named("a.txt", [], job) == "open") == 1
     rule = type("Rule", (), {"target": "a.txt", "minimum": 1})
     assert count(lambda: task_validation._file_saved_on_disk(rule, [], job)) == 1
+    outside = type("Rule", (), {"target": str(tmp_path / "elsewhere.txt"), "minimum": 1})
+    assert count(lambda: task_validation._file_saved_on_disk(outside, [], job)) == 0       # in no root: nothing is looked at
     looks.clear()
     with execution_context.bind_run(1205):
         assert (await file_tools.AttachFileExecutor().execute({"path": file}))["ok"]

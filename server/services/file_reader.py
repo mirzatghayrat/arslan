@@ -24,6 +24,7 @@ import os
 import re
 import stat as _stat         # `stat` is this module's batch stat below
 import zipfile
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -96,8 +97,10 @@ def _below(path: Path, root: Path) -> Path:
     return path
 
 
-def resolve(raw: str, readable: list[Path], closed: set[tuple[int, int]] | None = None) -> tuple[Path, Path]:
-    """(path, its root) for a readable path, or NotReadable. `closed`: `_closed_ids`, from a caller that judges more with it."""
+def resolve(raw: str, readable: list[Path],
+            closed: set[tuple[int, int]] | Callable[[], set[tuple[int, int]]] | None = None) -> tuple[Path, Path]:
+    """(path, its root) for a readable path, or NotReadable. `closed`: `_closed_ids`, from a caller that judges more with
+    it, or what reads it, asked only once the path is inside a root: nothing is looked at for one that is in none."""
     text = (raw or "").strip()
     if not text or "\x00" in text:
         raise NotReadable("invalid_path")
@@ -115,7 +118,7 @@ def resolve(raw: str, readable: list[Path], closed: set[tuple[int, int]] | None 
     root = max(holding, key=lambda r: len(r.parts), default=None)
     if root is None:
         raise NotReadable("outside")
-    if _closed_below(resolved, root, _closed_ids() if closed is None else closed):
+    if _closed_below(resolved, root, (closed or _closed_ids)() if closed is None or callable(closed) else closed):
         refused = NotReadable("outside")
         refused.closed = resolved           # for a caller that names the place (attach_file: whose data it is)
         raise refused
