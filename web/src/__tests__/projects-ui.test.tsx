@@ -1,6 +1,6 @@
 /** 0.1.56 P2: the projects board, a new project, and a project's page. */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -157,9 +157,9 @@ const PLAN: Plan = {
   ],
 };
 
-function mountPage(onStart = vi.fn().mockResolvedValue(undefined), project: Project = PROJECT, materials: Material[] = []) {
+function mountPage(onStart = vi.fn().mockResolvedValue(undefined), project: Project = PROJECT, materials: Material[] = [], plan = PLAN) {
   vi.spyOn(companionApi, "projects").mockResolvedValue([project]);
-  vi.spyOn(projectsApi, "plan").mockResolvedValue(PLAN);
+  vi.spyOn(projectsApi, "plan").mockResolvedValue(plan);
   vi.spyOn(projectsApi, "events").mockResolvedValue([
     { id: "ev1", kind: "tick", actor: "arslan", payload: { text: "Art direction", evidence: { kind: "said", quote: "go with B" } }, outcome: null, created_at: "" },
     { id: "ev0", kind: "tick", actor: "arslan", payload: { text: "Old" }, outcome: "undone", created_at: "" },
@@ -458,5 +458,41 @@ describe("a changed plan, proposed (P3)", () => {
     vi.spyOn(projectsApi, "materials").mockResolvedValue([]);
     render(<ProjectPage projectId="p1" onBack={() => {}} onStart={async () => {}} onPlan={() => {}} onChanged={() => {}} />);
     expect(await screen.findByTestId("plan-proposal")).toBeInTheDocument();
+  });
+
+  it("a plan that has just come up on the page is not for the press or the click that was already on its way", async () => {
+    const decide = vi.spyOn(projectsApi, "decidePlan").mockResolvedValue(PLAN);
+    mountPage(undefined, PROJECT, [], { ...PLAN, plan_proposal: PROPOSAL });
+    await screen.findByTestId("plan-proposal");
+    fireEvent.click(screen.getByTestId("plan-proposal-take"));
+    fireEvent.keyDown(document.body, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(decide).not.toHaveBeenCalled();
+    await act(() => new Promise((done) => { setTimeout(done, 550); }));
+    fireEvent.click(screen.getByTestId("plan-proposal-take"));
+    expect(decide.mock.calls).toEqual([["p1", "pp1", true]]);
+    await screen.findByTestId("plan-proposal-decided");
+  });
+
+  it.each([["Enter", true], ["Escape", false]] as const)("%s twice on the page's Drop question answers it only, not the waiting plan behind it", async (key, takes) => {
+    mountPage(undefined, PROJECT, [], { ...PLAN, plan_proposal: PROPOSAL });
+    const stage = vi.spyOn(projectsApi, "stage").mockResolvedValue(PLAN);
+    const decide = vi.spyOn(projectsApi, "decidePlan").mockResolvedValue(PLAN);
+    await screen.findByTestId("plan-proposal");
+    const press = () => { (document.activeElement as HTMLElement | null)?.blur(); fireEvent.keyDown(document.body, { key, metaKey: key === "Enter" }); };
+    const wait = (ms: number) => act(() => new Promise((done) => { setTimeout(done, ms); }));
+    await wait(550);                         // past the hold it has when it comes up
+    fireEvent.click(screen.getByTestId("project-drop"));
+    await screen.findByTestId("confirm-action");
+    press();
+    await wait(120);
+    expect(screen.queryByTestId("confirm-action")).toBeNull();
+    press();
+    expect(decide).not.toHaveBeenCalled();
+    expect(stage).toHaveBeenCalledTimes(takes ? 1 : 0);
+    await wait(550);
+    press();                                 // past the hold it is the plan's
+    expect(decide.mock.calls).toEqual([["p1", "pp1", takes]]);
+    await screen.findByTestId("plan-proposal-decided");
   });
 });

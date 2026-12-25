@@ -35,7 +35,7 @@ import IslandMascot from "../island/IslandMascot";
 import type { Mood } from "../island/islandMachine";
 import "../island/mascot.css";
 import "./firstRun.css";
-import { useLayer } from "./kit";
+import { useDialogLayer } from "./kit";
 
 interface FirstRunWizardProps {
   llmProviders: ProviderOption[];
@@ -298,7 +298,7 @@ export default function FirstRunWizard({ llmProviders, onAdded, onClose, onLangu
 
   // 0.1.55: the top layer while it is shown, so no card underneath answers to keys.
   // Deliberately NOT closed by Esc: skipping setup is a choice made with the ×.
-  useLayer(true);
+  useDialogLayer(true);
 
   // ── the camera ──
   const narrow = stage.w < 980;
