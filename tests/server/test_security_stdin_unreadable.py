@@ -88,7 +88,7 @@ def test_stdin_is_unreadable(case, text):
 def test_argv_controls(spelling, tool, control, kind, operation):
     text = control + " " + operation
     result = tp.assess(text)
-    expected = "ask" if spelling == "absolute" else "forbid" if kind == "secret" else "ask" if kind == "write" else "run"
+    expected = "forbid" if kind == "secret" else "ask" if spelling == "absolute" or kind == "write" else "run"
     assert result.level == expected
     if kind in {"create", "unlock"}:
         assert tp.assess(text, outside=True).level == "ask"
@@ -114,7 +114,7 @@ def test_interactive_keeps_forbid_floor(spelling, tool, control, transport):
         text = tool + " '" + operation + "'"
     else:
         text = feed(tool, "security " + operation, "heredoc")
-    expected = "ask" if spelling == "absolute" and transport != "heredoc" else "forbid"
+    expected = "ask" if spelling == "absolute" and transport == "quoted" else "forbid"
     assert tp.assess(text).level == expected
     assert tp.assess(text, outside=True).level == expected
     assert tp.ask_rules(text) == ({tp.UNREADABLE} if expected == "ask" else set())

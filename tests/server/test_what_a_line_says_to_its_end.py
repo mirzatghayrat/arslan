@@ -1,5 +1,5 @@
-"""What a line says is read to its end: a redirection bash reads twice, a loop that changes folder, a command
-after an open quote, after a # that starts no comment, or in the arm of a `case`. Text only: nothing here is run."""
+"""What a line says is read to its end: a redirection bash reads twice, a loop that changes folder, a program written with
+its path, a command after an open quote, after a # that starts no comment, or in the arm of a `case`. Text only: nothing here is run."""
 import time
 
 import pytest
@@ -177,6 +177,24 @@ def test_a_loop_that_changes_folder_may_run_anywhere(loop):
 def test_a_loop_that_stays_is_read_as_before(loop):
     r = shell_grammar.read("cd a; " + loop)
     assert r.understood and r.folders[1] == ("", "a") and all(where == ("", "a") for _, where in r.writes)
+
+
+@pytest.mark.parametrize("program, rest, rule", [
+    ("/usr/bin/sudo", "ls", "sudo"), ("/usr/sbin/diskutil", "eraseDisk JHFS+ x disk9", "raw-disk"),
+    ("/bin/dd", "if=a of=/dev/disk9", "raw-disk"), ("/sbin/newfs_hfs", "/dev/disk9", "raw-disk"),
+    ("/sbin/shutdown", "-h now", "shutdown"), ("/sbin/reboot", "", "shutdown"), ("/bin/kill", "-9 -1", "kill-all"),
+    ("/usr/bin/security", "dump-keychain", "keychain-secrets")])
+@pytest.mark.parametrize("before", ["", "./build.sh && ", "echo a; "])
+def test_a_program_that_never_runs_is_refused_by_its_full_path(program, rest, rule, before):
+    for name in (program, program.rsplit("/", 1)[-1]):
+        verdict = tp.assess(f"{before}{name} {rest}")
+        assert (verdict.level, verdict.rule) == ("forbid", rule), name
+
+
+@pytest.mark.parametrize("line", ["./shutdown -h now", "./tools/sudo ls", "/usr/bin/sudoers x", "ls /usr/bin/sudo",
+                                  "/opt/tools/bin/reboot x", "/usr/sbin/diskutil list", "/bin/kill -9 123"])
+def test_another_program_or_a_harmless_use_is_not_refused(line):
+    assert tp.assess(line).level != "forbid"
 
 
 @pytest.mark.parametrize("line", ["vercel\necho hi", "cd web && vercel \nls", "URL=$(vercel)\necho $URL", "vc\nls",

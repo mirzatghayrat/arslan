@@ -75,8 +75,10 @@ _ROOTS = "|".join(f"/{name}(?:/\\*)?" for name in (
 _RAW_DISK = r"/dev/r?disk\d"
 # (rule, pattern, why, quote_masked): a positionless rule (no command word to anchor: a redirect,
 # a function definition) is matched with quoted prose masked out, so `echo "x > /dev/disk2"` is data.
+# A system program is refused by its full path as by its name; `rm` by its path asks (`delete-outside`).
+_SYSTEM = r"(?:(?:/usr)?/s?bin/)?"
 _FORBID = [
-    ("keychain-secrets", _POS + r"security\s+(?:[^\n]*\s)?(?:find-(?:generic|internet)-password[^\n]*\s-[wg]\b|"
+    ("keychain-secrets", _POS + _SYSTEM + r"security\s+(?:[^\n]*\s)?(?:find-(?:generic|internet)-password[^\n]*\s-[wg]\b|"
                                 # options written together: `-ws NAME`; a letter that takes a value ends them (`-sw`)
                                 r"find-(?:generic|internet)-password[^\n;&|#]*\s(?P<q>['\"]?)(?-i:-h*[wg][wgh]*(?:[acCdDGjlpPrst]\S*?)?)(?P=q)"
                                 r"(?=$|[\s;&|)`'\"<>])|dump-keychain|export\b)",
@@ -85,19 +87,19 @@ _FORBID = [
      "touches Arslan's own key files", False),
     # Arslan has no terminal to type an admin password into, and should not act as root:
     # a command that needs sudo is one to hand to the user.
-    ("sudo", r"(?:^|[\n;&|`(]|\$\()\s*sudo\b", "needs administrator rights; run it yourself", False),
+    ("sudo", r"(?:^|[\n;&|`(]|\$\()\s*" + _SYSTEM + r"sudo\b", "needs administrator rights; run it yourself", False),
     # Any root-anchored path that collapses to "/" ("/", "//", "/.", "/../..", a trailing glob), or
     # `rm -rf / *` (Hermes' rule, unchanged).
     ("wipe-root", _RM + _rm_path(r"/(?:(?:\.\.?)?/)*(?:\.\.?)?\**|/ \*"), "recursive delete of the whole disk", False),
     ("wipe-home", _RM + _rm_path(r"(?:~|\$\{?HOME\}?)(?:/?|/\*)?"), "recursive delete of your home folder", False),
     ("macos-roots", _RM + _rm_path(_ROOTS), "recursive delete of a macOS system folder", False),
-    ("raw-disk", _POS + r"(?:dd\b[^\n]*\bof=" + _RAW_DISK
+    ("raw-disk", _POS + _SYSTEM + r"(?:dd\b[^\n]*\bof=" + _RAW_DISK
                  + r"|diskutil\s+(?:erase\w*|zeroDisk|secureErase|randomDisk|partitionDisk|reformat)\b"
                  + r"|newfs_\w+)", "erases or overwrites a disk", False),
     ("raw-disk", r">\s*" + _RAW_DISK, "overwrites a disk", True),
     ("fork-bomb", r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", "a fork bomb (freezes the Mac)", True),
-    ("kill-all", _POS + r"kill\s+(?:-[^\s]+\s+)*-1\b", "kills every process", False),
-    ("shutdown", _POS + r"(?:shutdown|reboot|halt|poweroff)\b", "shuts down or restarts the Mac", False),
+    ("kill-all", _POS + _SYSTEM + r"kill\s+(?:-[^\s]+\s+)*-1\b", "kills every process", False),
+    ("shutdown", _POS + _SYSTEM + r"(?:shutdown|reboot|halt|poweroff)\b", "shuts down or restarts the Mac", False),
 ]
 
 # ── layer ②: this time only ──────────────────────────────────────────────────
