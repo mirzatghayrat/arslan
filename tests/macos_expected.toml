@@ -752,6 +752,12 @@ markers = 1
 cases = 1
 xfail = 0
 
+# v0.1.69: with the sandbox's start test still open, a command really runs in the sandbox.
+["server/test_sandbox_start_again.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # v0.1.69: a folder kept only in the cloud (a macOS file flag) is named and not opened.
 ["server/test_search_by_name.py"]
 markers = 1
@@ -760,11 +766,6 @@ xfail = 0
 
 # S2a-3 d: local measurement; CI prints the runner counts. Sixteen corpus families, eight file/path
 # families, observation controls and a plain pipeline. File scripts and program paths now read as not understood.
-["server/test_sandbox_start_again.py"]
-markers = 1
-cases = 1
-xfail = 0
-
 ["server/test_shell_grammar_differential.py"]
 markers = 5
 cases = 50

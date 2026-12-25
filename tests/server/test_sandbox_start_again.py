@@ -14,7 +14,7 @@ import pytest
 from server.orchestrator import command_gate, tool_loop
 from server.orchestrator.turn_state import ToolTurn
 from server.services import (background_tasks, checkpoints, command_confirm, command_sandbox, permission_store,
-                             permissions, root_pin, run_registry, run_temp, settings_service, terminal_exec)
+                             permissions, root_pin, run_registry, run_temp, settings_service, terminal_exec, workspace_paths)
 from tests.server.test_s5a_permission_modes import _set
 
 CONV = "c-start"
@@ -43,6 +43,8 @@ shift 2; exec "$@"
 """)
     exe.chmod(0o755)
     monkeypatch.setattr(command_sandbox, "_SANDBOX_EXEC", str(exe))
+    if sys.platform != "darwin":           # Linux's own answer stays: macOS's call for it isn't there
+        monkeypatch.setattr(workspace_paths, "name_on_disk", lambda path: None)
     monkeypatch.setattr(command_sandbox.sys, "platform", "darwin")
     command_sandbox._reset_for_tests()
     yield SimpleNamespace(folder=exe.parent, break_it=lambda: (exe.parent / "broken").touch(),
