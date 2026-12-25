@@ -156,9 +156,9 @@ async def test_the_command_runner_hands_the_mark_to_its_proxy_run(tmp_path, monk
     seen = []
     real = net_policy.start_run
 
-    async def start_run(command="", *, judged=True, unread=False):  # noqa: F811
-        seen.append(unread)
-        return await real(command, judged=judged, unread=unread)
+    async def start_run(*args, **kw):
+        seen.append(kw["unread"])
+        return await real(*args, **kw)
 
     async def port():
         return 1

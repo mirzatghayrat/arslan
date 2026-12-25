@@ -22,8 +22,18 @@ UPLOADS = ["github.com", "api.github.com", "uploads.github.com", "gist.github.co
 HELP = "On a line of its own that Arslan can read"
 
 
+FOLDER = None
+
+
+@pytest.fixture(autouse=True)
+def _empty_folder(tmp_path, monkeypatch):
+    """Each run's work folder, which holds nothing: one that isn't known counts as holding a sign-in (v0.1.69)."""
+    (folder := tmp_path / "empty").mkdir()
+    monkeypatch.setitem(globals(), "FOLDER", folder)
+
+
 async def _run(*, unread: bool = True, asks: bool = True) -> net_policy.Run:
-    run = await net_policy.start_run("zz", unread=unread)
+    run = await net_policy.start_run("zz", unread=unread, folder=FOLDER)
     run.conversation_id, run.asks = CONV, asks
     return run
 

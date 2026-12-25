@@ -591,6 +591,8 @@ class CommandPlan:
     #: The protected places at home the user's click on this command's own card opened for it, for writing, in the
     #: sandbox (`commands_profile(opens=...)`): the ones that card named. Never stored.
     opens: tuple[str, ...] = ()
+    #: v0.1.69: the sites this command's own card was about, which the user's click on it opens to it (`_sends_to`)
+    sends: frozenset[str] = frozenset()
     #: ASK1-b round 1 (G2): a scheduled fire's command. The executor runs it in the sandbox or not at all: a setting
     #: switched off, or seatbelt gone, after this gate is a refusal listed for the user, never the outside runner.
     sandbox_only: bool = False
@@ -762,6 +764,7 @@ class _Draft:
     net_clicked: bool = False          # the command's own card, clicked, asked for the network too
     clicked: bool = False              # HR-1: the user clicked this command's own card
     opens: tuple = ()                  # the protected places its card names, which that click opens in the sandbox
+    sends: frozenset[str] = frozenset()        # v0.1.69: `CommandPlan.sends`
     unwrapped: bool = False            # S2a-1 piece 4 (U11): an approved AE/Shortcut call runs bare
     kept_wrapped: bool = False
     network: dict = field(default_factory=dict)   # S2a-1 piece 2: {"offline", "note"} after outside content
@@ -783,7 +786,7 @@ class _Draft:
                            opens=self.opens if self.clicked else (),
                            holds_run_later=self.run_outside and self.by_grant and not self.clicked,
                            holds_launchctl=(self.run_outside or not self.sandbox_on) and not self.clicked,
-                           clicked=self.clicked)
+                           clicked=self.clicked, sends=self.sends)
 
 
 def _delete_kw(d: _Draft, outside: bool) -> dict:
@@ -1229,6 +1232,18 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     return None
 
 
+async def _sends_to(d: _Draft) -> frozenset[str]:
+    """v0.1.69: the sites this command publishes, pushes or uploads to, as the project's files stand now
+    (`sent_to.sites`)."""
+    from server.services import sent_to, terminal_policy
+    if d.cwd is None or not terminal_policy.ask_rules(d.command, cwd=d.cwd) & terminal_policy.SENDS_RULES:
+        return frozenset()
+    try:
+        return await asyncio.to_thread(sent_to.sites, d.command, Path(d.cwd))
+    except Exception:  # noqa: BLE001 — not known: the click opens nothing, and the site's own card comes
+        return frozenset()
+
+
 async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id: str | None) -> dict | None:
     """The command's own card: layer ②, `unreadable`, "ask for every command", or layer ③ with no sandbox to run it
     in."""
@@ -1259,6 +1274,7 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     # SMART-8: the model's reason reaches the ordinary card too (its purpose line, marked as Arslan's words). HR-3 review
     # round 1: as the card shows it, a url's userinfo off before the cut (`card_purpose.shown_name`).
     said = card_purpose.shown_name(args.get("why"), 300)
+    about = await _sends_to(d)
     approved = await confirm_command(command, argv, **({"why": said} if said else {}), **d.net_kw,
                                      **_delete_kw(d, d.run_outside), **d.out_kw,
                                      **({"run_later": d.later_line} if d.lift and d.later_line else {}),
@@ -1276,6 +1292,8 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     d.by_grant = d.by_grant and not d.unwrapped     # a bare run is the user's click on its card, not the grant
     d.net_clicked = d.net_due and decided is not None and decided.by == "user"
     d.clicked = decided is not None and decided.by == "user"
+    if d.clicked and about:
+        d.sends = about & await _sends_to(d)        # a file that changed while the card stood takes the site out
     if d.lift and not d.clicked:
         return _run_later_refused(d.later)          # a yes that wasn't the user's click on this card (fails closed)
     return None

@@ -91,12 +91,16 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import resources
-from typing import NamedTuple
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 
 import idna
 
 from arslan.aio import within
 from server.services import whose_words
+
+if TYPE_CHECKING:
+    from server.services.folder_signins import Folder
 
 #: Package registries and code hosts a sandboxed command that Arslan reads may reach; for one it can't, `UNREAD_HOSTS`.
 #: github.com stays (⓪Plan Q2): a push already gets HR-2b's once-only push card, which nothing answers automatically, and
@@ -118,14 +122,14 @@ UNREAD_HOSTS = frozenset({
 
 #: v0.1.69: hosts that installs and builds read from, by exact name, for a command Arslan reads and for one it can't: a
 #: file of a repository, PyTorch's own index, Corepack's Yarn, Prisma's engines, and JSR's modules for npm.
-#: A host goes here only when it takes no package under its own name and isn't known to share its servers with services
-#: anybody can set up. Else, where installs or builds read from it, it goes to `READ_HOSTS`.
+#: None takes a package under its own name, and for a command Arslan can't read the name inside the connection is
+#: checked. Another host that installs or builds read from goes to `READ_HOSTS`.
 DOWNLOAD_HOSTS = frozenset({
     "raw.githubusercontent.com", "download.pytorch.org", "download-r2.pytorch.org", "repo.yarnpkg.com",
     "binaries.prisma.sh", "npm.jsr.io"})
 #: The same, by exact name, for a command Arslan reads alone; one it can't read asks. jsr.io serves modules and takes
-#: packages too; the hosts of Google's fonts share their servers with other services; whether deno.land shares its
-#: servers with Deno's hosting isn't documented.
+#: packages too; the hosts of Google's fonts share their servers with other services, and deno.land shares its servers
+#: with Deno's hosting (public DNS listings).
 READ_HOSTS = frozenset({"jsr.io", "fonts.googleapis.com", "fonts.gstatic.com", "deno.land"})
 _RUNNER_DOC = "D: https://docs.github.com/en/actions/reference/runners/self-hosted-runners"
 #: Where each built-in host comes from. "R: a tool": that tool's own request for it was recorded. "D: a page": the
@@ -1066,6 +1070,11 @@ class Run:
     # v0.1.66 (loosening 2): a command Arslan can't read, run online: it may reach only `allow` hosts or this
     # conversation's grants; an `unknown` host is refused as `outside_only` is (`admits`), and the card follows the run
     unread: bool = False
+    #: v0.1.69: its work folder (`folder_signins`): where that holds a sign-in for a built-in site that takes uploads,
+    #: the site is no built-in one for this run (`_signs_in`). `sends`: where the user clicked this command's own card,
+    #: the sites that card was about (`sent_to.sites`): that click opens them, by their exact names, to this run.
+    folder: Folder | None = None
+    sends: frozenset[str] = frozenset()
     refused: list[str] = field(default_factory=list)       # what the proxy refused it, for its note and card
     pasted: set[str] = field(default_factory=set)          # the sites judged by a text the user pasted alone
     #: #1104 audit follow-up: (host, case) for each allowed site whose connection the proxy closed because of what it
@@ -1100,15 +1109,16 @@ _REFUSED_KEPT = 8
 _START_WAIT_S = 5
 
 
-async def start_run(command: str = "", *, judged: bool = True, unread: bool = False) -> Run:
+async def start_run(command: str = "", *, judged: bool = True, unread: bool = False, folder: Path | None = None,
+                    sends: frozenset[str] = frozenset()) -> Run:
     """A run's token, registered until `end_run`, with what the proxy judges it by: this turn's conversation and job,
-    its outside-content mark, and whether someone can be asked. `judged` False: an MCP server's
-    (design item 7)."""
+    its outside-content mark, whether someone can be asked, and its work `folder` (None: not known, which counts as
+    holding a sign-in). `judged` False: an MCP server's (design item 7)."""
     from server.orchestrator import untrusted
-    from server.services import background_jobs, permissions, tool_outputs
+    from server.services import background_jobs, folder_signins, permissions, tool_outputs
     run = Run(secrets.token_hex(16), tool_outputs.conversation.get(), background_jobs._inside_job.get(),
               command[:300], untrusted.turn_so_far(), permissions.current_asker() is not None,
-              judged, unread=unread)
+              judged, unread=unread, folder=folder_signins.for_turn(folder), sends=sends)
     if run.judged:
         run.sites = await _remembered_rules()      # once a run: a rule given or taken back meanwhile counts next run
     _runs[run.token] = run
@@ -1214,13 +1224,21 @@ async def admits(run: Run, host: str, *, why: list[str | None] | None = None) ->
         run.pasted.add(normalize(host) or host.lower())
     if run.unread and verdict == "allow" and _covers(UNREAD_RELAYS, normalize(host) or host.lower()):
         verdict, rule_id = "unknown", None   # #1104 review: a relay to any host a module path names, not for unread
+    if verdict != "outside_only" and (key := await _signs_in(run, normalize(host))) is not None:
+        listed, rule_id = await _his_to_open(run, normalize(host))
+        if not listed:
+            return await _opened_or_refused(run, key, why)
+        by = HIS
     if rule_id is not None:
         await _remembered_use(run, normalize(host) or host.lower(), rule_id)
     if verdict == "allow" or (verdict == "unknown" and not run.unread):
         if why is not None:
             why.append(by)
         return True
-    name = normalize(host) or host.lower()
+    return await _opened_or_refused(run, normalize(host) or host.lower(), why)
+
+
+async def _opened_or_refused(run: Run, name: str, why: list[str | None] | None) -> bool:
     if run.asks and await _granted(run, name):
         if why is not None:
             why.append(GRANT)
@@ -1228,6 +1246,65 @@ async def admits(run: Run, host: str, *, why: list[str | None] | None = None) ->
     if name not in run.refused and len(run.refused) < _REFUSED_KEPT:
         run.refused.append(name)
     return False
+
+
+# ── a sign-in in the work folder ─────────────────────────────────────────────
+
+_IN = " in "
+#: Where a folder holds its sign-in, by the refused name (`in_folder`), for the card alone: in memory, never stored.
+_places: dict[str, str] = {}
+_PLACES_KEPT = 200
+
+
+def in_folder(host: str, folder) -> str:
+    """How a refused site, its card and its yes are named where the work folder holds a sign-in for it: with that
+    folder, so a yes is no wider. A folder's name is free text: what doesn't print is written out."""
+    return f"{host}{_IN}" + "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in str(folder or "?"))
+
+
+def split_folder(name: str) -> tuple[str, str | None]:
+    """`in_folder` read back: the host, and the folder or None. No host has a space."""
+    host, _, folder = name.partition(_IN)
+    return host, folder or None
+
+
+def refused_for_a_sign_in(run: Run, host: str) -> bool:
+    """Whether `run` is refused `host` because the work folder holds a sign-in for it: for the proxy's own line."""
+    name = normalize(host)
+    return any((name, True) == (site, folder is not None) for site, folder in map(split_folder, run.refused))
+
+
+def _holds(key: str) -> str:
+    """What the card, the note and the refused row say of the folder: "holds", or "may hold" where the look saw no
+    sign-in but couldn't rule one out."""
+    from server.services import folder_signins
+    return "may hold" if _places.get(key) in folder_signins.UNSEEN else "holds"
+
+
+async def _signs_in(run: Run, name: str | None) -> str | None:
+    """The name `run` is asked about for `name`, a built-in site that takes uploads or a host under one, when the work
+    folder holds a sign-in for it, else None."""
+    from server.services import folder_signins
+    folder = run.folder or folder_signins.Folder(None)
+    if name is None:
+        return None
+    place = await folder.place(name)
+    if place is None or name in run.sends:
+        return None
+    key = in_folder(name, folder.root)
+    if len(_places) >= _PLACES_KEPT and key not in _places:
+        _places.pop(next(iter(_places)))
+    _places[key] = place
+    return key
+
+
+async def _his_to_open(run: Run, name: str) -> tuple[bool, int | None]:
+    """Whether the user listed or remembered the site for every folder, and the remembered one's rule. Its name in what
+    he typed isn't that: it says which site he means, not that a command may use a sign-in there."""
+    if _covers(await _sites(), name):
+        return True, None
+    rules = run.sites if run.sites is not None else await _remembered_rules()
+    return next(((True, rule_id) for site, rule_id in rules.items() if _covers([site], name)), (False, None))
 
 
 async def _granted(run: Run, name: str) -> bool:
@@ -1340,11 +1417,20 @@ def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, paste
     from server.services import permissions
     if asks is None:
         asks = permissions.current_asker() is not None
+    settings = (" The user can allow it for this conversation." if asks else
+                " Nobody could be asked in this run; the user can add it in Settings › Sandbox › Sites.")
 
     def then(host: str) -> str:
-        return (" The user can allow it for this conversation." if asks else
-                " Nobody could be asked in this run; the user can add it in Settings › Sandbox › Sites, or "
-                f"{'type it themselves' if host in pasted else 'name it'} in a message in this conversation.")
+        return (settings if asks else
+                f"{settings[:-1]}, or {'type it themselves' if host in pasted else 'name it'} in a message in this conversation.")
+    if signed := [(host, _holds(in_folder(host, folder))) for host, folder in map(split_folder, hosts)
+                  if folder is not None]:
+        return " ".join([*(f"{host} was refused: the work folder {holds} a sign-in for it, so a command could publish or push "
+                           "there as the user, and the user hasn't allowed that in this folder." + settings + " Or the user "
+                           "can move the sign-in to a place commands can't read, under the home folder or in the "
+                           "keychain." for host, holds in signed),
+                         *filter(None, [refusal_note([h for h in hosts if split_folder(h)[1] is None], asks=asks,
+                                                     unread=unread, pasted=pasted)])])
     if unread:
         return " ".join(f"{host} was refused: Arslan couldn't read this command, so it may reach only sites the user "
                         "approved, and this isn't one." + then(host) for host in hosts)
@@ -1376,13 +1462,28 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en", 
     texts name it in English. `pasted`: it stands in a text the user pasted, and in nothing this conversation read; the
     card says so in `lang`."""
     from server.services import card_purpose, permissions
+    key, (host, folder) = host, split_folder(host)
+    ran = f"`{command[:300]}`" if command else "A command"
+    if folder is not None:
+        place = _places.get(key)
+        return permissions.Request(
+            kind="network", target=f"network:{key}", conversation_only=True, mark_only=mark_only,
+            title=card_purpose.heading("netConnect", lang, host=host),
+            model_title=card_purpose.heading("netConnect", "en", host=host),
+            detail=f"{ran} tried to connect to {host}. The work folder {folder} {_holds(key)} a sign-in for that site"
+                   + (f" ({place})" if place else "") + ". Your yes lets commands in this conversation do there "
+                   "what that sign-in allows, publishing and pushing included, while they work in this folder. "
+                   "Or keep the sign-in where commands can't read it: under your home folder, where the tool looks for "
+                   f"it, or in the keychain. Settings › Sandbox › Sites opens {host} for every folder.",
+            unseen_detail=f"{host} was refused: the work folder {_holds(key)} a sign-in for it. Move the sign-in to where "
+                          "commands can't read it, or add the site in Settings › Sandbox › Sites, which opens it for every folder."
+                          + (f" `{' '.join(command.split())[:50]}`" if command else ""))
     why = (f"{host}, a site you haven't approved: Arslan can't fully read this command, so it may reach only sites you "
            "named, listed or remembered" if unread else host if pasted else
            f"the address {host}, which you didn't name, after this conversation read outside content"
            if _address_like(normalize(host)) else
            f"{host}, a site named only in something this conversation read (a page, a file or a tool's output), not by "
            "you")
-    ran = f"`{command[:300]}`" if command else "A command"
     tried = "wants to send to" if before else "tried to send to"
     return permissions.Request(
         # #1103 CI: a sub-session's card stays in-this-conversation only (beta.1): it works from a brief the model
@@ -1489,7 +1590,7 @@ async def offer(hosts, command: str, conversation_id: str | None, *, unread: boo
     shown = list(dict.fromkeys(hosts))[:3]
     if not shown:
         return ""
-    names = ", ".join(shown)
+    names = ", ".join(split_folder(site)[0] for site in shown)
     decisions = await _card(shown, command, permissions.Context(conversation_id,
                                                                 job_id=background_jobs._inside_job.get()), unread=unread)
     refused = next((decision for decision in decisions if not decision.allowed), None)
@@ -1520,18 +1621,20 @@ async def _card(sites: list[str], command: str, context, *, before: bool = False
     (`allow_from_inbox`, for a card judged earlier: `judged` False)."""
     from server.orchestrator import untrusted
     from server.services import card_purpose, permissions
-    lang, names = await card_purpose.language(), ", ".join(sites)
+    lang, names = await card_purpose.language(), ", ".join(split_folder(site)[0] for site in sites)
     sub, asks = _in_sub_session(), permissions.current_asker() is not None
     key, brought = context.conversation_id or "", (await _named(context.conversation_id)).pasted
     seen = judged and untrusted.external_seen()                             # the turn's mark, as `preflight` asks it
 
     async def one(site: str):
         """Without the mark a site nothing allows is `unknown` (`_unapproved`), which only a command Arslan can't read is
-        refused (`admits`), unless a result that marks nothing named it, or a text the user pasted."""
-        name = normalize(site) or site.lower()
-        pasted = (await _judged(site, context.conversation_id, turn_seen=seen, asks=asks))[3]
+        refused (`admits`), unless a result that marks nothing named it, or a text the user pasted. A sign-in in the
+        folder asks with no mark too."""
+        host, folder = split_folder(site)
+        name = normalize(host) or host.lower()
+        pasted = folder is None and (await _judged(host, context.conversation_id, turn_seen=seen, asks=asks))[3]
         told = not _address_like(name) and _told(key, name) and name not in _used.get(key, ())
-        also = pasted or brought is None or _covers(brought, name)
+        also = pasted or folder is not None or brought is None or _covers(brought, name)
         return request(site, command, before=before, lang=lang, unread=unread, sub=sub, pasted=pasted,
                        mark_only=not (unread or told or also) if judged else None)
     return await permissions.decide_many([await one(site) for site in sites],
@@ -1546,7 +1649,9 @@ def listed_sites(kind: str, target: str) -> list[str]:
     and a target no card of NET-a writes (a host in a spelling other than `normalize`'s)."""
     parts = target.split("\x1e") if kind == "network" else []
     sites = [part.removeprefix("network:") for part in parts if part.startswith("network:")]
-    return sites if parts and len(sites) == len(parts) and all(normalize(site) == site for site in sites) else []
+    return sites if parts and len(sites) == len(parts) and all(
+        normalize(host) == host and site == (host if folder is None else host + _IN + folder)
+        for site in sites for host, folder in [split_folder(site)]) else []
 
 
 async def allow_from_inbox(row) -> list:
@@ -1575,4 +1680,5 @@ def _reset_for_tests() -> None:
     _named_by_tools.clear()
     _used.clear()
     _replayed.clear()
+    _places.clear()
     _named_cache.clear()

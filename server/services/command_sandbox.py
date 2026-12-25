@@ -50,6 +50,7 @@ from pathlib import Path
 
 from server.mcp.spawn_env import path_so_far
 from server.services import root_pin, run_later
+from server.services.folder_signins import CLOSED_NAMES
 from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash,
                                              default_deny_profile, file_or_folder, literal, mach_services, path_of,
                                              real as _real, regex, subpath, written_devices)
@@ -1155,6 +1156,11 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
     after.deny("process-exec", *map(literal, map(Path, SILENT_TOOLS)))      # v0.1.69: their services are closed here
     after.allow_paths("file-read*", given_copies(copies), literal)
+    # v0.1.69: files that hold nothing but a sign-in, by name at any depth of the work folder: not read, nor given another
+    # name (a move, a hard link) under which they could be. Written as before, so that a clone that brings one works.
+    for folder in _resolved([workspace, *walk, *allowed]):
+        after.deny("file-read-data file-link file-write-unlink", *(
+            f"(require-all {regex(run_later.pattern_regex(name))} {subpath(folder)})" for name in CLOSED_NAMES))
     items = _temporary_items()
     if items is not None:                   # v0.1.68: out of sight, so an atomic save goes beside its file; after every allow
         after.deny("file-read* file-read-metadata", literal(items))
@@ -1751,14 +1757,12 @@ def heredoc_refused(result: dict) -> bool:
     return result.get("sandbox") == "workspace" and bool(_HEREDOC_REFUSED.search(str(result.get("stderr") or "")))
 
 
-#: SBX-6a (#668 ruling): the local proxy's refusal of a destination the sandbox keeps closed (`sandbox_proxy.DENIED`,
-#: NET-a's `OUTSIDE_ONLY`, and `UNREAD_REFUSED`, which v0.1.66-beta.4 adds here). Python prints its reason, and curl
+#: SBX-6a (#668 ruling): the local proxy's refusal of a destination the sandbox keeps closed (`sandbox_proxy.DENIED`
+#: and every other 403 there; v0.1.69: by the words they all begin with). Python prints its reason, and curl
 #: without -f its body; curl and git print a refused CONNECT by its code only, which is enough because only those
 #: refusals are a 403 from the proxy. A plain-http refusal under curl -f reads like any server's 403 and is not counted
 #: (its run's note still names the host: `net_policy.Run.denied`).
-_PROXY_REFUSED = re.compile(r"Forbidden by Arslan's sandbox: (?:local or non-public destination|a site seen only in "
-                            r"outside content|a command Arslan couldn't read reaches only sites the user approved)"
-                            r"|CONNECT tunnel failed, response 403\b|"
+_PROXY_REFUSED = re.compile(r"Forbidden by Arslan's sandbox: |CONNECT tunnel failed, response 403\b|"
                             r"Received HTTP code 403 from proxy after CONNECT")
 
 

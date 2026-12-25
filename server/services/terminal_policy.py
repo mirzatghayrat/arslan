@@ -333,6 +333,8 @@ _ASK = [
 #: (scripts/kernel_bench/arslan_driver.py) and task_service reads the outbound ones.
 SEND_OUT_RULES = frozenset({"send-mail", "send-message", "upload", "remote-shell", "git-push", "publish",
                             "secret-write"})
+#: v0.1.69: the ones whose card, clicked, is a yes to using a sign-in at a package registry or GitHub (`net_policy`).
+SENDS_RULES = frozenset({"publish", "git-push", "upload"})
 #: What may have left something behind elsewhere when it fails (task_service.known_local_failure).
 OUTBOUND_RULES = SEND_OUT_RULES | {"apple-events", "shortcuts"}
 #: The two whose approved plain call may run with no sandbox at all (U11, task_service.unwrapped_once).

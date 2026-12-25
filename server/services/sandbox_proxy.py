@@ -379,6 +379,10 @@ OUTSIDE_ONLY = (403, "Forbidden by Arslan's sandbox: a site seen only in outside
 #: #1104 review: a command Arslan couldn't read reaches only approved sites, outside content or not.
 UNREAD_REFUSED = (403, "Forbidden by Arslan's sandbox: a command Arslan couldn't read reaches only sites the user approved "
                        "and a few built-in download hosts")
+#: v0.1.69: a built-in site the user is asked about because the work folder holds a sign-in for it. Without the folder's
+#: name or path: this line goes to the command.
+SIGN_IN_REFUSED = (403, "Forbidden by Arslan's sandbox: the working folder holds or may hold a sign-in for this site, and the "
+                        "user hasn't allowed the site there")
 #: NET-a: no running command's token (none, an unknown one, one whose command ended, or another run's: F1). With its
 #: challenge, so a client that sends credentials only when asked (git's default, curl --proxy-anyauth) sends them.
 NO_TOKEN = (407, "Proxy Authentication Required by Arslan's sandbox proxy")
@@ -533,7 +537,8 @@ class LocalProxy:
         Returns what let it through, for the run's record alone (`net_policy.note_reached`)."""
         why: list[str | None] = []
         if not await net_policy.admits(run, host, why=why):
-            raise _Refused("a site nobody approved", UNREAD_REFUSED if run.unread else OUTSIDE_ONLY)
+            raise _Refused("a site nobody approved", SIGN_IN_REFUSED if net_policy.refused_for_a_sign_in(run, host)
+                           else UNREAD_REFUSED if run.unread else OUTSIDE_ONLY)
         return why[0] if why else None
 
     async def _copy(self, reader, writer, last: list[float]):

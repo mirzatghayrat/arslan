@@ -953,6 +953,13 @@ def turn_so_far():
     return (lambda: True) if holder is None else (lambda: bool(holder["seen"]))
 
 
+def turn_notes() -> dict:
+    """What this turn keeps for its own length (its holder), for a caller with something to remember for the turn;
+    outside a turn, an empty one of the caller's own."""
+    holder = _EXTERNAL.get()
+    return {} if holder is None else holder
+
+
 def external_seen() -> bool:
     holder = _EXTERNAL.get()
     return True if holder is None else bool(holder["seen"])
