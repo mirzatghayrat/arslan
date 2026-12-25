@@ -29,10 +29,8 @@ vi.mock("../api/client", () => ({
   ApiError: class ApiError extends Error {},
   api: {
     updateSettings: (...args: unknown[]) => mockUpdateSettings(...args),
-    // SettingsScreen renders <EmbeddingSettings/>, which calls api.embeddingStatus()
+    // SettingsScreen renders <AccessTokenSettings/>, which calls api.getAccessToken()
     // in an effect. Without this the call throws (undefined) → unhandled rejection.
-    embeddingStatus: vi.fn().mockResolvedValue(null),
-    // SettingsScreen renders <AccessTokenSettings/>, which calls api.getAccessToken().
     getAccessToken: vi.fn().mockResolvedValue({ token_required: false, token: null }),
     resetAccessToken: vi.fn().mockResolvedValue({ token: "new-token" }),
   },

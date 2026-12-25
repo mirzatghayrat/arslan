@@ -13,6 +13,7 @@ from server.api.companion import ProjectEdit, ProjectInput, _project, edit_proje
 from server.api.projects import materials_notice_shown
 from server.db.companion_models import ConversationContext, Project
 from server.db.migrations import runner
+from server.db.migrations.versions import _0117_material_words
 from server.db.migrations.versions._0115_project_materials_permission import upgrade_sync
 from server.services import backup
 from server.services.memory_repository import repository
@@ -79,17 +80,18 @@ PROJECTS = {"held": ("[7, 9]", {("PDF", "tide.pdf"), ("PDF", "pier.pdf"), ("Word
 
 
 def _age(path):
-    """The store as v0.1.68 left it: both columns, one row with both on, whole collections on the projects, 0115 not run."""
+    """The store as v0.1.68 left it: both columns, one row with both on, whole collections on the projects, 0115 and 0117 not run."""
     with closing(sqlite3.connect(path)) as db:
         for name in (GONE, OLD):
             db.execute(f"ALTER TABLE conversation_contexts ADD COLUMN {name} BOOLEAN NOT NULL DEFAULT 0")
-        for table in ("project_materials", "materials", "knowledge_chunks", "projects"):
+        for table in ("project_materials", "materials", "knowledge_chunks", "knowledge_words", "projects"):
             db.execute(f"DROP TABLE {table}")
         db.execute(OLD_CHUNKS)
         for column in ("spawn_id", "collection_id"):
             db.execute(f"CREATE INDEX ix_knowledge_chunks_{column} ON knowledge_chunks ({column})")
         db.execute(OLD_PROJECTS)
-        db.execute("DELETE FROM schema_version WHERE version = '0115'")
+        db.execute("CREATE VIRTUAL TABLE knowledge_chunks_fts USING fts5(text)")
+        db.execute("DELETE FROM schema_version WHERE version IN ('0115', '0117')")
         db.executemany("INSERT INTO collections (id, name) VALUES (?, ?)", [(3, "Web"), (7, "PDF"), (9, "Word"), (11, "Text")])
         db.executemany("INSERT INTO knowledge_chunks (id, spawn_id, collection_id, source, chunk_index, text, created_at) "
                        "VALUES (?, ?, ?, ?, ?, ?, ?)", [
@@ -141,7 +143,7 @@ def test_a_store_with_the_switches_on_opens_and_loses_nothing_else(execution_db,
     projects = _rows(path, "SELECT * FROM projects ORDER BY id")
     chunks = _rows(path, "SELECT * FROM knowledge_chunks ORDER BY id")
     assert before[GONE] == before[OLD] == 1
-    assert _open(path) == ["0115"]
+    assert _open(path) == ["0115", "0117"]
     [after] = _rows(path, "SELECT * FROM conversation_contexts")
     assert after == {name: value for name, value in before.items() if name not in (GONE, OLD)}
     now = _rows(path, "SELECT * FROM projects ORDER BY id")
@@ -154,7 +156,7 @@ def test_a_store_with_the_switches_on_opens_and_loses_nothing_else(execution_db,
         {"name": "tide.pdf", "type": "Word", "created_at": "2026-11-05"}, {"name": "loose.txt", "type": "Text", "created_at": "2026-11-06"}]
     kept = _rows(path, "SELECT * FROM knowledge_chunks ORDER BY id")
     assert [row.pop("material_id") for row in kept] == [1, 2, 1, 3, 4, None, None]        # a private one, and one whose type is gone
-    assert kept == chunks
+    assert kept == [{name: value for name, value in row.items() if not name.startswith("embedding")} for row in chunks]     # 0117
     assert _rows(path, "PRAGMA integrity_check") == [{"integrity_check": "ok"}]
     assert [row["rowid"] for row in _rows(path, "PRAGMA foreign_key_check")] == [7]       # as it was: its type was gone before
 
@@ -204,6 +206,7 @@ def test_an_old_store_ends_in_the_shape_of_a_new_one(execution_db, tmp_path, mad
         engine = create_engine(f"sqlite:///{path}")
         with engine.begin() as connection:
             upgrade_sync(connection)
+            _0117_material_words.upgrade_sync(connection)
         engine.dispose()
     with closing(sqlite3.connect(path)) as db:
         assert shape(db) == new
@@ -264,7 +267,7 @@ def test_an_older_archive_restores(execution_db, tmp_path, with_current):
     backup.create(tmp_path, archive, db_path=old)
     backup.restore(archive, tmp_path / "restored", **({"current_db_path": current} if with_current else {}))
     path = tmp_path / "restored" / "arslan.db"
-    assert _open(path) == ["0115"]
+    assert _open(path) == ["0115", "0117"]
     [row] = _rows(path, "SELECT * FROM conversation_contexts")
     assert (row["id"], row["project_id"], row["pinned"], row["permission_mode"]) == ("was-on", "held", 1, "plan")
     assert not {GONE, OLD} & set(row)

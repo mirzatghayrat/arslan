@@ -44,7 +44,6 @@ beforeEach(() => {
   vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
   vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
   vi.spyOn(companionApi, "memoryStats").mockResolvedValue(stats());
-  vi.spyOn(api, "embeddingStatus").mockResolvedValue({ embedded: 10, pending: 0, total: 10 } as never);
   vi.spyOn(lessonsApi, "list").mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -287,7 +286,6 @@ describe("the rail", () => {
     expect(week).toHaveTextContent("memoryPage.weekConversations:9");
     expect(week).toHaveTextContent("memoryPage.weekEdits:2");
     expect(screen.getByTestId("memory-who")).toHaveTextContent("memoryPage.whoCloudOff");
-    expect(await screen.findByTestId("memory-index-line")).toHaveTextContent("memoryPage.indexOk");
   });
 
   it("says whether sensitive entries are used", async () => {

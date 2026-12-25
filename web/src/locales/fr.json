@@ -142,7 +142,6 @@
     "materials_search_hits": "{{count}} trouvés",
     "materials_search_none": "Aucun document ni note ne correspond.",
     "materials_search_word": "correspondance de mots",
-    "materials_search_hybrid": "correspondance de mots et de sens",
     "materials_search_truncated": "Il y a plus de correspondances que celles affichées."
   },
   "chat": {
@@ -409,17 +408,6 @@
       "save": "Enregistrer",
       "requiredHint": "Ce serveur exige un jeton pour les connexions API et en direct. Collez le jeton émis pour cette instance."
     },
-    "embeddingError": "Échec : {{error}}",
-    "embeddingStatusNotDownloaded": "Non téléchargé",
-    "embeddingStatusDownloading": "Téléchargement…",
-    "embeddingStatusReady": "Prêt",
-    "sectionEmbedding": "Recherche sémantique (embeddings)",
-    "embeddingDisabled": "Non activé — téléchargez le modèle local pour la recherche sémantique (mots-clés toujours dispo).",
-    "embeddingCounts": "Intégré {{embedded}} / en attente {{pending}}",
-    "embeddingRebuilding": "Reconstruction {{done}}/{{total}}",
-    "embeddingReindex": "Reconstruire l'index",
-    "embeddingLocalLabel": "Modèle local (hors-ligne, sans clé) :",
-    "embeddingDownload": "Télécharger (~120 Mo)",
     "ocrLanguagesLabel": "Langues de reconnaissance de texte",
     "ocrLanguagesFollowsUi": "Suit la langue de l'interface, plus l'anglais. Choisissez des langues pour remplacer.",
     "ocrLanguagesCapHint": "Jusqu'à {{max}}. Demander plus de langues dégrade la reconnaissance au lieu de l'améliorer — le chinois et le japonais disparaissent en premier.",

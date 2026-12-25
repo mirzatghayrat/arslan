@@ -142,7 +142,6 @@
     "materials_search_hits": "{{count}} gefunden",
     "materials_search_none": "Kein Material und keine Notiz passt.",
     "materials_search_word": "Wortübereinstimmung",
-    "materials_search_hybrid": "Wort- und Bedeutungsübereinstimmung",
     "materials_search_truncated": "Es gibt mehr Treffer als angezeigt."
   },
   "chat": {
@@ -409,17 +408,6 @@
       "save": "Speichern",
       "requiredHint": "Dieser Server benötigt ein Token für API- und Live-Verbindungen. Füge das für diese Instanz ausgestellte Token ein."
     },
-    "embeddingError": "Fehler: {{error}}",
-    "embeddingStatusNotDownloaded": "Nicht geladen",
-    "embeddingStatusDownloading": "Lädt herunter…",
-    "embeddingStatusReady": "Bereit",
-    "sectionEmbedding": "Semantische Suche (Embeddings)",
-    "embeddingDisabled": "Nicht aktiviert — lade das lokale Modell für die semantische Suche (Stichwortsuche geht weiter).",
-    "embeddingCounts": "Eingebettet {{embedded}} / offen {{pending}}",
-    "embeddingRebuilding": "Neuaufbau {{done}}/{{total}}",
-    "embeddingReindex": "Index neu aufbauen",
-    "embeddingLocalLabel": "Lokales Modell (offline, ohne Key):",
-    "embeddingDownload": "Herunterladen (~120 MB)",
     "ocrLanguagesLabel": "Sprachen der Texterkennung",
     "ocrLanguagesFollowsUi": "Folgt der Oberflächensprache, plus Englisch. Sprachen wählen, um das zu überschreiben.",
     "ocrLanguagesCapHint": "Bis zu {{max}}. Mehr Sprachen machen die Erkennung schlechter, nicht besser — Chinesisch und Japanisch gehen zuerst verloren.",

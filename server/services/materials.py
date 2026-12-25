@@ -6,7 +6,7 @@ passages, and it stops (task_repository, `task_project_changed`): before its nex
 last one, and that reply isn't kept. Adding one stops nothing."""
 from __future__ import annotations
 
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from server.db.models import Collection, KnowledgeChunk, Material, Project, ProjectMaterial
@@ -55,16 +55,13 @@ async def take_out(db, project_id: str, material_id: int) -> list[str]:
 
 
 async def remove(db, collection_id: int, name: str | None = None) -> int:
-    """Deletes a collection's materials, or those of one name: chunks, search rows, links and rows. The caller commits,
+    """Deletes a collection's materials, or those of one name: chunks, links and rows. The caller commits,
     so all of it goes or none. Returns how many chunks went."""
     chunks, rows = [KnowledgeChunk.collection_id == collection_id], [Material.collection_id == collection_id]
     if name is not None:
         chunks.append(KnowledgeChunk.source == name)
         rows.append(Material.name == name)
-    ids = (await db.scalars(select(KnowledgeChunk.id).where(*chunks))).all()
-    for chunk_id in ids:
-        await db.execute(text("DELETE FROM knowledge_chunks_fts WHERE rowid = :rid"), {"rid": chunk_id})
     await _unlink(db, ProjectMaterial.material_id.in_(select(Material.id).where(*rows)))
-    await db.execute(delete(KnowledgeChunk).where(*chunks))
+    gone = (await db.execute(delete(KnowledgeChunk).where(*chunks))).rowcount       # their words leave the index with them (0117)
     await db.execute(delete(Material).where(*rows))
-    return len(ids)
+    return gone

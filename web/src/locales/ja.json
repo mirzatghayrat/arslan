@@ -142,7 +142,6 @@
     "materials_search_hits": "{{count}} 件",
     "materials_search_none": "一致する資料やノートはありません。",
     "materials_search_word": "語の一致",
-    "materials_search_hybrid": "語と意味の一致",
     "materials_search_truncated": "表示されている以外にも一致があります。"
   },
   "chat": {
@@ -409,17 +408,6 @@
       "save": "保存",
       "requiredHint": "このサーバーは API とライブ接続にトークンを必要とします。このインスタンス用に発行されたトークンを貼り付けてください。"
     },
-    "embeddingError": "失敗:{{error}}",
-    "embeddingStatusNotDownloaded": "未ダウンロード",
-    "embeddingStatusDownloading": "ダウンロード中…",
-    "embeddingStatusReady": "準備完了",
-    "sectionEmbedding": "意味検索(Embedding)",
-    "embeddingDisabled": "未有効 — ローカルモデルをダウンロードすると意味検索を使えます(キーワード検索は利用可)",
-    "embeddingCounts": "埋め込み {{embedded}} / 残り {{pending}}",
-    "embeddingRebuilding": "再構築中 {{done}}/{{total}}",
-    "embeddingReindex": "インデックス再構築",
-    "embeddingLocalLabel": "ローカルモデル(オフライン、キー不要):",
-    "embeddingDownload": "ダウンロード(~120MB)",
     "ocrLanguagesLabel": "画像内テキストの認識言語",
     "ocrLanguagesFollowsUi": "現在はインターフェース言語と英語に従っています。選ぶと上書きできます。",
     "ocrLanguagesCapHint": "最大 {{max}} 種類。言語を増やすほど認識精度は下がります——中国語と日本語が最初に失われます。",

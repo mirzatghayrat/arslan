@@ -6,7 +6,6 @@ import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   AppSettings,
   CollectionOut,
   ConversationUsage,
-  EmbeddingStatus,
   IngestResult,
   KnowledgeSource,
   ModelListResult,
@@ -31,7 +30,7 @@ import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   SshNode,
 } from "./client.types";
 
-export type { CollectionOut, EmbeddingStatus };
+export type { CollectionOut };
 
 // Configurable for desktop (Tauri) builds; empty = same-origin relative URLs.
 export const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) ?? "").replace(/\/+$/, "");
@@ -166,11 +165,10 @@ export const api = {
   markConversationSeen: (id: string) => request<{ seen_message_id: number }>(`/conversations/${encodeURIComponent(id)}/seen`, { method: "POST" }),
   getBrainTree: () => request<{ branches: BrainBranch[] }>("/brain/tree"),
   /** v0.1.66: Materials' content search over every material and note. Each hit carries the ref Materials lists it
-   *  under. `ranking` names what ran (never a score); `truncated` says a capped list is capped. */
+   *  under. `truncated` says a capped list is capped. */
   searchMaterials: (q: string, limit = 20) =>
     request<{
       query: string;
-      ranking: "lexical" | "hybrid";
       truncated: boolean;
       results: { kind: "material" | "note"; ref: string; title: string; snippet: string }[];
     }>(`/brain/search?q=${encodeURIComponent(q)}&limit=${limit}`),
@@ -435,12 +433,6 @@ export const api = {
       `/collections/${id}/knowledge?source=${encodeURIComponent(source)}`,
       { method: "DELETE" },
     ),
-  // ── Embedding ops: active provider status, backfill, local-model download ─────
-  embeddingStatus: () => request<EmbeddingStatus>("/embedding/status"),
-  reindexEmbeddings: () =>
-    request<{ started: boolean; reason?: string }>("/embedding/reindex", { method: "POST" }),
-  downloadEmbeddingModel: () =>
-    request<{ started: boolean; status: EmbeddingStatus["local_model"] }>("/embedding/download-model", { method: "POST" }),
 };
 
 // ── Provider Config CRUD ───────────────────────────────────────────────────────

@@ -60,7 +60,6 @@ async def _document(client, words):
     async with client.db_maker() as db:
         await db.execute(text("INSERT INTO collections (id, name) VALUES (7, 'Papers')"))
         await db.execute(text("INSERT INTO knowledge_chunks (id, collection_id, source, chunk_index, text) VALUES (70, 7, 'a.txt', 0, :t)"), {"t": words})
-        await db.execute(text("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (70, :t)"), {"t": words})
         await db.commit()
 
     async def delete():
@@ -82,10 +81,10 @@ async def test_what_an_earlier_version_left_goes_at_the_next_start(client, tmp_p
     engine = client.db_maker.kw["bind"]
     await storage_boot.initialize(engine)
     tables = [name for name in await _tables(client) if name != "arslan_messages_fts"]
-    assert {"memory_entries_fts", "notes_fts", "knowledge_chunks_fts"} <= set(tables)
+    assert {"memory_entries_fts", "notes_fts", "knowledge_words"} <= set(tables)
     async with client.db_maker() as db:
         for name in tables:
-            column = "content" if name == "memory_entries_fts" else "text"
+            column = {"memory_entries_fts": "content", "knowledge_words": "words"}.get(name, "text")
             await db.execute(text(f"INSERT INTO {name}({name}, rank) VALUES ('secure-delete', 0)"))
             await db.execute(text(f"INSERT INTO {name}(rowid, {column}) VALUES (900, 'the garden')"))
             await db.execute(text(f"INSERT INTO {name}(rowid, {column}) VALUES (901, :t)"), {"t": " ".join(GONE)})

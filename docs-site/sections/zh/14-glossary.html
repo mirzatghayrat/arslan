@@ -10,10 +10,7 @@
 <tr><th>Context window</th><td>模型单次能看到的信息范围</td><td>不能把所有历史、所有记忆和完整长输出无限塞入</td></tr>
 <tr><th>Compaction</th><td>把旧上下文压缩成有界摘要</td><td>控制请求体，保留近期内容；不等于删除原始会话</td></tr>
 <tr><th>RAG</th><td>先找相关资料，再让模型回答</td><td>从导入知识里检索片段，并带上来源</td></tr>
-<tr><th>FTS5</th><td>SQLite 的全文检索</td><td>擅长找词面匹配，即使没有向量也能查资料</td></tr>
-<tr><th>Embedding</th><td>把文本意思转换为数字向量</td><td>帮助找措辞不同但语义相近的内容</td></tr>
-<tr><th>Cosine similarity</th><td>比较向量方向是否相近</td><td>语义检索的一种相似度计算方法</td></tr>
-<tr><th>RRF</th><td>把多种检索结果按名次合并</td><td>融合 FTS 和向量排名，不直接混合不同单位的分数</td></tr>
+<tr><th>FTS5</th><td>SQLite 的全文检索</td><td>按字词查找资料、记忆和对话</td></tr>
 <tr><th>Skill</th><td>可复用的“怎么做”说明</td><td>SKILL.md、可选脚本与参考；不是另一个模型</td></tr>
 <tr><th>MCP</th><td>Agent 与外部工具之间的标准接口</td><td>通过 stdio 或 HTTP 接外部能力，授权仍需应用控制。自 0.1.63 起，其服务标记为只读的工具无需卡片即可运行，其余的会询问。自 0.1.67 起，可能删除或改动东西的、以及没有说明的，每个对话里每个服务询问一次（到 0.1.66 为止，破坏性的每次都询问）</td></tr>
 <tr><th>On-demand tools</th><td>不随每次请求发送、而是在需要时查找的工具</td><td>自 0.1.63 起，很少用到的工具和 MCP 工具不在每次请求中；模型用 <code>find_tools</code> 找到它们，并按真实名称用 <code>use_tool</code> 调用，所受的审批相同</td></tr>

@@ -568,6 +568,11 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 — scheduler start must never block boot
         logger.warning("scheduler start failed (non-fatal): %s", exc)
 
+    # 0117: the materials' index is filled from their stored texts, after an update or a restore. In the background: a
+    # search before it is done waits for the rest itself.
+    from server.services import material_index
+
+    material_index.start()
 
     # 0.1.47 proactivity: a fourth supervised loop (10 min pass, first pass after 60 s).
     # Detectors are deterministic and free; it only stores inbox items, and never
@@ -617,6 +622,9 @@ async def _shutdown_services(app: FastAPI) -> None:
         cleanup_complete = False
         logger.warning("scheduler stop failed (non-fatal): %s", exc)
 
+
+    from server.services import material_index as _material_index
+    await _material_index.stop()                 # what is missing is added at the next start
 
     try:
         from server.services import proactive_service as _proactive
@@ -793,10 +801,6 @@ def create_app() -> FastAPI:
     from server.api import notes as notes_api
 
     app.include_router(notes_api.router, prefix="/api/v1")
-
-    from server.api import embedding as embedding_api
-
-    app.include_router(embedding_api.router, prefix="/api/v1")
 
     from server.api.extract import router as extract_router
 

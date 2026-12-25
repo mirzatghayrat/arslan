@@ -16,7 +16,6 @@ vi.mock("../api/client", () => ({
   ApiError: class ApiError extends Error {},
   api: {
     updateSettings: (...a: unknown[]) => mockUpdateSettings(...a),
-    embeddingStatus: vi.fn().mockResolvedValue(null),
     getAccessToken: vi.fn().mockResolvedValue({ token_required: false, token: null }),
     resetAccessToken: vi.fn().mockResolvedValue({ token: "t" }),
   },

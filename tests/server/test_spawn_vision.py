@@ -10,6 +10,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from server.db.migrations.versions import _0117_material_words as material_words
 import server.db.session as db_session
 from server.db.models import Base
 
@@ -22,8 +23,7 @@ async def image_db(tmp_path, monkeypatch):
     maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.exec_driver_sql(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(text)")
+        await conn.run_sync(material_words.upgrade_sync)
     monkeypatch.setattr(db_session, "AsyncSessionLocal", maker)
     yield maker
     await engine.dispose()

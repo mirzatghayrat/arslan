@@ -194,7 +194,7 @@ body.menu-open .side{transform:none}main{padding:0 18px 80px}.hero{padding:40px 
 <tr><th>桌面宿主</th><td>Tauri 2.12.5 / Rust<br>系统 WebView / objc2</td><td>负责窗口、托盘、启动、退出、状态岛、更新及 macOS API。Rust 工程声明最低版本 1.77.2、edition 2021，不应当成实际构建器版本。</td></tr>
 <tr><th>本地服务</th><td>Python ≥ 3.11<br>FastAPI 0.141.1<br>Uvicorn 0.51.0</td><td>接口、WebSocket、Agent 循环、异步 I/O、工具执行和调度。选择 Python 方便复用模型与文档处理生态。</td></tr>
 <tr><th>数据模型</th><td>Pydantic 2.13.4<br>SQLAlchemy 2.0.51<br>aiosqlite 0.22.1 / SQLite</td><td>输入与任务契约校验、异步数据库访问、本地持久化。SQLite 降低个人桌面产品的部署成本，但不是多租户分布式数据平台。</td></tr>
-<tr><th>检索与记忆</th><td>SQLite FTS5<br>Embedding / cosine / RRF<br>可选 fastembed 0.9.1</td><td>全文和语义检索互补；没有 embedding 路径时仍可用关键词检索。个人记忆另有范围、敏感性和使用权限。</td></tr>
+<tr><th>检索与记忆</th><td>SQLite FTS5</td><td>资料和记忆按字词查找，任何语言都一样。个人记忆另有范围、敏感性和使用权限。</td></tr>
 <tr><th>模型传输</th><td>httpx 0.28.1<br>OpenAI-compatible / Anthropic / Gemini 适配器</td><td>统一模型调用接口，保留各家工具调用、推理延续和使用量语义。自 0.1.63 起，OpenAI-compatible 提供商、Claude 和 Gemini 的回答会随模型书写而流式显示；提供商不再接受的参数会被去掉，并按模型记住。模型能力仍受具体模型与端点限制。</td></tr>
 <tr><th>扩展</th><td>MCP Python SDK 1.30.0<br>SKILL.md</td><td>MCP 提供工具协议，Skill 提供操作方法，两者不是同一个概念。已启用的 MCP 服务在后台启动，各有一个模型与“能力”页面都读取的状态；自 0.1.63 起，MCP 工具和很少用到的工具按需查找，而不是随每次请求一起发送。</td></tr>
 <tr><th>附件与本地 OCR</th><td>pypdf / pypdfium2<br>python-docx / python-pptx / Pillow<br>macOS Vision + PyObjC</td><td>读取文档内容和图片文字。OCR 是识字，不等于理解图表或保证整篇文档被完整读取；要披露部分读取和语言限制。</td></tr>
@@ -214,7 +214,7 @@ body.menu-open .side{transform:none}main{padding:0 18px 80px}.hero{padding:40px 
 <p>随着工具开始真正运行，系统需要知道“执行过什么”，也需要给回答提供资料。6 月 23 日加入 Runs、Steps、Evaluations，以及文档分块和 SQLite FTS5；6 月 27 日接入 MCP 的 stdio 与 HTTP 传输。这些变化把项目从生成一段专家提示词，推进到管理一次完整执行：调用模型、运行工具、保存过程、检索资料，再把结果交回用户。</p>
 <p class="evidence"><a href="https://github.com/mirzatghayrat/arslan/commit/1cd701af">最早数据模型</a>；<a href="https://github.com/mirzatghayrat/arslan/commit/4e964571">Runs 数据模型</a>；<a href="https://github.com/mirzatghayrat/arslan/commit/a5b680a4">FTS5 知识索引</a>；<a href="https://github.com/mirzatghayrat/arslan/commit/684321de">MCP HTTP 传输</a>。</p>
 <h3 id="history-2">七月：把记忆和交付变成工程问题</h3>
-<p>7 月 5 日，Second Brain 加入 embedding 与按作用域过滤的混合检索，结合全文搜索、向量相似度和 RRF 排序融合。随后补上事实来源、有效状态、替代与撤销、整理提案和使用记录。记忆由此不只是聊天摘要：资料是否相关、是否仍有效、属于哪个范围，都要影响它能否进入模型上下文。</p>
+<p>7 月 5 日，Second Brain 加入 embedding 与按作用域过滤的混合检索，结合全文搜索、向量相似度和 RRF 排序融合。随后补上事实来源、有效状态、替代与撤销、整理提案和使用记录。记忆由此不只是聊天摘要：资料是否相关、是否仍有效、属于哪个范围，都要影响它能否进入模型上下文。自 v0.1.69 起只有一种检索：按字词，适用于所有语言。</p>
 <p>把更多历史放进上下文会带来新的取舍：检索范围过大可能混入无关资料，旧事实可能覆盖新事实，外部文本也可能影响长期行为。因此七月的实现开始给事实补来源和时序，区分自动追加、需要审阅的修改与敏感内容，并让整理结果进入提案收件箱。后续记忆功能沿着这些约束继续演进，用户能看见、纠正和撤回，成为比“记住更多”更明确的工程目标。</p>
 <p>这一阶段也开始处理长期维护。7 月 14 日，数据库迁移切换到自有版本化 runner，移除 Alembic 依赖。7 月 10 日改用 Apache-2.0 许可证，并加入 NOTICE 与 SECURITY.md；7 月 25 日出现明确的开源准备提交；到 7 月 27 日，v0.1.0 作为首个桌面安装版发布，Tauri 外壳与冻结的 Python 后端一起交付，签名、公证、更新和首次安装检查进入发布链路。</p>
 <p>真实安装环境随即暴露了开发测试看不到的缺口：v0.1.0–0.1.6 的安装包缺少 WebSocket 运行依赖，健康接口正常，聊天却无法建立连接。0.1.7 修复依赖层与 PyInstaller 隐式导入，并把真实握手加入安装验收。这个故障解释了为什么“后端启动了”必须进一步验证为“用户的整条路径可用”。</p>
@@ -248,7 +248,7 @@ body.menu-open .side{transform:none}main{padding:0 18px 80px}.hero{padding:40px 
 <path d="M786 369 H846" class="edge" marker-end="url(#a-arrow)"/><text x="803" y="348" class="small">适配</text>
 <rect x="850" y="300" width="305" height="116" rx="9" class="box"/><text x="868" y="330" class="boxtext">用户配置的模型端点</text><text x="868" y="356" class="small">OpenAI-compatible / Anthropic / Gemini</text><text x="868" y="384" class="small">云 API，或按配置连接本地模型</text><text x="850" y="445" class="small">本地模型也可位于左侧的本机边界内</text>
 <path d="M209 416 V474" class="edge" marker-end="url(#a-arrow)"/><path d="M598 416 V474" class="edge" marker-end="url(#a-arrow)"/>
-<rect x="44" y="478" width="330" height="97" rx="9" class="box"/><text x="64" y="507" class="boxtext">状态与记忆</text><text x="64" y="533" class="small">SQLite / FTS5 / 向量检索</text><text x="64" y="557" class="small">任务、Runs、Steps、偏好、经验、回执</text>
+<rect x="44" y="478" width="330" height="97" rx="9" class="box"/><text x="64" y="507" class="boxtext">状态与记忆</text><text x="64" y="533" class="small">SQLite / FTS5 检索</text><text x="64" y="557" class="small">任务、Runs、Steps、偏好、经验、回执</text>
 <rect x="410" y="478" width="376" height="97" rx="9" class="box"/><text x="430" y="507" class="boxtext">工具注册与执行</text><text x="430" y="533" class="small">文件 / 终端 / 搜索 / 浏览器 / MCP</text><text x="430" y="557" class="small">应用操作 / Apple Events / 只读 workers</text>
 <path d="M200 575 V644" class="edge" marker-end="url(#a-arrow)"/>
 <path d="M450 575 V594 H335 V644" class="edge" marker-end="url(#a-arrow)"/><text x="230" y="617" class="small">文件读写</text>
@@ -403,9 +403,9 @@ body.menu-open .side{transform:none}main{padding:0 18px 80px}.hero{padding:40px 
 <p>自 0.1.66 起，你让 Arslan 记住的内容按你的原话保存。同一条记忆的多个副本只显示为一行，删除这一行会删掉全部副本。自 0.1.68 起，你原话写下的笔记没有过期日期。点名某个 Arslan 版本的笔记会在 14 天后离开，而在 0.1.68 之前，这也会带走你让 Arslan 记住的内容。以下两种算作你的话：Arslan 应你的要求逐字保存的，或你在“记忆”页上写下的；Arslan 换了说法的笔记仍会离开。你那些已经过期的笔记会恢复一次（迁移 <code>0112</code>），前提是保存的消息仍能表明那是你的原话；“记忆”页把它们列在“恢复的记忆”下。</p>
 <p class="evidence">源码：<a class="src" href="https://github.com/mirzatghayrat/arslan/blob/180a1879e0f5/server/orchestrator/memory.py" target="_blank" rel="noopener">历史与摘要</a>；<a class="src" href="https://github.com/mirzatghayrat/arslan/blob/180a1879e0f5/server/services/tool_outputs.py" target="_blank" rel="noopener">长工具输出</a>；<a class="src" href="https://github.com/mirzatghayrat/arslan/blob/180a1879e0f5/server/orchestrator/context_window.py" target="_blank" rel="noopener">按模型窗口确定历史大小</a>；<a class="src" href="https://github.com/mirzatghayrat/arslan/blob/180a1879e0f5/server/orchestrator/turn_context.py" target="_blank" rel="noopener">逐回合的参考块</a>；<a class="src" href="https://github.com/mirzatghayrat/arslan/blob/180a1879e0f5/server/services/task_context.py" target="_blank" rel="noopener">会话许可</a>；<a class="src" href="https://github.com/mirzatghayrat/arslan/blob/180a1879e0f5/server/services/personal_context.py" target="_blank" rel="noopener">范围与隐私过滤、回执</a>。</p>
 
-<h3 id="data-4">资料检索：关键词与向量可以组合使用</h3>
-<p>知识资料的检索模块支持 SQLite FTS5 全文搜索和向量余弦相似度搜索。前者找词面匹配，后者利用 embedding 寻找语义相关片段；两路都可用时，通过 RRF 把排名融合。RRF 比较的是排名位置，不直接混用不同量纲的原始分数。未配置 embedding 或缺少向量时，仍可走全文检索。这些向量只由这台 Mac 上的嵌入模型生成：资料和问题都不会发给嵌入服务商。图片和扫描的 PDF（最多 36 页）在添加时会发给主模型来读取。</p>
-<p>检索所得片段附带来源进入模型上下文，由模型结合当前问题组织答复，这就是此处的 RAG。资料检索只在放有资料的项目中进行。自 v0.1.69 起，把一份资料放进项目就是许可：该项目的对话会把它用于你选的模型，包括云端模型，其他对话都不会用到。以后添加的文件，即使同名，也要放进项目才算。移出后，从下一次请求起就不再使用。把项目标成完成、暂停或放弃都不影响；归档后就不再使用。与消息相符的片段随该消息一起进入上下文，模型还可以用 recall 工具查更多。自 0.1.65 起，它的 <code>note</code> 类别和其他记忆类别一样返回排好序的记忆；此前它什么都不返回。它无需修改基础模型权重，也不依赖单独部署的向量数据库。个人记忆 v2 的选择主要使用权限过滤、全文与本地相关性逻辑，不能据此推断所有记忆都经过同一套向量管线。</p>
+<h3 id="data-4">资料检索：按字词查找，任何语言都一样</h3>
+<p>资料按它与问题共有的字词来查找，索引用 SQLite FTS5，保存在这台 Mac 上。中文和日文没有空格，因此按相邻的两个字建立索引。少见的词比常见的词更重要，日常用语不计；一条消息和任何片段共有的字词太少时，就不带片段；最多带五段。如果资料用的是另一种说法，模型可以通过 recall 换词再查，查不到时 recall 会说明。资料和问题都不会发给任何搜索服务。图片和扫描的 PDF（最多 36 页）在添加时会发给主模型来读取。v0.1.69 之前可以另外安装一个 embedding 模型按意思查找，Mac 应用里从来没有它。</p>
+<p>检索所得片段附带来源进入模型上下文，由模型结合当前问题组织答复，这就是此处的 RAG。资料检索只在放有资料的项目中进行。自 v0.1.69 起，把一份资料放进项目就是许可：该项目的对话会把它用于你选的模型，包括云端模型，其他对话都不会用到。以后添加的文件，即使同名，也要放进项目才算。移出后，从下一次请求起就不再使用。把项目标成完成、暂停或放弃都不影响；归档后就不再使用。与消息相符的片段随该消息一起进入上下文，模型还可以用 recall 工具查更多。自 0.1.65 起，它的 <code>note</code> 类别和其他记忆类别一样返回排好序的记忆；此前它什么都不返回。它无需修改基础模型权重，也不依赖单独部署的向量数据库。个人记忆 v2 的选择主要使用权限过滤、全文与本地相关性逻辑。</p>
 
 <h3 id="data-5">经验学习：把纠正变成可审阅的规则</h3>
 <p><code>Lesson</code> 用于保存用户纠正、失败后成功的绕行方法以及机器环境特点。例如，某个命令在当前 Mac 上需要不同参数，可以形成有来源的经验，供相似任务参考。召回最多 5 条、总计约 800 字符，放入动态的 agent status，不污染稳定系统前缀；召回、遵循、成功与失败都有计数。</p>
@@ -670,10 +670,7 @@ body.menu-open .side{transform:none}main{padding:0 18px 80px}.hero{padding:40px 
 <tr><th>Context window</th><td>模型单次能看到的信息范围</td><td>不能把所有历史、所有记忆和完整长输出无限塞入</td></tr>
 <tr><th>Compaction</th><td>把旧上下文压缩成有界摘要</td><td>控制请求体，保留近期内容；不等于删除原始会话</td></tr>
 <tr><th>RAG</th><td>先找相关资料，再让模型回答</td><td>从导入知识里检索片段，并带上来源</td></tr>
-<tr><th>FTS5</th><td>SQLite 的全文检索</td><td>擅长找词面匹配，即使没有向量也能查资料</td></tr>
-<tr><th>Embedding</th><td>把文本意思转换为数字向量</td><td>帮助找措辞不同但语义相近的内容</td></tr>
-<tr><th>Cosine similarity</th><td>比较向量方向是否相近</td><td>语义检索的一种相似度计算方法</td></tr>
-<tr><th>RRF</th><td>把多种检索结果按名次合并</td><td>融合 FTS 和向量排名，不直接混合不同单位的分数</td></tr>
+<tr><th>FTS5</th><td>SQLite 的全文检索</td><td>按字词查找资料、记忆和对话</td></tr>
 <tr><th>Skill</th><td>可复用的“怎么做”说明</td><td>SKILL.md、可选脚本与参考；不是另一个模型</td></tr>
 <tr><th>MCP</th><td>Agent 与外部工具之间的标准接口</td><td>通过 stdio 或 HTTP 接外部能力，授权仍需应用控制。自 0.1.63 起，其服务标记为只读的工具无需卡片即可运行，其余的会询问。自 0.1.67 起，可能删除或改动东西的、以及没有说明的，每个对话里每个服务询问一次（到 0.1.66 为止，破坏性的每次都询问）</td></tr>
 <tr><th>On-demand tools</th><td>不随每次请求发送、而是在需要时查找的工具</td><td>自 0.1.63 起，很少用到的工具和 MCP 工具不在每次请求中；模型用 <code>find_tools</code> 找到它们，并按真实名称用 <code>use_tool</code> 调用，所受的审批相同</td></tr>

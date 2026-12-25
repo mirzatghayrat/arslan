@@ -161,9 +161,19 @@ async def recall(args, caller):
     if query and args.get("kind") in {None, "material"}:
         from server.services import knowledge
         with pc.bind(ctx):
-            materials = await knowledge.retrieve_scoped(query, spawn_id=caller.spawn_id, record_usage=False)
+            materials = await knowledge.retrieve_scoped(query, spawn_id=caller.spawn_id, record_usage=False, asked_for=True)
+            missed = not materials and await knowledge.has_materials()
         hits.extend({"kind": "material", "content": content, "source": source} for source, content in materials)
+        if missed:
+            return {"ok": True, "hits": hits, "note": NO_MATERIAL}
     return {"ok": True, "hits": hits}
+
+
+#: The materials are found by their words (material_index), so a miss may only mean other words. The same line each time,
+#: with nothing of the query in it, so that a miss after a miss is the same result again, and a turn that goes on missing
+#: is ended by the rule for that (runtime_policy.ProgressPolicy, the fourth repeat).
+NO_MATERIAL = ("The project's materials were searched and none holds these words. If the answer may be in one, try once or twice "
+               "more with other words for it, also in the language the material may be written in.")
 
 
 # How the memory block shows an entry, `[<id> vN]`; remember's description points the model at it (#1117). Exactly that,

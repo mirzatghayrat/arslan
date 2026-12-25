@@ -345,7 +345,7 @@ async def test_a_file_that_cannot_be_read_leaves_nothing(world, api, name, data,
     async def count():
         async with world() as db:
             return [(await db.scalar(sql(f"SELECT count(*) FROM {table}")))
-                    for table in ("materials", "project_materials", "knowledge_chunks", "knowledge_chunks_fts")]
+                    for table in ("materials", "project_materials", "knowledge_chunks", "knowledge_words")]
     before = await count()
     answer = await api.post(f"{API}/collections/1/ingest", files={"file": (name, data)}, data={"project_id": "heron"})
     assert answer.status_code == status, answer.text
@@ -516,7 +516,7 @@ async def test_a_deleted_one_is_gone_everywhere_and_its_id_stays_unused(world, a
     async with world() as db:
         assert not set((await db.scalars(select(Material.id))).all()) & {1, second}
         assert (await db.scalar(sql("SELECT count(*) FROM knowledge_chunks WHERE collection_id = 1"))) == len(left)
-        assert (await db.scalar(sql("SELECT count(*) FROM knowledge_chunks_fts"))) == len(left) + 1
+        assert (await db.scalar(sql("SELECT count(*) FROM knowledge_words"))) == len(left) + 1
         assert (await db.execute(sql("PRAGMA foreign_key_check"))).all() == []
     assert await _version(world) == 2
     if how == "the collection":                                           # the highest id is free now; it isn't given again
@@ -539,15 +539,14 @@ async def test_a_delete_that_breaks_off_deletes_nothing(world, api, monkeypatch)
 # ── one rule, and nothing beside it ────────────────────────────────────────────────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parents[2]
-CHUNKS = re.compile(r"\bknowledge_chunks(?:_fts)?\b|\bKnowledgeChunk\b")
-#: Every file of the server that names the chunks. For a model: only the first two, and both ask `usable_materials`.
-FOR_A_MODEL = {"server/services/knowledge.py", "server/orchestrator/turn_replay.py"}
+CHUNKS = re.compile(r"\bknowledge_chunks(?:_fts)?\b|\bknowledge_words\b|\bKnowledgeChunk\b")
+#: Every file of the server that names the chunks. For a model: only the first, and the index as `knowledge` asks it; both
+#: go by `usable_materials`.
+FOR_A_MODEL = {"server/orchestrator/turn_replay.py", "server/services/material_index.py"}
 NOT_FOR_A_MODEL = {
     "server/db/models.py": "the table",
     "server/services/ingest.py": "stores them",
     "server/services/materials.py": "deletes them",
-    "server/services/embedding_service.py": "the index on this Mac",
-    "server/api/embedding.py": "counts them for Settings",
     "server/api/collections.py": "counts and names for the Materials page",
     "server/api/brain.py": "his own Materials page and its search",
     "server/services/memory_stats.py": "counts and the newest name for the Memory page",
@@ -559,10 +558,13 @@ def test_every_place_that_reads_a_chunk_is_named_here():
     found = {str(path.relative_to(ROOT)) for path in (ROOT / "server").rglob("*.py")
              if "migrations" not in path.parts and CHUNKS.search(path.read_text(encoding="utf-8"))}
     assert found == FOR_A_MODEL | set(NOT_FOR_A_MODEL)
-    for path in FOR_A_MODEL:
+    for path in ("server/orchestrator/turn_replay.py", "server/services/knowledge.py"):
         assert "usable_materials(db," in (ROOT / path).read_text(encoding="utf-8")
     text = (ROOT / "server/api/notes.py").read_text(encoding="utf-8")
     assert len(CHUNKS.findall(text)) == text.count("SELECT DISTINCT source FROM knowledge_chunks") == 1
+    asks = {str(path.relative_to(ROOT)) for path in (ROOT / "server").rglob("*.py")
+            if "material_index.find(" in path.read_text(encoding="utf-8")}
+    assert asks == {"server/services/knowledge.py", "server/api/brain.py"}
     links = {str(path.relative_to(ROOT)) for path in (ROOT / "server").rglob("*.py")
              if "migrations" not in path.parts and re.search(r"\bproject_materials\b|\bProjectMaterial\b", path.read_text(encoding="utf-8"))}
     assert links == {"server/db/models.py", "server/services/materials.py", "server/services/ingest.py",

@@ -28,9 +28,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+it("says where he adds a file that pictures and scans go to the model", () => {
+  render(<Materials />);
+  expect(screen.getByTestId("materials-pictures")).toHaveTextContent("feed.image_goes_to_model");
+});
+
 describe("Materials' content search", () => {
   it("typing filters by name; Enter searches the text, says so, and opens a hit", async () => {
-    const search = vi.spyOn(api, "searchMaterials").mockResolvedValue({ query: "salt", ranking: "lexical", truncated: true,
+    const search = vi.spyOn(api, "searchMaterials").mockResolvedValue({ query: "salt", truncated: true,
       results: [{ kind: "material", ref: HANDBOOK.ref, title: "handbook.pdf", snippet: "The crypto_salt is rotated" }] });
     render(<Materials />);
     await screen.findByText("handbook.pdf");

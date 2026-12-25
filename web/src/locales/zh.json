@@ -142,7 +142,6 @@
     "materials_search_hits": "找到 {{count}} 条",
     "materials_search_none": "没有资料或笔记匹配。",
     "materials_search_word": "按字词匹配",
-    "materials_search_hybrid": "按字词和含义匹配",
     "materials_search_truncated": "匹配的不止这些，只显示了一部分。"
   },
   "chat": {
@@ -409,17 +408,6 @@
       "save": "保存",
       "requiredHint": "此服务器的 API 与实时连接需要令牌。请粘贴为该实例签发的令牌。"
     },
-    "embeddingError": "失败：{{error}}",
-    "embeddingStatusNotDownloaded": "未下载",
-    "embeddingStatusDownloading": "下载中…",
-    "embeddingStatusReady": "已就绪",
-    "sectionEmbedding": "语义检索（Embedding）",
-    "embeddingDisabled": "未启用——下载本地模型，即可开启语义检索（纯关键词检索仍可用）",
-    "embeddingCounts": "已嵌 {{embedded}} / 待嵌 {{pending}}",
-    "embeddingRebuilding": "重建中 {{done}}/{{total}}",
-    "embeddingReindex": "重建索引",
-    "embeddingLocalLabel": "本地模型（离线，无需 key）：",
-    "embeddingDownload": "下载（~120MB）",
     "ocrLanguagesLabel": "图片文字识别语言",
     "ocrLanguagesFollowsUi": "当前跟随界面语言并附带英文。选择语言可覆盖。",
     "ocrLanguagesCapHint": "最多 {{max}} 种。语言选得越多识别越差，不是越好——中文和日文最先被丢掉。",
