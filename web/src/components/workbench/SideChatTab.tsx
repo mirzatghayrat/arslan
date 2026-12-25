@@ -1,15 +1,18 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, CornerUpLeft, Info, Lock, X } from "lucide-react";
 import type { SideChat } from "../../api/sideChats";
-import { useSideChat } from "../../hooks/useSideChat";
+import { useSideChat, type SideLine } from "../../hooks/useSideChat";
 import { noteInput, takeCameIn } from "../../lib/cameIn";
+import { composerDrafts, getAttachmentDraft } from "../../lib/composerDrafts";
 import { quoteIntoMain, withQuote } from "../../lib/quote";
 import { useWorkbench, type SideTab } from "../../stores/workbenchStore";
+import { AttachChips, AttachControl, attachmentDelivery, attachmentImageBudgetExceeded, attachmentImages, SentAttachments, useComposerAttach } from "../ComposerAttach";
 import { ComposerInput } from "../ComposerInput";
 import CopyButton from "../CopyButton";
 import DotMark from "../kit/DotMark";
 import MessageBody from "../MessageBody";
+import PastedPictures, { pastedPictures } from "../PastedPictures";
 import TurnFailed from "../reply/TurnFailed";
 import { toast } from "../kit";
 import SideCards from "./SideCards";
@@ -30,10 +33,22 @@ export function QuoteChip({ text, onRemove }: { text: string; onRemove?: () => v
   );
 }
 
+/** One of the user's messages: what was attached, then the words. */
+function UserLine({ line }: { line: SideLine }) {
+  const { text, pictures } = pastedPictures(line.text, line.pasted);
+  return <div className="ml-auto flex max-w-[88%] flex-col items-end" data-testid="side-user-line">
+    <SentAttachments attachments={line.attachments} />
+    <PastedPictures pictures={pictures} />
+    {text && <div className="whitespace-pre-line rounded-[18px] bg-fill px-3.5 py-2 text-[14px] leading-[1.6] [overflow-wrap:anywhere]">{text}</div>}
+    {line.failed && <TurnFailed failure={line.failed} />}
+  </div>;
+}
+
 /**
  * SIDE-2 (v0.1.64): one side chat in the workbench. It reads its conversation up to the branch, read-only (SIDE-1);
  * the quote picked in the main conversation waits in its input until the user sends. "Bring back to main" on a reply
- * is the only way anything reaches the main conversation, and only into its input (card, rule 1).
+ * is the only way anything reaches the main conversation, and only into its input (card, rule 1). It takes pictures and
+ * files as the main composer does (v0.1.69). What is not sent yet, words and files, stays while another tab is shown.
  */
 export default function SideChatTab({ chat, covered = false }: { chat: SideChat; /** A file's tab is shown over it. */ covered?: boolean }) {
   const { t } = useTranslation();
@@ -55,7 +70,9 @@ export default function SideChatTab({ chat, covered = false }: { chat: SideChat;
   const until = waiting ? Math.min(...cards.map((c) => expires(c) ?? Infinity)) : null;
   // Not before the server has answered: until then what the panel last heard of it stands.
   useEffect(() => { if (heard) setSideWaiting(id, until, endKnown.current); }, [id, heard, until, setSideWaiting, endKnown]);
-  const [value, setValue] = useState("");
+  const [value, setText] = useState(() => composerDrafts.get(id) ?? "");
+  const setValue = (text: string) => { setText(text); if (text) composerDrafts.set(id, text); else composerDrafts.delete(id); };
+  const attach = useComposerAttach(() => {}, false, { allowUrlExtraction: false, draft: getAttachmentDraft(id) });
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { input.current?.focus(); }, [id]);
@@ -63,8 +80,13 @@ export default function SideChatTab({ chat, covered = false }: { chat: SideChat;
 
   const submit = () => {
     const content = withQuote(quote, value);
-    if (!content || busy) return;
-    send(content, takeCameIn(id, quote ? content : value));      // the quote is a text the app put there
+    if (!content || busy || attach.busy) return;
+    if (attachmentImageBudgetExceeded(attach.attachments)) { attach.setError(t("inputs.imageBudget")); return; }
+    const { display, sources } = attachmentDelivery(attach.attachments, t);
+    // The quote is a text the app put there.
+    send(content, takeCameIn(id, quote ? content : value), { display, images: attachmentImages(attach.attachments),
+      context: sources.map((s) => s.text).join("\n\n---\n\n"), names: sources.map((s) => s.name) });
+    attach.clear({ revokeUrls: false });                          // the sent message still shows them
     setValue("");
     setSideQuote(id, null);
   };
@@ -84,9 +106,7 @@ export default function SideChatTab({ chat, covered = false }: { chat: SideChat;
         {lines.length === 0 && streaming == null
           && <p className="m-auto max-w-[260px] text-center text-[13px] leading-relaxed text-muted-foreground">{t("sideChat.empty")}</p>}
         {lines.map((line) => line.role === "user"
-          ? <Fragment key={line.id}><div className="ml-auto max-w-[88%] whitespace-pre-line rounded-[18px] bg-fill px-3.5 py-2 text-[14px] leading-[1.6] [overflow-wrap:anywhere]"
-            data-testid="side-user-line">{line.text}</div>
-            {line.failed && <TurnFailed failure={line.failed} />}</Fragment>
+          ? <UserLine key={line.id} line={line} />
           : <div key={line.id} className="group/side min-w-0" data-testid="side-reply">
             <MessageBody text={line.text} className={REPLY} />
             <div className="-ml-1.5 mt-1.5 flex items-center gap-1">
@@ -103,18 +123,22 @@ export default function SideChatTab({ chat, covered = false }: { chat: SideChat;
         <div ref={end} />
       </div>
       <div className="px-3 pb-3 pt-1">
-        <div className="composer-box flex flex-col gap-1.5">
+        <div className={`composer-box flex flex-col gap-1.5 ${attach.dragActive ? "composer-box--drop" : ""}`} {...attach.dndHandlers}>
           {quote && <QuoteChip text={quote} onRemove={() => setSideQuote(id, null)} />}
+          <AttachChips attachments={attach.attachments} onRemove={attach.removeAt} />
           <ComposerInput ref={input} value={value} aria-label={t("sideChat.placeholder")} placeholder={t("sideChat.placeholder")}
-            data-testid="side-input" onChange={(e) => { noteInput(id, value, e); setValue(e.target.value); }} onSend={(e) => { e.preventDefault(); submit(); }}
+            data-testid="side-input" onPaste={attach.onPaste} onChange={(e) => { noteInput(id, value, e); setValue(e.target.value); }} onSend={(e) => { e.preventDefault(); submit(); }}
             className="block w-full resize-none bg-transparent px-1 py-1 text-[14px] leading-relaxed text-foreground placeholder-subtle-foreground focus:outline-none" />
-          <div className="flex justify-end">
+          <div className="composer-row">
+            <AttachControl busy={attach.busy} onPickFiles={attach.addFiles} />
             <button type="button" aria-label={t("sideChat.send")} title={t("sideChat.send")} data-testid="side-send" onClick={submit}
-              disabled={busy || (!value.trim() && !quote)}
+              disabled={busy || attach.busy || (!value.trim() && !quote)}
               className="grid h-7 w-7 place-items-center rounded-full bg-foreground text-background hover:opacity-85 disabled:bg-fill disabled:text-muted-foreground disabled:hover:opacity-100">
               <ArrowUp size={14} /></button>
           </div>
+          {attach.dragActive && <div className="composer-drop-hint">{t("attach.drop_hint")}</div>}
         </div>
+        {attach.error && <div className="attach-error mt-1.5" role="alert">{attach.error}</div>}
       </div>
     </div>
   );

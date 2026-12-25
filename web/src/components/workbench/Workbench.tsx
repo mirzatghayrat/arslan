@@ -10,6 +10,7 @@ import { useArslanStore } from "../../stores/arslanStore";
 import { MAX_WIDTH, MIN_WIDTH, READER_WIDTH, isSideTab, readerKey, useWorkbench, type SideTab } from "../../stores/workbenchStore";
 import { deleteWithUndo, toast } from "../kit";
 import { isolate } from "../../lib/outsideText";
+import { discardComposerDraft } from "../../lib/composerDrafts";
 import SideChatTab from "./SideChatTab";
 import AddMenu from "./AddMenu";
 import WorkbenchTabs, { useTabs } from "./WorkbenchTabs";
@@ -79,7 +80,7 @@ export default function Workbench({ conversationId, taskId, temporary, configs =
     const { hideSide, deleteSide } = useWorkbench.getState();
     let back = () => {};
     deleteWithUndo({ text: t("sideChat.deleted"), undoLabel: t("inbox.undo"), hide: () => { back = hideSide(conversationId, id); }, restore: () => back(),
-      commit: () => deleteSide(conversationId, id).catch((err) => { toast(t("sideChat.deleteFailed")); throw err; }) });
+      commit: () => deleteSide(conversationId, id).then(() => discardComposerDraft(id)).catch((err) => { toast(t("sideChat.deleteFailed")); throw err; }) });
   };
   const [starting, setStarting] = useState(false);
   // With the conversation, not only when the panel opens: the title bar's button says that one waits while the panel is shut.
