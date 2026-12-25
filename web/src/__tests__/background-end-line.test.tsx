@@ -33,6 +33,23 @@ beforeAll(() => { window.HTMLElement.prototype.scrollIntoView = vi.fn(); });
 beforeEach(() => { _resetPathCache(); files.stat.mockReset(); files.reveal.mockReset(); useArslanStore.setState(initialArslanState(), true); });
 afterEach(cleanup);
 
+describe("what the user's Stop of a turn left running", () => {
+  const LEFT: BackgroundEnd = { ...END, state: "running", exit_code: null, ran_s: 0 };
+
+  it("a command that was kept says where to stop it; a process outside its group says no such thing", () => {
+    files.stat.mockResolvedValue({ items: [] });
+    render(<><BackgroundEndLine end={{ ...LEFT, left: "listens" }} />
+      <BackgroundEndLine end={{ ...LEFT, command: "python3 (pid 41)", log: null, left: "outside" }} />
+      <BackgroundEndLine end={{ ...LEFT, log: null, left: "more", more: 2 }} />
+      <BackgroundEndLine end={{ ...LEFT, log: null, left: "unknown" }} /></>);
+    const [kept, outside, more, unknown] = screen.getAllByTestId("background-end").map((line) => line.textContent);
+    expect(kept).toContain("npm test· running.leftListening");
+    expect(outside).toBe("python3 (pid 41)· running.leftOutside");
+    expect(more).toBe("npm test· running.leftMore:2");
+    expect(unknown).toBe("npm test· process.leftUnchecked");
+  });
+});
+
 describe("what the window keeps of a notice's mark", () => {
   const record = { message_id: 5, role: "arslan", content: "Background command b7 (`npm test`): …", background_end: END };
 

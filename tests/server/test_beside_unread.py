@@ -197,6 +197,14 @@ async def test_a_command_of_two_kinds_goes_by_the_strictest(quick, app_folder, r
     assert (quick["ws"] / "beside.txt").exists() is ("run_command" in both)
 
 
+async def test_a_kind_added_later_goes_by_the_table(quick, app_folder, running, monkeypatch):  # noqa: F811
+    task = await running(("unread",), app_folder)
+    monkeypatch.setitem(background_tasks.BESIDE, "later", frozenset({"search_files"}))
+    task.alone = "later"
+    starts = {tool for tool in _registered() if background_tasks.beside(tool, CONV) is None}
+    assert starts == background_tasks.STARTS_NOTHING | {"search_files"}
+
+
 async def test_one_of_two_kinds_waits_for_what_runs_too(quick, app_folder, running):  # noqa: F811
     task = await _unread()
     with carrying("unread"), carrying("app_data", app_folder):

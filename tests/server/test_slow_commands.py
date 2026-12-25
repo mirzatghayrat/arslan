@@ -106,6 +106,27 @@ async def test_three_slow_commands_in_one_reply_cost_three_waits(quick):
     assert out["final"] == "Three are running." and len(model.requests) == 2
 
 
+@pytest.mark.macos
+@pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(), reason="seatbelt is macOS-only")
+async def test_commands_started_in_the_background_in_one_answer_run_together(quick, unread, monkeypatch):  # noqa: F811
+    """What run_command's description promises: each ends only once all three have started. One is a command Arslan
+    can't read, through its real gate (rule 3)."""
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 30)             # none is there because it was handed back
+
+    async def ask(_frame):
+        return {"approved": True}
+    monkeypatch.setattr(permissions, "current_asker", lambda: ask)
+    meet = "touch {}.up; until [ -f a.up ] && [ -f b.up ] && [ -f c.up ]; do sleep 0.2; done; echo met"
+    model = Model([("run_command", {"command": command, "run_in_background": True, "timeout_s": 60}) for command in
+                   (meet.format("a"), f"{STAND_IN}; {meet.format('b')}", meet.format("c"))],
+                  [("process", {"action": "wait", "id": f"b{n}"}) for n in (1, 2, 3)])
+    out = await turn(model)
+    assert [(r.get("state"), r.get("handed_back")) for r in results(out)] == [("running", False)] * 3, results(out)
+    assert [background_tasks.get(f"b{n}").alone for n in (1, 2, 3)] == [None, "unread", None]
+    ends = results(out, "process")
+    assert [(r["state"], r["exit_code"]) for r in ends] == [("exited", 0)] * 3 and all("met" in r["output"] for r in ends)
+
+
 async def test_timeout_s_stops_a_handed_back_command_with_its_output_kept(quick):
     out = await _run({"command": SLOW, "timeout_s": 5})
     assert out["handed_back"] is True and "stopped 5 s after its start" in out["note"]

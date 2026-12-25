@@ -17,7 +17,8 @@ ends.
 
 Life (Claude Code's numbers): a task of a chat turn has no time limit but the `timeout_s` the model gave it, counted
 from its start (v0.1.69; its output is kept), and the hour of the three kinds below; it runs until it ends, the
-user or the model stops it, its conversation is deleted, or Arslan quits. One started or handed back where nobody sent
+user or the model stops it, the user stops its turn while it listens on no port (`stop_run`), its conversation is
+deleted, or Arslan quits. One started or handed back where nobody sent
 the turn (a background job, the turn an earlier task's end woke, a scheduled run) is unattended: it stops 30 min after
 it started in the background (for one handed back, 30 min after that). Ending a chat-started task posts one note in
 its conversation and, when nothing else runs there, wakes one turn to look at it; an unattended one posts its note and
@@ -259,6 +260,7 @@ class Task:
     in_call: bool = False            # its call still waits for it (`launch`), so its handle was given to nobody yet
     announced: bool = False          # rule 5: said once that it is still running
     noted: bool = False              # its window is on its run's saved copy (`checkpoints.note_command`)
+    quiet: bool = False              # the user stopped its turn (`stop_run`): its end wakes no turn
     told: bool = False               # its end message is stored, and the turn it wakes has its place
     said_at: float | None = None     # when its end was in the conversation, for the turns that begin after
     spawned: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
@@ -297,7 +299,7 @@ class Task:
 
     @property
     def wakes(self) -> bool:
-        return not self.unattended
+        return not self.unattended and not self.quiet
 
     def row(self) -> dict:
         now = time.time()
@@ -509,7 +511,7 @@ async def _tell_left(row: dict) -> None:
             task.log.path = log
         ends = (await db.execute(select(ArslanMessage.background_end).where(
             ArslanMessage.conversation_id == conversation_id, ArslanMessage.background_end.is_not(None)))).scalars()
-        if not any(_same(json.loads(end), row) for end in ends):
+        if not any(_same(told := json.loads(end), row) and "left" not in told for end in ends):
             try:
                 await _post(task, ended_note(task), tail=None if task.adds else "")
             except MemoryError as exc:
@@ -601,9 +603,9 @@ def beside(tool: str, conversation_id: str | None, kind: str | None = None) -> d
                and task.future is not None and not task.future.done()]
     if not running or tool in STARTS_NOTHING:
         return None
-    full = next((task for task in running if task.alone != "unread"), None)
+    full = next((task for task in running if task.alone not in BESIDE), None)
     kind = (kind or _alone_for()) if tool == "run_command" else None
-    if full is None and tool in BESIDE_UNREAD and kind in (None, "unread"):
+    if full is None and all(tool in BESIDE[task.alone] for task in running) and (kind is None or kind in BESIDE):
         return None
     from server.services import execution_context
     run_id = execution_context.current_run_id()
@@ -765,8 +767,9 @@ def to_background(task: Task, *, moved: bool) -> None:
 
 def fact(task: Task) -> dict | None:
     """Rule 6: what the line under its turn's reply is drawn from, kept on the step that started it (`RunStep.ref`).
-    None once nothing is unfinished: it ended by itself, the model stopped it, or its run's details were erased."""
-    if task.erased or task.state == "exited" or task.stopped_by == "model":
+    None once nothing is unfinished: it ended by itself, the model or the user stopped that one command (the message of
+    its end names it, or the model's own `wait` was told), or its run's details were erased."""
+    if task.erased or task.state == "exited" or task.stopped_by in ("model", "user"):
         return None
     return {"id": task.id, "command": task.summary, "state": "running" if task.state in ACTIVE else task.state,
             "stopped_by": task.stopped_by, "exit_code": None, "started": task.started, "ran_s": task.ran_s,
@@ -837,11 +840,92 @@ def _put(step, now: dict | None) -> None:
     step.ref = {k: v for k, v in step.ref.items() if k != "unfinished"} | ({"unfinished": now} if now else {})
 
 
-async def stop_run(run_id: int) -> None:
-    """Its turn was stopped, by the user or at its time limit: the commands it had handed back stop with it, as one
-    its call still waited for does. One started with `run_in_background` was meant to go on, and does."""
-    await asyncio.gather(*(stop(task, by="run_end") for task in list(_tasks.values())
-                           if task.run_id == run_id and task.origin == "moved" and task.state in ACTIVE))
+def stop_run(run_id: int, conversation_id: str, *, by_user: bool) -> asyncio.Task[list[tuple[Task, bool]]]:
+    """Its turn was stopped. By the user: all it started in the background ends, handed back or asked for, and what a
+    sub-session it started and that is over left there (`background_jobs.with_its_sub_sessions`), but for a command
+    that listens on a port now (`_listening`), which he may be using. Nothing of it wakes a turn from here on, and what
+    the stop ended gets no message. Any other way (its time limit): the commands it had handed back stop, and one
+    started with `run_in_background` goes on. Gives, by the user, what may have something running still, each with
+    whether it was kept (`say_left`)."""
+    from server.services import background_jobs
+    runs = background_jobs.with_its_sub_sessions(run_id, conversation_id) if by_user else {run_id}
+    mine = [task for task in _tasks.values() if task.run_id in runs]
+    for task in mine:                   # one that ends just now too: before anything is awaited
+        task.quiet = task.quiet or by_user
+
+    async def work() -> list[tuple[Task, bool]]:
+        live = [task for task in mine if task.state in ACTIVE and (by_user or task.origin == "moved")]
+        kept = await _listening(live) if by_user else []
+        await asyncio.gather(*(stop(task, by="run_end") for task in live if task not in kept))
+        return [(task, task in kept) for task in live] if by_user else []
+    return _apart(work())
+
+
+async def _listening(tasks: list[Task]) -> list[Task]:
+    """Those the user's Stop keeps. Read in the command's process group, which is all a stop ends; where it can't be
+    read, none. Never one that runs alone, whose permission was for that command alone, nor what isn't a command."""
+    from server.services import running_now, terminal_exec
+    asked = [task for task in tasks if task.tool == "run_command" and task.alone in (None, "unread") and task.group]
+    try:
+        groups = await terminal_exec._in_pool(running_now.listening, {task.group for task in asked}) if asked else ()
+    except Exception:  # noqa: BLE001 — the process list couldn't be read, or not in time
+        logger.warning("which commands of a stopped turn listen on a port isn't known: all are stopped", exc_info=True)
+        groups = ()
+    return [task for task in asked if task.group in groups]
+
+
+def say_left(stopping: asyncio.Task[list[tuple[Task, bool]]]) -> None:
+    """After the user's Stop, one line in the conversation for each thing of that turn that still runs."""
+    _apart(_say_left(stopping))
+
+
+async def _say_left(stopping: asyncio.Task[list[tuple[Task, bool]]]) -> None:
+    for task, kept in await stopping:
+        try:
+            if kept and task.state in ACTIVE:
+                await _post_left(task, "listens", task.summary, _which(task), _own_words(task, None))
+            for left in task.left.get("left_running", ()):      # its name is the process's own: for the window alone
+                pid = f"pid {left['pid']}"
+                name = pid if task.erased else f"{os.path.basename(left['command'].split(' ')[0])[:32]} ({pid})"
+                await _post_left(task, "outside", name, name, pid)
+            if more := task.left.get("left_running_more"):
+                await _post_left(task, "more", task.summary, str(more), str(more), more=more)
+            if task.left.get("left_check") == "unreadable":
+                await _post_left(task, "unknown", task.summary, _which(task), _own_words(task, None))
+        except Exception:  # noqa: BLE001
+            logger.warning("background task %s: what the stop left isn't said", task.id, exc_info=True)
+
+
+#: What a stop left, as the model reads it: a kept command, with its Stop on the Background page; a process that left its
+#: command's group, which nothing here can stop; how many more of those there are; or that it couldn't be read.
+LEFT_BY = {
+    "listens": "{} still runs, because it listens on a port. It can be stopped on the Background page.",
+    "outside": "{} still runs: it had left its command's group, so the stop didn't reach it.",
+    "more": "More processes still run that had left their command's group, so the stop didn't reach them: {}.",
+    "unknown": "Arslan couldn't check whether {} left a process running.",
+}
+
+
+async def _post_left(task: Task, left: str, what: str, shown: str, told: str, **more: int) -> None:
+    """One line about what `left` (a key of `LEFT_BY`) names: `what` in the window's own line, `shown` in its text."""
+    from server.db import session as db_session
+    from server.db.models import ArslanMessage
+    from server.orchestrator import memory
+    from server.services import run_redact, run_registry
+    from server.ws import protocol
+    shown, told = (f"The turn was stopped. {LEFT_BY[left].format(name)}" for name in (shown, told))
+    record = ended_record(task) | {"command": "" if task.erased else what, "state": "running", "left": left, "ran_s": 0,
+                                   **more, **({} if left == "listens" else {"log": None})}
+    message_id = await memory.add_message(task.conversation_id, "arslan", told, display_content=shown,
+                                          background_end=json.dumps(record))
+    if task.erased and record["command"]:       # its run was erased while this was being stored
+        async with db_session.AsyncSessionLocal() as db:
+            if (message := await db.get(ArslanMessage, message_id)) is not None:
+                run_redact.erase_notice(message)
+                shown, record = message.display_content, json.loads(message.background_end)
+                await db.commit()
+    run_registry.make_emit(task.conversation_id)(protocol.message(message_id, shown, "arslan")
+                                                 | {"background_task": task.id, "background_end": record})
 
 
 def _apart(work) -> asyncio.Task:
@@ -936,7 +1020,7 @@ async def _tell(task: Task) -> None:
     else:
         result = future.result() or {}
         task.exit_code = result.get("exit_code")
-        task.note = fixed_told(result)   # #1267 review 10: HR-1's git note, told as beside a foreground command
+        task.note = fixed_told(result, task.tool)   # #1267 review 10: HR-1's git note, told as beside a foreground command
         task.left_note = left_told(result, logged=task.log.path is not None)
         task.state = "time_limit" if result.get("code") == "time_limit" else (
             "exited" if result.get("exit_code") is not None else "failed")
@@ -974,7 +1058,8 @@ async def _tell(task: Task) -> None:
         await settle(task.run_id)
     if task.stopped_by == "app_quit":
         return                          # stays on record: the next start says it (`tell_left`)
-    if task.stopped_by in SILENT or not task.conversation_id:
+    with_its_turn = task.quiet and task.stopped_by == "run_end" and task.state == "stopped" and not task.adds
+    if task.stopped_by in SILENT or with_its_turn or not task.conversation_id:
         task.owed = set()
         _off_record(task)
         return
@@ -1121,14 +1206,14 @@ def git_told(result: dict) -> str | None:
                  if told in note), None)
 
 
-def fixed_told(result: dict) -> str | None:
+def fixed_told(result: dict, tool: str) -> str | None:
     """`git_told`, v0.1.69's note that the command ran with the network off and what it couldn't read
-    (`command_sandbox.left_out`): fixed texts all."""
+    (`command_sandbox.left_out`, a command's only: `verify`'s field of that name is another text): fixed texts all."""
     from server.services import terminal_exec
     note = result.get("note") or ""
     notes = (terminal_exec.NETWORK_OFF_ASK_NOTE, terminal_exec.NETWORK_OFF_NOTE)
     off = next((told for told in notes if told in note), None)
-    return " ".join(filter(None, (git_told(result), off, result.get("left_out")))) or None
+    return " ".join(filter(None, (git_told(result), off, result.get("left_out") if tool == "run_command" else None))) or None
 
 
 #: #1275: a background task ends with its process group; a process it started that left the group (a session of its

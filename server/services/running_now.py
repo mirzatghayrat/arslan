@@ -134,6 +134,13 @@ def _ports(pid: int) -> list[int]:
                    if state == peer_process.LISTEN})
 
 
+def listening(groups: set[int]) -> set[int]:
+    """Those of these process groups in which a process listens on a TCP port now. Raises as `read` does."""
+    if sys.platform != "darwin":
+        raise Unreadable("only macOS is read")
+    return {p.pgid for p in _table() if p.pgid in groups and _ports(p.pid)}
+
+
 def _own(procs: list[_Proc], conversation: str | None) -> dict[int, tuple[str, int | None, str | None, bool]]:
     """{pid: its entry as `_started` has them}: the kept ones and, while its shell runs, a command's process group, which
     it started; and what descends from any of these. A group that a kept one made for itself later isn't the command's."""

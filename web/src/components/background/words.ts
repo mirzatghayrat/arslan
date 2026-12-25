@@ -7,7 +7,10 @@ export function duration(seconds: number): string {
   return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
 }
 
-export function endedLine(task: Pick<BackgroundEnd | UnfinishedCommand, "state" | "exit_code" | "stopped_by" | "started" | "ran_s"> & { adding?: boolean }, t: (key: string, vars?: Record<string, string>) => string): string {
+export function endedLine(task: Pick<BackgroundEnd | UnfinishedCommand, "state" | "exit_code" | "stopped_by" | "started" | "ran_s"> & { adding?: boolean; left?: BackgroundEnd["left"]; more?: number }, t: (key: string, vars?: Record<string, string>) => string): string {
+  if (task.left === "unknown") return t("process.leftUnchecked");
+  if (task.left === "more") return t("running.leftMore", { more: String(task.more) });
+  if (task.left) return t(task.left === "listens" ? "running.leftListening" : "running.leftOutside");
   if (task.state === "running") return t(task.adding ? "capabilityList.import_adding" : "running.still");
   const ran = duration(task.ran_s ?? 0);
   // v0.1.69: how long it ran isn't known where nobody saw its end, so it says from when

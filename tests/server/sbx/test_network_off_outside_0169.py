@@ -533,10 +533,10 @@ def test_online_a_success_or_a_run_with_no_floor_never_says_it(tmp_path, more):
 
 def test_a_background_commands_end_note_says_it_too():
     for told in (terminal_exec.NETWORK_OFF_NOTE, terminal_exec.NETWORK_OFF_ASK_NOTE):
-        assert background_tasks.fixed_told({"note": f"zz.example {told} zz"}) == told
-    assert background_tasks.fixed_told({"note": "zz.example"}) is None and background_tasks.fixed_told({}) is None
+        assert background_tasks.fixed_told({"note": f"zz.example {told} zz"}, "run_command") == told
+    assert background_tasks.fixed_told({"note": "zz.example"}, "run_command") is None and background_tasks.fixed_told({}, "run_command") is None
     git = command_sandbox.git_note()
-    assert background_tasks.fixed_told({"note": f"{git} {terminal_exec.NETWORK_OFF_NOTE}"}) == \
+    assert background_tasks.fixed_told({"note": f"{git} {terminal_exec.NETWORK_OFF_NOTE}"}, "run_command") == \
         f"{git} {terminal_exec.NETWORK_OFF_NOTE}"
 
 

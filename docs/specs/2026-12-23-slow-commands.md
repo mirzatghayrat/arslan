@@ -74,7 +74,8 @@ model.
    how it went.
 6. **An unfinished command cannot be hidden.** If a reply is written while a command of that turn is still running, or
    after one was stopped by a limit, by the app or by the run's end, the app puts its own line under the reply, from
-   stored facts, naming the command. A command that ended by itself or that the model stopped gets no line. A command
+   stored facts, naming the command. A command that ended by itself, or that the model or the user (on the Background
+   page) stopped, gets no line: the message of its end names it, or the model's own wait was told (rule 4). A command
    is on record from its launch, not from its hand-back. When Arslan quits, its commands are stopped with it. After a
    crash, what is still found at the next start is stopped then, and what is no longer found is said to be just that:
    nobody saw it stop, and it may have finished or left something running. Either way the app says so once, in that
@@ -127,6 +128,16 @@ for one, a proposal to add a capability, which is under the same clock and hande
 
 A known fault beside it, on the list for later: a command on another machine is cut at the loop's short default
 before its own limit is reached.
+
+**The user's Stop** (added 2026-12-25). It ends what that turn started in the background, handed back or asked for with
+`run_in_background`, with no message and no woken turn. A command that listens on a port at that moment stays, because
+the user may be using it; where that can't be told, it is ended. One that runs alone (rule 3), `verify` and an
+installation always end. What a sub-session of that turn started counts as the turn's, also when the sub-session is
+over. What stays wakes no turn when it ends, and a line where the turn stopped says what it is and where to stop it. A
+turn's time limit, a quit and a deleted conversation do what they did. Three limits: a Stop in the moment after the
+answer, while the turn's record is written, doesn't reach the commands; `/goal pause` isn't such a Stop: it does
+what a time limit does; and when a sub-session has sub-sessions of its own, what the turn that sums those up started
+isn't ended by the Stop above it.
 
 **Not seen.** After a stop the app says what a command left running. A process that left the command's group is not
 seen, and so not named, when its environment cannot be read, which macOS refuses for its own programs, or no longer

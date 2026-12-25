@@ -48,8 +48,24 @@ def started_by(job_id: str) -> int | None:
     return match and int(match[1])
 
 
+def with_its_sub_sessions(run_id: int, conversation_id: str) -> set[int]:
+    """This run of this conversation, and the runs that are over of the sub-sessions it started, theirs included. One
+    still going is stopped by itself (`sub_sessions.stop_tree`), with what it started."""
+    runs = {run_id}
+    for job in _jobs.values():          # in the order they were started
+        if job.parent_id and job.conversation_id != conversation_id and started_by(job.job_id) in runs:
+            runs |= {run for run in job.runs if run_registry.get(run) is None}
+    return runs
+
+
 def inside_job() -> bool:
     return _inside_job.get() is not None
+
+
+def was_stopped() -> bool:
+    """Whether the job this code runs in was stopped (`stop`), and not cut by its time limit or the process ending."""
+    job = _jobs.get(_inside_job.get() or "")
+    return job is not None and job.stopped_at is not None
 
 
 def current_goal() -> str | None:

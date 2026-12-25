@@ -722,6 +722,10 @@ def stopping(run_id: int) -> None:
     _stopped_runs.add(int(run_id))
 
 
+def was_stopped(run_id: int) -> bool:
+    return run_id in _stopped_runs
+
+
 def _forget(ids) -> None:
     """What waits in memory for these conversations goes: the reports for them and their summary turn."""
     for cid in ids:
