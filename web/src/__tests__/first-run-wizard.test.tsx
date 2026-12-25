@@ -44,6 +44,7 @@ vi.mock("../components/settings/HandsSection", () => ({
   checkHands: (...a: unknown[]) => mockCheckHands(...a),
 }));
 
+import { AskCard } from "../components/kit";
 import FirstRunWizard, { HANDOFF_MS } from "../components/FirstRunWizard";
 import { firstRunShouldShow, getFirstRunSeen, readFirstTasks } from "../lib/firstRun";
 import { useProfileStore } from "../stores/profileStore";
@@ -303,4 +304,18 @@ describe("FirstRunWizard", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(getFirstRunSeen()).toBe(false);
   });
+});
+
+it("a card that comes up behind the welcome screen answers to no key until it is gone", () => {
+  const answered = vi.fn();
+  const card = <AskCard who="Arslan" title="A command" allowLabel="Run" declineLabel="No" onAllow={answered} onDecline={answered} />;
+  const front = <FirstRunWizard llmProviders={providers} onAdded={vi.fn()} onClose={vi.fn()} />;
+  const press = () => { fireEvent.keyDown(document.body, { key: "Enter", metaKey: true }); fireEvent.keyDown(document.body, { key: "Escape" }); };
+  const { rerender } = render(<>{front}{null}</>);
+  rerender(<>{front}{card}</>);
+  press();
+  expect(answered).not.toHaveBeenCalled();
+  rerender(<>{null}{card}</>);
+  press();
+  expect(answered).toHaveBeenCalled();
 });

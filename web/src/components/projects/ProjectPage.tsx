@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { companionApi, type Project } from "../../api/companion";
 import { openCheckpointsOf, projectsApi, type Leftover, type Level, type Plan, type ProjectEvent } from "../../api/projects";
 import { OPEN_CONVERSATION_EVENT } from "../../lib/openConversation";
-import { Button, Dialog, Notice, Tag, confirmSheet, toast } from "../kit";
+import { AnswerGuardScope, Button, Dialog, Notice, Tag, confirmSheet, toast, windowGuard } from "../kit";
 import LeftoverSheet from "./LeftoverSheet";
 import { ProjectEditor } from "../companion/ProjectsSection";
 import { companionError } from "../companion/errors";
@@ -132,8 +132,9 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
           {t("projectsUI.noPlanBody")}</Notice>)}
 
       {tab === "levels" && levels.length > 0 && <>
-        {plan.plan_proposal && <PlanProposalCard key={plan.plan_proposal.id} projectId={projectId} proposal={plan.plan_proposal}
-          onDone={() => { void load(); onChanged(); }} />}
+        {/* The window's hold: a second quick press on one of this page's sheets must not answer the plan behind it. */}
+        {plan.plan_proposal && <AnswerGuardScope value={windowGuard}><PlanProposalCard key={plan.plan_proposal.id} projectId={projectId}
+          proposal={plan.plan_proposal} onDone={() => { void load(); onChanged(); }} /></AnswerGuardScope>}
         {plan.stage === "done" && <RetroCard projectId={projectId} />}
         <LevelMap levels={levels} />
         {plan.stage === "idea" && <Notice tone="info" title={t("projectsUI.notStarted")}

@@ -233,6 +233,17 @@ describe("a dialog over a waiting card", () => {
     expect(main).toHaveBeenCalledTimes(1);
   });
 
+  it("a card that comes up under two dialogs is below both: closing the upper one gives the keys to the lower", async () => {
+    await open("dialog");
+    const over = vi.fn();
+    const upper = render(<Dialog open onClose={over} title="Another">more</Dialog>);
+    toMain(mainCard()); await settle();
+    upper.unmount(); act(() => { (document.activeElement as HTMLElement | null)?.blur(); });
+    await settle(); press("Escape");
+    expect(closed).toHaveBeenCalledTimes(1);
+    nobody();
+  });
+
   it("of two dialogs the one opened last has the keys, with a card come up in between", async () => {
     await open("dialog"); toMain(mainCard());
     const over = vi.fn();
@@ -243,4 +254,17 @@ describe("a dialog over a waiting card", () => {
     expect(closed).not.toHaveBeenCalled();
     nobody();
   });
+});
+
+it("a second Esc just after one that closed the panel's \"+\" menu is no No to the main chat's card", async () => {
+  await mount(); toMain(mainCard()); await settle();
+  fireEvent.click(screen.getByTestId("workbench-add"));
+  expect(screen.getAllByRole("menuitem").length).toBeGreaterThan(0);
+  act(() => { (document.activeElement as HTMLElement | null)?.blur(); });
+  press("Escape");
+  expect(screen.queryAllByRole("menuitem")).toEqual([]);
+  await wait(120); press("Escape");
+  expect(main).not.toHaveBeenCalled();
+  await settle(); press("Escape");
+  expect(main).toHaveBeenCalledTimes(1);
 });
