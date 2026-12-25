@@ -1,9 +1,10 @@
 /** The progress page's list (components/progress/ProgressList.tsx): it says what the server answered and nothing more. All data is made up. */
+import { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProgressCounts, ProgressDays, ProgressList as Listing, ProgressRow, ProgressState } from "../api/progress.types";
-import ProgressList from "../components/progress/ProgressList";
+import ProgressList, { type Only } from "../components/progress/ProgressList";
 import { costWords, reasonWords, span } from "../components/progress/parts";
 import type { ProgressListView } from "../hooks/useProgress";
 import i18n from "../i18n";
@@ -34,8 +35,9 @@ function listing(rows: ProgressRow[], days: ProgressDays = 7, over: Partial<List
 const onOpenRun = vi.fn(), onOpenConversation = vi.fn(), onDays = vi.fn(), reload = vi.fn();
 function show(list: Listing | null, view: Partial<ProgressListView> = {}) {
   const days = list?.days ?? 7;
-  return render(<ProgressList days={days} onDays={onDays} onOpenRun={onOpenRun} onOpenConversation={onOpenConversation}
-    view={{ status: list ? "ready" : "loading", list, empty: false, stale: false, error: null, reload, ...view } as ProgressListView} />);
+  const Shown = () => { const [only, onOnly] = useState<Only>("all"); return <ProgressList days={days} onDays={onDays} only={only} onOnly={onOnly} onOpenRun={onOpenRun} onOpenConversation={onOpenConversation}
+    view={{ status: list ? "ready" : "loading", list, empty: false, stale: false, error: null, reload, ...view } as ProgressListView} />; };
+  return render(<Shown />);
 }
 
 beforeEach(async () => {
@@ -43,6 +45,34 @@ beforeEach(async () => {
   await i18n.changeLanguage("en");
 });
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
+
+describe("which tasks", () => {
+  const names = () => screen.queryAllByTestId(/^progress-row-/).map((r) => r.querySelector(".truncate")!.textContent);
+  const press = (name: RegExp) => fireEvent.click(within(screen.getByTestId("progress-only")).getByRole("button", { name }));
+
+  it("shows the failed ones or the scheduled ones, older ones unfolded under their day, and all again", () => {
+    show(listing([row({ title: "Fine" }), row({ title: "Broke", state: "failed" }), row({ title: "Mail", origin: "scheduled", day: back(1) }),
+      row({ title: "Broke before", state: "failed", origin: "scheduled", day: back(4) })]));
+    const squares = screen.getByTestId("progress-chart").innerHTML;
+    press(/^Failed\s*2$/);
+    expect(names()).toEqual(["Broke", "Broke before"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Today", "Fri, Dec 18"]);
+    expect(screen.getByTestId("progress-chart").innerHTML).toBe(squares);
+    expect(screen.getByTestId("progress-totals")).toHaveTextContent(/^4\s*tasks/);
+    press(/^Scheduled\s*2$/);
+    expect(names()).toEqual(["Mail", "Broke before"]);
+    press(/^All$/);
+    expect(names()).toEqual(["Fine", "Broke", "Mail"]);
+  });
+
+  it("offers only what there is, and nothing when neither is there", () => {
+    const { unmount } = show(listing([row(), row({ origin: "scheduled" })]));
+    expect(within(screen.getByTestId("progress-only")).getAllByRole("button").map((b) => b.textContent)).toEqual(["All", "Scheduled1"]);
+    unmount();
+    show(listing([row(), row({ state: "stopped" })]));
+    expect(screen.queryByTestId("progress-only")).toBeNull();
+  });
+});
 
 describe("a row", () => {
   it("says why it stopped or failed, how long it took and what it cost, and opens its task", () => {

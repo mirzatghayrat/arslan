@@ -12,7 +12,7 @@ import { useTaskNames, type NeedsProps } from "./activity/NeedsPanel";
 import HandsTraceCard from "./HandsTraceCard";
 import JudgmentsCard from "./JudgmentsCard";
 import PreviousProgress from "./PreviousProgress";
-import ProgressList from "./progress/ProgressList";
+import ProgressList, { type Only } from "./progress/ProgressList";
 import ProgressRun from "./progress/ProgressRun";
 import { Waits } from "./progress/parts";
 
@@ -40,6 +40,7 @@ function Page({ foot, ...props }: Props & { foot: ReactNode }) {
   const saveScroll = useActivityStore((s) => s.saveScroll);
   const pageRef = useRef<HTMLDivElement>(null);
   const [days, setDays] = useState<ProgressDays>(7);
+  const [only, setOnly] = useState<Only>("all");      // here, so it is as it was on the way back from a task
   const list = useProgressList(days);
   const run = useProgressRun(picked);
   const openConversation = useCallback((id: string) => onOpenConversation?.(id), [onOpenConversation]);
@@ -62,7 +63,7 @@ function Page({ foot, ...props }: Props & { foot: ReactNode }) {
       {picked !== null
         ? <ProgressRun view={run} onBack={() => setPicked(null)} onOpenConversation={openConversation} onOpenFile={openFile} />
         : <>
-          <ProgressList days={days} onDays={setDays} view={list} onOpenRun={(id) => setPicked(id)} onOpenConversation={openConversation}
+          <ProgressList days={days} onDays={setDays} only={only} onOnly={setOnly} view={list} onOpenRun={(id) => setPicked(id)} onOpenConversation={openConversation}
             also={<AlsoWaiting {...props} list={list} />} />
           {/* The two records stay on Progress (the user, 2026-11-02: Settings is for settings, records belong here), each its own row,
               collapsed and read only when opened: the full Hands trace (the only audit view of what Hands did on this Mac, calls

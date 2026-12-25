@@ -13,9 +13,10 @@ import type { ProgressRunView } from "../../hooks/useProgress";
 import { baseName } from "../../lib/fileKinds";
 import { uiDate, uiLocale } from "../../lib/localeFormatting";
 import { fmtTok, fmtUsd } from "../../lib/usageFormat";
-import { toast } from "../kit";
+import { Dialog, toast } from "../kit";
 import ProcessList from "../reply/ProcessList";
 import UndoTurnSheet from "../reply/UndoTurnSheet";
+import RunReplay from "../RunReplay";
 import FileIcon from "../workbench/FileIcon";
 import Changes from "./Changes";
 import Moments from "./Moments";
@@ -53,6 +54,7 @@ export default function ProgressRun({ view, onBack, onOpenConversation, onOpenFi
 function Task({ run, w, reload, onOpenConversation, onOpenFile }:
   { run: ProgressRunDetail; w: Words; reload: () => void } & Pick<Props, "onOpenConversation" | "onOpenFile">) {
   const [undo, setUndo] = useState<{ runId: number; info: RunCheckpoint } | null>(null);
+  const [record, setRecord] = useState(false);
   const { t } = useTranslation();
   const title = useRef<HTMLHeadingElement>(null);
   // The row that was pressed is gone: the keyboard and a screen reader start at the task's name.
@@ -80,7 +82,13 @@ function Task({ run, w, reload, onOpenConversation, onOpenFile }:
       <Section title={w("changed")}><Changes run={run} w={w} onUndo={openUndo} /></Section>
       <Section title={w("moments")}><Moments run={run} w={w} /></Section>
       <StepsAndUsage run={run} w={w} />
-      <div className="mt-6"><Quiet onClick={() => onOpenConversation(run.conversation_id)}>{w("openConversation")}</Quiet></div>
+      <div className="mt-6 flex flex-wrap gap-2">
+        <Quiet onClick={() => onOpenConversation(run.conversation_id)}>{w("openConversation")}</Quiet>
+        <Quiet onClick={() => setRecord(true)}>{w("fullRecord")}</Quiet>
+      </div>
+      {/* The conversation's own dialog on a turn: every step with its text, the export, and erasing the details. Erased there, it reads so here. */}
+      {record && <Dialog open bare width={960} title={t("replay.title")} testId="progress-record" onClose={() => { setRecord(false); reload(); }}>
+        <RunReplay runId={run.run_id} onClose={() => { setRecord(false); reload(); }} /></Dialog>}
       {undo && <UndoTurnSheet runId={undo.runId} info={undo.info} onClose={() => { setUndo(null); reload(); }} />}
     </>
   );

@@ -15,7 +15,13 @@ const STATES: ProgressState[] = ["done", "running", "waiting", "stopped", "faile
 /** The most squares one day's column draws; the rest is a number on top. */
 const TALLEST: Record<ProgressDays, number> = { 7: 12, 30: 14 };
 
+/** Which tasks the list shows. The chart and the totals stay everything. */
+export type Only = "all" | "failed" | "scheduled";
+const IS: Record<Only, (row: ProgressRow) => boolean> = { all: () => true, failed: (row) => row.state === "failed", scheduled: (row) => row.origin === "scheduled" };
+
 interface Props {
+  only: Only;
+  onOnly: (only: Only) => void;
   days: ProgressDays;
   onDays: (days: ProgressDays) => void;
   view: ProgressListView;
@@ -25,7 +31,7 @@ interface Props {
   also?: ReactNode;
 }
 
-export default function ProgressList({ days, onDays, view, onOpenRun, onOpenConversation, also }: Props) {
+export default function ProgressList({ days, onDays, only, onOnly, view, onOpenRun, onOpenConversation, also }: Props) {
   const { t } = useTranslation();
   const w: Words = (key, values) => t(`progressPage.${key}`, values ?? {});
   const { list } = view;
@@ -48,17 +54,20 @@ export default function ProgressList({ days, onDays, view, onOpenRun, onOpenConv
         <Blank title={w("errorTitle")} body={w("errorBody")}><Quiet onClick={view.reload}>{w("retry")}</Quiet></Blank>
       ) : !list ? <p role="status" className="py-20 text-center text-muted-foreground">{w("loading")}</p>
         : view.empty ? <Blank title={w("emptyTitle", { n: days })} body={w("emptyBody")} />
-        : <Filled key={days} list={list} w={w} onOpenRun={onOpenRun} onOpenConversation={onOpenConversation} />}
+        : <Filled key={days} list={list} w={w} only={only} onOnly={onOnly} onOpenRun={onOpenRun} onOpenConversation={onOpenConversation} />}
     </div>
   );
 }
 
-function Filled({ list, w, onOpenRun, onOpenConversation }: { list: Listing; w: Words } & Pick<Props, "onOpenRun" | "onOpenConversation">) {
+function Filled({ list, w, only: asked, onOnly, onOpenRun, onOpenConversation }: { list: Listing; w: Words } & Pick<Props, "only" | "onOnly" | "onOpenRun" | "onOpenConversation">) {
   const { i18n } = useTranslation();
   const locale = uiLocale(i18n.language);
   const { totals } = list;
   const yesterday = localDay(list.today);
   yesterday.setDate(yesterday.getDate() - 1);
+  // A kind these days have none of is not offered, and one that was chosen before is then all of them.
+  const kinds = (["failed", "scheduled"] as const).filter((kind) => list.rows.some(IS[kind]));
+  const only = asked !== "all" && kinds.includes(asked) ? asked : "all";
   const rows = (day: string) => list.rows.filter((row) => row.day === day);
   const recent = [["today", rows(list.today)], ["yesterday", rows(dayKey(yesterday))]] as const;
   const older = list.rows.filter((row) => row.day < dayKey(yesterday));
@@ -85,6 +94,15 @@ function Filled({ list, w, onOpenRun, onOpenConversation }: { list: Listing; w: 
         {totals.not_in_tasks.calls > 0 && <p>{w("notInTasks", { count: totals.not_in_tasks.calls, usd: money(totals.not_in_tasks, w) })}</p>}
         {list.left_out.side_chats.runs > 0 && <p>{w("sideChats", { count: list.left_out.side_chats.runs, usd: money(list.left_out.side_chats, w) })}</p>}
       </div>
+      {kinds.length > 0 && <div role="group" aria-label={w("onlyLabel")} data-testid="progress-only" className="mt-7 flex gap-1">
+        {(["all", ...kinds] as const).map((kind) => (
+          <button key={kind} type="button" aria-pressed={only === kind} onClick={() => onOnly(kind)}
+            className={`h-7 rounded-[8px] px-2.5 text-[12.5px] ${only === kind ? "bg-fill text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+            {kind === "all" ? w("only_all") : kind === "failed" ? w("state_failed") : w("tagScheduled")}
+            {kind !== "all" && <span className="ml-1.5 text-muted-foreground">{list.rows.filter(IS[kind]).length}</span>}
+          </button>))}
+      </div>}
+      {only !== "all" ? <Chosen rows={list.rows.filter(IS[only])} today={list.today} yesterday={dayKey(yesterday)} locale={locale} w={w} row={row} /> : <>
       {recent.map(([name, items]) => items.length > 0 && <section key={name}><DayHead>{w(name)}</DayHead>{items.map(row)}</section>)}
       {older.length > 0 && (list.days === 7
         ? <div className="mt-6"><Fold title={w("earlierCount", { count: older.length })}>{older.map(row)}</Fold></div>
@@ -93,9 +111,18 @@ function Filled({ list, w, onOpenRun, onOpenConversation }: { list: Listing; w: 
             count={w("weekTasks", { count: week.rows.length })} cost={week.unknown ? w("atLeast", { usd: fmtUsd(week.usd) }) : fmtUsd(week.usd)}>
             {week.rows.map(row)}
           </Fold>))}</section>)}
+      </>}
       {list.rows_total > list.rows.length && <p className="mt-4 text-[12.5px] text-muted-foreground">{w("cut", { n: list.rows.length, total: list.rows_total })}</p>}
     </>
   );
+}
+
+/** The chosen kind, by day and nothing folded: there are few, and they are what he asked for. */
+function Chosen({ rows, today, yesterday, locale, w, row }: { rows: ProgressRow[]; today: string; yesterday: string; locale: string; w: Words; row: (item: ProgressRow) => ReactNode }) {
+  const days = [...new Set(rows.map((item) => item.day))].sort().reverse();
+  const name = (day: string) => (day === today ? w("today") : day === yesterday ? w("yesterday")
+    : localDay(day).toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric" }));
+  return days.map((day) => <section key={day}><DayHead>{name(day)}</DayHead>{rows.filter((item) => item.day === day).map(row)}</section>);
 }
 
 const money = (sum: ProgressMoney, w: Words) => (sum.unknown > 0 ? w("atLeast", { usd: fmtUsd(sum.usd) }) : fmtUsd(sum.usd));

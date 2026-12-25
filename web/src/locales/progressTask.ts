@@ -4,6 +4,9 @@ type Six = [en: string, zh: string, ja: string, es: string, de: string, fr: stri
 const TEXTS: Record<string, Six> = {
   /** Ends a sentence; the space before the next one is part of it. */
   stop: [". ", "。", "。", ". ", ". ", ". "],
+  fullRecord: ["Full record", "完整记录", "すべての記録", "Registro completo", "Vollständiger Verlauf", "Relevé complet"],
+  onlyLabel: ["Which tasks", "看哪些任务", "表示するタスク", "Qué tareas", "Welche Aufgaben", "Quelles tâches"],
+  only_all: ["All", "全部", "すべて", "Todas", "Alle", "Toutes"],
   openConversation: ["Open the conversation", "打开这段对话", "会話を開く", "Abrir la conversación", "Unterhaltung öffnen", "Ouvrir la conversation"],
   missingTitle: ["This task is not here any more", "这个任务已经不在了", "このタスクはもうありません", "Esta tarea ya no está", "Diese Aufgabe gibt es nicht mehr", "Cette tâche n’existe plus"],
   missingBody: ["It was deleted, or it belongs to another list.", "它被删除了，或者不属于这个列表。", "削除されたか、この一覧のものではありません。", "Se eliminó o no pertenece a esta lista.", "Sie wurde gelöscht oder gehört nicht in diese Liste.", "Elle a été supprimée ou n’appartient pas à cette liste."],
