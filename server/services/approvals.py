@@ -200,7 +200,8 @@ def _window_lines(frame: dict, shell: str) -> bool:
     remote = frame.get("remote_host") or None
     return bool(frame.get("delete_mode") or command_confirm.lists_push(rules, remote)
                 or command_confirm.consequence_line(shell, rules, remote_host=remote,
-                                                    run_later=terminal_policy.run_later_targets(shell)))
+                                                    run_later=terminal_policy.run_later_targets(shell),
+                                                    opens=terminal_policy.protected_writes(shell)[0]))
 
 
 def capability_card(frame: dict) -> bool:

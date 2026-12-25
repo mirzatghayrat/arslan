@@ -44,6 +44,7 @@ holds a layer ③ command, and a command outside it runs with the user's own per
 from __future__ import annotations
 
 import functools
+import itertools
 import os
 import posixpath
 import re
@@ -51,7 +52,7 @@ import shlex
 import stat
 import urllib.parse
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from server.services import command_sandbox, run_later, shell_copy, shell_grammar, shell_text
 
@@ -195,12 +196,13 @@ _PROTECTED_NAME = (r"(?:\.ssh(?=/|\b)|\.(?:zshrc|zshenv|zprofile|zlogin|zlogout|
                    # other agents' settings start programs (hooks, MCP servers) the next time they run
                    r"|\.(?:cursor|codex|claude|gemini|hermes|continue)/|\.claude\.json\b"
                    r"|Library/Application Support/Claude/)")
-#: #1131: every file the commands sandbox closes as the user's secrets (`command_sandbox._SECRETS`), so a command writing
-#: one asks this time only as the names above do, and the file tools answer the same list (`protected_home_name`). Only
-#: as a path from home (`_PROTECTED_PATH`): never searched for in a script's text (`_PROTECTED_NAME_C`), where a name
-#: such as `private_keys` or `Library/Safari` is ordinary code (max review, finding 4).
-_SECRET_NAMES = "|".join(re.escape(name) for name in command_sandbox._SECRETS)
-_PROTECTED_HOME_NAME = _PROTECTED_NAME[:-1] + r"|(?:" + _SECRET_NAMES + r")(?=/|(?![\w.-])))"
+#: The one list of the protected places at home (`command_sandbox.HOME_PROTECTED`), which the commands' profile holds: a
+#: command writing one asks this time only as the names above do, and the file tools answer the same list
+#: (`protected_home_name`). Only as a path from home (`_PROTECTED_PATH`): never searched for in a script's text
+#: (`_PROTECTED_NAME_C`), where a name such as `private_keys` or `Library/Safari` is ordinary code (max review, finding
+#: 4). Another AI tool's folder counts with a name in it, as above: a copy of the whole folder reads it.
+_HOME_NAMES = "|".join(re.escape(name) for name in command_sandbox.HOME_PROTECTED if name not in run_later.HOME_TOOL_FOLDERS)
+_PROTECTED_HOME_NAME = _PROTECTED_NAME[:-1] + r"|(?:" + _HOME_NAMES + r")(?=/|(?![\w.-])))"
 _PROTECTED_REL_C = re.compile(_PROTECTED_HOME_NAME, re.I)
 
 
@@ -2522,6 +2524,87 @@ def run_later_targets(command: str) -> list[str]:
         if index not in carriers:                           # a wrapper's words are its command's, read there
             found += _command_targets(words, folders)
     return list(dict.fromkeys(found))
+
+
+#: What takes the place of the named file with a new one it wrote beside it, by the letters after which an option of its
+#: own ends (`-e` takes the rest of the word).
+_EDITORS = {"sed": "ef", "gsed": "ef", "perl": "eEIMmCDFx", "ruby": "eEIrCFKx"}
+
+
+def _edits_in_place(program: str, args: tuple[str, ...]) -> bool:
+    """`sed -i`, `perl -pi -e …`, `ruby -i`: whether an option says so."""
+    value = False
+    for word in args:
+        if value:
+            value = False
+        elif word.startswith("--in-place"):
+            return True
+        elif not word.startswith("-") or word in ("-", "--"):
+            if "sed" not in program:
+                return False                                # perl's and ruby's options end at the first other word
+        elif not word.startswith("--"):
+            for at, letter in enumerate(word[1:], 2):
+                if letter == "i" or letter == "I" and "sed" in program:
+                    return True
+                if letter in _EDITORS[program]:
+                    value = at == len(word) and letter in "eEf"
+                    break
+    return False
+
+
+def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
+    """The protected places (`command_sandbox.opens_on_click` knows them) that `command` writes by a name on its line, as
+    absolute paths: (written by its name, edited in place). For the card that opens them and for what is refused without
+    one, so a name the shell makes, a script's text or a line Arslan can't read names nothing here. A link isn't
+    followed: its own name is what is named."""
+    text, home = str(command or ""), str(Path.home())
+    reading, real = shell_grammar.read(text), os.path.realpath(home)
+    written: list[str] = []
+    edited: list[str] = []
+
+    def paths(word: str, folders: tuple[str, ...]) -> list[str]:
+        word = re.sub(r"\A(?:~|\$HOME|\$\{HOME\})(?=/|\Z)", lambda _: real, word)
+        if not word.startswith("/"):
+            if len(folders) != 1 or folders[0] == "" and not cwd:
+                return []                                   # it can't be told which folder it runs in
+            word = posixpath.join(os.path.realpath(cwd or "/"), re.sub(r"\A~(?=/|\Z)", lambda _: real, folders[0]), word)
+        path = posixpath.normpath(word)
+        if path.startswith(home + "/"):
+            path = real + path[len(home):]
+        return [] if _expands(path) else [path]
+
+    def name(into: list[str], words, folders) -> None:
+        for path in (p for word in words for p in paths(word, folders)):
+            if path not in into and command_sandbox.opens_on_click(path) is not None:
+                into.append(path)
+    for target, folders in reading.writes:
+        name(written, [target], folders)
+    # an edit in place is seen in a line the reader refuses too (perl's script is code to it), its folders not
+    for words, folders in itertools.zip_longest(_parsed(text).commands, reading.folders, fillvalue=()):
+        if not words:
+            continue
+        program, args = words[0].lower(), words[1:]
+        if program in _EDITORS and _edits_in_place(program, args):
+            name(edited, args, folders)
+        elif program == "git" and "protected-write" in _named_rules(words):
+            name(edited, ["/etc/gitconfig" if "--system" in args else "~/.gitconfig"], folders)
+        elif not reading.understood:
+            continue
+        elif program == "dd":
+            name(written, [w[3:] for w in args if w.startswith("of=")], folders)
+        elif program in _FILE_WRITERS:
+            name(written, _non_options(args), folders)
+        elif program in _COPIERS:
+            operands = _non_options(args)
+            sources, into = operands[:-1], operands[-1] if len(operands) > 1 else ""
+            folder = any(map(os.path.isdir, paths(into, folders)))
+            if program in ("mv", "gmv"):                    # it takes them away from where they are
+                name(written, sources, folders)
+            elif any(os.path.isdir(path) for source in sources for path in paths(source, folders)):
+                continue                                    # a whole folder's names aren't on the line
+            name(written, [posixpath.join(into, posixpath.basename(s.rstrip("/"))) for s in sources] if folder else [into],
+                 folders)
+    return written, edited
 
 
 def run_later_file(targets) -> str:

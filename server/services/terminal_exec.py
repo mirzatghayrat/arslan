@@ -36,9 +36,10 @@ OFFLINE: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_offline
 UNREAD_LEFT_NOTE = ("What this command left running in the background was stopped when it ended: Arslan can't fully "
                     "read it, so nothing it started outlives it. Run a job that must keep going in the foreground, "
                     "within this command.")
-#: v0.1.69: the same for a command under a once-only app-data card (`OPEN_ONCE`): the folder is open to it alone.
-APP_DATA_LEFT_NOTE = ("What this command left running was stopped when it ended: the app's folder the user opened "
-                      "was open to this command only.")
+#: v0.1.69: the same for a command under a once-only app-data card (`OPEN_ONCE`), or with a protected place its own card
+#: opened (`OPENS`): what is open is open to it alone.
+APP_DATA_LEFT_NOTE = ("What this command left running was stopped when it ended: what the user opened for it was "
+                      "open to this command only.")
 #: #1194: what the model is told when a command left a process running; the user sees it on the step (run_process).
 LEFT_NOTE = ("This command left {what} running: {which}. Arslan didn't stop it; it can go on doing what this command "
              "could. The user sees this on the step; mention it if they didn't ask for something to keep running. A "
@@ -76,6 +77,9 @@ GIT_CONFIG: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_git_
 # SBX-5b: set by the tool loop only, for one call in the sandbox whose once-only `app_data` card the user clicked: the
 # one app's listed folder its profile reopens read-only (`command_sandbox.commands_profile(open_once=...)`).
 OPEN_ONCE: contextvars.ContextVar[Path | None] = contextvars.ContextVar("terminal_open_once", default=None)
+# The protected places the user's click on this command's own card opened for it, in the sandbox only, for writing
+# (`command_gate._protected`, `command_sandbox.commands_profile(opens=...)`).
+OPENS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("terminal_opens", default=())
 # ASK1-b round 1 (G2): set by the tool loop only, from the gate's plan, for a scheduled fire's command: it runs in the
 # sandbox or not at all (`executors.RunCommand`).
 SANDBOX_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_sandbox_only", default=False)
@@ -514,7 +518,8 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
                 command_sandbox.wrapper, cwd, temp=tmp, offline=offline, closed=closed, readable=readable,
                 copies=copies, proxy_port=proxy_port, trust_service=trust, git_config_ok=git_config_ok,
                 walk_root=walk_root, open_once=open_once, read_only=read_only,
-                unread=UNREAD.get(), decided=decided, private=private, closed_again=closed_again) or []
+                unread=UNREAD.get(), decided=decided, private=private, closed_again=closed_again,
+                opens=() if read_only else OPENS.get()) or []
         except run_later.TooManyLinks:
             return _not_started(cwd, "workspace", command_sandbox.links_note(cwd))
         except ValueError as exc:                       # SBX-5b: the profile refused the folder to reopen
@@ -676,7 +681,7 @@ async def _execute(command: str, *, prefix: list[str], cwd: Path, env: dict, tem
     pending: set = set()
     # What a permission or a reason holds for this command alone ends with it, however it ends and wherever it ran by
     # then (v0.1.69: it may have been handed back), so its whole group does.
-    app_data = OPEN_ONCE.get() is not None
+    app_data = OPEN_ONCE.get() is not None or bool(OPENS.get())
     ends_group = git_config_ok or end_group or UNREAD.get() or HOST_CHECK.get() or app_data
     try:
         # #1252: the shell's own exit ends the wait (`timeout_s` None: no limit, a background task's), then its output
@@ -1011,7 +1016,7 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
                           else command_sandbox.git_note(git_config=offer) if git else net if net and proxy
                           else command_sandbox.note(cwd, closed, trust=trust, proxy=proxy, git_config=offer,
                                                     read_only=read_only, temp=temp,
-                                                    terminal=command_sandbox.pty_refused(result),
+                                                    terminal=command_sandbox.pty_refused(result), opens=OPENS.get(),
                                                     refused=f"{result.get('stderr') or ''}\n{result.get('stdout') or ''}"))
         if _launchctl_refused(command, result):   # v0.1.66: the kernel refused launchctl here; the other notes stay
             from server.orchestrator import command_gate      # B5: plan mode can't leave the sandbox, so no way out

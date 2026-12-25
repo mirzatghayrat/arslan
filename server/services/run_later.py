@@ -125,11 +125,17 @@ SYSTEM_NAMES: tuple[str, ...] = ("/Library/LaunchAgents", "/Library/LaunchDaemon
 HOME_STARTUP_FILES: tuple[str, ...] = (
     ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout",
     ".profile", ".kshrc", ".cshrc", ".tcshrc", ".login", ".logout", ".gitconfig", ".gitmodules", ".ripgreprc",
-    ".mcp.json", ".claude.json")
-HOME_STARTUP_FOLDERS: tuple[str, ...] = (".config/git", ".config/fish", ".ssh")
+    ".mcp.json", ".claude.json", ".inputrc",
+    # what curl and wget load at every start: a proxy, a file to write, a header to send
+    ".curlrc", ".config/curlrc", ".config/.curlrc", ".wgetrc", ".wget2rc", ".config/wget/wget2rc")
+HOME_STARTUP_FOLDERS: tuple[str, ...] = (".config/git", ".config/fish", ".ssh", "Library/LaunchDaemons")
+#: Other AI tools' own folders: their settings start programs, and their instructions are read at every start. Held as
+#: the folders above are, but for a work folder in one (Codex keeps its worktrees in ~/.codex), where commands write.
+HOME_TOOL_FOLDERS: tuple[str, ...] = (".cursor", ".codex", ".claude", ".gemini", ".hermes", ".continue",
+                                      "Library/Application Support/Claude")
 
 
-def home_startup_filters(home: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def home_startup_filters(home: Path, roots: Iterable[Path] = ()) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(held, anchored): the SBPL filters a sandboxed command's profile holds for HOME_STARTUP_FILES (each file by
     literal) and HOME_STARTUP_FOLDERS (each with everything in it) under `home`. `held` is denied writes and hard links:
     each by the name the shell reads and, when that differs, by its real path (a dotfiles manager's link: the file it
@@ -137,16 +143,19 @@ def home_startup_filters(home: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
     between home and a held name (~/.config), and the folders above a link's real path, so none is moved aside and a
     fresh one put in, while a command may still make ~/.config, or a folder in it, that isn't there yet (round 2 of
     the max review of #1303: `mkdir -p ~/.config/foo` was refused). A hard link made before the command is not held
-    (its other name is an ordinary file), as for HOME_NAMES."""
+    (its other name is an ordinary file), as for HOME_NAMES. HOME_TOOL_FOLDERS are held the same way, each but where
+    one of `roots` (the writable folders, by real path) is that folder or in it."""
     from server.services.sandbox_profile import literal, subpath
     home = Path(os.path.abspath(home))
     held: list[str] = []
     anchored: list[str] = []
+    tools = [name for name in HOME_TOOL_FOLDERS
+             if not any(Path(os.path.realpath(home / name)) in (root, *root.parents) for root in roots)]
 
     def add(rules: list[str], rule: str) -> None:
         if rule not in rules and rule not in held:
             rules.append(rule)
-    for names, hold in ((HOME_STARTUP_FILES, literal), (HOME_STARTUP_FOLDERS, subpath)):
+    for names, hold in ((HOME_STARTUP_FILES, literal), ((*HOME_STARTUP_FOLDERS, *tools), subpath)):
         for name in names:
             path = home / name
             resolved = Path(os.path.realpath(path))

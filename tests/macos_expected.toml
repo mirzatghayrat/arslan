@@ -959,3 +959,9 @@ xfail = 0
 markers = 1
 cases = 1
 xfail = 0
+
+# The protected places at home under the real commands profile: held each, opened by the click by its own name only.
+["server/sbx/test_protected_places_kernel.py"]
+markers = 7
+cases = 12
+xfail = 0

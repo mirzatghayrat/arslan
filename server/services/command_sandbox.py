@@ -495,7 +495,7 @@ class KeptFromCommands:
         self.work, self.known = work, True
         try:
             self.hold = run_later_folders([work])
-            denied = [*run_later.home_filters(Path.home()), *chain(*run_later.home_startup_filters(Path.home())),
+            denied = [*run_later.home_filters(Path.home()), *chain(*run_later.home_startup_filters(Path.home(), [_real(work)])),
                       *chain(*run_later.kernel_filters([work])[len(run_later.FAMILIES):])]
             self.itself = set(map(_identity, held_ancestors([work], [], kept=self.hold.kept)))
             self.and_below = set()
@@ -569,12 +569,13 @@ def arslan_protected() -> list[Path]:
 
 # S2a-1: the user's credentials and browser profiles. Closed inside the sandbox; a command the user
 # lets out of it (ssh, git push, gh, aws) needs them, so they are not part of `arslan_protected`.
-_SECRETS = (".ssh", "Library/Keychains", ".aws", ".config/gcloud", ".kube", ".docker/config.json", ".netrc",
+#: Those of them that are another app's data: its keychain, its browser profile, its cookies.
+_APP_SECRETS = ("Library/Keychains", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+                "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
+                "Library/Application Support/Arc", "Library/Safari", "Library/Cookies")
+_SECRETS = (".ssh", *_APP_SECRETS, ".aws", ".config/gcloud", ".kube", ".docker/config.json", ".netrc",
             ".npmrc", ".pypirc", ".config/gh", ".git-credentials", ".gnupg", ".azure",
             ".config/rclone", ".rclone.conf", ".s3cfg", ".boto", ".gsutil",
-            "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
-            "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge",
-            "Library/Application Support/Arc", "Library/Safari", "Library/Cookies",
             # Other agents' config, which can hold API keys in MCP entries, its backups and their sign-ins. `codex mcp
             # list` now stops with EPERM here; `codex exec` already did under this profile. A run outside can still read them.
             ".claude.json", ".claude/backups", ".claude/.credentials.json", ".codex/config.toml", ".codex/auth.json",
@@ -603,6 +604,36 @@ _UNREAD_SECRETS = (".yarnrc.yml", ".composer/auth.json", ".config/composer/auth.
                    # #1110 round 2: Poetry stats its auth.toml at startup (a closed one fails every Poetry command:
                    # PermissionError on Python 3.9/3.11/3.12), and pub reads its third-party server tokens on install
                    "Library/Application Support/pypoetry/auth.toml", "Library/Application Support/dart/pub-tokens.json")
+
+
+#: The one list of the protected places at home: `protected-write`'s card asks for each of them
+#: (`terminal_policy._PROTECTED_HOME_NAME`) and the commands' profile holds each of them, with a project and with home
+#: as the work folder, so in the sandbox no card rests on reading the command alone.
+#: In the sandbox the user's own click on that card opens for writing the places the card names, for that command.
+#: Never opened there is a place that
+#:   (a) has a card of its own: what starts at login (`run_later.HOME_NAMES`), another app's data (`_APP_SECRETS`);
+#:   (b) this user can't write anyway: `_SYSTEM_PLACES`;
+#:   (c) lets somebody log in: everything in ~/.ssh but its two settings files.
+#: Every other place opens. A new name goes on this list; only one of those three reasons keeps it from opening.
+HOME_PROTECTED = (*run_later.HOME_STARTUP_FILES, *run_later.HOME_STARTUP_FOLDERS, *run_later.HOME_TOOL_FOLDERS,
+                  *run_later.HOME_NAMES, *_SECRETS)
+_NEVER_OPENED = (*run_later.HOME_NAMES, "Library/LaunchDaemons", *_APP_SECRETS, ".ssh")
+_SSH_SETTINGS = (".ssh/config", ".ssh/known_hosts")
+_SYSTEM_PLACES = ("/etc", "/private/etc", "/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/StartupItems")
+
+
+def opens_on_click(path: str) -> bool | None:
+    """Whether the user's click opens `path` (absolute, `..` folded) for writing in the sandbox; None for a path that
+    isn't on the list. By its name, in any letter case: a link is never followed."""
+    def within(names, name: str) -> bool:
+        return any(name == n.casefold() or name.startswith(n.casefold() + "/") for n in names)
+    if within(_SYSTEM_PLACES, path.casefold()):
+        return False
+    home = os.path.realpath(Path.home()).casefold() + "/"
+    name = path.casefold().removeprefix(home)
+    if name == path.casefold() or not within(HOME_PROTECTED, name):
+        return None
+    return name in _SSH_SETTINGS or not within(_NEVER_OPENED, name)
 
 
 def unread_secrets() -> list[Path]:
@@ -905,7 +936,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
                      git_config_ok: bool = False, walk_root: Path | None = None,
                      open_once: Path | None = None, allowed: Sequence[Path] = (), read_only: bool = False,
                      unread: bool = False, decided: dict | None = None, private: Path | None = None,
-                     closed_again: Sequence[Path] = (), shared_tmp: bool = False) -> str:
+                     closed_again: Sequence[Path] = (), shared_tmp: bool = False, opens: Sequence[Path] = ()) -> str:
     """The profile a command in `workspace` runs under, with `temp` its run's folder, and the one `available()`
     starts (SBX-3). It is SBX-2's default-deny base (`default_deny_profile`): only the listed services, sockets,
     devices and IPC names, listening only online (#1266), and writes only to the writable roots.
@@ -957,6 +988,10 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     a folder inside one. Unsafe ones raise ValueError (`_check_allowed`; one in a closed folder is refused, not
     reopened): no profile is built. None leaves the profile byte for byte as it was.
 
+    `opens`, the protected places the user's click on this command's own card opened for it (`HOME_PROTECTED`): the last
+    rule, writes only, each by its own path, so nothing beside it, nor a link's target. A place that never opens, or one
+    not on the list, raises ValueError.
+
     v0.1.66, in every mode (`default_deny_profile(terminals=False)`): no other terminal is read, written or set; a pty
     the command opens itself is its own.
 
@@ -972,6 +1007,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     root, the server's temp, and the runs' root but for `temp`, its own run's folder. `private`, a
     verify run's own area there: its profile leaves that area as the rest of this profile has it (#1190: flags and ACLs
     included; the cleanup clears them, `project_verify._remove_tree`). `workspace`, `temp` and `cache` must all be in it, or no profile is built (ValueError)."""
+    if not all(opens_on_click(str(place)) for place in opens):
+        raise ValueError(f"not places a click opens: {', '.join(map(str, opens))}")
     root = PLUGIN_FOLDER if plugin_folder is None else plugin_folder
     if plugin_read is not None and (root is None or _real(plugin_read) != plugin_read or not plugin_read.is_dir()
                                     or _real(root) not in plugin_read.parents):
@@ -1073,7 +1110,7 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     after.deny("file-write*", *run_later.home_filters(Path.home()))      # LaunchAgents and login items, always
     # v0.1.66-beta.4 (the max review of #1303, P3): shell startup files and git's, fish's and ssh's per-user config,
     # always, the work folder at home included, as Claude Code's sandbox-runtime does; no hard link to one either.
-    startup, anchored = run_later.home_startup_filters(Path.home())
+    startup, anchored = run_later.home_startup_filters(Path.home(), [_real(p) for p in writable])
     after.deny("file-write* file-link", *startup)
     if anchored:                            # ~/.config: made freely, never moved aside (`home_startup_filters`)
         after.deny("file-write-unlink", *anchored)
@@ -1103,7 +1140,8 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     if items is not None:                   # v0.1.68: out of sight, so an atomic save goes beside its file; after every allow
         after.deny("file-read* file-read-metadata", literal(items))
     close_private(after, own_run=temp, own_verify=private, own_cache=own_cache)  # #1188, #1190: the temp roots, but its own run or area
-    close_trash(after)                      # #1162: last, after every grant and reopen above
+    close_trash(after)                      # #1162: after every grant and reopen above
+    after.allow_paths("file-write*", opens, literal)
     return text + "".join(after.text().splitlines(True)[2:])        # its rules, without a second header
 
 
@@ -1220,7 +1258,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
             walk_root: Path | None = None, open_once: Path | None = None,
             allowed: Sequence[Path] = (), read_only: bool = False, unread: bool = False,
             decided: dict | None = None, private: Path | None = None,
-            closed_again: Sequence[Path] = ()) -> list[str] | None:
+            closed_again: Sequence[Path] = (), opens: Sequence[Path] = ()) -> list[str] | None:
     """The sandbox-exec prefix for a command in `workspace`, or None where seatbelt
     is missing or cannot start (then the caller runs as before and says so). #813 review 11: `-f` and a profile file
     (`write_profile`) the caller removes (`remove_profile(profile_path(prefix))`) once the process has exited.
@@ -1264,7 +1302,7 @@ def wrapper(workspace: Path, *, temp: Path | None = None, offline: bool = False,
                                     trust_service=trust_service, git_config_ok=git_config_ok, walk_root=walk,
                                     open_once=open_once, allowed=[p.path for p in extra], read_only=read_only,
                                     unread=unread, decided=decided, private=private, closed_again=closed_again,
-                                    shared_tmp=private is None,          # D3: run_command's commands only
+                                    opens=opens, shared_tmp=private is None,          # D3: run_command's commands only
                                     cache=pins[2 if temp is not None else 1].path
                                     if private is not None and cache.exists() else None)
     except BaseException:
@@ -1857,13 +1895,14 @@ def refused_outside(result: dict) -> bool:
 
 def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy: bool = False,
          git_config: bool = False, read_only: bool = False, terminal: bool = False, refused: str = "",
-         temp: str | None = None) -> str:
+         temp: str | None = None, opens: Sequence[str] = ()) -> str:
     """`git_config` (HR-1b): git was refused on the repository's config only, so the note offers the grant.
     `read_only` (B5): a plan-mode command, which writes only in the run's temp folder and can't leave the sandbox: the
     note says so, offers neither, and the plan-mode note follows it (`terminal_exec.explain`).
     S1-R1 (run 766's note): `refused`, the run's output, names what the sandbox refused when it can: a here-document
     bash couldn't write (D3), or a credential folder from `_SECRETS` (and the tool whose sign-in it holds,
-    `SECRET_TOOLS`). `temp`, the run's own temp folder, is named where the command may write."""
+    `SECRET_TOOLS`). `temp`, the run's own temp folder, is named where the command may write.
+    `opens`: the protected places the user's click opened for this command; it was refused all the same."""
     if read_only:
         return ("The sandbox stopped this command: in plan mode commands write only in the run's temp folder "
                 + (f"({temp}, $TMPDIR)" if temp else "($TMPDIR)") + ", not even /tmp, and "
@@ -1892,7 +1931,7 @@ def note(workspace: Path, closed: list[Path] = (), *, trust: bool = False, proxy
             names = ", ".join(os.path.relpath(p, _real(workspace)) for p in aliased[:5])
             head += (f" Here some of them link out of their folder ({names}), so they are held inside dependency "
                      "folders (node_modules) too in this run.")
-    return (head + _what_was_refused(refused, temp)
+    return (head + (OPENED_NOTE.format(places=", ".join(opens)) if opens else _what_was_refused(refused, temp))
             + (" This looks like a failed certificate check. If the site's certificate is valid, the sandbox may be "
                "why: it closes macOS's trust service (trustd), which Swift, URLSession, Xcode's tools and Go use, "
                "unless the user allows it in Settings (\"Allow system certificate checks in the sandbox\")."
@@ -1914,6 +1953,14 @@ SECRET_TOOLS = {".ssh": "ssh", ".aws": "aws", ".config/gcloud": "gcloud", ".kube
                 ".rclone.conf": "rclone", ".s3cfg": "s3cmd", ".boto": "gsutil", ".gsutil": "gsutil"}
 
 
+#: How a protected place that opens is written from the sandbox (`HOME_PROTECTED`).
+PLACE_NOTE = (" To write it, name it by its whole path on the command's line (`> ~/.name`, `>> ~/.name`, `cp file ~/.name`): "
+              "the user is asked, and their click opens it for that command.")
+#: What the model reads when the user's click opened the place and the command was refused all the same.
+OPENED_NOTE = (" The user opened {places} for this command, for writing only and by that name only. It still fails when the "
+               "command reads the file first, writes a new file beside it, or when the name is a link to another file.")
+
+
 def _what_was_refused(refused: str, temp: str | None) -> str:
     """S1-R1 (run 766): what the sandbox refused, named from its EPERM lines, and what to do next; "" when it isn't one
     of these. Since D3 (v0.1.66-beta.4) /tmp is writable, so a write there is no longer named (it was S1-R1's first
@@ -1927,8 +1974,15 @@ def _what_was_refused(refused: str, temp: str | None) -> str:
                    for s in spellings) for line in lines):
             whose = f"{SECRET_TOOLS[entry]}'s sign-in" if entry in SECRET_TOOLS else "a sign-in or a secret"
             said += (f" ~/{entry} holds {whose}, which stays closed to sandboxed commands: a command that needs it "
-                     "has to run outside the sandbox, which the user is asked about.")
+                     "has to run outside the sandbox, which the user is asked about."
+                     + (PLACE_NOTE if opens_on_click(f"{os.path.realpath(home)}/{entry}") else ""))
             break
+    else:
+        for entry in HOME_PROTECTED:
+            if entry not in _SECRETS and any(f"{home}/{entry}" in line or f"~/{entry}" in line for line in lines):
+                said += (f" ~/{entry} is held from sandboxed commands: other programs load it later."
+                         + (PLACE_NOTE if opens_on_click(f"{os.path.realpath(home)}/{entry}") else ""))
+                break
     return said
 
 
