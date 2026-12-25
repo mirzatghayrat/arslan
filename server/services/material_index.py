@@ -155,9 +155,11 @@ def start() -> None:
 
 
 async def stop() -> None:
+    global _filling
     if _filling is not None:
         _filling.cancel()
         await asyncio.gather(_filling, return_exceptions=True)
+        _filling = None
 
 
 async def find(query: str, where: str, params: dict, *, limit: int, share: float = 0.0, near_best: float = 0.0,

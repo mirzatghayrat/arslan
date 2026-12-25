@@ -559,11 +559,12 @@ def _no_stopped_run_carried_over():
 @pytest.fixture(autouse=True)
 def _no_event_line_carried_over():
     """A test that starts the app's lifespan and leaves it halfway never stops the recording (`app_events.stop`), whose
-    line belongs to that test's closed event loop. So does the ledger's one-time clearing."""
-    from server.services import app_events, ledger_clearing
+    line belongs to that test's closed event loop. So do the ledger's one-time clearing and the filling of the materials' index."""
+    from server.services import app_events, ledger_clearing, material_index
     app_events._line = None
     app_events._tasks.clear()
     ledger_clearing._work = None
+    material_index._filling = None
 
 
 @pytest.fixture(autouse=True)

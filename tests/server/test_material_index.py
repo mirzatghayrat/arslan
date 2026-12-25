@@ -280,6 +280,7 @@ async def test_the_start_waits_for_nothing_and_a_stop_leaves_the_rest_for_the_ne
     while not (some := await _rows(world, INDEXED)):
         await asyncio.sleep(0.01)
     await material_index.stop()
+    assert material_index._filling is None
     assert some and len(await _rows(world, INDEXED)) < len(index)
     monkeypatch.setattr(material_index, "BATCH", 200)
     material_index.start()
