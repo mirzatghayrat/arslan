@@ -89,6 +89,9 @@ interface WorkbenchState extends Row {
    * chat's input (never sent until the user sends). */
   sides: Record<string, SideChat[]>;
   sideQuotes: Record<string, string>;
+  /** The number in each side chat's name, by conversation: its place among them when it was first seen, kept while the
+   * window is open, so deleting one renames none and Undo brings back the name. */
+  sideNumbers: Record<string, Record<string, number>>;
   loadSides: (parentId: string) => Promise<void>;
   /** POST a side chat, branched at `branchMessageId` (none: the newest message, "+"), and select its new tab. */
   startSide: (parentId: string, branchMessageId?: number | null, quote?: string) => Promise<SideTab>;
@@ -104,6 +107,13 @@ interface WorkbenchState extends Row {
 const FALLBACK: PageTab = "overview";
 /** The row with this tab in it: a page is always there, a side chat stands by itself. */
 const withExtra = (extras: ExtraTab[], tab: WorkbenchTab) => (isExtraTab(tab) && !extras.includes(tab) ? { extras: [...extras, tab] } : {});
+/** `list` with a number for each one that has none yet: the next after the highest given in this conversation. */
+function numbered(given: Record<string, number>, list: SideChat[]): Record<string, number> {
+  const all = { ...given };
+  let last = Math.max(0, ...Object.values(all));
+  for (const { conversation_id: id } of list) all[id] ??= ++last;
+  return all;
+}
 /** Side chats deleted from this window (ids are never reused: `side-` and a UUID). */
 const deletedSides = new Set<string>();
 
@@ -150,6 +160,7 @@ export const useWorkbench = create<WorkbenchState>((set, get) => ({
   toggleExpanded: () => set({ expanded: !get().expanded }),
   sides: {},
   sideQuotes: {},
+  sideNumbers: {},
   loadSides: async (parentId) => {
     const asked = new Set((get().sides[parentId] ?? []).map((c) => c.conversation_id));
     const list = await sideChatsApi.list(parentId);
@@ -158,13 +169,15 @@ export const useWorkbench = create<WorkbenchState>((set, get) => ({
       && !list.some((x) => x.conversation_id === c.conversation_id));
     // A list asked for before a delete went through still names the deleted one: it stays gone.
     const kept = list.filter((c) => !deletedSides.has(c.conversation_id));
-    set({ sides: { ...get().sides, [parentId]: [...kept, ...since] } });
+    const { sides, sideNumbers } = get(), all = [...kept, ...since];
+    set({ sides: { ...sides, [parentId]: all }, sideNumbers: { ...sideNumbers, [parentId]: numbered(sideNumbers[parentId] ?? {}, all) } });
   },
   startSide: async (parentId, branchMessageId, quote) => {
     const made = await sideChatsApi.create(parentId, branchMessageId ?? null);
     const id = made.conversation_id as SideTab;
     const list = (get().sides[parentId] ?? []).filter((c) => c.conversation_id !== id);
-    set({ sides: { ...get().sides, [parentId]: [...list, made] } });
+    const { sides, sideNumbers } = get(), all = [...list, made];
+    set({ sides: { ...sides, [parentId]: all }, sideNumbers: { ...sideNumbers, [parentId]: numbered(sideNumbers[parentId] ?? {}, all) } });
     if (quote?.trim()) get().setSideQuote(id, quote);
     get().openSide(parentId, id);
     return id;

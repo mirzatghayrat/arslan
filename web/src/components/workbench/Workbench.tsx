@@ -42,7 +42,7 @@ export function clampWorkbenchWidth(desiredWidth: number, containerWidth: number
   return Math.max(MIN_WIDTH, Math.min(desiredWidth, maxWorkbenchWidth(containerWidth)));
 }
 
-/** "Side chat 3": a side chat's name is its place among its conversation's side chats, oldest first. */
+/** "Side chat 3": the number the store gave it (`sideNumbers`). */
 const sideName = (t: (k: string, o?: Record<string, unknown>) => string, n: number) => t("sideChat.tab", { n });
 
 /**
@@ -62,6 +62,7 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
   useLayoutEffect(() => useWorkbench.getState().enter(conversationId), [conversationId]);
   // SIDE-2: this conversation's side chats, every one a tab, and the one shown (another conversation's is not).
   const sides = useWorkbench((s) => s.sides[conversationId] ?? EMPTY);
+  const numbers = useWorkbench((s) => s.sideNumbers[conversationId]);
   const sideChat = isSideTab(tab) ? sides.find((c) => c.conversation_id === tab) : undefined;
   const shownTab = isSideTab(tab) && !sideChat ? "overview" : tab;
   const closeSide = (id: SideTab) => {
@@ -142,7 +143,7 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
     setWidth(containerWidth > 0 ? clampWorkbenchWidth(desired, containerWidth) : desired);
   });
   const tabs = useTabs({ page: reader ? null : shownTab, running: runningCount(jobs, tasks), extras, files: openFiles, reader,
-    sides: sides.map((c, i) => ({ id: c.conversation_id as SideTab, label: sideName(t, i + 1) })),
+    sides: sides.map((c, i) => ({ id: c.conversation_id as SideTab, label: sideName(t, numbers?.[c.conversation_id] ?? i + 1) })),
     on: { page: show, closeExtra, file: openReader, closeFile: closeReader, side: (id) => useWorkbench.getState().openSide(conversationId, id), closeSide } });
   // Which way the last change went along the row; kept in state so a render in between does not turn it round.
   const place = tabs.findIndex((x) => x.id === shownTab);

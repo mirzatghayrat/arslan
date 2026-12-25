@@ -83,7 +83,7 @@ function select(replyId: string, word: string) {
 beforeAll(() => { Element.prototype.scrollIntoView = vi.fn(); });
 beforeEach(() => {
   useArslanStore.setState(initialArslanState(), true);
-  useWorkbench.setState({ open: true, tab: "overview", reader: null, folder: null, expanded: false, sides: {}, sideQuotes: {} });
+  useWorkbench.setState({ open: true, tab: "overview", reader: null, folder: null, expanded: false, sides: {}, sideNumbers: {}, sideQuotes: {} });
   useSettingsStore.setState({ settings: { phone_bridge_enabled: false } } as never);
   files.home.mockResolvedValue({ path: null, project: null });
   files.conversationFiles.mockResolvedValue({ files: [] });
@@ -247,6 +247,21 @@ describe("closing a side chat deletes it, with Undo (the user, 2026-12-24)", () 
     await wait(7_000);
     expect(screen.getByTestId("workbench-tab-side-1")).toBeInTheDocument();
     expect(screen.getByText("sideChat.deleteFailed")).toBeInTheDocument();
+  });
+
+  it("the others keep their names when one goes, Undo brings its name back, and a new one takes the next number", async () => {
+    sides.list.mockResolvedValue([chat("side-a"), chat("side-b")]);
+    render(<ToastHost />);
+    mountBench();
+    fireEvent.click(await screen.findByTestId("workbench-tab-side-a"));
+    fireEvent.click(screen.getByTestId("workbench-close-side-a"));
+    expect(screen.queryByTestId("workbench-tab-side-a")).toBeNull();
+    expect(screen.getByTestId("workbench-tab-side-b")).toHaveTextContent('sideChat.tab:{"n":2}');
+    sides.create.mockResolvedValue(chat("side-c"));
+    await act(async () => { await useWorkbench.getState().startSide("c1"); });
+    expect(screen.getByTestId("workbench-tab-side-c")).toHaveTextContent('sideChat.tab:{"n":3}');
+    fireEvent.click(screen.getByRole("button", { name: "inbox.undo" }));
+    expect(screen.getByTestId("workbench-tab-side-a")).toHaveTextContent('sideChat.tab:{"n":1}');
   });
 
   it("every side chat of the conversation has its tab, from GET; a press shows it", async () => {
