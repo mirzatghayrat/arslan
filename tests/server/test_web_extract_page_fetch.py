@@ -192,8 +192,8 @@ async def test_an_odd_version_changes_the_token_and_never_fails_the_read(monkeyp
 ])
 async def test_a_config_that_is_not_a_version_object_cannot_fail_the_read(
         monkeypatch, tmp_path, conf, token):
-    """`config._app_version()` catches OSError, ValueError and KeyError, and a JSON root that is not
-    an object raises TypeError. The page read must not depend on the file being well formed."""
+    """`config._app_version()` says "unknown" for a file it can't use, also one whose JSON root is not an object. The page
+    read must not depend on the file being well formed."""
     monkeypatch.delenv("ARSLAN_APP_VERSION", raising=False)
     (tmp_path / "server").mkdir()
     if conf is not None:

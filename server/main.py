@@ -376,6 +376,14 @@ async def lifespan(app: FastAPI):
     from server.services.storage_boot import initialize
     await initialize(engine)
 
+    try:
+        from server.services import upgrade_backup
+
+        async with AsyncSessionLocal() as version_session:
+            await upgrade_backup.note_version(version_session)
+    except Exception as exc:  # noqa: BLE001 — must never block boot: the next upgrade's backup only names one version
+        logger.warning("the running version was not noted (non-fatal): %s", exc)
+
     from server.services import app_events
     await app_events.start()        # the butler's records: before anything below asks, works or is told of
 
