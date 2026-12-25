@@ -565,9 +565,9 @@ def _skip_shell_whitespace(command: str, pos: int) -> int:
     return pos
 
 
-# Where a test may start, and the pieces after it: a quoted text, an escape, `$(`, what starts or ends an expression, other signs.
+# Where a test may start, and the pieces after it: a quoted text, an escape, `$(`, `${`, what starts or ends an expression, other signs.
 _TEST = re.compile(r"(?<![^\s;&|(){}!`])\[\[(?=\s)")
-_TEST_PIECE = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\$'(?:[^'\\]|\\.)*'|\\.|\$\(|\s(?:=~|\]\]|&&|\|\|)|[^\s'"\\$();]+|.""", re.S)
+_TEST_PIECE = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\$'(?:[^'\\]|\\.)*'|\\.|\$[({]|\s(?:=~|\]\]|&&|\|\|)|[^\s'"\\$(){};]+|.""", re.S)
 
 
 def _in_expression(text: str, at: int) -> bool:
@@ -582,9 +582,9 @@ def _in_expression(text: str, at: int) -> bool:
                 break                   # a quote still open: that was no test but a part of a text; or the test ended
             if not opens and (sign or piece in (";", "\n")):
                 inside = sign == "=~"
-            elif inside and piece in ("(", "$("):
+            elif inside and piece in ("(", "$(", "${") and (piece != "(" or opens[-1:] != ["${"]):        # a lone ( in ${…} is a letter
                 opens.append(piece)
-            elif piece == ")" and opens:
+            elif opens and piece == ("}" if opens[-1] == "${" else ")"):
                 opens.pop()
         else:
             if inside and "$(" not in opens and (opens or before[-1] in "|)"):
