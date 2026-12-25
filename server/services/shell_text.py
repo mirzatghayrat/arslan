@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import unicodedata
+from types import SimpleNamespace
 
 # ── ANSI escapes (Hermes' ansi_strip.strip_ansi) ──────────────────────────────
 
@@ -256,6 +257,110 @@ def _squeeze_blank_runs(command: str) -> str:
     return _BLANK_RUN.sub(lambda run: "\n" if "\n" in run.group() else " ", command)
 
 
+# One piece of shell text outside double quotes (an escape, a single-quoted text, a comment, a here-document's `<<` and
+# its word, a character that means something, plain words), and one inside them or in a here-document's text.
+_SHELL_PIECE = re.compile(
+    r"""\\.|(?P<ansi>\$'(?:\\.|[^\\'])*')|(?P<single>'[^']*')|(?P<comment>(?<![^\s;&|()])\#[^\n]*)"""
+    r"""|(?<!<)<<(?P<tabs>-?)[ \t]*(?P<quote>['"\\]?)(?P<word>(?<=['"])[^'"\n]+|[^\s;&|()<>'"`\\]+)['"]?|\$\(|[^\\'"`$()\#<;&|\n]+|.""", re.S)
+_QUOTED_PIECE = re.compile(r"""\\.|\$\(|[^"\\$`]+|.""", re.S)
+#: What closes each thing that opens.
+_CLOSES = {'"': '"', "(": ")", "$(": ")", "`": "`"}
+#: Programs that take a text as data, never as code. An allowlist: with any other, the text stays in the copy.
+_TAKES_TEXT = frozenset({"cat", "tee", "echo", "printf", "read", "grep", "egrep", "fgrep", "wc", "head", "tail", "cut", "tr",
+                         "jq", "git", "gh", "ls", "chmod", "cp", "mv", "rm", "open"})
+_PROGRAM = re.compile(r"(?:[\s!{]|(?:if|then|else|elif|do|while|until|time)\s|\w+=\S*\s)*(?:[^\s/;&|()]*/)*([\w.+-]*)")
+_ONE_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
+_WRITTEN_FILE = re.compile(r"""(?:>\s*|\btee\s+(?:-a\s+)?)["']?([^\s;&|<>"']+)""")
+
+
+def _takes_text(command: str, start: int = 0) -> bool:
+    return _PROGRAM.match(command, start).group(1) in _TAKES_TEXT
+
+
+def _body_is_data(before: str, beside: str, rest: str) -> bool:
+    """A here-document's text nobody runs: its command, and those it is piped to, take it as data, and no other program
+    in the `rest` names the file it goes to (`cat > r.sh <<'EOF'` … `bash r.sh`)."""
+    line = before + beside
+    rest = re.sub(r"^[^;&|]*", "", beside) + "\n" + rest
+    names = [name.rsplit("/", 1)[-1] for name in _WRITTEN_FILE.findall(line)]
+    return all(map(_takes_text, _ONE_PIPE.split(line))) and not any(
+        name in part and not _takes_text(part) for name in names if name in rest for part in re.split(r"[;&|\n(]", rest))
+
+
+def _without_data(command: str) -> str:
+    """A shorter copy of a command Arslan doesn't understand, in which the named rules look for one more reason to ask.
+    It is used for nothing else, so what it leaves out is missed as before. Out go comments, and what a program takes as
+    data (`_TAKES_TEXT`): a here-document, a quoted text with a line break, the backticks in one. What a substitution
+    runs goes on a line of its own, `$X` in its place, so nothing is nested. One pass that knows quoting."""
+    def opened(kind: str, start: int) -> SimpleNamespace:
+        return SimpleNamespace(kind=kind, start=start, out=[], waiting=[])     # start: of the command read now
+
+    def close(depth: int) -> None:
+        while len(frames) > depth:
+            done = frames.pop()
+            text = "".join(done.out)
+            if done.kind in ("$(", "`"):
+                runs.append(f"({text}\n)")
+                text = "$X"
+            elif done.kind == '"':
+                text = '""' if re.search(r"\\`|\n", text) and _takes_text(command, done.start) else f'"{text}"'
+            elif done.kind == "(":
+                text = f"({text})"
+            frames[-1].out.append(text if done.kind != "<<" else "")
+
+    frames, runs, bodies, i = [opened("", 0)], [], [], 0
+    while bodies or i < len(command):
+        depth, end, after = bodies[-1] if bodies else (0, len(command), 0)
+        if i >= end:                    # a here-document's end
+            bodies.pop()
+            close(depth)
+            i = frames[-1].start = after
+            continue
+        now = frames[-1]
+        if now.waiting and command[i - 1] == "\n":
+            here, at, *around = now.waiting.pop(0)
+            ends = re.compile("^" + "\t*" * len(here["tabs"]) + re.escape(here["word"]) + "$", re.M).search(command, i, end)
+            if ends is None:            # as bash 3.2: the rest is its text
+                now.waiting.clear()
+                continue
+            after = min(ends.end() + 1, end)
+            if not _body_is_data(*around, command[after:]):
+                now.out.append(command[i:after])
+            else:
+                now.out[at] = ""
+                if not here["quote"]:   # what it substitutes runs
+                    bodies.append((len(frames), ends.start(), after))
+                    frames.append(opened("<<", i))
+                    continue
+            i = now.start = after
+            continue
+        quoted = now.kind in ('"', "<<")
+        piece = (_QUOTED_PIECE if quoted else _SHELL_PIECE).match(command, i, end)
+        text, i = piece.group(), piece.end()
+        if text == _CLOSES.get(now.kind):
+            close(len(frames) - 1)
+            continue
+        if text in ("$(", "`") or text in ('"', "(") and not quoted:
+            frames.append(opened(text, now.start if text == '"' else i))
+            continue
+        if not quoted and piece["ansi"]:   # `$'don\'t'`: a plain text, its escaped quote out
+            text = re.sub(r"\\(.)", lambda m: "" if m[1] == "'" else m[0], text[1:], flags=re.S)
+        if quoted:
+            pass
+        elif piece["comment"]:
+            text = ""
+        elif piece["ansi"] or piece["single"]:
+            text = "''" if re.search(r"[`\n]|\$\(", text) and _takes_text(command, now.start) else text
+        elif piece["word"]:
+            stop = command.find("\n", i)
+            now.waiting.append((piece, len(now.out), command[now.start:piece.start()], command[i:stop if stop >= 0 else end]))
+        elif text in ";&|\n":
+            now.start = i
+        now.out.append(text)
+    close(1)
+    return _squeeze_blank_runs("\n".join(["".join(frames[0].out), *runs]))
+
+
 _BACKTICK_RUN = re.compile(r"``+")
 # Past a limit, what could start a command is taken to start one: every quote, bracket and shell metacharacter but
 # `<` and `>` (a disk rule reads the redirect), and the `{` of `${`, which opens a parameter (`${HOME}`), not a group.
@@ -272,6 +377,10 @@ def _separated(normalized: str) -> str:
     return _COMMAND_KEYWORD.sub("\n", _SEPARATOR.sub("\n", normalized))
 
 
+def _every_start(command: str) -> str:
+    return _squeeze_blank_runs(_separated(_normalize_command_for_detection(command)))
+
+
 def _over_limit_forms(command: str) -> tuple[str, ...]:
     """What the forbid rules read of a command past the limit, each with its blank runs squeezed. Linear passes only,
     with no scan of what its substitutions hold:
@@ -283,10 +392,10 @@ def _over_limit_forms(command: str) -> tuple[str, ...]:
         backtick in a run only by reading past the ones after it, so the last one finds it too;
       - the separator scan (`_separated`) of the normalized text, where each structural command start is a line start.
     Reading too much here only forbids more, which fails closed. None has a quote to mask, but the text as written."""
-    normalized = _normalize_command_for_detection(command)
     lines = _normalize_command_for_detection(" \n".join(_iter_top_level_shell_segments(command)))
     unquoted = _BACKTICK_RUN.sub("`", lines.replace("'", "").replace('"', ""))
-    return tuple(dict.fromkeys(_squeeze_blank_runs(form) for form in (command, unquoted, _separated(normalized))))
+    return tuple(dict.fromkeys(
+        [_squeeze_blank_runs(command), _squeeze_blank_runs(unquoted), _every_start(command)]))
 
 
 @functools.lru_cache(maxsize=32)        # the forms of a command repeat
@@ -947,6 +1056,8 @@ has_shell_carrier = _contains_shell_carrier         # a command word runs a quot
 mask_quoted_prose = _mask_quoted_prose
 mask_quoted_newlines = _mask_quoted_newlines
 too_complex = _command_parser_limit_exceeded         # past what is read at all
+without_data = _without_data                    # a shorter copy of what isn't understood, for the named rules
+every_start = _every_start                      # past a limit: each word that could start a command on its own line
 over_limit_forms = _over_limit_forms                 # what the forbid rules read past it
 blank_run_over_limit = _blank_run_over_limit         # a blank run no regex reads in linear time
 

@@ -45,7 +45,7 @@ def test_wherever_it_stands_in_a_line(line):
 
 @pytest.mark.parametrize("options", [
     "-s NAME", "-s work", "-swork", "-sw", "-sg -a me", "-a w", "-l gw", "-h", "-s NAME | grep -gw x", "-s NAME && ls -gh",
-    "-s NAME; grep -wg x f", "-s work-wa", "-a me -s NAME login.keychain", "-s NAME # -ws"])
+    "-s NAME; grep -wg x f", "-s work-wa", "-a me -s NAME login.keychain", "-s NAME # -ws", "-Gnote", "-s NAME -Gw"])
 def test_an_item_asked_for_without_its_password_is_not_refused(options):
     assert not any(_refused(f"security {find} {options}") for find in FINDS), options
 

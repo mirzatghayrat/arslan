@@ -1887,31 +1887,52 @@ def _layer_two(texts: tuple[str, ...], commands: tuple[tuple[str, ...], ...], *,
     return [(k, w) for k, w in found if not (k in seen or seen.add(k))]
 
 
-def assess(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> Assessment:
-    """The layer and first rule; without cwd, folder observations never change the verdict. `outside`: the command
-    runs outside the sandbox (S2a-3 step 5, `outside-reach`); False reads exactly as before it."""
+def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> tuple[list[tuple[str, str]], ...]:
+    """The named rules a command matches, and those only a second look finds where Arslan doesn't understand it: past a
+    limit, a quote that doesn't close, a step the reader stops at. So a long text or an apostrophe hides no other part of
+    the line. The second look reads the reader's own words, then a shorter copy without what is data
+    (`shell_text.without_data`), and where that is past a limit too, each word that could start a command as one that
+    does (`shell_text.every_start`), which may ask too much.
+    It only adds: the command stays `unreadable` too. `force-kill` alone adds nothing, since the sandbox holds it."""
+    words, unparseable = _command_words(text), _unparseable(text)
+    found = [] if unparseable else _layer_two(_detection_texts(text), words, text=text, cwd=cwd, outside=outside)
+    if not unparseable and not _parsed(text).refused:
+        return found, []
+    short = shell_text.without_data(text)
+    more = dict(_layer_two((), words, text=text, cwd=cwd, outside=outside) if unparseable else [])
+    slow = short.count("<") + short.count(">") > 200      # each redirection reads the ones after it again
+    forms = (short,) if slow else _forms(short)
+    forms = (shell_text.every_start(short),) if slow or _over_limit(forms) else forms
+    more |= _layer_two(forms, _command_words(short), text=short, cwd=cwd, outside=outside)
+    more = [(rule, why) for rule, why in more.items() if rule not in dict(found)]
+    return found, [] if not found and dict(more).keys() == {"force-kill"} else more
+
+
+def _assessed(command: str, cwd: str | os.PathLike[str] | None, outside: bool) -> tuple[Assessment, frozenset[str]]:
+    """The verdict and every layer ② rule it comes from, in one reading."""
     text = str(command or "")
     if not text.strip():
-        return Assessment("forbid", "empty", "no command")
+        return Assessment("forbid", "empty", "no command"), frozenset()
     if len(text) > MAX_COMMAND_CHARS:
-        return Assessment("forbid", "too-long", "command is too long to review")
+        return Assessment("forbid", "too-long", "command is too long to review"), frozenset()
     texts = _detection_texts(text)
     forbidden = _forbid(text, texts)
     if forbidden is not None:
-        return forbidden
-    unparseable = _unparseable(text)
-    if unparseable:
-        return Assessment("ask", UNREADABLE, unparseable)
-    found = _layer_two(texts, _command_words(text), text=text, cwd=cwd, outside=outside)
-    if found:
-        return Assessment("ask", found[0][0], found[0][1])     # the named rule first: its card says what it is
-    hidden = _hidden_code(texts) or _option_command(_command_words(text))
-    if hidden:
-        return Assessment("ask", UNREADABLE, hidden)
-    not_read = _not_understood(text)
-    if not_read:
-        return Assessment("ask", UNREADABLE, not_read)
-    return Assessment("run")
+        return forbidden, frozenset()
+    named, more = _ask_found(text, cwd, outside)
+    # With no named rule, what asks is unreadable: its code is hidden, or the reader does not understand it.
+    why = _unparseable(text) or _hidden_code(texts) or _option_command(_command_words(text)) or (
+        "" if named else _not_understood(text))
+    rules = frozenset(dict(named + more)) | ({UNREADABLE} if why else set())
+    if named or more:
+        return Assessment("ask", *(named + more)[0]), rules     # the named rule first: its card says what it is
+    return Assessment("ask", UNREADABLE, why) if why else Assessment("run"), rules
+
+
+def assess(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> Assessment:
+    """The layer and first rule; without cwd, folder observations never change the verdict. `outside`: the command
+    runs outside the sandbox (S2a-3 step 5, `outside-reach`); False reads exactly as before it."""
+    return _assessed(command, cwd, outside)[0]
 
 
 def _not_understood(text: str) -> str:
@@ -1925,17 +1946,7 @@ def _not_understood(text: str) -> str:
 def ask_rules(command: str, *, cwd: str | os.PathLike[str] | None = None, outside: bool = False) -> set[str]:
     """Every layer ② rule the command matches (and `unreadable`). `assess` names only the first,
     which is what the card shows; a card's target lists all of them (`rules:<rule>|<rule>`)."""
-    verdict = assess(command, cwd=cwd, outside=outside)
-    if verdict.level != "ask":
-        return set()
-    text = str(command or "")
-    if _unparseable(text):
-        return {UNREADABLE}
-    texts = _detection_texts(text)
-    named = {key for key, _why in _layer_two(texts, _command_words(text), text=text, cwd=cwd, outside=outside)}
-    # With no named rule, what asks is unreadable: its code is hidden, or the reader does not understand it (`assess`).
-    hidden = _hidden_code(texts) or _option_command(_command_words(text))
-    return named | ({UNREADABLE} if not named or hidden else set())
+    return set(_assessed(command, cwd, outside)[1])
 
 
 # ── HR-3 part 1: the direct forms of a write into a file that runs later ─────
