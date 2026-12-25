@@ -32,8 +32,9 @@ macos = pytest.mark.skipif(sys.platform != "darwin", reason="macOS seatbelt and 
 
 @pytest.fixture(scope="module")
 def logging_stubs(tmp_path_factory):
-    with tempfile.TemporaryDirectory(dir=tmp_path_factory.getbasetemp()) as root:
-        yield make_stubs(Path(root) / "stubs")
+    # Left to pytest, not deleted here: macOS checks a new script at its first start, and its checker (syspolicyd) can
+    # crash when the file is gone before it is done.
+    return make_stubs(tmp_path_factory.mktemp("logging") / "stubs")
 
 
 @pytest.mark.macos
