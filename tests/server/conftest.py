@@ -571,3 +571,13 @@ def _no_used_tool_carried_over():
     another test's "c1" would show them too."""
     from server.orchestrator import on_demand
     on_demand._used.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_run_carried_over():
+    """What else is kept in memory by a run's number: a run that another test left going would pass for this one's run 1."""
+    from server.services import checkpoints, run_registry, run_temp, task_service
+    checkpoints._reset_for_tests()
+    for kept in (run_registry._tasks, run_registry._recorders, run_registry._no_replay, run_registry._by_conversation,
+                 run_temp._folders, run_temp._unheld, task_service._run_owners):
+        kept.clear()
