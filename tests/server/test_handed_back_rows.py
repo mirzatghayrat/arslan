@@ -1,6 +1,9 @@
 """The butler's records (docs/specs/2026-12-23-butler.md, 3.1) of what is handed back to the background (v0.1.69,
 docs/specs/2026-12-23-slow-commands.md): its card and its action have one row each, of the run that asked, also when it
 ends after its turn."""
+import os
+import signal
+
 import pytest
 from sqlalchemy import select
 
@@ -57,9 +60,9 @@ async def test_what_is_handed_back_has_one_row_a_step_with_its_run(adding, check
     await app_events.start()
     calls, wrote = {
         "installation": ([PROPOSE], [("capability", "user")]),
-        "check": ([("verify", check("sleep 3") | {"network": True, "why": "It loads a page."})], [("network", "user")]),
-        "command": ([("run_command", {"command": "sleep 3"} | OUTSIDE)], [("outside", "user")]),
-        "full access": ([("run_command", {"command": f"sleep {n}"} | OUTSIDE) for n in (3, 4)], [("outside", "mode")] * 2),
+        "check": ([("verify", check("sleep 60") | {"network": True, "why": "It loads a page."})], [("network", "user")]),
+        "command": ([("run_command", {"command": "sleep 60"} | OUTSIDE)], [("outside", "user")]),
+        "full access": ([("run_command", {"command": f"sleep {n}"} | OUTSIDE) for n in (60, 61)], [("outside", "mode")] * 2),
     }[what]
     if what == "full access":
         async with db_session.AsyncSessionLocal() as db:
@@ -71,7 +74,11 @@ async def test_what_is_handed_back_has_one_row_a_step_with_its_run(adding, check
     assert await _rows() == expected
     adding["go"].set()
     for n in range(len(calls)):
-        await _ended(f"b{n + 1}")
+        task = background_tasks.get(f"b{n + 1}")
+        if not task.adds:                       # it ends now, not after some seconds a slow turn can take too
+            await task.spawned.wait()
+            os.killpg(task.group, signal.SIGKILL)
+        await _ended(task.id)
     assert await _rows() == expected
 
 

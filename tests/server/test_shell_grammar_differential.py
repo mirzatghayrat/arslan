@@ -109,8 +109,12 @@ def test_observation_is_contained_and_real(tmp_path, logging_stubs):
         assert expired
         pulse = h.root / "pulse"
         assert pulse.stat().st_size > 0
-        size = pulse.stat().st_size
-        time.sleep(0.05)
+        # A write that was under way as the group was killed can still land: the size counts once two looks agree.
+        size, until = -1, time.monotonic() + 5
+        while size != pulse.stat().st_size and time.monotonic() < until:
+            size = pulse.stat().st_size
+            time.sleep(0.1)
+        time.sleep(0.5)
         assert pulse.stat().st_size == size
 
 
