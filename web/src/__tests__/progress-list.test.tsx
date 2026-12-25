@@ -4,7 +4,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProgressCounts, ProgressDays, ProgressList as Listing, ProgressRow, ProgressState } from "../api/progress.types";
-import ProgressList, { type Only } from "../components/progress/ProgressList";
+import ProgressList, { type ModelTotal, type Only } from "../components/progress/ProgressList";
 import { costWords, reasonWords, span } from "../components/progress/parts";
 import type { ProgressListView } from "../hooks/useProgress";
 import i18n from "../i18n";
@@ -45,6 +45,37 @@ beforeEach(async () => {
   await i18n.changeLanguage("en");
 });
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
+
+describe("what each model took", () => {
+  const model = (name: string, over: Partial<ModelTotal> = {}): ModelTotal => ({ provider: "acme", model: name, tokens: 1_200_000, estimated: false, usd: 3.1, unknown: 0, ...over });
+  const withModels = (models: ModelTotal[]) => show(listing([row()], 7, { by_model: models } as Partial<Listing>));
+  const line = () => within(screen.getByTestId("progress-models")).getAllByRole("listitem").map((li) => [...li.children].map((x) => x.textContent).join(" "));
+
+  it("says its tokens and its cost, as sure as they are, in the server's order", () => {
+    withModels([model("large"), model("small", { tokens: 900, estimated: true, usd: 0.02, unknown: 2 }), model("own", { tokens: 50_000, usd: 0, unknown: 4 })]);
+    expect(line()).toEqual(["large 1.2M tokens $3.10", "small about 900 tokens at least $0.02", "own 50k tokens Price unknown"]);
+  });
+
+  it("a free model costs $0, and one name from two providers says which", () => {
+    withModels([model("twin", { usd: 1 }), model("twin", { provider: "local", usd: 0 })]);
+    expect(line()).toEqual(["twin (acme) 1.2M tokens $1.00", "twin (local) 1.2M tokens $0"]);
+  });
+
+  it("keeps to three, the rest behind the end of the line", () => {
+    withModels(["a", "b", "c", "d", "e"].map((name) => model(name)));
+    expect(line()).toHaveLength(4);
+    fireEvent.click(screen.getByRole("button", { name: "2 more models" }));
+    expect(line().map((x) => x[0])).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("isn't there while the server doesn't say, or has none", () => {
+    const { unmount } = show(listing([row()]));
+    expect(screen.queryByTestId("progress-models")).toBeNull();
+    unmount();
+    withModels([]);
+    expect(screen.queryByTestId("progress-models")).toBeNull();
+  });
+});
 
 describe("which tasks", () => {
   const names = () => screen.queryAllByTestId(/^progress-row-/).map((r) => r.querySelector(".truncate")!.textContent);
