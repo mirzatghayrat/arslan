@@ -321,6 +321,7 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
         timestamp,
         // Session-only attachment echo (image thumbnails / doc chips in the sent bubble).
         attachments: item.attachments,
+        ...(item.attached?.length ? { attached: item.attached } : {}),
         ...(item.pasted?.length ? { pasted: item.pasted } : {}),
         ...(item.fromPhone ? { fromPhone: true } : {}),
         ...(item.turnFailed ? { turnFailed: item.turnFailed } : {}),

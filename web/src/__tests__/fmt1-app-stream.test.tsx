@@ -29,7 +29,7 @@ class FakeSocket {
   close() {}
 }
 let sockets: FakeSocket[];
-let sent: { type: string; sent_at?: string; came_in?: string; pasted_at?: number[][] }[];
+let sent: { type: string; sent_at?: string; came_in?: string; pasted_at?: number[][]; attached?: object[] }[];
 let titles: string[];
 const realSocket = globalThis.WebSocket;
 
@@ -37,6 +37,7 @@ const LISTS = /brain\/notes|brain\/proposals|collections|conversations|facts|run
 function reply(url: string, init?: RequestInit): unknown {
   if (url.includes('/orchestrator/title')) { titles.push(JSON.parse(String(init?.body)).first_message); return { title: 'A title' }; }
   if (/provider-configs\/\d+\/models/.test(url)) return { models: [] };
+  if (url.endsWith('/extract')) return { text: '', chars: 0, truncated: false };
   if (url.includes('provider-configs')) return [{ id: 1, provider: 'a', model: 'one', label: 'A', is_primary: true }, { id: 2, provider: 'b', model: 'two', label: 'B', is_primary: false }];
   if (LISTS.test(url)) return [];
   return /\/settings(\?|$)/.test(url) ? { first_run_seen: true, language: 'en' } : {};
@@ -139,6 +140,21 @@ describe('a sent message', () => {
     const [mixed, none] = sent.filter((f) => f.type === 'user_message');
     expect([mixed.came_in, mixed.pasted_at]).toEqual(['mixed', [[6, 7]]]);
     expect(['came_in' in none, 'pasted_at' in none]).toEqual([false, false]);
+  });
+
+  it('names the files attached to it and how each was read, once, and has no such field without one', async () => {
+    for (const name of ['blank.txt', undefined]) {
+      if (name) fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], name, { type: 'text/plain' })] } });
+      if (name) await screen.findAllByText(name);
+      await settled();
+      const box = document.querySelector('textarea')!;          // the first message moves it
+      fireEvent.change(box, { target: { value: 'hello' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await settled();
+    }
+    const [withFile, without] = sent.filter((f) => f.type === 'user_message');
+    expect(withFile.attached).toEqual([{ name: 'blank.txt', status: 'empty' }]);
+    expect('attached' in without).toBe(false);
   });
 });
 

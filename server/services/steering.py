@@ -21,6 +21,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from arslan.aio import within
+from server.ws import protocol
 
 logger = logging.getLogger(__name__)
 
@@ -120,4 +121,5 @@ def insertable(frame: dict) -> bool:
     """Plain text only: a message with images or an attachment waits for its own turn, as before. So does one bringing
     back a side chat's reply (SIDE-2, `from_side_chat`): only its own turn checks it (`side_chats.brought_back`)."""
     return bool(str(frame.get("content") or "").strip()) and not frame.get("images") \
-        and not str(frame.get("attached_context") or "").strip() and not frame.get("from_side_chat")
+        and not str(frame.get("attached_context") or "").strip() and not protocol.attached(frame) \
+        and not frame.get("from_side_chat")

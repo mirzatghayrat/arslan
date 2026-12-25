@@ -3,7 +3,7 @@ import { OPEN_SECTION_EVENT, readOpenSection, type Section } from "./lib/section
 import { ConfirmHost, ToastHost, toast as showToast } from "./components/kit";
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_SETTINGS } from './data';
-import { Message, MessageAttachment, AppSettings } from './types';
+import { AttachedFile, Message, MessageAttachment, AppSettings } from './types';
 import { useArslanStore } from './stores/arslanStore';
 import { runLaunchTests } from './lib/launchTest';
 import { useSettingsStore } from './stores/settingsStore';
@@ -292,7 +292,10 @@ export default function App() {
       // When it was sent: with no connection it waits in the outbox, and a memory deleted meanwhile must not come back
       // from it (server: presence.said_at).
       sent_at: new Date().toISOString(),
-      ...(attached?.context ? { attached_context: attached.context, attached_names: attached.names } : {}),
+      ...(attached?.context ? { attached_context: attached.context } : {}),
+      // Every attachment, as its chip says it: kept with the message, so a reload draws the same ones. No model reads it.
+      ...(attached?.display?.length ? { attached: attached.display.map((a): AttachedFile =>
+        ({ name: a.name, ...(a.extractionStatus ? { status: a.extractionStatus } : {}) })) } : {}),
       // Real image blocks, not text. D4 (v0.1.66 beta.4): the server saves them with the conversation
       // and sends the newest ones again on later turns; the transcript shows the file's name.
       ...(attached?.images?.length ? { images: attached.images } : {}),

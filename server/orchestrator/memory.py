@@ -10,8 +10,9 @@ from sqlalchemy import select, update
 from arslan.context_budget import clip as clip_context, estimate_tokens
 
 from server.db import session as db_session
-from server.db.models import ArslanMessage, ArslanSummary
+from server.db.models import ArslanMessage, ArslanSummary, ConversationEvent
 from server.services.memory_history import eligible_messages
+from server.services.recap_service import ATTACHED
 
 logger = logging.getLogger(__name__)
 
@@ -151,11 +152,13 @@ async def add_message(
     background_end: str | None = None,
     said_at: datetime | None = None,
     came_in: tuple[str | None, str | None] = (None, None),
+    attached: list[dict] | None = None,
 ) -> int:
     """Append an arslan_messages row; return its id. `run_id` on a user message: one sent while that run
     was working, which it read mid-turn (K9b); the turn's own first message has none. `said_at` on a user message: when
     it was sent, which can be long before now (memory_history.mark_sent_before); None: not known.
     `came_in` on a user message: how, and where pasted text is (`ws/protocol.came_in`).
+    `attached` on a user message: its files (`ws/protocol.attached`), kept beside it (`recap_service.ATTACHED`).
 
     Never into a deleted conversation (SIDE-1, #910 review): the row goes in by one statement that reads the
     conversation's tombstone itself (`sub_sessions.tombstone`), and refuses with MemoryError `conversation_deleted`
@@ -183,6 +186,9 @@ async def add_message(
         if role == "user" and message_id is not None:
             from server.services.memory_history import mark_sent_before
             await mark_sent_before(db, message_id, said_at)
+            if attached:
+                db.add(ConversationEvent(conversation_id=conversation_id, kind=ATTACHED,
+                                         ref={"message_id": message_id, "attached": attached}))
         await db.commit()
     if message_id is None:
         from arslan.companion.memory import MemoryError

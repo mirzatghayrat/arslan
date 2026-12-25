@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { toUiSettings, toUiMessages, toBackendSettings, toBackendSettingsPatch } from "../api/adapters";
 import type { ArslanThreadItem } from "../api/client.types";
 import type { AppSettings as BackendAppSettings } from "../api/client.types";
+import { initialArslanState, useArslanStore } from "../stores/arslanStore";
 
 // ── toUiSettings ─────────────────────────────────────────────────────────────
 
@@ -303,5 +304,18 @@ describe("terminal settings follow the backend's defaults (0.1.48, v0.1.64)", ()
     const out = toBackendSettings({ defaultPermissionMode: "full_access" } as never) as Record<string, unknown>;
     expect(out.default_permission_mode).toBe("full_access");
     expect("shell_confirm_policy" in out).toBe(false);
+  });
+});
+
+describe("a reloaded message", () => {
+  it("has the files attached to it as the server kept them, only when it is the user's", () => {
+    const attached = [{ name: "report.txt" }, { name: "scan.pdf", status: "truncated" }];
+    const row = (message_id: number, role: string, more = {}) => ({ message_id, role, content: "x", spawn_id: null, ...more });
+    useArslanStore.setState(initialArslanState(), true);
+    useArslanStore.getState().handleFrame({ type: "history",
+      messages: [row(1, "user", { attached }), row(2, "arslan", { attached }), row(3, "user")] } as never);
+    const [his, reply, plain] = toUiMessages(useArslanStore.getState().items);
+    expect(his.attached).toEqual(attached);
+    expect(["attached" in reply, "attached" in plain]).toEqual([false, false]);
   });
 });

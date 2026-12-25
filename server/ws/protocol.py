@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 
 #: The most places a message may have (the window's `MOST_PLACES`, web/src/lib/cameIn.ts).
 MOST_PLACES = 200
+#: Of a message's attached files: the most, the longest name, and how one can have been read when it wasn't read whole.
+MOST_ATTACHED, LONGEST_NAME = 20, 255
+ATTACHED_STATUS = ("truncated", "empty", "image_unavailable")
+_LINK = re.compile(r"(https?://)(?:[^/?#]*@)?([^?#]*)", re.IGNORECASE)
 
 
 def came_in(frame: dict[str, Any]) -> tuple[str | None, str | None]:
@@ -25,6 +30,26 @@ def came_in(frame: dict[str, Any]) -> tuple[str | None, str | None]:
             return None, None
         last = place[1]
     return ("mixed", json.dumps(places)) if last <= len(str(frame.get("_whole") or frame.get("content") or "")) else (None, None)
+
+
+def attached(frame: dict[str, Any]) -> list[dict[str, str]]:
+    """The files the user attached to this `user_message`, in order, as the history row gives them back: each one's name,
+    or the link it was read from, on one line and never the path of a file, and `status` when it wasn't read whole. What
+    isn't a named file is left out, and a status that isn't known. A link goes without what can hold a key (its query, its
+    fragment, a sign-in before its host): the row stays when a run's details are erased."""
+    from server.services.phone_stats import clean_text
+    files = frame.get("attached")
+    out = []
+    for file in files if isinstance(files, list) else ():
+        name = file.get("name") if isinstance(file, dict) else None
+        if not isinstance(name, str):
+            continue
+        link = _LINK.match(name)
+        name = link[1] + link[2] if link else re.split(r"[/\\]", name)[-1]
+        if name := clean_text(name)[:LONGEST_NAME]:
+            status = file.get("status")
+            out.append({"name": name, **({"status": status} if status in ATTACHED_STATUS else {})})
+    return out[:MOST_ATTACHED]
 
 
 def stream_start(message_id: int, run_id: int | None = None) -> dict[str, Any]:

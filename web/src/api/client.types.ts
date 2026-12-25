@@ -1,4 +1,4 @@
-import type { HtmlArtifact, MessageAttachment } from "../types";
+import type { AttachedFile, HtmlArtifact, MessageAttachment } from "../types";
 
 export interface RegistryTool { key: string; description: string; tier: string; status: string; }
 export interface RegistryToolset {
@@ -892,6 +892,8 @@ export interface ArslanThreadItem {
   files?: StoredArtifact[];
   /** The pictures connected servers' tools returned in the turn, from a history row. */
   pictures?: StoredArtifact[];
+  /** role === "user": its attached files, from a history row (`ArslanHistoryRow.attached`). */
+  attached?: AttachedFile[];
   /** role === "user": its picture lines' saved pictures, from a history row (`ArslanHistoryRow.pasted`). */
   pasted?: PastedPicture[];
   /** role === "user": attachments sent with this message (session-only display echo —
@@ -952,6 +954,8 @@ export interface ArslanHistoryRow {
   files?: StoredArtifact[];
   pictures?: StoredArtifact[];
   turn_failed?: import("../types").TurnFailure;
+  /** A user message: the files attached to it, in order (server: ws/protocol.attached). */
+  attached?: AttachedFile[];
   /** A user message: its picture lines in order, each with the saved picture's id (null: not saved or gone). */
   pasted?: PastedPicture[];
 }

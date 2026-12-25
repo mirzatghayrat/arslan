@@ -6,7 +6,7 @@ import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/
 import { createSpeaker } from "../lib/speech";
 import { soleRunningStepKey, stepAtKey, turnsIn, useCardRecords, type CardOutcome } from "./cardRecords";
 import type { ActionKind, ArslanServerMessage, BackgroundEnd, UnfinishedCommand, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
-import type { MessageAttachment } from "../types";
+import type { AttachedFile, MessageAttachment } from "../types";
 
 let _cardSeq = 0;
 /** Where a card arrived: the clock (its expiry counts from it), when it was first shown anywhere (`firstAt`: its wait counts
@@ -568,6 +568,7 @@ function makeActions(set: SetState, get: GetState) {
         process?: ProcessSummary;
         files?: StoredArtifact[];
         pictures?: StoredArtifact[];
+        attached?: AttachedFile[];
         pasted?: PastedPicture[];
         turn_failed?: ArslanThreadItem["turnFailed"];
       }): ArslanThreadItem => {
@@ -585,6 +586,7 @@ function makeActions(set: SetState, get: GetState) {
           // 0.1.42: a background job's result keeps its label across reloads.
           ...(row.job_outcome ? { jobId: `message-${row.message_id}`, jobOutcome: row.job_outcome } : {}),
           ...(row.role === "user" && row.source === "phone" ? { fromPhone: true } : {}),
+          ...(row.role === "user" && row.attached?.length ? { attached: row.attached } : {}),
           ...(row.role === "user" && row.pasted?.length ? { pasted: row.pasted } : {}),
           ...(row.turn_failed ? { turnFailed: row.turn_failed } : {}),
           // 0110: a background command's end is one quiet line, also after a reload.
