@@ -549,6 +549,8 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
             # NET-a: its own token in its proxy address, registered until it exits (whatever ended it), so the proxy
             # judges each site it reaches for this conversation (net_policy); bound to its process as that starts.
             run = await net_policy.start_run(command, unread=UNREAD.get())
+            from server.orchestrator import run_trace
+            run_trace.note_net(run.opened)
             via = sandbox_proxy.proxy_url(proxy_port, run.token)
             env.update({name: via for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
                                                "http_proxy", "https_proxy", "all_proxy")})

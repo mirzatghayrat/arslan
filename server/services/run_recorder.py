@@ -58,6 +58,16 @@ def shown_text(events) -> str:
     return "".join(parts)
 
 
+def sites_reached(records: list[set] | None) -> dict:
+    """The sites a command reached (`run_trace.note_net`, `net_policy.record_of`): none is an answer too, no
+    record at all isn't, nor is one that failed (`run_trace.counting`)."""
+    from server.orchestrator import run_trace
+    from server.services import net_policy
+    with run_trace.counting():
+        return {"net_reached": net_policy.record_of(records)} if records else {}
+    return {}
+
+
 def _said(event: dict) -> dict:
     """The narration an escalation took with it (v0.1.66), as its step's detail carries it."""
     return {"narration": event["narration"]} if event.get("narration") else {}
@@ -525,7 +535,8 @@ class RunRecorder:
                     cut = run_trace.unfinished_unrecorded()
                     s["ref"] = {**s["ref"], **({"ran_in": ran_in} if ran_in else {}),
                                 **({"unfinished": cut} if cut else {})}
-                    s["detail"] = {**s["detail"], **({} if ran_in else {"not_started": True})}
+                    s["detail"] = {**s["detail"], **({} if ran_in else {"not_started": True}),
+                                   **sites_reached(run_trace.net_unrecorded())}
                 continue
             taken.add(at)
             entry = trace[at]
@@ -535,6 +546,8 @@ class RunRecorder:
                 s["detail"]["paths"] = entry["paths"]      # INB6: run_trace.record
             if entry.get("ran"):
                 s["detail"]["ran"] = entry["ran"]          # v0.1.66: the process's window, whatever result_raw kept
+            if entry.get("tool") == s["ref"].get("tool"):
+                s["detail"].update(sites_reached(entry.get("net_reached")))
             if entry.get("card_wait_ms") is not None and entry.get("tool") == s["ref"].get("tool"):
                 s["detail"]["card_wait_ms"] = entry["card_wait_ms"]   # v0.1.66: run_trace.note_card_wait
             # SBX-7: the denial code only lands on a step of the same tool (a guard from pairing by order).
