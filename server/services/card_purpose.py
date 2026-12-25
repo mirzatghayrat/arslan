@@ -867,13 +867,17 @@ def summarize(text: str, *, outside: bool = False) -> dict:
     return shown(_summary(text, outside))
 
 
+_FIRST_COMMENTS = re.compile(r"\A(?:[ \t\n]*#[^\n]*(?:\n|\Z))+")       # comment lines before the first command
+
+
 def _summary(text: str, outside: bool) -> dict:
-    """`summarize`'s reading, before `shown`."""
-    program = _base((text.strip().split() or [""])[0])
+    """`summarize`'s reading, before `shown`. A comment before the first command is no part of it."""
+    line = _FIRST_COMMENTS.sub("", text)
+    program = _base((line.strip().split() or [""])[0])
     try:
         r = _read_understood(text, outside)
         if r is None:
-            r = _read(text)
+            r = _read(line)
     except _TooDeep:
         return {"purpose": {"key": "notAllRead", "params": {"program": program}}, "touches": [], "more": 0,
                 "unsure": True}

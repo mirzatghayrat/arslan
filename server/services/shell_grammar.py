@@ -225,6 +225,7 @@ class _Reader:
         self.here = here                     # the folders the next command may run in
         self.failed: frozenset[str] = frozenset()   # where it is instead if a change of folder since failed
         self.loops = 0
+        self.moves = 0                       # changes of folder in this shell, not in a subshell of it
         self.heredocs: list[tuple[str, bool, bool]] = []    # (delimiter, quoted, strip tabs) waiting for a newline
         self.peeked = None
 
@@ -468,13 +469,13 @@ class _Reader:
             if not separated:
                 raise _NotUnderstood("its syntax is not one Arslan reads")
             effect_start = self.peek_effect_start
-            before = (self.here, self.failed)
+            before = (self.here, self.failed, self.moves)
             self._and_or()
             empty = separated = False
             if self.peek() in (("op", ";"), ("op", "&")):
                 if self.take() == ("op", "&"):
                     self.out.backgrounds.append((effect_start, len(self.out.effects)))
-                    self.here, self.failed = before      # a backgrounded list runs in a subshell
+                    self.here, self.failed, self.moves = before      # a backgrounded list runs in a subshell
                 separated = True
 
     def _settle(self) -> None:
@@ -497,17 +498,17 @@ class _Reader:
         negated = self._at("!")
         if negated:
             self.take()
-        before = (self.here, self.failed)
+        before = (self.here, self.failed, self.moves)
         self._command()
         segments = [(start, len(self.out.effects))]
         while self.peek() == ("op", "|"):
-            self.here, self.failed = before      # each segment runs in a subshell of its own
+            self.here, self.failed, self.moves = before      # each segment runs in a subshell of its own
             self.take()
             self._skip_newlines()
             start = self.peek_effect_start
             self._command()
             segments.append((start, len(self.out.effects)))
-            self.here, self.failed = before
+            self.here, self.failed, self.moves = before
         for start, end in segments:
             if end < segments[-1][1]:
                 self.out.effect_scopes.append((start, end, end, segments[-1][1]))
@@ -546,10 +547,10 @@ class _Reader:
         self.take()
         if self.s.startswith("(", self.i):
             raise _NotUnderstood("it uses shell arithmetic")
-        before = (self.here, self.failed)
+        before = (self.here, self.failed, self.moves)
         self.list_until(closing=True)
         self.take()
-        self.here, self.failed = before
+        self.here, self.failed, self.moves = before
 
     def _group(self) -> None:
         self.take()
@@ -591,19 +592,24 @@ class _Reader:
         if not self._at("do"):
             raise _NotUnderstood("its for loop is not one Arslan reads")
         self.take()
-        self.loops += 1
-        self.list_until(_DONE)
-        self.loops -= 1
-        self.take()
+        self._rounds(_DONE)
 
     def _loop(self) -> None:
         self.take()
-        self.loops += 1                          # a change of folder in a loop moves again each time round
-        self.list_until(_DO)
-        self.take()
-        self.list_until(_DONE)
+        self._rounds(_DO, _DONE)
+
+    def _rounds(self, *parts: frozenset[str]) -> None:
+        """What a loop runs, round after round. A change of folder in it moves again each time round, and from the second
+        round on what stands before it runs there too: everything in the loop may be anywhere."""
+        entries, writes, moves = len(self.out.folders), len(self.out.writes), self.moves
+        self.loops += 1
+        for stops in parts:
+            self.list_until(stops)
+            self.take()
         self.loops -= 1
-        self.take()
+        if self.moves != moves:
+            self.out.folders[entries:] = [()] * (len(self.out.folders) - entries)
+            self.out.writes[writes:] = [(target, ()) for target, _ in self.out.writes[writes:]]
 
     def _case(self) -> None:
         if self.in_substitution:
@@ -656,8 +662,10 @@ class _Reader:
                 raise _NotUnderstood("its redirection goes to an expansion or a pattern")
             if "/dev/tcp/" in word.text or "/dev/udp/" in word.text:
                 raise _NotUnderstood("its redirection opens a network socket")
-            if op in ("<&", ">&") and word.text.startswith("-") and word.text != "-":
+            if op in ("<&", ">&") and word.text.startswith("-") and (word.text != "-" or word.quoted):
                 raise _NotUnderstood("its redirection has text after the -, which bash reads as a program")
+            if op == ">&" and word.quoted and not re.fullmatch(r"\d+|[A-Za-z_./][\w./ +,:@%=-]*", word.text, re.A):
+                raise _NotUnderstood("its redirection to a quoted name after >& is expanded twice by bash")
             if op != "<" and not (op in ("<&", ">&") and (word.text.isdigit() or word.text == "-")):
                 self.out.writes.append((word.text, tuple(sorted(self.here)) if self.out.folders_known else ()))
                 self.out.owners.append(-1)           # a simple command's own: `_simple` says which
@@ -709,6 +717,7 @@ class _Reader:
             self.out.folders.append(tuple(sorted(self.here)) if self.out.folders_known else ())
             base = name.lower()
             args = words[1:]
+            self.moves += base in _FOLDER_CHANGES          # counted when the folder is already unknown too: see _rounds
             if self.out.track_folders and self.out.folders_known and base in _FOLDER_CHANGES:
                 self._change_folder(base, args, layers)
             if base in _OTHER_BUILTINS:

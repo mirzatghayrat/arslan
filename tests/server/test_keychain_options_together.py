@@ -38,14 +38,16 @@ def test_flags_alone_together(options):
     "security {find} '-ws' NAME", 'security {find} "-ws" NAME', "security -v {find} -ws NAME", "command security {find} -ws NAME",
     "P=$(security {find} -ws NAME)", "echo a; security {find} -ws NAME | pbcopy", "sh -c 'security {find} -ws NAME'",
     "security {find} -s \\\n NAME -wa me", "./build.sh && security {find} -ws NAME", "security {find} -wsNAME>/dev/null",
-    "security {find} -a 'me; you' -ws NAME"])
+    "security {find} -a 'me; you' -ws NAME", "security {find} -s 'a;b' '-g'",
+    "./build.sh && security {find} '-ws' NAME", './build.sh && security {find} "-w" -s NAME'])
 def test_wherever_it_stands_in_a_line(line):
     assert all(_refused(line.format(find=find)) for find in FINDS)
 
 
 @pytest.mark.parametrize("options", [
     "-s NAME", "-s work", "-swork", "-sw", "-sg -a me", "-a w", "-l gw", "-h", "-s NAME | grep -gw x", "-s NAME && ls -gh",
-    "-s NAME; grep -wg x f", "-s work-wa", "-a me -s NAME login.keychain", "-s NAME # -ws", "-Gnote", "-s NAME -Gw"])
+    "-s NAME; grep -wg x f", "-s work-wa", "-a me -s NAME login.keychain", "-s NAME # -ws", "-Gnote", "-s NAME -Gw",
+    "-l -gw-note", "-s NAME -GS", "-d work -s NAME"])
 def test_an_item_asked_for_without_its_password_is_not_refused(options):
     assert not any(_refused(f"security {find} {options}") for find in FINDS), options
 

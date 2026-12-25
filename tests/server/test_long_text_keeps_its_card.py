@@ -383,6 +383,19 @@ def test_where_the_copy_is_past_a_limit_too_each_command_in_it_is_read(command, 
     assert tp.ask_rules(line) == {rule, tp.UNREADABLE}
 
 
+@pytest.mark.parametrize("shell", ["bash", "/bin/sh", "source", "."])
+def test_a_shell_s_text_is_read_whatever_its_file_is_called(shell):
+    line = f"cat > s.py <<'E'\n# don't\n./build.sh && git push\nE\n{shell} s.py"
+    assert "git-push" in tp.ask_rules(line)
+    assert "git-push" not in tp.ask_rules(line.replace(f"{shell} s.py", "python3 s.py"))
+
+
+@pytest.mark.parametrize("text", ["foo 'a; git push\nb'", "it's\nfoo 'a; git push'"], ids=["all of it closes", "one line is open"])
+def test_only_a_line_with_an_open_quote_loses_its_quotes(text):
+    line = f"python3 - <<'P'\n# don't\nP\n./tool <<'E'\n{text}\nE\n./build.sh"
+    assert tp.ask_rules(line) == {tp.UNREADABLE}
+
+
 def test_the_copy_only_ever_adds_a_reason_to_ask():
     """One place uses it, the one that looks for a named rule once more."""
     root = Path(__file__).parents[2]
