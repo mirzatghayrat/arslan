@@ -204,7 +204,7 @@ describe("pictures and files in a side chat (v0.1.69)", () => {
     fireEvent.change(input, { target: { value: "Does the poster fit?" } });
     fireEvent.click(screen.getByTestId("side-send"));
     expect(sent("/ws/arslan/side-1")).toEqual([{ type: "user_message", content: "Does the poster fit?",
-      attached_context: "Budget: 1200", attached_names: ["budget.md"],
+      attached_context: "Budget: 1200", attached: [{ name: "poster.png" }, { name: "budget.md" }],
       images: [{ name: "poster.png", mime_type: "image/png", data: "QUJD" }] }]);
     const line = screen.getByTestId("side-user-line");
     expect(within(line).getByAltText("poster.png")).toHaveAttribute("src", "blob:shown");
@@ -233,6 +233,33 @@ describe("pictures and files in a side chat (v0.1.69)", () => {
     expect(screen.getByTestId("side-user-line")).toHaveTextContent("Does it fit?");
     expect(screen.getByTestId("side-user-line")).not.toHaveTextContent(line);
     expect(screen.getByTestId("pasted-picture")).toBeInTheDocument();
+  });
+
+  it("sends why a file was not read whole, and names one of which nothing was read", async () => {
+    const input = await open();
+    client.api.extractAttachmentFile.mockResolvedValueOnce({ text: "Budget: 12", chars: 10, truncated: true })
+      .mockResolvedValueOnce({ text: "", chars: 0, truncated: false });
+    await drop(input, [file(), new File(["x"], "blank.txt", { type: "text/plain" })]);
+    fireEvent.change(input, { target: { value: "Read these" } });
+    fireEvent.click(screen.getByTestId("side-send"));
+    expect((sent("/ws/arslan/side-1")[0] as { attached: unknown }).attached)
+      .toEqual([{ name: "budget.md", status: "truncated" }, { name: "blank.txt", status: "empty" }]);
+  });
+
+  it("a stored message still names what was attached, each once: a saved picture shows itself", async () => {
+    await open();
+    const line = "[\u56fe\u7247:poster.png]";
+    act(() => ws.handlers.get("/ws/arslan/side-1")!({ type: "history", messages: [
+      { message_id: 5, role: "user", content: `Does it fit?\n${line}`, pasted: [{ name: "poster.png", id: "c/poster.png" }],
+        attached: [{ name: "poster.png" }, { name: "budget.md", status: "truncated" }, { name: "map.png", status: "image_unavailable" },
+          { name: "notes.md", status: "something_new" }] },
+      { message_id: 6, role: "arslan", content: "Yes.", attached: [{ name: "never.md" }] }] }));
+    const told = await screen.findByTestId("side-user-line");
+    expect([...told.querySelectorAll(".sent-attachment__name")].map((x) => x.textContent)).toEqual(["budget.md", "map.png", "notes.md"]);
+    expect([...told.querySelectorAll(".sent-attachment__status")].map((x) => x.textContent))
+      .toEqual(["attach.delivery_truncated", "attach.delivery_image_unavailable"]);
+    expect(screen.getAllByTestId("pasted-picture")).toHaveLength(1);
+    expect(tab()).not.toHaveTextContent("never.md");
   });
 
   it("words and files not sent yet are still there after another tab was shown", async () => {

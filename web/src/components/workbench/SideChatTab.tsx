@@ -7,7 +7,7 @@ import { noteInput, takeCameIn } from "../../lib/cameIn";
 import { composerDrafts, getAttachmentDraft } from "../../lib/composerDrafts";
 import { quoteIntoMain, withQuote } from "../../lib/quote";
 import { useWorkbench, type SideTab } from "../../stores/workbenchStore";
-import { AttachChips, AttachControl, attachmentDelivery, attachmentImageBudgetExceeded, attachmentImages, SentAttachments, useComposerAttach } from "../ComposerAttach";
+import { AttachChips, AttachControl, attachedEarlier, attachmentDelivery, attachmentImageBudgetExceeded, attachmentImages, SentAttachments, useComposerAttach } from "../ComposerAttach";
 import { ComposerInput } from "../ComposerInput";
 import CopyButton from "../CopyButton";
 import DotMark from "../kit/DotMark";
@@ -37,7 +37,7 @@ export function QuoteChip({ text, onRemove }: { text: string; onRemove?: () => v
 function UserLine({ line }: { line: SideLine }) {
   const { text, pictures } = pastedPictures(line.text, line.pasted);
   return <div className="ml-auto flex max-w-[88%] flex-col items-end" data-testid="side-user-line">
-    <SentAttachments attachments={line.attachments} />
+    <SentAttachments attachments={line.attachments ?? attachedEarlier(line.attached, line.pasted)} />
     <PastedPictures pictures={pictures} />
     {text && <div className="whitespace-pre-line rounded-[18px] bg-fill px-3.5 py-2 text-[14px] leading-[1.6] [overflow-wrap:anywhere]">{text}</div>}
     {line.failed && <TurnFailed failure={line.failed} />}

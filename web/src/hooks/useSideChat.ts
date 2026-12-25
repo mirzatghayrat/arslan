@@ -9,13 +9,15 @@ import { cardDrafts } from "../components/kit/cardLook";
 import { useWorkbench, type SideEnd } from "../stores/workbenchStore";
 import { useWebSocket } from "./useWebSocket";
 
+/** An attachment as it is sent and stored: its name and, when not all of it was read, why. */
+export interface AttachedEarlier { name: string; status?: string }
 export interface SideLine {
   id: number; role: "user" | "arslan"; text: string; cancelled?: boolean; failed?: TurnFailure;
-  /** What was attached to a message sent from here (this window's own previews), and a stored one's saved pictures. */
-  attachments?: MessageAttachment[]; pasted?: PastedPicture[];
+  /** What was attached to a message sent from here (this window's own previews); a stored one's names and saved pictures. */
+  attachments?: MessageAttachment[]; attached?: AttachedEarlier[]; pasted?: PastedPicture[];
 }
 
-type Frame = { type?: string; messages?: { message_id: number; role: string; content: string; turn_failed?: TurnFailure; pasted?: PastedPicture[] }[];
+type Frame = { type?: string; messages?: { message_id: number; role: string; content: string; turn_failed?: TurnFailure; attached?: AttachedEarlier[]; pasted?: PastedPicture[] }[];
   message_id?: number | null; role?: string; content?: string; message?: string };
 
 type ActionFrame = Extract<ArslanServerMessage, { type: "propose_action" }>;
@@ -70,6 +72,7 @@ export function useSideChat(id: string) {
         setLines((f.messages ?? []).filter((m) => m.role === "user" || m.role === "arslan")
           .map((m) => ({ id: m.message_id, role: m.role as SideLine["role"], text: m.content,
             ...(m.turn_failed ? { failed: m.turn_failed } : {}),
+            ...(m.role === "user" && m.attached?.length ? { attached: m.attached } : {}),
             ...(m.role === "user" && m.pasted?.length ? { pasted: m.pasted } : {}) })));
         break;
       case "message":
@@ -129,7 +132,8 @@ export function useSideChat(id: string) {
     setBusy(true);
     setEnded(null);
     // The main chat's fields (App's `user_message`), each left out when there is nothing for it.
-    wsSend({ type: "user_message", content, ...(attached?.context ? { attached_context: attached.context, attached_names: attached.names } : {}),
+    wsSend({ type: "user_message", content, ...(attached?.context ? { attached_context: attached.context } : {}),
+      ...(attached?.display?.length ? { attached: attached.display.map((a) => ({ name: a.name, ...(a.extractionStatus ? { status: a.extractionStatus } : {}) })) } : {}),
       ...(attached?.images?.length ? { images: attached.images } : {}), ...cameIn });
   }, [wsSend, setEnded]);
 
