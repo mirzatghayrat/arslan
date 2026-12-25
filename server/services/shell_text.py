@@ -565,13 +565,31 @@ def _skip_shell_whitespace(command: str, pos: int) -> int:
     return pos
 
 
-# An open test and its regular expression, up to the end: a # after a bracket or a bar in it is a letter, `[[ $l =~ ^(#|$) ]]`.
-_EXPRESSION = re.compile(r"(?<![^\s;&|(){}!`])\[\[\s(?:(?!\s\]\])[\s\S])*?\s=~(?:(?![ \t](?:\]\]|&&|\|\|)).)*\Z")
+# Where a test may start, and the pieces after it: a quoted text, an escape, `$(`, what starts or ends an expression, other signs.
+_TEST = re.compile(r"(?<![^\s;&|(){}!`])\[\[(?=\s)")
+_TEST_PIECE = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\$'(?:[^'\\]|\\.)*'|\\.|\$\(|\s(?:=~|\]\]|&&|\|\|)|[^\s'"\\$();]+|.""", re.S)
 
 
 def _in_expression(text: str, at: int) -> bool:
-    """Whether the # at `at` is a letter of a test's regular expression. Looks back a little only: a long text stays cheap."""
-    return text[at - 1:at] in ("(", "|", ")") and _EXPRESSION.search(text, max(0, at - 200), at) is not None
+    """Whether the # at `at` is a letter of a test's regular expression, `[[ $l =~ ^(#|$) ]]`: after a bracket or a bar in it,
+    and anywhere in its open brackets. Looks back a little only: a long text stays cheap."""
+    before = text[max(0, at - 200):at]
+    for test in _TEST.finditer(before) if "=~" in before else ():
+        inside, opens = False, []
+        for piece in _TEST_PIECE.findall(before, test.end()):
+            sign = piece[1:] if piece[0].isspace() else ""
+            if piece in ("'", '"') or sign == "]]" and not opens:
+                break                   # a quote still open: that was no test but a part of a text; or the test ended
+            if not opens and (sign or piece in (";", "\n")):
+                inside = sign == "=~"
+            elif inside and piece in ("(", "$("):
+                opens.append(piece)
+            elif piece == ")" and opens:
+                opens.pop()
+        else:
+            if inside and "$(" not in opens and (opens or before[-1] in "|)"):
+                return True
+    return False
 
 
 def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str = "",

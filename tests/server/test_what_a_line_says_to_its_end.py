@@ -66,7 +66,8 @@ def test_a_letter_of_a_word_starts_no_comment(word, before):
 
 
 @pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
-@pytest.mark.parametrize("expression", ["^(#|$)", "^$|#", "(a)#", "^[[:space:]]*(#.*)?$", "(a |#b)", '^"a b"(#|$)'])
+@pytest.mark.parametrize("expression", ["^(#|$)", "^$|#", "(a)#", "^[[:space:]]*(#.*)?$", "(a |#b)", '^"a b"(#|$)', "^(TODO|FIXME #1)", "(a;#b)", "(a\n#b)", "(\\) #b)",
+                                        '("a ]] b" #c)', "$'\\''(#|$)", "a && $y =~ (a #b)"])
 def test_a_letter_of_a_regular_expression_starts_no_comment(expression, before):
     line = f"{before}if [[ $x =~ {expression} ]]; then ls; fi%s git push"
     assert "git-push" in tp.ask_rules(line % ";")
@@ -76,7 +77,10 @@ def test_a_letter_of_a_regular_expression_starts_no_comment(expression, before):
 @pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
 @pytest.mark.parametrize("line", ["DIR=~/a; f()# it's\n{ git push; }; f", "echo 'a =~ b'; f()# it's\n{ git push; }; f",
                                   "[[ $x =~ ^a ]]; case b in a)# it's\nls;; b) git push;; esac",
-                                  "[[ $x =~ ^a ]] && cat <(# it's\nls); git push", "[[ $x =~ ^a || (# it's\n$y = b ) ]]; git push"])
+                                  "[[ $x =~ ^a ]] && cat <(# it's\nls); git push", "[[ $x =~ ^a || (# it's\n$y = b ) ]]; git push",
+                                  "echo \"x [[ a =~ b\"; (# it's\nls; git push); a 'b'", "echo x [[ a =~ b; (# it's\nls; git push); a 'b'",
+                                  "[[ a =~ b && (# it's\n-n a) ]]; ls; git push; a 'b'", "[[ a =~ $(b # it's\n) ]]; ls; git push; a 'b'",
+                                  "[[ a =~ \\( ]] # it's\nls; git push; a 'b'"])
 def test_a_comment_outside_a_regular_expression_is_one(line, before):
     assert "git-push" in tp.ask_rules(before + line)
 

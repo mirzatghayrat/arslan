@@ -89,7 +89,7 @@ def validate_source_hashes(recorded):
                 f"Baseline source hash mismatch: {source}/{name}: expected {wanted}, recorded {found}")
     # The current source is independently pinned; historical baseline hashes stay frozen.
     path = Path(__file__).resolve().parents[2] / "server/services/shell_text.py"
-    wanted = "fd0716eca11a6fc208abe943b069c56ccda5a84c9d9f9261771eac24b5b1b328"
+    wanted = "c6d8859a8b320efd645f3eba21f94d9bc3ead37902422b9ba3e6406c961cf137"
     assert path.is_file(), f"Baseline source hash mismatch: current/{path.name}: expected {wanted}, recorded <missing>"
     found = hashlib.sha256(path.read_bytes()).hexdigest()
     assert wanted == found, f"Baseline source hash mismatch: current/{path.name}: expected {wanted}, recorded {found}"
