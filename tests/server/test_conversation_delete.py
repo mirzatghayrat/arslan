@@ -81,8 +81,8 @@ async def test_delete_purges_own_rows_keeps_runs(client):
         assert await _count(Run) == 1
 
 
-async def test_delete_drops_the_conversations_permission_grants_and_keeps_the_ledger(client):
-    """0.1.61 §A5: grants live as long as their conversation. The ledger (§A8) keeps its 90 days."""
+async def test_delete_drops_the_conversations_permission_grants_and_its_ledger_rows(client):
+    """0.1.61 §A5: grants live as long as their conversation. So does the ledger (§A8) since v0.1.69."""
     cid, other = "conv-x", "conv-y"
     async with db_session.AsyncSessionLocal() as db:
         await permission_store.add_grant(db, cid, "", "schedule", "*")                  # conversation
@@ -101,4 +101,4 @@ async def test_delete_drops_the_conversations_permission_grants_and_keeps_the_le
         assert await permission_store.find_grant(db, cid, "turn-a", "app", "com.apple.Notes") is None
         assert await permission_store.find_grant(db, cid, "turn-z", "schedule", "*") is None
         assert await permission_store.find_grant(db, other, "turn-z", "schedule", "*")   # not theirs
-        assert [e.target for e in await permission_store.recent(db)] == ["com.apple.Notes"]
+        assert await permission_store.recent(db) == []
