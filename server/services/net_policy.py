@@ -923,11 +923,8 @@ def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False) -> st
     then = (" The user can allow it for this conversation." if asks else
             " Nobody could be asked in this run; the user can add it in Settings › Sandbox › Sites.")
     if unread:
-        built_in = ", ".join(host for host in hosts if _covers(PACKAGE_HOSTS, host))
         return " ".join(f"{host} was refused: Arslan couldn't read this command, so it may reach only sites the user "
-                        "approved, and this isn't one." + then for host in hosts) + (
-            " On a line of its own that Arslan can read, such as the install or the clone alone, a command reaches "
-            f"{built_in} without this question." if built_in else "")
+                        "approved, and this isn't one." + then for host in hosts)
     return " ".join(
         f"{host} was refused: " + ("after this conversation read outside content, only an address the user named or "
                                    "listed is allowed." if _address_like(normalize(host)) else
@@ -1061,9 +1058,24 @@ async def offer(hosts, command: str, conversation_id: str | None, *, unread: boo
     decisions = await _card(shown, command, permissions.Context(conversation_id,
                                                                 job_id=background_jobs._inside_job.get()), unread=unread)
     refused = next((decision for decision in decisions if not decision.allowed), None)
-    if refused is None:
-        return f"The user allowed {names} for this conversation: run the command again."
-    return refused.model_text or f"The user did not allow {names}."
+    said = (f"The user allowed {names} for this conversation: run the command again." if refused is None else
+            refused.model_text or f"The user did not allow {names}.")
+    if unread and (refused is None or refused.by == "policy"):
+        said += await _without_the_question(shown, conversation_id)
+    return said
+
+
+async def _without_the_question(hosts: list[str], conversation_id: str | None) -> str:
+    """v0.1.69: how a command reaches without a card what one Arslan can't read was refused: only for the sites an
+    install or a clone reads from (`PACKAGE_HOSTS`' own names, not an upload host under one), and never round a no: not
+    told after a card that wasn't answered yes (`offer`), nor for a site the user refused in this conversation."""
+    from server.db import session as db_session
+    from server.services import permission_store
+    async with db_session.AsyncSessionLocal() as db:
+        refused = await permission_store.refused_by_user(db, conversation_id, "network")
+    names = ", ".join(host for host in hosts if host in PACKAGE_HOSTS and f"network:{host}" not in refused)
+    return (" On a line of its own that Arslan can read, such as the install or the clone alone, a command reaches "
+            f"{names} without this question." if names else "")
 
 
 async def _card(sites: list[str], command: str, context, *, before: bool = False, unread: bool = False) -> list:

@@ -80,24 +80,52 @@ async def test_the_go_relays_need_this_conversations_yes_as_before(execution_db,
     assert await net_policy.admits(await _run(), host)
 
 
-@pytest.mark.parametrize("asks", [True, False])
-async def test_the_refusal_says_what_helps_and_only_where_it_does(execution_db, asks):
-    run = await _run(asks=asks)
-    assert not await net_policy.admits(run, "registry.npmjs.org")
-    note = net_policy.refusal_note([*run.refused, "zz.example"], asks=asks, unread=True)
-    assert note.count(HELP) == 1 and "reaches registry.npmjs.org without this question" in note
-    assert ("The user can allow it for this conversation" if asks else "Settings › Sandbox › Sites") in note
-    assert HELP not in net_policy.refusal_note(["zz.example"], asks=asks, unread=True)
-    assert HELP not in net_policy.refusal_note(["registry.npmjs.org"], asks=asks)
+NO = {"approved": False, "by": "mac"}
+YES = {"approved": True, "scope": "conversation", "by": "mac"}
+
+
+async def _told(hosts, answer: dict | None, *, conversation: str = CONV, unread: bool = True) -> str:
+    """All a result says of the sites a run was refused; `answer`: the card's (None: nobody to ask)."""
+    async def ask(frame):
+        return {**answer, "call_id": frame["call_id"]}
+    async with _turn(conversation, asker=ask if answer else None):
+        return f"{net_policy.refusal_note(hosts, unread=unread)} {await net_policy.offer(hosts, 'zz', conversation, unread=unread)}"
+
+
+@pytest.mark.parametrize("answer,helps", [(YES, True), (None, True), (NO, False), ({"approved": False, "by": None}, False),
+                                          ({"approved": False, "by": None, "away": True}, False)],
+                         ids=["yes", "nobody to ask", "no", "not answered", "away: no card opens"])
+async def test_the_way_without_the_question_is_not_told_after_a_no(execution_db, answer, helps):
+    told = await _told(["registry.npmjs.org"], answer)
+    assert told.count(HELP) == helps and "registry.npmjs.org was refused" in told
+    assert HELP not in await _told(["registry.yarnpkg.com"], answer, unread=False)
+
+
+async def test_with_nobody_to_ask_an_earlier_no_of_the_conversation_still_counts(execution_db):
+    await _told(["registry.npmjs.org", "crates.io"], NO)            # one card for both, one row
+    assert HELP not in await _told(["registry.npmjs.org"], None)
+    told = await _told(["crates.io", "github.com"], None)
+    assert "a command reaches github.com without this question" in told
+    assert HELP in await _told(["registry.npmjs.org"], None, conversation="another")
+
+
+@pytest.mark.parametrize("answer", [YES, None], ids=["yes", "nobody to ask"])
+async def test_it_names_only_what_an_install_or_a_clone_reads_from(execution_db, answer):
+    fetched = {"github.com", "registry.npmjs.org", "registry.yarnpkg.com", "crates.io", "rubygems.org",
+               "proxy.golang.org", "sum.golang.org"}
+    for host in [*UPLOADS, "zz.example"]:
+        told = await _told([host], answer)
+        assert (f"a command reaches {host} without this question" in told) is (host in fetched), host
+        assert (HELP in told) is (host in fetched), host
 
 
 COMMANDS = {"git": ("git clone https://github.com/zz/zz.git got", "github.com"),
             "npm": ("npm install --fetch-retries=0 --no-audit --no-fund --cache ./cache zz-stand-in", "registry.npmjs.org")}
 
 
-@pytest.mark.parametrize("tool", COMMANDS)
+@pytest.mark.parametrize("tool,yes", [("git", True), ("npm", True), ("git", False)])
 async def test_a_clone_or_an_install_in_such_a_line_asks_once_and_passes_after_the_yes(
-        execution_db, monkeypatch, tmp_path, origin, tool):  # noqa: F811
+        execution_db, monkeypatch, tmp_path, origin, tool, yes):  # noqa: F811
     """The real tool behind a script started by its path, the real gate and proxy; a stand-in answers for the site."""
     if shutil.which(tool) is None:
         pytest.skip(f"no {tool} on this machine")
@@ -121,7 +149,7 @@ async def test_a_clone_or_an_install_in_such_a_line_asks_once_and_passes_after_t
 
     async def ask(frame):
         frames.append(frame)
-        return {"approved": True, "scope": "conversation", "by": "mac", "call_id": frame["call_id"]}
+        return {**(YES if yes else NO), "call_id": frame["call_id"]}
 
     async def no_card(*_args, **_kw):
         raise AssertionError("no card before the run")
@@ -138,7 +166,9 @@ async def test_a_clone_or_an_install_in_such_a_line_asks_once_and_passes_after_t
     async with _online(monkeypatch, port), _turn(asker=ask):
         first = await once()
         assert [frame["target"] for frame in frames] == [f"network:{host}"] and got == [], first
-        assert "built" in first["stdout"] and HELP in first["note"]
+        assert "built" in first["stdout"] and (HELP in str(first)) is yes
+        if not yes:
+            return
         assert f"The user allowed {host}" in first["network_note"]
         second = await once()
     assert len(frames) == 1 and got and got[0].startswith(b"\x16\x03") and host.encode() in got[0], second

@@ -206,6 +206,14 @@ async def recent(db, *, limit: int = 200) -> list[ApprovalEvent]:
         ApprovalEvent.created_at.desc(), ApprovalEvent.id.desc()).limit(limit))).scalars().all())
 
 
+async def refused_by_user(db, conversation_id: str | None, kind: str) -> set[str]:
+    """The targets of `kind` the user answered no to in this conversation (a card for several holds them in one row)."""
+    rows = await db.execute(select(ApprovalEvent.target).where(
+        ApprovalEvent.conversation_id == conversation_id, ApprovalEvent.kind == kind,
+        ApprovalEvent.decided_by == "user", ApprovalEvent.decision == "deny"))
+    return {target for joined in rows.scalars() for target in joined.split("\x1e")}
+
+
 def could_not_ask(row: ApprovalEvent) -> bool:
     """Whether this ledger row is one of `NOT_ASKED`: what the Inbox lists, and the only kind of
     row "Always allow" may be given for."""

@@ -377,7 +377,8 @@ DENIED = (403, "Forbidden by Arslan's sandbox: local or non-public destination")
 #: code-only refusal still reads as the sandbox's; the run's note names the site.
 OUTSIDE_ONLY = (403, "Forbidden by Arslan's sandbox: a site seen only in outside content this conversation read")
 #: #1104 review: a command Arslan couldn't read reaches only approved sites, outside content or not.
-UNREAD_REFUSED = (403, "Forbidden by Arslan's sandbox: a command Arslan couldn't read reaches only sites the user approved")
+UNREAD_REFUSED = (403, "Forbidden by Arslan's sandbox: a command Arslan couldn't read reaches only sites the user approved "
+                       "and a few that serve downloads")
 #: NET-a: no running command's token (none, an unknown one, one whose command ended, or another run's: F1). With its
 #: challenge, so a client that sends credentials only when asked (git's default, curl --proxy-anyauth) sends them.
 NO_TOKEN = (407, "Proxy Authentication Required by Arslan's sandbox proxy")
