@@ -1,19 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Maximize2, Minimize2, MoreHorizontal, Plus, X } from "lucide-react";
-import { api } from "../../api/client";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { filesApi, type ConversationFile } from "../../api/files";
 import { backgroundJobsApi } from "../../api/tasks";
-import { useDismissable } from "../../hooks/useDismissable";
 import { useDividerDrag } from "../../hooks/useDividerDrag";
 import { OPEN_ARTIFACT, validArtifact } from "../../lib/workDock";
 import { useArslanStore } from "../../stores/arslanStore";
-import { useSettingsStore } from "../../stores/settingsStore";
-import { MAX_WIDTH, MIN_WIDTH, READER_WIDTH, isSideTab, useWorkbench } from "../../stores/workbenchStore";
-import { toast } from "../kit";
+import { MAX_WIDTH, MIN_WIDTH, READER_WIDTH, isSideTab, readerKey, useWorkbench, type SideTab } from "../../stores/workbenchStore";
+import { deleteWithUndo, toast } from "../kit";
 import SideChatTab from "./SideChatTab";
-import { sideName } from "./SideChatsList";
-import WorkbenchTabs, { TABS } from "./WorkbenchTabs";
+import AddMenu from "./AddMenu";
+import WorkbenchTabs, { useTabs } from "./WorkbenchTabs";
 import WorkDock from "../WorkDock";
 import FilesTab from "./FilesTab";
 import OverviewTab, { type OverviewModels } from "./OverviewTab";
@@ -45,39 +42,14 @@ export function clampWorkbenchWidth(desiredWidth: number, containerWidth: number
   return Math.max(MIN_WIDTH, Math.min(desiredWidth, maxWorkbenchWidth(containerWidth)));
 }
 
-function MoreMenu({ onClose }: { onClose: () => void }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const { anchorRef, floatingRef } = useDismissable<HTMLButtonElement, HTMLDivElement>(open, () => setOpen(false));
-  const settings = useSettingsStore((s) => s.settings);
-  const awake = settings?.keep_awake_enabled ?? true;
-  return (
-    <span className="relative">
-      <button ref={anchorRef} type="button" aria-label={t("workbench.more")} aria-haspopup="menu" aria-expanded={open}
-        onClick={() => setOpen((v) => !v)} className="rounded-md p-1.5 text-muted-foreground hover:bg-foreground/5" data-testid="workbench-more">
-        <MoreHorizontal size={16} /></button>
-      {open && <div ref={floatingRef} role="menu" className="absolute right-0 top-full z-40 mt-1 w-64 rounded-xl border border-border bg-background p-1.5 shadow-lg">
-        <label className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-[12.5px]">
-          <span>{t("workbench.keepAwake")}</span>
-          <input type="checkbox" className="kit-switch" checked={awake} data-testid="workbench-keep-awake"
-            onChange={(e) => {
-              const next = e.target.checked;
-              void api.updateSettings({ keep_awake_enabled: next }).then((saved) => useSettingsStore.getState().setSettings(saved));
-            }} />
-        </label>
-        <button type="button" role="menuitem" onClick={() => { setOpen(false); onClose(); }}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] text-muted-foreground hover:bg-foreground/5">
-          <X size={13} />{t("workbench.close")}</button>
-      </div>}
-    </span>
-  );
-}
+/** "Side chat 3": the number the store gave it (`sideNumbers`). */
+const sideName = (t: (k: string, o?: Record<string, unknown>) => string, n: number) => t("sideChat.tab", { n });
 
 /**
- * The right-hand workbench (0.1.58 §3, decision 7; WB1 in v0.1.64): one panel with a fixed row —
- * Working folder (the conversation's folder, and for now the files it made), Background (what runs,
- * with stop) and Browser (the user's URL reader) — and the reader sliding over them. Resizable from
- * its left edge; the reader widens it while open. It never opens by itself.
+ * The right-hand workbench (0.1.58 §3, decision 7; its row from the owner's mock of 2026-12-24): one panel for the
+ * conversation beside it. Two pages are always there, this conversation's and Background; the folder, the browser, files
+ * and side chats are opened from "+" or by a press elsewhere, and closed with ×. Resizable from its left edge; a file
+ * widens it while it is shown. It never opens by itself, and the title bar's button closes it.
  */
 export default function Workbench({ conversationId, taskId, temporary, models, onOpenCapabilities, onOpenSettings }: {
   conversationId: string; taskId: string | null; temporary: boolean;
@@ -85,23 +57,26 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
   models?: OverviewModels; onOpenCapabilities?: () => void; onOpenSettings?: (section: string) => void;
 }) {
   const { t } = useTranslation();
-  const { open, tab, reader, width, show, close, openReader, closeReader, setWidth, expanded, toggleExpanded } = useWorkbench();
-  // SIDE-2: this conversation's side chats, the ones with a tab, and the one shown (a tab of another conversation's is not).
+  const { open, tab, extras, files: openFiles, reader, width, show, close, openReader, closeReader, closeExtra, setWidth, expanded, toggleExpanded } = useWorkbench();
+  // Before the first picture, so another conversation's file or folder is never drawn here.
+  useLayoutEffect(() => useWorkbench.getState().enter(conversationId), [conversationId]);
+  // SIDE-2: this conversation's side chats, every one a tab, and the one shown (another conversation's is not).
   const sides = useWorkbench((s) => s.sides[conversationId] ?? EMPTY);
-  const openSides = useWorkbench((s) => s.openSides[conversationId] ?? EMPTY);
-  const shownTab = isSideTab(tab) && !openSides.includes(tab) ? "overview" : tab;
-  const sideChat = isSideTab(shownTab) ? sides.find((c) => c.conversation_id === shownTab) : undefined;
-  // Which way the last change went along the row; kept in state so a render in between does not turn it round.
-  const place = isSideTab(shownTab) ? TABS.length + openSides.indexOf(shownTab) : TABS.indexOf(shownTab);
-  const [last, setLast] = useState({ tab: shownTab, place, from: "" });
-  if (last.tab !== shownTab) setLast({ tab: shownTab, place, from: place > last.place ? "right" : "left" });
-  const from = last.from || undefined;
+  const numbers = useWorkbench((s) => s.sideNumbers[conversationId]);
+  const sideChat = isSideTab(tab) ? sides.find((c) => c.conversation_id === tab) : undefined;
+  const shownTab = isSideTab(tab) && !sideChat ? "overview" : tab;
+  const closeSide = (id: SideTab) => {
+    const { hideSide, deleteSide } = useWorkbench.getState();
+    let back = () => {};
+    deleteWithUndo({ text: t("sideChat.deleted"), undoLabel: t("inbox.undo"), hide: () => { back = hideSide(conversationId, id); }, restore: () => back(),
+      commit: () => deleteSide(conversationId, id).catch((err) => { toast(t("sideChat.deleteFailed")); throw err; }) });
+  };
   const [starting, setStarting] = useState(false);
   useEffect(() => {
     if (!open || temporary) return;
     void Promise.resolve().then(() => useWorkbench.getState().loadSides(conversationId)).catch(() => { /* keep the last list */ });
   }, [open, temporary, conversationId]);
-  // "+": a blank side chat at the newest message, in one click (the user, 2026-11-11, A).
+  // "+", then New side chat: a blank one at the newest message (the user, 2026-11-11, A).
   const startBlank = () => {
     if (starting) return;
     setStarting(true);
@@ -145,11 +120,6 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
     return () => clearInterval(timer);
   }, [open, loadJobs, storeJobs]);
 
-  // DIFF1/DIFF2: a diff belongs to its conversation; switching away closes it (#588 review).
-  useEffect(() => {
-    if ((reader?.kind === "diff" || reader?.kind === "repo-diff") && reader.conversationId !== conversationId) closeReader();
-  }, [conversationId, reader, closeReader]);
-
   const touched = useMemo(() => new Set(files.map((f) => f.title)), [files]);
   const asideRef = useRef<HTMLElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
@@ -172,6 +142,14 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
     const desired = window.innerWidth - clientX;
     setWidth(containerWidth > 0 ? clampWorkbenchWidth(desired, containerWidth) : desired);
   });
+  const tabs = useTabs({ page: reader ? null : shownTab, running: runningCount(jobs, tasks), extras, files: openFiles, reader,
+    sides: sides.map((c, i) => ({ id: c.conversation_id as SideTab, label: sideName(t, numbers?.[c.conversation_id] ?? i + 1) })),
+    on: { page: show, closeExtra, file: openReader, closeFile: closeReader, side: (id) => useWorkbench.getState().openSide(conversationId, id), closeSide } });
+  // Which way the last change went along the row; kept in state so a render in between does not turn it round.
+  const place = tabs.findIndex((x) => x.id === shownTab);
+  const [last, setLast] = useState({ tab: shownTab, place, from: "" });
+  if (last.tab !== shownTab) setLast({ tab: shownTab, place, from: place > last.place ? "right" : "left" });
+  const from = last.from || undefined;
   if (!open) return null;
   // DIFF1: two columns side by side need the panel's full width, still bounded so the
   // conversation column keeps MIN_CONVERSATION_WIDTH (issue 1374).
@@ -196,16 +174,12 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
         }}
         {...drag} />
       <header className="flex items-center justify-between gap-2 px-2.5 py-2">
-        <WorkbenchTabs chosen={reader ? null : shownTab} onShow={show} running={runningCount(jobs, tasks)}
-          sides={openSides.map((id) => { const n = sides.findIndex((c) => c.conversation_id === id) + 1; return { id, label: sideName(t, n > 0 ? n : sides.length + 1) }; })}
-          onSide={(id) => useWorkbench.getState().openSide(conversationId, id)} onCloseSide={(id) => useWorkbench.getState().closeSide(conversationId, id)} />
+        <WorkbenchTabs tabs={tabs} />
         <span className="flex shrink-0 items-center">
-          {!temporary && <button type="button" aria-label={t("sideChat.new")} title={t("sideChat.new")} data-testid="workbench-new-side"
-            disabled={starting} onClick={startBlank} className={iconButton}><Plus size={16} /></button>}
+          <AddMenu onSide={temporary ? undefined : startBlank} starting={starting} />
           <button type="button" aria-label={t(expanded ? "sideChat.collapse" : "sideChat.expand")} title={t(expanded ? "sideChat.collapse" : "sideChat.expand")}
             aria-pressed={expanded} data-testid="workbench-expand" onClick={toggleExpanded} className={iconButton}>
             {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
-          <MoreMenu onClose={close} />
         </span>
       </header>
       <div className="relative min-h-0 flex-1">
@@ -220,12 +194,9 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
         </div>
         {/* keyed per file: a new file starts from "reading…", never from the last file's view */}
         {reader && <div className="absolute inset-0 bg-background">{reader.kind === "diff" || reader.kind === "repo-diff"
-          ? <DiffReader key={`${reader.kind === "diff" ? reader.runId : "repo"}/${reader.folder}/${reader.path}`}
-            conversationId={reader.conversationId} runId={reader.kind === "diff" ? reader.runId : undefined}
-            folder={reader.folder} path={reader.path} onBack={closeReader} />
-          : <Reader key={reader.kind === "path" ? reader.path : reader.kind === "text" ? `text:${reader.name}`
-            : reader.kind === "pasted" ? `pasted:${reader.id}` : `${reader.file.run_id}/${reader.file.filename}`}
-            source={reader} onBack={closeReader} />}</div>}
+          ? <DiffReader key={readerKey(reader)} conversationId={reader.conversationId} runId={reader.kind === "diff" ? reader.runId : undefined}
+            folder={reader.folder} path={reader.path} />
+          : <Reader key={readerKey(reader)} source={reader} />}</div>}
       </div>
     </aside>
   );

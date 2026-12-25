@@ -62,7 +62,9 @@ const num = "w-px select-none whitespace-nowrap px-1.5 text-right align-top text
  * be shown says why in a sentence.
  */
 export default function DiffReader({ conversationId, runId, folder, path, onBack }: {
-  conversationId: string; runId?: number; folder: string; path: string; onBack: () => void;
+  conversationId: string; runId?: number; folder: string; path: string;
+  /** Where the reader stands inside a page (the progress page) and not in a tab of its own. */
+  onBack?: () => void;
 }) {
   const { t } = useTranslation();
   const [data, setData] = useState<ChangeDiff | null>(null);
@@ -97,8 +99,8 @@ export default function DiffReader({ conversationId, runId, folder, path, onBack
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="diff-reader">
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <button type="button" onClick={onBack} aria-label={t("workbench.back")} className={act} data-testid="diff-back">
-          <ChevronLeft size={16} /></button>
+        {onBack && <button type="button" onClick={onBack} aria-label={t("workbench.back")} className={act} data-testid="diff-back">
+          <ChevronLeft size={16} /></button>}
         <FileIcon name={name} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-semibold">{isolate(name)}</div>

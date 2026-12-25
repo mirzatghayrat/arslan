@@ -64,7 +64,7 @@ describe("pictures the user pasted, in their message", () => {
     expect(useWorkbench.getState().reader).toEqual({ kind: "pasted", id: ID, name: "shot.png" });
     expect(useWorkbench.getState().open).toBe(true);
     cleanup();
-    render(<Reader source={{ kind: "pasted", id: ID, name: "shot.png" }} onBack={vi.fn()} />);
+    render(<Reader source={{ kind: "pasted", id: ID, name: "shot.png" }} />);
     await waitFor(() => expect(screen.getByTestId("reader")).toHaveAttribute("data-kind", "image"));
     expect(await screen.findByRole("img")).toHaveAttribute("src", "blob:pasted");
     expect(apiMock.pastedPicture).toHaveBeenLastCalledWith(ID);

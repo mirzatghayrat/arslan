@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, Copy, Download, ExternalLink, FolderOpen, MessageSquarePlus } from "lucide-react";
+import { Copy, Download, ExternalLink, FolderOpen, MessageSquarePlus } from "lucide-react";
 import { api } from "../../api/client";
 import { filesApi, type TableSheet } from "../../api/files";
 import { baseName, dirName, kindOf, mimeOf, parseDelimited } from "../../lib/fileKinds";
@@ -38,7 +38,7 @@ const decode = (buf: ArrayBuffer) => new TextDecoder("utf-8", { fatal: false }).
 /** A file shown as itself; a turn's change (DIFF1) has its own reader, DiffReader. */
 type FileSource = Exclude<ReaderSource, { kind: "diff" } | { kind: "repo-diff" }>;
 
-export default function Reader({ source, onBack }: { source: FileSource; onBack: () => void }) {
+export default function Reader({ source }: { source: FileSource }) {
   const { t } = useTranslation();
   const name = source.kind === "artifact" ? baseName(source.file.title)
     : source.kind === "text" || source.kind === "pasted" ? baseName(source.name) : baseName(source.path);
@@ -122,7 +122,6 @@ export default function Reader({ source, onBack }: { source: FileSource; onBack:
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="reader" data-kind={kind}>
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <button type="button" onClick={onBack} aria-label={t("workbench.back")} className={act} data-testid="reader-back"><ChevronLeft size={16} /></button>
         <FileIcon name={name} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-semibold">{name}</div>

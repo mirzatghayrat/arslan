@@ -39,15 +39,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("the row", () => {
-  it("is Overview, Working folder, Progress, Browser, in that order, as labelled icons, and Task is gone", () => {
+  it("begins with this conversation's page and Background, as labelled icons, and nothing else is open by itself (v0.1.69)", () => {
     useWorkbench.getState().show();
     mount();
     const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
     expect(tabs.map((tab) => tab.getAttribute("data-testid")))
-      .toEqual(["workbench-tab-overview", "workbench-tab-files", "workbench-tab-progress", "workbench-tab-browser"]);
+      .toEqual(["workbench-tab-overview", "workbench-tab-progress"]);
     // WB1-2: icons, each named by its aria-label and tooltip
     expect(tabs.map((tab) => tab.getAttribute("aria-label")))
-      .toEqual(["workbench.overview", "workbench.folder", "background.title", "workbench.browser"]);
+      .toEqual(["workbench.here", "background.title"]);
     expect(tabs.map((tab) => tab.getAttribute("title"))).toEqual(tabs.map((tab) => tab.getAttribute("aria-label")));
     for (const tab of tabs) expect(tab.querySelector("svg")).not.toBeNull();
     expect(screen.queryByTestId("workbench-tab-task")).toBeNull();
@@ -59,12 +59,35 @@ describe("the row", () => {
     expect(fresh.getState().tab).toBe("overview");
   });
 
-  it("keeps every fixed tab whether or not a job runs", async () => {
+  it("a saved or passed \"progress\" is the Background page, and only a press opens the panel", async () => {
+    mount();
+    await act(async () => { useWorkbench.getState().enter("c2"); useWorkbench.getState().enter("c1"); });
+    expect(screen.queryByTestId("workbench")).toBeNull();
+    act(() => useWorkbench.getState().show("progress"));
+    expect(await screen.findByTestId("background-page")).toBeInTheDocument();
+  });
+
+  it("the folder and the browser open from \"+\", each with a tab that closes", async () => {
+    useWorkbench.getState().show();
+    mount();
+    for (const id of ["files", "browser"]) {
+      fireEvent.click(screen.getByTestId("workbench-add"));
+      fireEvent.click(screen.getByTestId(`workbench-add-${id}`));
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(screen.getByTestId(`workbench-tab-${id}`)).toHaveAttribute("aria-selected", "true");
+    }
+    fireEvent.click(screen.getByTestId("workbench-close-browser"));
+    expect(screen.queryByTestId("workbench-tab-browser")).toBeNull();
+    expect(screen.getByTestId("workbench-tab-files")).toBeInTheDocument();
+    expect(screen.getByTestId("workbench-tab-overview")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps both pages whether or not a job runs", async () => {
     useWorkbench.getState().show();
     mount();
     await waitFor(() => expect(jobsApi.list).toHaveBeenCalledWith("c1"));
+    expect(screen.getByTestId("workbench-tab-overview")).toBeInTheDocument();
     expect(screen.getByTestId("workbench-tab-progress")).toBeInTheDocument();
-    expect(screen.getByTestId("workbench-tab-browser")).toBeInTheDocument();
   });
 });
 

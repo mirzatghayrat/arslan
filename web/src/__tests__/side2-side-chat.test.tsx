@@ -46,6 +46,7 @@ import { useSettingsStore } from "../stores/settingsStore";
 import { useWorkbench } from "../stores/workbenchStore";
 import OrchestratorChat from "../components/OrchestratorChat";
 import Workbench from "../components/workbench/Workbench";
+import { ToastHost } from "../components/kit";
 import { composerDrafts } from "../lib/composerDrafts";
 import { forgetBroughtBack, sideChatField } from "../lib/quote";
 
@@ -82,7 +83,7 @@ function select(replyId: string, word: string) {
 beforeAll(() => { Element.prototype.scrollIntoView = vi.fn(); });
 beforeEach(() => {
   useArslanStore.setState(initialArslanState(), true);
-  useWorkbench.setState({ open: true, tab: "overview", reader: null, folder: null, expanded: false, sides: {}, openSides: {}, sideQuotes: {} });
+  useWorkbench.setState({ open: true, tab: "overview", reader: null, folder: null, expanded: false, sides: {}, sideNumbers: {}, sideQuotes: {} });
   useSettingsStore.setState({ settings: { phone_bridge_enabled: false } } as never);
   files.home.mockResolvedValue({ path: null, project: null });
   files.conversationFiles.mockResolvedValue({ files: [] });
@@ -140,7 +141,7 @@ describe("Start a side chat", () => {
     select("42", "about a year");
     fireEvent.click(screen.getByTestId("selection-start-side"));
     await waitFor(() => expect(sides.create).toHaveBeenCalledWith("c1", 42));
-    const tab = await screen.findByTestId("workbench-side-tab-side-1");
+    const tab = await screen.findByTestId("workbench-tab-side-1");
     expect(tab).toHaveAttribute("aria-selected", "true");
     expect(tab).toHaveTextContent('sideChat.tab:{"n":1}');
     expect(screen.getByTestId("side-chat-tab")).toBeInTheDocument();
@@ -191,63 +192,85 @@ describe("Bring back to main", () => {
 describe('"+"', () => {
   it("starts a blank side chat at the newest message in one click: a POST with no branch", async () => {
     mountBench();
-    fireEvent.click(screen.getByTestId("workbench-new-side"));
+    fireEvent.click(screen.getByTestId("workbench-add"));
+    fireEvent.click(screen.getByTestId("workbench-add-side"));
     await waitFor(() => expect(sides.create).toHaveBeenCalledTimes(1));
     expect(sides.create.mock.calls[0][0]).toBe("c1");
     expect(sides.create.mock.calls[0][1] ?? null).toBeNull();
-    expect(await screen.findByTestId("workbench-side-tab-side-1")).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByTestId("workbench-tab-side-1")).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByTestId("side-quote")).toBeNull();
   });
 
   it("is not offered in a temporary conversation", () => {
     mountBench(true);
-    expect(screen.queryByTestId("workbench-new-side")).toBeNull();
+    fireEvent.click(screen.getByTestId("workbench-add"));
+    expect(screen.getByTestId("workbench-add-browser")).toBeInTheDocument();
+    expect(screen.queryByTestId("workbench-add-side")).toBeNull();
   });
 });
 
-describe("closing, Overview's list, reopening and deleting", () => {
-  it("closing the selected tab falls back to Overview, and the side chat is still listed there, closed", async () => {
-    await useWorkbench.getState().startSide("c1", 42);
-    mountBench();
-    fireEvent.click(screen.getByTestId("workbench-side-close-side-1"));
-    expect(screen.queryByTestId("workbench-side-tab-side-1")).toBeNull();
+describe("closing a side chat deletes it, with Undo (the user, 2026-12-24)", () => {
+  const openTwo = () => { twoOpen(chat("side-1"), chat("side-2")); render(<ToastHost />); mountBench(); };
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+  afterEach(() => { vi.useRealTimers(); });
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  it("the tab goes at once and says so; the delete is sent only when Undo is over", async () => {
+    openTwo();
+    fireEvent.click(screen.getByTestId("workbench-close-side-1"));
+    expect(screen.queryByTestId("workbench-tab-side-1")).toBeNull();
     expect(screen.getByTestId("workbench-tab-overview")).toHaveAttribute("aria-selected", "true");
-    expect(useWorkbench.getState()).toMatchObject({ open: true, tab: "overview" });
-    const row = await screen.findByTestId("overview-side-side-1");
-    expect(row).toHaveTextContent('sideChat.tab:{"n":1}');
-    expect(row).toHaveTextContent("sideChat.closed");
-    expect(sides.remove).not.toHaveBeenCalled();                       // closing is not deleting
-  });
-
-  it("closing a tab that isn't selected leaves the selected tab alone", async () => {
-    await useWorkbench.getState().startSide("c1", 42);
-    await useWorkbench.getState().startSide("c1", 42);
-    mountBench();
-    fireEvent.click(screen.getByTestId("workbench-side-close-side-1"));
-    expect(screen.getByTestId("workbench-side-tab-side-2")).toHaveAttribute("aria-selected", "true");
-  });
-
-  it("lists the conversation's side chats from GET, and a row reopens its tab", async () => {
-    sides.list.mockResolvedValue([chat("side-a"), chat("side-b")]);
-    mountBench();
-    await waitFor(() => expect(sides.list).toHaveBeenCalledWith("c1"));
-    const rows = await screen.findAllByTestId("overview-side-open");
-    expect(rows.map((r) => r.textContent)).toEqual(['sideChat.tab:{"n":1}sideChat.closed', 'sideChat.tab:{"n":2}sideChat.closed']);
-    fireEvent.click(rows[1]);
-    expect(screen.getByTestId("workbench-side-tab-side-b")).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("side-chat-tab")).toBeInTheDocument();
-  });
-
-  it("deletes one side chat only after a confirm, naming it as a side chat", async () => {
-    sides.list.mockResolvedValue([chat("side-a"), chat("side-b")]);
-    mountBench();
-    const row = await screen.findByTestId("overview-side-side-a");
-    fireEvent.click(within(row).getByTestId("overview-side-delete"));
+    expect(screen.getByText("sideChat.deleted")).toBeInTheDocument();
+    await wait(4_000);
     expect(sides.remove).not.toHaveBeenCalled();
-    fireEvent.click(within(row).getByTestId("overview-side-confirm-delete"));
-    await waitFor(() => expect(sides.remove).toHaveBeenCalledWith("side-a"));
-    await waitFor(() => expect(screen.queryByTestId("overview-side-side-a")).toBeNull());
-    expect(screen.getByTestId("overview-side-side-b")).toBeInTheDocument();
+    await wait(3_000);
+    expect(sides.remove).toHaveBeenCalledTimes(1);
+    expect(sides.remove).toHaveBeenCalledWith("side-1");
+    expect(screen.getByTestId("workbench-tab-side-2")).toBeInTheDocument();
+  });
+
+  it("Undo puts it back in its place and nothing is deleted, even with a list landing in between", async () => {
+    openTwo();
+    fireEvent.click(screen.getByTestId("workbench-close-side-1"));
+    await act(async () => { await useWorkbench.getState().loadSides("c1"); });
+    expect(screen.queryByTestId("workbench-tab-side-1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "inbox.undo" }));
+    expect(useWorkbench.getState().sides.c1.map((c) => c.conversation_id)).toEqual(["side-1", "side-2"]);
+    await wait(8_000);
+    expect(sides.remove).not.toHaveBeenCalled();
+  });
+
+  it("a delete the server refuses puts it back and says so", async () => {
+    sides.remove.mockRejectedValueOnce(new Error("offline"));
+    openTwo();
+    fireEvent.click(screen.getByTestId("workbench-close-side-1"));
+    await wait(7_000);
+    expect(screen.getByTestId("workbench-tab-side-1")).toBeInTheDocument();
+    expect(screen.getByText("sideChat.deleteFailed")).toBeInTheDocument();
+  });
+
+  it("the others keep their names when one goes, Undo brings its name back, and a new one takes the next number", async () => {
+    sides.list.mockResolvedValue([chat("side-a"), chat("side-b")]);
+    render(<ToastHost />);
+    mountBench();
+    fireEvent.click(await screen.findByTestId("workbench-tab-side-a"));
+    fireEvent.click(screen.getByTestId("workbench-close-side-a"));
+    expect(screen.queryByTestId("workbench-tab-side-a")).toBeNull();
+    expect(screen.getByTestId("workbench-tab-side-b")).toHaveTextContent('sideChat.tab:{"n":2}');
+    sides.create.mockResolvedValue(chat("side-c"));
+    await act(async () => { await useWorkbench.getState().startSide("c1"); });
+    expect(screen.getByTestId("workbench-tab-side-c")).toHaveTextContent('sideChat.tab:{"n":3}');
+    fireEvent.click(screen.getByRole("button", { name: "inbox.undo" }));
+    expect(screen.getByTestId("workbench-tab-side-a")).toHaveTextContent('sideChat.tab:{"n":1}');
+  });
+
+  it("every side chat of the conversation has its tab, from GET; a press shows it", async () => {
+    sides.list.mockResolvedValue([chat("side-a"), chat("side-b")]);
+    mountBench();
+    fireEvent.click(await screen.findByTestId("workbench-tab-side-b"));
+    expect(screen.getByTestId("workbench-tab-side-b")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("side-chat-tab")).toBeInTheDocument();
+    expect(screen.queryByTestId("workbench-close-side-a")).toBeNull();      // the × is on the shown one alone
   });
 });
 
@@ -255,12 +278,10 @@ describe("the outside-content line (the user, 2026-11-11, B)", () => {
   it("shows only in a side chat that started marked", async () => {
     sides.list.mockResolvedValue([chat("side-clean"), chat("side-marked", { outside_at_start: true })]);
     mountBench();
-    const rows = await screen.findAllByTestId("overview-side-open");
-    fireEvent.click(rows[0]);
+    fireEvent.click(await screen.findByTestId("workbench-tab-side-clean"));
     expect(screen.getByTestId("side-chat-tab")).toBeInTheDocument();
     expect(screen.queryByTestId("side-outside")).toBeNull();
-    fireEvent.click(screen.getByTestId("workbench-tab-overview"));
-    fireEvent.click((await screen.findAllByTestId("overview-side-open"))[1]);
+    fireEvent.click(screen.getByTestId("workbench-tab-side-marked"));
     expect(screen.getByTestId("side-outside")).toHaveTextContent("sideChat.outside");
   });
 });
@@ -290,8 +311,7 @@ describe("the client calls", () => {
 /** Two side chats with a tab each, `first` selected; each tab's socket gets one reply when it is shown. */
 function twoOpen(first: SideChat, second: SideChat) {
   sides.list.mockResolvedValue([first, second]);
-  useWorkbench.setState({ sides: { c1: [first, second] }, openSides: { c1: [first.conversation_id as never, second.conversation_id as never] },
-    tab: first.conversation_id as never });
+  useWorkbench.setState({ sides: { c1: [first, second] }, tab: first.conversation_id as never });
 }
 const replyIn = (id: string, text: string) => act(() => ws.handlers.get(`/ws/arslan/${id}`)!({ type: "history", messages: [
   { message_id: 1, role: "user", content: "Q" }, { message_id: 2, role: "arslan", content: text }] }));
@@ -341,7 +361,7 @@ describe("from_side_chat on the main send (PR #952)", () => {
     mountBench();
     replyIn("side-m", "From the marked one.");
     fireEvent.click(screen.getByTestId("side-bring-back"));
-    fireEvent.click(screen.getByTestId("workbench-side-tab-side-n"));
+    fireEvent.click(screen.getByTestId("workbench-tab-side-n"));
     replyIn("side-n", "From the clean one.");
     fireEvent.click(screen.getByTestId("side-bring-back"));          // the more recent one, but clean
     expect(mainInput().value).toBe("> From the marked one.\n\n> From the clean one.\n\n");
@@ -357,13 +377,13 @@ describe("a side chat's frames stay in its own tab", () => {
     twoOpen(chat("side-p"), chat("side-q"));
     mountBench();
     const late = ws.handlers.get("/ws/arslan/side-p")!;
-    fireEvent.click(screen.getByTestId("workbench-side-tab-side-q"));
+    fireEvent.click(screen.getByTestId("workbench-tab-side-q"));
     act(() => { late({ type: "stream_start" }); late({ type: "stream_chunk", content: "LEAKED" }); });
     expect(screen.getByTestId("side-chat-tab")).not.toHaveTextContent("LEAKED");
     expect(screen.queryByTestId("side-streaming")).toBeNull();
-    fireEvent.click(screen.getByTestId("workbench-side-close-side-p"));
+    act(() => { useWorkbench.getState().hideSide("c1", "side-p"); });
     act(() => { late({ type: "stream_chunk", content: " more" }); late({ type: "stream_end", message_id: 9 }); });
-    fireEvent.click(screen.getByTestId("workbench-side-tab-side-q"));
+    fireEvent.click(screen.getByTestId("workbench-tab-side-q"));
     expect(screen.getByTestId("side-chat-tab")).not.toHaveTextContent("LEAKED");
     expect(screen.queryByTestId("side-reply")).toBeNull();
   });
