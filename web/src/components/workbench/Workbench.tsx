@@ -11,6 +11,7 @@ import { deleteWithUndo, toast } from "../kit";
 import SideChatTab from "./SideChatTab";
 import AddMenu from "./AddMenu";
 import WorkbenchTabs, { useTabs } from "./WorkbenchTabs";
+import { useSidesWaiting } from "./useSidesWaiting";
 import WorkDock from "../WorkDock";
 import FilesTab from "./FilesTab";
 import OverviewTab, { type OverviewModels } from "./OverviewTab";
@@ -63,8 +64,10 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
   // SIDE-2: this conversation's side chats, every one a tab, and the one shown (another conversation's is not).
   const sides = useWorkbench((s) => s.sides[conversationId] ?? EMPTY);
   const numbers = useWorkbench((s) => s.sideNumbers[conversationId]);
+  const waiting = useWorkbench((s) => s.sideWaiting);
   const sideChat = isSideTab(tab) ? sides.find((c) => c.conversation_id === tab) : undefined;
   const shownTab = isSideTab(tab) && !sideChat ? "overview" : tab;
+  useSidesWaiting(sides, open && sideChat ? sideChat.conversation_id : null);
   const closeSide = (id: SideTab) => {
     const { hideSide, deleteSide } = useWorkbench.getState();
     let back = () => {};
@@ -143,7 +146,8 @@ export default function Workbench({ conversationId, taskId, temporary, models, o
     setWidth(containerWidth > 0 ? clampWorkbenchWidth(desired, containerWidth) : desired);
   });
   const tabs = useTabs({ page: reader ? null : shownTab, running: runningCount(jobs, tasks), extras, files: openFiles, reader,
-    sides: sides.map((c, i) => ({ id: c.conversation_id as SideTab, label: sideName(t, numbers?.[c.conversation_id] ?? i + 1) })),
+    sides: sides.map((c, i) => ({ id: c.conversation_id as SideTab, label: sideName(t, numbers?.[c.conversation_id] ?? i + 1),
+      waiting: waiting[c.conversation_id] })),
     on: { page: show, closeExtra, file: openReader, closeFile: closeReader, side: (id) => useWorkbench.getState().openSide(conversationId, id), closeSide } });
   // Which way the last change went along the row; kept in state so a render in between does not turn it round.
   const place = tabs.findIndex((x) => x.id === shownTab);

@@ -92,6 +92,9 @@ interface WorkbenchState extends Row {
   /** The number in each side chat's name, by conversation: its place among them when it was first seen, kept while the
    * window is open, so deleting one renames none and Undo brings back the name. */
   sideNumbers: Record<string, Record<string, number>>;
+  /** The side chats whose turn waits on the person: their tabs say so, and the title bar's button while the panel is shut. */
+  sideWaiting: Record<string, true>;
+  setSideWaiting: (id: string, waiting: boolean) => void;
   loadSides: (parentId: string) => Promise<void>;
   /** POST a side chat, branched at `branchMessageId` (none: the newest message, "+"), and select its new tab. */
   startSide: (parentId: string, branchMessageId?: number | null, quote?: string) => Promise<SideTab>;
@@ -161,6 +164,11 @@ export const useWorkbench = create<WorkbenchState>((set, get) => ({
   sides: {},
   sideQuotes: {},
   sideNumbers: {},
+  sideWaiting: {},
+  setSideWaiting: (id, waiting) => {
+    const { [id]: was, ...rest } = get().sideWaiting;
+    if (!!was !== waiting) set({ sideWaiting: waiting ? { ...rest, [id]: true } : rest });
+  },
   loadSides: async (parentId) => {
     const asked = new Set((get().sides[parentId] ?? []).map((c) => c.conversation_id));
     const list = await sideChatsApi.list(parentId);

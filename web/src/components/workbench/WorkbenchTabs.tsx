@@ -36,7 +36,7 @@ export interface Tab {
 export function useTabs({ page, running, extras, files, reader, sides, on }: {
   /** The page or tab shown; null while a file is. */
   page: string | null; running: number; extras: ExtraTab[]; files: ReaderSource[]; reader: ReaderSource | null;
-  sides: { id: SideTab; label: string }[];
+  sides: { id: SideTab; label: string; waiting?: boolean }[];
   on: { page: (tab: PageTab | ExtraTab) => void; closeExtra: (tab: ExtraTab) => void; file: (s: ReaderSource) => void;
     closeFile: (key: string) => void; side: (id: SideTab) => void; closeSide: (id: SideTab) => void };
 }): Tab[] {
@@ -57,7 +57,10 @@ export function useTabs({ page, running, extras, files, reader, sides, on }: {
     ...files.map((s) => { const key = readerKey(s), file = fileName(s), name = isolate(file);
       return { id: `file:${key}`, name, icon: <FileIcon name={file} size={6} />, on: shown === key, show: () => on.file(s),
         close: { label: closeOf(name), run: () => on.closeFile(key) } }; }),
-    ...sides.map(({ id, label }) => ({ id, name: label, icon: <MessageCircle {...icon} />, on: page === id, show: () => on.side(id),
+    // One that waits on the person says so, and moves (as in the main chat).
+    ...sides.map(({ id, label, waiting }) => ({ id, name: label, on: page === id, show: () => on.side(id),
+      icon: waiting ? <DotMark mark="wait" size={16} className="text-ask" testId="workbench-side-waiting" /> : <MessageCircle {...icon} />,
+      ...(waiting ? { label: `${label}: ${t("process.ra_waiting")}` } : {}),
       close: { label: t("sideChat.closeTab"), run: () => on.closeSide(id) } })),
   ];
 }
