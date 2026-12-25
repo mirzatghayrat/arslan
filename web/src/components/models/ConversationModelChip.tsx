@@ -147,15 +147,13 @@ function Ring({ pct }: { pct: number }) {
  * message; "设为默认" makes it the default for new conversations. Beside it, how full the
  * context is (the last call's input against the model's context window).
  */
-export default function ConversationModelChip({ conversationId, configs, llmProviders, onSetDefault, onManage, below, noRing, bare, mode }: {
+export default function ConversationModelChip({ conversationId, configs, llmProviders, onSetDefault, onManage, below, bare, mode }: {
   conversationId: string; configs: ProviderConfig[]; llmProviders: ProviderOption[];
   /** Make this config primary (App refreshes the list). */
   onSetDefault: (configId: number) => Promise<void> | void;
   onManage?: () => void;
   /** WB1-2: the picker opens downward (the chip sits at the top of the workbench's Overview). */
   below?: boolean;
-  /** WB1-2: no ring beside the chip (Overview shows the context as its own section). */
-  noRing?: boolean;
   /** The composer: no border of its own, it sits in the shared model + mode label. */
   bare?: boolean;
   /** With `bare`: the permission mode, drawn in the same small label after the model. */
@@ -166,7 +164,7 @@ export default function ConversationModelChip({ conversationId, configs, llmProv
   const [ringOpen, setRingOpen] = useState(false);
   const ringFloat = useDismissable<HTMLButtonElement, HTMLDivElement>(ringOpen, () => setRingOpen(false));
   const { anchorRef, floatingRef } = useDismissable<HTMLButtonElement, HTMLDivElement>(open, () => setOpen(false));
-  const { choice, setChoice, refresh, current, lastInput, parts, pct: ringPct } = useConversationModel(conversationId, configs);
+  const { choice, setChoice, refresh, current, lastInput, parts, pct } = useConversationModel(conversationId, configs);
   // v0.1.64: a switch the server didn't store is never shown as made; the chip says why instead.
   const [saveError, setSaveError] = useState<string | null>(null);
   const ringPlace = usePickerPlacement(ringOpen, ringFloat.anchorRef, false, 256);
@@ -187,7 +185,6 @@ export default function ConversationModelChip({ conversationId, configs, llmProv
       <Cpu className="h-3 w-3" />{t("settings.modelSwitcherNone")}</button>{modeSlot}</span>;
   }
   const cfg = configs.find((c) => c.id === current.configId)!;
-  const pct = noRing ? null : ringPct;
   const rows = ringRows(parts, lastInput);
   const fmt = (n: number) => n.toLocaleString(i18n.resolvedLanguage || undefined);
   const health = providerStatus(cfg);
