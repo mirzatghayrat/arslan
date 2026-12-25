@@ -371,8 +371,7 @@ async def handle_user_message(
     (`side_chats.brings_a_site`). Any other message that is only the quote, so that says nothing of how it came in, is
     stored as pasted.
     `said_at`: when the user sent it (`memory.add_message`). `came_in`: how (`ws/protocol.came_in`); not known when it
-    is stored as `side_chats.BACK_SOURCE`, whose text isn't the user's. For a window that
-    doesn't say, what is known of the same text before (`memory.came_in_before`). `attached`: the message's files
+    is stored as `side_chats.BACK_SOURCE`, whose text isn't the user's. `attached`: the message's files
     (`ws/protocol.attached`), kept beside it for the window; the turn isn't told them."""
     from server.services import side_chats, whose_words
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
@@ -388,8 +387,6 @@ async def handle_user_message(
     saved = await asyncio.to_thread(pasted_images.save, conversation_id, images) if images else []
     stored_text = persisted_user_text(whole or user_message, images)
     context_text = persisted_user_text(whole or user_message, images, saved)
-    if source is None and came_in[0] is None and not quoted:
-        came_in = await memory.came_in_before(conversation_id, stored_text)
     framed = untrusted.brought_back(context_text) if back else None
     try:
         source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,

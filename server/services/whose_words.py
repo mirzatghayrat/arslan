@@ -2,10 +2,10 @@
 
 What a message says of itself decides (`ArslanMessage.came_in`, `pasted_at`; `ws/protocol.came_in`): typed or spoken,
 it is his; mixed, all but its places is; pasted or not known, nothing is. A message from the iPhone that says nothing is
-his by the way it came, until its app says how the text came in; so is one the window sends again word for word, stored
-as "phone" (`memory.came_in_before`). Lines that quote a reply ("> ", web/src/lib/quote.ts) are nobody's here and are
-left out, as is all from the first line that names a file or a picture on (`arslan.split_files`). Not for the sites a
-message names: there a pasted place is pasted whole, whatever its lines start with (`pastes`, `net_policy._read`).
+his by the way it came, until its app says how the text came in. Lines that quote a reply ("> ", web/src/lib/quote.ts)
+are nobody's here and are left out, as is all from the first line that names a file or a picture on
+(`arslan.split_files`). Not for the sites a message names: there a pasted place is pasted whole, whatever its lines
+start with (`pastes`, `net_policy._read`).
 Every place that takes a stored message as the user's words goes through here
 (tests/server/test_one_function_says_whose_words.py); what it does with the rest is its own rule.
 
@@ -20,7 +20,7 @@ import json
 import unicodedata
 
 #: The ways a message comes in whose words are all the user's.
-HIS = ("typed", "spoken", "phone")
+HIS = ("typed", "spoken")
 #: Signs that hold a number together between two digits (one space too), and a word or a name between two letters.
 _IN_A_NUMBER = frozenset(".,:;/'- \u00b7\u00a0\u2009\u202f\u2019\u2010\u2011\u2012\u2013\u2212\u066b\u066c\uff0c\uff0e\uff1a")
 _IN_A_WORD = frozenset(".'@/\\+-&#%=~\u00b7\u2019\u2010\u2011")

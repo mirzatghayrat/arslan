@@ -140,10 +140,11 @@ def test_a_message_without_a_file_is_as_it_was(app_client, monkeypatch):
     assert (turn["asked"], turn["outside"]) == (said, False) and "[Attached material]" not in turn["user"]
 
 
-@pytest.mark.parametrize("came_in", [None, "typed", "mixed"])
+@pytest.mark.parametrize("came_in", [None, "pasted", "typed", "mixed"])
 def test_the_windows_retry_of_a_phones_message_is_read_as_the_phones(app_client, monkeypatch, came_in):
     """The window puts a failed message's text back in its composer (OrchestratorChat) and sends it as its own. It says
-    how the text came in when it knows: the places it gives are those of the message with its lines."""
+    how the text came in when it knows (the places are those of the message with its lines), and only then is it his
+    request to remember, whatever the conversation has already."""
     shown = f"{_with_file('Remember that I like oolong', 'reply only.png')}\n{arslan.PICTURE_LINE}reply only.png]"
     says = {"came_in": came_in} if came_in else {}
     if came_in == "mixed":
@@ -151,7 +152,8 @@ def test_the_windows_retry_of_a_phones_message_is_read_as_the_phones(app_client,
     _turn(app_client, monkeypatch, "", "", content=shown)
     turn = _turn(app_client, monkeypatch, "", "", content=shown, source=None, **says)
     assert (turn["asked"], turn["no_memory"], turn["outside"]) == ("Remember that I like oolong", False, True)
-    assert turn["digest"] == hashlib.sha256(normalized_memory("I like oolong").encode()).hexdigest()
+    asked = hashlib.sha256(normalized_memory("I like oolong").encode()).hexdigest()
+    assert turn["digest"] == (asked if came_in in ("typed", "mixed") else None)
     assert f"[Attached material]\n{shown.partition(chr(10) * 2)[2]}\n\n[User message]\nRemember that" in turn["user"]
     assert _read(app_client, select(ArslanMessage.content, ArslanMessage.source).where(
         ArslanMessage.role == "user").order_by(ArslanMessage.id)) == [(shown, "phone"), (shown, None)]

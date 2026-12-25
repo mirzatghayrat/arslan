@@ -28,7 +28,6 @@ ELSEWHERE = {
     "orchestrator/memory.py _replayed": GIVES,
     "orchestrator/memory.py add_message": "stores it",
     "orchestrator/memory.py assemble_working_context": GIVES,
-    "orchestrator/memory.py came_in_before": SAME,
     "orchestrator/memory.py maybe_compact": GIVES,
     "services/conversation_search.py search": GIVES,
     "services/phone_reads.py describe": SHOWS,
