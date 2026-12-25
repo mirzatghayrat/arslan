@@ -1230,11 +1230,12 @@ def git_told(result: dict) -> str | None:
     """HR-1's git note, when Arslan's check of the result (`terminal_exec.explain`) wrote one: the one git check that
     runs when a background command ends (it also makes the conversation's next `git add` or `commit` ask first), so its
     end note says it (#1267 review 10). Only that note, a fixed text: the result's other notes are written for a call
-    that returns (#1252's held-output note), and some name files or hosts unframed (#1267 review 11)."""
-    from server.services import command_sandbox
+    that returns (#1252's held-output note), and some name files or hosts unframed (#1267 review 11). v0.1.69: or, of
+    the note of a step that failed, how it gets the permission for git's settings, fixed text too."""
+    from server.services import command_sandbox as box
     note = result.get("note") or ""
-    return next((told for told in (command_sandbox.git_note(git_config=True, granted=True),
-                                   command_sandbox.git_note(git_config=True), command_sandbox.git_note())
+    return next((told for told in (box.git_note(git_config=True, granted=True), box.git_note(git_config=True),
+                                   box.git_note(), box.GIT_CONFIG_AGAIN_HINT.strip(), box.GIT_CONFIG_HINT.strip())
                  if told in note), None)
 
 

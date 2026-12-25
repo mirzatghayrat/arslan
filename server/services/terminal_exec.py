@@ -979,7 +979,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     # v0.1.69: the conversation has the grant, and this command ran without it (a plan-mode one has no way to it)
     granted = GIT_CONFIG.get() is None and not read_only
     held = command_sandbox.git_refused_paths(result, command=command, cwd=cwd, hold=hold, granted=granted)
-    git = bool(held) and not command_sandbox.git_setup_failed(result, held)
+    git = (bool(held) and (not granted or command_sandbox.is_git(command))
+           and not command_sandbox.git_setup_failed(result, held))
     if git and not read_only:       # HR-2b: this conversation's next `git add`/`commit` asks first (B5: none changed)
         from server.services import tool_outputs
         command_sandbox.GIT_REFUSED_IN.add(tool_outputs.conversation.get() or "")
@@ -1053,6 +1054,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             from server.orchestrator import run_trace
             run_trace.note_denial("eperm")
         result["note"] = command_sandbox.git_note(git_config=offer, granted=granted)
+    elif offer and granted:                 # v0.1.69: it doesn't name git, so whether git was refused isn't known
+        result["note"] = command_sandbox.GIT_CONFIG_AGAIN_HINT.strip()
     elif _network_off_showed(result):       # v0.1.69: before the floor's own note, which names files
         result["note"] = _network_off_note()
     elif mode == "outside" and stuck:

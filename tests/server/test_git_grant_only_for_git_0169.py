@@ -8,7 +8,7 @@ import pytest
 
 from server.db import session as db_session
 from server.orchestrator import command_gate
-from server.services import background_tasks, command_sandbox, permission_store, permissions, terminal_exec
+from server.services import background_tasks, command_sandbox, permission_store, permissions, terminal_exec, tool_outputs
 from tests.server.test_background_tasks_1266 import CONV, _run, wired  # noqa: F401 — a fixture
 from tests.server.test_hr1b_git_config import _Asker, _dispatch, _rows, gate  # noqa: F401 — a fixture
 from tests.server.test_s2a3_wire import STAND_IN, unread  # noqa: F401 — a fixture
@@ -57,8 +57,9 @@ async def test_the_ledger_has_a_row_only_for_a_command_that_has_it(execution_db,
     assert [(r.decided_by, r.decision) for r in await _rows() if r.kind == "git_config"] == [("grant", "allow")] * 2
 
 
-async def test_the_card_says_git_commands():
-    assert "git commands in the sandbox may change the git settings" in command_gate._git_config_request().detail
+async def test_the_card_says_what_its_yes_opens():
+    said = command_gate._git_config_request().detail
+    assert "git commands in the sandbox, and commands Arslan runs because they call git, may change the git" in said
 
 
 # ── what runs beside what ───────────────────────────────────────────────────────────────────────────────────────────
@@ -115,6 +116,26 @@ def test_the_refusal_offers_the_flag_and_says_whether_a_card_is_asked(
     finally:
         terminal_exec.GIT_CONFIG.reset(mark)
     assert result["note"].count(said) == 1 and result["note"].count("git_config: true") == 1
+    assert said.strip() in background_tasks.git_told(result)            # and its end note, for one in the background
+
+
+def test_a_command_that_does_not_name_git_leaves_no_card_for_the_next_commit(tmp_path):
+    """No file of the work tree was refused, and the line may only be quoted: its note says "if git needed it"."""
+    out = {"ok": True, "exit_code": 0, "stdout": "error: x/.git/config: Operation not permitted", "stderr": "",
+           "cwd": str(tmp_path), "sandbox": "workspace"}
+    marks = [terminal_exec.GIT_CONFIG.set(None), tool_outputs.conversation.set("c-no-git")]
+    try:
+        terminal_exec.explain(out, cwd=tmp_path, closed=[], mode="workspace", timed_out=False, command="cat README.md")
+        assert AGAIN in out["note"] and "it didn't update them" not in out["note"]
+        assert "c-no-git" not in command_sandbox.GIT_REFUSED_IN
+        by_path = {**out, "note": ""}
+        terminal_exec.explain(by_path, cwd=tmp_path, closed=[], mode="workspace", timed_out=False,
+                              command="/usr/bin/git push -u origin x")
+        assert "c-no-git" in command_sandbox.GIT_REFUSED_IN                      # git's own refusal, as before
+    finally:
+        command_sandbox.GIT_REFUSED_IN.discard("c-no-git")
+        tool_outputs.conversation.reset(marks[1])
+        terminal_exec.GIT_CONFIG.reset(marks[0])
 
 
 @pytest.mark.parametrize("exit_code", [0, 1])
@@ -145,6 +166,8 @@ def test_another_held_file_of_a_command_without_git_is_no_refusal_of_gits(tmp_pa
 
 def test_the_end_note_of_a_background_command_keeps_it():
     note = command_sandbox.git_note(git_config=True, granted=True)
+    for hint in (command_sandbox.GIT_CONFIG_AGAIN_HINT, command_sandbox.GIT_CONFIG_HINT):       # a step that failed
+        assert background_tasks.git_told({"note": f"zz-a-file{hint} zz-another"}) == hint.strip()
     assert AGAIN in note and note not in (command_sandbox.git_note(), command_sandbox.git_note(git_config=True)) and background_tasks.git_told({"note": f"{note} more"}) == note
 
 

@@ -429,11 +429,11 @@ def _git_config_request(why: str = ""):
     from server.services import permissions
     return permissions.Request(
         kind="git_config", target="*", title="Let git update this repository's settings?",
-        detail=("For the rest of this conversation, git commands in the sandbox may change the git settings of the "
-                "repositories in the working folder, and git can make new repositories there (clone, init). That "
-                "includes settings that name a program git runs later (core.hooksPath, core.fsmonitor, hooks set in the "
-                "settings, filters, aliases): Arslan doesn't put any back. Commands still can't write .git/hooks, but "
-                "a hooks folder a setting points somewhere else isn't held."),
+        detail=("For the rest of this conversation, git commands in the sandbox, and commands Arslan runs because they "
+                "call git, may change the git settings of the repositories in the working folder, and git can make new "
+                "repositories there (clone, init). That includes settings that name a program git runs later "
+                "(core.hooksPath, core.fsmonitor, hooks set in the settings, filters, aliases): Arslan doesn't "
+                "put any back. Commands still can't write .git/hooks, but a hooks folder a setting points somewhere else isn't held."),
         model_title="Let git update this repository's settings (git_config) in this conversation?", why=why)
 
 

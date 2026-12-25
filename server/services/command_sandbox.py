@@ -1742,7 +1742,7 @@ _PATH_RUN = re.compile("[^\\s'\"`()\\[\\]<>{}:,;" + _WIDE + "]+")
 _GIT_WORD = re.compile(r"(?<![\w.-])git(?![\w.-])")
 
 
-def _is_git(command: str) -> bool:
+def is_git(command: str) -> bool:
     """The command runs git, by its text or by the reader's words (quotes removed). Generous on purpose: a word `git`
     anywhere counts, since a false positive only adds a note."""
     if _GIT_WORD.search(command):
@@ -1782,7 +1782,7 @@ def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = Fal
     lines = [line for stream in (result.get("stderr") or "", result.get("stdout") or "")
              for line in stream.splitlines() if _DENIED.search(line)]
     tokens = [t for line in lines for t in (run.rstrip(".") for run in _PATH_RUN.findall(line)) if t.strip(".")]
-    names_git = bool(tokens) and _is_git(command)
+    names_git = bool(tokens) and is_git(command)
     if not tokens or not (names_git or granted):
         return []
     folder = Path(os.path.abspath(cwd))
