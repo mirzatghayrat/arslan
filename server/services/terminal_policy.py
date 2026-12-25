@@ -2584,6 +2584,8 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
     written: list[str] = []
     edited: list[str] = []
     made: list[str] = []
+    # a work folder in an AI tool's folder (Codex keeps its worktrees there) isn't held, so nothing in it has to open
+    work = os.path.realpath(cwd) + "/" if cwd else ""
 
     def paths(word: str, folders: tuple[str, ...]) -> list[str]:
         word = re.sub(r"\A(?:~|\$HOME|\$\{HOME\})(?=/|\Z)", lambda _: real, word)
@@ -2598,7 +2600,10 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
 
     def name(into: list[str], words, folders) -> None:
         for path in (p for word in words for p in paths(word, folders)):
-            if path not in into and command_sandbox.opens_on_click(path) is not None:
+            if path in into or command_sandbox.opens_on_click(path) is None:
+                continue
+            if not (work and (path + "/").startswith(work) and command_sandbox.in_tool_folder(work)
+                    and command_sandbox.in_tool_folder(path)):
                 into.append(path)
     for target, folders in reading.writes:
         name(written, [target], folders)
@@ -2620,8 +2625,9 @@ def protected_writes(command: str, cwd=None) -> tuple[list[str], list[str]]:
         elif program in _FILE_WRITERS:
             name(written, _non_options(args), folders)
         elif program == "mkdir":                            # what isn't there yet, with the folders on the way
-            made += (p for word in _non_options(args) for p in paths(word, folders))
-            name(written, [q for p in made for q in map(str, (*reversed(Path(p).parents), p))
+            new = [p for word in _non_options(args) for p in paths(word, folders)]
+            made += new
+            name(written, [q for p in new for q in map(str, (*reversed(Path(p).parents), p))
                            if command_sandbox.opens_on_click(q) is not None and not os.path.lexists(q)], folders)
         elif program in _COPIERS:
             operands = _non_options(args)

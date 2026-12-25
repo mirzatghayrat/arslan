@@ -634,6 +634,13 @@ def opens_on_click(path: str) -> bool | None:
     return name in _SSH_SETTINGS or not _within(_NEVER_OPENED, name)
 
 
+def in_tool_folder(path: str) -> bool:
+    """Whether `path` is an AI tool's folder at home, or in one, and on the list for nothing else (a sign-in there is)."""
+    name = _home_name(path) or ""
+    return _within(run_later.HOME_TOOL_FOLDERS, name) and not _within(
+        (n for n in HOME_PROTECTED if n not in run_later.HOME_TOOL_FOLDERS), name)
+
+
 def _within(names, name: str) -> bool:
     return any(name.casefold() == n.casefold() or name.casefold().startswith(n.casefold() + "/") for n in names)
 

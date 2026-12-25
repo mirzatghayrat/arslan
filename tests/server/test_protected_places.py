@@ -3,6 +3,7 @@ card names, for that command; what can't work in the sandbox is refused at once,
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -153,6 +154,29 @@ def test_naming_asks_the_disk_only_about_home_and_what_is_on_the_list(home, gate
     assert asked == []
     terminal_policy.protected_writes("cp a ~/.zshrc")
     assert asked
+
+
+def test_many_folders_on_one_line_take_no_time(home):
+    began = time.perf_counter()
+    terminal_policy.protected_writes("; ".join(f"mkdir {'a/' * 40}{n}" for n in range(85)))
+    assert time.perf_counter() - began < 1.5
+
+
+@pytest.mark.parametrize("work, command, refused", [
+    (".codex/worktrees/ab", "cd ~/.codex/worktrees/ab && mv a README.md", False), (".codex/worktrees/ab", "sed -i '' s/a/b/ ~/.codex/worktrees/ab/a", False),
+    (".codex/worktrees/ab", "ln -s a ~/.codex/worktrees/ab/l", False), (".codex", "mv a ~/.codex/AGENTS.md", False),
+    (".codex", "mv a ~/.codex/auth.json", True), (".codex/worktrees/ab", "mv a ~/.codex/AGENTS.md", True),
+    (".codex/worktrees/ab", "mv a ~/.codex/worktrees/abc/a", True), ("", "mv a ~/.codex/AGENTS.md", True)])
+async def test_a_work_folder_in_an_ai_tools_folder_is_written_by_any_name(home, gate, work, command, refused):  # noqa: F811
+    for name in (".codex/AGENTS.md", ".codex/auth.json", ".codex/worktrees/abc/a", ".codex/worktrees/ab/a"):
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text("")
+
+    async def folder(*_):
+        return home / work
+    gate.setattr(command_gate, "run_folder", folder)
+    result, cards = await _check(command)
+    assert cards == [] and isinstance(result, dict) is refused, result
 
 
 async def test_reading_attributes_is_no_write(home):

@@ -994,8 +994,9 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
 def _protected(d: _Draft) -> dict | None:
     """A command in the sandbox that writes a protected place at home (`command_sandbox.HOME_PROTECTED`) by its name. What
     can't work there is refused at once, with no card: a place that never opens, an edit in place, which puts a new
-    file where the named one was, and one that is moved, replaced or linked. Otherwise None, and the card names the places its click opens (`d.opens`). With none that
-    Arslan can tell from the line, nothing could open, and `_card` drops the card."""
+    file where the named one was, and one that is moved, replaced or linked. Otherwise None, and the card names the places
+    its click opens (`d.opens`). With none that Arslan can tell from the line, nothing could open, and `_card` drops the
+    card."""
     from server.services import command_sandbox, terminal_policy
     written, edited = terminal_policy.protected_writes(d.command, d.cwd)
     closed = next((p for p in (*written, *edited) if not command_sandbox.opens_on_click(p)), None)

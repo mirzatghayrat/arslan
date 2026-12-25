@@ -291,6 +291,18 @@ async def test_a_refused_line_with_no_card_says_how_and_that_way_works_with_one(
 
 @pytest.mark.macos
 @macos
+async def test_a_project_in_an_ai_tools_folder_is_changed_by_its_whole_path_with_no_card(home, gate):  # noqa: F811
+    work = home / ".codex/worktrees/ab"
+    work.mkdir(parents=True)
+    (work / "a").write_text("old\n")
+    for command in (f"cd {work} && mv a b", f"sed -i '' s/old/new/ {work}/b"):
+        result, cards = await _through_the_gate(gate, command, work)
+        assert result["ok"] and cards == [], (command, result)
+    assert (work / "b").read_text() == "new\n"
+
+
+@pytest.mark.macos
+@macos
 async def test_gits_own_settings_are_changed_at_the_second_try_with_one_card(home, gate):  # noqa: F811
     command = "git config --global user.name Someone"
     refused, cards = await _through_the_gate(gate, command, home / "project")
