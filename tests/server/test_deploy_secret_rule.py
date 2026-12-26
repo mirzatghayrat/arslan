@@ -187,6 +187,44 @@ def test_the_consequence_is_read_from_the_words(command, key, params):
     assert tp.consequence(command) == (key, params)
 
 
+_ELSEWHERE = "https://packages.example/"
+
+
+@pytest.mark.parametrize("command", [
+    # the start of an option's name, which these tools take for the whole
+    f"npm publish --reg {_ELSEWHERE}", f"npm publish -reg {_ELSEWHERE}", "npm publish --regi=packages.example",
+    f"npm --reg {_ELSEWHERE} publish", f"twine upload --repository-u {_ELSEWHERE} d/a.whl", "gem push --ho packages.example a.gem",
+    f"npx --reg {_ELSEWHERE} npm publish",
+    # an address after an option Arslan doesn't know
+    f"npm publish --newer {_ELSEWHERE}", f"cargo publish --newer={_ELSEWHERE}", f"uv publish --newer {_ELSEWHERE}",
+    r"npm publish --newer '\\packages.example\a'",
+    # an address that two readers read differently
+    r"npm publish --registry 'https://packages.example\@registry.npmjs.org/'",
+    r"twine upload --repository-url 'https://packages.example\@upload.pypi.org/' d/a.whl",
+    # other settings, which can name a registry
+    "npm publish --userconfig a", "npm publish --globalconfig=a", "npm publish --userc a", "pnpm publish --userconfig a",
+    "yarn publish --use-yarnrc a", "cargo publish --config a.toml", "twine upload --config-file a d/a.whl",
+    "twine upload --config-f a d/a.whl", "uv publish --config-file a.toml", "gem push --config-file a a.gem",
+    "npm_config_userconfig=a npm publish", "UV_CONFIG_FILE=a uv publish"])
+def test_where_arslan_cant_tell_the_registry_the_card_names_none(command):
+    from server.services import card_purpose
+    assert "publish" in tp.ask_rules(command)
+    key, params = tp.consequence(command)
+    assert key in ("publishesToARegistry", "publishesSomewhere") and "registry" not in params
+    assert "to a package registry" in card_purpose.consequence(command)
+
+
+@pytest.mark.parametrize(("command", "registry"), [
+    ("npm publish --access public --tag next --otp 123456", "npm"), ("npm publish --global", "npm"),
+    ("npm publish --newer value", "npm"), ("npm publish --tag next https://packages.example/a.tgz", "npm"),
+    ("npm publish --https-proxy https://proxy.example", "npm"), ("npm publish --registry https://registry.npmjs.org/", "npm"),
+    ("pnpm publish -r --no-git-checks", "npm"), ("yarn publish --cwd a", "npm"), ("cargo publish -p a --allow-dirty", "crates.io"),
+    ("twine upload -r pypi d/a.whl", "PyPI"), ("twine upload --skip-existing d/a.whl", "PyPI"),
+    ("uv publish --index-url https://mirror.example/simple", "PyPI"), ("gem push a.gem --key b", "RubyGems")])
+def test_what_chooses_no_registry_leaves_its_name_on_the_card(command, registry):
+    assert tp.consequence(command)[1]["registry"] == registry
+
+
 def test_the_consequence_never_shows_a_value_that_followed_an_unknown_option():
     for command in ("gh secret set --body hunter2 ZZ", "vercel deploy --token t0k3n", "netlify env:set --x hunter2"):
         assert "hunter2" not in str(tp.consequence(command)) and "t0k3n" not in str(tp.consequence(command))

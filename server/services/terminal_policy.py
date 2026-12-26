@@ -2912,7 +2912,9 @@ _PUBLIC_REGISTRY = {"npm": {"registry.npmjs.org"}, "pnpm": {"registry.npmjs.org"
                     "gem": {"rubygems.org"}}
 _REGISTRY_ENV = re.compile(r"(?<![\w$])(?:npm_config_[\w@:./-]*registry|yarn_\w*registry\w*|cargo_registr\w+"
                            r"|twine_repository\w*|uv_publish_(?:url|index)|poetry_repositories_\w+|gem_host\w*"
-                           r"|rubygems_host)=", re.I)
+                           r"|rubygems_host|npm_config_(?:user|global)config|uv_config_file)=", re.I)
+#: Options that have a registry tool read other settings, which can name a registry.
+_SETTINGS_OPTIONS = ("--userconfig", "--globalconfig", "--use-yarnrc", "--config", "--config-file")
 _REGISTRY_VERBS = {("publish",), ("npm", "publish"), ("upload",), ("push",)}
 _DEPLOYS = {"vercel": {("deploy",)}, "netlify": {("deploy",)}, "fly": {("deploy",)}, "flyctl": {("deploy",)},
             "heroku": {("container:release",)}, "railway": {("up",)}, "firebase": {("deploy",), ("hosting:channel:deploy",)},
@@ -3000,8 +3002,12 @@ def _registry(program: str, args: tuple[str, ...], text: str) -> str | None:
     """Where a registry tool publishes (#897 review, item 5): None when the command proves the public registry (no
     option or environment setting choosing another, or each naming the public one); else the host they all name; ""
     when that can't be read (a name from the tool's config, a variable, a value that is no URL, a scope's registry,
-    two that differ). Every word is read, past options this can't place: such an option never hides `--registry`."""
+    two that differ, other settings (`_SETTINGS_OPTIONS`), an address after an option Arslan doesn't know). Every word is
+    read, past options this can't place: such an option never hides `--registry`. These tools take the start of an option's
+    name for the whole, so that counts as the option too, its value unread."""
     options = _REGISTRY_OPTIONS.get(program, ())
+    known = frozenset().union(*_LEADING_OPTIONS.get(program, ()), _OPTION_VALUES.get(program, ()), _OPTION_FLAGS.get(program, ()))
+    last = ""                                         # the option Arslan doesn't know right before this word
     chosen = [""] if _REGISTRY_ENV.search(text) else []
     for i, word in enumerate(args):
         if word == "--":
@@ -3011,17 +3017,28 @@ def _registry(program: str, args: tuple[str, ...], text: str) -> str | None:
             chosen.append(value if equals else args[i + 1] if i + 1 < len(args) else "")
         elif any(len(short) == 2 and word.startswith(short) for short in options):
             chosen.append(word[2:])                   # an attached short value (`-rtestpypi`)
-        elif word.startswith("-") and "registry" in word.lower():
+        elif word.startswith("-") and ("registry" in word.lower() or _starts(option, options)
+                                       or option in _SETTINGS_OPTIONS or option not in known and _starts(option, _SETTINGS_OPTIONS)):
             chosen.append("")                         # another spelling choosing one (npm's `--@scope:registry=…`)
+        elif (last or word.startswith("-") and option not in known) and ("//" in word or "\\" in word):
+            chosen.append("")
+        last = option if word.startswith("-") and not equals and option not in known and option not in options else ""
     hosts = {_registry_host(program, value) for value in chosen}
     if hosts <= {None}:
         return None
     return hosts.pop() if len(hosts) == 1 else ""
 
 
+def _starts(option: str, names: tuple[str, ...]) -> bool:
+    """`option` is the start of one of the long `names`, with one dash or two. One letter is a short option."""
+    word = option.lstrip("-").lower()
+    return len(word) > 1 and any(name.startswith("--" + word) for name in names)
+
+
 def _registry_host(program: str, value: str) -> str | None:
-    """None: `value` names the program's public registry; else the host of the URL it is; "" when it is no URL."""
-    if not value or _expands(value):
+    """None: `value` names the program's public registry; else the host of the URL it is; "" when it is no URL, or has a
+    backslash, which these tools don't all read alike."""
+    if not value or _expands(value) or "\\" in value:
         return ""
     if value.lower() in _PUBLIC_REGISTRY[program]:
         return None
