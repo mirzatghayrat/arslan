@@ -986,7 +986,6 @@
     "new": "New task",
     "empty": "No scheduled tasks yet",
     "localTime": "local time",
-    "every": "every {{v}}",
     "due_in": "in {{v}}",
     "due_now": "due soon",
     "running": "Running",
@@ -1054,7 +1053,7 @@
       "enabled_limit_reached": "You already have {{max_enabled}} scheduled tasks enabled — pause or delete one first",
       "spawn_id_required": "A spawn must be chosen"
     },
-    "empty_desc": "A scheduled task has Arslan do something on its own, on an interval or a cron expression — a daily digest, an hourly check."
+    "empty_desc": "A scheduled task has Arslan do something on its own, once, on an interval or on a cron expression — a daily digest, an hourly check."
   },
   "replay": {
     "title": "Run replay",

@@ -2290,6 +2290,11 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
   font-size: 10px;
   color: var(--muted-foreground);
 }
+.sched-late {
+  display: block;
+  font-size: 10px;
+  color: var(--muted-foreground);
+}
 .sched-table__actions {
   display: inline-flex;
   align-items: center;

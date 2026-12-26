@@ -986,7 +986,6 @@
     "new": "Nouvelle tâche",
     "empty": "Aucune tâche planifiée pour l'instant",
     "localTime": "heure locale",
-    "every": "toutes les {{v}}",
     "due_in": "dans {{v}}",
     "due_now": "imminente",
     "running": "En cours",
@@ -1054,7 +1053,7 @@
       "enabled_limit_reached": "Vous avez déjà {{max_enabled}} tâches planifiées actives — mettez-en une en pause ou supprimez-la",
       "spawn_id_required": "Un spawn doit être choisi"
     },
-    "empty_desc": "Une tâche planifiée fait faire quelque chose à Arslan tout seul, à intervalle régulier ou selon une expression cron : un résumé quotidien, une vérification toutes les heures."
+    "empty_desc": "Une tâche planifiée fait faire quelque chose à Arslan tout seul, une seule fois, à intervalle régulier ou selon une expression cron : un résumé quotidien, une vérification toutes les heures."
   },
   "replay": {
     "title": "Relecture",

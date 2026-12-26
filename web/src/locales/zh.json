@@ -986,7 +986,6 @@
     "new": "新建任务",
     "empty": "还没有定时任务",
     "localTime": "本地时间",
-    "every": "每 {{v}}",
     "due_in": "{{v}} 后",
     "due_now": "即将运行",
     "running": "运行中",
@@ -1054,7 +1053,7 @@
       "enabled_limit_reached": "已启用的定时任务已达上限 {{max_enabled}} 个，请先暂停或删除",
       "spawn_id_required": "必须选择一个专家"
     },
-    "empty_desc": "定时任务让 Arslan 按间隔或 cron 表达式自己去做一件事——比如每日摘要、每小时检查。"
+    "empty_desc": "定时任务让 Arslan 自己去做一件事：只做一次，或者按间隔、cron 表达式重复做——比如每日摘要、每小时检查。"
   },
   "replay": {
     "title": "运行回放",

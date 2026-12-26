@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { formatUiDateTime } from "../lib/localeFormatting";
+import type { TFunction } from "i18next";
+import { formatUiDateTime, uiDate } from "../lib/localeFormatting";
+import { scheduleWords } from "../lib/scheduleWords";
 import { ChevronRight, Plus, CalendarClock } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import type {
@@ -27,7 +29,9 @@ import { VERBATIM } from "./ComposerInput";
  *   `conversation_deleted`, which reasonText words); the badge tooltip carries it.
  *   A manual pause shows the same badge without a tooltip.
  * - cron is interpreted in the user's LOCAL time on the server (review I5) —
- *   the cadence cell says so next to the raw expression.
+ *   the cadence cell says so next to a raw expression.
+ * - a task that runs once stays that kind (the server refuses a change): its form has no choice of kind,
+ *   and a finished one is no pause: it takes a new time instead of a resume.
  */
 
 // ── cron mirror (loose; the server's parse_cron is the authority) ─────────────
@@ -58,18 +62,37 @@ export function cronLooksValid(expr: string): boolean {
 }
 
 // ── time helpers ───────────────────────────────────────────────────────────────
-/** Backend datetimes are stored utc-naive and serialized without a zone suffix —
- *  read them as UTC (a bare `new Date(iso)` would parse them as LOCAL time). */
-function parseUtc(iso: string): Date {
-  return new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
-}
-
 function fmtInterval(s: number): string {
   return s % 3600 === 0 ? `${s / 3600}h` : `${Math.round(s / 60)}m`;
 }
 
 function fmtWhen(iso: string | null, language?: string): string {
   return iso ? formatUiDateTime(iso, language) || "—" : "—";
+}
+
+/** An instant as a `datetime-local` field holds it: this Mac's clock, to the minute. */
+function localField(at: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
+/** What a new time starts at: the next full hour, or the one after when that is minutes away. */
+function soon(): string {
+  const at = new Date(Date.now() + 75 * 60_000);
+  at.setMinutes(0, 0, 0);
+  return localField(at);
+}
+
+/** A one-time task that can't be resumed: it has run, or its time passed while it was paused. It needs a new time. */
+const needsTime = (task: ScheduledTaskDto) =>
+  task.once_state === "finished" || (task.once_state === "paused" && !!task.run_at && uiDate(task.run_at).getTime() <= Date.now());
+
+/** The server's refusal in the window's language, from its code (`scheduled.run_at_past`); one without a code as it was written. */
+function errorText(e: unknown, t: TFunction): string {
+  const message = e instanceof Error ? e.message : String(e);
+  const detail = e instanceof ApiError ? e.detail as { code?: unknown; params?: Record<string, unknown> } | undefined : undefined;
+  const code = typeof detail?.code === "string" && detail.code.startsWith("scheduled.") ? detail.code.slice("scheduled.".length) : null;
+  return code ? t(`scheduled.err.${code}`, { ...detail?.params, defaultValue: message }) : message;
 }
 
 const INTERVAL_PRESETS = [
@@ -98,7 +121,11 @@ const ownConversation = (id: string | null | undefined) => !id || id.startsWith(
 // ── outcome badge ──────────────────────────────────────────────────────────────
 function OutcomeBadge({ task }: { task: ScheduledTaskDto }) {
   const { t } = useTranslation();
-  if (!task.enabled) {
+  // A one-time task is off once its run begins, which is no pause.
+  if (task.once_state === "running") {
+    return <span className="sched-badge sched-badge--muted" data-testid="sched-badge">{t("scheduled.running")}</span>;
+  }
+  if (!task.enabled && task.once_state !== "finished") {
     return (
       <span
         className="sched-badge sched-badge--paused"
@@ -123,22 +150,29 @@ function OutcomeBadge({ task }: { task: ScheduledTaskDto }) {
   return <span className="sched-badge sched-badge--muted" data-testid="sched-badge">—</span>;
 }
 
+type Kind = "interval" | "cron" | "once";
+
 // ── create / edit form (inline panel) ──────────────────────────────────────────
 function TaskForm({
   editing,
+  again,
   onSaved,
   onCancel,
 }: {
   editing: ScheduledTaskDto | null;
+  /** Opened to give a one-time task a new time: the field starts at one. */
+  again?: boolean;
   onSaved: (task: ScheduledTaskDto, edited: boolean) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
   const [name, setName] = useState(editing?.name ?? "");
   const [prompt, setPrompt] = useState(editing?.prompt ?? "");
-  const [kind, setKind] = useState<"interval" | "cron">(editing?.schedule_kind === "cron" ? "cron" : "interval");
+  const [kind, setKind] = useState<Kind>(editing?.schedule_kind === "cron" || editing?.schedule_kind === "once" ? editing.schedule_kind : "interval");
   const [intervalS, setIntervalS] = useState(editing?.interval_s != null ? String(editing.interval_s) : "3600");
   const [cron, setCron] = useState(editing?.cron ?? "");
+  const [stored] = useState(() => editing?.run_at && !again ? localField(uiDate(editing.run_at)) : null);
+  const [at, setAt] = useState(() => stored ?? soon());
   // SUB5a: empty means its own conversation; saved empty, the server keeps the one it has.
   const [conversationId, setConversationId] = useState(
     ownConversation(editing?.conversation_id) ? "" : editing?.conversation_id ?? "");
@@ -164,6 +198,11 @@ function TaskForm({
       setFormError(t("scheduled.form.cron_invalid"));
       return;
     }
+    const instant = new Date(at);
+    if (kind === "once" && Number.isNaN(instant.getTime())) {
+      setFormError(t("scheduled.err.run_at_required"));
+      return;
+    }
     const body: ScheduledTaskCreateBody = {
       name: nm,
       prompt: pr,
@@ -171,6 +210,8 @@ function TaskForm({
       schedule_kind: kind,
       interval_s: kind === "interval" ? Number(intervalS) : null,
       cron: kind === "cron" ? cron.trim() : null,
+      // Left alone, the stored value goes back as it is: the field drops its seconds, and any other instant makes the task wait again.
+      ...(kind === "once" ? { run_at: at === stored ? editing!.run_at : instant.toISOString() } : {}),
       conversation_id: conversationId.trim() || null,
     };
     setSaving(true);
@@ -181,14 +222,14 @@ function TaskForm({
         : await api.createScheduledTask(body);
       onSaved(saved, editing != null);
     } catch (e) {
-      // Server 422/409 detail (interval floor, cron grammar, enabled cap) verbatim.
-      setFormError(e instanceof Error ? e.message : String(e));
+      // The server's 422/409 (interval floor, a time that passed, enabled cap); the cron grammar's comes verbatim.
+      setFormError(errorText(e, t));
     } finally {
       setSaving(false);
     }
   };
 
-  const kindBtn = (k: "interval" | "cron", label: string) => (
+  const kindBtn = (k: Kind, label: string) => (
     <button
       type="button"
       role="radio"
@@ -204,7 +245,8 @@ function TaskForm({
   return (
     <div className="sched-form" data-testid="sched-form">
       <div className="text-xs font-semibold text-foreground">
-        {editing ? t("scheduled.form.edit_title") : t("scheduled.form.create_title")}
+        {again ? t(editing?.once_state === "finished" ? "scheduledOnce.again" : "scheduledOnce.newTime")
+          : editing ? t("scheduled.form.edit_title") : t("scheduled.form.create_title")}
       </div>
 
       <label className="sched-form__row">
@@ -228,15 +270,30 @@ function TaskForm({
         />
       </label>
 
-      <div className="sched-form__row">
+      {editing?.schedule_kind !== "once" && <div className="sched-form__row">
         <span className="sched-form__label">{t("scheduled.col.cadence")}</span>
         <div className="diag-catalog__range" role="radiogroup" aria-label={t('ui.scheduleKind')}>
           {kindBtn("interval", t("scheduled.form.kind_interval"))}
           {kindBtn("cron", t("scheduled.form.kind_cron"))}
+          {!editing && kindBtn("once", t("scheduledOnce.kind"))}
         </div>
-      </div>
+      </div>}
 
-      {kind === "interval" ? (
+      {kind === "once" ? (
+        <label className="sched-form__row">
+          <span className="sched-form__label">{t("scheduledOnce.at")}</span>
+          <input
+            type="datetime-local"
+            className={INPUT_CLS}
+            data-testid="sched-form-at"
+            autoFocus={again}
+            min={localField(new Date())}
+            value={at}
+            onChange={(e) => setAt(e.target.value)}
+          />
+          <span className="sched-form__hint">{t("scheduledOnce.zone")}</span>
+        </label>
+      ) : kind === "interval" ? (
         <div className="sched-form__row">
           <span className="sched-form__label">{t("scheduled.form.interval")}</span>
           <Select
@@ -322,7 +379,7 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
   // fire-now bookkeeping: "firing" while the request is pending, "running" after
   // a 202 OR a 409 (already running) — both mean a run is in flight right now.
   const [busy, setBusy] = useState<Record<number, "firing" | "running">>({});
-  const [form, setForm] = useState<{ editing: ScheduledTaskDto | null } | null>(null);
+  const [form, setForm] = useState<{ editing: ScheduledTaskDto | null; again?: boolean } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -332,12 +389,28 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
     return () => { cancelled = true; };
   }, []);
 
+  // A one-time task changes by itself: it begins at its time and is finished a while later. Nothing else reads the list again.
+  useEffect(() => {
+    const waits = tasks.flatMap((task) => task.once_state === "running" ? [5_000]
+      : task.once_state === "waiting" && task.next_due_at ? [Math.max(uiDate(task.next_due_at).getTime() - Date.now(), 0) + 5_000] : []);
+    if (waits.length === 0) return;
+    let gone = false;
+    const again = () => { void api.listScheduledTasks().then((ts) => {
+      if (gone) return;
+      setTasks(ts);
+      setBusy((b) => Object.fromEntries(Object.entries(b).filter(([id]) => ts.find((x) => x.id === Number(id))?.once_state !== "finished")));
+    },
+      () => { if (!gone) setTasks((ts) => [...ts]); }); };   // the service restarts: ask again in as long
+    const timer = setTimeout(again, Math.min(...waits, 3_600_000));
+    return () => { gone = true; clearTimeout(timer); };
+  }, [tasks]);
+
   const replaceTask = (updated: ScheduledTaskDto) =>
     setTasks((ts) => ts.map((x) => (x.id === updated.id ? updated : x)));
 
   const fmtNextDue = (task: ScheduledTaskDto): string => {
     if (!task.enabled || !task.next_due_at) return "—";
-    const d = parseUtc(task.next_due_at);
+    const d = uiDate(task.next_due_at);
     if (Number.isNaN(d.getTime())) return "—";
     const diffMin = Math.round((d.getTime() - Date.now()) / 60000);
     if (diffMin <= 0) return t("scheduled.due_now");
@@ -375,7 +448,7 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
         : await api.resumeScheduledTask(task.id);
       replaceTask(updated);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e)); // e.g. resume over the cap → 409
+      setError(errorText(e, t)); // e.g. resume over the cap → 409
     }
   };
 
@@ -390,7 +463,7 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
         setBusy((b) => ({ ...b, [task.id]: "running" })); // already running
       } else {
         setBusy((b) => { const n = { ...b }; delete n[task.id]; return n; });
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e, t));
       }
     }
   };
@@ -402,7 +475,7 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
       setTasks((ts) => ts.filter((x) => x.id !== id));
       if (expanded === id) setExpanded(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e, t));
     }
   };
 
@@ -423,7 +496,9 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
 
       {form && (
         <TaskForm
+          key={`${form.editing?.id ?? "new"}${form.again ? "-again" : ""}`}
           editing={form.editing}
+          again={form.again}
           onCancel={() => setForm(null)}
           onSaved={(saved, edited) => {
             if (edited) replaceTask(saved);
@@ -481,15 +556,11 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
                     </button>
                   </td>
                   <td>
-                    {task.schedule_kind === "cron" ? (
-                      <>
-                        <code className="font-mono">{task.cron}</code>
-                        {/* I5: the server interprets cron in the user's local time. */}
-                        <span className="sched-table__hint">{t("scheduled.localTime")}</span>
-                      </>
-                    ) : (
-                      t("scheduled.every", { v: fmtInterval(task.interval_s ?? 0) })
-                    )}
+                    {scheduleWords(task, t, i18n?.language)}
+                    {/* I5: the server interprets cron in the user's local time. */}
+                    {task.schedule_kind === "cron" && !task.cron_time && <span className="sched-table__hint">{t("scheduled.localTime")}</span>}
+                    {task.ran_late && <span className="sched-late" data-testid={`sched-late-${task.id}`}>
+                      {t("scheduledOnce.late", { when: fmtWhen(task.last_fired_at, i18n?.resolvedLanguage) })}</span>}
                   </td>
                   <td><OutcomeBadge task={task} /></td>
                   <td className="usage-card__num">{fmtNextDue(task)}</td>
@@ -500,40 +571,42 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
                           type="button"
                           className={ACTION_BTN}
                           data-testid={`sched-fire-${task.id}`}
-                          disabled={busy[task.id] != null}
+                          disabled={busy[task.id] != null || task.once_state === "running"}
                           onClick={() => doFire(task)}
                         >
-                          {busy[task.id] === "running" ? t("scheduled.running")
+                          {busy[task.id] === "running" || task.once_state === "running" ? t("scheduled.running")
                             : busy[task.id] === "firing" ? "…"
                             : t("scheduled.action.fire")}
                         </button>
-                        {task.enabled ? (
+                        {task.once_state === "running" ? null : needsTime(task) ? (
                           <button
                             type="button"
                             className={ACTION_BTN}
-                            data-testid={`sched-pause-${task.id}`}
-                            onClick={() => doPauseResume(task)}
+                            data-testid={`sched-again-${task.id}`}
+                            onClick={() => setForm({ editing: task, again: true })}
                           >
-                            {t("scheduled.action.pause")}
+                            {t(task.once_state === "finished" ? "scheduledOnce.again" : "scheduledOnce.newTime")}
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            className={ACTION_BTN}
-                            data-testid={`sched-resume-${task.id}`}
-                            onClick={() => doPauseResume(task)}
-                          >
-                            {t("scheduled.action.resume")}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className={ACTION_BTN}
+                              data-testid={`sched-${task.enabled ? "pause" : "resume"}-${task.id}`}
+                              onClick={() => doPauseResume(task)}
+                            >
+                              {t(task.enabled ? "scheduled.action.pause" : "scheduled.action.resume")}
+                            </button>
+                            <button
+                              type="button"
+                              className={ACTION_BTN}
+                              data-testid={`sched-edit-${task.id}`}
+                              onClick={() => setForm({ editing: task })}
+                            >
+                              {t("scheduled.action.edit")}
+                            </button>
+                          </>
                         )}
-                        <button
-                          type="button"
-                          className={ACTION_BTN}
-                          data-testid={`sched-edit-${task.id}`}
-                          onClick={() => setForm({ editing: task })}
-                        >
-                          {t("scheduled.action.edit")}
-                        </button>
                         <button
                           type="button"
                           className="text-[11px] font-mono text-danger/80 hover:text-danger transition-colors"
