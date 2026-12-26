@@ -84,7 +84,7 @@ class Confirmations:
     async def command(self, command: str, argv: list, *, remote_host: str | None = None,
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
-                      run_later=(), once: bool = False, let_out: bool = False) -> bool:
+                      run_later=(), once: bool = False, let_out: bool = False, opens=()) -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -93,7 +93,8 @@ class Confirmations:
         `run_later` (HR-3 part 1): what it writes that runs later, where the kernel's hold doesn't stand (the gate's
         click-lift rule): the outside card names it, and the command's own card is this time only
         (`approvals._command_request`). `once` (S1-R1): the gate routed a rule to the card that leaves the sandbox, so
-        it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant)."""
+        it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant).
+        `opens`: the protected places a click opens for this command in the sandbox, named on the card."""
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
@@ -121,7 +122,7 @@ class Confirmations:
         rules = sorted(rules)
         unreadable = UNREADABLE.get(verdict.reason, "") if verdict.rule == terminal_policy.UNREADABLE else ""
         pushed = await _pushed_ci(shell, cwd) if lists_push(rules, remote_host) else []     # HR-2b
-        outcome = consequence_line(shell, rules, remote_host=remote_host, run_later=run_later, lang=lang)
+        outcome = consequence_line(shell, rules, remote_host=remote_host, run_later=run_later, opens=opens, lang=lang)
         net = " It will use the network, this time." if network else ""      # the model's own text keeps the command
         from server.services import delete_to_trash
         deletes = delete_to_trash.card_note(delete)       # SMART-8: how allow deletes, in the model's English text
@@ -199,6 +200,8 @@ class Confirmations:
                                              delete_mode=delete, run_later=run_later)
         if deletes:     # the model's English text; the title and the card word `delete_mode` themselves
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
+        if opens:
+            request = dataclasses.replace(request, never_joined=True)       # one click opens them for one command
         if not unsandboxed and not remote_host:
             from server.orchestrator.command_gate import _work_folder_holds_home
             if await _work_folder_holds_home():
@@ -220,15 +223,16 @@ class Confirmations:
 CONSEQUENCE_RULES = frozenset({"publish", "secret-write"})
 
 
-def consequence_line(shell: str, rules, *, remote_host=None, run_later=(), lang: str = "en") -> str:
+def consequence_line(shell: str, rules, *, remote_host=None, run_later=(), opens=(), lang: str = "en") -> str:
     """The line `with_consequence` puts on a command card: a publish, deploy or secret-write card's consequence, else
-    what keeps starting at every login for a LaunchAgent's indirect writer (`brew services start`); "" for none, and
-    always for another machine. `approvals._window_lines` asks the same question for the phone (#1333)."""
+    what keeps starting at every login for a LaunchAgent's indirect writer (`brew services start`), and the protected
+    places a click `opens`; "" for none, and always for another machine. `approvals._window_lines` asks the same question for the phone (#1333)."""
     if remote_host:
         return ""
     from server.services import card_purpose
     outcome = card_purpose.consequence(shell, lang) if CONSEQUENCE_RULES & set(rules) else ""
-    return outcome or (card_purpose.launch_agent(run_later, lang) if run_later else "")
+    outcome = outcome or (card_purpose.launch_agent(run_later, lang) if run_later else "")
+    return "; ".join(filter(None, (outcome, card_purpose.opens(opens, lang) if opens else "")))
 
 
 def lists_push(rules, remote_host=None) -> bool:

@@ -8,6 +8,7 @@ import asyncio
 
 import contextlib
 import contextvars
+import os
 import re
 import uuid
 from contextvars import ContextVar
@@ -390,7 +391,7 @@ async def _unread_goes_online(d) -> bool:
     return not d.own and permissions.current_asker() is not None and not terminal_exec.OFFLINE.get()
 
 
-async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: bool, outside_grant, cwd=None,
+async def _runs_offline_unread(rules, args: dict, verdict, *, confined: bool, outside_grant,
                                online: bool = False, can_ask: bool = True) -> bool:
     """S2a-3 step 3 (design point 1): a command whose only rule is `unreadable` runs in the sandbox, offline, with no
     card, when all of these hold: the sandbox is on and can start; no "ask for every command"; the working folder is
@@ -409,7 +410,7 @@ async def _runs_offline_unread(command: str, args: dict, verdict, *, confined: b
     # Hidden option commands intentionally share this shortcut: the sandbox kernel bounds their offline run.
     # v0.1.66 (the audit): where it can go online, `network: true` takes the same path (the flag never makes it worse);
     # so it does with nobody to ask (#1104 review), where its card would only be refused: it runs offline as without it
-    return (verdict.level == "ask" and terminal_policy.ask_rules(command, cwd=cwd) == {terminal_policy.UNREADABLE}
+    return (verdict.level == "ask" and rules == {terminal_policy.UNREADABLE}
             and confined and outside_grant is None
             and (online or args.get("network") is not True or not can_ask)
             and not await _asks_for_everything() and await _no_card_for_where_it_writes())
@@ -587,6 +588,9 @@ class CommandPlan:
     #: SBX-5b: one app's listed private data folder reopened read-only for this one command in the sandbox
     #: (`commands_profile(open_once=...)`), by the user's click on its once-only `app_data` card. Never stored.
     open_once: Path | None = None
+    #: The protected places at home the user's click on this command's own card opened for it, for writing, in the
+    #: sandbox (`commands_profile(opens=...)`): the ones that card named. Never stored.
+    opens: tuple[str, ...] = ()
     #: ASK1-b round 1 (G2): a scheduled fire's command. The executor runs it in the sandbox or not at all: a setting
     #: switched off, or seatbelt gone, after this gate is a refusal listed for the user, never the outside runner.
     sandbox_only: bool = False
@@ -757,6 +761,7 @@ class _Draft:
     net_kw: dict = field(default_factory=dict)
     net_clicked: bool = False          # the command's own card, clicked, asked for the network too
     clicked: bool = False              # HR-1: the user clicked this command's own card
+    opens: tuple = ()                  # the protected places its card names, which that click opens in the sandbox
     unwrapped: bool = False            # S2a-1 piece 4 (U11): an approved AE/Shortcut call runs bare
     kept_wrapped: bool = False
     network: dict = field(default_factory=dict)   # S2a-1 piece 2: {"offline", "note"} after outside content
@@ -775,6 +780,7 @@ class _Draft:
                            kept_for_comment=self._kept_for_comment(),
                            network=self.network, deletes_outside=self.deletes_outside, confined=self.confined,
                            offline_reason=self.offline_reason, unread_online=self.unread_online,
+                           opens=self.opens if self.clicked else (),
                            holds_run_later=self.run_outside and self.by_grant and not self.clicked,
                            holds_launchctl=(self.run_outside or not self.sandbox_on) and not self.clicked,
                            clicked=self.clicked)
@@ -961,9 +967,17 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
     from server.services import command_sandbox, terminal_policy
     if d.wants_out and not d.run_outside:
         return await _outside_card(d, args, confirm_command, conversation_id)
+    inside = d.confined and not d.run_outside      # in the sandbox, not let out by a grant (`d.outside` then)
+    rules = terminal_policy.ask_rules(d.command, cwd=d.cwd)
+    routed = _routers(d.command, rules) if inside else ()
+    if inside and "protected-write" in rules and not routed:
+        if not d.own and (refused := _protected(d)) is not None:
+            return refused
+        if not d.opens and (held := terminal_policy.held_reading(d.command, cwd=d.cwd)) is not None:
+            d.verdict, rules = held                # a yes could open nothing, and the sandbox holds the places: no card
     online = await _unread_goes_online(d)
-    if await _runs_offline_unread(d.command, args, d.verdict, confined=d.confined, outside_grant=d.outside_grant,
-                                  cwd=d.cwd, online=online, can_ask=confirm_command is not None):
+    if await _runs_offline_unread(rules, args, d.verdict, confined=d.confined, outside_grant=d.outside_grant,
+                                  online=online, can_ask=confirm_command is not None):
         if online:
             # v0.1.66 (loosening 2): no card, in the sandbox, online through the proxy, reaching only approved sites
             d.unread_online = True
@@ -973,10 +987,7 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
         d.offline_reason = terminal_policy.UNREADABLE
         d.network = {"offline": True, "note": OFFLINE_UNREAD_NOTE.format(why=d.verdict.reason[:200])}
         return None
-    inside = d.confined and not d.run_outside      # in the sandbox, not let out by a grant (`d.outside` then)
     if inside:
-        rules = terminal_policy.ask_rules(d.command, cwd=d.cwd)
-        routed = _routers(d.command, rules)
         if routed:
             # S1-R1: the kernel holds these inside, so the command can't work there: straight to the card that leaves
             # the sandbox (the user's click is the boundary, S1), never a card that runs it inside and fails. That card
@@ -996,6 +1007,38 @@ async def _card(d: _Draft, args: dict, confirm_command, conversation_id: str | N
         d.by_grant = d.outside_grant is not None
         return None
     return await _command_card(d, args, confirm_command, conversation_id)
+
+
+def _protected(d: _Draft) -> dict | None:
+    """A command in the sandbox that writes a protected place at home (`command_sandbox.HOME_PROTECTED`) by its name. What
+    can't work there is refused at once, with no card: a place that never opens, an edit in place, which puts a new
+    file where the named one was, and one that is moved, replaced or linked. Otherwise None, and the card names the places
+    its click opens (`d.opens`). With none that Arslan can tell from the line, nothing could open, and `_card` drops the
+    card."""
+    from server.services import command_sandbox, terminal_policy
+    written, edited = terminal_policy.protected_writes(d.command, d.cwd)
+    closed = next((p for p in (*written, *edited) if not command_sandbox.opens_on_click(p)), None)
+    leave = "run this again with outside_sandbox: true and a short why: the user is asked."
+    if closed is not None:
+        system = not closed.startswith(os.path.realpath(Path.home()) + "/")
+        return {"ok": False, "executed": False,
+                "error": f"{closed[:200]} stays closed to commands in the sandbox. Nothing ran.",
+                "note": "Only an administrator can change it on this Mac, and Arslan never runs sudo. Tell the user what to "
+                        "change." if system else
+                        f"If the user needs it, {leave} Otherwise tell them what to change."}
+    if edited:
+        # git writes its own file, and a folder isn't written: outside, the same command works at once
+        same = edited[0].endswith("/.gitconfig") or os.path.isdir(edited[0])
+        inside = d.cwd is not None and Path(os.path.realpath(d.cwd)) in Path(edited[0]).parents
+        return {"ok": False, "executed": False,
+                "error": f"{edited[0][:200]} can't be edited in place, moved or replaced in the sandbox. "
+                         "Nothing ran.",
+                "note": f"For this, {leave}" if same else
+                        ("Change it with edit_file or write_file, which ask the user; or w" if inside else "W")
+                        + "rite the whole file (`> file`, `cp new file`) or add to it (`>> file`) in a command, which asks the user too. "
+                          f"To move or link it, {leave}"}
+    d.opens = tuple(written)
+    return None
 
 
 #: S1-R1 (the S1 table, the user's decision of 2026-11-30, #1041): inside the sandbox these rules only repeat what the
@@ -1219,6 +1262,7 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     approved = await confirm_command(command, argv, **({"why": said} if said else {}), **d.net_kw,
                                      **_delete_kw(d, d.run_outside), **d.out_kw,
                                      **({"run_later": d.later_line} if d.lift and d.later_line else {}),
+                                     **({"opens": d.opens} if d.opens else {}),
                                      **({"let_out": True} if d.outside else {}))   # v0.1.66: it runs outside already
     if not approved:
         return _not_run("user declined this command", "this command")

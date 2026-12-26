@@ -1102,6 +1102,12 @@ def launch_agent(targets, lang: str = "en") -> str:
     return _say(lang, "fact", key, {k: untrusted.clean_name(shown(v), 80) for k, v in params.items()})
 
 
+def opens(places, lang: str = "en") -> str:
+    """The line in `lang` on the card of a command that writes protected places in the sandbox: each path the user's click
+    opens for it, whole."""
+    return _say(lang, "fact", "opensOnce", {"places": ", ".join(untrusted.clean_name(shown(p), 1000) for p in places)})
+
+
 def frame_reading(frame: dict | None, shell: str) -> dict | None:
     """A `propose_run_command` frame's `summary` when it was read from `shell` itself (its `pretty` is that text), for
     `phrase(reading=…)`; else None, and the title reads `shell` on its own (#817 review)."""
