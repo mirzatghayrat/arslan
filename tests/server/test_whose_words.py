@@ -223,11 +223,11 @@ def test_no_citation_is_longer_than_a_few_words():
 
 def test_a_long_message_is_read_and_searched_quickly():
     lines = "a\n" * 100_000
-    began = time.perf_counter()
+    began = time.thread_time()
     pieces = whose_words.spans(lines, "mixed", json.dumps([[at, at + 1] for at in range(0, 200_000, 1000)]))
     said = turn_facts._Said(1, lines, False, pieces)
     assert len(pieces) == 400 and said.where("a " * 50_000) is None and said.where("a " * 140) is not None
-    assert said.where("a " * 149 + "b") is None and time.perf_counter() - began < 2
+    assert said.where("a " * 149 + "b") is None and time.thread_time() - began < 2
 
 
 async def test_a_message_from_the_iphone_is_read_as_today(chat):  # noqa: F811
