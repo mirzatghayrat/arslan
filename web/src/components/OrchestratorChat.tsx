@@ -316,7 +316,7 @@ export default function OrchestratorChat({
     if (!switchTo || switching.current) return;    // a second click while the first is saving does nothing (PR 696's review)
     switching.current = true;
     const id = conversationId ?? 'main';
-    const { epoch, errorMessage } = useArslanStore.getState();
+    const { epoch, errorMessage, sent: all } = useArslanStore.getState();
     const done = beginModelSave(id);
     try {
       // A save that never answers gives up like the chip's; if it lands later, the chips ask the server again.
@@ -339,7 +339,7 @@ export default function OrchestratorChat({
     const last = [...chatHistory].reverse().find((m) => m.sender === 'user');
     const failed = errorMessage ?? last;
     const sent = lastSend(id);
-    if (sent && sendMessage && (!last || (last.id === String(failed?.id) && sent.text === last.text))) {
+    if (sent && sendMessage && (!last || ((!errorMessage || errorMessage === all.at(-1)) && sent.text === last.text))) {
       sendMessage(sent.text, sent.attached, sent.cameIn && { cameIn: sent.cameIn });
       return;
     }

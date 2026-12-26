@@ -901,8 +901,6 @@ export interface ArslanThreadItem {
   /** role === "user": attachments sent with this message (session-only display echo —
    *  set client-side on send, never present on history-restored items). */
   attachments?: MessageAttachment[];
-  /** role === "user", sent by this window since the last history: the id it went out with (`client_id`). */
-  clientId?: string;
   /** PA-3 structured clarification card (from a `clarify_options` frame): question +
    *  2-4 one-click options. `answered` flips true once the user picks (disables the
    *  card). Session-only — a history reload shows the persisted compact text instead. */

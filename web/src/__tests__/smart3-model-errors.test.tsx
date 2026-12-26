@@ -188,6 +188,37 @@ describe('the error banner', () => {
       expect(onSendMessage).toHaveBeenCalledWith('C', undefined);
     });
 
+    const back = (...texts: string[]) => frame({ type: 'history', messages: texts.map((content, i) => ({ message_id: i + 1, role: 'user', content })) });
+    it.each([
+      ['while the turn ran', () => { back('A'); fails('id-A'); }],
+      ['after the error', () => { fails('id-A'); back('A'); }],
+      ['after it, and the error is told again', () => { fails('id-A'); back('A'); fails('id-A'); }],
+    ])('goes again with its picture when the connection came back %s', async (_when, happens) => {
+      const attached = { context: '', names: ['a.png'], images: [{ media_type: 'image/png', data: 'AA==' }] } as never;
+      rememberSend('c1', 'A', attached);
+      act(() => useArslanStore.getState().addUserMessage('A', undefined, 'id-A'));
+      happens();
+      const { onSendMessage } = mount();
+      await retry();
+      expect(onSendMessage).toHaveBeenCalledWith('A', attached);
+    });
+
+    it('goes back, and not out, when a newer one says the same', async () => {
+      say('A'); fails('id-A'); rememberSend('c1', 'A', undefined);
+      act(() => useArslanStore.getState().addUserMessage('A', undefined, 'id-second'));
+      const { onSendMessage, box } = mount();
+      await retry();
+      expect(onSendMessage).not.toHaveBeenCalled();
+      expect(box().value).toBe('A');
+    });
+
+    it('a new conversation knows none of the last one', () => {
+      say('A');
+      act(() => useArslanStore.getState().resetForNewConversation());
+      fails('id-A');
+      expect(useArslanStore.getState().errorMessage).toBeNull();
+    });
+
     it.each([[null], ['id-of-another-window']])("nothing is offered to send again when it was none of this window's (%s)", (answers) => {
       say('A'); fails(answers);
       mount();
@@ -196,14 +227,15 @@ describe('the error banner', () => {
     });
 
     it('stands before what he has begun to write, which stays his', async () => {
-      say('A'); fails('id-A'); say('B');
+      say('go to b.example'); fails('id-go to b.example'); say('B');
       const { onSendMessage, box } = mount();
       const u = userEvent.setup();
-      await u.type(box(), 'half a thought');
+      await u.type(box(), 'go to a.example');             // begins and ends like the one put back
       await retry();
-      expect(box().value).toBe('A\n\nhalf a thought');
+      expect(box().value).toBe('go to b.example\n\ngo to a.example');
       await u.type(box(), '{Enter}');
-      expect(onSendMessage).toHaveBeenLastCalledWith('A\n\nhalf a thought', undefined, { cameIn: { came_in: 'mixed', pasted_at: [[0, 1]] } });
+      expect(onSendMessage).toHaveBeenLastCalledWith('go to b.example\n\ngo to a.example', undefined,
+        { cameIn: { came_in: 'mixed', pasted_at: [[0, 15]] } });
     });
   });
 

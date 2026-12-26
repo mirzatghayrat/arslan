@@ -39,6 +39,9 @@ export type CardApply = { busy: boolean; error?: string;
   /** The person hid the card while the apply was in flight (`hideCard`): it goes on with no card, and the chat says how it ended. */
   hidden?: boolean };
 
+/** A message this window sent, by the id it went out with (`user_message.client_id`). */
+type Sent = { id: string; text: string };
+
 interface ArslanState {
   items: ArslanThreadItem[];
   /** #1266 (audit P2 on #1270): the server said mid-turn that undo is off (or back) for this conversation; `n` is new
@@ -55,7 +58,9 @@ interface ArslanState {
   errorCall: ModelCall | null;
   /** The message whose turn the error ended, as sent (`user_message.client_id`); null: none of this window's. Not there:
    * the server didn't say. */
-  errorMessage?: { id: number; text: string } | null;
+  errorMessage?: Sent | null;
+  /** What this window sent in this conversation, in order. Apart from `items`, which a reconnect's history replaces. */
+  sent: Sent[];
   lastMessageId: number;
   pending: boolean;
   // Live tool-loop steps for the in-flight turn, paired from
@@ -385,6 +390,7 @@ function initialData() {
     errorTranslations: null as RuntimeErrorTranslations | null,
     errorCall: null as ModelCall | null,
     errorMessage: undefined as ArslanState["errorMessage"],
+    sent: [] as Sent[],
     lastMessageId: 0,
     pending: false,
     activitySteps: [] as ToolStep[],
@@ -435,8 +441,8 @@ function makeActions(set: SetState, get: GetState) {
     // never persisted — history-restored items simply won't carry them.
     addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) =>
       set({
-        items: [...get().items, { id: nextClientId(), kind: "message", role: "user", content, ...(attachments?.length ? { attachments } : {}),
-          ...(clientId ? { clientId } : {}) }],
+        items: [...get().items, { id: nextClientId(), kind: "message", role: "user", content, ...(attachments?.length ? { attachments } : {}) }],
+        ...(clientId ? { sent: [...get().sent, { id: clientId, text: content }] } : {}),
         pending: true,
         cardExpired: false,               // the user is back: the "waiting for you" line has done its job
         cardExpiredKind: null,
@@ -1044,13 +1050,12 @@ function makeActions(set: SetState, get: GetState) {
                ...(frame.background ? _approvalNotice(state) : {}) });
           _place(state, frame.call_id, frame);
           break;
-        case "error": {
-          const failed = frame.answers ? state.items.find((it) => it.clientId === frame.answers) : undefined;
+        case "error":
           set({
             error: frame.message,
             errorTranslations: runtimeErrorTranslations(frame.message_i18n),
             errorCall: frame.call ?? null,
-            errorMessage: frame.answers === undefined ? undefined : failed ? { id: failed.id, text: failed.content } : null,
+            errorMessage: frame.answers === undefined ? undefined : state.sent.find((it) => it.id === frame.answers) ?? null,
             pending: false,
             streaming: false,
             streamingText: "", streamingDrafts: [],
@@ -1060,7 +1065,6 @@ function makeActions(set: SetState, get: GetState) {
             inserted: false,               // K9b: the reply it was added to ended
           });
           break;
-        }
         // 0.1.59: a long answer is not "Interrupted" — the beat above kept the watchdog quiet.
         case "working":
           break;
