@@ -166,21 +166,26 @@ async def _group(db: AsyncSession, cids: set[str], tasks: list[ScheduledTask],
 async def waiting_on_user(db: AsyncSession, *, hide_private: bool = False) -> Waiting:
     """`hide_private` (INB7-f, #862 review): leave out the conversations another conversation's model may not be shown
     (`private`). The badge, the user's own view, counts them all."""
+    from server.services import scheduler
     asking = await waiting_conversations(db)
     if hide_private:
         asking -= await private(db, asking)
     tasks = list((await db.execute(select(ScheduledTask))).scalars())
     out = await _group(db, asking, tasks)
 
-    latest_run = select(ScheduledTaskRun.task_id, func.max(ScheduledTaskRun.id).label("id")).group_by(ScheduledTaskRun.task_id).subquery()
-    last_outcome = dict((await db.execute(select(ScheduledTaskRun.task_id, ScheduledTaskRun.outcome)
-                                          .join(latest_run, latest_run.c.id == ScheduledTaskRun.id))).all())
+    latest_run = await scheduler.latest_runs(db)
+
+    def failed(task) -> bool:
+        """Its last run did. A task that repeats clears that with its next run; a one-time one has none, so a look does."""
+        run = latest_run.get(task.id)
+        return run is not None and run.outcome == "error" and not (
+            task.schedule_kind == scheduler.ONCE and task.seen_at is not None and task.seen_at >= run.finished_at)
     problems = {key.removeprefix("sched:") for key in (await db.execute(select(ProactiveItem.source_key).where(
         ProactiveItem.kind == "scheduled_problem", ProactiveItem.status.in_(OPEN)))).scalars()}
     unasked = await _latest_not_asked(db, "policy", SCHEDULED_HOURS)
     for task in tasks:
         latest = unasked.get(task.conversation_id or f"scheduled-{task.id}")
-        if (task.paused_reason is not None or last_outcome.get(task.id) == "error" or str(task.id) in problems
+        if (task.paused_reason is not None or failed(task) or str(task.id) in problems
                 or (latest is not None and (task.seen_at is None or latest > task.seen_at))):
             out.scheduled.add(task.id)
     return out

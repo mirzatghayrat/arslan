@@ -21,6 +21,13 @@ Cadence semantics (approved decision D1 + spec):
   A resume (Task 3 API) recomputes next_due from now — for an interval task whose
   last fire is stale that means it fires on the next tick. DELIBERATE (review S7):
   the user just fixed the cause, an instant retry is the honest behavior.
+- A ONE-TIME task (kind "once", v0.1.69) runs at `run_at` and never again by itself. Its time is used up in the commit
+  that inserts its in-flight row (`_use_up`: enabled=False, next_due_at=None, last_fired_at=now, only while it is still
+  enabled and due), so a second tick, a restart, a crash in the middle or a sleep never runs it twice. Slept through, it
+  runs once afterwards and is late (`ran_late`). While its conversation is busy, or an earlier run of it still goes, it
+  stays due and no row is written. `last_fired_at` set means finished; it is no pause, and it leaves the MAX_ENABLED
+  count. "Fire now" is an extra run that leaves the time as it is. A failed run is told once in its conversation and
+  is neither counted toward the auto-pause nor tried again.
 - Orphan sweep (review I2): in-flight rows never survive a process restart (same
   invariant as run_reaper.mark_interrupted_runs) — watch_loop finalizes them as
   outcome='error' reason='orphaned by restart' BEFORE its first tick, so a crash
@@ -56,7 +63,7 @@ import contextlib
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from server.db import session as db_session
 from server.db.models import ScheduledTask, ScheduledTaskRun
@@ -71,6 +78,9 @@ MIN_INTERVAL_S = 900        # D1: interval tasks fire at most every 15 minutes
 MAX_ENABLED = 10            # D1: at most 10 enabled tasks
 PAUSE_AFTER_FAILURES = 3    # D1: auto-pause after 3 consecutive failures
 DEFAULT_INTERVAL = 60.0     # tick cadence; injectable (short in tests)
+ONCE = "once"
+MAX_AHEAD = timedelta(days=366)     # how far ahead a one-time task may be set
+LATE_AFTER = timedelta(minutes=5)   # a one-time run that began later than this ran late
 # SUB5a: the paused_reason of a task whose conversation was deleted. A code: the Scheduled page words it.
 CONVERSATION_DELETED = "conversation_deleted"
 
@@ -145,6 +155,22 @@ def parse_cron(expr: str) -> CronSpec:
                  for raw, (lo, hi), name in zip(fields, _FIELD_RANGES, _FIELD_NAMES))
 
 
+#: Monday first, as a week is read; cron counts from Sunday = 0.
+_WEEK = (1, 2, 3, 4, 5, 6, 0)
+
+
+def simple_cron(expr: str) -> tuple[list[int], str] | None:
+    """(days, "HH:MM") of a line that is one time of day on some days of the week, all seven for every day; else None,
+    also for a stored line that can't be read: it is for lists, which show the line itself then."""
+    try:
+        minute, hour, dom, month, dow = parse_cron(expr)
+    except ValueError:
+        return None
+    if dom is not None or month is not None or any(field is None or len(field) != 1 for field in (minute, hour)):
+        return None
+    return [day for day in _WEEK if dow is None or day in dow], f"{min(hour):02d}:{min(minute):02d}"
+
+
 # ── local-time seams (review I5) ─────────────────────────────────────────────────────
 # Tiny, monkeypatchable conversion seams. astimezone() presumes a naive datetime is in
 # the SYSTEM timezone (python docs) — exactly the local-first contract we want, and it
@@ -201,6 +227,47 @@ def cron_next(expr: str, after: datetime) -> datetime:
     raise ValueError(f"cron expression {expr!r} never matches within 366 days")
 
 
+# ── one-time tasks ───────────────────────────────────────────────────────────────────
+
+def run_at_problem(run_at: datetime, now: datetime) -> str | None:
+    """Why a one-time task can't be set for `run_at`: "past", "too_far", or None. The tool and the API word it."""
+    return "past" if run_at <= now else "too_far" if run_at > now + MAX_AHEAD else None
+
+
+def once_state(task: ScheduledTask, latest_outcome: str | None) -> str | None:
+    """Where a one-time task stands: "waiting", "running", "finished" or "paused"; None for one that repeats.
+    `latest_outcome` is its newest run's, None while that runs."""
+    if task.schedule_kind != ONCE:
+        return None
+    if task.last_fired_at is not None:
+        return "finished" if latest_outcome is not None else "running"
+    return "waiting" if task.enabled else "paused"
+
+
+def ran_late(task: ScheduledTask) -> bool:
+    return (task.schedule_kind == ONCE and task.last_fired_at is not None
+            and task.last_fired_at - task.run_at > LATE_AFTER)
+
+
+async def latest_runs(db) -> dict[int, ScheduledTaskRun]:
+    """Each task's newest run row, by task id."""
+    newest = select(func.max(ScheduledTaskRun.id)).group_by(ScheduledTaskRun.task_id)
+    return {run.task_id: run for run in await db.scalars(select(ScheduledTaskRun).where(ScheduledTaskRun.id.in_(newest)))}
+
+
+def _is_due(task: ScheduledTask, now: datetime) -> bool:
+    return bool(task.enabled) and task.next_due_at is not None and task.next_due_at <= now
+
+
+async def _use_up(db, task_id: int, now: datetime) -> bool:
+    """Use up a one-time task's time, in the caller's transaction. False: another fire had it, or it was paused, moved
+    or deleted since it was read."""
+    used = await db.execute(update(ScheduledTask).where(
+        ScheduledTask.id == task_id, ScheduledTask.schedule_kind == ONCE, ScheduledTask.enabled.is_(True),
+        ScheduledTask.next_due_at <= now).values(enabled=False, next_due_at=None, last_fired_at=now))
+    return used.rowcount == 1
+
+
 # ── due computation (NO catch-up) ────────────────────────────────────────────────────
 
 def compute_next_due(task: ScheduledTask, now: datetime) -> datetime | None:
@@ -210,9 +277,12 @@ def compute_next_due(task: ScheduledTask, now: datetime) -> datetime | None:
     - interval: max((last_fired_at or now) + interval_s, now) — a stale task is due
       once, immediately, not once per missed period;
     - cron: the next matching slot after max(last_fired_at or now, now) — the slots
-      missed while down are simply skipped."""
+      missed while down are simply skipped;
+    - once: its time, also when it has passed (used up, the task isn't enabled)."""
     if not task.enabled:
         return None
+    if task.schedule_kind == ONCE:
+        return task.run_at
     if task.schedule_kind == "interval":
         base = task.last_fired_at or now
         return max(base + timedelta(seconds=int(task.interval_s or 0)), now)
@@ -255,9 +325,12 @@ def _pause_no_future(task: ScheduledTask, exc: ValueError) -> None:
     task.next_due_at = None
 
 
-def _next_due_after(task: ScheduledTask, now: datetime) -> datetime:
+def _next_due_after(task: ScheduledTask, now: datetime) -> datetime | None:
     """Next slot STRICTLY after `now`, ignoring last_fired_at — used when a skip
-    consumes the due period (I3): interval anchors at now, cron takes the next slot."""
+    consumes the due period (I3): interval anchors at now, cron takes the next slot.
+    A one-time task has no periods: only `_use_up` ends its time."""
+    if task.schedule_kind == ONCE:
+        return compute_next_due(task, now)
     if task.schedule_kind == "interval":
         return now + timedelta(seconds=int(task.interval_s or 0))
     return cron_next(task.cron or "", now)
@@ -296,7 +369,11 @@ async def sweep_orphans() -> int:
             row.outcome = "error"
             row.finished_at = now
             row.reason = "orphaned by restart"
+        once = (await db.scalars(select(ScheduledTask).where(
+            ScheduledTask.schedule_kind == ONCE, ScheduledTask.id.in_({row.task_id for row in rows})))).all()
         await db.commit()
+    for task in once:                 # nothing runs it again, so this is where the user learns of it
+        await _notify_once_failed(task.conversation_id or f"scheduled-{task.id}", task.name, task_id=task.id)
     if rows:
         logger.info("scheduler: swept %d orphaned in-flight run row(s)", len(rows))
     return len(rows)
@@ -322,12 +399,15 @@ async def record_outcome(task_id: int, ok: bool, *, row_id: int,
 
     count_failure (Task-2 review I3): a USER CANCEL is a deliberate action, not a
     task failure — the cancel path passes False so the row still finalizes as
-    error/'cancelled by user' but never advances the 3-fail auto-pause counter."""
+    error/'cancelled by user' but never advances the 3-fail auto-pause counter.
+
+    once: its times are `_use_up`'s and stay as they are; a failure is told, not counted."""
     from server.services import run_redact
     if run_redact.was_erased(run_id):
         reason = run_redact.ERASED
     now = datetime.utcnow()
     notify: tuple[str, str] | None = None  # (conversation_id, task_name)
+    once_failed = False
     async with db_session.AsyncSessionLocal() as db:
         task = await db.get(ScheduledTask, task_id)
         if task is None:
@@ -348,11 +428,16 @@ async def record_outcome(task_id: int, ok: bool, *, row_id: int,
             row.reason = (reason or "")[:2000]
         if ok:
             task.consecutive_failures = 0
-            task.last_fired_at = now
+            if task.schedule_kind != ONCE:
+                task.last_fired_at = now
             try:
                 task.next_due_at = compute_next_due(task, now)
             except ValueError as exc:
                 _pause_no_future(task, exc)
+        elif task.schedule_kind == ONCE:
+            # The quit cut it (`stop`), which `_fire_body` can't tell from the user's stop: told too, it won't come back.
+            once_failed = count_failure or (reason == "cancelled" and _stopping())
+            name = task.name
         elif count_failure:
             task.consecutive_failures = (task.consecutive_failures or 0) + 1
             if task.consecutive_failures >= PAUSE_AFTER_FAILURES:
@@ -368,6 +453,8 @@ async def record_outcome(task_id: int, ok: bool, *, row_id: int,
     if notify is not None:
         desktop_status.push("scheduled_paused", conversation_id=desktop_cid, task_id=task_id)
         await _notify_pause(notify[0], notify[1], reason or "", task_id=task_id)
+    if once_failed:
+        await _notify_once_failed(desktop_cid, name, task_id=task_id)
 
 
 async def _notify_pause(conversation_id: str, name: str, reason: str, *,
@@ -390,6 +477,20 @@ async def _notify_pause(conversation_id: str, name: str, reason: str, *,
         logger.warning("scheduled-task pause log_event failed (non-fatal): %s", exc)
 
 
+async def _notify_once_failed(conversation_id: str, name: str, *, task_id: int) -> None:
+    """Tell a one-time task's failed run in its conversation and the recap timeline, as `_notify_pause` tells a pause:
+    best-effort, after the outcome's commit. Without the reason, which stays on the run's row (the Scheduled page shows
+    it), where erasing the run finds it."""
+    from server.services import runtime_messages
+    try:
+        said = runtime_messages.render("scheduled_once_failed", await runtime_messages.selected_locale(), name=name)
+        await memory.add_message(conversation_id, "arslan", said)
+    except Exception as exc:  # noqa: BLE001 — a notice must not break the outcome write
+        logger.warning("one-time task failure notice failed (non-fatal): %s", exc)
+        return
+    await recap_service.log_event(conversation_id, "scheduled_once_failed", {"task_id": task_id}, said)
+
+
 # ── supervised execution (Task 2) ────────────────────────────────────────────────────
 # evolution_watcher's pattern: every fire is a tracked asyncio.Task whose failure is
 # LOGGED by a done-callback — never a bare fire-and-forget that swallows a crash.
@@ -397,6 +498,13 @@ async def _notify_pause(conversation_id: str, name: str, reason: str, *,
 _tasks: set[asyncio.Task] = set()
 _loop_task: asyncio.Task | None = None
 _stop_event: asyncio.Event | None = None
+#: One-time tasks whose "fire now" met a busy conversation: the next tick runs each. A task that repeats is made due
+#: instead; a one-time task's due time is its own.
+_fire_again: set[int] = set()
+
+
+def _stopping() -> bool:
+    return _stop_event is not None and _stop_event.is_set()
 
 
 def _on_task_done(task: asyncio.Task) -> None:
@@ -499,6 +607,11 @@ async def _fire(task: ScheduledTask) -> None:
                 # task_repository maps a locked database and a version race to it): that fire ran, so it raises.
                 if exc.code != "task_version_conflict" or started:
                     raise
+                if task.schedule_kind == ONCE:
+                    if not _is_due(task, datetime.utcnow()):
+                        _fire_again.add(task.id)
+                    logger.info("one-time task %s: conversation %s is busy, firing on the next tick", task.id, cid)
+                    return
                 async with db_session.AsyncSessionLocal() as db:
                     row = await db.get(ScheduledTask, task.id)
                     if row is not None and row.enabled:
@@ -549,11 +662,15 @@ async def _fire_body(task: ScheduledTask) -> None:
     EVERY exit records an outcome against that exact row (S6) — ok advances the
     cadence, any exception or a turn that saw an error becomes outcome='error' and
     counts toward the 3-fail auto-pause, a user cancel is error/'cancelled by user'
-    and does NOT count."""
+    and does NOT count.
+
+    A one-time task that was due uses up its time in that same commit, or doesn't run (`_use_up`)."""
     task_id, name, prompt = task.id, task.name, task.prompt
     cid = task.conversation_id or f"scheduled-{task_id}"
     now = datetime.utcnow()
     async with db_session.AsyncSessionLocal() as db:
+        if task.schedule_kind == ONCE and _is_due(task, now) and not await _use_up(db, task_id, now):
+            return
         row = ScheduledTaskRun(task_id=task_id, started_at=now)
         db.add(row)
         await db.flush()          # assigns the PK without a post-commit refresh
@@ -636,10 +753,17 @@ async def _finish_if_open(task_id: int, row_id: int, run_id: int | None, reason:
 async def tick() -> None:
     """One scheduler pass: fire every due task (supervised), skip overlapping ones."""
     now = datetime.utcnow()
-    for task in await due_tasks(now):
+    due = await due_tasks(now)
+    if _fire_again:
+        async with db_session.AsyncSessionLocal() as db:
+            due += (await db.scalars(select(ScheduledTask).where(
+                ScheduledTask.id.in_(_fire_again - {task.id for task in due})))).all()
+        _fire_again.clear()
+    for task in due:
         try:
             if await has_inflight(task.id):
-                await record_skip_overlap(task.id)
+                if task.schedule_kind != ONCE:          # it stays due: its one time is not a period to skip
+                    await record_skip_overlap(task.id)
                 continue
             _supervise(_fire(task))
         except Exception as exc:  # noqa: BLE001 — one bad task must not stall the tick

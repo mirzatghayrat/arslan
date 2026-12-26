@@ -754,7 +754,7 @@ class UsageLedger(Base):
 
 
 class ScheduledTask(Base):
-    """S3-M4: a user-defined recurring task (「每天早上调研X」) fired by the scheduler
+    """S3-M4: a user-defined task, recurring (「每天早上调研X」) or run once, fired by the scheduler
     service and dispatched headless to a spawn, with output landing in a conversation.
 
     Scheduler state is data-driven: `next_due_at` is persisted so a restart resumes
@@ -776,10 +776,13 @@ class ScheduledTask(Base):
     # the 3-fail auto-pause retires a task whose worker is gone. The intent has
     # to be recorded, not inferred.
     target = Column(String(10), nullable=False, default="spawn", server_default="spawn")
-    schedule_kind = Column(String(10), nullable=False)   # "interval" | "cron"
+    schedule_kind = Column(String(10), nullable=False)   # "interval" | "cron" | "once"
     interval_s = Column(Integer, nullable=True)          # interval kind; >= MIN_INTERVAL_S
     cron = Column(String(40), nullable=True)             # cron kind; 5-field expression
+    # Migration 0118: once kind; when it runs (utc-naive). NULL for the others.
+    run_at = Column(DateTime, nullable=True)
     enabled = Column(Boolean, nullable=False, default=True)
+    # Once kind: when its own run began, written with that run's row and nowhere else, so set means its time is used up.
     last_fired_at = Column(DateTime, nullable=True)
     next_due_at = Column(DateTime, nullable=True, index=True)
     consecutive_failures = Column(Integer, nullable=False, default=0)

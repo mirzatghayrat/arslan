@@ -72,12 +72,14 @@ class Confirmations:
         return decision.allowed
 
     async def schedule(self, name: str, when: str, prompt: str = "") -> bool:
-        """S1 (U14 d): the card shows the task's prompt."""
+        """S1 (U14 d): the card shows the task's prompt. When it runs is said from the parsed value, not the model's text."""
+        from server.registry import schedule_tools
         from server.services import permissions
+        said, schedule = schedule_tools.for_card(when)
         with self._surface():
             decision = await permissions.decide(permissions.Request(
-                kind="schedule", target="*", title=f"Schedule “{name}”?", detail=when,
-                frame=protocol.propose_schedule(uuid.uuid4().hex, name, when, prompt)),
+                kind="schedule", target="*", title=f"Schedule “{name}”?", detail=said,
+                frame=protocol.propose_schedule(uuid.uuid4().hex, name, said, prompt, schedule)),
                 self._context())
         return decision.allowed
 
