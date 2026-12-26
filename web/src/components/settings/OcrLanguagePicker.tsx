@@ -24,6 +24,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '../../api/client';
+import { SettingRow, ValueButton } from './Row';
 
 interface Props {
   /** Comma-separated BCP-47 tags; '' means follow the interface language. */
@@ -60,6 +61,7 @@ export default function OcrLanguagePicker({ value, onChange }: Props) {
   const { t } = useTranslation();
   const [host, setHost] = useState<HostLanguages | null>(null);
   const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -77,77 +79,35 @@ export default function OcrLanguagePicker({ value, onChange }: Props) {
 
   const selected = value.split(',').map((s) => s.trim()).filter(Boolean);
 
-  // A host that cannot recognise anything is told plainly rather than shown an
-  // empty list of choices — the reverse-honesty rule: say the capability is
-  // absent instead of presenting controls that would do nothing.
-  if (failed || (host && !host.platform_supported)) {
-    return (
-      <div className="space-y-2" data-testid="ocr-languages">
-        <p className="text-[10px] text-subtle-foreground font-sans leading-relaxed">
-          {t('settings.ocrLanguagesUnavailable')}
-        </p>
-      </div>
-    );
-  }
-
-  if (!host) return null;
-
-  const atCap = selected.length >= host.max_selectable;
-
-  const toggle = (tag: string) => onChange(
-    nextSelection(selected, tag, host.max_selectable).join(','));
+  // A host that cannot recognise anything is told plainly rather than shown an empty list of choices: say the capability
+  // is absent instead of presenting controls that would do nothing.
+  const none = failed || Boolean(host && !host.platform_supported);
+  if (!none && !host) return null;
+  const atCap = selected.length >= (host?.max_selectable ?? 0);
+  const toggle = (tag: string) => host && onChange(nextSelection(selected, tag, host.max_selectable).join(','));
 
   return (
-    /* Collapsed by default: the chip grid is the tallest thing on this page and
-       most people set it once. `<details>` rather than a popover on purpose —
-       it is a long multi-select list, so it needs to push layout rather than
-       float over it, and it stays keyboard- and screen-reader-native for free. */
-    <details className="space-y-2 group md:col-span-2" data-testid="ocr-languages">
-      <summary className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 cursor-pointer list-none">
-        <span className="block text-xs font-sans font-medium text-muted-foreground">
-          {t('settings.ocrLanguagesLabel')}
-        </span>
-        <span className="text-xs font-sans leading-relaxed text-muted-foreground">
-          {/* The count is the whole point of collapsing: you can tell what is
-              set without opening it. */}
-          {selected.length
-            ? selected.join(', ')
-            : t('settings.ocrLanguagesFollowsUi')}
-          <span className="ml-1.5 inline-block transition-transform group-open:rotate-90">›</span>
-        </span>
-      </summary>
-      <div className="flex flex-wrap gap-1.5 pt-2">
-        {host.available.map((tag) => {
-          const on = selected.includes(tag);
-          const blocked = !on && atCap;
-          return (
-            <button
-              key={tag}
-              type="button"
-              aria-pressed={on}
-              disabled={blocked}
-              onClick={() => toggle(tag)}
-              className={`px-2 py-1 rounded-md text-[10px] font-mono border transition-colors ${
-                on
-                  ? 'bg-primary/15 border-primary/40 text-foreground'
-                  : blocked
-                    ? 'border-border text-subtle-foreground opacity-40 cursor-not-allowed'
-                    : 'border-border text-muted-foreground hover:text-foreground hover:border-border-strong'
-              }`}
-            >
-              {tag}
-            </button>
-          );
-        })}
-      </div>
-      {/* The "follows your interface language" line moved to the SUMMARY, where
-          it is visible while collapsed — which is when a user needs to know the
-          state. Rendering it here too put the same sentence on screen twice. */}
-      {selected.length > 0 && (
-        <p className="text-[10px] text-subtle-foreground font-sans leading-relaxed">
-          {t('settings.ocrLanguagesCapHint', { max: host.max_selectable })}
-        </p>
-      )}
-    </details>
+    <SettingRow testId="ocr-languages" name={t('settings.ocrLanguagesLabel')} changed={selected.length > 0}
+      short={none ? t('settings.ocrLanguagesUnavailable') : undefined} full={none ? undefined : t('settings.ocrLanguagesFollowsUi')}
+      belowOpen={open}
+      below={!none && host && <>
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {host.available.map((tag) => {
+            const on = selected.includes(tag);
+            return (
+              <button key={tag} type="button" aria-pressed={on} disabled={!on && atCap} onClick={() => toggle(tag)}
+                className={`rounded-lg px-2 py-0.5 text-[12px] disabled:opacity-40 ${
+                  on ? 'bg-fill text-foreground [box-shadow:var(--set-in)]' : 'text-muted-foreground hover:text-foreground'}`}>
+                {tag}
+              </button>
+            );
+          })}
+        </div>
+        {selected.length > 0 && <p className="pt-1 text-[12px] text-muted-foreground">
+          {t('settings.ocrLanguagesCapHint', { max: host.max_selectable })}</p>}
+      </>}>
+      {!none && <ValueButton open={open} onToggle={() => setOpen((v) => !v)} label={t('settings.ocrLanguagesLabel')}>
+        {selected.length ? selected.join(', ') : t('settingsPage.sameAsInterface')}</ValueButton>}
+    </SettingRow>
   );
 }

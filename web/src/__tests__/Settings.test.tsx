@@ -173,8 +173,8 @@ describe("SettingsScreen", () => {
     );
     // The memory section's first toggle is mounted from first paint…
     expect(document.getElementById("settings-memory-in-conversations")).not.toBeNull();
-    // …while the default 'providers' section is not.
-    expect(screen.queryByRole("heading", { name: "settings.navModels" })).toBeNull();
+    // …and it is the one the tabs mark.
+    expect(screen.getByTestId("settings-nav-memory")).toHaveAttribute("aria-current", "page");
   });
 
   it("shows the offline banner when backendStatus is offline", () => {

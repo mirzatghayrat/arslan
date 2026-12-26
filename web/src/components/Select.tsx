@@ -16,6 +16,8 @@ import AnchoredPortal from "./AnchoredPortal";
 export interface SelectOption {
   value: string;
   label: string;
+  /** A short second line under the name, in the list only. */
+  note?: string;
   /** When true the option is shown but cannot be selected (greyed, not clickable). */
   disabled?: boolean;
 }
@@ -31,6 +33,8 @@ export interface SelectProps {
   triggerClassName?: string;
   id?: string;
   ariaLabel?: string;
+  /** On a settings row: as wide as its value, pressed in, and its list hangs from the right edge. */
+  onRow?: boolean;
 }
 
 export default function Select({
@@ -43,6 +47,7 @@ export default function Select({
   triggerClassName = "",
   id,
   ariaLabel,
+  onRow = false,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
   // highlighted index when navigating with keyboard (-1 = none)
@@ -161,7 +166,8 @@ export default function Select({
   const listboxId = id ? `${id}-listbox` : undefined;
 
   return (
-    <div ref={anchorRef} className={`relative w-full${className ? ` ${className}` : ""}`}>
+    <div ref={anchorRef} data-words={onRow ? options.map((o) => `${o.label} ${o.note ?? ""}`).join(" ") : undefined}
+      className={`relative ${onRow ? "min-w-0" : "w-full"}${className ? ` ${className}` : ""}`}>
       {/* Trigger */}
       <button
         ref={triggerRef}
@@ -174,7 +180,7 @@ export default function Select({
         disabled={disabled}
         onClick={togglePanel}
         onKeyDown={handleTriggerKeyDown}
-        className={[
+        className={onRow ? "set-value" : [
           "w-full flex items-center justify-between gap-2",
           "bg-background border border-border-strong rounded-xl px-3 py-2",
           "text-xs font-sans text-left",
@@ -190,24 +196,24 @@ export default function Select({
           .join(" ")}
       >
         <span className="truncate">{selectedLabel}</span>
-        <ChevronDown
+        {!onRow && <ChevronDown
           className={[
             "w-3.5 h-3.5 flex-shrink-0 text-subtle-foreground transition-transform duration-150",
             open ? "rotate-180" : "",
           ].join(" ")}
-        />
+        />}
       </button>
 
       {/* Options panel */}
       <AnchoredPortal anchorRef={anchorRef} floatingRef={floatingRef} open={open}
-                      align="left" matchAnchorWidth>
+                      align={onRow ? "right" : "left"} matchAnchorWidth={!onRow}>
         <ul
           id={listboxId}
           role="listbox"
           aria-label={ariaLabel}
           className={[
             "bg-surface border border-border rounded-xl shadow-lg",
-            "overflow-hidden",
+            onRow ? "max-h-[320px] min-w-[190px] max-w-[300px] overflow-y-auto p-1" : "overflow-hidden",
             // Smooth entrance via CSS (opacity + translate)
             "animate-select-open",
           ].join(" ")}
@@ -237,7 +243,7 @@ export default function Select({
                 onMouseEnter={() => !isDisabled && setHighlightedIndex(idx)}
                 className={[
                   "flex items-center justify-between gap-2 px-3 py-2",
-                  "text-xs font-sans select-none",
+                  "text-xs font-sans select-none", onRow ? "rounded-lg" : "",
                   "transition-colors duration-75",
                   isDisabled
                     ? "opacity-40 cursor-not-allowed text-subtle-foreground"
@@ -246,13 +252,14 @@ export default function Select({
                     ? "bg-surface-raised text-foreground"
                     : "",
                   isSelected && !isDisabled
-                    ? "text-primary-text bg-primary/10"
+                    ? onRow ? "bg-fill font-semibold text-foreground" : "text-primary-text bg-primary/10"
                     : !isDisabled ? "text-foreground" : "",
                 ].join(" ")}
               >
-                <span className="truncate">{option.label}</span>
+                <span className={onRow ? "min-w-0 text-[13px]" : "truncate"}>{option.label}
+                  {option.note && <span className="block text-[12px] font-normal text-muted-foreground">{option.note}</span>}</span>
                 {isSelected && !isDisabled && (
-                  <Check className="w-3 h-3 flex-shrink-0 text-primary-text" />
+                  <Check className={`w-3 h-3 flex-shrink-0 ${onRow ? "" : "text-primary-text"}`} />
                 )}
               </li>
             );

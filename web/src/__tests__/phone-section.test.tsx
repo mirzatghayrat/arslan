@@ -33,7 +33,7 @@ describe("Settings › iPhone", () => {
     const onChange = vi.fn();
     const { rerender } = render(<PhoneSection pollMs={60_000} enabled={false} onEnabledChange={onChange} />);
     const card = screen.getByTestId("phone-app-link");
-    expect(card).toHaveTextContent("settings.phoneAppAvailable");
+    expect(screen.getByTestId("phone-app-about")).toHaveTextContent("settings.phoneAppAvailable");
     expect(within(card).getByRole("link")).toHaveAttribute("href", APP_STORE);
     expect(card).not.toHaveTextContent(/coming|soon/i);
     fireEvent.click(screen.getByTestId("settings-phone-enabled"));

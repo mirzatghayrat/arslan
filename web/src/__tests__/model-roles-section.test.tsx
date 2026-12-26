@@ -10,9 +10,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 
 import enJson from "../locales/en.json";
 import { modelsMessages } from "../locales/models";
+import { settingsPageMessages } from "../locales/settingsPage";
 
 // 0.1.58: the role pickers' words live in the models namespace (a TS locale module).
-const en = { ...enJson, models: modelsMessages.en };
+const en = { ...enJson, models: modelsMessages.en, settingsPage: settingsPageMessages.en };
 
 // The words are the deliverable, so the real shipped English resolves through the
 // mock and a blank or missing key throws instead of quietly rendering nothing.
@@ -133,32 +134,11 @@ describe("the one-time reset notice (ROUTE1, migration 0086)", () => {
 });
 
 describe("nothing configured yet", () => {
-  it("points at the provider section instead of rendering empty brackets", () => {
+  it("says so instead of rendering empty brackets", () => {
     render(<ModelRolesSection {...base} providerConfigs={[]} />);
     const el = screen.getByTestId("slot-fallback-router");
     expect(el.dataset.kind).toBe("no-configs");
     expect(el.textContent).not.toMatch(/\(\s*\)/);
-  });
-
-  it("offers a way OUT of the dead end, and it works", () => {
-    // 🔴 Found by running the app, not by these tests. The link is rendered only
-    // when a handler is supplied, and SettingsScreen supplied none — so the
-    // section said "no models configured yet" and gave the user nowhere to go.
-    // The earlier version of this describe asserted the sentence and stopped
-    // there, which is why half a feature shipped.
-    const go = vi.fn();
-    render(<ModelRolesSection {...base} providerConfigs={[]} onGoToProviders={go} />);
-    const link = screen.getByTestId("slot-goto-providers");
-    expect((link.textContent ?? "").trim().length).toBeGreaterThan(0);
-    link.click();
-    expect(go).toHaveBeenCalled();
-  });
-
-  it("does not offer the link once models exist", () => {
-    // The other side: a permanent "add a model" link beside a configured slot is
-    // noise, and noise is how a real prompt stops being read.
-    render(<ModelRolesSection {...base} onGoToProviders={() => {}} />);
-    expect(screen.queryByTestId("slot-goto-providers")).toBeNull();
   });
 });
 
@@ -183,8 +163,6 @@ describe("locale coverage", () => {
       "slotFallbackFollowsConversation",
       "slotFallbackNoConfigs",
       "modelRolesLede",
-      "slotGoToProviders",
-      "navModelRoles",
       "modelRolesResetNotice",
       "modelRolesResetOk",
     ];
@@ -236,8 +214,7 @@ describe("the section is wired into Settings", () => {
     const block = (src.default as string).split("<ModelRolesSection")[1]?.split("/>")[0] ?? "";
 
     // 🔴 DERIVED, NOT ENUMERATED. The hand-written version listed four props and
-    // the fifth — onGoToProviders — was the one nobody passed, so the "no models
-    // configured" state had no way out and this test said nothing. A hand list is
+    // the fifth was the one nobody passed, and this test said nothing. A hand list is
     // the thing that rots: the same lesson as the macOS marker round, where a
     // hand-maintained file list quietly stopped covering new files.
     //
@@ -248,7 +225,7 @@ describe("the section is wired into Settings", () => {
       .split("export interface ModelRolesSectionProps")[1]
       .split("}")[0];
     const required = [...iface.matchAll(/^\s*(\w+)\??:/gm)].map((m) => m[1]);
-    expect(required.length, "the prop interface could not be parsed").toBeGreaterThanOrEqual(5);
+    expect(required.length, "the prop interface could not be parsed").toBeGreaterThanOrEqual(4);
 
     const missing = required.filter((prop) => !new RegExp(`\\b${prop}=`).test(block));
     expect(missing, `SettingsScreen never passes: ${missing.join(", ")}`).toEqual([]);

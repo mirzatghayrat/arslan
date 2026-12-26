@@ -48,6 +48,7 @@
   --info-strong: #0064D2; --info-soft: rgba(0, 122, 255, 0.08);
   --merged: #8250DF;      /* a merged pull request, beside --success (open) and --danger (closed) */
   --fill: rgba(118, 118, 128, 0.12); --fill-strong: rgba(118, 118, 128, 0.20);
+  --set-in: inset 0 1px 2px rgba(0, 0, 0, 0.09);
   --scrim: rgba(0, 0, 0, 0.25);
   --kit-shadow: 0 18px 50px rgba(0, 0, 0, 0.14);
   --mark-bg: #000000;
@@ -59,6 +60,7 @@
   --info-strong: #409CFF; --info-soft: rgba(10, 132, 255, 0.14);
   --merged: #A371F7;
   --fill: rgba(118, 118, 128, 0.24); --fill-strong: rgba(118, 118, 128, 0.34);
+  --set-in: inset 0 1px 2px rgba(0, 0, 0, 0.5);
   --scrim: rgba(0, 0, 0, 0.5);
   --kit-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
   --mark-bg: transparent;
