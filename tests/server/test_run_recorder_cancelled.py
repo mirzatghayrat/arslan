@@ -196,7 +196,7 @@ async def test_a_cancel_during_the_final_write_waits_for_it(tmp_path, monkeypatc
     from sqlalchemy.pool import NullPool
 
     path = tmp_path / "runs.db"
-    engine = create_async_engine(f"sqlite+aiosqlite:///{path}", poolclass=NullPool)
+    engine = db_session.build_engine(f"sqlite+aiosqlite:///{path}", poolclass=NullPool)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     Session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
