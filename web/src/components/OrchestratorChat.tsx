@@ -59,7 +59,7 @@ import { useConversationMode } from '../hooks/useConversationMode';
 import { useFollowEnd } from '../hooks/useFollowEnd';
 import { preferredVoiceLocale } from '../lib/speech';
 import PastedPictures, { pastedPictures } from './PastedPictures';
-import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachmentImages, attachmentDelivery, attachmentImageBudgetExceeded } from './ComposerAttach';
+import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachedEarlier, attachmentImages, attachmentDelivery, attachmentImageBudgetExceeded } from './ComposerAttach';
 import { ComposerInput } from './ComposerInput';
 import { composerDrafts, getAttachmentDraft, discardComposerDraft } from '../lib/composerDrafts';
 import { rowsBeforeMessages, withRowsBefore } from './cards/placement';
@@ -546,7 +546,7 @@ export default function OrchestratorChat({
 
             {/* Luxurious prompt input box resembling Claude's container design */}
             <div
-              className={`relative w-full max-w-xl bg-surface border rounded-2xl p-4 flex flex-col space-y-3 focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-ring/30 shadow-2xl transition-all ${attach.dragActive ? 'border-primary border-dashed' : 'border-border-strong'}`}
+              className={`relative w-full max-w-xl bg-surface border rounded-2xl p-4 flex flex-col space-y-3 shadow-2xl transition-all ${attach.dragActive ? 'border-foreground/45 border-dashed' : 'border-border-strong focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-ring/30'}`}
               {...attach.dndHandlers}
             >
               <AttachChips attachments={attachments} onRemove={attach.removeAt} />
@@ -601,9 +601,7 @@ export default function OrchestratorChat({
 
               {attach.error && <Notice tone="error" testId="attach-error" className="mt-1">{attach.error}</Notice>}
               {attach.dragActive && (
-                <div className="absolute inset-0 z-10 rounded-2xl flex items-center justify-center pointer-events-none bg-primary/[0.08] text-primary-text text-xs font-semibold">
-                  {t('attach.drop_hint')}
-                </div>
+                <div className="composer-drop-hint z-10">{t('attach.drop_hint')}</div>
               )}
             </div>
 
@@ -640,6 +638,7 @@ export default function OrchestratorChat({
             const isSpawn = msg.sender === 'spawn';
             // A user bubble's pasted pictures and the text left around them, worked out once per bubble.
             const own = isUser ? pastedPictures(msg.text, msg.pasted) : null;
+            const files = isUser ? msg.attachments ?? attachedEarlier(msg.attached, msg.pasted) : undefined;   // as sent, else as stored
 
             // 0.1.42: a background job's live card sits where the job was started.
             if (msg.jobId) return <JobCard key={msg.id} jobId={msg.jobId} goalMode={settings?.goal_mode === 'true'}
@@ -728,7 +727,7 @@ export default function OrchestratorChat({
                       {/* Message Content */}
                       {isUser
                         ? <>
-                            <SentAttachments attachments={msg.attachments} />
+                            <SentAttachments attachments={files} />
                             <PastedPictures pictures={own?.pictures ?? []} />
                             <p className="whitespace-pre-line font-sans leading-relaxed [overflow-wrap:anywhere]">{own?.text ?? msg.text}</p>
                           </>
@@ -792,7 +791,7 @@ export default function OrchestratorChat({
                 return (
                   <div key={msg.id} className="flex justify-end">
                     <div className="min-w-0 max-w-[68%] border border-border bg-fill p-3 font-mono text-[12px] text-foreground text-left" style={{ borderRadius: '12px 12px 4px 12px' }}>
-                      <SentAttachments attachments={msg.attachments} />
+                      <SentAttachments attachments={files} />
                       <PastedPictures pictures={own?.pictures ?? []} />
                       <p className="whitespace-pre-line leading-relaxed [overflow-wrap:anywhere]">{own?.text ?? msg.text}</p>
                       {msg.fromPhone && <div className="mt-1.5 flex justify-end"><RemoteChip label={t('chat.fromPhone')} /></div>}
@@ -867,7 +866,7 @@ export default function OrchestratorChat({
                         // 0.1.55: theme tokens (the white hairline vanished in the light theme).
                         style={{ background: 'var(--fill)', border: '1px solid var(--border)', borderRadius: '12px 12px 4px 12px' }}
                       >
-                        <SentAttachments attachments={msg.attachments} />
+                        <SentAttachments attachments={files} />
                         <PastedPictures pictures={own?.pictures ?? []} />
                         <span className="block whitespace-pre-line [overflow-wrap:anywhere]">{own?.text ?? msg.text}</span>
                       </div>
