@@ -14,7 +14,7 @@ from tests.server.quoted_args_baseline_data import levels
 from tests.server.quoted_args_option_profiles import (
     CORRECTIONS, SEEDS, program_controls, unknowns, render,
     vercel_directories, implicit_controls, implicit_negative_controls, cluster_controls, GLOBAL_DISPATCH_PROGRAMS, IMPLICIT_OPERATIONS,
-    DEPLOY_PROGRAMS,
+    DEPLOY_PROGRAMS, PUBLISH_PROGRAMS,
 )
 
 
@@ -339,9 +339,11 @@ def test_unknown_options_use_original_verdict(case, words):
     sg.read(command)
     assert not tp._fully_accounted(words[0], words[1:]), case
     # #821: on a deploy CLI, an unknown option before the verb leaves the verb unplaceable, which asks as `publish`;
-    # heroku's seed, `config:set`, is read past the option as the secret write it is (#897 review, item 1)
+    # heroku's seed, `config:set`, is read past the option as the secret write it is (#897 review, item 1). A publish
+    # program's verb is read past it too, docker's `push` also behind an option within `image push`
     unplaceable = ({"secret-write" if words[0] == "heroku" else "publish"}
-                   if words[0] in DEPLOY_PROGRAMS and case.endswith("/before") else set())
+                   if words[0] in DEPLOY_PROGRAMS | PUBLISH_PROGRAMS and case.endswith("/before")
+                   or words[0] == "docker" and case.endswith("/within") else set())
     assert tp._named_rules(words) == tp._legacy_named_rules(words) | unplaceable, case
     main, original = levels("unknown", case, command)
     assert RANK[tp.assess(command).level] >= max(RANK[main], RANK[original]), case
@@ -544,7 +546,7 @@ def test_baseline_fresh_import_validates_independent_trust(tmp_path, change):
             "0aa7e22f5faefc3c132c02f8c8fe77561b0acb7214a9d4ba43112f42ecf5b82d, recorded " + "0" * 64)
     elif change == "current-source":
         source.write_bytes(source.read_bytes() + b"\n# Changed source bytes.\n")
-        expected_message = "current/shell_text.py: expected 93d113b10f41ccd3679faf46a7dcc2514ffb7a4775fb206b512e732a552ff8e4, recorded "
+        expected_message = "current/shell_text.py: expected 5eeab7c5b40d87844280bc7ce7e6751cb4957a6642f49454ec6cb03e78169579, recorded "
     elif change.startswith("source-commits-"):
         header["source_commits"][change.removeprefix("source-commits-")] = "0" * 40
         expected_message = "Unexpected baseline sources"

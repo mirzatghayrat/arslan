@@ -211,6 +211,8 @@ GLOBAL_DISPATCH_PROGRAMS = frozenset("gsutil gcloud aws az azcopy rclone s3cmd g
 IMPLICIT_OPERATIONS = {"vercel": ("--prod", "publish")}
 # #821: the deploy CLIs whose verb, when it cannot be placed (an unknown option before it), asks as `publish`.
 DEPLOY_PROGRAMS = frozenset("vercel netlify fly flyctl heroku railway wrangler firebase helm".split())
+#: Their publish verb is read past an option Arslan doesn't know, too.
+PUBLISH_PROGRAMS = frozenset("npm pnpm yarn cargo twine docker terraform kubectl".split())
 
 
 def vercel_directories():

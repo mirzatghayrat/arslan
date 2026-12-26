@@ -5,7 +5,8 @@
  * on DeepSeek's balance after the user picked Claude.
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k), i18n: { resolvedLanguage: 'en' } }),
@@ -22,6 +23,8 @@ vi.mock('../hooks/useConversationMode', () => ({
 import OrchestratorChat from '../components/OrchestratorChat';
 import { useArslanStore } from '../stores/arslanStore';
 import { lastSend, rememberSend } from '../lib/lastSend';
+import { toUiMessages } from '../api/adapters';
+import { composerDrafts } from '../lib/composerDrafts';
 import { isModelSaving } from '../components/models/useConversationModel';
 import { SAVE_TIMEOUT_MS } from '../components/models/ConversationModelChip';
 import type { ProviderConfig } from '../api/client.types';
@@ -141,6 +144,99 @@ describe('the error banner', () => {
     failed({ role: 'chat', provider: 'deepseek', model: 'deepseek-v4-flash' });
     await act(async () => { fireEvent.click(screen.getByTestId('chat-error-switch')); });
     expect(onSendMessage).toHaveBeenCalledWith('Plan my week', attached);
+  });
+
+  describe('which message goes again', () => {
+    const say = (text: string) => { rememberSend('c1', text, undefined); act(() => useArslanStore.getState().addUserMessage(text, undefined, `id-${text}`)); };
+    const frame = (f: object) => act(() => useArslanStore.getState().handleFrame(f as never));
+    const fails = (answers: string | null) => frame({ type: 'error', code: 'LLM_ERROR', message: 'Insufficient Balance', answers,
+      call: { role: 'chat', provider: 'deepseek', model: 'deepseek-v4-flash' } });
+    const fromPhone = (text: string) => frame({ type: 'message', message_id: 90, role: 'user', content: text, source: 'phone' });
+    const mount = () => {
+      conv.get.mockResolvedValue({ choice: null });
+      conv.set.mockResolvedValue({ choice: { config_id: 3, model: 'claude-sonnet-5-5' } });
+      const onSendMessage = vi.fn();
+      const { container } = render(<OrchestratorChat {...props} chatHistory={toUiMessages(useArslanStore.getState().items)}
+        onSendMessage={onSendMessage} conversationId="c1" providerConfigs={configs} />);
+      return { onSendMessage, box: () => container.querySelector('#chat-message-input') as HTMLTextAreaElement };
+    };
+    const retry = () => act(async () => { fireEvent.click(screen.getByTestId('chat-error-switch')); });
+    beforeEach(() => { act(() => useArslanStore.getState().resetForNewConversation()); composerDrafts.delete('c1'); });
+
+    it.each([
+      ['a newer one waits', 'A', () => { say('A'); say('B'); frame({ type: 'queued' }); fails('id-A'); }],
+      ['a newer one was sent after it', 'A', () => { say('A'); fails('id-A'); say('B'); }],
+      ['a newer one was added to the turn before it, and answered', 'B', () => {
+        say('A'); say('B'); frame({ type: 'queued' }); say('C'); frame({ type: 'queued' });
+        frame({ type: 'dequeued', inserted: true }); frame({ type: 'dequeued' }); fails('id-B'); }],
+      ["the iPhone's came in between", 'B', () => { say('A'); say('B'); frame({ type: 'queued' }); fromPhone('P'); fails('id-B'); }],
+      ['the connection came back since', 'A', () => { say('A'); fails('id-A'); say('B');
+        frame({ type: 'history', messages: [{ message_id: 1, role: 'user', content: 'A' }, { message_id: 2, role: 'user', content: 'B' }] }); }],
+    ])('the one that failed goes back to the composer and none is sent when %s', async (_when, failed, happens) => {
+      happens();
+      const { onSendMessage, box } = mount();
+      await retry();
+      expect(onSendMessage).not.toHaveBeenCalled();
+      expect(box().value).toBe(failed);
+    });
+
+    it('the newest is sent when it is the one that failed, whatever ran before it', async () => {
+      say('A'); say('B'); frame({ type: 'queued' }); say('C'); frame({ type: 'queued' }); frame({ type: 'dequeued', inserted: true });
+      fails('id-C');
+      const { onSendMessage } = mount();
+      await retry();
+      expect(onSendMessage).toHaveBeenCalledWith('C', undefined);
+    });
+
+    const back = (...texts: string[]) => frame({ type: 'history', messages: texts.map((content, i) => ({ message_id: i + 1, role: 'user', content })) });
+    it.each([
+      ['while the turn ran', () => { back('A'); fails('id-A'); }],
+      ['after the error', () => { fails('id-A'); back('A'); }],
+      ['after it, and the error is told again', () => { fails('id-A'); back('A'); fails('id-A'); }],
+    ])('goes again with its picture when the connection came back %s', async (_when, happens) => {
+      const attached = { context: '', names: ['a.png'], images: [{ media_type: 'image/png', data: 'AA==' }] } as never;
+      rememberSend('c1', 'A', attached);
+      act(() => useArslanStore.getState().addUserMessage('A', undefined, 'id-A'));
+      happens();
+      const { onSendMessage } = mount();
+      await retry();
+      expect(onSendMessage).toHaveBeenCalledWith('A', attached);
+    });
+
+    it('goes back, and not out, when a newer one says the same', async () => {
+      say('A'); fails('id-A'); rememberSend('c1', 'A', undefined);
+      act(() => useArslanStore.getState().addUserMessage('A', undefined, 'id-second'));
+      const { onSendMessage, box } = mount();
+      await retry();
+      expect(onSendMessage).not.toHaveBeenCalled();
+      expect(box().value).toBe('A');
+    });
+
+    it('a new conversation knows none of the last one', () => {
+      say('A');
+      act(() => useArslanStore.getState().resetForNewConversation());
+      fails('id-A');
+      expect(useArslanStore.getState().errorMessage).toBeNull();
+    });
+
+    it.each([[null], ['id-of-another-window']])("nothing is offered to send again when it was none of this window's (%s)", (answers) => {
+      say('A'); fails(answers);
+      mount();
+      expect(screen.getByTestId('chat-error-call')).toBeInTheDocument();
+      expect(screen.queryByTestId('chat-error-switch')).toBeNull();
+    });
+
+    it('stands before what he has begun to write, which stays his', async () => {
+      say('go to b.example'); fails('id-go to b.example'); say('B');
+      const { onSendMessage, box } = mount();
+      const u = userEvent.setup();
+      await u.type(box(), 'go to a.example');             // begins and ends like the one put back
+      await retry();
+      expect(box().value).toBe('go to b.example\n\ngo to a.example');
+      await u.type(box(), '{Enter}');
+      expect(onSendMessage).toHaveBeenLastCalledWith('go to b.example\n\ngo to a.example', undefined,
+        { cameIn: { came_in: 'mixed', pasted_at: [[0, 15]] } });
+    });
   });
 
   it('remembers one send only, for the conversation it was in', () => {

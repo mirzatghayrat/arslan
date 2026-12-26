@@ -30,7 +30,7 @@ import PermissionModePill from './modes/PermissionModePill';
 import ModeStrip from './modes/ModeStrip';
 import { usePermissionMode } from './modes/usePermissionMode';
 import { lastSend, rememberSend } from '../lib/lastSend';
-import { noteInput, notePutBack, noteSpoken, takeCameIn } from '../lib/cameIn';
+import { noteInput, notePutBack, noteSpoken, putBefore, takeCameIn } from '../lib/cameIn';
 import { useProfileStore } from '../stores/profileStore';
 import SFSymbol from './SFSymbol';
 import { SpawnAvatar } from './SpawnAvatar';
@@ -300,6 +300,7 @@ export default function OrchestratorChat({
   const llmError = useArslanStore((s) => s.error);
   const llmErrorTranslations = useArslanStore((s) => s.errorTranslations);
   const clearLlmError = useArslanStore((s) => s.clearError);
+  const errorMessage = useArslanStore((s) => s.errorMessage);
   const llmErrorCall = useArslanStore((s) => s.errorCall);
   // SMART-3: when the chat's own model failed, another configured model to offer (a different provider first, since
   // a balance or key problem is the provider's).
@@ -315,7 +316,7 @@ export default function OrchestratorChat({
     if (!switchTo || switching.current) return;    // a second click while the first is saving does nothing (PR 696's review)
     switching.current = true;
     const id = conversationId ?? 'main';
-    const epoch = useArslanStore.getState().epoch;
+    const { epoch, errorMessage, sent: all } = useArslanStore.getState();
     const done = beginModelSave(id);
     try {
       // A save that never answers gives up like the chip's; if it lands later, the chips ask the server again.
@@ -333,14 +334,19 @@ export default function OrchestratorChat({
     clearLlmError();
     // The last send as it was, attachments included (an image the first model refused must reach this one). With
     // none remembered (after a reload) the text goes back in the composer rather than going out without them.
-    // Only when it is the newest user message: an unrecorded newer send must not lose out to an older one.
+    // Only when it is the newest user message and the one that failed: an unrecorded newer send must not lose out to an
+    // older one, and one that waited while this turn failed, or came after it, is not sent twice.
     const last = [...chatHistory].reverse().find((m) => m.sender === 'user');
+    const failed = errorMessage ?? last;
     const sent = lastSend(id);
-    if (sent && sendMessage && (!last || sent.text === last.text)) {
+    if (sent && sendMessage && (!last || ((!errorMessage || errorMessage === all.at(-1)) && sent.text === last.text))) {
       sendMessage(sent.text, sent.attached, sent.cameIn && { cameIn: sent.cameIn });
       return;
     }
-    if (last) { notePutBack(draftKey, last.text); setInputValue(last.text); }
+    if (!failed) return;
+    const draft = inputRef.current;
+    notePutBack(draftKey, failed.text, draft);
+    setInputValue(putBefore(failed.text, draft));
   };
   // Draft survives unmount. The composer used to hold its text in plain
   // component state, so switching to Settings (say, to fix an API key) and
@@ -965,7 +971,7 @@ export default function OrchestratorChat({
                   <span data-testid="chat-error-call" className="text-muted-foreground">
                     {t(`ui.errorRole_${['chat', 'vision'].includes(llmErrorCall.role) ? llmErrorCall.role : 'helper'}`)}: {llmErrorCall.provider} · {llmErrorCall.model}
                   </span>
-                  {llmErrorCall.role === 'chat' && switchTo && (
+                  {llmErrorCall.role === 'chat' && switchTo && errorMessage !== null && (
                     <button type="button" data-testid="chat-error-switch" onClick={() => void switchAndRetry()} disabled={savingModel}
                       className="rounded-md bg-fill px-2 py-1 font-medium text-foreground hover:bg-fill-strong">
                       {t('ui.errorSwitchRetry', { model: `${switchTo.label} · ${switchTo.model}` })}</button>
