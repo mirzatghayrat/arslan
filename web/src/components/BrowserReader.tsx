@@ -3,6 +3,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RefreshCw, Square } from "lu
 import { useTranslation } from "react-i18next";
 import { browserApi, type ReaderAction, type ReaderFrame, type ReaderSize } from "../api/browser";
 import { addressOrSearch } from "../lib/browserAddress";
+import DotMark from "./kit/DotMark";
 
 const button = "rounded-md border border-border p-2 hover:bg-surface disabled:opacity-40";
 /** What the server answers while its browser cannot start, and what the panel says then. */
@@ -234,8 +235,8 @@ export default function BrowserReader({ conversationId, taskId, onTitle, startUr
     {error && MISSING.has(error) && <div className="space-y-2 px-3 pb-3 text-sm" data-testid="browser-install">
       <p role="alert">{t(error)}</p>
       <p className="text-muted-foreground">{t("browser.setup_notice")}</p>
-      <button type="button" className="rounded-md border border-border px-3 py-1.5 hover:bg-surface disabled:opacity-60" disabled={installing}
-        onClick={() => void install()}>{t(installing ? "browser.installing" : "browser.setup")}</button>
+      <button type="button" className="flex items-center gap-2 rounded-md border border-border px-3 py-1.5 enabled:hover:bg-surface" disabled={installing}
+        onClick={() => void install()}>{installing && <DotMark mark="web" size={18} />}{t(installing ? "browser.installing" : "browser.setup")}</button>
     </div>}
     <div ref={view} tabIndex={frame ? 0 : -1} onKeyDown={keys} data-testid="browser-view"
       className="relative min-h-0 flex-1 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
