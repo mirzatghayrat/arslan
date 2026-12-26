@@ -781,3 +781,59 @@ def test_the_kernel_closes_them_at_any_depth_and_under_any_new_name(tmp_path, cl
         assert run("mkdir made && printf x > made/.netrc").returncode == 0             # a clone that brings one
     finally:
         command_sandbox.remove_profile(command_sandbox.profile_path(prefix))
+
+
+# ── what the model is told of such a file ───────────────────────────────
+
+def _told(tmp_path, stderr, *, ok=True, command="git checkout other", sandbox="workspace", read_only=False, stdout=""):
+    result = {"ok": ok, "exit_code": 0 if ok else 1, "stdout": stdout, "stderr": stderr, "sandbox": sandbox}
+    if not ok:
+        result["error"] = "exit code 1"
+    terminal_exec.explain(result, cwd=tmp_path, closed=[], mode=sandbox, timed_out=False, command=command, read_only=read_only)
+    return result
+
+
+SWITCH = "error: unable to unlink old 'sub/.netrc': Operation not permitted\n"
+
+
+@pytest.mark.parametrize("command, line", [
+    ("git checkout other", SWITCH),                                                          # git ends with 0
+    ("git switch other", "error: unable to unlink old 'a b/.Git-Credentials': Operation not permitted\n"),
+    ("rm -rf sub; true", "rm: sub/.pypirc: Operation not permitted\nrm: sub: Directory not empty\n")])
+def test_a_step_that_ends_with_0_over_such_a_file_says_it_isnt_complete(tmp_path, command, line):
+    for text in ({"stderr": line}, {"stderr": "", "stdout": line}):                          # `2>&1` too
+        result = _told(tmp_path, command=command, **text)
+        assert result["ok"] is True and "sandbox_denied" not in result
+        assert result["note"] == f"{command_sandbox.SIGN_IN_KEPT_NOTE} {command_sandbox.SIGN_IN_KEPT_WAY}"
+    assert all(name in command_sandbox.SIGN_IN_KEPT_NOTE for name in folder_signins.CLOSED_NAMES)
+    assert "isn't complete" in command_sandbox.SIGN_IN_KEPT_NOTE and "outside_sandbox: true" in command_sandbox.SIGN_IN_KEPT_WAY
+
+
+def test_a_step_that_failed_there_keeps_its_note_and_says_which_files_are_closed(tmp_path):
+    result = _told(tmp_path, "rm: sub/.netrc: Operation not permitted\n", ok=False, command="rm -rf sub")
+    other = _told(tmp_path, "rm: sub/other: Operation not permitted\n", ok=False, command="rm -rf sub")
+    assert result["sandbox_denied"] is True and "SIGN" not in other["note"]
+    assert result["note"] == f"{other['note']} {command_sandbox.SIGN_IN_KEPT_NOTE}"         # the way stands in it, once
+    assert result["note"].count("outside_sandbox: true") == 1
+
+
+def test_in_plan_mode_it_offers_no_way_out(tmp_path):
+    note = _told(tmp_path, SWITCH, read_only=True)["note"]
+    assert command_sandbox.SIGN_IN_KEPT_NOTE in note and "outside_sandbox" not in note
+
+
+@pytest.mark.parametrize("line", [
+    "error: unable to unlink old 'sub/.netrc': No such file or directory\n",                 # not the sandbox's refusal
+    "M\tsub/.netrc\n",                                                                       # named, not refused
+    "error: unable to unlink old 'sub/my.netrc': Operation not permitted\n",
+    "error: unable to unlink old 'sub/.netrc/x': Operation not permitted\n"])
+def test_any_other_line_gets_no_such_note(tmp_path, line):
+    assert command_sandbox.SIGN_IN_KEPT_NOTE not in (_told(tmp_path, line).get("note") or "")
+
+
+def test_outside_the_sandbox_and_for_the_one_at_home_it_isnt_said(tmp_path, monkeypatch):
+    assert command_sandbox.SIGN_IN_KEPT_NOTE not in (_told(tmp_path, SWITCH, sandbox="outside").get("note") or "")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))                                       # that one has its own sentence
+    line = f"cat: {tmp_path / 'home'}/.netrc: Operation not permitted\n"
+    assert command_sandbox.SIGN_IN_KEPT_NOTE not in _told(tmp_path, line, ok=False, command="cat ~/.netrc")["note"]
+    assert "note" not in _told(tmp_path, line, command="cat ~/.netrc; true")

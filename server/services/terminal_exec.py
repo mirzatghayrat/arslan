@@ -1092,6 +1092,9 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
     if mode == "outside" and not result["ok"] and no_launchctl and _launchctl_eperm(result):
         from server.orchestrator import command_gate        # v0.1.66: the floor held launchctl (no click); added
         result["note"] = f"{result.get('note') or ''} {command_gate.LAUNCHCTL_CLICK_NOTE}".strip()
+    if command_sandbox.sign_in_kept(result, cwd):   # v0.1.69: also at exit 0; the stop note says the way out already
+        way = "" if read_only or result.get("sandbox_denied") else command_sandbox.SIGN_IN_KEPT_WAY
+        result["note"] = f"{result.get('note') or ''} {command_sandbox.SIGN_IN_KEPT_NOTE} {way}".strip()
     if command_sandbox.pty_refused(result):         # v0.1.66: a terminal refused; any other note stays
         result["note"] = f"{result.get('note') or ''} {command_sandbox.TERMINAL_NOTE}".strip()
     if PROCESS_USABLE.get() and command_sandbox.asked_what_runs(result, command):   # v0.1.69: any other note stays
