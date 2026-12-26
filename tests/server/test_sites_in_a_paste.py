@@ -18,6 +18,7 @@ import pytest
 from server.db.models import ConversationContext
 from server.orchestrator import memory, untrusted
 from server.services import card_purpose, net_policy, permission_store, permissions, sandbox_proxy, sub_sessions
+from tests.server.conftest import computing
 from tests.server.test_net_a_gate import _Asker, _dispatch, _Exec
 from tests.server.test_whose_words import mixed
 
@@ -270,9 +271,9 @@ async def test_thousands_of_quoted_lines_against_thousands_of_replies_hold_nothi
         async with execution_db() as db:
             replies = await net_policy._quotable(db, CONV)
         read.clear()
-        start = process_time()
-        assert net_policy._pointers(asked, replies) == {}, conversation
-        assert process_time() - start < 3, conversation                       # 0.1 s here; 25 s and more without a bound
+        with computing(process_time) as took:
+            assert net_policy._pointers(asked, replies) == {}, conversation
+        assert took.seconds < 3, conversation                       # 0.1 s here; 25 s and more without a bound
         assert len(read) < 200 and len(set(read)) == len(read), conversation  # a reply's sites are read once, and few are
     read.clear()
     net_policy._pointers([(5000, f"> no.te{'.' * n}", {"no.te"}) for n in range(8)], replies[1:4])

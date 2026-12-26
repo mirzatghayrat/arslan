@@ -2,11 +2,11 @@
 runner that starts the program. An option Arslan doesn't know may take the next word or not, and the stricter reading
 holds. Text only: nothing here is run."""
 import re
-import time
 
 import pytest
 
 from server.services import card_purpose, shell_grammar, terminal_policy as tp
+from tests.server.conftest import computing
 
 #: (rule, lines). Options first, then runners.
 ASKS = {
@@ -350,6 +350,6 @@ def test_a_runners_registry_is_not_another_registrys():
     "python3 -m " * 700 + "twine upload x", "uv run " + "nice uv run " * 600 + "npm publish", "gh pr " + "$A " * 2000 + "create",
 ], ids=lambda line: re.sub(r"\s.*", "", line[:20]))
 def test_a_crafted_line_is_read_fast(line):
-    started = time.thread_time()
-    tp.ask_rules(line)
-    assert time.thread_time() - started < 3.0
+    with computing() as took:
+        tp.ask_rules(line)
+    assert took.seconds < 3.0

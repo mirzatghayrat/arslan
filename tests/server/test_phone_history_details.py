@@ -8,6 +8,7 @@ import pytest
 
 from server.db.models import ArslanMessage, Run, RunStep, UsageLedger
 from server.services import phone_details, phone_reads, tool_review
+from tests.server.conftest import computing
 
 PRICED = "claude-sonnet-5-5"            # $2 per million in, $10 per million out (arslan/llm/prices.py)
 CID = "chat-details"
@@ -305,6 +306,7 @@ import os  # noqa: E402
 import sys  # noqa: E402
 import unicodedata  # noqa: E402
 
+
 mac_only = pytest.mark.skipif(sys.platform != "darwin" or not os.path.isdir("/System/Volumes/Data"),
                               reason="APFS firmlinks and normalization-insensitive names")
 
@@ -411,17 +413,16 @@ def test_a_folder_outside_the_home_is_only_its_last_part(folder, shown):
 # ------------------------------------------------------------------ #650's delta review
 
 def test_a_huge_edit_is_counted_fast():
-    import time as clock
     old = "same\n" * 20_000                                      # repeated lines: difflib's quadratic case
     small = "same\n" * 9_000 + "changed\n" + "same\n" * 10_999
-    started = clock.thread_time()
-    review = tool_review.capture("edit_file", {"path": "a.py", "old_string": old, "new_string": small}, {"ok": True})
-    assert (review["added"], review["removed"]) == (1, 1)
-    rewritten = "other\n" * 20_000 + "same\n"                     # a middle of 20,000 lines: all removed, all added
-    review = tool_review.capture("edit_file", {"path": "a.py", "old_string": "a\n" + old, "new_string": "a\n" + rewritten},
-                                 {"ok": True})
-    assert (review["added"], review["removed"]) == (20_000, 19_999)
-    assert clock.thread_time() - started < 1.0, "a quadratic diff on the event loop took seconds"
+    with computing() as took:
+        review = tool_review.capture("edit_file", {"path": "a.py", "old_string": old, "new_string": small}, {"ok": True})
+        assert (review["added"], review["removed"]) == (1, 1)
+        rewritten = "other\n" * 20_000 + "same\n"                     # a middle of 20,000 lines: all removed, all added
+        review = tool_review.capture("edit_file", {"path": "a.py", "old_string": "a\n" + old, "new_string": "a\n" + rewritten},
+                                     {"ok": True})
+        assert (review["added"], review["removed"]) == (20_000, 19_999)
+    assert took.seconds < 1.0, "a quadratic diff on the event loop took seconds"
 
 
 @pytest.mark.parametrize("model, shown", [
@@ -511,7 +512,6 @@ async def test_only_an_authorization_value_is_masked(client, mcp_ready):
 
 
 def test_a_repeated_middle_at_the_cap_is_counted_fast():
-    import time as clock
 
     def edit(n: int) -> tuple[int, int]:
         # A middle the first/last-line trim can't shrink: n repeated lines between two lines that differ.
@@ -520,11 +520,11 @@ def test_a_repeated_middle_at_the_cap_is_counted_fast():
         return review["added"], review["removed"]
 
     side = int(tool_review.FULL_DIFF_CELLS ** 0.5) - 1      # middles of side + 1 lines: exactly the cap, still diffed
-    started = clock.thread_time()
-    assert edit(side) == (2, 2)
-    assert edit(side + 1) == (side + 2, side + 2), "just over: all removed, all added"
-    assert edit(2_000) == (2_001, 2_001)                    # the review's case, smaller: far past the cap, not diffed
-    assert clock.thread_time() - started < 0.5
+    with computing() as took:
+        assert edit(side) == (2, 2)
+        assert edit(side + 1) == (side + 2, side + 2), "just over: all removed, all added"
+        assert edit(2_000) == (2_001, 2_001)                    # the review's case, smaller: far past the cap, not diffed
+    assert took.seconds < 0.5
 
 
 async def test_a_doubly_encoded_home_falls_back(client, mcp_ready, monkeypatch):

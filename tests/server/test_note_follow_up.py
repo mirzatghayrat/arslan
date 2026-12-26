@@ -86,15 +86,23 @@ PARCELS = "The user sends parcels by rail"
 
 @pytest.mark.parametrize("ends_by", ["its limit of time", "an error"])
 async def test_what_was_changed_before_the_end_has_its_line(turn, monkeypatch, judged, ends_by):  # noqa: F811
-    his, create = await _stored(OLD), MemoryRepository.create
+    his, create, timeout, limits = await _stored(OLD), MemoryRepository.create, asyncio.timeout, []
+
+    def limit(seconds):
+        limits.append((seconds, timeout(seconds)))
+        return limits[-1][1]
 
     async def slow(self, write, *args, **kw):
         if write.content == PARCELS:
             if ends_by == "an error":
                 raise RuntimeError("down")
+            for seconds, at in limits:
+                if seconds == arslan.AFTER_TURN_SECONDS:
+                    at.reschedule(asyncio.get_running_loop().time())   # it runs out here, however long the first note took
             await asyncio.sleep(30)
         return await create(self, write, *args, **kw)
-    monkeypatch.setattr(arslan, "AFTER_TURN_SECONDS", 1)
+    monkeypatch.setattr(arslan, "AFTER_TURN_SECONDS", 123.5)           # no other limit is that long
+    monkeypatch.setattr(asyncio, "timeout", limit)
     monkeypatch.setattr(MemoryRepository, "create", slow)
     lines, _ = await turn("Change the coffee note to decaf. I send parcels by rail", reading=[{"new_facts": [
         {"content": NEW, "sensitive": False, "message": 1, "replaces": his},

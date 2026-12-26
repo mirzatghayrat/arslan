@@ -13,6 +13,7 @@ import pytest
 
 from server.orchestrator import context_window
 from server.registry import file_tools
+from tests.server.conftest import computing
 from tests.server.test_file_tools import ws  # noqa: F401  (the fixture)
 
 REPLACEMENT = "\ufffd"
@@ -204,11 +205,10 @@ async def test_write_file_over_a_legacy_file_keeps_its_encoding_or_refuses(ws): 
 # file. A generous bound for CI: before, a 30 MB file of such bytes took 4.5 to 7.8 s to read on a fast Mac.
 
 def test_a_large_file_of_unread_bytes_decodes_in_bounded_time():
-    import time
     raw = bytes(range(0x80, 0x100)) * 120_000 + b"\nport = 8080\n"           # about 30 MB, no codec reads it
-    start = time.thread_time()
-    text, about = file_tools._decode_text(raw, raw[:8192])
-    assert time.thread_time() - start < 3.0
+    with computing() as took:
+        text, about = file_tools._decode_text(raw, raw[:8192])
+    assert took.seconds < 3.0
     assert "encoding" not in about and "another encoding" in about["note"]
 
 
