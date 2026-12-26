@@ -24,6 +24,7 @@ from server.registry import executors, tool, tool_defs
 from server.registry.file_tools import ReadFileExecutor, _there_now
 from server.registry.tool import fetched_if_it_answered
 from server.services import background_jobs, background_tasks, net_policy, side_chats, sub_sessions
+from tests.server.conftest import computing
 from tests.server.test_file_tools import ws  # noqa: F401 — a fixture
 from tests.server.test_net_a_gate import _Asker, _dispatch, _Exec
 from tests.server.test_read_documents import deck, here, pdf_bytes, sheet, word_bytes  # noqa: F401 — here: a fixture
@@ -876,9 +877,9 @@ async def test_what_the_list_of_refusals_says_reaches_no_model(chat, tools):  # 
 
 def test_a_megabyte_of_output_is_read_in_a_bounded_time_and_the_names_kept_are_bounded():
     listing = "\n".join(f"-rw-r--r-- 1 me staff 120 pkg/a{n}.zip" for n in range(30_000))
-    started = time.process_time()
-    net_policy.note_sites(CID, listing)
-    assert time.process_time() - started < 3                                   # about 0.1 s; a result is cut to 32,000
+    with computing(time.process_time) as took:
+        net_policy.note_sites(CID, listing)
+    assert took.seconds < 3                                   # about 0.1 s; a result is cut to 32,000
     net_policy.note_sites(CID, "\n".join(f"b{n}.zip" for n in range(30_000)))
     net_policy.note_used(CID, "\n".join(f"c{n}.zip" for n in range(60_000)))
     assert len(net_policy._named_by_tools[CID]) == net_policy._NAMES_KEPT >= len(net_policy._used.get(CID, ()))

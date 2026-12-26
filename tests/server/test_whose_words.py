@@ -6,7 +6,6 @@ the words it cites are what a test tells it (`chat.cites`). So what stays out is
 import asyncio
 import json
 import logging
-import time
 from pathlib import Path
 
 import pytest
@@ -16,6 +15,7 @@ from server.db.models import ArslanMessage, Lesson
 from server.orchestrator import arslan, memory
 from server.services import lessons, side_chats, turn_facts, whose_words
 from server.ws import protocol
+from tests.server.conftest import computing
 from tests.server.test_came_in import _clean, app_client, k9b  # noqa: F401 — its fixtures
 from tests.server.test_learning_after_delete import CID, _live, _noticing_fails, chat  # noqa: F401 — the fixture
 from tests.server.test_run_command_confirm_flow import _collect_until
@@ -223,11 +223,12 @@ def test_no_citation_is_longer_than_a_few_words():
 
 def test_a_long_message_is_read_and_searched_quickly():
     lines = "a\n" * 100_000
-    began = time.thread_time()
-    pieces = whose_words.spans(lines, "mixed", json.dumps([[at, at + 1] for at in range(0, 200_000, 1000)]))
-    said = turn_facts._Said(1, lines, False, pieces)
-    assert len(pieces) == 400 and said.where("a " * 50_000) is None and said.where("a " * 140) is not None
-    assert said.where("a " * 149 + "b") is None and time.thread_time() - began < 2
+    with computing() as took:
+        pieces = whose_words.spans(lines, "mixed", json.dumps([[at, at + 1] for at in range(0, 200_000, 1000)]))
+        said = turn_facts._Said(1, lines, False, pieces)
+        assert len(pieces) == 400 and said.where("a " * 50_000) is None and said.where("a " * 140) is not None
+        assert said.where("a " * 149 + "b") is None
+    assert took.seconds < 2
 
 
 async def test_a_message_from_the_iphone_is_read_as_today(chat):  # noqa: F811

@@ -6,7 +6,6 @@ the Trash or empties it.
 """
 import re
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -15,6 +14,7 @@ from server.orchestrator import tool_loop
 from server.orchestrator.turn_state import ToolTurn
 from server.services import command_sandbox, delete_to_trash as dt, task_service, terminal_policy as tp
 from server.orchestrator import command_gate
+from tests.server.conftest import computing
 
 
 @pytest.fixture
@@ -95,9 +95,9 @@ def test_finder_through_osascript_is_a_card_because_the_kernel_holds_it(command)
 @pytest.mark.parametrize("command", ["osascript\n" * 200 + "Finder\n" * 850, "osascript Finder\n" * 470])
 def test_a_command_cant_freeze_the_server_reading_it(command):
     """`assess` runs on the event loop. A lazy Finder match inside a lazy osascript match took 50 to 68 s on these."""
-    start = time.thread_time()
-    tp.assess(command)
-    assert time.thread_time() - start < 5
+    with computing() as took:
+        tp.assess(command)
+    assert took.seconds < 5
 
 
 

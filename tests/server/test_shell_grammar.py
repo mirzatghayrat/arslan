@@ -11,6 +11,7 @@ import time
 import pytest
 
 from server.services import shell_grammar
+from tests.server.conftest import computing
 
 
 def _programs(command):
@@ -1001,10 +1002,11 @@ def test_a_read_grows_with_the_text_and_no_faster(name):
     def cost(size):
         text = HOSTILE[name](size)
         best = float("inf")
-        for _ in range(5):
-            start = time.thread_time()
-            shell_grammar.read(text)
-            best = min(best, time.thread_time() - start)
+        with computing():
+            for _ in range(5):
+                start = time.thread_time()
+                shell_grammar.read(text)
+                best = min(best, time.thread_time() - start)
         return best
     size = shell_grammar.MAX_TEXT * 3 // 4
     small, large = cost(size // 4), cost(size)
@@ -1014,9 +1016,9 @@ def test_a_read_grows_with_the_text_and_no_faster(name):
 @pytest.mark.parametrize("name", sorted(HOSTILE))
 def test_a_hostile_text_at_the_cap_reads_quickly_and_keeps_to_the_caps(name):
     text = HOSTILE[name](shell_grammar.MAX_TEXT)[:shell_grammar.MAX_TEXT]
-    start = time.thread_time()
-    reading = shell_grammar.read(text)
-    assert time.thread_time() - start < 1.0
+    with computing() as took:
+        reading = shell_grammar.read(text)
+    assert took.seconds < 1.0
     assert len(reading.commands) <= shell_grammar.MAX_COMMANDS
 
 
