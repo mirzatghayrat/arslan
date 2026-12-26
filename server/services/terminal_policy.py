@@ -75,8 +75,10 @@ _ROOTS = "|".join(f"/{name}(?:/\\*)?" for name in (
 _RAW_DISK = r"/dev/r?disk\d"
 # (rule, pattern, why, quote_masked): a positionless rule (no command word to anchor: a redirect,
 # a function definition) is matched with quoted prose masked out, so `echo "x > /dev/disk2"` is data.
+# A system program is refused by its full path as by its name; `rm` by its path asks (`delete-outside`).
+_SYSTEM = r"(?:(?:/usr)?/s?bin/)?"
 _FORBID = [
-    ("keychain-secrets", _POS + r"security\s+(?:[^\n]*\s)?(?:find-(?:generic|internet)-password[^\n]*\s-[wg]\b|"
+    ("keychain-secrets", _POS + _SYSTEM + r"security\s+(?:[^\n]*\s)?(?:find-(?:generic|internet)-password[^\n]*\s-[wg]\b|"
                                 # options written together: `-ws NAME`; a letter that takes a value ends them (`-sw`)
                                 r"find-(?:generic|internet)-password[^\n;&|#]*\s(?P<q>['\"]?)(?-i:-h*[wg][wgh]*(?:[acCdDGjlpPrst]\S*?)?)(?P=q)"
                                 r"(?=$|[\s;&|)`'\"<>])|dump-keychain|export\b)",
@@ -85,19 +87,19 @@ _FORBID = [
      "touches Arslan's own key files", False),
     # Arslan has no terminal to type an admin password into, and should not act as root:
     # a command that needs sudo is one to hand to the user.
-    ("sudo", r"(?:^|[\n;&|`(]|\$\()\s*sudo\b", "needs administrator rights; run it yourself", False),
+    ("sudo", r"(?:^|[\n;&|`(]|\$\()\s*" + _SYSTEM + r"sudo\b", "needs administrator rights; run it yourself", False),
     # Any root-anchored path that collapses to "/" ("/", "//", "/.", "/../..", a trailing glob), or
     # `rm -rf / *` (Hermes' rule, unchanged).
     ("wipe-root", _RM + _rm_path(r"/(?:(?:\.\.?)?/)*(?:\.\.?)?\**|/ \*"), "recursive delete of the whole disk", False),
     ("wipe-home", _RM + _rm_path(r"(?:~|\$\{?HOME\}?)(?:/?|/\*)?"), "recursive delete of your home folder", False),
     ("macos-roots", _RM + _rm_path(_ROOTS), "recursive delete of a macOS system folder", False),
-    ("raw-disk", _POS + r"(?:dd\b[^\n]*\bof=" + _RAW_DISK
+    ("raw-disk", _POS + _SYSTEM + r"(?:dd\b[^\n]*\bof=" + _RAW_DISK
                  + r"|diskutil\s+(?:erase\w*|zeroDisk|secureErase|randomDisk|partitionDisk|reformat)\b"
                  + r"|newfs_\w+)", "erases or overwrites a disk", False),
     ("raw-disk", r">\s*" + _RAW_DISK, "overwrites a disk", True),
     ("fork-bomb", r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", "a fork bomb (freezes the Mac)", True),
-    ("kill-all", _POS + r"kill\s+(?:-[^\s]+\s+)*-1\b", "kills every process", False),
-    ("shutdown", _POS + r"(?:shutdown|reboot|halt|poweroff)\b", "shuts down or restarts the Mac", False),
+    ("kill-all", _POS + _SYSTEM + r"kill\s+(?:-[^\s]+\s+)*-1\b", "kills every process", False),
+    ("shutdown", _POS + _SYSTEM + r"(?:shutdown|reboot|halt|poweroff)\b", "shuts down or restarts the Mac", False),
 ]
 
 # ── layer ②: this time only ──────────────────────────────────────────────────
@@ -1891,23 +1893,31 @@ def _layer_two(texts: tuple[str, ...], commands: tuple[tuple[str, ...], ...], *,
 _BARE_VERCEL = re.compile(r"\b(vercel|vc)\n")
 
 
+@functools.lru_cache(maxsize=64)        # both second looks ask, several times a call
+def _copy(text: str) -> tuple[str, tuple[str, ...]]:
+    """The shorter copy of a command Arslan doesn't understand (`shell_copy.without_data`) and the forms of it the rules
+    read: none where one is past a limit, or where reading them is slow."""
+    short = shell_copy.without_data(text)
+    if short.count("<") + short.count(">") > 200:         # each redirection reads the ones after it again
+        return short, ()
+    forms = _forms(short)
+    return short, (() if _over_limit(forms) else forms)
+
+
 def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> tuple[list[tuple[str, str]], ...]:
     """The named rules a command matches, and those only a second look finds where Arslan doesn't understand it: past a
     limit, a quote that doesn't close, a step the reader stops at. So a long text or an apostrophe hides no other part of
     the line. The second look reads the reader's own words, then a shorter copy without what is data
-    (`shell_copy.without_data`), and where that is past a limit too, each word that could start a command as one that
-    does (`shell_copy.every_start`), which may ask too much.
+    (`shell_copy.without_data`), and where that is past a limit too, or a quote or a bracket never closes, each word that
+    could start a command as one that does (`shell_copy.every_start`), which may ask too much.
     It only adds: the command stays `unreadable` too. `force-kill` alone adds nothing, since the sandbox holds it."""
     words, unparseable = _command_words(text), _unparseable(text)
     found = [] if unparseable else _layer_two(_detection_texts(text), words, text=text, cwd=cwd, outside=outside)
     if not unparseable and not _parsed(text).refused:
         return found, []
-    short = shell_copy.without_data(text)
+    short, forms = _copy(text)
     more = dict(_layer_two((), words, text=text, cwd=cwd, outside=outside) if unparseable else [])
-    slow = short.count("<") + short.count(">") > 200      # each redirection reads the ones after it again
-    forms = (short,) if slow else _forms(short)
-    forms = ((shell_copy.every_start(short),) if slow or _over_limit(forms) else
-             tuple(_BARE_VERCEL.sub(r"\1;\n", form) for form in forms))
+    forms = tuple(_BARE_VERCEL.sub(r"\1;\n", form) for form in forms) + shell_copy.every_start(text, forms)
     more |= _layer_two(forms, _command_words(short), text=short, cwd=cwd, outside=outside)
     more = [(rule, why) for rule, why in more.items() if rule not in dict(found)]
     return found, [] if not found and dict(more).keys() == {"force-kill"} else more
@@ -1922,6 +1932,8 @@ def _assessed(command: str, cwd: str | os.PathLike[str] | None, outside: bool) -
         return Assessment("forbid", "too-long", "command is too long to review"), frozenset()
     texts = _detection_texts(text)
     forbidden = _forbid(text, texts)
+    if forbidden is None and _parsed(text).refused:      # once more, where Arslan doesn't understand it
+        forbidden = _forbid(*_copy(text))
     if forbidden is not None:
         return forbidden, frozenset()
     named, more = _ask_found(text, cwd, outside)

@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from server.services import shell_grammar, terminal_policy as tp
+from server.services import shell_copy, shell_grammar, terminal_policy as tp
 from tests.server import command_places, reader_vs_bash as rv
 
 macos = pytest.mark.skipif(sys.platform != "darwin", reason="commands run in macOS's own bash 3.2")
@@ -34,16 +34,19 @@ def test_bash_runs_only_what_the_reader_lists(mode, count, lang, tmp_path, capsy
 @pytest.mark.macos
 @macos
 @pytest.mark.parametrize("kind", ["places", "arms", "around a #"])
-def test_a_command_bash_runs_is_found_by_its_name(kind, tmp_path):
-    """Also where Arslan can't read the line, which the reader's own comparison leaves out. Not where a quote or a bracket
-    never closes, about which bash itself complains."""
+def test_a_command_bash_runs_is_found_by_its_name(kind, tmp_path, monkeypatch):
+    """Also where Arslan can't read the line, which the reader's own comparison leaves out."""
     if kind == "around a #":
         lines = [*itertools.islice(command_places.around_a_hash(1), 4000)]
     else:
         lines = [head + line for head in command_places.UNREAD for line in (command_places.PLACES if kind == "places" else command_places.ARMS)]
-    ran = [*rv.that_run([line.replace("PUSH", "git push") for line in lines], ("git", "push"), tmp_path)]
+    ran = dict(rv.that_run([line.replace("PUSH", "git push") for line in lines], ("git", "push"), tmp_path))
     assert len(ran) > len(lines) * (.3 if kind == "around a #" else .9)
     assert [line for line in ran if "git-push" not in tp.ask_rules(line)] == []
+    # Where bash complains of nothing that never closes, it is found by the reading itself: the look at every word would hide a misread quote.
+    every_start = shell_copy.every_start
+    monkeypatch.setattr(shell_copy, "every_start", lambda command, forms: () if forms else every_start(command, forms))
+    assert [line for line, never_closes in ran.items() if not never_closes and "git-push" not in tp.ask_rules(line)] == []
 
 
 def drop_last(r):

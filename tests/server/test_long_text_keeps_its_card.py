@@ -324,6 +324,43 @@ def test_it_still_counts_as_a_line_that_was_not_read(before):
         assert not command_gate._is_go(line, tp.ask_rules(line), None)
 
 
+#: One command for each rule that never lets it run.
+NEVER = ["sudo ls", "security dump-keychain", "security find-generic-password -s x -w", "cat ~/.arslan/secret_key", "rm -rf ~", "rm -rf /", "rm -rf /System",
+         "rm -rf ~/.Trash/a", "dd if=/dev/zero of=/dev/disk2", "kill -9 -1", "shutdown -h now", ":(){ :|:& };:"]
+
+
+@pytest.mark.parametrize("line", ["# it's\nf() { @; }; f", "cat > f.md <<'E'\nit isn't\nE\nf() { @; }; f", "bash <<'E'\n# it's\nif a; then @; fi\nE",
+                                  "cat > r.sh <<'E'\n# it's\nif a; then @; fi\nE\nbash r.sh"], ids=["a comment", "a note", "a shell's text", "a script it runs"])
+@pytest.mark.parametrize("command", NEVER)
+def test_what_never_runs_is_refused_in_such_a_line_too(line, command):
+    """As it is alone: no card, and no run in the sandbox either."""
+    refused = tp.assess(command)
+    assert refused.level == "forbid" and tp.assess(line.replace("@", command)) == refused
+
+
+def test_a_word_of_it_in_quotes_counts_there_too():
+    """Its words are read in the copy, not only its text."""
+    assert tp.assess("echo `date`; kill -9 '-1'").rule == tp.assess("kill -9 '-1'").rule == "kill-all"
+
+
+def test_every_rule_that_never_runs_is_tried_here():
+    assert {tp.assess(command).rule for command in NEVER} == {key for key, *_ in tp._FORBID}
+
+
+@pytest.mark.parametrize("line", [
+    "echo 'then sudo ls'; ./build.sh `x`", "git commit -m \"don't: f() { sudo ls; }\" && ./build.sh `x`", "./build.sh `x` # it's f() { sudo ls; }",
+    "cat > f.md <<'E'\nit isn't (always) f() { sudo ls; }\nE\n./build.sh", "python3 - <<'P'\n# don't\nprint('f() { sudo ls; }')\nP\n./build.sh"])
+def test_a_line_that_only_talks_about_it_is_not_refused(line):
+    """The first two would be, if each word that could start a command counted as one: that reading only asks."""
+    assert tp.assess(line).level == "ask"
+
+
+def test_a_line_arslan_understands_is_not_looked_at_again():
+    """The copy keeps a text for a program it doesn't know, since that may run it. Here the reader knows what runs."""
+    line = "ls # it's\npsql db <<'E'\ninsert into t values ('sudo ls');\nE"
+    assert tp.assess(line).level == "run" and tp._forbid(*tp._copy(line)).rule == "sudo"
+
+
 @pytest.mark.parametrize("before", [*LONG, *SHORT])
 def test_force_quitting_alone_brings_no_card(before):
     line = {**LONG, **SHORT}[before] + "pkill node"
@@ -396,12 +433,15 @@ def test_only_a_line_with_an_open_quote_loses_its_quotes(text):
     assert tp.ask_rules(line) == {tp.UNREADABLE}
 
 
-def test_the_copy_only_ever_adds_a_reason_to_ask():
-    """One place uses it, the one that looks for a named rule once more."""
+def test_the_copy_only_ever_adds_a_reason_to_refuse_or_to_ask():
+    """Two places look at it, each once more: for what never runs, and for a named rule. Only the one that asks reads
+    `every_start` of it, which takes words for commands."""
     root = Path(__file__).parents[2]
     files = [f for top in ("server", "arslan", "scripts") for f in (root / top).rglob("*.py") if "shell_copy" in f.read_text(encoding="utf-8")]
     assert files == [root / "server/services/terminal_policy.py"]
     tree = ast.parse(files[0].read_text(encoding="utf-8"))
-    uses = lambda node: sum(isinstance(n, ast.Name) and n.id == "shell_copy" for n in ast.walk(node))  # noqa: E731
-    assert uses(tree) == 2 == uses(next(n for n in tree.body if getattr(n, "name", "") == "_ask_found"))
+    uses = lambda node, name: sum(isinstance(n, ast.Name) and n.id == name for n in ast.walk(node))  # noqa: E731
+    copies, refuses, asks = (next(n for n in tree.body if getattr(n, "name", "") == name) for name in ("_copy", "_assessed", "_ask_found"))
+    assert uses(tree, "shell_copy") == 2 and uses(copies, "shell_copy") == uses(asks, "shell_copy") == 1
+    assert uses(tree, "_copy") == 2 and uses(refuses, "_copy") == uses(asks, "_copy") == 1
     assert not [a for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names if n.module.endswith("shell_copy") or a.asname]

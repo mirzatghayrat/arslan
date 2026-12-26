@@ -1,10 +1,21 @@
-"""What a line says is read to its end: a redirection bash reads twice, a loop that changes folder, a command
-after an open quote, after a # that starts no comment, or in the arm of a `case`. Text only: nothing here is run."""
+"""What a line says is read to its end: a redirection bash reads twice, a loop that changes folder, a program written with
+its path, a command after an open quote, after a # that starts no comment, or in the arm of a `case`. Text only: nothing here is run."""
+import json
 import time
+from pathlib import Path
 
 import pytest
 
-from server.services import card_purpose, shell_grammar, terminal_policy as tp
+from server.services import card_purpose, shell_copy, shell_grammar, terminal_policy as tp
+
+EVERY_START = shell_copy.every_start
+
+
+@pytest.fixture(autouse=True)
+def only_the_reading_itself(monkeypatch):
+    """The look at each word of a line that never closes finds a command in a misread line too, and would hide the misreading: here it is off."""
+    monkeypatch.setattr(shell_copy, "every_start", lambda command, forms: () if forms else EVERY_START(command, forms))
+
 
 #: What opens and never closes, again and again.
 NEVER_CLOSED = ["a${|#|#(#\n", ")\"f()#\n${"]
@@ -65,14 +76,15 @@ def test_a_title_starts_only_after_such_a_comment():
 
 
 @pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
-@pytest.mark.parametrize("word", ["a\\ #1", "a\\;#1", "a\\\n#1", "$(b)#1", "`b`#1", "<(b)#1", "${x:- #1}", "$((1 + 2 #1\n))", "$(b `c #1`)", "'b'\\\n#1"])
+@pytest.mark.parametrize("word", ["a\\ #1", "a\\;#1", "a\\\n#1", "$(b)#1", "`b`#1", "`b`#it's\n'", "<(b)#1", "${x:- #1}", "$((1 + 2 #1\n))", "$(b `c #1`)", "'b'\\\n#1"])
 def test_a_letter_of_a_word_starts_no_comment(word, before):
     assert "git-push" in tp.ask_rules(f"{before}echo {word}; git push")
+    assert tp.assess(f"{before}echo {word}; security dump-keychain").level == "forbid"
 
 
 @pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
 @pytest.mark.parametrize("expression", ["^(#|$)", "^$|#", "(a)#", "^[[:space:]]*(#.*)?$", "(a |#b)", '^"a b"(#|$)', "^(TODO|FIXME #1)", "(a;#b)", "(a\n#b)", "(\\) #b)",
-                                        '("a ]] b" #c)', "$'\\''(#|$)", "${y:-)}(#|$)", "(a ]] #b)", "x]](#|$)", "a && $y =~ (a #b)"])
+                                        '("a ]] b" #c)', "$'\\''(#|$)", "${y:-)}(#|$)", "(a ]] #b)", "x]](#|$)", "($(b) #)", '"a\\"b"(#|$)', "(a} #b)", "a && $y =~ (a #b)"])
 def test_a_letter_of_a_regular_expression_starts_no_comment(expression, before):
     line = f"{before}if [[ $x =~ {expression} ]]; then ls; fi%s git push"
     assert "git-push" in tp.ask_rules(line % ";")
@@ -87,6 +99,8 @@ def test_a_letter_of_a_regular_expression_starts_no_comment(expression, before):
                                   "[[ a =~ b && (# it's\n-n a) ]]; ls; git push; a 'b'", "[[ a =~ $(b # it's\n) ]]; ls; git push; a 'b'",
                                   "[[ a =~ \\( ]] # it's\nls; git push; a 'b'", "[[ a =~ ${y:-(} ]] # it's\nls; git push; a 'b'",
                                   "echo x [[ a =~ b; (a)# it's\nls; git push; a 'b'", "grep \"x [[ a =~ b\" f | (# it's\nls; git push); a 'b'",
+                                  "grep 'x [[ a =~ b' f | (# it's\nls; git push); a 'b'", "[[ a =~ b # it's\n]]; ls; git push; a 'b'",
+                                  "echo [[a =~ b | (# it's\nls; git push); a 'b'", "echo x [[ a =~ b\n(# it's\nls; git push); a 'b'",
                                   "[[ a =~ b ]]; echo a =~ b | (# it's\nls; git push); a 'b'", "echo x[[ a =~ b | (# it's\nls; git push); a 'b'"])
 def test_a_comment_outside_a_regular_expression_is_one(line, before):
     assert "git-push" in tp.ask_rules(before + line)
@@ -100,7 +114,9 @@ def test_a_command_named_in_a_comment_asks_nothing(before, head):
 
 
 @pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
-@pytest.mark.parametrize("line", ["((1 #b)); git push", "a x\\\n\\\n# 1; git push", "a \\\n# \"x\n(git push); a \"b\"", "a; \\\n# \"x\na; git push; a \"b\"",
+@pytest.mark.parametrize("line", ["[[ a =~ ([[ #$(a)) ]]; git push", "[[ a =~ b ]] && [[ $y =~ ^(#|$) ]]; git push", "[[ $x == 'a' && $y =~ ^(#|$) ]]; git push", "[[ ( $y = b || $x =~ ^(#|$) ) ]]; git push",
+                                  "[[ $x =~ ^(feature/a-long-name|bugfix/a-long-name|release/a-long-name|#) ]]; git push",
+                                  "A=(a)#b && git push", "a >(b)#b; git push", "((1+(2 #b))); git push", "((1 #b)); git push", "a x\\\n\\\n# 1; git push", "a \\\n# \"x\n(git push); a \"b\"", "a; \\\n# \"x\na; git push; a \"b\"",
                                   "a ${z:-(} # \"x\na; git push; a \"b\"", "bash -c ${cat:-\"a\nb; git push\"}"])
 def test_a_command_after_what_stands_around_a_comment_is_found(line, before):
     """Each of these goes wrong when one bracket, one joined line or one start of a command is read otherwise."""
@@ -129,6 +145,27 @@ def test_a_command_beside_its_case_pattern_is_found(arm, before):
 @pytest.mark.parametrize("command", ["sudo ls", "security dump-keychain", "bash -c 'ls; sudo ls'"])
 def test_a_command_beside_its_case_pattern_is_refused(arm, command):
     assert tp.assess("./build.sh; " + arm % command).level == "forbid"
+
+
+@pytest.mark.parametrize("before", READ_OR_NOT, ids=["read", "after a step", "after a text"])
+@pytest.mark.parametrize("line", ["cat <(a ${z# # it's}\n) & git push", "echo a${z# $(a #$(a)} & git push", "A=(a $(${z:-\t# it's\n)\n) & git push # it's",
+                                  "echo a$(b &>f\\;\\\t# \"x\n); git push\na 'b'", "echo a`b $((1+(2 # it's)))\n`; bash -c 'a; git push'\na 'b'",
+                                  "cat <(b ${z:-${z# \\\n# \"x}}\n) | bash -c 'a; git push'; a \"b\""])
+def test_a_command_in_a_line_that_never_closes_is_found(line, before, monkeypatch):
+    """bash complains there and runs the rest."""
+    monkeypatch.setattr(shell_copy, "every_start", EVERY_START)
+    assert "git-push" in tp.ask_rules(before + line)
+
+
+def test_a_line_that_closes_is_read_without_that():
+    """So nothing changes for it: the everyday lines, alone and after a step Arslan can't read, and a text with an apostrophe."""
+    fixtures = Path(__file__).parent / "fixtures"
+    lines = [line.partition(" | ")[2].strip().replace("\\n", "\n") for line in (fixtures / "commands52_0166.txt").read_text(encoding="utf-8").splitlines()
+             if not line.startswith("#")] + [row[0] for row in json.loads((fixtures / "full_access_everyday_1272.json").read_text(encoding="utf-8"))]
+    lines += ["mytool <<'E'\nit isn't $(\nE\nls", "cat <<E\nit isn't\nE\nls", "echo \"${x:-it's}\"", "echo it\\'s # it's",
+              "echo ${x:- #1}; ls", "echo `a # it's`; ls", "echo `a # \\`it's\nb`; ls", "./b # `it's`\nls", "echo ${z:-(}; ls", "((1 #b)); ls"]
+    assert len(lines) > 400
+    assert [line for line in lines for whole in (line, "./build.sh && " + line) if shell_copy._shorter(whole)[1]] == []
 
 
 @pytest.mark.parametrize("unit", NEVER_CLOSED)
@@ -177,6 +214,24 @@ def test_a_loop_that_changes_folder_may_run_anywhere(loop):
 def test_a_loop_that_stays_is_read_as_before(loop):
     r = shell_grammar.read("cd a; " + loop)
     assert r.understood and r.folders[1] == ("", "a") and all(where == ("", "a") for _, where in r.writes)
+
+
+@pytest.mark.parametrize("program, rest, rule", [
+    ("/usr/bin/sudo", "ls", "sudo"), ("/usr/sbin/diskutil", "eraseDisk JHFS+ x disk9", "raw-disk"),
+    ("/bin/dd", "if=a of=/dev/disk9", "raw-disk"), ("/sbin/newfs_hfs", "/dev/disk9", "raw-disk"),
+    ("/sbin/shutdown", "-h now", "shutdown"), ("/sbin/reboot", "", "shutdown"), ("/bin/kill", "-9 -1", "kill-all"),
+    ("/usr/bin/security", "dump-keychain", "keychain-secrets")])
+@pytest.mark.parametrize("before", ["", "./build.sh && ", "echo a; "])
+def test_a_program_that_never_runs_is_refused_by_its_full_path(program, rest, rule, before):
+    for name in (program, program.rsplit("/", 1)[-1]):
+        verdict = tp.assess(f"{before}{name} {rest}")
+        assert (verdict.level, verdict.rule) == ("forbid", rule), name
+
+
+@pytest.mark.parametrize("line", ["./shutdown -h now", "./tools/sudo ls", "/usr/bin/sudoers x", "ls /usr/bin/sudo",
+                                  "/opt/tools/bin/reboot x", "/usr/sbin/diskutil list", "/bin/kill -9 123"])
+def test_another_program_or_a_harmless_use_is_not_refused(line):
+    assert tp.assess(line).level != "forbid"
 
 
 @pytest.mark.parametrize("line", ["vercel\necho hi", "cd web && vercel \nls", "URL=$(vercel)\necho $URL", "vc\nls",

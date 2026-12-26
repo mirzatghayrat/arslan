@@ -459,12 +459,12 @@ def compare(read, texts, scratch, seconds=float("inf"), *, lang="en_US.UTF-8", g
 
 
 def that_run(texts, words, scratch, batch=400):
-    """Those of the texts in which bash runs these words, without those it says a quote or a bracket in never closes."""
+    """Those of the texts in which bash runs these words, each with whether bash says that a quote or a bracket in it never closes."""
     shell, texts = Shell(scratch), iter(texts)
     while some := list(itertools.islice(texts, batch)):
         for n, (ran, wrong, *_) in shell.run(some).items():
-            if wrong != "O" and any(command == words for _, command in ran):
-                yield some[n]
+            if any(command == words for _, command in ran):
+                yield some[n], wrong == "O"
 
 
 def main():

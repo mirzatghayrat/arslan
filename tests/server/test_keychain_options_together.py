@@ -39,7 +39,8 @@ def test_flags_alone_together(options):
     "P=$(security {find} -ws NAME)", "echo a; security {find} -ws NAME | pbcopy", "sh -c 'security {find} -ws NAME'",
     "security {find} -s \\\n NAME -wa me", "./build.sh && security {find} -ws NAME", "security {find} -wsNAME>/dev/null",
     "security {find} -a 'me; you' -ws NAME", "security {find} -s 'a;b' '-g'",
-    "./build.sh && security {find} '-ws' NAME", './build.sh && security {find} "-w" -s NAME'])
+    "./build.sh && security {find} '-ws' NAME", './build.sh && security {find} "-w" -s NAME',
+    "/usr/bin/security {find} -ws NAME", "./build.sh && /usr/bin/security {find} -s NAME -w"])
 def test_wherever_it_stands_in_a_line(line):
     assert all(_refused(line.format(find=find)) for find in FINDS)
 
