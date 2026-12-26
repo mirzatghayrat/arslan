@@ -280,7 +280,7 @@ async def _commit_steers(pending: list, conversation_id: str) -> None:
     `inserted`. Each leaves `pending` before it is stored: a stop landing as it is stored counts it as stored (it
     is never run twice); a store that fails puts it back, to go back with the rest."""
     from server.orchestrator import memory
-    from server.services import personal_context, run_registry
+    from server.services import personal_context, run_registry, steering
     from server.ws import protocol
     current = personal_context.current()
     run_id = current.source_run_id if current is not None else None
@@ -297,6 +297,7 @@ async def _commit_steers(pending: list, conversation_id: str) -> None:
             pending.insert(0, steer)
             raise
         steer.settle()
+        steering.read(steer.frame)
         if steer.source == "phone":
             run_registry.make_emit(conversation_id, skip=steer.sink)(
                 protocol.message(message_id, steer.content, "user") | {"source": "phone"})

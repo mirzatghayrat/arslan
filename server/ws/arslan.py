@@ -372,7 +372,8 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
             # what it never took goes back to its sender's inbox, once (services/steering).
             steering.open_box(conversation_id)
             try:
-                yield
+                with steering.reading(data):
+                    yield
             finally:
                 steering.close_box(conversation_id)
 

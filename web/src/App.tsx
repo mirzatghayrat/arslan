@@ -283,12 +283,14 @@ export default function App() {
   const sendOrchestratorMessage = useCallback((text: string, attached?: { context: string; display?: MessageAttachment[]; images?: ImagePayload[] }, opts?: SendOpts) => {
     // display = session-only echo for the sent bubble (image thumbnails / doc chips);
     // only text-bearing attachments ride to the backend as attached_context below.
-    useArslanStore.getState().addUserMessage(text, attached?.display);
+    const clientId = crypto.randomUUID();        // an error says by it which message failed
+    useArslanStore.getState().addUserMessage(text, attached?.display, clientId);
     useArslanStore.getState().setThinking(true);
     useRecency.getState().touch(activeThreadIdRef.current);      // SB1: a sent message moves it to the top
     wsSend({
       type: 'user_message',
       content: text,
+      client_id: clientId,
       // When it was sent: with no connection it waits in the outbox, and a memory deleted meanwhile must not come back
       // from it (server: presence.said_at).
       sent_at: new Date().toISOString(),

@@ -39,6 +39,9 @@ export type CardApply = { busy: boolean; error?: string;
   /** The person hid the card while the apply was in flight (`hideCard`): it goes on with no card, and the chat says how it ended. */
   hidden?: boolean };
 
+/** A message this window sent, by the id it went out with (`user_message.client_id`). */
+type Sent = { id: string; text: string };
+
 interface ArslanState {
   items: ArslanThreadItem[];
   /** #1266 (audit P2 on #1270): the server said mid-turn that undo is off (or back) for this conversation; `n` is new
@@ -53,6 +56,11 @@ interface ArslanState {
   errorTranslations: RuntimeErrorTranslations | null;
   /** SMART-3: which call the error came from, when the server said (the banner names it and offers the way out). */
   errorCall: ModelCall | null;
+  /** The message whose turn the error ended, as sent (`user_message.client_id`); null: none of this window's. Not there:
+   * the server didn't say. */
+  errorMessage?: Sent | null;
+  /** What this window sent in this conversation, in order. Apart from `items`, which a reconnect's history replaces. */
+  sent: Sent[];
   lastMessageId: number;
   pending: boolean;
   // Live tool-loop steps for the in-flight turn, paired from
@@ -124,7 +132,7 @@ interface ArslanState {
   speaking: boolean;
 
   setThinking: (v: boolean) => void;
-  addUserMessage: (content: string, attachments?: MessageAttachment[]) => void;
+  addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) => void;
   handleFrame: (frame: ArslanServerMessage) => void;
   // PA-3: flip a clarify card to its answered (disabled) state once the user picked
   // an option — a stale re-click can never send a second user_message.
@@ -381,6 +389,8 @@ function initialData() {
     error: null as string | null,
     errorTranslations: null as RuntimeErrorTranslations | null,
     errorCall: null as ModelCall | null,
+    errorMessage: undefined as ArslanState["errorMessage"],
+    sent: [] as Sent[],
     lastMessageId: 0,
     pending: false,
     activitySteps: [] as ToolStep[],
@@ -429,9 +439,10 @@ function makeActions(set: SetState, get: GetState) {
 
     // attachments = session-only display echo (image thumbnails via object-URL, doc chips);
     // never persisted — history-restored items simply won't carry them.
-    addUserMessage: (content: string, attachments?: MessageAttachment[]) =>
+    addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) =>
       set({
         items: [...get().items, { id: nextClientId(), kind: "message", role: "user", content, ...(attachments?.length ? { attachments } : {}) }],
+        ...(clientId ? { sent: [...get().sent, { id: clientId, text: content }] } : {}),
         pending: true,
         cardExpired: false,               // the user is back: the "waiting for you" line has done its job
         cardExpiredKind: null,
@@ -497,7 +508,7 @@ function makeActions(set: SetState, get: GetState) {
       if (_shows(s, callId)) { set({ ..._withoutCard(s, callId), ..._ranOut(s, callId) }); recordCardEnd(callId, "expired"); }
     },
     dismissCardExpired: () => set({ cardExpired: false, cardExpiredKind: null }),
-    clearError: () => set({ error: null, errorTranslations: null, errorCall: null }),
+    clearError: () => set({ error: null, errorTranslations: null, errorCall: null, errorMessage: undefined }),
 
     // Clear all conversation state so the incoming `history` frame for the new
     // conversation_id repopulates from scratch with no stale carry-over.
@@ -1044,6 +1055,7 @@ function makeActions(set: SetState, get: GetState) {
             error: frame.message,
             errorTranslations: runtimeErrorTranslations(frame.message_i18n),
             errorCall: frame.call ?? null,
+            errorMessage: frame.answers === undefined ? undefined : state.sent.find((it) => it.id === frame.answers) ?? null,
             pending: false,
             streaming: false,
             streamingText: "", streamingDrafts: [],

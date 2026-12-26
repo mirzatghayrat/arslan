@@ -13,7 +13,7 @@ from datetime import date, datetime
 from sqlalchemy import select
 
 from server.orchestrator import llm_errors
-from server.services import folder_rules, ocr_fallback, pasted_images, phone_ids
+from server.services import folder_rules, ocr_fallback, pasted_images, phone_ids, steering
 from server.db import session as db_session
 from server.orchestrator import (
     command_gate,
@@ -1231,14 +1231,14 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
             except TaskError:
                 raise
             except Exception as retry_exc:  # noqa: BLE001 — report the retry honestly
-                emit(await llm_errors.error_frame(retry_exc))
+                emit(await llm_errors.error_frame(retry_exc) | {"answers": steering.answers()})
                 return _NO_REPLY
         else:
             # Order is the point: vision_errors is the NARROWEST reading (it only
             # fires on image-specific refusals), llm_errors covers the
             # billing/auth/rate family, and the raw text is what survives when
             # neither recognises the fault — never an invented diagnosis.
-            emit(await llm_errors.error_frame(exc, had_images=pictures))
+            emit(await llm_errors.error_frame(exc, had_images=pictures) | {"answers": steering.answers()})
             return _NO_REPLY
     return result
 
