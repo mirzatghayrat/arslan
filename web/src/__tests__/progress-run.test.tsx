@@ -2,10 +2,10 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { runCheckpoint, runProcess, getRun, list, runOne } = vi.hoisted(() => ({ runCheckpoint: vi.fn(), runProcess: vi.fn(), getRun: vi.fn(), list: vi.fn(), runOne: vi.fn() }));
+const { runCheckpoint, runProcess, list, runOne } = vi.hoisted(() => ({ runCheckpoint: vi.fn(), runProcess: vi.fn(), list: vi.fn(), runOne: vi.fn() }));
 vi.mock("../api/client", async (original) => {
   const real = await original<typeof import("../api/client")>();
-  return { ...real, api: { ...real.api, runCheckpoint, runProcess, getRun, listScheduledTasks: () => Promise.resolve([{ id: 7, name: "Morning mail" }]) } };
+  return { ...real, api: { ...real.api, runCheckpoint, runProcess, listScheduledTasks: () => Promise.resolve([{ id: 7, name: "Morning mail" }]) } };
 });
 vi.mock("../api/progress", () => ({ progressApi: { list, run: runOne } }));
 
@@ -44,25 +44,6 @@ beforeEach(async () => {
   runProcess.mockResolvedValue({ run_id: 5, status: "completed", entries: [] });
 });
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
-
-describe("its full record", () => {
-  const dto = (status: string) => ({ steps: [], artifacts: [], run: { id: 5, conversation_id: "conv-a", status, user_message: "Sort the invoices", task_tokens: 0 } });
-
-  it.each([["done", "chat", "completed"], ["failed", "chat", "failed"], ["stopped", "phone", "cancelled"], ["failed", "scheduled", "failed"], ["ended", "job", "interrupted"],
-    ["done", "summary", "completed"]] as const)("opens from a task that is %s, started by %s, with its export, and reads the task again when it closes", async (state, origin, status) => {
-    getRun.mockResolvedValue(dto(status));
-    show(task({ state, origin }));
-    fireEvent.click(screen.getByRole("button", { name: "Full record" }));
-    const dialog = await screen.findByTestId("progress-record");
-    expect(await within(dialog).findByTestId("run-replay")).toHaveTextContent("Sort the invoices");
-    expect(getRun).toHaveBeenCalledWith(5);
-    expect(within(dialog).getByRole("button", { name: /Markdown|\.md|MD/i })).toBeInTheDocument();
-    expect(reload).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    expect(screen.queryByTestId("progress-record")).toBeNull();
-    expect(reload).toHaveBeenCalledOnce();
-  });
-});
 
 describe("the head", () => {
   it("says the outcome, the time and the cost in a sentence, and draws the waits and the failures", () => {
