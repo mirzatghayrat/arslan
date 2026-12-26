@@ -115,8 +115,9 @@ pub struct Event {
     /// the user to look at. A count only; the backend sends it only when > 0.
     #[serde(default)]
     pub glance: Option<u32>,
-    /// A one-time task that ran: its time on this Mac's clock, as the backend
-    /// words it ("15:30"). Missing (an older backend, a repeating task): today's words.
+    /// A one-time task that ran at its time: that time on this Mac's clock, as the
+    /// backend words it ("15:30", or "2026-12-31 15:30" on another day). Missing (an
+    /// older backend, a repeating task, a run started by hand): the usual words.
     #[serde(default)]
     pub due: Option<String>,
     /// It ran late, by the backend's own rule. Only read with `due`.
@@ -1112,6 +1113,55 @@ mod tests {
             "Scheduled for 15:30"
         );
         assert_eq!(notification("en", &ran(true)).unwrap().0, "Was due 15:30");
+    }
+
+    #[test]
+    fn a_day_before_the_time_reads_well_in_every_title() {
+        for (locale, on_time, was_due) in [
+            (
+                "en",
+                "Scheduled for 2026-12-31 15:30",
+                "Was due 2026-12-31 15:30",
+            ),
+            (
+                "zh",
+                "\u{5b9a}\u{4e8e} 2026-12-31 15:30",
+                "\u{539f}\u{5b9a} 2026-12-31 15:30",
+            ),
+            (
+                "ja",
+                "2026-12-31 15:30 \u{306e}\u{4e88}\u{5b9a}",
+                "2026-12-31 15:30 \u{306e}\u{4e88}\u{5b9a}\u{3067}\u{3057}\u{305f}",
+            ),
+            (
+                "es",
+                "Programada: 2026-12-31 15:30",
+                "Estaba prevista: 2026-12-31 15:30",
+            ),
+            (
+                "de",
+                "Geplant: 2026-12-31 15:30",
+                "F\u{e4}llig war: 2026-12-31 15:30",
+            ),
+            (
+                "fr",
+                "Pr\u{e9}vue : 2026-12-31 15:30",
+                "\u{c9}tait pr\u{e9}vue : 2026-12-31 15:30",
+            ),
+        ] {
+            let title = |late| {
+                let ran = Event {
+                    due: Some("2026-12-31 15:30".into()),
+                    late,
+                    ..event(1, "scheduled_finished", Some("ok"))
+                };
+                notification(locale, &ran).unwrap().0
+            };
+            assert_eq!(
+                [title(false).as_str(), title(true).as_str()],
+                [on_time, was_due]
+            );
+        }
     }
 
     #[test]

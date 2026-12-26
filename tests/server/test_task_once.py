@@ -701,20 +701,45 @@ async def test_a_restored_backup_holds_a_waiting_one_back_and_leaves_a_finished_
     assert (finished.paused_reason, scheduler.once_state(finished, "ok")) == (None, "finished")
 
 
-@pytest.mark.parametrize("late", [timedelta(minutes=4), timedelta(hours=9)])
-async def test_the_macs_notification_gets_its_time_and_whether_it_ran_late(execution_db, turn, clock, late):
-    """What the shell reads (desktop/src-tauri/src/resident.rs, `notification`). A failed run, and a task that repeats, carry
-    neither: their words stay."""
-    async def told() -> list[tuple]:
-        async with execution_db() as db:
-            read = await desktop.get_desktop_status(after, db)
-        return [(e["outcome"], e.get("due"), e.get("late")) for e in read["events"] if e["kind"] == "scheduled_finished"]
+async def _finished(db, after) -> list[tuple]:
+    """What the shell reads of runs that ended since `after` (desktop/src-tauri/src/resident.rs, `notification`)."""
+    async with db() as session:
+        read = await desktop.get_desktop_status(after, session)
+    return [(e["outcome"], e.get("due"), e.get("late")) for e in read["events"] if e["kind"] == "scheduled_finished"]
+
+
+MIDNIGHT = datetime(2026, 12, 31, 16)                # in Shanghai
+
+
+@pytest.mark.parametrize("due, starts, ends, says", [
+    (THURSDAY, THURSDAY + timedelta(minutes=4), None, ("15:30", False)),
+    (THURSDAY, THURSDAY + timedelta(hours=8), None, ("15:30", True)),
+    (MIDNIGHT - timedelta(minutes=10), MIDNIGHT - timedelta(seconds=1), None, ("23:50", True)),
+    (MIDNIGHT - timedelta(minutes=10), MIDNIGHT, None, ("2026-12-31 23:50", True)),
+    (MIDNIGHT - timedelta(minutes=2), MIDNIGHT, None, ("2026-12-31 23:58", False)),
+    (MIDNIGHT - timedelta(minutes=2), MIDNIGHT - timedelta(minutes=1), MIDNIGHT, ("2026-12-31 23:58", False)),
+], ids=["on time", "late", "late, before midnight", "late, after midnight", "over midnight", "ends after midnight"])
+async def test_the_macs_notification_gets_its_time_and_whether_it_ran_late(execution_db, turn, clock, due, starts, ends, says):
+    async def work(kw):
+        clock.now = ends or starts
+    turn.does = work
     after = desktop_status.snapshot()["cursor"]
-    task_id = await _once(execution_db, run_at=THURSDAY, next_due_at=THURSDAY)
-    clock.now = THURSDAY + late
+    await _once(execution_db, run_at=due, next_due_at=due)
+    clock.now = starts
     await scheduler.tick()
     await _drain()
-    assert await told() == [("ok", "15:30", late > scheduler.LATE_AFTER)]
+    assert await _finished(execution_db, after) == [("ok", *says)]
+
+
+async def test_a_run_by_hand_a_failed_one_and_a_repeating_task_keep_the_usual_words(execution_db, turn, clock):
+    after = desktop_status.snapshot()["cursor"]
+    task_id = await _once(execution_db, run_at=THURSDAY, next_due_at=THURSDAY)
+    await scheduler._fire(await _get(execution_db, task_id))            # "run now" on a waiting one
+    clock.now = THURSDAY
+    await scheduler.tick()
+    await _drain()
+    await scheduler._fire(await _get(execution_db, task_id))            # and on the finished one
+    assert await _finished(execution_db, after) == [("ok", None, None), ("ok", "15:30", False), ("ok", None, None)]
 
     after = desktop_status.snapshot()["cursor"]
     await _once(execution_db, schedule_kind="interval", interval_s=3600, run_at=None, next_due_at=THURSDAY)
@@ -724,8 +749,30 @@ async def test_the_macs_notification_gets_its_time_and_whether_it_ran_late(execu
     async def fail(kw):
         raise RuntimeError("no")
     turn.does = fail
-    await scheduler._fire(await _get(execution_db, task_id))
-    assert await told() == [("ok", None, None), ("error", None, None)]
+    await _once(execution_db, run_at=THURSDAY, next_due_at=THURSDAY)
+    await scheduler.tick()
+    await _drain()
+    assert await _finished(execution_db, after) == [("ok", None, None), ("error", None, None)]
+
+
+async def test_a_time_changed_while_it_runs_is_not_the_one_the_run_was_due_at(execution_db, turn, clock):
+    task_id = await _once(execution_db, run_at=THURSDAY, next_due_at=THURSDAY)
+    moved = THURSDAY + timedelta(hours=3)
+
+    async def move(kw):                                                 # what PUT does with a new time
+        async with execution_db() as db:
+            task = await db.get(ScheduledTask, task_id)
+            task.run_at = task.next_due_at = moved
+            task.enabled, task.last_fired_at = True, None
+            await db.commit()
+    turn.does = move
+    after = desktop_status.snapshot()["cursor"]
+    clock.now = THURSDAY + timedelta(minutes=20)
+    await scheduler.tick()
+    await _drain()
+    assert await _finished(execution_db, after) == [("ok", "15:30", True)]
+    task = await _get(execution_db, task_id)
+    assert (task.enabled, task.next_due_at, scheduler.once_state(task, "ok")) == (True, moved, "waiting")      # and it still comes
 
 
 async def test_arslans_list_leaves_out_the_long_finished_ones_and_counts_them(execution_db):

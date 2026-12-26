@@ -103,8 +103,9 @@ def push(kind: str, *, conversation_id: str | None = None, outcome: str | None =
     turn_finished, and the island treats them differently. `reason` (REASONS) is
     in the event only when given, and so is `glance` (INB9-a: how many 👀 a job's
     acceptance sheet left for the user, a count only). `due` and `late`: a
-    one-time task that ran, its time on this Mac's clock ("15:30") and whether it
-    ran late; the shell words its notification with them."""
+    one-time task's own due run, its time on this Mac's clock ("15:30", or
+    "2026-12-31 15:30" on another day) and whether it ran late; the shell words
+    its notification with them."""
     if kind not in KINDS:
         raise ValueError(f"unknown desktop event kind: {kind}")
     if outcome is not None and outcome not in OUTCOMES:
