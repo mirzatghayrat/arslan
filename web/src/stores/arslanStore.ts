@@ -133,6 +133,7 @@ interface ArslanState {
 
   setThinking: (v: boolean) => void;
   addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) => void;
+  lastSentAheadOfHistory: () => void;
   handleFrame: (frame: ArslanServerMessage) => void;
   // PA-3: flip a clarify card to its answered (disabled) state once the user picked
   // an option — a stale re-click can never send a second user_message.
@@ -452,6 +453,13 @@ function makeActions(set: SetState, get: GetState) {
         stalled: false,
       }),
 
+    /** The message just added went out ahead of the conversation's history (no connection, or a new one that hasn't brought it). */
+    lastSentAheadOfHistory: () => {
+      const items = get().items;
+      const at = items.map((it) => it.kind === "message" && it.role === "user").lastIndexOf(true);
+      set({ items: items.map((it, i) => (i === at ? { ...it, aheadOfHistory: true } : it)) });
+    },
+
     markClarifyAnswered: (itemId: number) =>
       set({
         items: get().items.map((it) =>
@@ -614,6 +622,10 @@ function makeActions(set: SetState, get: GetState) {
           const lastId = items.reduce((max, it) => (it.id > max ? it.id : max), 0);
           // A reconnect replays history; the live job cards are not in it.
           items.push(...state.items.filter((it) => it.kind === "job"));
+          // Nor is what was sent while there was no connection: the server reads it right after this frame.
+          const ahead = state.items.filter((it) => it.aheadOfHistory).map(({ aheadOfHistory: _, ...it }) => it);
+          items.push(...ahead);
+          const waits = ahead.length > 0;
           // 0.1.59: history is the truth; a run still in flight is rebuilt by the replay that
           // follows it (run_in_progress + its journal). A live stream left over from before the
           // socket dropped — a replay cut by a second drop — used to survive here as a frozen
@@ -621,8 +633,8 @@ function makeActions(set: SetState, get: GetState) {
           if (state.streaming) _voiceStop();
           set({
             items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null, unfinishedCommands: {},
-            streaming: false, streamingText: "", streamingDrafts: [], thinking: false, workStartedAt: null, lastStepAt: null,
-            queued: false, inserted: false, streamSource: null,
+            streaming: false, streamingText: "", streamingDrafts: [], thinking: waits, workStartedAt: waits ? state.workStartedAt : null,
+            lastStepAt: waits ? state.lastStepAt : null, queued: false, inserted: false, streamSource: null,
           });
           _beginReplay(get, set);
           break;

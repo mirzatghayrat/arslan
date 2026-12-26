@@ -31,6 +31,8 @@ export class ReconnectingSocket {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   lastMessageId = 0;
   private outbox: string[] = [];
+  /** Whether this connection has brought the conversation's history: the server sends it once, before it reads anything. */
+  private historyCame = false;
 
   constructor(path: string, handlers: SocketHandlers) {
     this.path = path;
@@ -59,6 +61,7 @@ export class ReconnectingSocket {
     }
     const ws = new WebSocket(this.url());
     this.ws = ws;
+    this.historyCame = false;
 
     ws.onopen = () => {
       this.attempt = 0;
@@ -82,10 +85,12 @@ export class ReconnectingSocket {
         this.send({ type: "pong", ts: m.ts });
         return;
       }
+      if (m.type === "history") this.historyCame = true;
       this.handlers.onMessage(msg);
     };
 
     ws.onclose = (event: CloseEvent) => {
+      this.historyCame = false;
       this.handlers.onClosed?.(event.code);
       if (event.code === 4001) {
         this.handlers.onAuthFail?.();
@@ -107,7 +112,8 @@ export class ReconnectingSocket {
     }, delay);
   }
 
-  send(obj: unknown): void {
+  /** False when it goes ahead of the conversation's history: that history can't hold it, so what shows it has to keep it. */
+  send(obj: unknown): boolean {
     // Not-open sockets QUEUE instead of dropping. The old body silently
     // discarded anything sent while CONNECTING — the packaged app's normal
     // state for its first seconds — so a user's first message was
@@ -115,9 +121,10 @@ export class ReconnectingSocket {
     // (v0.1.0 field bug: bubbles with no reply, gone after navigation).
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(obj));
-      return;
+    } else {
+      this.outbox.push(JSON.stringify(obj));
     }
-    this.outbox.push(JSON.stringify(obj));
+    return this.historyCame;
   }
 
   /** Flush queued frames, in order, once the socket is genuinely open. */
