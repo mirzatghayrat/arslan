@@ -29,6 +29,7 @@ import pytest
 from server.db.models import CapabilitySource, SkillPack
 from server.services import (agent_skills, capability_flow, plugin_hooks, plugin_package, skill_import, terminal_exec,
                              tool_import)
+from tests.server.conftest import computing
 from tests.server.test_cap7b_plugin_package import PLUGIN as GITHUB_PLUGIN
 from tests.server.test_cap7b_plugin_package import _ask, _nothing_stays, _propose, _rows_of, installs, repo
 from tests.server.test_cap8_2_import_skills_plugins import (PLUGIN_FILES, _all, _plugin, _row, _scan, _skill, _tick,
@@ -313,10 +314,10 @@ def test_a_matcher_that_maps_to_nothing_is_stored_as_matching_nothing(event, mat
 def test_a_pathological_matcher_returns_at_once():
     """Run as a regular expression, each of these takes seconds (growing with the count squared), with the GIL held.
     Counts stay small enough that a regression fails here in seconds rather than hanging the suite."""
-    started = time.thread_time()
-    for count in (20000, 30000):
-        assert plugin_hooks.arslan_matcher("PostToolUse", f"(?:a?){{{count}}}X", {}) == (["*"], True)
-    assert time.thread_time() - started < 1
+    with computing() as took:
+        for count in (20000, 30000):
+            assert plugin_hooks.arslan_matcher("PostToolUse", f"(?:a?){{{count}}}X", {}) == (["*"], True)
+    assert took.seconds < 1
 
 
 async def test_a_pathological_matcher_in_another_tools_skill_doesnt_hold_the_start(home):
