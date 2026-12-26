@@ -17,6 +17,7 @@ from server.db.models import MCPServer
 from server.mcp import session as sess
 from server.mcp import spawn_env
 from server.mcp import supervisor as sm
+from tests.server.conftest import SOON_S
 
 
 class _Stack:
@@ -54,19 +55,19 @@ def data(tmp_path, monkeypatch):
 
 async def test_one_server_opens_once_and_another_is_not_held_up(monkeypatch):
     mgr = sess.MCPSessionManager()
-    opened = []
+    opened, opening, let_open = [], asyncio.Event(), asyncio.Event()
 
     async def fake_open(server):
         opened.append(server["id"])
         if server["id"] == 1:
-            await asyncio.sleep(0.5)
+            opening.set()
+            await let_open.wait()
         return _Session(), _Stack()
     monkeypatch.setattr(mgr, "_open_session", fake_open)
     slow = [asyncio.create_task(mgr.get_session(_server(1))) for _ in range(2)]
-    await asyncio.sleep(0.05)
-    began = time.monotonic()
-    await mgr.get_session(_server(2))
-    assert time.monotonic() - began < 0.3            # server 2 is not behind server 1's lock
+    await asyncio.wait_for(opening.wait(), 30)
+    await asyncio.wait_for(mgr.get_session(_server(2)), SOON_S)      # server 2 is not behind server 1's lock
+    let_open.set()
     first, second = await asyncio.gather(*slow)
     assert first is second and opened.count(1) == 1
 
@@ -573,7 +574,7 @@ async def test_a_live_only_request_without_a_session_raises_at_once_and_opens_no
     start = asyncio.create_task(mgr.get_session(_server()))
     await asyncio.sleep(0.02)
     with pytest.raises(sess.NotStarted):         # a start in progress is not a live session
-        await asyncio.wait_for(mgr.list_tools(_server(live_only=True)), 0.5)
+        await asyncio.wait_for(mgr.list_tools(_server(live_only=True)), SOON_S)
     release.set()
     await start
     assert opened == [1]
@@ -599,7 +600,7 @@ async def test_a_pending_call_fails_before_a_slow_close_ends(data):
     """`drop` wakes the requests pending on a session BEFORE its close runs — a close may take seconds
     (the SDK's 2 s grace, a terminate), and a call must not wait for it (carries: wake-before-close)."""
     mgr = sess.MCPSessionManager()
-    entered = asyncio.Event()
+    entered, let_close = asyncio.Event(), asyncio.Event()
 
     class _Pending:
         async def call_tool(self, name, args, read_timeout_seconds=None):
@@ -607,15 +608,14 @@ async def test_a_pending_call_fails_before_a_slow_close_ends(data):
             await asyncio.sleep(3600)
 
     async def slow_close():
-        await asyncio.sleep(1.0)
+        await let_close.wait()
     mgr._sessions[1] = (_Pending(), SimpleNamespace(aclose=slow_close))
     call = asyncio.create_task(mgr.call_tool({"id": 1}, "t", {}))
-    await asyncio.wait_for(entered.wait(), 5)
-    began = time.monotonic()
+    await asyncio.wait_for(entered.wait(), 30)
     dropping = asyncio.create_task(mgr.drop(1))
     with pytest.raises(McpError):
-        await asyncio.wait_for(call, 5)
-    assert time.monotonic() - began < 0.5            # woken at once, not after the 1 s close
+        await asyncio.wait_for(call, SOON_S)         # woken while the close still goes on
+    let_close.set()
     await asyncio.wait_for(dropping, 5)
 
 
@@ -656,13 +656,13 @@ async def test_a_switch_off_during_an_overtaken_opens_close_returns(execution_db
     sup.start(run_loops=False)
     try:
         plan = sup._new_plan(1, "refresh")
-        await asyncio.wait_for(opened.wait(), 5)
+        await asyncio.wait_for(opened.wait(), 30)
         await sess.manager.drop(1)                   # overtakes the open (an edit, a bound expiry …)
         release.set()
-        await asyncio.wait_for(closing.wait(), 5)    # the open closes what it opened …
-        await asyncio.wait_for(sup.set_enabled(1, False), 3)   # … and the switch-off cancels it there
+        await asyncio.wait_for(closing.wait(), 30)    # the open closes what it opened …
+        await asyncio.wait_for(sup.set_enabled(1, False), SOON_S)   # … and the switch-off cancels it there
         assert plan.done()
-        await asyncio.wait_for(process_gone.wait(), 3)          # the close still ends the process
+        await asyncio.wait_for(process_gone.wait(), SOON_S)      # the close still ends the process
     finally:
         process_gone.set()
         await asyncio.wait_for(sup.stop(), 10)
@@ -710,7 +710,7 @@ async def test_a_close_left_running_by_a_cancelled_caller_is_held_and_waited_for
         await release.wait()
     mgr._sessions[3] = (object(), SimpleNamespace(aclose=slow_close))
     dropping = asyncio.create_task(mgr.drop(3))
-    await asyncio.wait_for(closing.wait(), 5)
+    await asyncio.wait_for(closing.wait(), 30)
     dropping.cancel()                                    # the caller is cut mid-close …
     await asyncio.gather(dropping, return_exceptions=True)
     assert len(mgr._closes) == 1                         # … the close is not: it runs on, held
@@ -741,7 +741,7 @@ async def test_a_cancel_as_the_open_finishes_cancels_the_open_and_caches_nothing
             raise
     monkeypatch.setattr(mgr, "_open_session", open_)
     start = asyncio.create_task(mgr.get_session(_server()))
-    await asyncio.wait_for(opening.wait(), 5)
+    await asyncio.wait_for(opening.wait(), 30)
     gate.set()                                 # the open finishes in the next iteration …
     start.cancel()                             # … and the cancel is delivered in that same one
     with pytest.raises(asyncio.CancelledError):
@@ -761,7 +761,7 @@ async def test_a_cancel_after_the_open_finished_closes_what_it_opened_and_caches
         return _Session(), stack
     monkeypatch.setattr(mgr, "_open_session", open_)
     start = asyncio.create_task(mgr.get_session(_server()))
-    await asyncio.wait_for(opening.wait(), 5)
+    await asyncio.wait_for(opening.wait(), 30)
     gate.set()
     await asyncio.sleep(0)                     # the open runs and returns its session
     start.cancel()                             # before the start has taken it

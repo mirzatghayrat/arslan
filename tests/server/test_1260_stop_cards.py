@@ -12,7 +12,7 @@ import time
 import pytest
 
 from server.services import approvals, run_registry, turn_journal
-from tests.server.conftest import build_ws_client
+from tests.server.conftest import SOON_S, build_ws_client
 from tests.server.test_run_command_confirm_flow import (
     _collect_until,
     _enable_shell,
@@ -46,7 +46,7 @@ def shell(app_client, monkeypatch):
     return _stub_run_command_executor(monkeypatch)
 
 
-def _wait(predicate, seconds=10.0):
+def _wait(predicate, seconds=30.0):
     deadline = time.monotonic() + seconds
     while not predicate():
         if time.monotonic() > deadline:
@@ -67,7 +67,7 @@ def _stop_while_the_card_waits(app_client, window) -> tuple[dict, list[dict]]:
     run_id = next(f["run_id"] for f in frames if f.get("type") == "stream_start")
     card = frames[-1]
     assert app_client.post(f"/api/v1/runs/{run_id}/cancel").status_code == 202
-    _wait(lambda: not run_registry.active_for("main"))
+    _wait(lambda: not run_registry.active_for("main"), SOON_S)
     return card, _until_ack(window)
 
 

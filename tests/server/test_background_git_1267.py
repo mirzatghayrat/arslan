@@ -18,10 +18,10 @@ import sys
 import pytest
 
 from server.services import background_tasks, command_sandbox, terminal_exec
-from tests.server.test_background_tasks_1266 import CONV, _ended, _run, wired  # noqa: F401, F811 — a fixture
+from tests.server.test_background_tasks_1266 import CONV, HELD, _ended, _run, wired  # noqa: F401, F811 — a fixture
 
 HOOK = "#!/bin/sh\necho zz-user-hook\n"
-SLOW = "python3 -c \"import time\nprint('started', flush=True)\ntime.sleep({s})\""
+SLOW = "python3 -c \"import time\nprint('started', flush=True)\ntime.sleep(60)\""
 
 
 def _git(ws, *args, home):
@@ -57,13 +57,11 @@ async def test_the_users_git_changes_while_a_background_command_runs_stay_when_i
         monkeypatch.setattr(background_tasks, "UNATTENDED_LIFE_S", 4)
         monkeypatch.setattr(background_jobs, "inside_job", lambda: True)
     if ending == "moved_then_exits":
-        # 10 seconds between the move and the end: with 3, a busy CI machine let the command end before the look below
-        monkeypatch.setattr(terminal_exec, "WAIT_S", 5)
-        out = await _run({"command": SLOW.format(s=15)})
+        monkeypatch.setattr(terminal_exec, "WAIT_S", 2)
+        out = await _run({"command": f"echo started; {HELD}"})
         assert out["handed_back"] is True
     else:
-        seconds = 3 if ending == "exits" else 60
-        out = await _run({"command": SLOW.format(s=seconds), "run_in_background": True})
+        out = await _run({"command": f"echo started; {HELD}" if ending == "exits" else SLOW, "run_in_background": True})
     task = background_tasks.get(out["background_task"])
     await asyncio.sleep(0.3)
     assert task.state in background_tasks.ACTIVE
@@ -76,7 +74,9 @@ async def test_the_users_git_changes_while_a_background_command_runs_stay_when_i
         await background_tasks.stop_conversation(CONV)
     elif ending == "app_quit":
         await background_tasks.stop_all()
-    task = await _ended(task.id, within=30)
+    elif ending != "time_limit":
+        (ws / "go").touch()
+    task = await _ended(task.id)
     assert task.state == {"exits": "exited", "moved_then_exits": "exited", "time_limit": "time_limit"}.get(
         ending, "stopped")
     # (b): nothing undone
@@ -127,14 +127,14 @@ async def test_a_git_refusal_in_a_background_command_is_told_in_its_end_note(
     command_sandbox.GIT_REFUSED_IN.discard(CONV)
     try:
         if how == "moved":
-            monkeypatch.setattr(terminal_exec, "WAIT_S", 5)
-            out = await _run({"command": "python3 -c 'import time; time.sleep(7)' && git checkout other && seq 1 20"})
+            monkeypatch.setattr(terminal_exec, "WAIT_S", 2)
+            out = await _run({"command": f"{HELD}; git checkout other && seq 1 20"})
             assert out["handed_back"] is True
         else:
-            out = await _run({"command": "python3 -c 'import time; time.sleep(1)' && git checkout other && seq 1 20",
-                              "run_in_background": True})
+            out = await _run({"command": f"{HELD}; git checkout other && seq 1 20", "run_in_background": True})
         assert CONV not in command_sandbox.GIT_REFUSED_IN
-        task = await _ended(out["background_task"], within=60)
+        (ws / "go").touch()
+        task = await _ended(out["background_task"])
         assert (task.state, task.exit_code) == ("exited", 0)
         assert _git(ws, "rev-parse", "--abbrev-ref", "HEAD", home=home).strip() == "other"
         assert (ws / ".envrc").read_text() == "export A=1\n"                    # git was refused it

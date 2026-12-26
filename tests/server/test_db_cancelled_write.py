@@ -43,6 +43,7 @@ from server.db import session as db_session
 from server.db.models import Base
 from server.db.session import build_engine
 from server.services import permission_store
+from tests.server.conftest import SOON_S
 
 
 class _Gate:
@@ -134,11 +135,11 @@ async def test_a_write_cancelled_mid_select_frees_the_lock_at_once_without_gc(db
         await session.execute(text("INSERT INTO t (v) VALUES ('committed')"))
         await session.commit()
     await _cancel_inside_the_select(maker, gate)
-    assert await _lock_within(path, 0.5) == "free"
+    assert await _lock_within(path, SOON_S) == "free"
     assert engine.sync_engine.pool.checkedout() == 0
     # Another write goes through at once, and only the committed row is there.
     async with maker() as session:
-        await asyncio.wait_for(session.execute(text("INSERT INTO t (v) VALUES ('after')")), 1)
+        await asyncio.wait_for(session.execute(text("INSERT INTO t (v) VALUES ('after')")), SOON_S)
         await session.commit()
         rows = (await session.execute(text("SELECT v FROM t ORDER BY id"))).scalars().all()
     assert rows == ["committed", "after"]
@@ -150,10 +151,10 @@ async def test_a_second_cancel_while_the_statement_runs_still_frees_the_lock(db,
     cancelled, and nothing is left checked out for the garbage collector."""
     path, engine, maker, gate = db
     await _cancel_inside_the_select(maker, gate, cancels=2)
-    assert await _lock_within(path, 0.5) == "free"
+    assert await _lock_within(path, SOON_S) == "free"
     assert engine.sync_engine.pool.checkedout() == 0
     async with maker() as session:
-        await asyncio.wait_for(session.execute(text("INSERT INTO t (v) VALUES ('after')")), 1)
+        await asyncio.wait_for(session.execute(text("INSERT INTO t (v) VALUES ('after')")), SOON_S)
         await session.commit()
         assert (await session.execute(text("SELECT v FROM t"))).scalars().all() == ["after"]
 
@@ -186,7 +187,7 @@ async def test_a_commit_already_on_its_way_is_kept_when_its_task_is_cancelled(db
     gate.open.set()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, 5)
-    assert await _lock_within(path, 0.5) == "free"
+    assert await _lock_within(path, SOON_S) == "free"
     async with maker() as session:
         assert (await session.execute(text("SELECT v FROM t"))).scalars().all() == ["committing"]
 
@@ -205,7 +206,7 @@ async def test_no_connection_is_closed_twice(db, no_gc, monkeypatch, cancels):
 
     monkeypatch.setattr(aiosqlite.Connection, "stop", counting_stop)
     await _cancel_inside_the_select(maker, gate, cancels=cancels)
-    assert await _lock_within(path, 0.5) == "free"
+    assert await _lock_within(path, SOON_S) == "free"
     async with maker() as session:
         await session.execute(text("SELECT 1"))
     await engine.dispose()
@@ -268,7 +269,7 @@ async def test_the_pool_never_hands_out_a_cancelled_statements_snapshot(db, no_g
         await session.execute(text("INSERT INTO t (v) VALUES ('committed')"))
         await session.commit()
     await _cancelled_while_reading(maker, gate, engine, kind=kind, how=how)
-    assert await _lock_within(path, 0.5) == "free"
+    assert await _lock_within(path, SOON_S) == "free"
     con = sqlite3.connect(path)                          # another task commits meanwhile
     con.execute("INSERT INTO t (v) VALUES ('external')")
     con.commit()
@@ -277,7 +278,7 @@ async def test_the_pool_never_hands_out_a_cancelled_statements_snapshot(db, no_g
         async with maker() as session:
             seen = (await session.execute(text("SELECT v FROM t ORDER BY id"))).scalars().all()
             assert seen[:2] == ["committed", "external"], seen
-            await asyncio.wait_for(session.execute(text("INSERT INTO t (v) VALUES ('next')")), 2)
+            await asyncio.wait_for(session.execute(text("INSERT INTO t (v) VALUES ('next')")), SOON_S)
             await session.commit()
 
 

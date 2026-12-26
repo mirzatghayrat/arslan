@@ -15,6 +15,7 @@ from server.registry.tool import Offer
 from server.services import approvals, background_jobs, desktop_status, permissions, task_service
 from server.services import personal_context as pc
 from server.services import sub_sessions
+from tests.server.conftest import begun
 from tests.server.test_hands_0145 import browser  # noqa: F401 — the faked browser
 
 _CALLS = [lambda: hands_tools.BrowserClickExecutor().execute({"element": "Star", "ref": "e1"}),
@@ -227,9 +228,10 @@ async def test_a_card_that_waits_past_the_tools_time_limit_runs_nothing_later(br
 
 
 async def test_stop_while_a_card_waits_runs_nothing_later(browser, execution_db, ran):  # noqa: F811
-    release = asyncio.Event()
+    release, shown = asyncio.Event(), []
 
     async def never_answered(frame):
+        shown.append(frame)
         await release.wait()
         return {"approved": True, "scope": "once", "note": "", "by": "mac"}
     with permissions.asking_with(never_answered), pc.bind(pc.TaskMemoryContext(task_id="t", run_id="r",
@@ -237,7 +239,7 @@ async def test_stop_while_a_card_waits_runs_nothing_later(browser, execution_db,
         tasks = [asyncio.ensure_future(c) for c in (
             hands_tools.BrowserClickExecutor().execute({"element": "Star", "ref": "e1"}),
             hands_tools.MacRunShortcutExecutor().execute({"name": "Log water"}))]
-        await asyncio.sleep(0.05)
+        await begun(lambda: len(shown) == len(tasks), "the cards' wait")
         for task in tasks:
             task.cancel()
         for task in tasks:

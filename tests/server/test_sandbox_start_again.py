@@ -15,6 +15,7 @@ from server.orchestrator import command_gate, tool_loop
 from server.orchestrator.turn_state import ToolTurn
 from server.services import (background_tasks, checkpoints, command_confirm, command_sandbox, permission_store,
                              permissions, root_pin, run_registry, run_temp, settings_service, terminal_exec, workspace_paths)
+from tests.server.conftest import SOON_S
 from tests.server.test_s5a_permission_modes import _set
 
 CONV = "c-start"
@@ -22,7 +23,7 @@ SLOW = subprocess.TimeoutExpired("sandbox-exec", 10)
 NO_ANSWER = [SLOW, OSError(35, "too many processes"), -9]
 
 
-def _until(holds, seconds=5.0) -> bool:
+def _until(holds, seconds=30.0) -> bool:
     end = time.monotonic() + seconds
     while not holds() and time.monotonic() < end:
         time.sleep(0.005)
@@ -113,12 +114,12 @@ def test_an_error_is_a_no_until_a_later_test_starts_it(starts, code):
 
 def test_available_starts_nothing_and_waits_for_nothing(starts, monkeypatch):
     goes = threading.Event()
-    monkeypatch.setattr(command_sandbox, "_starts", lambda begun: goes.wait(5))
+    monkeypatch.setattr(command_sandbox, "_starts", lambda begun: goes.wait(60))
     assert command_sandbox.available() is True and command_sandbox._asking is None      # nobody asked: it doesn't either
     starts.ask(0)
     began = time.monotonic()
     assert command_sandbox.available() is True and command_sandbox.sure() is False      # while a test is under way
-    assert time.monotonic() - began < 1 and starts.calls == []
+    assert time.monotonic() - began < SOON_S and starts.calls == []
     goes.set()
     assert _until(command_sandbox.sure)
 
@@ -194,14 +195,14 @@ def test_an_answer_after_the_stop_counts_for_nothing(starts, monkeypatch):
     goes, ends = threading.Event(), threading.Event()
 
     def slow(begun):
-        goes.wait(5)
+        goes.wait(60)
         ends.set()
         return False
     monkeypatch.setattr(command_sandbox, "_starts", slow)
     starts.ask(SLOW)
     command_sandbox.stop_asking()
     goes.set()
-    assert ends.wait(5)
+    assert ends.wait(30)
     time.sleep(0.1)
     assert command_sandbox.available() is True and starts.told == []
 

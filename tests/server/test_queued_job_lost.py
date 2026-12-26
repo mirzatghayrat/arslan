@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import aiosqlite
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from server.db.companion_models import ConversationContext
 from server.db.models import CompanionTask, ProactiveItem, Run, TaskAttempt, TaskRevision
@@ -21,6 +21,7 @@ from server.services import (background_jobs, background_tasks, conversation_bus
                              personal_context, phone_reads, phone_stats, proactive_service, progress, run_registry, runtime_messages,
                              sub_sessions, task_context, task_service)
 from server.services.task_repository import TaskRepository
+from tests.server.conftest import SOON_S, begun
 from tests.server.test_proactive_service import cand, found, ingest
 from tests.server.test_s64_0_outside_content_gaps import memory  # noqa: F401  (the fixture)
 from tests.server.test_sub4_report import _Model, _steps, _wait, runs  # noqa: F401  (the fixture)
@@ -257,8 +258,11 @@ async def test_a_second_stop_as_the_database_connection_closes_hangs_nothing(run
     monkeypatch.setattr(aiosqlite.Connection, "stop", closing)
     lock = sqlite3.connect(runs.kw["bind"].url.database, isolation_level=None)
     lock.execute("BEGIN IMMEDIATE")                                             # so the row's write is on its way
+    writes = []
+    event.listen(runs.kw["bind"].sync_engine, "before_cursor_execute",
+                 lambda *args: writes.append(args[2]) if args[2].startswith(("INSERT", "UPDATE")) else None)
     job = await background_jobs.start(CHAT, GOAL, [], outside_seen=False)
-    await asyncio.sleep(0.1)
+    await begun(lambda: writes, "the row's write")
     assert background_jobs._line.locked() and background_jobs.stop(CHAT, job.job_id)
     await asyncio.sleep(0.1)
     lock.close()
@@ -272,8 +276,10 @@ async def test_a_second_stop_as_the_database_connection_closes_hangs_nothing(run
 async def test_a_stop_counts_again_after_a_second(runs, monkeypatch):  # noqa: F811
     """Should the first one have been lost."""
     clock, lost = SimpleNamespace(monotonic=lambda: clock.now, time=time.time, now=5.0), []
+    waits = []
 
     async def deaf(*args):
+        waits.append(True)
         while len(lost) < 3:
             try:
                 await asyncio.sleep(60)
@@ -283,7 +289,7 @@ async def test_a_stop_counts_again_after_a_second(runs, monkeypatch):  # noqa: F
     monkeypatch.setattr(background_jobs, "time", clock)
     monkeypatch.setattr(task_service, "record_waiting", deaf)
     job = await background_jobs.start(CHAT, GOAL, [], outside_seen=False)
-    await asyncio.sleep(0.01)
+    await begun(lambda: waits, "the job")
     for clock.now in (5.0, 5.9, 6.1, 6.9, 7.2):
         assert background_jobs.stop(CHAT, job.job_id)
         await asyncio.sleep(0.01)
@@ -303,7 +309,7 @@ async def test_a_stop_does_not_wait_for_a_database_another_program_holds_and_its
     monkeypatch.setattr(TaskRepository, "drop_waiting", held)
     job = await _waits(await _by_the_tool())
     assert background_jobs.stop(CHAT, job.job_id)
-    done, _ = await asyncio.wait({job.task}, timeout=2)
+    done, _ = await asyncio.wait({job.task}, timeout=SOON_S)
     free.set()
     assert done and job.outcome == "stopped"
     await asyncio.gather(*task_service._KEPT, return_exceptions=True)

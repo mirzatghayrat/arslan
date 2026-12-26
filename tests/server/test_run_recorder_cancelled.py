@@ -6,13 +6,14 @@ evolution corpus)."""
 import asyncio
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from arslan.llm import usage_sink
 from server.db import session as db_session
 from server.db.models import Base, Run, RunStep
 from server.services import run_recorder
+from tests.server.conftest import begun
 
 
 @pytest.fixture(autouse=True)
@@ -205,10 +206,13 @@ async def test_a_cancel_during_the_final_write_waits_for_it(tmp_path, monkeypatc
 
     blocker = sqlite3.connect(path, timeout=0)
     blocker.execute("BEGIN IMMEDIATE")              # holds the write lock
+    writes = []
+    event.listen(engine.sync_engine, "before_cursor_execute",
+                 lambda *args: writes.append(args[2]) if args[2].startswith(("INSERT", "UPDATE")) else None)
     try:
         with usage_sink.collecting():
             task = asyncio.create_task(rec.finalize(summary_message_id=None, full_output="done"))
-        await asyncio.sleep(0.3)                    # finalize now waits on the lock, in the driver
+        await begun(lambda: writes, "the final write")      # finalize now waits on the lock, in the driver
         assert not task.done()
         task.cancel()
         await asyncio.sleep(0.1)

@@ -189,7 +189,7 @@ async def test_an_open_that_was_overtaken_is_not_recorded_as_an_error(db, monkey
         return SimpleNamespace(), SimpleNamespace(aclose=closed)
     monkeypatch.setattr(session.manager, "_open_session", slow_open)
     task = asyncio.create_task(discovery.connect_and_discover(1))
-    await asyncio.wait_for(opening.wait(), 5)
+    await asyncio.wait_for(opening.wait(), 30)
     await session.manager.drop(1)                 # supersedes the open that is still running
     release.set()
     with pytest.raises(session.NotStarted):
@@ -238,7 +238,7 @@ def _watch_writes(monkeypatch):
         seen["now"] += 1
         seen["most"] = max(seen["most"], seen["now"])
         try:
-            deadline = asyncio.get_running_loop().time() + 5
+            deadline = asyncio.get_running_loop().time() + 30
             while seen["meet"] and seen["now"] < seen["meet"] and asyncio.get_running_loop().time() < deadline:
                 await asyncio.sleep(0.01)
             await asyncio.sleep(0.02)

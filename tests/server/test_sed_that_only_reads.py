@@ -162,9 +162,9 @@ async def test_through_the_gate_the_line_runs_with_no_card(line, monkeypatch, tm
     ("p", " "), ("", "p ; "), ("", "p;"), ("", "s/[^a]/[^b]/;")])
 def test_a_script_that_fails_at_its_end_takes_no_time(start, again, end):
     script = start + again * ((990 - len(start)) // len(again)) + end
-    began = time.perf_counter()
+    began = time.thread_time()
     assert not terminal_policy._sed_only_reads((script, "f"))
-    assert time.perf_counter() - began < 1
+    assert time.thread_time() - began < 1
 
 
 def _corpus() -> list[str]:

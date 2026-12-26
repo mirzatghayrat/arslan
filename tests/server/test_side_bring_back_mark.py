@@ -374,7 +374,7 @@ def test_sent_while_a_turn_runs_it_never_steers_it_and_runs_as_its_own_turn(ws_c
     with ws_client.websocket_connect(f"/ws/arslan/{cid}") as ws:
         ws.receive_json()
         ws.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
-        assert tool.started.wait(5)
+        assert tool.started.wait(30)
         ws.send_json({"type": "user_message", "content": QUOTE, "from_side_chat": side})
         before = _collect_until(ws, "queued")
         tool.release.set()

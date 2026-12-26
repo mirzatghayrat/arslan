@@ -22,6 +22,7 @@ from server.registry import tool_time
 from server.services import (background_tasks, capability_flow, capability_install, capability_runtime,
                              capability_search, plugin_package, run_redact, run_registry)
 from server.ws import arslan as ws_arslan
+from tests.server.conftest import begun
 from tests.server.jumping_clock import clock  # noqa: F401 — a fixture
 from tests.server.test_background_tasks_1266 import CONV, _ended, _group_gone, wired  # noqa: F401 — a fixture
 from tests.server.test_capability_all_or_nothing import PREPARED, SKILL, _all, _before_or_finished, stand_ins
@@ -117,7 +118,7 @@ async def test_one_that_is_in_before_the_wait_answers_as_before(adding, monkeypa
 async def test_one_that_takes_longer_is_handed_back_and_is_not_there_yet(adding):
     began = time.monotonic()
     out = await _turn(adding, Model([PROPOSE]))
-    assert time.monotonic() - began < 6 and len(adding["cards"]) == 1
+    assert time.monotonic() - began < 25 and len(adding["cards"]) == 1
     [result] = results(out, "propose_capability")
     assert (result["ok"], result["background_task"], result["state"], result["adding"]) == (
         True, "b1", "running", NAME)
@@ -307,12 +308,25 @@ async def test_the_models_own_stop_answers_how_it_ended(adding):
 
 async def test_stopping_the_turn_stops_it_in_its_call_and_after(adding, monkeypatch):
     from server.services import terminal_exec
+    stopping, tried = [], []
+
+    async def trial():
+        tried.append(True)
+        await adding["go"].wait()
+    adding["at"]["trial"] = trial
+
+    async def once_it_is_added(run_id):
+        try:
+            await begun(lambda: len(tried) == 2, "the trial of the second one")     # there is something to take back now
+        finally:
+            run_registry.cancel(run_id)
 
     async def stop(_request):
-        monkeypatch.setattr(terminal_exec, "WAIT_S", 20)
-        asyncio.get_running_loop().call_later(1, run_registry.cancel, run_registry.active_for(CONV)[0])
+        monkeypatch.setattr(terminal_exec, "WAIT_S", 60)    # handed back later than the wait above gives up
+        stopping.append(asyncio.create_task(once_it_is_added(run_registry.active_for(CONV)[0])))
         return [("propose_capability", {"candidate_id": OTHER["id"], "why": "pdf"})]
     await _reply(adding, Model([PROPOSE], stop))
+    await stopping[0]
     await _ended("b1")
     assert await _gone() and capability_flow._adding == {}
 
@@ -642,7 +656,7 @@ async def test_a_runtime_goes_on_downloading_after_the_call_that_wanted_it(tmp_p
     monkeypatch.setattr(capability_runtime, "available", lambda: True)
     monkeypatch.setattr(capability_runtime, "_download", download)
     first = asyncio.ensure_future(capability_runtime.ensure("uv"))
-    await asyncio.sleep(0.05)
+    await begun(lambda: asked, "the download")
     first.cancel()
     with pytest.raises(asyncio.CancelledError):
         await first

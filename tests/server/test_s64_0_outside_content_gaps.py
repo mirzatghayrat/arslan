@@ -153,7 +153,7 @@ async def _notes_say(db) -> list[str]:
         return list((await session.scalars(select(MemoryRevision.origin))).all())
 
 
-async def _wait(predicate, seconds=5.0):
+async def _wait(predicate, seconds=30.0):
     deadline = asyncio.get_running_loop().time() + seconds
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:

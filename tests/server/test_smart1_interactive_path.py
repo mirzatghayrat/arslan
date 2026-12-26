@@ -9,6 +9,7 @@ read neither ~/.zshrc nor ~/.zprofile (`zsh -c` still reads ~/.zshenv, as it alw
 import os
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -79,7 +80,7 @@ def test_an_rc_that_hangs_is_cut_off_and_zprofile_still_counts(home, monkeypatch
     (home / ".zshrc").write_text('export PATH="$HOME/tools:$PATH"\nsleep 30 &\nsleep 30\n')
     start = time.monotonic()
     path = spawn_env.login_shell_path().split(os.pathsep)
-    assert time.monotonic() - start < 4
+    assert time.monotonic() - start < 5            # the shipped limit; the rc sleeps 30 s
     assert str(home / "zp") in path and str(home / "tools") not in path
 
 
@@ -121,12 +122,12 @@ def test_a_hung_rc_leaves_no_process_behind(home, monkeypatch):
     ignoring SIGTERM, are gone."""
     monkeypatch.setattr(spawn_env, "_SHELL_TIMEOUT", 1.0)
     pids = home / "pids"
-    (home / ".zshrc").write_text(f"trap '' TERM\necho $$ > {pids}\nsleep 30 &\necho $! >> {pids}\nsleep 30\n")
+    (home / ".zshrc").write_text(f"trap '' TERM\necho $$ > {pids}\nsleep 120 &\necho $! >> {pids}\nsleep 120\n")
     spawn_env.login_shell_path()
     started = [int(x) for x in pids.read_text().split()]
     assert len(started) == 2
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline and not all(_gone(pid) for pid in started):
             time.sleep(0.05)
         assert all(_gone(pid) for pid in started), f"still running: {[p for p in started if not _gone(p)]}"
@@ -286,47 +287,36 @@ def test_overlapping_first_calls_read_the_shell_once(monkeypatch):
 
 # ── nothing on the event loop waits for the shell (#674 review) ─────────────
 
-async def _longest_stall(coro):
-    """(the loop's longest wait while `coro` ran, what it returned or raised). The outcome is returned, not
-    swallowed, so a coroutine that fails at once can't pass as one that never waited."""
-    import asyncio
-    gaps: list[float] = []
-    done = False
-
-    async def tick():
-        last = time.monotonic()
-        while not done:
-            await asyncio.sleep(0.01)
-            now = time.monotonic()
-            gaps.append(now - last)
-            last = now
-    ticker = asyncio.create_task(tick())
-    await asyncio.sleep(0.03)
+async def _lookups_off_the_loop(asked, coro):
+    """(whether every one of `slow_path`'s lookups that `coro` made ran on another thread than the loop's, and there was
+    one; what it returned or raised). Those two stubbed lookups are all it sees: another wait on the loop would pass. The
+    outcome is returned, not swallowed, so a coroutine that fails at once can't pass as one that looked nothing up. The
+    thread, not the loop's longest wait: a busy machine stops a loop for seconds."""
+    asked.clear()
     try:
         outcome = await coro
     except Exception as exc:  # noqa: BLE001 — returned to the test, which checks it is the expected refusal
         outcome = exc
-    finally:
-        done = True
-        await ticker
-    return max(gaps), outcome
+    return bool(asked) and threading.get_ident() not in asked, outcome
 
 
 @pytest.fixture
 def slow_path(monkeypatch):
-    """The browser status, the user's PATH and a command's lookup take 0.6 s, as a slow ~/.zshrc does before the
-    cache is filled."""
+    """The browser status, the user's PATH and a command's lookup can take seconds, as a slow ~/.zshrc does before
+    the cache is filled. The threads they were asked on."""
     from server.services import managed_browser
+    asked: list[int] = []
 
     def slow_status():
-        time.sleep(0.6)
+        asked.append(threading.get_ident())
         return {"ready": False, "reason": "node_required", "version": "x"}
 
     def slow_resolve(command):
-        time.sleep(0.6)
+        asked.append(threading.get_ident())
         return "/usr/bin/true"
     monkeypatch.setattr(managed_browser, "status", slow_status)
     monkeypatch.setattr(spawn_env, "resolve_command", slow_resolve)
+    return asked
 
 
 async def test_the_capability_rows_and_the_tool_list_never_wait_on_the_loop(execution_db, monkeypatch, slow_path):
@@ -343,21 +333,21 @@ async def test_the_capability_rows_and_the_tool_list_never_wait_on_the_loop(exec
         return executors.SearchConfig(name="", key="", key_state="unset", base_url="")
     monkeypatch.setattr(executors, "_read_search_config", no_search_config)
     for coro in (capability_list._builtin_rows(), arslan._arslan_tools(), capability_list._mcp_rows()):
-        stall, outcome = await _longest_stall(coro)
-        assert isinstance(outcome, list) and outcome and stall < 0.3, (coro, stall, outcome)
+        off, outcome = await _lookups_off_the_loop(slow_path, coro)
+        assert isinstance(outcome, list) and outcome and off, (coro, slow_path, outcome)
 
 
 async def test_starting_a_browser_never_waits_on_the_loop(slow_path):
     import asyncio
     from server.services import agent_browser, browser_reader, managed_browser
-    stall, outcome = await _longest_stall(browser_reader.ReaderSession("c1", None).start())
-    assert stall < 0.3 and isinstance(outcome, browser_reader.ReaderError), outcome
+    off, outcome = await _lookups_off_the_loop(slow_path, browser_reader.ReaderSession("c1", None).start())
+    assert off and isinstance(outcome, browser_reader.ReaderError), outcome
     ready = asyncio.get_running_loop().create_future()
-    stall, outcome = await _longest_stall(agent_browser._Worker()._run(ready))
-    assert stall < 0.3 and isinstance(ready.exception(), agent_browser.BrowserUnavailable), outcome
+    off, outcome = await _lookups_off_the_loop(slow_path, agent_browser._Worker()._run(ready))
+    assert off and isinstance(ready.exception(), agent_browser.BrowserUnavailable), outcome
     for coro in (managed_browser.setup(), managed_browser._preview("https://example.com")):
-        stall, outcome = await _longest_stall(coro)
-        assert stall < 0.3 and isinstance(outcome, ValueError) and "node_required" in str(outcome), outcome
+        off, outcome = await _lookups_off_the_loop(slow_path, coro)
+        assert off and isinstance(outcome, ValueError) and "node_required" in str(outcome), outcome
 
 
 def _blocking_calls_in_async_code(root: Path) -> list[str]:

@@ -89,7 +89,7 @@ def _read(client, statement) -> list:
     return client.portal.call(read)
 
 
-def _until(ready, seconds: float = 8.0):
+def _until(ready, seconds: float = 30.0):
     deadline = time.monotonic() + seconds
     while not (found := ready()) and time.monotonic() < deadline:
         time.sleep(0.02)
@@ -307,7 +307,7 @@ def test_a_file_waits_for_a_turn_of_its_own(app_client, monkeypatch, source):
     with app_client.websocket_connect("/ws/arslan/p") as ws:
         ws.receive_json()
         ws.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
-        assert tool.started.wait(5)
+        assert tool.started.wait(30)
         ws.send_json({"type": "user_message", "source": source, "content": _with_file("and this", "a.pdf")})
         _collect_until(ws, "queued")
         assert not steering.waiting("p")
@@ -627,7 +627,7 @@ def test_each_way_a_message_comes_in_its_task_finds_it(app_client, monkeypatch):
     with app_client.websocket_connect("/ws/arslan/p") as ws:
         ws.receive_json()
         ws.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
-        assert tool.started.wait(5)
+        assert tool.started.wait(30)
         ws.send_json({"type": "user_message", "content": "and this"})
         assert _until(lambda: steering.waiting("p"))
         ws.send_json({"type": "user_message", "source": "phone", "content": waits[0]})

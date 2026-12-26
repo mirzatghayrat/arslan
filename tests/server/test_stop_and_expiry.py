@@ -4,11 +4,13 @@
 import asyncio
 import random
 import subprocess
+import time
 
 import pytest
 
 from server.orchestrator import tool_gates
 from server.services import approvals, run_registry, terminal_exec
+from tests.server.conftest import SOON_S, begun
 
 
 def _sleeps(tag: str) -> int:
@@ -18,19 +20,22 @@ def _sleeps(tag: str) -> int:
 
 
 async def test_a_stopped_command_stops_with_its_children(tmp_path):
-    tag = f"{30 + random.random():.6f}"
+    tag, started = f"{30 + random.random():.6f}", []
+    terminal_exec.ON_SPAWN.set(lambda pid, *_how: started.append(pid))      # this test's own context
     task = asyncio.create_task(terminal_exec.run(f"sleep {tag} & sleep {tag}; wait", cwd=tmp_path))
-    for _ in range(60):
+    for _ in range(600):
         await asyncio.sleep(0.05)
         if _sleeps(tag) == 2:
             break
     assert _sleeps(tag) == 2
     # Stopped while the command runs, not while it is being started (asyncio cleans that up itself).
-    await asyncio.sleep(0.2)
+    await begun(lambda: started, "the command")
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    await asyncio.sleep(0.3)
+    until = time.monotonic() + SOON_S
+    while _sleeps(tag) and time.monotonic() < until:
+        await asyncio.sleep(0.05)
     assert _sleeps(tag) == 0, "nothing of it is left running"
 
 

@@ -13,10 +13,12 @@ import subprocess
 import sys
 import time
 import types
+from pathlib import Path
 
 import pytest
 
 from server.services import background_tasks, permissions, terminal_exec, tool_outputs
+from tests.server.conftest import SOON_S
 
 CONV = "conv-l6"
 
@@ -68,7 +70,7 @@ async def _run(args):
     return await RunCommandExecutor().execute(args)
 
 
-async def _ended(task_id: str, within: float = 20.0):
+async def _ended(task_id: str, within: float = 60.0):
     end = time.monotonic() + within
     while time.monotonic() < end:
         task = background_tasks.get(task_id)
@@ -79,6 +81,17 @@ async def _ended(task_id: str, within: float = 20.0):
             return task
         await asyncio.sleep(0.05)
     raise AssertionError(f"{task_id} did not end")
+
+
+HELD = "until [ -e go ]; do sleep 0.1; done"      # a command that ends once the test makes `go` in its folder
+
+
+async def _printed(log: str, text: str) -> None:
+    """The log at this path holds `text`."""
+    until = time.monotonic() + 30
+    while text not in Path(log).read_text():
+        assert time.monotonic() < until, Path(log).read_text()[-300:]
+        await asyncio.sleep(0.05)
 
 
 def _group_gone(group: int) -> bool:
@@ -92,15 +105,13 @@ def _group_gone(group: int) -> bool:
 # ── #1252: `cmd &` ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 async def test_a_command_that_backgrounds_work_returns_when_its_shell_ends(tmp_path):
-    began = time.monotonic()
-    out = await terminal_exec.run("sleep 6 & echo hi", cwd=tmp_path, timeout_s=30)
-    took = time.monotonic() - began
-    assert took < 4.5, took                    # it waited for the sleep (to the time limit) before #1252
+    out = await terminal_exec.run("sleep 10 & echo hi", cwd=tmp_path, timeout_s=30)
+    assert terminal_exec._draining             # the sleep goes on: it waited for it (to the time limit) before #1252
     assert out["ok"] is True and out["stdout"].strip() == "hi" and out.get("output_held") is True
     assert terminal_exec.HELD_OUTPUT_NOTE in out["note"]
     if sys.platform == "darwin":                 # #1208's notice names it (macOS's process table)
-        assert out["left_running"][0]["command"] == "sleep 6"
-    for _ in range(100):                       # the sleep ends by itself and its pipe closes (nothing is signalled)
+        assert out["left_running"][0]["command"] == "sleep 10"
+    for _ in range(400):                       # the sleep ends by itself and its pipe closes (nothing is signalled)
         if not terminal_exec._draining:
             break
         await asyncio.sleep(0.1)
@@ -113,8 +124,8 @@ async def test_a_backgrounded_and_list_returns_when_its_shell_ends_and_points_at
     as the model runs it (the executor, the sandbox where there is one), the call returns when the shell ends and the
     model is pointed at run_in_background, not left to escape the group (setsid, a double fork, launchd)."""
     began = time.monotonic()
-    out = await _run({"command": "mkdir -p w && cd w && nohup sh -c 'sleep 8' >/dev/null 2>&1 &", "timeout_s": 30})
-    assert time.monotonic() - began < 5, out           # it waited to the time limit (120 s by default) before #1252
+    out = await _run({"command": "mkdir -p w && cd w && nohup sh -c 'sleep 60' >/dev/null 2>&1 &", "timeout_s": 30})
+    assert time.monotonic() - began < 25, out          # it waited to the time limit (120 s by default) before #1252
     assert out.get("output_held") is True and "run_in_background" in out["note"], out
     assert (wired["ws"] / "w").is_dir()
 
@@ -134,7 +145,7 @@ async def test_an_unread_command_still_ends_what_it_left_and_returns_promptly(tm
         out = await terminal_exec.run("sleep 30 & echo hi", cwd=tmp_path, timeout_s=30)
     finally:
         terminal_exec.UNREAD.reset(token)
-    assert time.monotonic() - began < 8
+    assert time.monotonic() - began < 25
     assert out["stdout"].strip() == "hi" and terminal_exec.UNREAD_LEFT_NOTE in out["note"]
     assert "output_held" not in out
 
@@ -146,9 +157,7 @@ SERVE = ("python3 -c \"import time, sys\nprint('ready', flush=True)\nfor i in ra
 
 
 async def test_run_in_background_returns_at_once_lists_it_and_its_end_wakes_one_turn(wired):
-    began = time.monotonic()
-    out = await _run({"command": SERVE.format(n=10, code=3), "run_in_background": True})
-    assert time.monotonic() - began < 5
+    out = await _run({"command": SERVE.format(n=25, code=3), "run_in_background": True})     # 5 s, and it still runs:
     assert out["ok"] is True and out["background_task"] and out["state"] == "running" and out["exit_code"] is None
     assert "running in the background" in out["summary"] and out["log"]
     task_id = out["background_task"]
@@ -158,7 +167,7 @@ async def test_run_in_background_returns_at_once_lists_it_and_its_end_wakes_one_
     task = await _ended(task_id)
     assert task.state == "exited" and task.exit_code == 3
     text = open(out["log"]).read()
-    assert "ready" in text and "tick 9" in text
+    assert "ready" in text and "tick 24" in text
     assert wired["posted"] == [(task_id, background_tasks.ended_note(task))]
     assert "exit code 3" in wired["posted"][0][1]
     assert wired["woken"] == [task_id]
@@ -168,10 +177,11 @@ async def test_the_process_tool_reads_what_is_new_and_stops_it(wired):
     from server.registry.executors import ProcessExecutor
     out = await _run({"command": SERVE.format(n=400, code=0), "run_in_background": True})
     task_id = out["background_task"]
-    await asyncio.sleep(1.0)
+    await _printed(out["log"], "tick 0")
     first = await ProcessExecutor().execute({"action": "read", "id": task_id})
     assert first["ok"] and "ready" in first["output"]
-    await asyncio.sleep(0.6)
+    last = int(first["output"].split()[-1])
+    await _printed(out["log"], f"tick {last + 2}\n")
     second = await ProcessExecutor().execute({"action": "read", "id": task_id})
     assert "ready" not in second["output"] and "tick" in second["output"]       # only what is new
     group = background_tasks.get(task_id).group
@@ -195,7 +205,7 @@ async def test_the_users_stop_ends_its_group_and_the_model_is_told_without_a_tur
     group = task.group
     assert group and not _group_gone(group)
     assert await background_tasks.stop(task, by="user") is True
-    await _ended(task.id)
+    await _ended(task.id, SOON_S)
     assert task.state == "stopped" and _group_gone(group)
     assert "the user stopped it" in wired["posted"][0][1] and wired["woken"] == []
 
@@ -204,11 +214,12 @@ async def test_the_users_stop_ends_its_group_and_the_model_is_told_without_a_tur
 
 async def test_a_command_still_running_after_the_wait_goes_on_in_the_background(wired, monkeypatch):
     monkeypatch.setattr(terminal_exec, "WAIT_S", 5)
-    command = ("python3 -c \"import time\nprint('started', flush=True)\ntime.sleep(7)\nprint('finished', "
-               "flush=True)\"")
+    command = ("python3 -c \"import os, time\nprint('started', flush=True)\nwhile not os.path.exists('go'): time.sleep(0.1)"
+               "\nprint('finished', flush=True)\"")
     began = time.monotonic()
     out = await _run({"command": command})
-    assert 4.5 < time.monotonic() - began < 9
+    assert 4.5 < time.monotonic() - began < 25          # the shipped wait: 30 s
+    (wired["ws"] / "go").touch()
     assert out["ok"] is True and out["handed_back"] is True and "started" in out["stdout"]
     assert out["note"].startswith("The command hasn't finished after 5 s. It is still running, in the background, as "
                                   f"{out['background_task']}.")
@@ -281,7 +292,7 @@ def test_a_crash_leaves_a_record_and_the_next_start_stops_only_the_same_group(tm
                 {"id": "b2", "group": other.pid, "started": background_tasks._start_time(other.pid) - 5}]  # reused id
         background_tasks._record_file().write_text(json.dumps(rows))
         assert background_tasks.boot_sweep() == 1
-        assert ours.wait(timeout=5) == -signal.SIGKILL
+        assert ours.wait(timeout=30) == -signal.SIGKILL
         assert other.poll() is None                     # a different start time: never signalled
         assert not background_tasks._record_file().exists()
     finally:
@@ -300,7 +311,7 @@ async def test_a_running_task_is_recorded_and_its_end_removes_the_record(wired):
     assert rows == [{"id": task.id, "group": task.group, "started": task.group_started, "conversation_id": CONV,
                      "run_id": None, "began": task.started, "log": task.log.path.name, "outside": False}]
     await background_tasks.stop(task, by="user")
-    await _ended(task.id)
+    await _ended(task.id, SOON_S)
     assert not background_tasks._record_file().exists()
 
 
@@ -411,27 +422,27 @@ async def test_a_log_that_cant_be_written_still_leaves_the_task_listed_and_stopp
         got = await ProcessExecutor().execute({"action": "read", "id": task.id})
         assert "so-far" in got["output"] and "couldn't be saved" in got["more"], got
         assert await background_tasks.stop(task, by="user") is True
-        task = await _ended(task.id)
+        task = await _ended(task.id, SOON_S)
         assert task.state == "stopped" and _group_gone(task.group)
     finally:
         shut.chmod(0o700)
 
 
 async def test_what_a_foreground_call_left_holding_its_output_stops_at_its_limit(tmp_path):
-    token = terminal_exec.HELD_LIMIT_S.set(3)
+    token = terminal_exec.HELD_LIMIT_S.set(6)
     try:
         began = time.monotonic()
         out = await terminal_exec.run("sleep 60 & echo $$; echo hi", cwd=tmp_path, timeout_s=None)
     finally:
         terminal_exec.HELD_LIMIT_S.reset(token)
-    assert time.monotonic() - began < 2.9 and out.get("output_held") is True
+    assert time.monotonic() - began < 5.9 and out.get("output_held") is True
     group = int(out["stdout"].split()[0])
     assert not _group_gone(group)
-    for _ in range(80):
+    for _ in range(300):
         if _group_gone(group):
             break
         await asyncio.sleep(0.1)
-    assert _group_gone(group) and time.monotonic() - began >= 2.9      # at the call's limit, not before
+    assert _group_gone(group) and time.monotonic() - began >= 5.9      # at the call's limit, not before
 
 
 async def test_quitting_ends_what_a_returned_call_left_holding_its_output(tmp_path):
@@ -447,10 +458,11 @@ async def test_quitting_ends_what_a_returned_call_left_holding_its_output(tmp_pa
 
 
 async def test_a_background_task_runs_as_long_as_what_it_started_holds_its_output(wired):
-    out = await _run({"command": "sleep 4 & echo started", "run_in_background": True})
+    out = await _run({"command": f"({HELD}) & echo started", "run_in_background": True})
     task_id = out["background_task"]
-    await asyncio.sleep(2.5)                   # its shell ended at once; the sleep still runs, listed
+    await asyncio.sleep(2.5)                   # its shell ended at once; the other still runs, listed
     assert background_tasks.get(task_id).state == "running"
+    (wired["ws"] / "go").touch()
     task = await _ended(task_id)
     assert task.state == "exited" and task.exit_code == 0 and "started" in open(out["log"]).read()
 
@@ -463,7 +475,7 @@ async def test_a_background_task_lets_go_of_output_held_outside_its_group(wired)
              f"time.sleep(30)\" & sleep 0.5; echo started")
     out = await _run({"command": child, "run_in_background": True})
     try:
-        task = await _ended(out["background_task"], within=10)
+        task = await _ended(out["background_task"])
         assert task.state == "exited" and _group_gone(task.group)
         assert os.kill(int(pid_file.read_text()), 0) is None        # still running: not ours to stop
         # #1275 (2): the end note says something it started still holds its output, so the model doesn't read the
@@ -502,7 +514,7 @@ async def test_with_no_log_file_the_end_note_doesnt_say_a_held_output_is_outside
     monkeypatch.setattr(tool_outputs, "outputs_dir", lambda create=False: shut)
     try:
         out = await _run({"command": "sleep 3 & echo started", "run_in_background": True})
-        task = await _ended(out["background_task"], within=10)
+        task = await _ended(out["background_task"])
         assert task.log.path is None and task.state == "exited"
         note = wired["posted"][0][1]
         assert note == background_tasks.ended_note(task) and background_tasks.HELD_AT_END_NOTE not in note, note

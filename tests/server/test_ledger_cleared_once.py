@@ -89,7 +89,7 @@ async def test_only_rows_recorded_before_the_start_are_looked_at(ledger, monkeyp
         await real(newest)
     monkeypatch.setattr(ledger_clearing, "_clear", held)
     await ledger_clearing.start()
-    await within(begun.wait(), 5)
+    await within(begun.wait(), 30)
     await _put(ledger, "deleted")
     go_on.set()
     await within(ledger_clearing._work, 10)
@@ -110,7 +110,7 @@ async def test_ended_in_the_middle_nothing_is_gone_and_the_next_start_does_it(le
     with monkeypatch.context() as patch:
         patch.setattr(AsyncSession, "commit", commit)
         await ledger_clearing.start()
-        await within(at_commit.wait(), 5)
+        await within(at_commit.wait(), 30)
         await ledger_clearing.stop()
     async with ledger.db_maker() as db:
         assert await db.get(Setting, ledger_clearing.DONE) is None

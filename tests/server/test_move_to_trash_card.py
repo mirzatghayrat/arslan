@@ -3,6 +3,7 @@ Through the tool loop, the real gate, `permissions.decide` and the real executor
 import asyncio
 import json
 import os
+import threading
 import time
 import types
 from pathlib import Path
@@ -305,17 +306,31 @@ async def test_a_disk_that_doesnt_answer_opens_no_card_and_says_so(top, home, mo
 
 
 async def test_one_that_stops_answering_after_the_yes_is_left_and_never_moves_later(top, home, monkeypatch):  # noqa: F811
-    real = move_to_trash._again
+    real, take, answers, began, judged = move_to_trash._again, move_to_trash._take, threading.Event(), [], threading.Event()
 
-    def stuck(item, *args):
-        time.sleep(0.5 * (item.path.name == "b.zip"))
-        return real(item, *args)
+    def stuck(item, shown, work, started, count):
+        began.append(started)
+        if item.path.name != "b.zip":
+            return real(item, shown, work, started, count)
+        answers.wait(60)
+        try:
+            return real(item, shown, work, started, count)
+        finally:
+            judged.set()
+
+    async def out_of_time(*args):
+        moved = await take(*args)                          # the time runs out in the second, however long the first took
+        spent = time.monotonic() - began[0]
+        monkeypatch.setattr(move_to_trash, "STOP_AFTER_S", spent + 1.0)
+        monkeypatch.setattr(move_to_trash, "ANSWER_AFTER_S", spent + 1.1)
+        return moved
     monkeypatch.setattr(move_to_trash, "_again", stuck)
-    monkeypatch.setattr(move_to_trash, "STOP_AFTER_S", 0.3)
-    monkeypatch.setattr(move_to_trash, "ANSWER_AFTER_S", 0.4)
+    monkeypatch.setattr(move_to_trash, "_take", out_of_time)
     out = await _ask(Window(), *(put(home / "Downloads" / name) for name in ("a.zip", "b.zip", "c.zip")))
     assert results(out) == ["moved", "not moved", "not tried"] and "didn't answer in time" in out["items"][1]["why"]
-    await asyncio.sleep(0.7)
+    answers.set()
+    assert await asyncio.to_thread(judged.wait, 30)
+    await asyncio.sleep(0.2)
     assert trash(home) == ["a.zip"]
 
 

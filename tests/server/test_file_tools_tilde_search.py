@@ -348,7 +348,7 @@ async def test_an_unusable_glob_is_a_readable_refusal(env):
 
 def test_a_pathological_glob_on_a_long_name_is_quick():
     import time
-    start = time.monotonic()
+    start = time.thread_time()
     assert file_tools._glob_ok(["*a*a*a*a*a*a*a*a*b"], "a" * 60) is False
     assert file_tools._glob_ok(["x/**/*a*a*a*a*a*a*a*a*b"], "x/" + "/".join(["a" * 60] * 4)) is False
-    assert time.monotonic() - start < 1.0
+    assert time.thread_time() - start < 1.0

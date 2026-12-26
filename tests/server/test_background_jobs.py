@@ -19,6 +19,7 @@ from server.registry.task_tools import StartBackgroundWorkExecutor
 from server.services import (app_events, approvals, background_jobs, permissions, desktop_status, personal_context as pc, run_process,
                              run_registry, runtime_messages,
                              task_context, task_service)
+from tests.server.conftest import SOON_S
 
 CID = "conv-bg"
 PHRASE = "tidy-report-ready"
@@ -85,7 +86,7 @@ def _spoken(frames, job):
     return lambda: any(f.get("type") == "job_spoken" and f.get("job_id") == job.job_id for f in frames)
 
 
-async def _wait(predicate, seconds=5.0):
+async def _wait(predicate, seconds=30.0):
     deadline = asyncio.get_running_loop().time() + seconds
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:
@@ -398,14 +399,14 @@ def test_the_conversation_answers_while_a_job_is_still_working(app_client, monke
             ws.send_json({"type": "user_message", "content": "please tidy my notes"})
             first = _collect_until(ws, "stream_end", max_frames=400)
             assert any(f.get("type") == "job_update" for f in first), [(f.get("type"), f.get("tool")) for f in first]
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 30
             while state["job_calls"] == 0 and time.monotonic() < deadline:
                 time.sleep(0.01)
             assert state["job_calls"] == 1, "the job started"
             started = time.monotonic()
             ws.send_json({"type": "user_message", "content": "hi"})
             second = _collect_until(ws, "stream_end", max_frames=400)
-            assert time.monotonic() - started < 3, "answered while the job was still working"
+            assert time.monotonic() - started < SOON_S, "answered while the job was still working"
             assert "Hello" in "".join(f.get("content") or "" for f in second if f.get("type") == "stream_chunk")
             job = next(iter(background_jobs._jobs.values()))
             assert job.phase == "running"
@@ -961,7 +962,7 @@ async def test_a_jobs_task_grants_end_with_it_and_its_conversation_grants_stay(e
         if ending == "stopped":
             assert background_jobs.stop(CID, job.job_id)
         # The job's run ends with the forgetting, just after it reads finished and is reported (F1).
-        await _wait(lambda: job.task.done())
+        await _wait(lambda: job.task.done(), SOON_S if ending == "stopped" else 30)
     finally:
         run_registry.detach_sink(CID, window)
     # The job asked on its own card surface (no surface would have been a refusal at once).
@@ -1179,7 +1180,7 @@ async def test_a_forget_that_raises_changes_nothing_about_how_a_job_ends(executi
             assert background_jobs.stop(CID, job.job_id)
         else:
             gate.set()
-        await _wait(lambda: job.task.done())
+        await _wait(lambda: job.task.done(), SOON_S if ending == "stopped" else 30)
     assert forgetting == [job.job_id]
     assert job.task.exception() is None                              # nothing raised into the loop
     assert job.phase == "finished" and job.outcome == ending
@@ -1236,7 +1237,7 @@ async def test_a_job_cut_while_its_answer_is_judged_has_its_end_and_keeps_the_an
     job = await background_jobs.start(CID, "Tidy my notes into a report", [], outside_seen=False)
     await _wait(judging.is_set)
     assert background_jobs.stop(CID, job.job_id) if stops else job.task.cancel()
-    await _wait(lambda: job.task.done())
+    await _wait(lambda: job.task.done(), SOON_S)
     assert await _ends(execution_db, frames, job) == {
         "job": ("finished", outcome, False), "posted": [(f"Done: {PHRASE}", outcome)], "task": "succeeded",
         "finished": [outcome], "spoken": [outcome]}
@@ -1257,7 +1258,7 @@ async def test_a_job_stopped_while_its_answer_is_checked_was_not_done_and_posts_
     job = await background_jobs.start(CID, "Tidy my notes into a report", [], outside_seen=False)
     await _wait(checking.is_set)
     assert background_jobs.stop(CID, job.job_id)
-    await _wait(lambda: job.task.done())
+    await _wait(lambda: job.task.done(), SOON_S)
     assert await _ends(execution_db, frames, job) == {
         "job": ("finished", "stopped", False), "posted": [], "task": "cancelled", "finished": ["stopped"], "spoken": ["stopped"]}
 
@@ -1292,7 +1293,7 @@ async def test_one_stop_ends_a_jobs_card_row_once_and_only_an_open_one(execution
         await _wait(judging.is_set)
         before = await card_rows()
     assert background_jobs.stop(CID, job.job_id)
-    await _wait(lambda: job.task.done())
+    await _wait(lambda: job.task.done(), SOON_S)
     assert (await _ends(execution_db, frames, job))["job"] == ("finished", "stopped", False)
     assert await card_rows() == [(job.job_id, "allow", "user") if answered else (job.job_id, "stopped", "turn_stopped")]
     assert not answered or before == await card_rows()

@@ -356,11 +356,23 @@ async def test_a_wedged_hands_never_holds_the_turn(monkeypatch):
         monkeypatch.setattr(hands_client.sys, "platform", "darwin")
         monkeypatch.setattr(hands_service, "settings", lambda: {"enabled": True})
         monkeypatch.setattr(facts, "STATUS_TIMEOUT", 0.3)
+        real, bound, given = hands_client.call, facts.within, []
+
+        def call(*args, **kwargs):
+            given.append(kwargs["timeout"])
+            return real(*args, **kwargs)
+
+        def within(work, timeout):
+            given.append(timeout)
+            return bound(work, timeout)
+        monkeypatch.setattr(hands_client, "call", call)
+        monkeypatch.setattr(facts, "within", within)
         started = time.monotonic()
         assert await facts.mac_permissions() is None
-        assert time.monotonic() - started < 0.1
+        assert given == []                                   # the turn went on before Hands was even asked: it waited for nothing
         await _settled()
-        assert time.monotonic() - started < 1.5
+        assert given == [0.3, 0.3]                           # the request's limit and the whole read's: both STATUS_TIMEOUT
+        assert time.monotonic() - started < 10               # not the 12 s read
         assert await facts.mac_permissions() is None
     finally:
         server.close()

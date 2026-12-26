@@ -114,7 +114,7 @@ def test_a_message_read_by_the_running_turn(app_client, monkeypatch):
     with app_client.websocket_connect("/ws/arslan/inserted") as ws:
         ws.receive_json()
         ws.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits", "came_in": "typed"})
-        assert tool.started.wait(5)
+        assert tool.started.wait(30)
         for text, sent in ((STEER, {"came_in": "mixed", "pasted_at": [[4, 9]]}), ("and quickly", {"came_in": "typed"}), ("please", {})):
             ws.send_json({"type": "user_message", "content": text, **sent})
             _collect_until(ws, "queued")
@@ -128,16 +128,19 @@ def test_a_message_read_by_the_running_turn(app_client, monkeypatch):
 @pytest.mark.parametrize("closes", [False, True], ids=["the socket stays", "the socket goes meanwhile"])
 @pytest.mark.parametrize("more", [{}, {"attached_context": "a file's text"}], ids=["steerable", "waits for its turn"])
 def test_a_message_that_waits_behind_the_running_turn(app_client, monkeypatch, closes, more):
-    model = k9b._Model(slow_s=1.0)
+    model = k9b._Model()
     k9b._wire(monkeypatch, model)
+    k9b._answers_once_a_socket_went(monkeypatch, model)
     with app_client.websocket_connect("/ws/arslan/queued") as ws:
         ws.receive_json()
         ws.send_json({"type": "user_message", "content": "WANTS-SLOW: one answer", "came_in": "pasted"})
-        assert model.writing.wait(5)                       # it writes its answer: nothing is read any more
+        assert model.writing.wait(30)                       # it writes its answer: nothing is read any more
         ws.send_json({"type": "user_message", "content": STEER, "came_in": "mixed", "pasted_at": [[4, 9]], **more})
         _collect_until(ws, "queued")
         if closes:
             ws.send_text("the socket went")
+        else:
+            model.go.set()
         k9b._rows_reached(app_client, "queued", lambda rows: [row[0] for row in rows].count("arslan") == 2)
     assert _of(app_client, "queued") == [("WANTS-SLOW: one answer", "pasted"), (STEER, "mixed", [[4, 9]])]
 

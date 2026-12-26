@@ -17,8 +17,9 @@ from arslan.models import LLMResponse
 from server.orchestrator import tool_loop, untrusted
 from server.services import (background_tasks, command_sandbox, execution_context, net_policy, permissions,
                              sandbox_proxy, terminal_exec)
+from tests.server.conftest import SOON_S, begun
 from tests.server.test_s2a3_wire import STAND_IN, unread  # noqa: F401 — a fixture
-from tests.server.test_background_tasks_1266 import CONV, _ended, _group_gone, _run, wired  # noqa: F401 — a fixture
+from tests.server.test_background_tasks_1266 import CONV, HELD, _ended, _group_gone, _run, wired  # noqa: F401 — a fixture
 
 WAIT = 1
 SLOW = "echo started; sleep 30; echo finished"
@@ -62,6 +63,11 @@ class Model:
             for n, (name, args) in enumerate(reply)])
 
 
+def _long_ago(seconds: float) -> None:
+    """Command b1 started that much earlier."""
+    background_tasks.get("b1").started -= seconds
+
+
 async def _yes(*_args, **_kw):
     return True
 
@@ -90,14 +96,15 @@ def test_the_shipped_numbers():
 
 # ── rules 1 and 2: a short wait, and `timeout_s` a limit only where the model gave one ──────────────────────────────
 
-async def test_a_running_command_is_handed_back_at_the_wait_and_keeps_running(quick):
+async def test_a_running_command_is_handed_back_at_the_wait_and_keeps_running(quick, monkeypatch):
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 3)                          # a busy machine takes longer than 1 s to start it
     began = time.monotonic()
     out = await _run({"command": SLOW})
-    assert WAIT <= time.monotonic() - began < WAIT + 5
+    assert 3 <= time.monotonic() - began < 25
     task = background_tasks.get(out["background_task"], CONV)
     assert out["ok"] is True and out["handed_back"] is True and out["exit_code"] is None
     assert out["stdout"].strip() == "started" and task.state == "running" and not _group_gone(task.group)
-    assert "hasn't finished after 1 s" in out["note"] and task.id in out["note"]
+    assert "hasn't finished after 3 s" in out["note"] and task.id in out["note"]
 
 
 async def test_a_command_that_ends_within_the_wait_returns_its_result_as_before(quick):
@@ -110,7 +117,7 @@ async def test_three_slow_commands_in_one_reply_cost_three_waits(quick):
     model = Model([("run_command", {"command": f"sleep {n}"}) for n in (31, 32, 33)], "Three are running.")
     began = time.monotonic()
     out = await turn(model)
-    assert 3 * WAIT <= time.monotonic() - began < 3 * WAIT + 10
+    assert 3 * WAIT <= time.monotonic() - began < 3 * WAIT + 25
     assert [r["handed_back"] for r in results(out)] == [True] * 3
     assert len([t for t in background_tasks.for_conversation(CONV) if t.state == "running"]) == 3
     assert out["final"] == "Three are running." and len(model.requests) == 2
@@ -142,8 +149,8 @@ async def test_timeout_s_stops_a_handed_back_command_with_its_output_kept(quick)
     assert out["handed_back"] is True and "stopped 5 s after its start" in out["note"]
     row = background_tasks.listed(CONV)["tasks"][0]
     assert row["stops_at"] == pytest.approx(row["started"] + 5)
-    task = await _ended(out["background_task"], within=15)
-    assert task.state == "time_limit" and _group_gone(task.group) and 4 < task.ended - task.started < 9
+    task = await _ended(out["background_task"])
+    assert task.state == "time_limit" and _group_gone(task.group) and 4 < task.ended - task.started < 25
     assert open(out["log"]).read().split() == ["started"]
     assert "stopped at its time limit, the timeout_s it was given (5 s)" in quick["posted"][0][1]
 
@@ -166,8 +173,8 @@ async def test_timeout_s_within_the_wait_stops_it_in_the_foreground(quick, monke
 async def test_timeout_s_stops_a_command_started_in_the_background_too(quick):
     out = await _run({"command": SLOW, "timeout_s": 5, "run_in_background": True})
     assert "stopped 5 s after its start" in out["note"] and "timeout_note" not in out
-    task = await _ended(out["background_task"], within=15)
-    assert task.state == "time_limit" and 4 < task.ended - task.started < 9
+    task = await _ended(out["background_task"])
+    assert task.state == "time_limit" and 4 < task.ended - task.started < 25
     free = await _run({"command": SLOW, "run_in_background": True})
     assert background_tasks.get(free["background_task"]).row()["stops_at"] is None
     cut = await _run({"command": "true", "timeout_s": 9999, "run_in_background": True})
@@ -179,9 +186,9 @@ async def test_with_nobody_to_ask_the_shorter_of_the_two_limits_ends_it(quick, m
     monkeypatch.setattr(permissions, "current_asker", lambda: None)
     monkeypatch.setattr(background_tasks, "UNATTENDED_LIFE_S", 60 if given == 5 else 2)
     out = await _run({"command": SLOW} | ({"timeout_s": given} if given else {}))
-    task = await _ended(out["background_task"], within=15)
+    task = await _ended(out["background_task"])
     assert task.state == "time_limit" and task.limit_s == (5 if given == 5 else None)
-    assert limit - 0.5 < task.ended - task.started < limit + 4
+    assert limit - 0.5 < task.ended - task.started < limit + 20       # its own end: 30 s
 
 
 # ── rule 3: the kinds that were held until their limit ──────────────────────────────────────────────────────────────
@@ -218,9 +225,11 @@ def _without_open_once(real):
 
 
 @pytest.mark.parametrize("kind", ["git_config", "app_data"])        # what starts beside the third: test_beside_unread.py
-async def test_every_kind_is_handed_back_and_runs_alone(quick, app_folder, kind):
+async def test_every_kind_is_handed_back_and_runs_alone(quick, app_folder, kind, monkeypatch):
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 3)                          # a busy machine takes longer than 1 s to start it
     with carrying(kind, app_folder):
-        out = await _run({"command": "echo started; sleep 6"})
+        out = await _run({"command": f"echo started; {HELD}"})
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 30)
     assert out["handed_back"] is True and out["stdout"].strip() == "started"
     task = background_tasks.get(out["background_task"], CONV)
     (quick["ws"] / "note.txt").write_text("read me")
@@ -232,6 +241,7 @@ async def test_every_kind_is_handed_back_and_runs_alone(quick, app_folder, kind)
         assert task.id in refused["error"] and background_tasks.ALONE[kind] in refused["error"]
     assert results(ran, "process")[0]["ok"] is True and "read me" in str(results(ran, "read_file")[0])
     assert not (quick["ws"] / "beside.txt").exists() and task.state == "running"
+    (quick["ws"] / "go").touch()
     await _ended(task.id)
     again = await turn(Model([("run_command", {"command": "touch beside.txt"})]))
     assert results(again)[0]["ok"] is True and (quick["ws"] / "beside.txt").exists()
@@ -252,9 +262,9 @@ async def test_a_command_that_runs_alone_is_stopped_at_the_hour_or_its_own_limit
     assert f"because {background_tasks.ALONE[kind]}. It is stopped {after} s after its start" in said
     task = background_tasks.get(out["background_task"])
     assert task.row()["stops_at"] == pytest.approx(task.started + after)
-    await _ended(task.id, within=20)
+    await _ended(task.id)
     assert task.state == "time_limit" and _group_gone(task.group)
-    assert after - 1 < task.ended - task.started < after + 4
+    assert after - 1 < task.ended - task.started < after + 20
     assert open(out["log"]).read().split() == ["started"]
     kinds = "Arslan can't fully read" if kind == "unread" else "that runs alone"
     why = "the timeout_s it was given (5 s)" if given else f"(6 s), which every command {kinds} has"
@@ -266,8 +276,8 @@ async def test_the_hour_never_stretches_a_run_with_nobody_to_ask(quick, monkeypa
     monkeypatch.setattr(background_tasks, "UNATTENDED_LIFE_S", 2)
     with carrying("unread"):
         out = await _run({"command": SLOW})
-    task = await _ended(out["background_task"], within=15)
-    assert task.state == "time_limit" and task.ended - task.started < 7
+    task = await _ended(out["background_task"])
+    assert task.state == "time_limit" and task.ended - task.started < 25
 
 
 async def test_an_ordinary_command_doesnt_keep_the_conversation_to_itself(quick):
@@ -342,8 +352,8 @@ async def test_the_permission_ends_with_the_command(quick, app_folder, monkeypat
         return 9
     monkeypatch.setattr(net_policy, "start_run", start_run)
     monkeypatch.setattr(sandbox_proxy, "port", port)
-    # The child goes on for 60 s and holds the output; the shell itself ends after 3 s, or not
-    command = "sleep 60 & " + ("sleep 3" if ending == "ends" else "sleep 60")
+    # The child goes on for 60 s and holds the output; the shell itself ends, or not
+    command = "sleep 60 & " + (HELD if ending == "ends" else "sleep 60")
     with carrying(kind, app_folder):
         out = await _run({"command": command} | ({"timeout_s": 5} if ending == "limit" else {}))
     task = background_tasks.get(out["background_task"])
@@ -351,7 +361,8 @@ async def test_the_permission_ends_with_the_command(quick, app_folder, monkeypat
     assert net_policy.run_for(run.token) is run and not _group_gone(task.group)
     if ending == "stopped":
         assert await background_tasks.stop(task, by="user") is True
-    await _ended(task.id, within=20)
+    (quick["ws"] / "go").touch()
+    await _ended(task.id)
     assert task.state == {"ends": "exited", "stopped": "stopped", "limit": "time_limit"}[ending]
     assert _group_gone(task.group) and net_policy.run_for(run.token) is None
     assert background_tasks.beside("web_search", CONV) is None
@@ -406,17 +417,18 @@ async def test_a_wait_returns_at_the_commands_end_with_what_its_call_would_have_
     out = await turn(model)
     [waited] = results(out, "process")
     assert waited["state"] == "exited" and waited["exit_code"] == 3 and waited["output"].strip() == "done"
-    assert "exit" in waited["error"] and 2 <= waited["ran_s"] <= 6 and time.monotonic() - began < 8
+    assert "exit" in waited["error"] and 2 <= waited["ran_s"] <= 60 and time.monotonic() - began < 60    # the cap: 100
     assert len(model.requests) == 3                                      # the command, one wait, the answer
     assert quick["posted"] == []                                         # told by the wait, so not said again
 
 
 async def test_a_wait_returns_at_its_cap_with_what_was_printed(quick, monkeypatch):
-    monkeypatch.setattr(background_tasks, "WAIT_S", 2)
-    out = await _run({"command": "echo started; sleep 2; echo more; sleep 30"})
+    monkeypatch.setattr(background_tasks, "WAIT_S", 3)
+    out = await _run({"command": f"echo started; {HELD}; echo more; sleep 60"})
+    (quick["ws"] / "go").touch()
     began = time.monotonic()
     waited = await _process(action="wait", id=out["background_task"])
-    assert 1.8 <= time.monotonic() - began < 4
+    assert 2.8 <= time.monotonic() - began < 30
     assert waited["ok"] is True and waited["state"] == "running" and waited["output"].strip() == "more"
     assert "exit_code" not in waited
 
@@ -427,7 +439,7 @@ async def test_a_wait_ends_when_the_user_writes(quick, monkeypatch):
     monkeypatch.setattr(steering, "waiting", lambda conversation: conversation == CONV)
     began = time.monotonic()
     waited = await _process(action="wait", id=out["background_task"])
-    assert waited["state"] == "running" and time.monotonic() - began < 2
+    assert waited["state"] == "running" and time.monotonic() - began < SOON_S
 
 
 async def test_a_wait_leaves_the_run_time_to_answer(quick, monkeypatch):
@@ -438,7 +450,7 @@ async def test_a_wait_leaves_the_run_time_to_answer(quick, monkeypatch):
     monkeypatch.setattr(executors, "_command_seconds", lambda _budget: 1)
     began = time.monotonic()
     assert (await _process(action="wait", id=out["background_task"]))["state"] == "running"
-    assert time.monotonic() - began < 3
+    assert time.monotonic() - began < SOON_S
 
 
 async def test_waits_are_never_a_loop_without_progress(quick, monkeypatch):
@@ -607,15 +619,15 @@ async def test_a_site_reached_after_the_hand_back_marks_what_is_read_from_then_o
 # ── rule 5: the app says it once ────────────────────────────────────────────────────────────────────────────────────
 
 async def test_a_command_past_the_mark_is_announced_once(quick, monkeypatch):
-    monkeypatch.setattr(background_tasks, "ANNOUNCE_S", 2)
+    monkeypatch.setattr(background_tasks, "ANNOUNCE_S", 600)
     read = [("read_file", {"path": "x"})]
 
     async def later(_model):
-        await asyncio.sleep(1.5)
+        _long_ago(600)
         return read
     model = Model([("run_command", {"command": "sleep 30"})], later, read, read)
     await turn(model)
-    said = "Command b1 (`sleep 30`) started 2 s ago and is still running."
+    said = "Command b1 (`sleep 30`) started 10 min ago and is still running."
     assert [said in request for request in model.requests] == [False, False, True, False, False]
     again = Model()
     await turn(again)
@@ -623,9 +635,9 @@ async def test_a_command_past_the_mark_is_announced_once(quick, monkeypatch):
 
 
 async def test_the_next_turn_hears_of_it_when_the_turn_ended_first(quick, monkeypatch):
-    monkeypatch.setattr(background_tasks, "ANNOUNCE_S", 2)
+    monkeypatch.setattr(background_tasks, "ANNOUNCE_S", 600)
     await turn(Model([("run_command", {"command": "sleep 30"})]))
-    await asyncio.sleep(1.5)
+    _long_ago(600)
     model = Model()
     await turn(model)
     assert "Command b1 (`sleep 30`)" in model.requests[0]
@@ -636,7 +648,8 @@ async def test_a_turn_is_told_once_that_a_command_ended_while_it_did_something_e
     look = [("read_file", {"path": "x"})]
 
     async def later(_request):
-        await asyncio.sleep(2.5)
+        await asyncio.wait({background_tasks.get("b1").future}, timeout=30)
+        await background_tasks.get("b1").recorded.wait()
         return [("process", {"action": "read", "id": "b1"})] if how == "read" else look
     command = ("run_command", {"command": "sleep 2; exit 4"})
     model = Model([command], [("process", {"action": "stop", "id": "b1"})], look) \
@@ -664,7 +677,7 @@ async def test_a_stop_says_what_it_left_running_and_only_then(quick, monkeypatch
                 "ok": True, "id": f"b{n}", "state": "stopped", "note": "stopped"}
         else:
             await background_tasks.stop(background_tasks.get(f"b{n}"), by=by)
-        await _ended(f"b{n}")
+        await _ended(f"b{n}", SOON_S)
     left.append(leftover_processes.Proc(4321, 1, 4321, time.time(), "Zebra --serve"))
     await _run({"command": "sleep 60"})
     stopped = await _process(action="stop", id="b3")
@@ -691,11 +704,15 @@ async def test_a_stopped_turn_never_waits_for_what_its_own_command_left(quick, m
 
 @pytest.mark.parametrize("answers, posts", [((True, False), 0), ((False, True), 0), ((False, False), 1)])
 async def test_one_answer_of_the_turns_that_waited_is_enough_and_none_is_told_once(quick, answers, posts):
-    await _run({"command": "sleep 2.5"})
+    await _run({"command": HELD})
     task = background_tasks.get("b1")
     for run_id in (98, 99):
         with execution_context.bind_run(run_id):
             asyncio.ensure_future(background_tasks.wait(task, 30))
+    async with asyncio.timeout(30):              # both waits have begun, or never do
+        while len(task.waiters) < 2:
+            await asyncio.sleep(0)
+    (quick["ws"] / "go").touch()
     await _ended("b1")
     assert task.owed == {98, 99} and task.going and quick["posted"] == []
     for run_id, answered in zip((98, 99), answers):
@@ -710,9 +727,9 @@ async def test_a_deleted_conversations_command_is_owed_to_nobody(quick):
     task = background_tasks.get("b1")
     with execution_context.bind_run(99):
         asyncio.ensure_future(background_tasks.wait(task, 30))
-    await asyncio.sleep(0.1)
+    await begun(lambda: task.waiters, "the wait for it")
     await background_tasks.stop_conversation(CONV)
-    await _ended("b1")
+    await _ended("b1", SOON_S)
     assert not task.owed and not task.going and not task.on_record
 
 

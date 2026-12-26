@@ -1,5 +1,10 @@
 import "@testing-library/jest-dom";
+import { configure } from "@testing-library/react";
 import { vi } from "vitest";
+
+// How long `findBy` and `waitFor` wait for what never comes. What does come ends the wait at once. Kept short: a screen that only
+// the app's next look puts right passes when that look comes sooner, as the ones of 3 s and less do; those of 5 s and more don't.
+configure({ asyncUtilTimeout: 4_000 });
 
 // Recent Node versions expose their own Web Storage globals. Vitest keeps
 // pre-existing globals when populating jsdom, so bare localStorage can otherwise

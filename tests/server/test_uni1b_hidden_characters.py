@@ -73,12 +73,12 @@ def test_the_cases_cover_both_sides_of_every_rule():
 def test_a_long_run_of_joiners_between_letters_is_marked_in_one_pass():
     """UNI1b-4: each joiner of the run is marked, and the pass stays linear in the run's length."""
     import time
-    start = time.monotonic()
+    start = time.thread_time()
     out = untrusted.hidden_summary("a" + "\u200c\u200d" * 100_000 + "b")
-    assert out["count"] == 200_000 and time.monotonic() - start < 5
-    start = time.monotonic()
+    assert out["count"] == 200_000 and time.thread_time() - start < 5
+    start = time.thread_time()
     calm = untrusted.hidden_summary("\U0001F469\u200d" * 100_000)        # each one alone, after an emoji
-    assert calm["count"] == 0 and time.monotonic() - start < 5
+    assert calm["count"] == 0 and time.thread_time() - start < 5
 
 
 def test_a_run_starts_where_it_is():

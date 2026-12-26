@@ -10,6 +10,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -157,10 +158,14 @@ async def test_a_detector_failure_never_fails_the_command_and_is_said(work, monk
 @pytest.mark.macos
 @MAC
 async def test_a_slow_detector_is_cut_off_and_said(work, monkeypatch):
-    monkeypatch.setattr(leftover_processes, "left_by", lambda *_a, **_k: time.sleep(5) or [])
+    answers = threading.Event()
+    monkeypatch.setattr(leftover_processes, "left_by", lambda *_a, **_k: answers.wait(60) and [])
     began = time.monotonic()
-    out = await _run(work, "echo fine")
-    assert time.monotonic() - began < 4.5 and out["left_check"] == "unreadable"
+    try:
+        out = await _run(work, "echo fine")
+        assert time.monotonic() - began < 10 and out["left_check"] == "unreadable"
+    finally:
+        answers.set()
 
 
 @pytest.mark.macos
@@ -349,9 +354,12 @@ def test_a_process_is_the_commands_by_its_marker_never_by_another_commands():
     proc = subprocess.Popen([PY, "-c", "import os, time; os.setsid(); time.sleep(300)", f"{TOKEN}-marker"], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        time.sleep(0.5)
-        assert proc.pid in [p.pid for p in leftover_processes.left_by(-1, "mine-1194", time.time() - 5)]
-        assert proc.pid not in [p.pid for p in leftover_processes.left_by(-1, "theirs-1194", time.time() - 5)]
+        began = time.time() - 5
+        until = time.monotonic() + 30                    # until it has left its group
+        while proc.pid not in [p.pid for p in leftover_processes.left_by(-1, "mine-1194", began)]:
+            assert time.monotonic() < until
+            time.sleep(0.05)
+        assert proc.pid not in [p.pid for p in leftover_processes.left_by(-1, "theirs-1194", began)]
     finally:
         proc.kill()
 
@@ -361,13 +369,15 @@ def test_a_process_is_the_commands_by_its_marker_never_by_another_commands():
 def test_a_second_of_slack_for_whole_second_start_times(tmp_path):
     """M9: a process that started just before the command's recorded start (ps rounds to whole seconds) is still
     seen; nothing that was running before it began is (that is `before`'s job, not the window's)."""
+    since = time.time() + 0.7                            # past its start by less than the slack, however long starting takes
     proc = subprocess.Popen([PY, "-c", "import os, time; os.setsid(); time.sleep(300)", f"{TOKEN}-slack"],
                             env={**os.environ, leftover_processes.MARKER: "slack-1194"}, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     try:
-        time.sleep(0.3)
-        found = leftover_processes.left_by(-1, "slack-1194", time.time() + 0.4)
-        assert proc.pid in [p.pid for p in found]
+        until = time.monotonic() + 30                    # until its marker can be read
+        while proc.pid not in [p.pid for p in leftover_processes.left_by(-1, "slack-1194", since)]:
+            assert time.monotonic() < until, "it was never found"
+            time.sleep(0.05)
     finally:
         proc.kill()
 

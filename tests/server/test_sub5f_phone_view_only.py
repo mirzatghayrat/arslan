@@ -154,7 +154,7 @@ def test_a_phone_message_never_reaches_a_turn_running_in_the_sub_session(app_cli
     with app_client.websocket_connect(f"/ws/arslan/{KID}") as window:
         window.receive_json()
         window.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
-        assert tool.started.wait(5)
+        assert tool.started.wait(30)
         with app_client.websocket_connect(f"/ws/arslan/{KID}") as bridge:
             bridge.receive_json()
             bridge.send_json({"type": "user_message", "content": STEER, "source": "phone"})

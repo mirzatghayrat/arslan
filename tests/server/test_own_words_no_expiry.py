@@ -367,9 +367,9 @@ def test_words_that_begin_like_the_end_of_a_request():
                                      "remember " * 8_000, "remember. " * 8_000, "xrememberを覚えて。" * 5_000,
                                      "`" * 60_000, "```\nremember that\n" * 5_000, "~~~~\n~~~\n" * 8_000, "を" * 60_000])
 def test_a_long_message_is_read_quickly(message):
-    began = time.perf_counter()
+    began = time.thread_time()
     own_words("remember " * 800, message)
-    assert time.perf_counter() - began < 2
+    assert time.thread_time() - began < 2
 
 
 @pytest.mark.parametrize(("says", "text"), [pair for pair in ASKS if pair[0] in (

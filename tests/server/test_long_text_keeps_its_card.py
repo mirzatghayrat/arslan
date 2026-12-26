@@ -399,18 +399,18 @@ def test_the_copy_has_no_long_blank_run_and_loses_nothing_that_never_closes():
                                   "A=a ", "\n<<A", "$'\\'", "git push\n", "``", "x|", "cat <<A\n$(\nA\n"])
 def test_the_copy_is_quick(unit):
     line = (unit * 8000)[:tp.MAX_COMMAND_CHARS]
-    started = time.perf_counter()
+    started = time.thread_time()
     shell_copy.without_data(line)
-    assert time.perf_counter() - started < 1.5
+    assert time.thread_time() - started < 1.5
 
 
 @pytest.mark.parametrize("unit", ["\\`", "\\` ", "\\`\"'\" ", "\n<<A", "\n<a", "<<A ", "' ' ", "\" \" ", "a "])
 def test_no_text_makes_the_whole_reading_slow(unit):
     """Behind a long message, where nothing but the second look reads them: well under a second each."""
     line = (LONG["a message in single quotes"] + unit * 8000)[:tp.MAX_COMMAND_CHARS]
-    started = time.perf_counter()
+    started = time.thread_time()
     tp.ask_rules(line)
-    assert time.perf_counter() - started < 2
+    assert time.thread_time() - started < 2
 
 
 @pytest.mark.parametrize("command, rule", [("git push", "git-push"), ("npm publish", "publish"), ("rm -rf ~/x", "delete-outside")])
