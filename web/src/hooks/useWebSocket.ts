@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ReconnectingSocket, type SocketHandlers } from "../api/ws";
 
 interface UseWebSocketResult {
-  /** False when it went ahead of the conversation's history (`ReconnectingSocket.send`). */
+  /** False when it waits for a connection and its history (`ReconnectingSocket.send`). */
   send: (obj: unknown) => boolean | undefined;
   reconnecting: boolean;
   setLastMessageId: (id: number) => void;

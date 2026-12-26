@@ -67,10 +67,8 @@ export class ReconnectingSocket {
       this.attempt = 0;
       this.handlers.onOpen?.();
       if (this.lastMessageId > 0) {
-        this.send({ type: "resume", last_message_id: this.lastMessageId });
+        ws.send(JSON.stringify({ type: "resume", last_message_id: this.lastMessageId }));
       }
-      // AFTER resume, so replayed history lands before the queued sends.
-      this.flushOutbox();
     };
 
     ws.onmessage = (event: MessageEvent) => {
@@ -82,15 +80,17 @@ export class ReconnectingSocket {
       }
       const m = msg as { type?: string; ts?: number };
       if (m.type === "ping") {
-        this.send({ type: "pong", ts: m.ts });
+        ws.send(JSON.stringify({ type: "pong", ts: m.ts }));
         return;
       }
-      if (m.type === "history") this.historyCame = true;
       this.handlers.onMessage(msg);
+      if (m.type === "history") {
+        this.historyCame = true;
+        this.flushOutbox();
+      }
     };
 
     ws.onclose = (event: CloseEvent) => {
-      this.historyCame = false;
       this.handlers.onClosed?.(event.code);
       if (event.code === 4001) {
         this.handlers.onAuthFail?.();
@@ -112,22 +112,23 @@ export class ReconnectingSocket {
     }, delay);
   }
 
-  /** False when it goes ahead of the conversation's history: that history can't hold it, so what shows it has to keep it. */
+  /** False when it waits: for a connection, and for the history that connection brings. That history can't hold it, so what
+   *  shows it has to keep it. A connection that dies before its history leaves what waits for the next one. */
   send(obj: unknown): boolean {
     // Not-open sockets QUEUE instead of dropping. The old body silently
     // discarded anything sent while CONNECTING — the packaged app's normal
     // state for its first seconds — so a user's first message was
     // optimistically rendered by the caller and never left the machine
     // (v0.1.0 field bug: bubbles with no reply, gone after navigation).
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (this.historyCame && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(obj));
-    } else {
-      this.outbox.push(JSON.stringify(obj));
+      return true;
     }
-    return this.historyCame;
+    this.outbox.push(JSON.stringify(obj));
+    return false;
   }
 
-  /** Flush queued frames, in order, once the socket is genuinely open. */
+  /** Flush queued frames, in order. */
   private flushOutbox(): void {
     while (this.outbox.length && this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(this.outbox.shift()!);
@@ -137,6 +138,7 @@ export class ReconnectingSocket {
   close(): void {
     this.intentionalClose = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.flushOutbox();       // left while its history was on the way: the server reads what is sent before the close
     this.ws?.close();
   }
 }

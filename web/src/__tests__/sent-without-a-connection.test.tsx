@@ -1,7 +1,7 @@
 /**
  * A message sent while the connection is away stays on screen. It waits in the socket's outbox and is answered once the
  * connection is back; but the history that comes first replaced everything shown, the message included, so the answer
- * stood there without its question until the conversation was opened again.
+ * stood there without its question until the conversation was opened again. It goes out once that history is here.
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,6 +40,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe("the main chat", () => {
   const store = () => useArslanStore.getState();
   const shown = () => store().items.filter((it) => it.kind === "message").map((it) => it.content);
+  const went = () => FakeWS.made.flatMap((ws) => ws.sent).filter((f) => f.type === "user_message").map((f) => f.content);
   const connect = () => {
     const socket = new ReconnectingSocket("/ws/arslan/c1", { onMessage: (m) => store().handleFrame(m as never) });
     socket.connect();
@@ -59,13 +60,56 @@ describe("the main chat", () => {
     last().drop();
     say(socket, "second question");
     say(socket, "third question");
-    vi.advanceTimersByTime(5000);
+    vi.advanceTimersByTime(600_000);
     last().open();
-    expect(last().sent.filter((f) => f.type === "user_message").map((f) => f.content)).toEqual(["second question", "third question"]);
+    expect(went()).toEqual([]);
     last().frame(history(...BEFORE));
+    expect(went()).toEqual(["second question", "third question"]);
     expect(shown()).toEqual(["first question", "first answer", "second question", "third question"]);
     expect(store().thinking).toBe(true);
-    expect(store().workStartedAt).not.toBeNull();
+    expect(store().workStartedAt).toBe(Date.now());        // the turn begins now, not when he wrote it
+  });
+
+  it("a connection that dies before its history leaves the message for the next one: sent once, shown once", () => {
+    const socket = connect();
+    last().open();
+    last().frame(history(...BEFORE));
+    last().drop();
+    say(socket, "second question");
+    vi.advanceTimersByTime(5000);
+    last().open();
+    last().drop();
+    expect(went()).toEqual([]);
+    vi.advanceTimersByTime(5000);
+    last().open();
+    last().frame(history(...BEFORE));
+    expect(went()).toEqual(["second question"]);
+    expect(shown()).toEqual(["first question", "first answer", "second question"]);
+    expect(FakeWS.made).toHaveLength(3);
+  });
+
+  it("one sent while the connection is closing waits like the others", () => {
+    const socket = connect();
+    last().open();
+    last().frame(history(...BEFORE));
+    last().close();
+    say(socket, "second question");
+    last().drop();
+    vi.advanceTimersByTime(5000);
+    last().open();
+    last().frame(history(...BEFORE));
+    expect(went()).toEqual(["second question"]);
+    expect(shown()).toEqual(["first question", "first answer", "second question"]);
+  });
+
+  it("leaving the conversation before its history sends what waits, and answers a ping before it", () => {
+    const socket = connect();
+    last().open();
+    last().frame({ type: "ping", ts: 1 });
+    expect(last().sent).toEqual([{ type: "pong", ts: 1 }]);
+    say(socket, "early question");
+    socket.close();
+    expect(went()).toEqual(["early question"]);
   });
 
   it("keeps it on a new connection that is open but has not brought its history yet", () => {
@@ -74,6 +118,15 @@ describe("the main chat", () => {
     say(socket, "early question");
     last().frame(history());
     expect(shown()).toEqual(["early question"]);
+    last().frame({ type: "message", ...row(1, "arslan", "early answer") });
+    last().drop();
+    vi.advanceTimersByTime(5000);
+    last().open();
+    say(socket, "early again");                   // the first connection's history is not this one's
+    expect(went()).toEqual(["early question"]);
+    last().frame(history(row(1, "user", "early question")));
+    expect(shown()).toEqual(["early question", "early again"]);
+    expect(went()).toEqual(["early question", "early again"]);
   });
 
   it("shows it once when the connection goes a second time: that history holds it", () => {

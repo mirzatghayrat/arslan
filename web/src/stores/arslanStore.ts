@@ -453,7 +453,7 @@ function makeActions(set: SetState, get: GetState) {
         stalled: false,
       }),
 
-    /** The message just added went out ahead of the conversation's history (no connection, or a new one that hasn't brought it). */
+    /** The message just added waits for a connection and its history (`ReconnectingSocket.send` said false). */
     lastSentAheadOfHistory: () => {
       const items = get().items;
       const at = items.map((it) => it.kind === "message" && it.role === "user").lastIndexOf(true);
@@ -622,7 +622,7 @@ function makeActions(set: SetState, get: GetState) {
           const lastId = items.reduce((max, it) => (it.id > max ? it.id : max), 0);
           // A reconnect replays history; the live job cards are not in it.
           items.push(...state.items.filter((it) => it.kind === "job"));
-          // Nor is what was sent while there was no connection: the server reads it right after this frame.
+          // Nor is what was sent while there was no connection: it goes out now, and its turn counts from now.
           const ahead = state.items.filter((it) => it.aheadOfHistory).map(({ aheadOfHistory: _, ...it }) => it);
           items.push(...ahead);
           const waits = ahead.length > 0;
@@ -633,8 +633,8 @@ function makeActions(set: SetState, get: GetState) {
           if (state.streaming) _voiceStop();
           set({
             items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null, unfinishedCommands: {},
-            streaming: false, streamingText: "", streamingDrafts: [], thinking: waits, workStartedAt: waits ? state.workStartedAt : null,
-            lastStepAt: waits ? state.lastStepAt : null, queued: false, inserted: false, streamSource: null,
+            streaming: false, streamingText: "", streamingDrafts: [], thinking: waits, workStartedAt: waits ? now : null,
+            lastStepAt: waits ? now : null, queued: false, inserted: false, streamSource: null,
           });
           _beginReplay(get, set);
           break;

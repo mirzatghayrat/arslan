@@ -139,10 +139,10 @@ export function useSideChat(id: string) {
     setBusy(true);
     setEnded(null);
     // The main chat's fields (App's `user_message`), each left out when there is nothing for it.
-    const historyCame = wsSend({ type: "user_message", content, ...(attached?.context ? { attached_context: attached.context } : {}),
+    const sent = wsSend({ type: "user_message", content, ...(attached?.context ? { attached_context: attached.context } : {}),
       ...(attached?.display?.length ? { attached: attached.display.map((a) => ({ name: a.name, ...(a.extractionStatus ? { status: a.extractionStatus } : {}) })) } : {}),
       ...(attached?.images?.length ? { images: attached.images } : {}), ...cameIn });
-    if (historyCame === false) {
+    if (sent === false) {
       aheadOfHistory.current = true;
       setLines((prev) => prev.map((l) => (l.id === line ? { ...l, ahead: true } : l)));
     }

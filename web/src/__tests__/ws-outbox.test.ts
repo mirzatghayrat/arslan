@@ -26,7 +26,8 @@ class FakeWS {
     this.sent.push(d);
   }
   close() { this.readyState = 3; }
-  open() { this.readyState = 1; this.onopen?.(); }
+  /** As the server does it: the conversation's history is the first thing a connection brings. */
+  open() { this.readyState = 1; this.onopen?.(); this.onmessage?.({ data: '{"type":"history","messages":[]}' }); }
 }
 
 beforeEach(() => {
