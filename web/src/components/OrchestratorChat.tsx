@@ -59,7 +59,7 @@ import { useConversationMode } from '../hooks/useConversationMode';
 import { useFollowEnd } from '../hooks/useFollowEnd';
 import { preferredVoiceLocale } from '../lib/speech';
 import PastedPictures, { pastedPictures } from './PastedPictures';
-import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachmentImages, attachmentDelivery, attachmentImageBudgetExceeded } from './ComposerAttach';
+import { useComposerAttach, AttachChips, AttachControl, SentAttachments, attachedEarlier, attachmentImages, attachmentDelivery, attachmentImageBudgetExceeded } from './ComposerAttach';
 import { ComposerInput } from './ComposerInput';
 import { composerDrafts, getAttachmentDraft, discardComposerDraft } from '../lib/composerDrafts';
 import { rowsBeforeMessages, withRowsBefore } from './cards/placement';
@@ -638,6 +638,7 @@ export default function OrchestratorChat({
             const isSpawn = msg.sender === 'spawn';
             // A user bubble's pasted pictures and the text left around them, worked out once per bubble.
             const own = isUser ? pastedPictures(msg.text, msg.pasted) : null;
+            const files = isUser ? msg.attachments ?? attachedEarlier(msg.attached, msg.pasted) : undefined;   // as sent, else as stored
 
             // 0.1.42: a background job's live card sits where the job was started.
             if (msg.jobId) return <JobCard key={msg.id} jobId={msg.jobId} goalMode={settings?.goal_mode === 'true'}
@@ -726,7 +727,7 @@ export default function OrchestratorChat({
                       {/* Message Content */}
                       {isUser
                         ? <>
-                            <SentAttachments attachments={msg.attachments} />
+                            <SentAttachments attachments={files} />
                             <PastedPictures pictures={own?.pictures ?? []} />
                             <p className="whitespace-pre-line font-sans leading-relaxed [overflow-wrap:anywhere]">{own?.text ?? msg.text}</p>
                           </>
@@ -790,7 +791,7 @@ export default function OrchestratorChat({
                 return (
                   <div key={msg.id} className="flex justify-end">
                     <div className="min-w-0 max-w-[68%] border border-border bg-fill p-3 font-mono text-[12px] text-foreground text-left" style={{ borderRadius: '12px 12px 4px 12px' }}>
-                      <SentAttachments attachments={msg.attachments} />
+                      <SentAttachments attachments={files} />
                       <PastedPictures pictures={own?.pictures ?? []} />
                       <p className="whitespace-pre-line leading-relaxed [overflow-wrap:anywhere]">{own?.text ?? msg.text}</p>
                       {msg.fromPhone && <div className="mt-1.5 flex justify-end"><RemoteChip label={t('chat.fromPhone')} /></div>}
@@ -865,7 +866,7 @@ export default function OrchestratorChat({
                         // 0.1.55: theme tokens (the white hairline vanished in the light theme).
                         style={{ background: 'var(--fill)', border: '1px solid var(--border)', borderRadius: '12px 12px 4px 12px' }}
                       >
-                        <SentAttachments attachments={msg.attachments} />
+                        <SentAttachments attachments={files} />
                         <PastedPictures pictures={own?.pictures ?? []} />
                         <span className="block whitespace-pre-line [overflow-wrap:anywhere]">{own?.text ?? msg.text}</span>
                       </div>

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import type { PastedPicture } from "../api/client.types";
 import { useWorkbench } from "../stores/workbenchStore";
+import FileIcon from "./workbench/FileIcon";
 
 /** How a stored user message starts each picture's line (server: pasted_images.PICTURE_LINE). */
 // Written as escapes: it is a stored-format marker, not text the window shows (no-hardcoded-cjk).
@@ -54,6 +55,7 @@ function Thumbnail({ name, id }: { name: string; id: string }) {
     return () => { alive = false; if (made) URL.revokeObjectURL(made); };
   }, [id]);
   if (gone) return <span className="sent-attachment__chip" title={name} data-testid="pasted-picture-gone">
+    <FileIcon name={name} size={10} />
     <span className="sent-attachment__details"><span className="sent-attachment__name">{name}</span>
       <span className="sent-attachment__status">{t("workbench.missing")}</span></span></span>;
   return (
