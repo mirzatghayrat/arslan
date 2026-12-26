@@ -510,6 +510,26 @@ def test_an_upload_opens_its_one_address_or_none(work, command, sites):
     assert sent_to.sites(command, work) == sites
 
 
+@pytest.mark.parametrize("options", [
+    'curl --oauth2-bearer "$TOKEN"', 'curl -b "$COOKIE"', "curl -sSw '[%{http_code}]'", "curl --write-out '[%{http_code}]'",
+    "curl --max-time $T", "curl -m $T --retry $N", 'curl --cert "$CERT" --key "$KEY" --cacert "$CA"', 'curl -E "$CERT" -c "$JAR" -D "$OUT"',
+    'wget -P "$DIR" --post-file a.zip', 'wget --tries $N --timeout $T --private-key "$KEY" --post-file a.zip'])
+def test_an_options_value_that_is_never_an_address_is_no_second_place(work, options):
+    upload = "" if options.startswith("wget") else " -T a.zip"
+    assert sent_to.sites(f"{options}{upload} https://up.example/a", work) == {"up.example"}
+
+
+@pytest.mark.parametrize("options", [
+    'curl -x "$P"', 'curl --proxy "$P"', 'curl --preproxy "$P"', 'curl --socks5 "$P"', 'curl --socks5-hostname "$P"', 'curl --proxy1.0 "$P"',
+    'curl --connect-to "$P"', 'curl --resolve "$P"', 'curl --doh-url "$P"', 'curl --interface "$P"', 'curl --unix-socket "$P"',
+    'curl -K "$P"', 'curl --config "$P"', 'curl --url "$P"', 'curl --variable "$P"', 'curl --newer "$P"', 'curl --max-time $T "$P"',
+    'wget -i "$P" --post-file a.zip', 'wget --input-file "$P" --post-file a.zip', 'wget -B "$P" --post-file a.zip',
+    'wget --base "$P" --post-file a.zip', 'wget --config "$P" --post-file a.zip', 'wget --newer "$P" --post-file a.zip'])
+def test_an_option_that_can_name_another_place_still_opens_nothing(work, options):
+    upload = "" if options.startswith("wget") else " -T a.zip"
+    assert sent_to.sites(f"{options}{upload} https://up.example/a", work) == set()
+
+
 #: What the card's sentence calls each registry, and the public hosts that are it.
 CALLED = {"npm": {NPM, YARN}, "crates.io": {CRATES}, "PyPI": {PYPI}, "RubyGems": {GEMS}}
 

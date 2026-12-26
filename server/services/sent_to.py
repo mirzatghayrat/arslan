@@ -100,6 +100,16 @@ def _published(reading, command: str, folder: Path, i: int, step: tuple[str, ...
 _SENDS = frozenset({"publish", "secret-write", "upload"})
 
 
+#: More options with a value than `terminal_policy._OPTION_VALUES` has, and that value is never an address, so a variable
+#: there is no second place. Not here: what names a proxy, a host to connect to, or a file with addresses or settings.
+_NO_ADDRESS = {
+    "curl": frozenset("""-b --cookie -c --cookie-jar -C --continue-at -D --dump-header -E --cert --key --cacert --capath -m --max-time
+        --connect-timeout --retry --retry-delay --retry-max-time --limit-rate --max-filesize --max-redirs -r --range -w --write-out
+        --oauth2-bearer --output-dir""".split()),
+    "wget": frozenset("""-P --directory-prefix -t --tries -T --timeout -w --wait --certificate --private-key --ca-certificate
+        --http-password""".split())}
+
+
 def _uploaded(commands: tuple[tuple[str, ...], ...]) -> str | None:
     """The one host the line's first upload names; None where it names another as well, or can't be read."""
     from server.services import net_policy
@@ -114,7 +124,7 @@ def _uploaded(commands: tuple[tuple[str, ...], ...]) -> str | None:
             continue
         hosts: set[str | None] = set()
         if program in ("curl", "wget"):
-            for option, value in policy._options(args, policy._OPTION_VALUES[program]):
+            for option, value in policy._options(args, policy._OPTION_VALUES[program] | _NO_ADDRESS[program]):
                 if option in ("", "--url"):
                     address = value.partition("?")[0]
                     hosts.update({None} if policy._expands(address) else net_policy.command_hosts(address))
