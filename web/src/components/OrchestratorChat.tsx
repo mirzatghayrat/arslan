@@ -546,7 +546,7 @@ export default function OrchestratorChat({
 
             {/* Luxurious prompt input box resembling Claude's container design */}
             <div
-              className={`relative w-full max-w-xl bg-surface border rounded-2xl p-4 flex flex-col space-y-3 focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-ring/30 shadow-2xl transition-all ${attach.dragActive ? 'border-foreground/45 border-dashed' : 'border-border-strong'}`}
+              className={`relative w-full max-w-xl bg-surface border rounded-2xl p-4 flex flex-col space-y-3 shadow-2xl transition-all ${attach.dragActive ? 'border-foreground/45 border-dashed' : 'border-border-strong focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-ring/30'}`}
               {...attach.dndHandlers}
             >
               <AttachChips attachments={attachments} onRemove={attach.removeAt} />
