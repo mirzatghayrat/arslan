@@ -29,7 +29,7 @@ class FakeSocket {
   close() {}
 }
 let sockets: FakeSocket[];
-let sent: { type: string; sent_at?: string; came_in?: string; pasted_at?: number[][]; attached?: object[] }[];
+let sent: { type: string; client_id?: string; sent_at?: string; came_in?: string; pasted_at?: number[][]; attached?: object[] }[];
 let titles: string[];
 const realSocket = globalThis.WebSocket;
 
@@ -127,6 +127,19 @@ describe('a sent message', () => {
     const at = sent.find((f) => f.type === 'user_message')!.sent_at!;
     expect(at).toMatch(/Z$/);
     expect(Math.abs(Date.now() - Date.parse(at))).toBeLessThan(5000);
+  });
+
+  it('goes out with an id of its own, by which an error finds it again', async () => {
+    for (const value of ['one', 'two']) {
+      const box = document.querySelector('textarea')!;
+      fireEvent.change(box, { target: { value } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await settled();
+    }
+    const ids = sent.filter((f) => f.type === 'user_message').map((f) => f.client_id!);
+    expect(new Set(ids).size).toBe(2);
+    frame({ type: 'error', code: 'LLM_ERROR', message: 'no', answers: ids[0] });
+    expect(useArslanStore.getState().errorMessage?.text).toBe('one');
   });
 
   it('says how it came in when the composer knows, and has no such field otherwise', async () => {

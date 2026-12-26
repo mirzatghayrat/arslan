@@ -91,6 +91,10 @@ DEPLOY_PROGRAMS = profiles.DEPLOY_PROGRAMS
 # The rows that move, the same with or without FOLDER_TRACKING_EVIDENCE_FULL: 64 controls (8 per deploy CLI); 100
 # unknown-option rows (4 spellings x 3 positions on each of the 8 deploy CLIs, and the 4 before vercel's verb).
 LATER_DEPLOY_ROWS = {"controls": 64, "unknown": 100}
+# The same for the registries' and cloud tools beside them (`profiles.PUBLISH_PROGRAMS`), whose publish verb is read past an
+# option before it: the unknown one's 4 spellings before each verb and within docker's `image push`, and docker's own
+# options at that place. From run to `publish` alone.
+LATER_PUBLISH_ROWS = {"controls": 2, "unknown": 36}
 # The deploy rule (2026-11-14), also on purpose: the deploy CLIs' secret verbs ask as `secret-write` (heroku's
 # `config:set` rows above among them), and the measured deploy, publish and secret-write gaps of other programs
 # (`uv publish`, `gcloud app deploy`…) ask as `publish` or `secret-write`. Counted apart, on the default sample.
@@ -152,13 +156,16 @@ def test_no_cwd_equals_main(corpus, monkeypatch, prefix_never_tracks, tmp_path):
         rows = list(evidence.GENERATORS[corpus]())
         texts = (text for _, text in (rows if revisions.FULL else evidence.stratified(rows)))
     counts = Counter()
-    later = gaps = dry = heredocs = options = 0
+    later = publishes = gaps = dry = heredocs = options = 0
     for text in texts:
         before, after = baseline.assess(text), tp.assess(text)
         main_rules = baseline.ask_rules(text)
         if later_deploy_rule(text, before, after):
             later += 1
             before, main_rules = after, {after.rule}    # the cwd check below then holds the new rule
+        elif after.rule == "publish" and later_deploy_rule(text, before, after, profiles.PUBLISH_PROGRAMS):
+            publishes += 1
+            before, main_rules = after, {after.rule}
         elif later_deploy_rule(text, before, after, GAP_PROGRAMS):
             gaps += 1
             before, main_rules = after, {after.rule}
@@ -185,6 +192,7 @@ def test_no_cwd_equals_main(corpus, monkeypatch, prefix_never_tracks, tmp_path):
             assert anchored.rule == before.rule, text
         counts[before.level + '->' + anchored.level] += 1
     assert later == LATER_DEPLOY_ROWS.get(corpus, 0), (corpus, later)
+    assert publishes == LATER_PUBLISH_ROWS.get(corpus, 0), (corpus, publishes)
     assert revisions.FULL or gaps == LATER_GAP_ROWS.get(corpus, 0), (corpus, gaps)
     assert revisions.FULL or dry == LATER_DRY_RUN_ROWS.get(corpus, 0), (corpus, dry)
     assert revisions.FULL or heredocs == LATER_HEREDOC_ROWS.get(corpus, 0), (corpus, heredocs)

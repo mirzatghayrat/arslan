@@ -111,8 +111,9 @@ def _home_prefix_fold_regex(path: str):
     components = [c for c in re.split(r"[/\\]+", path) if c] if path else []
     if len(components) < 2:
         return None
-    # Optional leading root separator; a Windows drive letter is a component.
-    return re.compile(r"[/\\]*" + r"[/\\]+".join(re.escape(c) for c in components) + _PATH_TAIL)
+    # Optional leading root separator; a Windows drive letter is a component. Only from the first one of a run: from
+    # each of them, a long run costs its length squared.
+    return re.compile(r"(?<![/\\])[/\\]*" + r"[/\\]+".join(re.escape(c) for c in components) + _PATH_TAIL)
 
 
 def _fold_home_prefixes(command: str, paths, replacement: str) -> str:

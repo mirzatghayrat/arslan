@@ -16,6 +16,8 @@ ahead of the close. `put` refuses when no turn is open, so a message never waits
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -53,6 +55,37 @@ SETTLE_WAIT_S = 30.0
 
 _open: dict[str, list[Steer]] = {}
 _taken: list[Steer] = []           # taken by a turn, not yet part of it nor handed back
+
+
+#: The id its window gave the newest message the turn under way has read (`user_message.client_id`), so that an error can
+#: say whose turn failed: a window can't tell from the order it sent them in. One list for all of a turn's tasks.
+_read: contextvars.ContextVar[list | None] = contextvars.ContextVar("message_the_turn_read", default=None)
+
+
+@contextlib.contextmanager
+def reading(frame: dict):
+    """A turn on this message runs. What a task it leaves behind says later is about no message."""
+    newest: list = [None]
+    token = _read.set(newest)
+    try:
+        read(frame)
+        yield
+    finally:
+        newest[0] = None
+        _read.reset(token)
+
+
+def read(frame: dict) -> None:
+    """The turn has read this message too; one without an id (the iPhone's) leaves the one before it standing."""
+    newest, given = _read.get(), frame.get("client_id")
+    if newest is not None and isinstance(given, str) and 0 < len(given) <= 64:
+        newest[0] = given
+
+
+def answers() -> str | None:
+    """The message the turn under way answers, by its window's id; None when no window gave one (a scheduled task, the
+    iPhone, a resumed task)."""
+    return (_read.get() or [None])[0]
 
 
 def open_box(conversation_id: str) -> None:
