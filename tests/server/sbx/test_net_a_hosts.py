@@ -177,14 +177,14 @@ async def test_outside_content_that_names_a_public_suffix_refuses_that_host_alon
 
 
 async def test_the_package_hosts_are_reached_as_before(execution_db):
-    """None of them is a public suffix, so each passes with its subdomains after outside content named it, as before
-    F4; a host beside one (another name under githubusercontent.com, a public suffix) is no package host."""
+    """None of them is a public suffix, and each passes after outside content named it; v0.1.69: by its exact name, so
+    neither a host under one nor one beside it (another name under githubusercontent.com) is a package host."""
     net_policy.note_outside(CONV, " ".join(sorted(net_policy.PACKAGE_HOSTS)) + " gist.githubusercontent.com")
     for host in sorted(net_policy.PACKAGE_HOSTS):
         assert net_policy.listable(host), host
         assert await net_policy.judge(host, CONV) == "allow", host
-        assert await net_policy.judge(f"cdn.{host}", CONV) == "allow", host
-    assert await net_policy.judge("gist.github.com", CONV) == "allow"
+        assert await net_policy.judge(f"cdn.{host}", CONV) == "outside_only", host
+    assert await net_policy.judge("gist.github.com", CONV) == "outside_only"
     assert await net_policy.judge("gist.githubusercontent.com", CONV) == "outside_only"
 
 

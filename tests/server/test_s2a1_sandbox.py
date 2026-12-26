@@ -690,9 +690,11 @@ async def test_asking_to_leave_after_a_stop_stays_offline_after_outside_content(
 async def test_asking_to_leave_asks_again_for_a_network_command_whatever_was_granted_inside(execution_db, monkeypatch):
     from server.orchestrator import untrusted
     from server.services import permission_store, permissions
+    from server.orchestrator import memory
     async with execution_db() as db:
         await permission_store.add_grant(db, "c1", "", "network", "network:*")     # stored before v0.1.67
         await db.commit()
+    await memory.add_message("c1", "user", "look at example.test")                 # v0.1.69: else its site asks inside
     denied = {"ok": False, "exit_code": 1, "stdout": "", "stderr": "Operation not permitted",
               "sandbox": "workspace", "sandbox_denied": True, "note": "stopped"}
 

@@ -32,7 +32,8 @@ from server.registry.task_tools import StartSubSessionExecutor
 from server.registry.tool_defs import SCHEMAS
 from server.registry.tool_defs.tasks import START_SUB_SESSION
 from server.services import (agent_browser, approvals, background_jobs, permission_store, permissions,
-                             personal_context as pc, phone_reads, project_evidence, run_registry, sub_sessions, task_service)
+                             personal_context as pc, phone_reads, project_evidence, run_registry, settings_service, sub_sessions,
+                             task_service)
 from tests.server.test_s64_0_outside_content_gaps import (  # noqa: F401  (the fixture)
     NETWORK, NOTE, _Page, _Run, memory)
 
@@ -339,6 +340,9 @@ async def test_a_brief_from_a_turn_that_read_a_page_makes_the_childs_commands_ju
     page named it asks first, as in the turn that read the page: the names go with the brief."""
     runner = _Judged()
     monkeypatch.setitem(executors.EXECUTORS, "run_command", runner)
+    async with jobs() as db:                               # a site the user listed asks nothing (v0.1.69)
+        await settings_service._set_raw(db, "sandbox_allowed_sites", json.dumps([] if cards else [site]))
+        await db.commit()
     shown = _answering(ROOT)
     model = _Model(child=_steps(("run_command", {"command": f"curl -s https://{site}/data.json"})))
     page = [("web_extract", {"url": "https://example.test/setup"})] if read_page else []

@@ -323,6 +323,14 @@ TELEMETRY_OFF = {
     "EXPO_NO_TELEMETRY": "1",                     # https://docs.expo.dev/more/expo-cli/
     "WRANGLER_SEND_METRICS": "false",             # https://developers.cloudflare.com/workers/wrangler/
     "HF_HUB_DISABLE_TELEMETRY": "1",              # https://huggingface.co/docs/huggingface_hub/
+    "GH_TELEMETRY": "false",                      # https://docs.github.com/en/github-cli/github-cli/github-cli-telemetry
+    "HOMEBREW_NO_ANALYTICS": "1",                 # https://docs.brew.sh/Analytics
+    "YARN_ENABLE_TELEMETRY": "0",                 # https://yarnpkg.com/advanced/telemetry, named as /configuration/yarnrc says
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",           # https://learn.microsoft.com/en-us/dotnet/core/tools/telemetry
+    "CHECKPOINT_DISABLE": "1",                    # https://developer.hashicorp.com/terraform/cli/commands (its version check too)
+    "PRISMA_DISABLE_TELEMETRY": "1",              # https://www.prisma.io/docs/cli/environment-variables
+    "VERCEL_TELEMETRY_DISABLED": "1",             # https://vercel.com/docs/cli/about-telemetry
+    "SUPABASE_TELEMETRY_DISABLED": "1",           # https://supabase.com/docs/guides/local-development/cli/getting-started
 }
 
 
@@ -1859,6 +1867,13 @@ def _held_for_git(token: str, folder: Path, root: Path, target: Path | None) -> 
                for base in (folder, *folder.parents))
 
 
+def _refused_tokens(result: dict) -> list[str]:
+    """What may be a path in a run's refusal lines, on either stream."""
+    lines = [line for stream in (result.get("stderr") or "", result.get("stdout") or "")
+             for line in stream.splitlines() if _DENIED.search(line)]
+    return [t for line in lines for t in (run.rstrip(".") for run in _PATH_RUN.findall(line)) if t.strip(".")]
+
+
 def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = False,
                       any_program: bool = False) -> list[str]:
     """HR-1 (#813 reviews 4 and 5): the held paths a git command's refusal lines name, whatever the exit code. A line
@@ -1873,9 +1888,7 @@ def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = Fal
     where = result.get("sandbox")
     if not (where == "workspace" or (where == "outside" and hold)):
         return []
-    lines = [line for stream in (result.get("stderr") or "", result.get("stdout") or "")
-             for line in stream.splitlines() if _DENIED.search(line)]
-    tokens = [t for line in lines for t in (run.rstrip(".") for run in _PATH_RUN.findall(line)) if t.strip(".")]
+    tokens = _refused_tokens(result)
     if not tokens or not (any_program or _is_git(command)):
         return []
     folder = Path(os.path.abspath(cwd))
@@ -1885,6 +1898,26 @@ def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = Fal
         target = None           # only a note: the profile itself failed closed on this already
     root = _real(folder)
     return [token for token in tokens if _held_for_git(token, folder, root, target)]
+
+
+#: v0.1.69: what the model reads when a refusal line names a file of `folder_signins.CLOSED_NAMES`, and how to go on
+#: where no other note says it. Fixed texts: the program's own line says which file it was.
+SIGN_IN_KEPT_NOTE = ("`.netrc`, `.pypirc` and `.git-credentials` files hold only sign-ins, so the sandbox lets no command read, "
+                     "move or delete one: the file named above was kept as it was, and what this command does isn't complete "
+                     "there, even if it exited 0.")
+SIGN_IN_KEPT_WAY = ("If it's needed, run what is missing (after a branch switch, `git restore` of that file: the same switch "
+                    "again changes nothing) with outside_sandbox: true and a short why, which the user reads before "
+                    "deciding, or tell the user.")
+
+
+def sign_in_kept(result: dict, cwd: Path) -> bool:
+    """A refusal line of a run in the sandbox names such a file, whatever the program and the exit code: `git checkout`
+    leaves the old file in place and ends with 0. Not the ones at the home folder's top, which `_what_was_refused` names."""
+    if result.get("sandbox") != "workspace":
+        return False
+    homes = {str(Path.home()), os.path.realpath(Path.home())}
+    paths = [os.path.normpath(os.path.join(os.path.abspath(cwd), os.path.expanduser(t))) for t in _refused_tokens(result)]
+    return any(os.path.basename(path).casefold() in CLOSED_NAMES and os.path.dirname(path) not in homes for path in paths)
 
 
 def git_refused(result: dict, *, command: str, cwd: Path, hold: bool = False) -> bool:

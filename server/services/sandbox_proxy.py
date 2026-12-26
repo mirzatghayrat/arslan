@@ -376,6 +376,8 @@ DENIED = (403, "Forbidden by Arslan's sandbox: local or non-public destination")
 #: NET-a: a site this conversation saw only in outside content (`net_policy.admits`). A 403 too, so curl's and git's
 #: code-only refusal still reads as the sandbox's; the run's note names the site.
 OUTSIDE_ONLY = (403, "Forbidden by Arslan's sandbox: a site seen only in outside content this conversation read")
+#: v0.1.69: a site nobody approved, whoever wrote it into the command.
+NOT_APPROVED = (403, "Forbidden by Arslan's sandbox: a site the user hasn't named, listed or allowed")
 #: #1104 review: a command Arslan couldn't read reaches only approved sites, outside content or not.
 UNREAD_REFUSED = (403, "Forbidden by Arslan's sandbox: a command Arslan couldn't read reaches only sites the user approved "
                        "and a few built-in download hosts")
@@ -383,6 +385,8 @@ UNREAD_REFUSED = (403, "Forbidden by Arslan's sandbox: a command Arslan couldn't
 #: name or path: this line goes to the command.
 SIGN_IN_REFUSED = (403, "Forbidden by Arslan's sandbox: the working folder holds or may hold a sign-in for this site, and the "
                         "user hasn't allowed the site there")
+#: v0.1.69: a port that isn't a web port, of a site nobody approved at that port (`net_policy.at_port`).
+PORT_REFUSED = (403, "Forbidden by Arslan's sandbox: nobody approved this site at this port")
 #: NET-a: no running command's token (none, an unknown one, one whose command ended, or another run's: F1). With its
 #: challenge, so a client that sends credentials only when asked (git's default, curl --proxy-anyauth) sends them.
 NO_TOKEN = (407, "Proxy Authentication Required by Arslan's sandbox proxy")
@@ -419,10 +423,15 @@ class _Refused(Exception):
         self.answer = answer
 
 
+class _LeadingZero(_BlockedHost):
+    """An address written with a leading zero (`net_policy.leading_zero`): which one it is depends on the reader, so it may
+    be a local one, and is refused as such."""
+
+
 class _Unread(_Refused):
-    """#1104 audit follow-up: an unread command's tunnel closed for `case` (`net_policy.UNREAD_CLOSED`)."""
+    """#1104 audit follow-up: a tunnel held to its site's name, closed for `case` (`net_policy.UNREAD_CLOSED`)."""
     def __init__(self, case: str):
-        super().__init__(f"an unread command's tunnel: {case}")
+        super().__init__(f"a tunnel held to its site's name: {case}")
         self.case = case
 
 
@@ -532,13 +541,26 @@ class LocalProxy:
         return remote, upstream
 
     @staticmethod
-    async def _judged(run, host: str) -> str | None:
+    async def _judged(run, host: str, port: int = 443, scheme: str = "https") -> str | None:
         """NET-a: the run's judgement of `host`, before this proxy's own checks (`_open`), which still run after it.
-        Returns what let it through, for the run's record alone (`net_policy.note_reached`)."""
+        Returns what let it through, for the run's record alone (`net_policy.note_reached`). v0.1.69: an address
+        written with a leading zero is refused before it, since what is judged, and named on a card, may be another
+        address than the one connected to; and a site is asked about only where a yes would open it (`reachable`)."""
+        if net_policy.leading_zero(host):
+            raise _LeadingZero(f"{host} is an address with a leading zero")
         why: list[str | None] = []
-        if not await net_policy.admits(run, host, why=why):
-            raise _Refused("a site nobody approved", SIGN_IN_REFUSED if net_policy.refused_for_a_sign_in(run, host)
-                           else UNREAD_REFUSED if run.unread else OUTSIDE_ONLY)
+
+        async def reachable(look_up: bool) -> None:
+            if look_up:
+                await within(asyncio.to_thread(_resolve_pinned, f"{scheme}://{host}:{port}/"), 5)   # as `_open` will
+            elif await net_policy.only_https(scheme, host, port):
+                raise _FakeIpOnlyHttps(f"{host} at a stand-in address, and not by https on port 443")
+        if not await net_policy.admits(run, host, port, why=why, reachable=reachable):
+            raise _Refused("a site nobody approved", PORT_REFUSED if port not in net_policy.WEB_PORTS else
+                           SIGN_IN_REFUSED if net_policy.refused_for_a_sign_in(run, host) else
+                           UNREAD_REFUSED if run.unread else
+                           OUTSIDE_ONLY if net_policy.outside(host, run.conversation_id, turn_seen=run.seen()) else
+                           NOT_APPROVED)
         return why[0] if why else None
 
     async def _copy(self, reader, writer, last: list[float]):
@@ -590,18 +612,21 @@ class LocalProxy:
                     raise _Refused("another run's token", NO_TOKEN)    # F1: its token, but not its process
                 if method == "CONNECT":
                     host, port = _authority(target, None)
-                    by = await self._judged(run, host)
+                    by = await self._judged(run, host, port)
+                    held = net_policy.held(run, host, port)
                     remote, upstream = await self._open(host, port, None)
                     net_policy.note_reached(run, host, port, by)  # beta.4 (item 7): its output came from the network
                     writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                     await writer.drain()
-                    if run.unread:
+                    if held:
                         # v0.1.66 (#1104 review): a command Arslan can't read names in its TLS hello the site it
                         # was judged for, so a CDN in front of an allowed host isn't asked for another (fronting by
                         # SNI). The Host header inside TLS can't be read here: named in SECURITY.md (U1).
+                        # v0.1.69: one Arslan reads does too, on a built-in site. There the
+                        # extension that can hide a name passes, since Chromium sends it always: SECURITY.md says so.
                         established = True                        # past the 200: no HTTP refusal into the tunnel
                         try:
-                            record, name = await within(_client_hello(reader), 10)
+                            record, name = await within(_client_hello(reader, hidden=not run.unread), 10)
                             if not _same_host(name, host):
                                 raise _Unread("another host")
                         except _Unread as exc:            # #1104 audit: the run's note names the case
@@ -614,11 +639,12 @@ class LocalProxy:
                     if url.scheme != "http" or not url.netloc or "@" in url.netloc:
                         raise _Refused("only absolute http:// requests are forwarded")
                     host, port = _authority(url.netloc, 80)
-                    by = await self._judged(run, host)
+                    by = await self._judged(run, host, port, "http")
+                    held = net_policy.held(run, host)          # plain http at any port
                     named = [h.split(":", 1)[1].strip() for h in headers.split("\r\n") if re.match(r"(?i)host\s*:", h)]
-                    if run.unread and (len(named) != 1 or not _same_host(named[0].rsplit(":", 1)[0]
-                                                                         if not named[0].startswith("[") else
-                                                                         named[0], host)):
+                    if held and (len(named) != 1 or not _same_host(named[0].rsplit(":", 1)[0]
+                                                                   if not named[0].startswith("[") else
+                                                                   named[0], host)):
                         net_policy.note_closed(run, host, "host header")
                         raise _Refused("a Host header for another site than the one asked for")
                     path = (url.path or "/") + (f"?{url.query}" if url.query else "")
@@ -626,22 +652,22 @@ class LocalProxy:
                         r"(?i)(proxy-[\w-]*|connection|keep-alive)\s*:", h)]
                     head = "\r\n".join([f"{method} {path} HTTP/1.1", *kept, "Connection: close"]) + "\r\n\r\n"
                     try:
-                        body = await within(_one_body(reader, kept), 30) if run.unread else None
+                        body = await within(_one_body(reader, kept), 30) if held else None
                     except _Refused:
                         net_policy.note_closed(run, host, "body")
                         raise
                     remote, upstream = await self._open(host, port, head.encode("latin-1"))
                     net_policy.note_reached(run, host, port, by)  # beta.4 (item 7)
                     if body is not None:
-                        # #1104 review round 2: one request for a command Arslan can't read, then nothing more from
-                        # it, whatever the upstream does with Connection: close (no pipelined second Host)
+                        # #1104 review round 2: one request for a connection held to its site's name, then nothing
+                        # more from it, whatever the upstream does with Connection: close (no pipelined second Host)
                         upstream.write(body)
                         await upstream.drain()
                         with suppress(OSError):
                             upstream.write_eof()
                 established = True
             last = [asyncio.get_running_loop().time()]
-            one_request = method != "CONNECT" and run.unread
+            one_request = method != "CONNECT" and held
             relays = [asyncio.create_task(asyncio.sleep(0) if one_request else self._copy(reader, upstream, last)),
                       asyncio.create_task(self._copy(remote, writer, last))]
             # The connection ends when the server's side ends, or when either side fails or goes idle; a
@@ -656,9 +682,10 @@ class LocalProxy:
             if not established:
                 answer = _answer(exc)
                 if answer is DENIED and host:
-                    fake_ip = isinstance(exc, _FakeIpOnlyHttps)
-                    net_policy.note_denied(run, host, "fake_ip" if fake_ip else "local")   # beta.4: for its note
-                    if not fake_ip:                                 # a public name behind a fake-IP TUN is no device
+                    case = ("fake_ip" if isinstance(exc, _FakeIpOnlyHttps) else
+                            "leading_zero" if isinstance(exc, _LeadingZero) else "local")
+                    net_policy.note_denied(run, host, case)         # beta.4: for its note
+                    if case == "local":                             # a public name behind a fake-IP TUN is no device
                         _note_refused(host)
                 with suppress(OSError):
                     writer.write(_refusal(answer))
@@ -739,7 +766,7 @@ def _reset_for_tests() -> None:
     _proxy = _loop = _starting = None
 
 
-# ── v0.1.66 (#1104 review, round 3): what an unread command's connection names, read before it is relayed ─────────
+# ── v0.1.66 (#1104 review, round 3): what a connection held to its site's name names, read before it is relayed ───
 #
 # Parsed strictly and refused unless understood whole (P3 after two max rounds): the ClientHello must be the first TLS
 # record entire, every length must add up exactly, and any extension that hides the name (ECH, ESNI) is refused.
@@ -749,9 +776,10 @@ _TLS_RECORD_MAX = 1 << 14
 _HIDDEN_NAME = frozenset({0xFE0D, 0xFFCE})                # encrypted_client_hello, the ESNI draft's
 
 
-async def _client_hello(reader) -> tuple[bytes, str]:
+async def _client_hello(reader, *, hidden: bool = False) -> tuple[bytes, str]:
     """The client's first TLS record and the one host name its ClientHello asks for. `_Unread` when that record isn't
-    a TLS handshake ("not tls") or one whole ClientHello naming exactly one host with nothing hidden (`_hello_read`)."""
+    a TLS handshake ("not tls") or one whole ClientHello naming exactly one host with nothing hidden (`_hello_read`;
+    with `hidden`, a hidden name beside the one it shows passes)."""
     head = await reader.readexactly(5)
     if head[0] != 0x16 or head[1] != 0x03:
         raise _Unread("not tls")
@@ -759,7 +787,7 @@ async def _client_hello(reader) -> tuple[bytes, str]:
     if not 4 <= length <= _TLS_RECORD_MAX:
         raise _Unread("unreadable")
     record = head + await reader.readexactly(length)
-    return record, _hello_read(record[5:])
+    return record, _hello_read(record[5:], hidden=hidden)
 
 
 def _hello_name(body: bytes) -> str | None:
@@ -770,9 +798,10 @@ def _hello_name(body: bytes) -> str | None:
         return None
 
 
-def _hello_read(body: bytes) -> str:
+def _hello_read(body: bytes, *, hidden: bool = False) -> str:
     """The server name of a ClientHello handshake message that is `body` exactly (no more, no less), read with every
-    length checked. `_Unread("ech")` when an extension hides the name, `_Unread("unreadable")` for anything else."""
+    length checked. `_Unread("ech")` when an extension can hide a name (not with `hidden`), `_Unread("unreadable")` for
+    anything else."""
     def take(at: int, size: int) -> tuple[bytes, int]:
         if size < 0 or at + size > len(body):
             raise ValueError("short")
@@ -807,7 +836,7 @@ def _hello_read(body: bytes) -> str:
             ext, at = number(at, 2)
             ext_size, at = number(at, 2)
             data, at = take(at, ext_size)
-            if ext in _HIDDEN_NAME:
+            if ext in _HIDDEN_NAME and not hidden:
                 raise _Unread("ech")
             if ext in seen:
                 raise _Unread("unreadable")

@@ -23,7 +23,8 @@ from tests.server.test_net_a_gate import _Cards, _dispatch, _Exec
 
 GITHUB, NPM, YARN, PYPI, CRATES, GEMS = ("github.com", "registry.npmjs.org", "registry.yarnpkg.com", "upload.pypi.org",
                                          "crates.io", "rubygems.org")
-UPLOADS = [GITHUB, NPM, YARN, PYPI, CRATES, GEMS]
+BUILT_IN = [GITHUB, NPM, YARN, CRATES, GEMS]                   # by name; the other asks whatever the folder holds
+UPLOADS = [*BUILT_IN, PYPI]
 FILL = "Zq7" * 14
 GH, FINE, NPM_, PY, CIO, GEM = (f"gh{'p'}_{FILL}", f"github{'_pat_'}{FILL}", f"np{'m_'}{FILL}", f"py{'pi-'}{FILL}", f"ci{'o'}{FILL}",
                                 f"ruby{'gems_'}{'a1' * 24}")
@@ -83,7 +84,7 @@ async def _command(folder: Path | None, conversation: str = CONV, *, asker=None,
             net_policy.end_run(run)
 
 
-async def _reached(run, hosts=UPLOADS) -> list[str]:
+async def _reached(run, hosts=BUILT_IN) -> list[str]:
     return [host for host in hosts if await net_policy.admits(run, host)]
 
 
@@ -91,13 +92,15 @@ async def _reached(run, hosts=UPLOADS) -> list[str]:
 
 def test_a_built_in_site_that_takes_uploads_has_a_row_and_a_download_host_has_none():
     only_downloads = {"static.crates.io", "files.pythonhosted.org", "codeload.github.com", "objects.githubusercontent.com",
-                      "release-assets.githubusercontent.com", "proxy.golang.org", "sum.golang.org"}
-    only_downloads |= {"fonts.googleapis.com", "fonts.gstatic.com", "deno.land"}
+                      "release-assets.githubusercontent.com", "index.crates.io", "fonts.googleapis.com", "fonts.gstatic.com",
+                      "deno.land"}
     rows = {host for site in folder_signins.SITES for host in site.hosts}
-    assert net_policy.PACKAGE_HOSTS | net_policy.READ_HOSTS == rows | only_downloads   # a new host goes to one side or the other
+    under_one = {"api.github.com", "index.rubygems.org"}
+    # a new host goes to one side or the other
+    assert net_policy.PACKAGE_HOSTS | net_policy.READ_HOSTS == rows | under_one | only_downloads
     for host in only_downloads | net_policy.UNREAD_HOSTS | net_policy.DOWNLOAD_HOSTS:
         assert folder_signins.site_of(host) is None, host
-    for host in [*UPLOADS, "jsr.io", "api.github.com", "uploads.github.com", "gist.github.com", "test.pypi.org"]:
+    for host in [*UPLOADS, "jsr.io", "api.github.com", "uploads.github.com", "gist.github.com", "test.pypi.org", *under_one]:
         assert folder_signins.site_of(host) is not None, host
 
 
@@ -280,7 +283,7 @@ def test_the_home_folder_itself_is_never_walked_and_counts(home, monkeypatch):
 
 async def test_a_folder_with_none_asks_nothing_and_a_download_never_looks(execution_db, work, monkeypatch):
     async with _command(work) as run:
-        assert await _reached(run) == UPLOADS and run.refused == []
+        assert await _reached(run) == BUILT_IN and run.refused == []
     _write(work, ".env", f"GITHUB_TOKEN={PLAIN}\n")
     monkeypatch.setattr(folder_signins, "look", lambda *a: pytest.fail("looked"))
     async with _command(work) as run:
@@ -292,7 +295,7 @@ async def test_the_site_asks_its_card_names_the_place_and_the_yes_is_for_this_fo
     _write(work, "packages/api/.env", f"PORT=1\nGITHUB_TOKEN={PLAIN}\n")
     asker = _Answers(YES)
     async with _command(work, asker=asker) as run:
-        assert await _reached(run) == [host for host in UPLOADS if host != GITHUB]
+        assert await _reached(run) == [host for host in BUILT_IN if host != GITHUB]
         assert not await net_policy.admits(run, "api.github.com")
         assert run.refused == [f"{GITHUB} in {work}", f"api.github.com in {work}"]
         note = net_policy.refusal_note(run.refused)
@@ -438,6 +441,7 @@ async def test_a_registry_that_changes_after_the_click_isnt_opened(execution_db,
     ("twine upload $X", set()), ("twine upload *", set()),
     ("twine upload dist/*", {PYPI}), ("uv publish", {PYPI}), ("gem push a.gem", {GEMS}), ("npm run release", set()),
     (f"curl -T a.zip -e https://{NPM} https://uploads.github.com/a && curl https://github.com/x", {"uploads.github.com"}),
+    ("curl -T a.zip https://up.example:8443/a", {"up.example:8443"}),
     ("curl -T a.zip https://$WHERE/a", set()), ("cd $WHERE && npm publish", set()), ("cd lib && npm publish", {NPM}),
     ("gh pr create --fill", set()), ("npm publish; eval $X", set())])
 def test_the_sites_a_commands_own_card_is_about(work, command, sites):
@@ -504,6 +508,26 @@ def test_the_click_opens_the_first_place_the_cards_sentence_can_be_about(work, c
     ("wget --post-file a.zip https://up.example/a https://two.example/a", set())])
 def test_an_upload_opens_its_one_address_or_none(work, command, sites):
     assert sent_to.sites(command, work) == sites
+
+
+@pytest.mark.parametrize("options", [
+    'curl --oauth2-bearer "$TOKEN"', 'curl -b "$COOKIE"', "curl -sSw '[%{http_code}]'", "curl --write-out '[%{http_code}]'",
+    "curl --max-time $T", "curl -m $T --retry $N", 'curl --cert "$CERT" --key "$KEY" --cacert "$CA"', 'curl -E "$CERT" -c "$JAR" -D "$OUT"',
+    'wget -P "$DIR" --post-file a.zip', 'wget --tries $N --timeout $T --private-key "$KEY" --post-file a.zip'])
+def test_an_options_value_that_is_never_an_address_is_no_second_place(work, options):
+    upload = "" if options.startswith("wget") else " -T a.zip"
+    assert sent_to.sites(f"{options}{upload} https://up.example/a", work) == {"up.example"}
+
+
+@pytest.mark.parametrize("options", [
+    'curl -x "$P"', 'curl --proxy "$P"', 'curl --preproxy "$P"', 'curl --socks5 "$P"', 'curl --socks5-hostname "$P"', 'curl --proxy1.0 "$P"',
+    'curl --connect-to "$P"', 'curl --resolve "$P"', 'curl --doh-url "$P"', 'curl --interface "$P"', 'curl --unix-socket "$P"',
+    'curl -K "$P"', 'curl --config "$P"', 'curl --url "$P"', 'curl --variable "$P"', 'curl --newer "$P"', 'curl --max-time $T "$P"',
+    'wget -i "$P" --post-file a.zip', 'wget --input-file "$P" --post-file a.zip', 'wget -B "$P" --post-file a.zip',
+    'wget --base "$P" --post-file a.zip', 'wget --config "$P" --post-file a.zip', 'wget --newer "$P" --post-file a.zip'])
+def test_an_option_that_can_name_another_place_still_opens_nothing(work, options):
+    upload = "" if options.startswith("wget") else " -T a.zip"
+    assert sent_to.sites(f"{options}{upload} https://up.example/a", work) == set()
 
 
 #: What the card's sentence calls each registry, and the public hosts that are it.
@@ -594,12 +618,12 @@ async def test_with_nobody_to_ask_it_is_refused_with_both_ways_out(execution_db,
         assert not await net_policy.admits(run, NPM)
         note = net_policy.refusal_note(run.refused)
         await net_policy.offer(run.refused, run.command, CONV)
-    assert "Settings › Sandbox › Sites" in note and "move the sign-in" in note
+    assert "Settings › What Arslan may do › Sites" in note and "move the sign-in" in note
     assert "in a message" not in note                                   # naming the site isn't a way here
     async with execution_db() as db:
         [row] = await permission_store.recent(db)
     assert row.detail == (f"{NPM} was refused: the work folder holds a sign-in for it. Move the sign-in to where commands "
-                          "can't read it, or add the site in Settings › Sandbox › Sites, which opens it for every folder. "
+                          "can't read it, or add the site in Settings › What Arslan may do › Sites, which opens it for every folder. "
                           "`npm run release`")
     assert row.kind == "network" and net_policy.listed_sites(row.kind, row.target) == [f"{NPM} in {work}"]
 
@@ -632,7 +656,7 @@ async def test_the_folder_is_looked_at_once_a_turn_and_an_error_counts(execution
     async with _turn(CONV):
         for _ in range(2):
             async with _command(work, turn=False) as run:
-                assert all(await asyncio.gather(*(net_policy.admits(run, host) for host in UPLOADS * 5)))
+                assert all(await asyncio.gather(*(net_policy.admits(run, host) for host in BUILT_IN * 5)))
         assert len(looks) == 1 and looks[0] is not threading.main_thread()
     monkeypatch.setattr(folder_signins, "look", lambda *a: 1 / 0)
     async with _command(work) as run:
@@ -671,7 +695,7 @@ async def test_a_folder_that_takes_too_long_asks_until_it_is_looked_through(exec
             let_go.set()
         await run.folder._look
         async with _command(work, turn=False) as run:
-            assert await _reached(run) == [host for host in UPLOADS if not (held and host in (NPM, YARN))]
+            assert await _reached(run) == [host for host in BUILT_IN if not (held and host in (NPM, YARN))]
             await net_policy.offer(run.refused[:1], run.command, CONV) if run.refused else None
     cards = [card["detail"] for card in asker.frames]
     assert "may hold a sign-in for that site (it took too long to look through)" in cards[0] and "may hold" in note
@@ -777,3 +801,67 @@ def test_the_kernel_closes_them_at_any_depth_and_under_any_new_name(tmp_path, cl
         assert run("mkdir made && printf x > made/.netrc").returncode == 0             # a clone that brings one
     finally:
         command_sandbox.remove_profile(command_sandbox.profile_path(prefix))
+
+
+# ── what the model is told of such a file ───────────────────────────────
+
+def _told(tmp_path, stderr, *, ok=True, command="git checkout other", sandbox="workspace", read_only=False, stdout=""):
+    result = {"ok": ok, "exit_code": 0 if ok else 1, "stdout": stdout, "stderr": stderr, "sandbox": sandbox}
+    if not ok:
+        result["error"] = "exit code 1"
+    terminal_exec.explain(result, cwd=tmp_path, closed=[], mode=sandbox, timed_out=False, command=command, read_only=read_only)
+    return result
+
+
+SWITCH = "error: unable to unlink old 'sub/.netrc': Operation not permitted\n"
+
+
+@pytest.mark.parametrize("command, line", [
+    ("git checkout other", SWITCH),                                                          # git ends with 0
+    ("git switch other", "error: unable to unlink old 'a b/.Git-Credentials': Operation not permitted\n"),
+    ("rm -rf sub; true", "rm: sub/.pypirc: Operation not permitted\nrm: sub: Directory not empty\n")])
+def test_a_step_that_ends_with_0_over_such_a_file_says_it_isnt_complete(tmp_path, command, line):
+    for text in ({"stderr": line}, {"stderr": "", "stdout": line}):                          # `2>&1` too
+        result = _told(tmp_path, command=command, **text)
+        assert result["ok"] is True and "sandbox_denied" not in result
+        assert result["note"] == f"{command_sandbox.SIGN_IN_KEPT_NOTE} {command_sandbox.SIGN_IN_KEPT_WAY}"
+    assert all(name in command_sandbox.SIGN_IN_KEPT_NOTE for name in folder_signins.CLOSED_NAMES)
+    assert "isn't complete" in command_sandbox.SIGN_IN_KEPT_NOTE and "outside_sandbox: true" in command_sandbox.SIGN_IN_KEPT_WAY
+
+
+def test_a_step_that_failed_there_keeps_its_note_and_says_which_files_are_closed(tmp_path):
+    result = _told(tmp_path, "rm: sub/.netrc: Operation not permitted\n", ok=False, command="rm -rf sub")
+    other = _told(tmp_path, "rm: sub/other: Operation not permitted\n", ok=False, command="rm -rf sub")
+    assert result["sandbox_denied"] is True and "SIGN" not in other["note"]
+    assert result["note"] == f"{other['note']} {command_sandbox.SIGN_IN_KEPT_NOTE}"         # the way stands in it, once
+    assert result["note"].count("outside_sandbox: true") == 1
+
+
+def test_in_plan_mode_it_offers_no_way_out(tmp_path):
+    note = _told(tmp_path, SWITCH, read_only=True)["note"]
+    assert command_sandbox.SIGN_IN_KEPT_NOTE in note and "outside_sandbox" not in note
+
+
+@pytest.mark.parametrize("folder", [("kid",), None], ids=["its folder", "one that can't be named"])
+def test_in_a_sub_session_which_never_leaves_the_sandbox_it_offers_no_way_out(tmp_path, monkeypatch, folder):
+    from server.services import settings_service
+    monkeypatch.setattr(settings_service, "run_sub_folder", lambda: folder)
+    note = _told(tmp_path, SWITCH)["note"]
+    assert command_sandbox.SIGN_IN_KEPT_NOTE in note and "outside_sandbox" not in note
+
+
+@pytest.mark.parametrize("line", [
+    "error: unable to unlink old 'sub/.netrc': No such file or directory\n",                 # not the sandbox's refusal
+    "M\tsub/.netrc\n",                                                                       # named, not refused
+    "error: unable to unlink old 'sub/my.netrc': Operation not permitted\n",
+    "error: unable to unlink old 'sub/.netrc/x': Operation not permitted\n"])
+def test_any_other_line_gets_no_such_note(tmp_path, line):
+    assert command_sandbox.SIGN_IN_KEPT_NOTE not in (_told(tmp_path, line).get("note") or "")
+
+
+def test_outside_the_sandbox_and_for_the_one_at_home_it_isnt_said(tmp_path, monkeypatch):
+    assert command_sandbox.SIGN_IN_KEPT_NOTE not in (_told(tmp_path, SWITCH, sandbox="outside").get("note") or "")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))                                       # that one has its own sentence
+    line = f"cat: {tmp_path / 'home'}/.netrc: Operation not permitted\n"
+    assert command_sandbox.SIGN_IN_KEPT_NOTE not in _told(tmp_path, line, ok=False, command="cat ~/.netrc")["note"]
+    assert "note" not in _told(tmp_path, line, command="cat ~/.netrc; true")

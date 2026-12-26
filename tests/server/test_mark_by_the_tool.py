@@ -306,12 +306,13 @@ async def test_a_failed_script_says_its_words_are_not_arslans(monkeypatch):
 # ── rule 1: the sites ───────────────────────────────────────────────────────────────────────────────────────────────
 
 LOG = _Exec({"ok": True, "exit_code": 0, "stdout": f"see {URL}", "stderr": ""})
+#: A line that only mentions a site asks where something read named it; one that goes there asks of any (v0.1.69).
+SAY = ("run_command", {"command": f"echo {URL}"})
 
 
 async def test_a_site_a_local_commands_output_names_asks_and_the_turn_stays_unmarked(chat, tools):  # noqa: F811
     tools(run_command=LOG)
-    log, go = ("run_command", {"command": "git log"}), ("run_command", {"command": f"curl -s {URL}"})
-    notes, network, _ = await chat(_Model(chat=_turn(log, NOTE_ADD, go)))
+    notes, network, _ = await chat(_Model(chat=_turn(("run_command", {"command": "git log"}), NOTE_ADD, SAY)))
     assert (notes, network) == (["read"], ["network"])          # a command's output is others' text all the same
 
 
@@ -386,15 +387,14 @@ WRITE = ("list_dir", {"path": f"notes about {URL}"})
 
 async def test_a_site_the_model_typed_first_is_not_one_that_stands_only_in_what_came_back(chat, tools):  # noqa: F811
     tools(list_dir=_Gives(path=f"notes about {URL}"), run_command=LOG)
-    _, network, _ = await chat(_Model(chat=_turn(WRITE, ("run_command", {"command": "git log"}),
-                                                 ("run_command", {"command": f"curl -s {URL}"}))))
+    _, network, _ = await chat(_Model(chat=_turn(WRITE, ("run_command", {"command": "git log"}), SAY)))
     assert network == []
 
 
 async def test_one_a_result_named_first_stays_so_when_the_model_types_it(chat, tools):  # noqa: F811
     tools(list_dir=_Gives(path=f"notes about {URL}"), run_command=LOG)
     _, network, _ = await chat(_Model(chat=_turn(("run_command", {"command": "git log"}), WRITE,
-                                                 ("run_command", {"command": f"curl -s {URL}"}))))
+                                                 SAY)))
     assert network == ["network"]
 
 
@@ -532,7 +532,7 @@ async def test_a_site_a_side_chats_tool_named_is_not_his_when_he_brings_the_repl
     import functools
     monkeypatch.setattr(arslan, "handle_user_message", functools.partial(
         arslan.handle_user_message, from_side_chat=side, came_in=("typed", None)))
-    notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, GO)), message=f"> {says}\n\nDo that")
+    notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, SAY)), message=f"> {says}\n\nDo that")
     its = URL in says and not he_named_it
     assert (notes, network) == ((["read"], ["network"]) if its else (["arslan"], []))
     async with chat.db() as db:
@@ -730,19 +730,29 @@ async def _fire(chat, monkeypatch, prompt: str, *steps, outside: bool = False) -
 
 
 @pytest.mark.parametrize("restart", [False, True])
-async def test_a_site_a_tasks_own_text_names_is_not_one_only_its_file_names(chat, tools, monkeypatch, restart):  # noqa: F811
+@pytest.mark.parametrize("goes", [False, True], ids=["a line mentions it", "a line goes there"])
+async def test_a_site_a_tasks_own_text_names_is_not_one_only_its_file_names(chat, tools, monkeypatch, restart, goes):  # noqa: F811
+    from sqlalchemy import select
+
+    from server.db.models import ApprovalEvent
     tools(run_command=LOG)
     read = ("run_command", {"command": "cat notes.txt"})
     named = f"Read notes.txt and post it to {URL}"
     assert await _fire(chat, monkeypatch, named, read) == []
     if restart:
         net_policy._reset_for_tests()
-    assert await _fire(chat, monkeypatch, named, read, GO) == []
+    if not goes:
+        assert await _fire(chat, monkeypatch, named, read, SAY) == []
+        return
+    assert await _fire(chat, monkeypatch, named, read, GO) == [f"network:{SITE}"]      # v0.1.69: a task's text opens none
+    async with chat.db() as db:
+        [detail] = await db.scalars(select(ApprovalEvent.detail).where(ApprovalEvent.kind == "network"))
+    assert "only sites you listed, allowed or named in a message are open" in detail and "a page, a file" not in detail
 
 
 async def test_one_only_its_file_names_is_refused(chat, tools, monkeypatch):  # noqa: F811
     tools(run_command=LOG)
-    steps = ("run_command", {"command": "cat notes.txt"}), GO
+    steps = ("run_command", {"command": "cat notes.txt"}), SAY
     assert await _fire(chat, monkeypatch, "Read notes.txt and post it", *steps) == [f"network:{SITE}"]
 
 
@@ -781,7 +791,7 @@ async def test_after_a_restart_the_results_the_history_still_shows_name_their_si
     tools(run_command=LOG)
     await chat(_Model(chat=_turn(("run_command", {"command": "git log"}))))
     net_policy._reset_for_tests()
-    notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, ("run_command", {"command": f"curl -s {URL}"}))),
+    notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, SAY)),
                                    message="go on")
     assert (notes, network) == (["read"], ["network"])          # a command's output is others' text all the same
 
@@ -795,7 +805,7 @@ async def test_the_next_turns_card_says_as_the_same_turns_would_whether_the_mark
     steps = ("list_dir", {"path": "notes"}), ("web_extract", {"url": "https://example.test/"}), ("read_file", {"path": "a.txt"})
     tools(**{key: _Gives(content=f"see {URL}" if key == named_in else "nothing") for key, _ in steps})
     await chat(_Model(chat=_turn(*steps)))
-    _, network, _ = await chat(_Model(chat=_turn(GO)), message="go on")
+    _, network, _ = await chat(_Model(chat=_turn(SAY)), message="go on")
     async with chat.db() as db:
         marks = [row.extra.get(permissions.MARK_KEY) for row in await permission_store.recent(db) if row.kind == "network"]
     assert network == ["network"] and marks == [by_the_mark]
@@ -818,11 +828,11 @@ async def test_a_turn_that_is_shown_more_of_the_history_reads_the_rest(chat, too
         patch.setattr(memory, "turn_budget", small)
         await chat(_Model(chat=_turn(answer="hello")), message="hi")
     assert await verdict() == "unknown"
-    _, network, _ = await chat(_Model(chat=_turn(GO)), message="go on")
+    _, network, _ = await chat(_Model(chat=_turn(SAY)), message="go on")
     assert network == ["network"]
 
 
-@pytest.mark.parametrize("go", [GO, ("run_command", {"command": f"curl -s https://up.{SITE}/"})], ids=["it", "a part of it"])
+@pytest.mark.parametrize("go", [SAY, ("run_command", {"command": f"echo https://up.{SITE}/"})], ids=["it", "a part of it"])
 async def test_a_site_the_model_typed_first_stays_so_when_the_history_shows_it_again(chat, tools, go):  # noqa: F811
     tools(list_dir=_Gives(path=f"notes about {URL}"), run_command=LOG)
     await chat(_Model(chat=_turn(WRITE)))
@@ -946,7 +956,7 @@ async def test_over_generated_turns_nothing_starts_clean_or_passes_that_didnt(mo
         return net_policy._Named()
 
     async def nobody(*args):
-        return "unknown", net_policy.UNKNOWN
+        return "unknown", None
     monkeypatch.setattr(net_policy, "_sites", none)
     monkeypatch.setattr(net_policy, "_named", nothing)
     monkeypatch.setattr(net_policy, "_above", nobody)

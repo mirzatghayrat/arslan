@@ -32,8 +32,8 @@ APPROVALS = {"plan": "plan: it only reads until the user presses Start (commands
                             "may delete or change things, one that says nothing about itself too, ask once per server "
                             "per conversation (until the user answers \"In this conversation\"); money, launchctl, deletes it "
                             "can't place inside the working folder, open, crontab and login items, AppleScript and Shortcuts, changing credential files, outside the sandbox files that "
-                            "run later and unreadable commands, Hands' sending, sites, the network after outside "
-                            "content and the hard rules ask"}
+                            "run later and unreadable commands, Hands' sending, sites, a command's connection to a site "
+                            "nobody approved, outside the sandbox the network after outside content and the hard rules ask"}
 #: v0.1.66-beta.4 (D2): whether a command leaves the sandbox, said as it is: per call, never for a whole conversation.
 OUTSIDE = {"asks": "asks each time: only a command the model runs with outside_sandbox leaves it, after the user's "
                    "click on that command's card",
