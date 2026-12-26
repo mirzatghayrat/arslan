@@ -88,14 +88,19 @@ async def test_an_offset_is_the_same_instant(client):
 
 
 @pytest.mark.parametrize("run_at, code", [
-    (None, "scheduled.run_at_required"), (_at(timedelta(minutes=-1)), "scheduled.run_at_past"),
-    (_at(timedelta(days=367)), "scheduled.run_at_too_far"),
+    (None, "scheduled.run_at_required"), (timedelta(minutes=-1), "scheduled.run_at_past"),
+    (timedelta(days=367), "scheduled.run_at_too_far"),
     ("0001-01-01T00:00:00+14:00", "scheduled.run_at_past"), ("9999-12-31T23:59:59-12:00", "scheduled.run_at_too_far")])
 async def test_a_time_that_cannot_be_is_refused_when_made_and_when_moved(client, run_at, code):
-    new = {"schedule_kind": "once", "run_at": run_at}
+    # the clock is read here, not in the row: a time in a test's name differs between the workers that collect it
+    new = {"schedule_kind": "once", "run_at": _at(run_at) if isinstance(run_at, timedelta) else run_at}
+
+    def minute():
+        return f"{datetime.utcnow() + timedelta(hours=8):%Y-%m-%d %H:%M}"
+    before = minute()
     assert _code(answer := await client.post(API, json={"name": "n", "prompt": "p", **new})) == (422, code)
     if "past" in code:
-        assert answer.json()["detail"]["params"]["now"] == f"{datetime.utcnow() + timedelta(hours=8):%Y-%m-%d %H:%M}"
+        assert answer.json()["detail"]["params"]["now"] in (before, minute())
     task = await _make(client)
     assert _code(await client.put(f"{API}/{task['id']}", json=new)) == (422, code)
     assert await _listed(client, task["id"]) == task
