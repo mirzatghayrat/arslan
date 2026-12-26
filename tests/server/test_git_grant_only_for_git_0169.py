@@ -325,9 +325,10 @@ def test_a_repository_in_the_temp_folder_or_the_cache_is_not_offered(tmp_path, c
 def test_the_hooks_of_a_repository_that_was_there_are_not_offered(tmp_path, command, folder, line):
     """HEAD is what tells it from one git was making; a hook's own file is never what git fails at there."""
     ws = tmp_path / folder
-    for git in (ws / ".git", ws / "x/.git", ws / "ws/.git"):
-        git.mkdir(parents=True)
-        (git / "HEAD").symlink_to("nowhere")                # an old kind of HEAD, whatever it leads to
+    for git in (ws / ".git", ws / "x/.git", ws / "ws/.git", ws / "x/.GIT"):      # the last is the second one again on a Mac's disk
+        git.mkdir(parents=True, exist_ok=True)
+        if not (git / "HEAD").is_symlink():
+            (git / "HEAD").symlink_to("nowhere")            # an old kind of HEAD, whatever it leads to
     said = _explained(ws, command, f"chmod: {line.format(ws=ws)}: Operation not permitted\n").get("note")
     assert HINT not in str(said)
 
