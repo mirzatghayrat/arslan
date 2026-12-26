@@ -79,7 +79,7 @@ export function useSideChat(id: string) {
             ...(m.turn_failed ? { failed: m.turn_failed } : {}),
             ...(m.role === "user" && m.attached?.length ? { attached: m.attached } : {}),
             ...(m.role === "user" && m.pasted?.length ? { pasted: m.pasted } : {}) })),
-          ...prev.filter((l) => l.ahead).map(({ ahead: _, ...l }) => l)]);
+          ...prev.filter((l) => l.ahead).map(({ ahead: _, failed: __, ...l }) => l)]);
         break;
       case "message":
         if ((f.role === "user" || f.role === "arslan") && f.content && f.message_id != null)

@@ -83,8 +83,13 @@ export class ReconnectingSocket {
         ws.send(JSON.stringify({ type: "pong", ts: m.ts }));
         return;
       }
-      this.handlers.onMessage(msg);
-      if (m.type === "history") {
+      if (m.type !== "history") {
+        this.handlers.onMessage(msg);
+        return;
+      }
+      try {
+        this.handlers.onMessage(msg);
+      } finally {
         this.historyCame = true;
         this.flushOutbox();
       }
@@ -138,7 +143,7 @@ export class ReconnectingSocket {
   close(): void {
     this.intentionalClose = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.flushOutbox();       // left while its history was on the way: the server reads what is sent before the close
+    this.flushOutbox();       // left while its history was on the way
     this.ws?.close();
   }
 }

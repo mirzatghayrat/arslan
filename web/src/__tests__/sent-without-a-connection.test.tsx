@@ -67,7 +67,30 @@ describe("the main chat", () => {
     expect(went()).toEqual(["second question", "third question"]);
     expect(shown()).toEqual(["first question", "first answer", "second question", "third question"]);
     expect(store().thinking).toBe(true);
-    expect(store().workStartedAt).toBe(Date.now());        // the turn begins now, not when he wrote it
+    last().frame({ type: "stream_start", source: "arslan", run_id: 2 });
+    expect(store().workStartedAt).toBe(Date.now());        // its turn begins now, not when he wrote it
+  });
+
+  it("a reply that still runs keeps its own start when a message waited", () => {
+    const socket = connect();
+    last().open();
+    last().frame(history(...BEFORE));
+    last().drop();
+    say(socket, "second question");
+    vi.advanceTimersByTime(5000);
+    last().open();
+    last().frame(history(...BEFORE));
+    last().frame({ type: "run_in_progress", run_id: 2, age_ms: 600_000 });
+    expect(store().workStartedAt).toBe(Date.now() - 600_000);
+  });
+
+  it("a history the window can't take still lets what waits go out", () => {
+    const socket = new ReconnectingSocket("/ws/arslan/c1", { onMessage: () => { throw new Error("no"); } });
+    socket.connect();
+    socket.send({ type: "user_message", content: "early question" });
+    last().open();
+    expect(() => last().frame(history())).toThrow("no");
+    expect(went()).toEqual(["early question"]);
   });
 
   it("a connection that dies before its history leaves the message for the next one: sent once, shown once", () => {
@@ -160,6 +183,17 @@ describe("the main chat", () => {
 });
 
 describe("a side chat", () => {
+  it("a message that waited is not marked failed by a connection that ended in an error", () => {
+    const { result } = renderHook(() => useSideChat("side1"));
+    act(() => result.current.send("side question"));
+    act(() => { last().open(); last().frame({ type: "error", message: "no" }); last().drop(); });
+    act(() => { vi.advanceTimersByTime(5000); });
+    act(() => { last().open(); last().frame(history()); });
+    expect(result.current.lines).toEqual([expect.objectContaining({ text: "side question" })]);
+    expect(result.current.lines[0]).not.toHaveProperty("failed");
+    expect(result.current.busy).toBe(true);
+  });
+
   it("does the same, and shows it once after a second history", () => {
     const { result } = renderHook(() => useSideChat("side1"));
     const shown = () => result.current.lines.map((l) => l.text);
