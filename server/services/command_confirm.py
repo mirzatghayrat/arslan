@@ -84,7 +84,8 @@ class Confirmations:
     async def command(self, command: str, argv: list, *, remote_host: str | None = None,
                       fingerprints: list | None = None, sandbox: str | None = None, why: str = "",
                       network: bool = False, host: str | None = None, delete: str = "", outside: bool = False,
-                      run_later=(), once: bool = False, let_out: bool = False, opens=()) -> bool:
+                      run_later=(), once: bool = False, let_out: bool = False, opens=(),
+                      push_opens: tuple[str, str] | None = None) -> bool:
         """Called, a card is shown: which commands need none (layer ③ in the sandbox) is the tool loop's to
         decide, once (S2a-2). `sandbox` (0.1.51 P3): "outside" — the model asks to run this command
         outside the sandbox. `network` (S2a-2): the card also asks for the network, this time. `remote_host` is the
@@ -94,7 +95,9 @@ class Confirmations:
         click-lift rule): the outside card names it, and the command's own card is this time only
         (`approvals._command_request`). `once` (S1-R1): the gate routed a rule to the card that leaves the sandbox, so
         it offers this time only, no wider than that rule's own card: never "In this conversation" (S4a's grant).
-        `opens`: the protected places a click opens for this command in the sandbox, named on the card."""
+        `opens`: the protected places a click opens for this command in the sandbox, named on the card.
+        `push_opens` (v0.1.69): the site a push that isn't alone in its line goes to, which this card asks for too
+        (`net_policy.asked_with_a_push`), and the address its remote is set to now, "" for more than one."""
         from server.services import approvals, permissions, terminal_policy
         from server.ws.arslan import effective_risk
         from server.services import card_purpose
@@ -121,7 +124,8 @@ class Confirmations:
             rules = rules | {terminal_policy.UNREADABLE}
         rules = sorted(rules)
         unreadable = UNREADABLE.get(verdict.reason, "") if verdict.rule == terminal_policy.UNREADABLE else ""
-        pushed = await _pushed_ci(shell, cwd) if lists_push(rules, remote_host) else []     # HR-2b
+        pushed = (_later_push(*push_opens, lang) if push_opens else
+                  await _pushed_ci(shell, cwd) if lists_push(rules, remote_host) else [])     # HR-2b
         outcome = consequence_line(shell, rules, remote_host=remote_host, run_later=run_later, opens=opens, lang=lang)
         net = " It will use the network, this time." if network else ""      # the model's own text keeps the command
         from server.services import delete_to_trash
@@ -202,6 +206,8 @@ class Confirmations:
             request = dataclasses.replace(request, model_title=f"{request.title_for_model} {deletes}")
         if opens:
             request = dataclasses.replace(request, never_joined=True)       # one click opens them for one command
+        if push_opens:
+            request = dataclasses.replace(request, also_grants=(("network", f"network:{push_opens[0]}"),))
         if not unsandboxed and not remote_host:
             from server.orchestrator.command_gate import _work_folder_holds_home
             if await _work_folder_holds_home():
@@ -264,6 +270,17 @@ async def _pushed_ci(shell: str, cwd) -> list[str]:
     urls, found = await read(git_read.push_destination), await read(git_read.outgoing_ci)
     return ([f"Push destination: {url}" for url in urls] if urls else [PUSH_UNKNOWN]) + (
         [PUSH_UNLISTED] if found is None else [f"CI file: {name}" for name in found])
+
+
+def _later_push(key: str, url: str, lang: str) -> list[str]:
+    """v0.1.69: the lines of a push's card that asks for the push's site too, in place of `_pushed_ci`'s: why nothing is
+    listed yet, what the remote is set to now, and what the yes opens for the conversation, in the site's own card's words
+    (`net_policy.signin_words`)."""
+    from server.services import card_purpose, net_policy
+    host, _ = net_policy.split_folder(key)
+    return [card_purpose._say(lang, "card", "pushLater", {}),
+            *([card_purpose._say(lang, "card", "pushNow", {"url": url})] if url else []),
+            card_purpose._say(lang, "card", "pushOpens", {"host": host}), net_policy.signin_words(key)]
 
 
 def _with_ci(frame: dict, lines: list[str]) -> None:

@@ -1261,6 +1261,25 @@ async def _opened_by_the_click(d: _Draft, sites: frozenset[str], conversation_id
     return frozenset(opened)
 
 
+async def _push_opens(d: _Draft, args: dict, conversation_id: str | None) -> dict:
+    """v0.1.69: `push_opens` for the card of a push that isn't alone in its line, where that card asks for the push's site
+    too (`net_policy.asked_with_a_push`), else {}. Not where every step asks: each question has its own card there. Only for
+    a command that stays in the sandbox and doesn't ask to change the repository's settings: the kernel holds them there,
+    so what they say now stands until the push. Not under a `git_config` yes given earlier, nor where a step points git
+    at another repository's settings (`.git/commondir`, which isn't held): a push that then goes elsewhere meets that
+    site's own card."""
+    from server.services import net_policy, sent_to, terminal_policy
+    if (d.cwd is None or d.outside or args.get("git_config") is True
+            or "git-push" not in terminal_policy.ask_rules(d.command, cwd=d.cwd) or await _asks_for_everything()):
+        return {}
+    try:
+        later = await asyncio.to_thread(sent_to.push_later, d.command, Path(d.cwd))
+        key = await net_policy.asked_with_a_push(later[0], later[2], conversation_id, d.cwd) if later else None
+    except Exception:  # noqa: BLE001 — not known: the push's card says nothing of the site, and the site's own comes
+        return {}
+    return {"push_opens": (key, later[1])} if key else {}
+
+
 async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id: str | None) -> dict | None:
     """The command's own card: layer ②, `unreadable`, "ask for every command", or layer ③ with no sandbox to run it
     in."""
@@ -1296,6 +1315,7 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
                                      **_delete_kw(d, d.run_outside), **d.out_kw,
                                      **({"run_later": d.later_line} if d.lift and d.later_line else {}),
                                      **({"opens": d.opens} if d.opens else {}),
+                                     **await _push_opens(d, args, conversation_id),
                                      **({"let_out": True} if d.outside else {}))   # v0.1.66: it runs outside already
     if not approved:
         return _not_run("user declined this command", "this command")
