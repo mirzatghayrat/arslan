@@ -280,7 +280,7 @@ export default function App() {
   }, [liveOrchestratorHistory, activeThreadId]);
 
   // Send a user message to the live backend
-  const sendOrchestratorMessage = useCallback((text: string, attached?: { context: string; names: string[]; display?: MessageAttachment[]; images?: ImagePayload[] }, opts?: SendOpts) => {
+  const sendOrchestratorMessage = useCallback((text: string, attached?: { context: string; display?: MessageAttachment[]; images?: ImagePayload[] }, opts?: SendOpts) => {
     // display = session-only echo for the sent bubble (image thumbnails / doc chips);
     // only text-bearing attachments ride to the backend as attached_context below.
     useArslanStore.getState().addUserMessage(text, attached?.display);
