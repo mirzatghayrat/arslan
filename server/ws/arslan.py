@@ -640,12 +640,13 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                               fingerprints: list | None = None,
                               sandbox: str | None = None, why: str = "", network: bool = False,
                               host: str | None = None, delete: str = "", outside: bool = False,
-                              run_later=(), once: bool = False, let_out: bool = False, opens=()) -> bool:
+                              run_later=(), once: bool = False, let_out: bool = False, opens=(),
+                              push_opens: tuple[str, str] | None = None) -> bool:
         """See `command_confirm.Confirmations.command`."""
         return await ladder.command(command, argv, remote_host=remote_host, fingerprints=fingerprints,
                                     sandbox=sandbox, why=why, network=network, host=host, delete=delete,
                                     outside=outside, run_later=run_later, once=once, let_out=let_out,
-                                    opens=opens)
+                                    opens=opens, push_opens=push_opens)
 
     async def confirm_capability(card: dict) -> dict:
         """0.1.57 §3.1: the install-and-retry card, in THIS window only (it may carry a key);

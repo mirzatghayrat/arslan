@@ -196,6 +196,10 @@ class Request:
     #: D3: the target a conversation's yes is stored and looked up under, when wider than `target` (which the ledger and
     #: the card keep): an MCP server's for one of its destructive tools (`discovery.mcp_server_key`). "" → `target`.
     grant_target: str = ""
+    #: v0.1.69: (kind, target) of each other question this card puts to the user too, a site's on a push's card: his yes in
+    #: the Mac window stores it for the conversation, whatever its own scope; a mode, which shows no card, stores nothing.
+    #: Such a card is never joined by another ask.
+    also_grants: tuple[tuple[str, str], ...] = ()
     #: 0.1.62 F4a: this card answers for this one time only, whatever its kind: only "once" is
     #: offered, and no stored rule or grant answers it (S1, S2a and S5 use this name).
     once_only: bool = False
@@ -523,7 +527,7 @@ def _check(req: Request) -> None:
     yes."""
     if req.kind not in KINDS:
         raise ValueError(f"unknown permission kind: {req.kind!r}")
-    for entry in (*req.remember_as, *req.grant_as):
+    for entry in (*req.remember_as, *req.grant_as, *req.also_grants):
         kind = entry[0] if entry else None
         if kind not in KINDS and kind not in _STORED_ONLY:
             raise ValueError(f"unknown permission kind to store: {kind!r}")
@@ -611,7 +615,8 @@ async def _ask(req: Request, ctx: Context, mode: str) -> Decision:
     call_id = base.get("call_id") or uuid.uuid4().hex
     frame = {**base, "call_id": call_id, "title": req.title, "options": opts,
              "always_label": req.always_label if "always" in opts else "",
-             "perm_kind": req.kind, "dedupe": call_id if req.kind in _NEVER_JOINED or req.never_joined else _dedupe(req),
+             "perm_kind": req.kind, "dedupe": (call_id if req.kind in _NEVER_JOINED or req.never_joined or req.also_grants
+                                                    else _dedupe(req)),
              "expires_at": time.time() + approvals.TIMEOUT_S}
     if req.conversation_first and mode == "ask_risky" and "conversation" in opts:
         frame["preselect"] = "conversation"
@@ -683,6 +688,10 @@ async def _asked(req: Request, ctx: Context, mode: str, asker: Asker, frame: dic
                     grant = await permission_store.add_grant(db, ctx.conversation_id, task, kind,
                                                              target, call_id=card_id)
                     grant_id = grant_id or grant.id
+        if decision.allowed and ctx.conversation_id and answer.get("by") == "mac":
+            for kind, target in req.also_grants:
+                grant = await permission_store.add_grant(db, ctx.conversation_id, "", kind, target, call_id=card_id)
+                grant_id = grant_id or grant.id
         await _record_in(db, req, ctx, mode, decision, wait_ms=None if away else wait_ms,
                          rule_id=rule_id, grant_id=grant_id, away=away, row_id=row_id,
                          always=_always_set(req) if away and "always" in opts else None)
@@ -732,6 +741,7 @@ def _dedupe(req: Request) -> str:
                        req.conversation_ok, [list(e) for e in req.remember_as],
                        [list(e) for e in req.grant_as]] + (["once_only"] if req.once_only else [])
                       + (["conversation_only"] if req.conversation_only else [])
+                      + ([["also_grants", *map(list, req.also_grants)]] if req.also_grants else [])
                       + ([req.grant_target] if req.grant_target else []),
                       sort_keys=True, default=str)
 
