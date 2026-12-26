@@ -872,7 +872,9 @@ def test_a_command_in_its_own_session_does_not_outlive_its_fresh_instance(tmp_pa
     with runner.fresh_instance("arslan-T7-r1", "arslan"):
         child = int((tmp_path / "child").read_text())
         assert runner._alive(child) and os.getpgid(child) == child           # its own session
-    time.sleep(0.2)
+    until = time.monotonic() + 30
+    while runner._alive(child) and not _zombie(child) and time.monotonic() < until:
+        time.sleep(0.05)
     assert not runner._alive(child) or _zombie(child)
     assert "killed 1 process" in (tmp_path / "runs" / "arslan-T7-r1.instance.log").read_text()
 

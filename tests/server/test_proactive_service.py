@@ -13,6 +13,7 @@ from server.db.models import ProactiveItem, ProactiveMute, ProactiveSpend, Proac
 from server.services import (background_jobs, desktop_status, proactive_detectors as det, proactive_service as svc,
                              runtime_messages)
 from server.services.proactive_service import ProactiveError
+from tests.server.conftest import begun
 
 NOON = datetime(2026, 9, 30, 12, 0, 0)        # local == UTC in these tests; outside quiet hours
 PAGE = "\n".join(f"Line {n} of the pricing page" for n in range(40))
@@ -666,7 +667,7 @@ async def test_the_loop_scans_repeatedly_survives_a_failure_and_stops_cleanly(ex
     monkeypatch.setattr(svc, "scan_once", scan)
     svc.start(interval=0.01, first_delay=0.01)
     svc.start(interval=0.01, first_delay=0.01)            # a second start is a no-op
-    await asyncio.sleep(0.2)
+    await begun(lambda: len(runs) >= 2, "the scan after the one that failed")
     await svc.stop()
     count = len(runs)
     assert count >= 2

@@ -109,9 +109,9 @@ def test_over_hiding_is_the_cost_and_is_pinned(text, shown):
 ])
 def test_long_texts_read_in_linear_time(text):
     """No regex search for a scheme (quadratic on a run of letters): `://` is found and read back."""
-    start = time.perf_counter()
+    start = time.thread_time()
     card_purpose.shown_words(text)
-    assert time.perf_counter() - start < 0.5
+    assert time.thread_time() - start < 0.5
 
 
 #: Arguments whose record a scrub made name a host the command never contacts (after #1042, on e99f03612): an MCP

@@ -482,7 +482,7 @@ async def test_a_stop_does_not_wait_for_a_database_that_is_held(execution_db, mo
     await began.wait()
     started = time.monotonic()
     await app_events.stop()
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 2.5               # the shipped STOP_S: 3 s
     assert behind.done() and behind.result() is None, "nobody waits for a write that never comes"
 
 

@@ -1670,14 +1670,20 @@ def test_an_output_is_moved_into_the_kept_folder_byte_for_byte(monkeypatch, tmp_
     assert (tmp_path / "kept" / "tests" / "revealed" / "test_step_2.py").read_text() == "the worker's\n"
 
 
-def test_a_fifo_at_an_output_path_is_refused_at_once(tmp_path):
+def test_a_fifo_at_an_output_path_is_refused_at_once(tmp_path, monkeypatch):
     fifo = tmp_path / "work" / "tests" / "revealed" / "test_step_2.py"
     fifo.parent.mkdir(parents=True)
     os.mkfifo(fifo)
-    import time
-    started = time.monotonic()
+    real, opens = os.open, []
+
+    def opened(path, flags, *args, **kwargs):
+        if os.path.basename(path) == fifo.name:
+            opens.append(flags)
+            assert flags & os.O_NONBLOCK, "it would wait here for somebody to write"
+        return real(path, flags, *args, **kwargs)
+    monkeypatch.setattr(os, "open", opened)
     refused, _ = goal_checks._clear(tmp_path / "work", ["tests/revealed/test_step_2.py"], tmp_path / "kept")
-    assert refused == ("tests/revealed/test_step_2.py",) and time.monotonic() - started < 2 and fifo.exists()
+    assert refused == ("tests/revealed/test_step_2.py",) and len(opens) == 1 and fifo.exists()
 
 
 async def test_attempts_that_cant_be_read_stop_the_goal_rather_than_check_only_this_one(monkeypatch, tmp_path):

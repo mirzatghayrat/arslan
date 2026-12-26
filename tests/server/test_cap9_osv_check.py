@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from server.services import osv_check
+from tests.server.conftest import SOON_S
 
 _CLIENT = httpx.AsyncClient                     # the real client, before a test patches httpx's own
 
@@ -268,7 +269,7 @@ async def test_a_slow_osv_past_the_deadline_is_not_checked(monkeypatch):
         return httpx.Response(200, json={"results": [{}]})
     monkeypatch.setattr(osv_check.httpx, "AsyncClient",
                         lambda **kw: _CLIENT(transport=httpx.MockTransport(handler), **kw))
-    out = await asyncio.wait_for(osv_check.check(PYPI, _locked("uv", ("notes-mcp", "1.2.0"))), 2)
+    out = await asyncio.wait_for(osv_check.check(PYPI, _locked("uv", ("notes-mcp", "1.2.0"))), SOON_S)
     assert out == {"state": "not_checked", "why": "osv_did_not_answer"}
 
 

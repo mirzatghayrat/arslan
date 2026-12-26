@@ -15,7 +15,7 @@ from server.db.models import ArslanMessage, Run
 from server.db.task_models import CompanionTask
 from server.services import approvals, run_recorder, task_context, task_repository, task_service
 from tests.server import test_cap8b_memory_import as base
-from tests.server.conftest import build_ws_client
+from tests.server.conftest import SOON_S, build_ws_client
 from tests.server.test_cap8b_registered_tool import _Model, _turn_on
 
 post_turn, no_judge = base.post_turn, base.no_judge
@@ -167,18 +167,22 @@ def test_a_record_that_never_commits_costs_a_bounded_wait_and_a_resend(window_cl
     again" (web chatTaskErrorKey). The text is the window's to resend; the server keeps nothing of it."""
     _turn_on(monkeypatch, _Model("Hello.", "It is noon."))
     monkeypatch.setattr(task_service, "CANCEL_RECORD_WAIT_S", 0.3)
-    stuck = {}
+    stuck, waits, wait = {}, [], task_service._cancel_recorded
+
+    async def timed(conversation_id):              # the wait alone: how long the whole turn takes is the machine's
+        began = time.monotonic()
+        await wait(conversation_id)
+        waits.append(time.monotonic() - began)
 
     async def never_written(task_id):
         stuck["event"] = asyncio.Event()
         await stuck["event"].wait()
     _cut_short(window_client, portal, monkeypatch, never_written)
-    started = time.monotonic()
+    monkeypatch.setattr(task_service, "_cancel_recorded", timed)
     with window_client.websocket_connect("/ws/arslan/main") as window:
         window.receive_json()
         window.send_json({"type": "user_message", "content": "What is the time?"})
-        frames, waiting = _frames_until_end(window, seconds=10)
-    elapsed = time.monotonic() - started
+        frames, waiting = _frames_until_end(window, seconds=30)
 
     async def let_go():
         stuck["event"].set()
@@ -186,7 +190,7 @@ def test_a_record_that_never_commits_costs_a_bounded_wait_and_a_resend(window_cl
     assert not waiting, f"the next turn waited on the record without a bound: {frames}"
     assert frames[-1] == {"type": "error", "code": "TASK_REVIEW_REQUIRED", "message": "task_version_conflict",
                           "recoverable": True}, frames
-    assert elapsed < 5, elapsed
+    assert len(waits) == 1 and waits[0] < SOON_S, waits
     assert "What is the time?" not in portal.call(_user_messages)
 
 

@@ -104,7 +104,7 @@ def _ctx(cid=CID):
                                 query="set the project up")
 
 
-async def _wait(predicate, seconds=5.0):
+async def _wait(predicate, seconds=30.0):
     deadline = asyncio.get_running_loop().time() + seconds
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:

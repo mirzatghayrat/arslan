@@ -24,6 +24,13 @@ SLOW = "echo started; sleep 30; echo finished"
 
 
 @pytest.fixture
+def held(tmp_path):
+    """(a line of shell that lasts until, what ends it)"""
+    go = tmp_path.resolve() / "go"
+    return f"until [ -e {go} ]; do sleep 0.1; done", go.touch
+
+
+@pytest.fixture
 def check(quick, tmp_path, monkeypatch):  # noqa: F811
     """`check(line)`: a project whose test is that line of shell. The copies go to a temp folder of this test."""
     temp = (tmp_path / "T").resolve()
@@ -61,7 +68,7 @@ def _copies() -> list:
     return list(root.iterdir()) if root.is_dir() else []
 
 
-async def _until(true, seconds: float = 10.0) -> None:
+async def _until(true, seconds: float = 30.0) -> None:
     end = time.monotonic() + seconds
     while not true():
         assert time.monotonic() < end
@@ -70,10 +77,10 @@ async def _until(true, seconds: float = 10.0) -> None:
 
 # ── the hand-back, the wait, and the end ────────────────────────────────────────────────────────────────────────────
 
-async def test_a_check_that_takes_longer_is_handed_back_and_waited_for(check, wired):  # noqa: F811
-    began = time.monotonic()
-    out = await _verify(check("echo started; sleep 4; echo finished"))
-    assert time.monotonic() - began < 3.5
+async def test_a_check_that_takes_longer_is_handed_back_and_waited_for(check, held, wired, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 3)                 # a busy machine takes longer than 1 s to start it
+    until, end_it = held
+    out = await asyncio.wait_for(_verify(check(f"echo started; {until}; echo finished")), 60)
     assert (out["ok"], out["exit_code"], out["background_task"], out["state"]) == (True, None, "b1", "running")
     assert "started" in out["stdout"] and "finished" not in out["stdout"] and "stdout_tail" not in out
     assert out["found_in"] and out["network"] == "off" and out["external"] is True and out["outside_text"]
@@ -81,6 +88,7 @@ async def test_a_check_that_takes_longer_is_handed_back_and_waited_for(check, wi
     assert "running in the background (b1)" in out["summary"] and len(_copies()) == 1
     [row] = (await _process("list"))["tasks"]
     assert (row["id"], row["command"], row["state"]) == ("b1", "make test", "running")
+    end_it()
     end = await _process("wait")
     assert (end["exit_code"], end["state"]) == (0, "exited") and "finished" in end["output"]
     assert _copies() == []
@@ -192,12 +200,14 @@ async def test_a_hint_for_its_end_is_verifys_never_a_commands(check, monkeypatch
 
 # ── a reply can't look complete ─────────────────────────────────────────────────────────────────────────────────────
 
-async def test_the_reply_names_the_check_that_still_runs(check, frames, monkeypatch):  # noqa: F811
+async def test_the_reply_names_the_check_that_still_runs(check, held, frames, monkeypatch):  # noqa: F811
     from tests.server import test_slow_commands_reply as replies
-    args = check("sleep 4")
+    until, end_it = held
+    args = check(until)
     monkeypatch.setattr(replies, "turn", lambda model, **kw: turn(model, tools=("verify", "process"), **kw))
     await reply(Model([("verify", args)], "All tests pass."))
     assert told(await line()) == [("make test", "running", None)]
+    end_it()
     await _ended("b1")
     assert await line() == [] and frames[-1]["commands"] == []
 
@@ -274,7 +284,8 @@ async def test_one_stopped_while_its_folder_is_copied_leaves_no_copy(check, monk
             wrote.append(n)
     monkeypatch.setattr(project_verify, "copy_project", slow)
     out = await _verify(check(SLOW))
-    assert out["state"] == "running" and wrote
+    assert out["state"] == "running"
+    await _until(lambda: wrote)
     await _process("stop")
     count = len(wrote)
     assert _copies() == []

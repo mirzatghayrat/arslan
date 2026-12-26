@@ -55,7 +55,7 @@ def _fresh():
         run_registry.detach_sink(*_SINKS.pop())
 
 
-async def _wait(predicate, seconds=10.0):
+async def _wait(predicate, seconds=30.0):
     deadline = asyncio.get_running_loop().time() + seconds
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:

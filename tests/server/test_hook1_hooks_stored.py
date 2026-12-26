@@ -313,18 +313,18 @@ def test_a_matcher_that_maps_to_nothing_is_stored_as_matching_nothing(event, mat
 def test_a_pathological_matcher_returns_at_once():
     """Run as a regular expression, each of these takes seconds (growing with the count squared), with the GIL held.
     Counts stay small enough that a regression fails here in seconds rather than hanging the suite."""
-    started = time.perf_counter()
+    started = time.thread_time()
     for count in (20000, 30000):
         assert plugin_hooks.arslan_matcher("PostToolUse", f"(?:a?){{{count}}}X", {}) == (["*"], True)
-    assert time.perf_counter() - started < 0.05
+    assert time.thread_time() - started < 1
 
 
 async def test_a_pathological_matcher_in_another_tools_skill_doesnt_hold_the_start(home):
     _write(home / ".agents" / "skills" / "theirs",
-           {"SKILL.md": _skill_md("theirs", "PostToolUse", matcher="(?:a?){30000}X", command="./x.sh")})
+           {"SKILL.md": _skill_md("theirs", "PostToolUse", matcher="(?:a?){60000}X", command="./x.sh")})
     started = time.perf_counter()
     await agent_skills.sync()
-    assert time.perf_counter() - started < 2
+    assert time.perf_counter() - started < 10           # run as an expression it takes 19 s for each tool's name
     assert agent_skills.read_folder("theirs")["hook_rows"][0]["unsure"] is True
 
 

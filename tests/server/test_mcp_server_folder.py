@@ -264,7 +264,7 @@ async def test_the_folder_is_looked_through_off_the_event_loop(fake_sdk, monkeyp
 
     def look(command, args, folder):
         asyncio.run_coroutine_threadsafe(asyncio.sleep(0), loop).add_done_callback(lambda _: moving.set())
-        assert moving.wait(5), "the event loop stood still"
+        assert moving.wait(30), "the event loop stood still"
 
     loop = asyncio.get_running_loop()
     monkeypatch.setattr(spawn_env, "launcher_input", look)

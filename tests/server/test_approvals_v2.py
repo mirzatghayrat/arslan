@@ -274,7 +274,7 @@ async def test_a_jobs_remote_and_sandbox_cards_are_decided_and_never_always(job_
 
 # ── pre-review rulings (2026-10-12): merge only identical asks; phone/island answer once only ──
 
-async def _until(predicate, seconds=3.0):
+async def _until(predicate, seconds=30.0):
     loop = asyncio.get_running_loop()
     deadline = loop.time() + seconds
     while not predicate():
@@ -756,7 +756,7 @@ async def test_a_yes_with_its_scope_on_a_write_or_schedule_card_keeps_it(monkeyp
     assert approvals.close_card(p)["scope"] == "conversation"
 
 
-async def _judgments(maker, count: int, seconds: float = 5.0) -> list:
+async def _judgments(maker, count: int, seconds: float = 30.0) -> list:
     """The shadow judgments, once `count` of them have their outcome (both are written later)."""
     from server.db.models import Judgment
     loop = asyncio.get_running_loop()

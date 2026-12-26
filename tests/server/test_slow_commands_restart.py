@@ -20,14 +20,14 @@ from server.db import session as db_session
 from server.orchestrator import memory
 from server.services import background_tasks, run_redact, sub_sessions, tool_outputs
 from server.ws import arslan as ws_arslan
-from tests.server.test_background_tasks_1266 import CONV, _group_gone, wired  # noqa: F401 — a fixture
+from tests.server.test_background_tasks_1266 import CONV, HELD, _group_gone, wired  # noqa: F401 — a fixture
 from tests.server.test_slow_commands import Model, quick  # noqa: F401 — a fixture
 from tests.server.test_task_grants_end_with_their_task import _boot_until_the_seeders
 from tests.server.test_slow_commands_reply import frames, line, reply, told  # noqa: F401 — a fixture
 
 POST = background_tasks._post                    # `wired` replaces it
 COMMAND = "sleep 60; echo Zebra"
-FAILS = "until [ -e go ]; do sleep 0.1; done; exit 3"         # with `ends_in_a_wait`
+FAILS = f"{HELD}; exit 3"         # with `ends_in_a_wait`
 MAC = pytest.mark.skipif(sys.platform != "darwin", reason="start times come from macOS's libproc")
 
 
@@ -278,10 +278,12 @@ async def test_a_crash_while_its_call_waited_is_told_too_and_the_command_stopped
 
 
 @pytest.mark.parametrize("ending", ["ends", "its turn is stopped"])
-async def test_a_command_that_ends_in_its_call_leaves_no_record(frames, monkeypatch, ending):  # noqa: F811
-    asked, _task = await _in_its_call(monkeypatch, "sleep 1" if ending == "ends" else "sleep 60")
+async def test_a_command_that_ends_in_its_call_leaves_no_record(frames, wired, monkeypatch, ending):  # noqa: F811
+    asked, _task = await _in_its_call(monkeypatch, HELD if ending == "ends" else "sleep 60")
     assert [row["id"] for row in record()] == ["b1"]
-    if ending != "ends":
+    if ending == "ends":
+        (wired["ws"] / "go").touch()
+    else:
         asked.cancel()
     await asyncio.wait({asked}, timeout=20)
     assert record() == [] and await ends() == []

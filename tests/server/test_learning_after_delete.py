@@ -810,7 +810,7 @@ def test_sent_before_the_delete_and_stored_after_it(window, monkeypatch, how):
         saved = _until(ws, "fact_saved")
         if how in ("queued", "read mid-turn"):
             say(ws, "SLOW" if how == "queued" else "TOOL")
-            assert model.busy.wait(5)
+            assert model.busy.wait(30)
             say(ws, LATER)
             _until(ws, "queued")
             undo(saved)

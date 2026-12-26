@@ -95,9 +95,9 @@ def test_finder_through_osascript_is_a_card_because_the_kernel_holds_it(command)
 @pytest.mark.parametrize("command", ["osascript\n" * 200 + "Finder\n" * 850, "osascript Finder\n" * 470])
 def test_a_command_cant_freeze_the_server_reading_it(command):
     """`assess` runs on the event loop. A lazy Finder match inside a lazy osascript match took 50 to 68 s on these."""
-    start = time.perf_counter()
+    start = time.thread_time()
     tp.assess(command)
-    assert time.perf_counter() - start < 5
+    assert time.thread_time() - start < 5
 
 
 

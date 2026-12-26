@@ -26,6 +26,7 @@ from server.orchestrator import arslan, tool_loop
 from server.orchestrator.turn_state import ToolTurn
 from server.services import mcp_service
 from server.services.task_service import known_local_failure
+from tests.server.conftest import SOON_S
 
 
 @pytest.fixture(autouse=True)
@@ -322,7 +323,7 @@ async def test_a_call_cut_short_by_a_deliberate_verb_says_why(db, own_supervisor
     _live_session(monkeypatch, 1, _Pending())
     call = asyncio.create_task(executor.MCPProxyExecutor(1, "t").execute({}))
     try:
-        await asyncio.wait_for(entered.wait(), 5)
+        await asyncio.wait_for(entered.wait(), 30)
         if verb == "switch_off":
             await mcp_service.set_host_allowed(1, False)
         else:
@@ -356,9 +357,9 @@ async def test_a_stuck_call_is_bounded_and_its_session_replaced_so_the_next_call
     assert result["ok"] is False and "timed out after 0.2 s" in result["error"]
     assert session.manager.cached(1) is None and plans == [(1, "refresh")]
     assert "timed out after 0.2 s" in (await _row(db, 1)).last_error
-    began = time.monotonic()
-    again = await asyncio.wait_for(executor.MCPProxyExecutor(1, "t").execute({}), 5)
-    assert time.monotonic() - began < 0.15 and (again["code"], again["state"]) == ("mcp_not_ready", "starting")
+    monkeypatch.setattr(executor, "CALL_BOUND_S", 60)    # a second call that got stuck too would stay so
+    again = await asyncio.wait_for(executor.MCPProxyExecutor(1, "t").execute({}), SOON_S)
+    assert (again["code"], again["state"]) == ("mcp_not_ready", "starting")
     assert "mcp_1__t" not in await _offered()
 
 
@@ -504,7 +505,7 @@ async def test_a_stuck_sessions_close_is_never_cut_by_a_stopped_turn(db, own_sup
         closed.append(True)                           # the process is gone only once this runs
     _live_session(monkeypatch, 1, _Stuck(), aclose=slow_close)
     call = asyncio.create_task(executor.MCPProxyExecutor(1, "t").execute({}))
-    await asyncio.wait_for(closing.wait(), 5)
+    await asyncio.wait_for(closing.wait(), 30)
     call.cancel()                                     # the turn is stopped mid-close
     await asyncio.gather(call, return_exceptions=True)
     release.set()
@@ -527,7 +528,7 @@ async def test_the_managers_own_drop_finishes_and_restarts_even_past_the_bound(d
     own_supervisor.start(run_loops=False)
     own_supervisor._sem = asyncio.Semaphore(0)
     monkeypatch.setattr(executor, "CALL_BOUND_S", 0.3)
-    closed = []
+    closed, let_close = [], asyncio.Event()
 
     class _TimesOut:
         async def call_tool(self, name, args, read_timeout_seconds=None):
@@ -535,14 +536,14 @@ async def test_the_managers_own_drop_finishes_and_restarts_even_past_the_bound(d
             raise failure
 
     async def slow_close():
-        await asyncio.sleep(1.0)
+        await let_close.wait()
         closed.append(True)
     _live_session(monkeypatch, 1, _TimesOut(), aclose=slow_close)
     plans = _record_plans(monkeypatch, own_supervisor)
-    began = time.monotonic()
-    result = await asyncio.wait_for(executor.MCPProxyExecutor(1, "t").execute({}), 5)
-    assert time.monotonic() - began < 0.9 and result["ok"] is False
-    for _ in range(300):
+    result = await asyncio.wait_for(executor.MCPProxyExecutor(1, "t").execute({}), SOON_S)
+    assert result["ok"] is False and closed == []        # the answer came at the bound, the close still going
+    let_close.set()
+    for _ in range(3000):
         if plans and closed:
             break
         await asyncio.sleep(0.01)
@@ -634,7 +635,7 @@ async def test_a_call_cut_short_by_a_give_up_says_the_server_is_unstable(db, own
     _live_session(monkeypatch, 1, _Pending())
     call = asyncio.create_task(executor.MCPProxyExecutor(1, "t").execute({}))
     try:
-        await asyncio.wait_for(entered.wait(), 5)
+        await asyncio.wait_for(entered.wait(), 30)
         await own_supervisor._give_up(1)
         result = await asyncio.wait_for(call, 5)
     finally:
@@ -783,7 +784,7 @@ async def test_a_cancelled_listing_that_dropped_a_healthy_session_is_restarted_b
     plans = _record_plans(monkeypatch, own_supervisor)
     own_supervisor.start(run_loops=False)
     probe = asyncio.create_task(session.manager.list_tools({"id": 1, "live_only": True}))
-    await asyncio.wait_for(pending.wait(), 5)
+    await asyncio.wait_for(pending.wait(), 30)
     probe.cancel()
     with pytest.raises(asyncio.CancelledError):
         await probe

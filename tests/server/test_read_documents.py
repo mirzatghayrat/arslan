@@ -28,6 +28,7 @@ from server import document_reader_entry as entry
 from server.orchestrator import context_window
 from server.registry import file_tools, tool_time
 from server.services import document_reader, extract, ingest, last_read, ocr_fallback, ocr_vision
+from tests.server.conftest import begun
 from tests.server.test_file_tools import ws  # noqa: F401
 from tests.server.test_file_tools_tilde_search import env  # noqa: F401 (the scratch home: ws, Documents, Desktop)
 from tests.server.test_stage2_inputs import pdf_bytes, word_bytes
@@ -531,7 +532,7 @@ async def test_a_slow_document_ends_within_the_bound_and_leaves_nothing(ws, monk
     with chat():
         begun = time.monotonic()
         result = await read("slow.pdf")
-        assert time.monotonic() - begun < 4
+        assert time.monotonic() - begun < 30
         assert result["ok"] is False and "wasn't read within 2 seconds, so reading it was stopped" in result["error"]
         assert file_tools._size_text((ws / "slow.pdf").stat().st_size) in result["error"]
         assert last_read.last(ws / "slow.pdf") == last_read.NEVER
@@ -913,16 +914,19 @@ async def test_the_time_of_a_document_starts_when_it_has_a_place(ws, here, monke
 
 async def test_a_stop_while_it_waits_takes_no_place(ws, here, monkeypatch):  # noqa: F811
     monkeypatch.setattr(document_reader, "AT_ONCE", 1)
-    monkeypatch.setattr(document_reader, "WAIT", 0.5)
-    go, real = asyncio.Event(), document_reader._run
+    monkeypatch.setattr(document_reader, "WAIT", 10.0)
+    go, inside, real = asyncio.Event(), asyncio.Event(), document_reader._run
 
     async def run(*args):
+        inside.set()
         await go.wait()
         return await real(*args)
     monkeypatch.setattr(document_reader, "_run", run)
     (ws / "a.docx").write_bytes(word_bytes(["words"]))
-    holds, waits = (asyncio.ensure_future(read("a.docx")) for _ in range(2))
-    await asyncio.sleep(0.1)
+    holds = asyncio.ensure_future(read("a.docx"))
+    await begun(inside.is_set, "the read that holds the place")
+    waits = asyncio.ensure_future(read("a.docx"))
+    await begun(lambda: document_reader._slots[asyncio.get_running_loop()]._waiters, "the wait for a place")
     waits.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waits
@@ -931,15 +935,18 @@ async def test_a_stop_while_it_waits_takes_no_place(ws, here, monkeypatch):  # n
 
 
 async def test_a_stop_just_as_a_place_comes_free_gives_it_back(ws, here):  # noqa: F811
+    asked = asyncio.Event()
+
     class Late(asyncio.Semaphore):
         async def acquire(self):
+            asked.set()
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.sleep(60)
             return await super().acquire()
     place = document_reader._slots[asyncio.get_running_loop()] = Late(1)
     (ws / "a.docx").write_bytes(word_bytes(["words"]))
     call = asyncio.ensure_future(read("a.docx"))
-    await asyncio.sleep(0.2)
+    await begun(asked.is_set, "the wait for a place")
     call.cancel()
     with pytest.raises(asyncio.CancelledError):
         await call

@@ -111,7 +111,7 @@ def _ctx(cid, **kw):
                                    "model_is_local": True, "query": "split the work", **kw})
 
 
-async def _wait(predicate, seconds=10.0):
+async def _wait(predicate, seconds=30.0):
     deadline = asyncio.get_running_loop().time() + seconds
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:
