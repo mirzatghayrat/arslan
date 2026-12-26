@@ -12,6 +12,8 @@ Semantics (documented decisions):
   recomputed FORWARD from now. For an interval task whose last fire is stale this
   fires on the next tick — DELIBERATE (review S7): the user just fixed the cause,
   an instant retry is the honest behavior. Resume counts against MAX_ENABLED.
+- ONCE (v0.1.69): a finished one-time task isn't paused, so resume refuses it; a new `run_at` through PUT makes it wait
+  again. fire-now runs it an extra time and leaves its time as it is. PUT never turns it into a repeating one or back.
 - fire-now: single-flight respected (in-flight row → 409 "already running"),
   otherwise the EXACT same supervised _fire path the loop uses; 202 accepted.
 - DELETE: the task row only — scheduled_task_runs rows go with it via the FK's
@@ -19,7 +21,7 @@ Semantics (documented decisions):
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
@@ -41,17 +43,23 @@ router = APIRouter(dependencies=[Depends(require_auth)])
 RUNS_LIMIT = 50
 
 
-def _task_out(task: ScheduledTask, *, last_outcome: str | None) -> ScheduledTaskOut:
+def _task_out(task: ScheduledTask, latest: ScheduledTaskRun | None) -> ScheduledTaskOut:
+    """`latest`: its newest run."""
+    outcome = latest.outcome if latest else None
+    days, at = (task.cron and scheduler.simple_cron(task.cron)) or (None, None)
+    state = scheduler.once_state(task, outcome)
     # spawn_name stays on the wire, always None: there is no expert left to name (C7c-5b, v0.1.64).
     return ScheduledTaskOut(
         id=task.id, name=task.name, prompt=task.prompt, spawn_id=task.spawn_id,
         spawn_name=None, conversation_id=task.conversation_id,
         schedule_kind=task.schedule_kind, interval_s=task.interval_s, cron=task.cron,
+        cron_days=days, cron_time=at, run_at=task.run_at, once_state=state,
+        finished_at=latest.finished_at if state == "finished" else None, ran_late=scheduler.ran_late(task),
         enabled=task.enabled, last_fired_at=task.last_fired_at,
         next_due_at=task.next_due_at,
         consecutive_failures=task.consecutive_failures or 0,
         paused_reason=task.paused_reason, created_at=task.created_at,
-        last_outcome=last_outcome,
+        last_outcome=outcome,
     )
 
 
@@ -68,12 +76,25 @@ def _refuse_spawn(spawn_id: int) -> None:
     raise _err(422, "scheduled.spawn_not_found", spawn_id=spawn_id)
 
 
-def _validate_schedule(kind: str, interval_s: int | None, cron: str | None) -> None:
+def _utc_naive(at: datetime | None) -> datetime | None:
+    try:
+        return at.astimezone(timezone.utc).replace(tzinfo=None) if at is not None and at.tzinfo is not None else at
+    except OverflowError:                       # the calendar's first and last hours have no UTC
+        raise _run_at_error("past" if at.year == 1 else "too_far", datetime.utcnow()) from None
+
+
+def _validate_schedule(kind: str, interval_s: int | None, cron: str | None, run_at: datetime | None) -> None:
     """Schedule fields against the scheduler's own rules (single source of truth)."""
     if kind == "interval":
         if interval_s is None or interval_s < scheduler.MIN_INTERVAL_S:
             raise _err(422, "scheduled.interval_too_small",
                        min_seconds=scheduler.MIN_INTERVAL_S)
+    elif kind == scheduler.ONCE:
+        if run_at is None:
+            raise _err(422, "scheduled.run_at_required")
+        now = datetime.utcnow()
+        if problem := scheduler.run_at_problem(run_at, now):
+            raise _run_at_error(problem, now)
     else:  # "cron" — kinds are Literal-constrained by the schema
         if not cron:
             raise _err(422, "scheduled.cron_required")
@@ -102,12 +123,15 @@ def _recompute_next_due(task: ScheduledTask, now: datetime) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-async def _latest_outcome(db: AsyncSession, task_id: int) -> str | None:
-    return (await db.execute(
-        select(ScheduledTaskRun.outcome)
-        .where(ScheduledTaskRun.task_id == task_id)
-        .order_by(ScheduledTaskRun.id.desc()).limit(1)
-    )).scalar()
+def _run_at_error(problem: str, now: datetime) -> HTTPException:
+    if problem == "past":
+        return _err(422, "scheduled.run_at_past", now=f"{scheduler._to_local(now):%Y-%m-%d %H:%M}")
+    return _err(422, "scheduled.run_at_too_far", max_days=scheduler.MAX_AHEAD.days)
+
+
+async def _latest_run(db: AsyncSession, task_id: int) -> ScheduledTaskRun | None:
+    return await db.scalar(select(ScheduledTaskRun).where(ScheduledTaskRun.task_id == task_id)
+                           .order_by(ScheduledTaskRun.id.desc()).limit(1))
 
 
 # ── list ─────────────────────────────────────────────────────────────────────────────
@@ -129,18 +153,9 @@ def _err(status: int, code: str, **params) -> HTTPException:
 @router.get("/scheduled-tasks", response_model=list[ScheduledTaskOut])
 async def list_scheduled_tasks() -> list[ScheduledTaskOut]:
     async with db_session.AsyncSessionLocal() as db:
-        latest = (
-            select(ScheduledTaskRun.task_id,
-                   func.max(ScheduledTaskRun.id).label("latest_id"))
-            .group_by(ScheduledTaskRun.task_id).subquery()
-        )
-        rows = (await db.execute(
-            select(ScheduledTask, ScheduledTaskRun.outcome)
-            .outerjoin(latest, latest.c.task_id == ScheduledTask.id)
-            .outerjoin(ScheduledTaskRun, ScheduledTaskRun.id == latest.c.latest_id)
-            .order_by(ScheduledTask.id)
-        )).all()
-    return [_task_out(task, last_outcome=outcome) for task, outcome in rows]
+        tasks = (await db.scalars(select(ScheduledTask).order_by(ScheduledTask.id))).all()
+        latest = await scheduler.latest_runs(db)
+    return [_task_out(task, latest.get(task.id)) for task in tasks]
 
 
 # ── create / update / delete ─────────────────────────────────────────────────────────
@@ -151,12 +166,14 @@ async def create_scheduled_task(body: ScheduledTaskCreateIn) -> ScheduledTaskOut
         # 0.1.44 one Arslan: a task is run by Arslan itself.
         if body.spawn_id is not None:
             _refuse_spawn(body.spawn_id)
-        _validate_schedule(body.schedule_kind, body.interval_s, body.cron)
+        once, run_at = body.schedule_kind == scheduler.ONCE, _utc_naive(body.run_at)
+        _validate_schedule(body.schedule_kind, body.interval_s, body.cron, run_at)
         await _check_enabled_quota(db)
         task = ScheduledTask(
             name=body.name, prompt=body.prompt, spawn_id=None, target="arslan",
             conversation_id=body.conversation_id or scheduler.own_conversation(), schedule_kind=body.schedule_kind,
-            interval_s=body.interval_s, cron=body.cron,
+            interval_s=None if once else body.interval_s, cron=None if once else body.cron,
+            run_at=run_at if once else None,
             enabled=True, consecutive_failures=0)
         _recompute_next_due(task, datetime.utcnow())
         db.add(task)
@@ -164,7 +181,7 @@ async def create_scheduled_task(body: ScheduledTaskCreateIn) -> ScheduledTaskOut
         await scheduler.forget_reused_id(db, task.id)     # SUB5a: "make it again" gets the deleted task's id
         await db.commit()
         await db.refresh(task)
-        return _task_out(task, last_outcome=None)
+        return _task_out(task, None)
 
 
 @router.put("/scheduled-tasks/{task_id}", response_model=ScheduledTaskOut)
@@ -182,12 +199,23 @@ async def update_scheduled_task(task_id: int,
         # Validate the EFFECTIVE schedule (current row + patch), then recompute
         # next_due_at only when the schedule actually changed.
         kind = data.get("schedule_kind") or task.schedule_kind
+        if (kind == scheduler.ONCE) != (task.schedule_kind == scheduler.ONCE):
+            # A form that doesn't know "once" sends the task back as an hourly one when only its name was edited.
+            raise _err(422, "scheduled.once_kind_fixed")
         interval_s = data.get("interval_s", task.interval_s)
         cron = data.get("cron", task.cron)
-        changed = (kind, interval_s, cron) != (task.schedule_kind, task.interval_s,
-                                               task.cron)
+        run_at = _utc_naive(data.get("run_at", task.run_at)) if kind == scheduler.ONCE else None
+        if kind == scheduler.ONCE:
+            interval_s = cron = None
+        changed = (kind, interval_s, cron, run_at) != (task.schedule_kind, task.interval_s,
+                                                       task.cron, task.run_at)
         if changed:
-            _validate_schedule(kind, interval_s, cron)
+            _validate_schedule(kind, interval_s, cron, run_at)
+            if kind == scheduler.ONCE:            # a new time: it waits again, finished or paused before
+                if not task.enabled:
+                    await _check_enabled_quota(db)
+                task.enabled, task.paused_reason = True, None
+                task.last_fired_at, task.consecutive_failures = None, 0
         if "conversation_id" in data and not data["conversation_id"]:
             # SUB5a: none chosen means the task's own conversation. One it has stays; a task that wrote into one the
             # user chose gets a new one of its own, never `scheduled-<id>` (scheduler.own_conversation).
@@ -195,12 +223,14 @@ async def update_scheduled_task(task_id: int,
                                        else scheduler.own_conversation())
         for key, value in data.items():
             setattr(task, key, value)
+        task.run_at = run_at
+        if kind == scheduler.ONCE:
+            task.interval_s = task.cron = None
         if changed:
             _recompute_next_due(task, datetime.utcnow())
         await db.commit()
         await db.refresh(task)
-        outcome = await _latest_outcome(db, task_id)
-        return _task_out(task, last_outcome=outcome)
+        return _task_out(task, await _latest_run(db, task_id))
 
 
 @router.delete("/scheduled-tasks/{task_id}")
@@ -224,17 +254,23 @@ async def pause_scheduled_task(task_id: int) -> ScheduledTaskOut:
         task.next_due_at = None
         await db.commit()
         await db.refresh(task)
-        outcome = await _latest_outcome(db, task_id)
-        return _task_out(task, last_outcome=outcome)
+        return _task_out(task, await _latest_run(db, task_id))
 
 
 @router.post("/scheduled-tasks/{task_id}/resume", response_model=ScheduledTaskOut)
 async def resume_scheduled_task(task_id: int) -> ScheduledTaskOut:
     """Resume: clear the pause bookkeeping and recompute next_due FORWARD from now.
     After an auto-pause of a stale interval task this fires on the next tick —
-    DELIBERATE (review S7). Counts against the MAX_ENABLED quota."""
+    DELIBERATE (review S7). Counts against the MAX_ENABLED quota. A one-time task that has run, or whose time passed
+    while it was paused, needs a new time instead: a resume would run it at once."""
     async with db_session.AsyncSessionLocal() as db:
         task = await _load_task(db, task_id)
+        if task.schedule_kind == scheduler.ONCE and not task.enabled:
+            now = datetime.utcnow()
+            if task.last_fired_at is not None:
+                raise _err(409, "scheduled.once_finished")
+            if task.run_at <= now:
+                raise _run_at_error("past", now)
         if not task.enabled:
             await _check_enabled_quota(db)
         task.enabled = True
@@ -243,8 +279,7 @@ async def resume_scheduled_task(task_id: int) -> ScheduledTaskOut:
         _recompute_next_due(task, datetime.utcnow())
         await db.commit()
         await db.refresh(task)
-        outcome = await _latest_outcome(db, task_id)
-        return _task_out(task, last_outcome=outcome)
+        return _task_out(task, await _latest_run(db, task_id))
 
 
 @router.post("/scheduled-tasks/{task_id}/seen")

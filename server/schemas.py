@@ -669,9 +669,10 @@ class ScheduledTaskCreateIn(_ScheduledTaskFieldsIn):
     name: str
     prompt: str
     spawn_id: int | None = None       # 0.1.44: omitted = Arslan runs it (the default)
-    schedule_kind: Literal["interval", "cron"]
+    schedule_kind: Literal["interval", "cron", "once"]
     interval_s: int | None = None     # interval kind; >= scheduler.MIN_INTERVAL_S
     cron: str | None = None           # cron kind; 5-field expression
+    run_at: datetime | None = None    # once kind; with an offset, or UTC without one
     conversation_id: str | None = None
 
 
@@ -679,9 +680,10 @@ class ScheduledTaskUpdateIn(_ScheduledTaskFieldsIn):
     name: str | None = None
     prompt: str | None = None
     spawn_id: int | None = None
-    schedule_kind: Literal["interval", "cron"] | None = None
+    schedule_kind: Literal["interval", "cron", "once"] | None = None
     interval_s: int | None = None
     cron: str | None = None
+    run_at: datetime | None = None
     conversation_id: str | None = None
 
 
@@ -695,6 +697,16 @@ class ScheduledTaskOut(BaseModel):
     schedule_kind: str
     interval_s: int | None = None
     cron: str | None = None
+    # cron kind, when the line is one time of day on some days (scheduler.simple_cron): the days, Monday first, cron's
+    # numbers (0 = Sunday; all seven: every day), and "HH:MM" on this Mac's clock. None: only the line says it.
+    cron_days: list[int] | None = None
+    cron_time: str | None = None
+    # once kind: when it runs; where it stands ("waiting" | "running" | "finished" | "paused"); once finished, since
+    # when, and whether its run began late (the Mac slept or Arslan was closed). How it went: last_outcome.
+    run_at: datetime | None = None
+    once_state: str | None = None
+    finished_at: datetime | None = None
+    ran_late: bool = False
     enabled: bool
     last_fired_at: datetime | None = None
     next_due_at: datetime | None = None

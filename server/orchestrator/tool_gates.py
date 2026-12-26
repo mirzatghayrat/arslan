@@ -512,7 +512,12 @@ async def schedule(tool_key, args, turn: ToolTurn) -> dict | None:
             permissions.Request(kind="schedule", target="*", title=f"Schedule “{name}”?",
                                 detail=str(args.get("when") or "")), conversation_id)}
         return result
+    from server.registry import schedule_tools
     from server.ws import protocol as _protocol
+    try:
+        schedule_tools.settle(str(args.get("when") or ""))       # no card for a time that can't be
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     prompt = str(args.get("prompt") or "").strip()
     if len(prompt) > _protocol.DETAIL_MAX:
         # S1 (U14 d): the card shows the task's text in full or not at all (as an MCP call's arguments).

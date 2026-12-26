@@ -5,7 +5,7 @@ import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
 import { createSpeaker } from "../lib/speech";
 import { soleRunningStepKey, stepAtKey, turnsIn, useCardRecords, type CardOutcome } from "./cardRecords";
-import type { ActionKind, ArslanServerMessage, BackgroundEnd, UnfinishedCommand, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
+import type { ActionKind, ArslanServerMessage, BackgroundEnd, UnfinishedCommand, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, ScheduleParts, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
 import type { AttachedFile, MessageAttachment } from "../types";
 
 let _cardSeq = 0;
@@ -25,7 +25,7 @@ export type PendingEnrollNode = { callId: string; name: string; host: string; us
 export type PendingWorkspaceWrite = { callId: string; workspace: string; action: string; path: string; background?: boolean;
   /** #1266: it replaces this file where undo can't put it back. */
   noUndo?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
-export type PendingSchedule = { callId: string; name: string; when: string; prompt?: string; background?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
+export type PendingSchedule = { callId: string; name: string; when: string; schedule?: ScheduleParts; prompt?: string; background?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
 export type PendingCapability = { callId: string; receivedAt?: number; firstAt?: number; seq?: number }
   & (import("../api/client.types").CapabilityCard | import("../api/client.types").AuthoredSkillCard
      | import("../api/client.types").MemoryImportCard);
@@ -1019,7 +1019,7 @@ function makeActions(set: SetState, get: GetState) {
           break;
         case "propose_schedule":
           set({ pendingSchedules: _added(state.pendingSchedules, { callId: frame.call_id, name: frame.name,
-                                   when: frame.when, prompt: frame.prompt, background: frame.background === true, ..._cardV2(frame),
+                                   when: frame.when, schedule: frame.schedule, prompt: frame.prompt, background: frame.background === true, ..._cardV2(frame),
                                    ..._arrived(at) }),
                ...(frame.background ? _approvalNotice(state) : {}) });
           _place(state, frame.call_id, frame);
