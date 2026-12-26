@@ -2443,6 +2443,8 @@ input.set-value::placeholder, textarea.set-value::placeholder { color: var(--sub
   padding: 8px 11px; border-color: transparent; border-radius: 9px; background: var(--fill); box-shadow: var(--set-in);
   font-family: inherit; font-size: 13px;
 }
+/* A system menu is as wide as what is chosen, like the other values (older WebKit: as wide as its longest item). */
+select.set-value { field-sizing: content; text-align-last: right; }
 .set-segments { display: flex; border-radius: 9px; padding: 2px; background: var(--fill); }
 .set-segments > * { padding: 3px 11px; border-radius: 7px; color: var(--muted-foreground); white-space: nowrap; cursor: pointer; }
 .set-segments > *:hover { color: var(--foreground); }
