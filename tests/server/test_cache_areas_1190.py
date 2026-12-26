@@ -411,3 +411,16 @@ def test_a_file_whose_names_are_all_inside_is_cleared_and_one_with_a_name_outsid
         os.close(fd)
     assert stat.S_IMODE(os.stat(top / "one").st_mode) == 0o600                 # both names inside: cleared
     assert stat.S_IMODE(os.stat(outside).st_mode) == 0o400                     # a name outside: never changed
+
+
+def test_a_libc_without_the_macs_calls_is_not_remembered(monkeypatch):
+    """A test that says "darwin" on Linux reaches a libc without them; the next one there finds none again."""
+    import ctypes
+    from server.services import project_verify
+    monkeypatch.setattr(project_verify, "_libc", None)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: object())
+    monkeypatch.setattr(project_verify.sys, "platform", "darwin")
+    with pytest.raises(AttributeError):
+        project_verify._c()
+    monkeypatch.setattr(project_verify.sys, "platform", "linux")
+    assert project_verify._c() is False
