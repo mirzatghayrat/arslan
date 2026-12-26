@@ -53,6 +53,10 @@ interface ArslanState {
   errorTranslations: RuntimeErrorTranslations | null;
   /** SMART-3: which call the error came from, when the server said (the banner names it and offers the way out). */
   errorCall: ModelCall | null;
+  /** The user's message whose turn the error ended: the newest one that wasn't waiting (`waiting`). */
+  errorMessageId: number | null;
+  /** This window's messages that wait for the running turn (`queued`), oldest first. */
+  waiting: number[];
   lastMessageId: number;
   pending: boolean;
   // Live tool-loop steps for the in-flight turn, paired from
@@ -381,6 +385,8 @@ function initialData() {
     error: null as string | null,
     errorTranslations: null as RuntimeErrorTranslations | null,
     errorCall: null as ModelCall | null,
+    errorMessageId: null as number | null,
+    waiting: [] as number[],
     lastMessageId: 0,
     pending: false,
     activitySteps: [] as ToolStep[],
@@ -413,6 +419,16 @@ function initialData() {
 }
 
 type SetState = (partial: Partial<ArslanState>) => void;
+
+/** The newest message of the user's that isn't one of `but`. */
+const _newestOwn = (items: ArslanThreadItem[], but: number[]): number | undefined =>
+  items.filter((it) => it.kind === "message" && it.role === "user" && !but.includes(it.id)).at(-1)?.id;
+
+/** `waiting` and the message just sent, in the order they were sent. */
+const _nowWaiting = (items: ArslanThreadItem[], waiting: number[]): number[] => {
+  const newest = _newestOwn(items, waiting);
+  return items.map((it) => it.id).filter((id) => id === newest || waiting.includes(id));
+};
 
 // L7-5h: the frames after which `/goal` is no longer drafting.
 const DRAFT_OVER = new Set(["stream_chunk", "stream_end", "run_cancelled", "error", "message"]);
@@ -497,7 +513,7 @@ function makeActions(set: SetState, get: GetState) {
       if (_shows(s, callId)) { set({ ..._withoutCard(s, callId), ..._ranOut(s, callId) }); recordCardEnd(callId, "expired"); }
     },
     dismissCardExpired: () => set({ cardExpired: false, cardExpiredKind: null }),
-    clearError: () => set({ error: null, errorTranslations: null, errorCall: null }),
+    clearError: () => set({ error: null, errorTranslations: null, errorCall: null, errorMessageId: null }),
 
     // Clear all conversation state so the incoming `history` frame for the new
     // conversation_id repopulates from scratch with no stale carry-over.
@@ -1044,6 +1060,7 @@ function makeActions(set: SetState, get: GetState) {
             error: frame.message,
             errorTranslations: runtimeErrorTranslations(frame.message_i18n),
             errorCall: frame.call ?? null,
+            errorMessageId: _newestOwn(state.items, state.waiting) ?? null,
             pending: false,
             streaming: false,
             streamingText: "", streamingDrafts: [],
@@ -1058,16 +1075,16 @@ function makeActions(set: SetState, get: GetState) {
           break;
         // 0.1.59: this window's message waits for the conversation's current turn…
         case "queued":
-          set({ queued: true });
+          set({ queued: true, waiting: _nowWaiting(state.items, state.waiting) });
           break;
         // …and its own turn has started now.
         case "dequeued":
           // K9b: added to the turn that is running — that turn goes on, timer and all.
           if (frame.inserted) {
-            set({ queued: false, inserted: true });
+            set({ queued: false, inserted: true, waiting: state.waiting.slice(1) });
             break;
           }
-          set({ queued: false, thinking: true, workStartedAt: Date.now(), lastStepAt: Date.now() });
+          set({ queued: false, thinking: true, workStartedAt: Date.now(), lastStepAt: Date.now(), waiting: state.waiting.slice(1) });
           break;
         default:
           break;

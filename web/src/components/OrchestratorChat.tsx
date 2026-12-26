@@ -315,7 +315,7 @@ export default function OrchestratorChat({
     if (!switchTo || switching.current) return;    // a second click while the first is saving does nothing (PR 696's review)
     switching.current = true;
     const id = conversationId ?? 'main';
-    const epoch = useArslanStore.getState().epoch;
+    const { epoch, errorMessageId } = useArslanStore.getState();
     const done = beginModelSave(id);
     try {
       // A save that never answers gives up like the chip's; if it lands later, the chips ask the server again.
@@ -333,14 +333,20 @@ export default function OrchestratorChat({
     clearLlmError();
     // The last send as it was, attachments included (an image the first model refused must reach this one). With
     // none remembered (after a reload) the text goes back in the composer rather than going out without them.
-    // Only when it is the newest user message: an unrecorded newer send must not lose out to an older one.
-    const last = [...chatHistory].reverse().find((m) => m.sender === 'user');
+    // Only when it is the newest user message and the one that failed: an unrecorded newer send must not lose out to an
+    // older one, and one that waited while this turn failed, or came after it, is not sent twice.
+    const own = chatHistory.filter((m) => m.sender === 'user');
+    const last = own.at(-1);
+    const failed = own.find((m) => m.id === String(errorMessageId)) ?? last;      // a reload gives new ids
     const sent = lastSend(id);
-    if (sent && sendMessage && (!last || sent.text === last.text)) {
+    if (sent && sendMessage && (!last || (failed === last && sent.text === last.text))) {
       sendMessage(sent.text, sent.attached, sent.cameIn && { cameIn: sent.cameIn });
       return;
     }
-    if (last) { notePutBack(draftKey, last.text); setInputValue(last.text); }
+    if (!failed) return;
+    const back = inputRef.current ? `${failed.text}\n\n${inputRef.current}` : failed.text;       // before what he has begun to write
+    notePutBack(draftKey, back);
+    setInputValue(back);
   };
   // Draft survives unmount. The composer used to hold its text in plain
   // component state, so switching to Settings (say, to fix an API key) and

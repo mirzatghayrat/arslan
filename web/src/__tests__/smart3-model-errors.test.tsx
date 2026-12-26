@@ -5,7 +5,7 @@
  * on DeepSeek's balance after the user picked Claude.
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o ? `${k}:${JSON.stringify(o)}` : k), i18n: { resolvedLanguage: 'en' } }),
@@ -22,6 +22,8 @@ vi.mock('../hooks/useConversationMode', () => ({
 import OrchestratorChat from '../components/OrchestratorChat';
 import { useArslanStore } from '../stores/arslanStore';
 import { lastSend, rememberSend } from '../lib/lastSend';
+import { toUiMessages } from '../api/adapters';
+import { composerDrafts } from '../lib/composerDrafts';
 import { isModelSaving } from '../components/models/useConversationModel';
 import { SAVE_TIMEOUT_MS } from '../components/models/ConversationModelChip';
 import type { ProviderConfig } from '../api/client.types';
@@ -141,6 +143,61 @@ describe('the error banner', () => {
     failed({ role: 'chat', provider: 'deepseek', model: 'deepseek-v4-flash' });
     await act(async () => { fireEvent.click(screen.getByTestId('chat-error-switch')); });
     expect(onSendMessage).toHaveBeenCalledWith('Plan my week', attached);
+  });
+
+  describe('a newer message that is not the one that failed', () => {
+    const CALL = { role: 'chat', provider: 'deepseek', model: 'deepseek-v4-flash' };
+    const say = (text: string) => { rememberSend('c1', text, undefined); act(() => useArslanStore.getState().addUserMessage(text)); };
+    const frame = (f: object) => act(() => useArslanStore.getState().handleFrame(f as never));
+    const mount = () => {
+      conv.get.mockResolvedValue({ choice: null });
+      conv.set.mockResolvedValue({ choice: { config_id: 3, model: 'claude-sonnet-5-5' } });
+      const onSendMessage = vi.fn();
+      const { container } = render(<OrchestratorChat {...props} chatHistory={toUiMessages(useArslanStore.getState().items)}
+        onSendMessage={onSendMessage} conversationId="c1" providerConfigs={configs} />);
+      return { onSendMessage, box: () => container.querySelector('#chat-message-input') as HTMLTextAreaElement };
+    };
+    const retry = () => act(async () => { fireEvent.click(screen.getByTestId('chat-error-switch')); });
+    beforeEach(() => { act(() => useArslanStore.getState().resetForNewConversation()); composerDrafts.delete('c1'); });
+
+    it.each([
+      ['waited while it ran', () => { say('A'); say('B'); frame({ type: 'queued' }); failed(CALL); }],
+      ['waited, and runs now', () => { say('A'); say('B'); frame({ type: 'queued' }); failed(CALL); frame({ type: 'dequeued' }); }],
+      ['waited with another', () => { say('A'); say('B'); frame({ type: 'queued' }); say('C'); frame({ type: 'queued' }); failed(CALL); }],
+      ['was sent after the failure', () => { say('A'); failed(CALL); say('B'); }],
+    ])('is not sent again: it %s', async (_when, happens) => {
+      happens();
+      const { onSendMessage, box } = mount();
+      await retry();
+      expect(onSendMessage).not.toHaveBeenCalled();
+      expect(box().value).toBe('A');
+    });
+
+    it.each([
+      ['a waiting one failed in its own turn', () => { say('A'); say('B'); frame({ type: 'queued' }); frame({ type: 'dequeued' }); failed(CALL); }],
+      ['one was added to the turn that failed', () => { say('A'); say('B'); frame({ type: 'queued' }); frame({ type: 'dequeued', inserted: true }); failed(CALL); }],
+    ])('the newest is sent when %s', async (_when, happens) => {
+      happens();
+      const { onSendMessage } = mount();
+      await retry();
+      expect(onSendMessage).toHaveBeenCalledWith('B', undefined);
+    });
+
+    it('of two that waited, the one whose turn came and failed goes back to the composer', async () => {
+      say('A'); say('B'); frame({ type: 'queued' }); say('C'); frame({ type: 'queued' }); frame({ type: 'dequeued' }); failed(CALL);
+      const { onSendMessage, box } = mount();
+      await retry();
+      expect(onSendMessage).not.toHaveBeenCalled();
+      expect(box().value).toBe('B');
+    });
+
+    it('the text put back stands before what he has begun to write', async () => {
+      say('A'); failed(CALL); say('B');
+      composerDrafts.set('c1', 'half a thought');
+      const { box } = mount();
+      await retry();
+      expect(box().value).toBe('A\n\nhalf a thought');
+    });
   });
 
   it('remembers one send only, for the conversation it was in', () => {
