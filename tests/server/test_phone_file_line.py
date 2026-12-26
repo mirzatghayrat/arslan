@@ -437,6 +437,20 @@ async def test_an_import_reads_only_his_lines(execution_db):
     assert await memory_import._this_turns_message("p", message) == (words, "phone", words)
 
 
+async def test_a_paste_that_holds_such_a_line_leaves_his_words_his(execution_db):
+    """The places are the whole message's: held against the part before the line, this one would end past it, and all of
+    the message would count as pasted."""
+    words, pasted = "Remember that I like oolong.\n", f"the shop opens at nine\n{_line('a.pdf')}\nand more"
+    message = await memory.add_message("p", "user", words + pasted, came_in=(
+        "mixed", json.dumps([[len(words), len(words + pasted)]])))
+    _, _, his = await memory_import._this_turns_message("p", message)
+    assert words.strip() in his and "shop" not in his
+    actor = MemoryActor(origin="host", conversation_id="p", source_message_id=message, asked_message_id=message)
+    async with repository() as repo:
+        for text, own in (("I like oolong", True), ("the shop opens at nine", False)):
+            assert await repo._own(MemoryWrite(content=text, kind="preference", scope=MemoryScope(kind="global")), actor) is own
+
+
 async def test_the_same_words_are_the_same_with_or_without_a_file(execution_db):
     assert turn_facts.words_key(_with_file("I like oolong.", "a.pdf")) == turn_facts.words_key("I like oolong")
     assert turn_facts.own_words(_with_file("", "I like oolong")) == ""

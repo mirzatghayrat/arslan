@@ -49,7 +49,8 @@ Known limits:
   one records again only what it reads, what it carries in marked as outside content (a job's result or a sub-session's
   brief in its history, a rolling summary that folded one in, a resumed task's saved progress: Codex round 1 F5), and
   the tool output its history still replays (`untrusted.note_history`), whoever typed a site in it first. The report of a
-  job that read no outside content is plain text in the history: a site only it still names is `unknown` after one.
+  job that read no outside content is plain text in the history: a site only it still names is `unknown` after one. So is
+  a site that only an unmarked note named, in a turn's block or by `recall`, until the note is shown again.
 - The sites in a skill are recorded as any other text's from this Mac, unless Arslan shipped it: a skill the user saved
   himself, too, asks once in a conversation for each site it names.
 - A host spelled so that no reader sees a host ("evil dot example", base64) is `unknown`, so it passes.

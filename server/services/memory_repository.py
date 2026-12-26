@@ -108,9 +108,9 @@ def tokens(value: str) -> frozenset[str]:
 
 def _marked(value: dict, actor: MemoryActor, origin: str | None, *made_of, stays: bool = False) -> dict:
     """A version's `structured_value` with MARKED, for one of this origin, made or changed from those. The turn's mark is
-    read here, where the version is written, and only where Arslan wrote it READ: `recall` can mark a turn that had none of
-    others' text. The user's own words have none; their yes to Arslan's makes the row theirs, and so does a change
-    they typed of one they put in view (`stays`). A marked one stands in no set."""
+    read here, where the version is written, and only where Arslan wrote it READ: without others' text
+    there is nothing to mark it for. The user's own words have none; their yes to Arslan's makes the row theirs, and so
+    does a change they typed of one they put in view (`stays`). A marked one stands in no set."""
     from server.orchestrator import untrusted
     from server.services.personal_context import MARKED, written_marked
     if origin == OWNER or actor.origin == "user" or stays:

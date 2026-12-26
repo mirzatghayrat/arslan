@@ -462,15 +462,15 @@ of the note, in every conversation.
   shown and whether he approved it or not; one he typed himself in that conversation stays his.
 - **The turn's mark is a second fact.** That others' text was in view says how a note is shown. Whether the turn was
   marked when the note was written is stored with it then, read from the turn itself, and only that marks a later turn
-  that is shown the note, in a chat and in a job. So a read note from a turn that took in only a command's output or a
-  paste marks none; a kept one by itself never does. A note made or changed from several is marked if any of them is;
-  an Undo brings back the older version with its own fact. A merge that leaves the words as they are changes nothing.
-  His yes ends it: on the card of one that waited, when he switches one on or puts it in view, or types a change of
-  one he put in view. A note he only switches on still counts as others' text, a practice doesn't. A read note that
-  doesn't say counts as marked, and so does one written outside any turn, where nothing says what was in view; what he
-  writes himself there (Memory, the import card) and a kept one mark none. One from before this, which has no such
-  origin, marks nothing: no released version let what a marked turn wrote take effect without his yes. Practices the
-  same.
+  that is shown the note, in a chat, in a job and by `recall`. So a read note from a turn that took in only a
+  command's output or a paste marks none; a kept one by itself never does. A note made or changed from several is
+  marked if any of them is; an Undo brings back the older version with its own fact. A merge that leaves the words as
+  they are changes nothing. His yes ends it: on the card of one that waited, when he switches one on or puts it in
+  view, or types a change of one he put in view. A note he only switches on still counts as others' text, a practice
+  doesn't. A read note that doesn't say counts as marked, and so does one written outside any turn, where nothing says
+  what was in view; what he writes himself there (Memory, the import card) and a kept one mark none. One from before
+  this, which has no such origin, marks nothing: no released version let what a marked turn wrote take effect without
+  his yes. Practices the same.
 - **Where they stand.** Neither goes into the set that stands in every turn until he puts it
   there: each of those turns would count as one with others' text in view. With that click it marks no turn and counts
   as no text of others any more, and keeps its label: that is what ends it. The chat line of one he asked for says so.
