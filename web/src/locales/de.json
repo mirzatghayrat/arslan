@@ -291,10 +291,8 @@
     "appIconBrowserHint": "Ändert die Avatare in der App und das Browser-Tab-Symbol.",
     "appIconError": "Das Symbol konnte nicht geändert werden. Die bisherige Auswahl bleibt erhalten. Bitte erneut versuchen.",
     "backToWorkspace": "Zurück zum Arbeitsbereich",
-    "defaultModel": "Standardmodell",
     "editModel": "Bearbeiten",
     "navRegion": "Einstellungsbereiche",
-    "navMemory": "Speicher & Daten",
     "labelDisplayName": "Dein Name",
     "displayNamePlaceholder": "z. B. Alex",
     "displayNameHint": "Wird in deiner Begrüßung und bei deinen eigenen Nachrichten angezeigt. Leer lassen für eine neutrale Begrüßung.",
@@ -1302,7 +1300,6 @@
     "revokeAll": "Alles aus diesem Gespräch zurücknehmen",
     "untitled": "Unbenannte Unterhaltung",
     "subSession": "Teilgespräch: {{title}}",
-    "pointer": "In einem Gespräch erlaubte Befehle → Gemerkte Antworten",
     "rule": {
       "app": "Darf „{{name}}“ ansehen und bedienen, ohne erneut zu fragen. Löschen, Senden und Bezahlen werden weiterhin jedes Mal gefragt.",
       "other": "Immer: {{name}}",

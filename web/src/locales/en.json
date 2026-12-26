@@ -291,10 +291,8 @@
     "appIconBrowserHint": "Updates in-app avatars and the browser tab icon.",
     "appIconError": "Could not update the icon. Your previous choice is kept; please try again.",
     "backToWorkspace": "Back to workspace",
-    "defaultModel": "Default model",
     "editModel": "Edit",
     "navRegion": "Settings sections",
-    "navMemory": "Memory & Data",
     "labelDisplayName": "Your name",
     "displayNamePlaceholder": "e.g. Alex",
     "displayNameHint": "Shown in your greeting and on your own messages. Leave empty for a neutral greeting.",
@@ -1302,7 +1300,6 @@
     "revokeAll": "Take back all of this conversation’s",
     "untitled": "Untitled conversation",
     "subSession": "Sub-session: {{title}}",
-    "pointer": "Commands allowed in a conversation → Remembered answers",
     "rule": {
       "app": "May look at and act in “{{name}}” without asking again. Deleting, sending and paying are still asked every time.",
       "other": "Always: {{name}}",

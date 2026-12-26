@@ -20,11 +20,11 @@
  * language, plus English", which is what most people want and what the app did
  * before this control existed.
  */
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '../../api/client';
-import { SettingRow, ValueButton } from './Row';
+import { Searching, SettingRow, ValueButton } from './Row';
 
 interface Props {
   /** Comma-separated BCP-47 tags; '' means follow the interface language. */
@@ -62,6 +62,7 @@ export default function OcrLanguagePicker({ value, onChange }: Props) {
   const [host, setHost] = useState<HostLanguages | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  const searching = useContext(Searching);
 
   useEffect(() => {
     let alive = true;
@@ -89,7 +90,7 @@ export default function OcrLanguagePicker({ value, onChange }: Props) {
   return (
     <SettingRow testId="ocr-languages" name={t('settings.ocrLanguagesLabel')} changed={selected.length > 0}
       short={none ? t('settings.ocrLanguagesUnavailable') : undefined} full={none ? undefined : t('settings.ocrLanguagesFollowsUi')}
-      belowOpen={open}
+      belowOpen={open || searching}
       below={!none && host && <>
         <div className="flex flex-wrap gap-1.5 pt-1">
           {host.available.map((tag) => {

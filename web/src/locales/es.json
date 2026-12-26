@@ -291,10 +291,8 @@
     "appIconBrowserHint": "Actualiza los avatares y el icono de la pestaña del navegador.",
     "appIconError": "No se pudo actualizar el icono. Se conserva la selección anterior; inténtalo de nuevo.",
     "backToWorkspace": "Volver al espacio de trabajo",
-    "defaultModel": "Modelo predeterminado",
     "editModel": "Editar",
     "navRegion": "Secciones de ajustes",
-    "navMemory": "Memoria y datos",
     "labelDisplayName": "Tu nombre",
     "displayNamePlaceholder": "p. ej. Alex",
     "displayNameHint": "Se muestra en tu saludo y en tus propios mensajes. Déjalo vacío para un saludo neutral.",
@@ -1302,7 +1300,6 @@
     "revokeAll": "Retirar todo lo de esta conversación",
     "untitled": "Conversación sin título",
     "subSession": "Subsesión: {{title}}",
-    "pointer": "Comandos permitidos en una conversación → Respuestas recordadas",
     "rule": {
       "app": "Puede ver y usar «{{name}}» sin volver a preguntar. Borrar, enviar y pagar se siguen preguntando cada vez.",
       "other": "Siempre: {{name}}",

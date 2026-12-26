@@ -1,9 +1,10 @@
-import { Fragment, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import DeletionManifestExport from './DeletionManifestExport';
 import DeletionRecordLine from './DeletionRecordLine';
 import CreateBackupButton from './CreateBackupButton';
 import { SettingRow, Switch } from './Row';
+import SectionGuard from './SectionGuard';
 
 export interface MemoryDataSectionProps {
   /** Days before the boot sweep redacts sensitive/bulky run fields. */
@@ -55,5 +56,5 @@ export default function MemoryDataSection({
     </SettingRow>],
     ['deletions', <DeletionManifestExport />],
   ];
-  return <>{blocks.filter(([k]) => !only || only.includes(k)).map(([k, node]) => <Fragment key={k}>{node}</Fragment>)}</>;
+  return <>{blocks.filter(([k]) => !only || only.includes(k)).map(([k, node]) => <SectionGuard key={k}>{node}</SectionGuard>)}</>;
 }

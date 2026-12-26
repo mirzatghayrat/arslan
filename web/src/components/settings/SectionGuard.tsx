@@ -1,27 +1,28 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { SettingRow } from './Row';
 
-interface SectionGuardProps {
-  /** What stands in the section's place, under its heading. */
-  failed: string;
-  children: ReactNode;
+/** In the broken part's place. `needed` opens the fold it is in: a part that is missing must not look like one that is fine. */
+function Broken({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation();
+  return <div role="alert"><SettingRow needed testId="settings-part-broken" name={<span className="text-danger">{t('settingsPage.sectionBroken')}</span>}>
+    <button type="button" className="set-value" onClick={onRetry}>{t('settingsPage.tryAgain')}</button></SettingRow></div>;
 }
 
 /**
- * All six sections are on the page at once, so one that cannot be drawn must not take the other five with it: it says
- * so in its own place, and opening Settings again tries it again.
+ * Every setting is on the page at once, so a part that cannot be drawn must not take the others with it: it says so in
+ * its own place and can be tried again.
  */
-export default class SectionGuard extends Component<SectionGuardProps, { broken: boolean }> {
+export default class SectionGuard extends Component<{ children: ReactNode }, { broken: boolean }> {
   state = { broken: false };
 
   static getDerivedStateFromError() { return { broken: true }; }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('[Settings] a section could not be drawn', error, info);
+    console.error('[Settings] a part could not be drawn', error, info);
   }
 
   render() {
-    return this.state.broken
-      ? <p role="alert" data-testid="settings-section-broken" className="py-2 text-[13px] text-danger">{this.props.failed}</p>
-      : this.props.children;
+    return this.state.broken ? <Broken onRetry={() => this.setState({ broken: false })} /> : this.props.children;
   }
 }

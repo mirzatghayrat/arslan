@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, request } from '../../api/client';
 import { toast } from '../kit';
 import { isolate } from '../../lib/outsideText';
 import { SECTION_ANCHORS } from './sectionRegistry';
-import { AddLine, SettingRow, Switch, ValueButton } from './Row';
+import { AddLine, Searching, SettingRow, Switch, ValueButton } from './Row';
 
 type Device = { address: string; host?: string };
 /** One row of the list: a device added by name, with every address it was pinned to, or one IP. */
@@ -53,7 +53,7 @@ export default function SandboxNetworkPanel({ systemCertificates, onSystemCertif
       <TrustedDevices />
       <AllowedSites />
       {/* The certificate card's deep link (SECTION_ANCHORS.sandbox_certificates) brings this row to the top. */}
-      <SettingRow id={SECTION_ANCHORS.sandbox_certificates.elementId} name={t('sandboxNet.certificatesTitle')}
+      <SettingRow id={SECTION_ANCHORS.sandbox_certificates.elementId} name={t('sandboxNet.certificatesTitle')} short={t('settingsPage.certificates')}
         full={t('sandboxNet.certificatesDesc')} changed={systemCertificates}>
         <Switch testId="settings-sandbox-certificates-toggle" label={t('sandboxNet.certificatesTitle')} checked={systemCertificates}
           onChange={onSystemCertificatesChange} />
@@ -97,6 +97,7 @@ function AllowedSites() {
    * shown here, taken back in Remembered answers. */
   const [remembered, setRemembered] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
+  const searching = useContext(Searching);
 
   useEffect(() => {
     let alive = true;
@@ -138,7 +139,8 @@ function AllowedSites() {
   if (sites == null) return null;
   const count = sites.length + remembered.length;
   return (
-    <SettingRow testId="allowed-sites" name={t('sandboxNet.sitesTitle')} short={t('settingsPage.sitesElse')} full={t('sandboxNet.sitesDesc')} changed={count > 0} belowOpen={open}
+    <SettingRow testId="allowed-sites" name={t('sandboxNet.sitesTitle')} short={t('settingsPage.sitesElse')} full={t('sandboxNet.sitesDesc')} changed={count > 0}
+      belowOpen={open || searching}
       below={<>
         {sites.length === 0 ? <p className="text-[12px] text-muted-foreground">{t('sandboxNet.sitesEmpty')}</p>
           : <ul className="set-list">
@@ -176,6 +178,7 @@ function TrustedDevices() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
+  const searching = useContext(Searching);
 
   useEffect(() => {
     let alive = true;
@@ -218,7 +221,8 @@ function TrustedDevices() {
   if (devices == null) return null;
   const listed = rows(devices);
   return (
-    <SettingRow testId="trusted-devices" name={t('sandboxNet.devicesTitle')} full={t('sandboxNet.devicesDesc')} changed={listed.length > 0} belowOpen={open}
+    <SettingRow testId="trusted-devices" name={t('sandboxNet.devicesTitle')} short={t('settingsPage.devices')} full={t('sandboxNet.devicesDesc')} changed={listed.length > 0}
+      belowOpen={open || searching}
       below={<>
         {listed.length === 0 ? <p className="text-[12px] text-muted-foreground" data-testid="trusted-devices-empty">{t('sandboxNet.devicesEmpty')}</p>
           : <ul className="set-list">

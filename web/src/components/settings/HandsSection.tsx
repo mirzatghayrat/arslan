@@ -97,13 +97,16 @@ export default function HandsSection() {
       short={<span data-testid="hands-unavailable">{t('hands.settings.unavailable')}</span>} />
   );
   const shown = open || searching;
+  // Switches that are not at what the server starts them with (hands_service).
+  const changed = [!state.screenshots, !state.borrow, state.away, !state.cursor].filter(Boolean).length;
   return (
     <SettingRow testId="settings-hands" name={t('hands.settings.enabled')}
-      short={t('settingsPage.apps', { always: state.always.length, never: state.built_in.never.length + state.never.length })}
+      warning={state.enabled && state.accessibility === false && t('settingsPage.appsNoAccess')}
+      short={state.enabled && state.screenshots && state.screen_recording === false ? t('settingsPage.appsNoScreen') : t('settingsPage.apps', { always: state.always.length, never: state.built_in.never.length + state.never.length })}
       full={<><p>{t('hands.settings.lede')}</p><p>{t('hands.settings.enabledDesc')}</p></>}
       below={<>
         <button type="button" className="set-quiet" data-testid="hands-more" aria-expanded={shown} onClick={() => setOpen((v) => !v)}>
-          {t(open ? 'settingsPage.collapse' : 'settingsPage.appsOpen')}</button>
+          {open ? t('settingsPage.collapse') : changed ? t('settingsPage.appsOpenChanged', { changed }) : t('settingsPage.appsOpen')}</button>
         <div hidden={!shown} className="set-list !max-h-[380px] pl-4 pr-1 pt-1">
           {permission('hands.settings.access', 'hands-access', access, state.accessibility === false, 'accessibility')}
           {permission('hands.settings.screen', 'hands-screen', screen, state.screen_recording === false, 'screen')}

@@ -291,10 +291,8 @@
     "appIconBrowserHint": "同步更新应用内头像和浏览器标签页图标。",
     "appIconError": "图标更新失败，已保留原来的选择，请重试。",
     "backToWorkspace": "返回工作台",
-    "defaultModel": "默认模型",
     "editModel": "编辑",
     "navRegion": "设置分区",
-    "navMemory": "记忆与数据",
     "labelDisplayName": "你的名字",
     "displayNamePlaceholder": "例如:小明",
     "displayNameHint": "用于问候语和你自己的消息。留空则使用不含名字的中性问候语。",
@@ -1302,7 +1300,6 @@
     "revokeAll": "收回这段对话的全部",
     "untitled": "未命名对话",
     "subSession": "子会话：{{title}}",
-    "pointer": "本对话内允许过的命令 → 记住的回答",
     "rule": {
       "app": "可以看、可以操作「{{name}}」，以后不再问。删除、发送、付款仍每次问。",
       "other": "始终允许：{{name}}",

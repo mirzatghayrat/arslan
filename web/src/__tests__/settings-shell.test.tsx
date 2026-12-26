@@ -15,7 +15,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 import SettingsShell from "../components/settings/SettingsShell";
-import { MoreSettings, OpenedAt, SettingRow } from "../components/settings/Row";
+import { AddLine, MoreSettings, OpenedAt, Segments, SettingRow } from "../components/settings/Row";
 import { SETTINGS_SECTIONS, type SettingsSectionId } from "../components/settings/sectionRegistry";
 
 const IDS: SettingsSectionId[] = ["general", "models", "abilities", "background", "memory", "connections"];
@@ -69,9 +69,10 @@ describe("SettingsShell", () => {
   it("a section that cannot be drawn says so in its place, and the other five stay usable", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const Broken = (): React.ReactNode => { throw new Error("made up"); };
-    render(<SettingsShell activeSection="general" onSectionChange={vi.fn()}>{{ ...CHILDREN, memory: <Broken /> }}</SettingsShell>);
+    render(<SettingsShell activeSection="general" onSectionChange={vi.fn()} foot={<p data-testid="foot">Version</p>}>{{ ...CHILDREN, memory: <Broken /> }}</SettingsShell>);
     expect(screen.getByRole("alert")).toHaveTextContent("settingsPage.sectionBroken");
     expect(screen.getByTestId("settings-memory")).toContainElement(screen.getByRole("alert"));
+    expect(screen.getByTestId("foot")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "settings.navMemoryPrivacy" })).toBeInTheDocument();
     for (const id of ["row-name", "row-provider", "row-read", "row-look", "row-phone"]) expect(shown(id)).toBe(true);
     logged.mockRestore();
@@ -151,6 +152,28 @@ describe("the search", () => {
     expect(shown("row-provider")).toBe(false);
   });
 
+  it("starts at the top, wherever the page was, and gives the section back when the field is emptied", async () => {
+    render(page({ activeSection: "memory" }));
+    const box = screen.getByTestId("settings-content");
+    Object.defineProperty(screen.getByTestId("settings-memory"), "offsetTop", { value: 640 });
+    box.scrollTop = 640;
+    await type("read");
+    expect(box.scrollTop).toBe(0);
+    await userEvent.clear(screen.getByTestId("settings-search"));
+    expect(box.scrollTop).toBe(640);
+  });
+
+  it("finds the last line by its own words, not by what it unfolds", async () => {
+    render(page({ foot: <div data-testid="foot"><p data-foot="">Arslan 1.2.3</p><p hidden>notes about apples</p></div> }));
+    await type("1.2.3");
+    expect(shown("foot")).toBe(true);
+    expect(screen.queryByTestId("settings-search-empty")).toBeNull();
+    await userEvent.clear(screen.getByTestId("settings-search"));
+    await type("apples");
+    expect(shown("foot")).toBe(false);
+    expect(screen.getByTestId("settings-search-empty")).toBeInTheDocument();
+  });
+
   it("says so when nothing matches; Escape empties the field and nothing else", async () => {
     const outer = vi.fn();
     render(<div onKeyDown={outer}>{page()}</div>);
@@ -189,9 +212,9 @@ describe("the rows", () => {
     render(page());
     const text = screen.getByText("Never changes a document.");
     expect(text).not.toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "settingsPage.explain" }));
+    await userEvent.click(screen.getByRole("button", { name: "settingsPage.explain Read files" }));
     expect(text).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "settingsPage.collapse" }));
+    await userEvent.click(screen.getByRole("button", { name: "settingsPage.collapse Read files" }));
     expect(text).not.toBeVisible();
   });
 
@@ -202,6 +225,34 @@ describe("the rows", () => {
     unmount();
     render(<MoreSettings testId="m"><SettingRow needed testId="r" name="Inside" /></MoreSettings>);
     expect(shown("r")).toBe(true);
+  });
+
+  it("Return adds what was typed, but not the letters an input method is still turning into a word", () => {
+    const onAdd = vi.fn();
+    render(<AddLine testId="a" value="ka" onValue={vi.fn()} onAdd={onAdd} label="l" placeholder="p" add="Add" />);
+    const field = screen.getByTestId("a-input");
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(field, { key: "Enter", keyCode: 229 });
+    expect(onAdd).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onAdd).toHaveBeenCalledOnce();
+  });
+
+  it("a few choices are one stop for Tab, and the arrows choose the next, round the ends", () => {
+    const Pick = () => {
+      const [value, setValue] = React.useState("b");
+      return <Segments label="Pick" value={value} onChange={setValue} options={["a", "b", "c"].map((v) => ({ value: v, label: v }))} />;
+    };
+    render(<Pick />);
+    const at = (name: string) => screen.getByRole("radio", { name });
+    expect(["a", "b", "c"].map((n) => at(n).tabIndex)).toEqual([-1, 0, -1]);
+    fireEvent.keyDown(at("b"), { key: "ArrowRight" });
+    expect(at("c")).toBeChecked();
+    expect(at("c")).toHaveFocus();
+    fireEvent.keyDown(at("c"), { key: "ArrowDown" });
+    expect(at("a")).toBeChecked();
+    fireEvent.keyDown(at("a"), { key: "ArrowLeft" });
+    expect(at("c")).toBeChecked();
   });
 
   it("a warning is said on the row, not behind Details", () => {

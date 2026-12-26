@@ -3,7 +3,7 @@
  * Each block is one or two rows and stands where SettingsScreen puts it (`only`). It owns no persistence.
  */
 
-import { Fragment, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LANGUAGE_OPTIONS } from '../../lib/languages';
 import { VOICE_LOCALE_BY_CODE } from '../../lib/speech';
@@ -12,6 +12,7 @@ import SshIdentityPanel from './SshIdentityPanel';
 import SshNodesPanel from './SshNodesPanel';
 import SandboxNetworkPanel from './SandboxNetworkPanel';
 import { Segments, SettingRow, Switch } from './Row';
+import SectionGuard from './SectionGuard';
 import type { VoiceMode } from '../../types';
 import type { ChoosableMode, PermissionMode } from '../../api/permissionMode';
 import { MODES, modeInfo } from '../modes/modes';
@@ -170,7 +171,7 @@ export default function AdvancedSection({
       onSystemCertificatesChange={onSandboxSystemCertificatesChange} />],
     // Local network discovery (P3a). Read-only, and off until chosen.
     ['lan', onOff('settings.labelLanDiscovery', t('settings.lanDiscoveryDesc'), 'settings-lan-discovery', 'lan-discovery-toggle',
-      lanDiscoveryEnabled, onLanDiscoveryChange, false)],
+      lanDiscoveryEnabled, onLanDiscoveryChange, false, 'settingsPage.lan')],
     // Reaching another machine (P3b). A separate consent from discovery: seeing a machine and logging into it are
     // different decisions.
     ['ssh', <SettingRow name={t('settings.labelSsh')} short={t('settingsPage.ssh')} full={t('settings.sshDesc')} changed={sshEnabled}
@@ -221,5 +222,5 @@ export default function AdvancedSection({
       </select>
     </SettingRow>],
   ];
-  return <>{blocks.filter(([k]) => !only || only.includes(k)).map(([k, node]) => <Fragment key={k}>{node}</Fragment>)}</>;
+  return <>{blocks.filter(([k]) => !only || only.includes(k)).map(([k, node]) => <SectionGuard key={k}>{node}</SectionGuard>)}</>;
 }

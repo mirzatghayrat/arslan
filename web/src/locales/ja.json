@@ -291,10 +291,8 @@
     "appIconBrowserHint": "アプリ内のアバターとブラウザーのタブアイコンに反映します。",
     "appIconError": "アイコンを更新できませんでした。前の選択を保持しました。もう一度お試しください。",
     "backToWorkspace": "ワークスペースに戻る",
-    "defaultModel": "既定のモデル",
     "editModel": "編集",
     "navRegion": "設定セクション",
-    "navMemory": "メモリとデータ",
     "labelDisplayName": "あなたの名前",
     "displayNamePlaceholder": "例:太郎",
     "displayNameHint": "挨拶とあなた自身のメッセージに表示されます。空欄の場合は名前なしの挨拶になります。",
@@ -1302,7 +1300,6 @@
     "revokeAll": "この会話の分をすべて取り消す",
     "untitled": "無題の会話",
     "subSession": "サブセッション：{{title}}",
-    "pointer": "会話の間に許可したコマンド → 記憶した回答",
     "rule": {
       "app": "「{{name}}」を見て操作でき、今後は確認しません。削除・送信・支払いは引き続き毎回確認します。",
       "other": "常に許可：{{name}}",

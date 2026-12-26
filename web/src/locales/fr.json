@@ -291,10 +291,8 @@
     "appIconBrowserHint": "Modifie les avatars et l’icône de l’onglet du navigateur.",
     "appIconError": "Impossible de modifier l’icône. Le choix précédent est conservé. Réessayez.",
     "backToWorkspace": "Retour à l’espace de travail",
-    "defaultModel": "Modèle par défaut",
     "editModel": "Modifier",
     "navRegion": "Sections des paramètres",
-    "navMemory": "Mémoire et données",
     "labelDisplayName": "Votre nom",
     "displayNamePlaceholder": "p. ex. Alex",
     "displayNameHint": "Affiché dans votre salutation et sur vos propres messages. Laissez vide pour une salutation neutre.",
@@ -1302,7 +1300,6 @@
     "revokeAll": "Tout retirer pour cette conversation",
     "untitled": "Conversation sans titre",
     "subSession": "Sous-session : {{title}}",
-    "pointer": "Commandes autorisées dans une conversation → Réponses mémorisées",
     "rule": {
       "app": "Peut voir et utiliser « {{name}} » sans redemander. Supprimer, envoyer et payer sont toujours demandés à chaque fois.",
       "other": "Toujours : {{name}}",

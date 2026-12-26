@@ -37,14 +37,23 @@ export default function SettingsShell({ activeSection, onSectionChange, onBack, 
   const [none, setNone] = useState(false);
   const page = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  // The section kept at the top until the person scrolls: parts of the page above it draw themselves only once the
+  const lastLine = useRef<HTMLDivElement>(null);
+  // The element kept at the top until the person scrolls: parts of the page above it draw themselves only once the
   // server has answered, and would push it away.
-  const kept = useRef<SettingsSectionId | null>(activeSection);
+  const kept = useRef<string | null>(sectionId(activeSection));
   const q = query.trim().toLowerCase();
-  // A link that opens at one row (OpenedAt) keeps that row in view, not the section's top.
+  // A link that opens at one row (OpenedAt) keeps that row, not the section's top.
   const openedAt = useContext(OpenedAt);
-  if (openedAt) kept.current = null;
+  useLayoutEffect(() => { if (openedAt) kept.current = openedAt; }, [openedAt]);
 
+  const hold = useCallback(() => {
+    const box = page.current;
+    const el = kept.current ? document.getElementById(kept.current) : null;
+    if (!box || !el?.getClientRects().length) return;   // folded away: it has no place yet
+    if (kept.current === sectionId(SETTINGS_SECTIONS[0].id)) { box.scrollTop = 0; return; }
+    const room = kept.current?.startsWith(sectionId('' as SettingsSectionId)) ? 0 : 8;
+    box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - room;
+  }, []);
   const bringUp = useCallback((id: SettingsSectionId, smooth: boolean) => {
     const box = page.current;
     const section = document.getElementById(sectionId(id));
@@ -54,13 +63,13 @@ export default function SettingsShell({ activeSection, onSectionChange, onBack, 
     else box.scrollTop = top;
   }, []);
 
-  useLayoutEffect(() => { bringUp(activeSection, false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (!openedAt) bringUp(activeSection, false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!column.current || typeof ResizeObserver === 'undefined') return;
-    const watch = new ResizeObserver(() => { if (kept.current) bringUp(kept.current, false); });
+    const watch = new ResizeObserver(hold);
     watch.observe(column.current);
     return () => watch.disconnect();
-  }, [bringUp]);
+  }, [hold]);
 
   // The search: marks what does not match, again whenever rows come or go while something is typed.
   useLayoutEffect(() => {
@@ -82,7 +91,12 @@ export default function SettingsShell({ activeSection, onSectionChange, onBack, 
         section.toggleAttribute('data-miss', !whole && here === 0);
         found += here;
       }
-      setNone(Boolean(q) && found === 0);
+      // The last line counts by its own few words: what its unfolded parts say is not a setting.
+      const last = lastLine.current;
+      const line = last?.querySelector<HTMLElement>('[data-foot]');
+      const lastHit = !q || Boolean(line && words(line).includes(q));
+      last?.toggleAttribute('data-miss', !lastHit);
+      setNone(Boolean(q) && found === 0 && !lastHit);
     };
     mark();
     if (!q || typeof MutationObserver === 'undefined') return;
@@ -90,6 +104,14 @@ export default function SettingsShell({ activeSection, onSectionChange, onBack, 
     watch.observe(root, { childList: true, subtree: true });
     return () => watch.disconnect();
   }, [q, t]);
+
+  // What matches is shown from the top; an emptied field brings back the section the person was in.
+  const was = useRef(q);
+  useLayoutEffect(() => {
+    if (was.current === q) return;
+    was.current = q;
+    if (q) { kept.current = null; if (page.current) page.current.scrollTop = 0; } else bringUp(activeSection, false);
+  }, [q, activeSection, bringUp]);
 
   const release = () => { kept.current = null; };
   const onScroll = () => {
@@ -104,10 +126,9 @@ export default function SettingsShell({ activeSection, onSectionChange, onBack, 
   };
   const open = (id: SettingsSectionId) => {
     setQuery('');
-    kept.current = id;
+    kept.current = sectionId(id);
     onSectionChange(id);
-    // After a search the page is drawn whole again first.
-    if (q) requestAnimationFrame(() => bringUp(id, false)); else bringUp(id, true);
+    if (!q) bringUp(id, true);   // after a search the page is drawn whole again first, and the emptied field brings it up
   };
 
   return (
@@ -146,11 +167,11 @@ export default function SettingsShell({ activeSection, onSectionChange, onBack, 
               <section key={s.id} id={sectionId(s.id)} data-section="" data-testid={`settings-${s.id}`} aria-labelledby={`${sectionId(s.id)}-name`}
                 className="set-section" style={i === 0 ? { paddingTop: 12 } : undefined}>
                 <h2 id={`${sectionId(s.id)}-name`}>{t(s.labelKey)}</h2>
-                <SectionGuard failed={t('settingsPage.sectionBroken')}>{children[s.id]}</SectionGuard>
+                <SectionGuard>{children[s.id]}</SectionGuard>
               </section>
             ))}
             {none && <p role="status" data-testid="settings-search-empty" className="py-[30px] text-[13px] text-muted-foreground">{t('settings.searchNoHits')}</p>}
-            {!q && foot}
+            <div ref={lastLine}><SectionGuard>{foot}</SectionGuard></div>
           </div>
           {/* Room under the last section, so its tab can bring it to the top too. */}
           {!q && <div aria-hidden className="h-[46vh]" />}

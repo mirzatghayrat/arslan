@@ -118,7 +118,7 @@ export default function AccessTokenSettings({
       <Switch id="settings-mcp-server-toggle" label={t('settings.labelMcpServer')} checked={mcpServerEnabled} onChange={onMcpServerChange} />
     </SettingRow>
     <SettingRow testId="access-token-section" name={t("settings.accessToken.section")}
-      short={!loaded ? t("settings.accessToken.checking") : !required ? t("settings.accessToken.notRequired") : undefined}
+      short={!loaded ? t("settings.accessToken.checking") : !required ? t("settings.accessToken.notRequired") : have ? t("settingsPage.token") : undefined}
       full={have ? t("settings.accessToken.shownHint") : undefined}
       needed={loaded && required && !shownToken}
       below={have ? <div className="flex flex-col gap-2">

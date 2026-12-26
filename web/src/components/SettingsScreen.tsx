@@ -20,6 +20,7 @@ import RememberedAnswers from './settings/RememberedAnswers';
 import { MoreSettings, OpenedAt, SettingRow, Switch } from './settings/Row';
 import OcrLanguagePicker from './settings/OcrLanguagePicker';
 import AboutSection from './settings/AboutSection';
+import SectionGuard from './settings/SectionGuard';
 import type { AdvancedBlock } from './settings/AdvancedSection';
 import type { MemoryBlock } from './settings/MemoryDataSection';
 import { useDebouncedSettingsSave } from '../hooks/useDebouncedSettingsSave';
@@ -167,7 +168,7 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         onSshChange={(v) => saveField({ sshEnabled: v })}
         only={only}
       />;
-  const desktop = (only: ('keepAwake' | 'notifications' | 'island')[]) => <DesktopSection
+  const desktop = (only: ('keepAwake' | 'notifications' | 'island')[]) => <SectionGuard><DesktopSection
           keepAwakeEnabled={localSettings.keepAwakeEnabled ?? true}
           onKeepAwakeChange={(v) => saveField({ keepAwakeEnabled: v })}
           notificationsEnabled={localSettings.desktopNotificationsEnabled ?? true}
@@ -175,8 +176,8 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
           islandEnabled={localSettings.islandEnabled ?? true}
           onIslandChange={(v) => saveField({ islandEnabled: v })}
         only={only}
-      />;
-  const memoryData = (only: MemoryBlock[]) => <MemoryDataSection
+      /></SectionGuard>;
+  const memoryData = (only: MemoryBlock[]) => <SectionGuard><MemoryDataSection
         retentionDays={localSettings.runDebugRetentionDays ?? 30}
         onRetentionDaysChange={(v) => saveField({ runDebugRetentionDays: v })}
         memoryInConversations={localSettings.memoryInConversations ?? true}
@@ -186,8 +187,8 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         learnedPracticesTakeEffect={localSettings.learnedPracticesTakeEffect ?? true}
         onLearnedPracticesChange={(v) => saveField({ learnedPracticesTakeEffect: v })}
         only={only}
-      />;
-  const searchTools = (only: 'search' | 'github') => <SearchToolsSection only={only}
+      /></SectionGuard>;
+  const searchTools = (only: 'search' | 'github') => <SectionGuard><SearchToolsSection only={only}
         cryptoHealth={cryptoHealth}
         searchProvider={localSettings.searchProvider}
         searchProviders={searchProviders}
@@ -202,10 +203,10 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         onGithubTokenBlur={(v) => flushField({ githubToken: v })}
         searchBaseUrl={localSettings.searchBaseUrl}
         onSearchBaseUrlChange={(v) => saveField({ searchBaseUrl: v })}
-      />;
+      /></SectionGuard>;
   const sections: Partial<Record<SettingsSectionId, React.ReactNode>> = {
     general: <>
-      <AppearanceSection
+      <SectionGuard><AppearanceSection
         language={localSettings.language}
         onLanguageChange={(code) => {
           // Language must persist before a quick Back navigation unmounts this
@@ -214,14 +215,14 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
           i18n.changeLanguage(code);
           flushField({ language: code });
         }}
-      />
+      /></SectionGuard>
       {desktop(['notifications'])}
-      <ProactiveSection only={['notify']} />
+      <SectionGuard><ProactiveSection only={['notify']} /></SectionGuard>
       {desktop(['island', 'keepAwake'])}
       {advanced(['voice'])}
       <MoreSettings testId="settings-general-more">
         {advanced(['voiceLocale'])}
-        <OcrLanguagePicker value={localSettings.ocrLanguages ?? ''} onChange={(next) => saveField({ ocrLanguages: next })} />
+        <SectionGuard><OcrLanguagePicker value={localSettings.ocrLanguages ?? ''} onChange={(next) => saveField({ ocrLanguages: next })} /></SectionGuard>
         {/* 0.1.58 §1: raw tool data under a reply's steps — off for everyone who does not ask. */}
         <SettingRow name={t('process.techTitle')} full={t('process.techBody')} changed={localSettings.showTechnicalDetails ?? false}>
           <Switch id="settings-technical-details" testId="settings-technical-details" label={t('process.techTitle')}
@@ -230,13 +231,13 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
       </MoreSettings>
     </>,
     models: <>
-      <ProviderConfigList
+      <SectionGuard><ProviderConfigList
         startCollapsed
         llmProviders={llmProviders}
         providerConfigs={providerConfigs}
         onConfigsChange={(updated) => onProviderConfigsChange?.(updated)}
-      />
-      <ModelRolesSection
+      /></SectionGuard>
+      <SectionGuard><ModelRolesSection
         values={{
           routerConfigId: localSettings.routerConfigId ?? '',
           visionConfigId: localSettings.visionConfigId ?? '',
@@ -252,22 +253,22 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         }}
         onChange={(key, v) => saveField({ [key]: v } as Partial<AppSettings>)}
         providerConfigs={providerConfigs ?? []}
-      />
+      /></SectionGuard>
     </>,
     abilities: <>
       {advanced(['mode', 'defaultRead', 'workspace', 'terminal'])}
-      <HandsSection />
-      <RememberedAnswers titles={conversationTitles} onOpenConversation={onOpenConversation} onLoaded={rememberedLoaded} />
+      <SectionGuard><HandsSection /></SectionGuard>
+      <SectionGuard><RememberedAnswers titles={conversationTitles} onOpenConversation={onOpenConversation} onLoaded={rememberedLoaded} /></SectionGuard>
       <MoreSettings testId="settings-abilities-more">{advanced(['folderRules', 'network', 'lan', 'ssh', 'timeout'])}</MoreSettings>
     </>,
     background: <>
-      <ProactiveSection only={['looking']} />
-      <AutomationSection
+      <SectionGuard><ProactiveSection only={['looking']} /></SectionGuard>
+      <SectionGuard><AutomationSection
         heartbeatEnabled={localSettings.heartbeatEnabled ?? false}
         onHeartbeatEnabledChange={(v) => saveField({ heartbeatEnabled: v })}
         heartbeatChecklist={localSettings.heartbeatChecklist ?? ''}
         onHeartbeatChecklistChange={(v) => saveField({ heartbeatChecklist: v })}
-      />
+      /></SectionGuard>
       {advanced(['budget', 'goalMode'])}
     </>,
     memory: <>
@@ -275,15 +276,15 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
       <MoreSettings testId="settings-memory-more">{memoryData(['retention', 'deletions'])}</MoreSettings>
     </>,
     connections: <>
-      <PhoneSection enabled={localSettings.phoneBridgeEnabled ?? false} onEnabledChange={(v) => saveField({ phoneBridgeEnabled: v })} />
+      <SectionGuard><PhoneSection enabled={localSettings.phoneBridgeEnabled ?? false} onEnabledChange={(v) => saveField({ phoneBridgeEnabled: v })} /></SectionGuard>
       {searchTools('search')}
       <MoreSettings testId="settings-connections-more">
         {searchTools('github')}
-        <AccessTokenSettings
+        <SectionGuard><AccessTokenSettings
           backendStatus={backendStatus}
           mcpServerEnabled={localSettings.mcpServerEnabled ?? false}
           onMcpServerChange={(v) => saveField({ mcpServerEnabled: v })}
-        />
+        /></SectionGuard>
       </MoreSettings>
     </>,
   };

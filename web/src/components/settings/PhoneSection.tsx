@@ -40,11 +40,16 @@ export default function PhoneSection({ pollMs = 3000, enabled = false, onEnabled
   const load = async () => {
     try { setStatus({ ...EMPTY, ...await api.phoneStatus() }); } catch { setStatus(EMPTY); }
   };
+  useEffect(() => { void load(); }, []);
+  // A request can arrive any time while the Bridge runs. With the switch off and no Bridge there is nothing to wait for,
+  // and this row is on the page for as long as Settings is open.
+  const live = enabled || status.connected;
   useEffect(() => {
+    if (!live) return;
     void load();
-    const timer = setInterval(() => void load(), pollMs);   // a request can arrive any time
+    const timer = setInterval(() => void load(), pollMs);
     return () => clearInterval(timer);
-  }, [pollMs]);
+  }, [live, pollMs]);
 
   const listed = new Set(status.devices.map(d => d.device_id));
   const waiting: PhoneDevice[] = accepted

@@ -1,13 +1,14 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight } from 'lucide-react';
+import { composing } from '../ComposerInput';
 
 /** True while something is typed in the search field: the folded rows and those of a switch that is off are looked through too. */
 export const Searching = createContext(false);
 /** The element a link into Settings opens at, for the moment it is highlighted: a fold that holds it opens. */
 export const OpenedAt = createContext<string | null>(null);
 /** A fold's own count of its rows: `undefined` takes the row off, true says it is not at its default. */
-const Fold = createContext<{ report: (id: string, changed: boolean | undefined) => void; open: () => void } | null>(null);
+export const Fold = createContext<{ report: (id: string, changed: boolean | undefined) => void; open: () => void } | null>(null);
 
 /**
  * One setting: its name, at most one short line, and its control at the right edge. The whole explanation is one click
@@ -51,8 +52,8 @@ export function SettingRow({ name, short, full, warning, changed = false, hidden
     <div data-setting={inner ? undefined : ''} id={id} data-testid={testId} hidden={hidden && !searching} className="set-row" data-highlighted={lit || undefined}>
       <div className="min-w-0">
         <div className="flex items-baseline gap-2.5">
-          <h4 className={`${inner ? 'text-[13px]' : 'text-[14px]'} text-foreground`}>{name}</h4>
-          {full && <button type="button" className="set-explain" aria-expanded={open} aria-controls={`${key}-full`}
+          <h4 className={`${inner ? 'text-[13px]' : 'text-[14px]'} text-foreground`} id={`${key}-name`}>{name}</h4>
+          {full && <button type="button" id={`${key}-explain`} aria-labelledby={`${key}-explain ${key}-name`} className="set-explain" aria-expanded={open} aria-controls={`${key}-full`}
             onClick={() => setOpen((v) => !v)}>{t(open ? 'settingsPage.collapse' : 'settingsPage.explain')}</button>}
         </div>
         {short && !warning && <div className="text-[12px] text-muted-foreground">{short}</div>}
@@ -120,12 +121,22 @@ export function Switch({ id, testId, label, checked, disabled, onChange }: {
     onChange={(e) => onChange?.(e.target.checked)} className="kit-switch" />;
 }
 
-/** One of a few, all on screen; the chosen one is pressed in. */
+/** One of a few, all on screen; the chosen one is pressed in. The keys are a radio group's: Tab reaches the chosen one,
+ * the arrows choose the next. */
 export function Segments<T extends string>({ label, value, options, onChange, testId, id }: {
   label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void; testId?: string; id?: string;
 }) {
-  return <div role="radiogroup" id={id} aria-label={label} data-testid={testId} className="set-segments">
-    {options.map((o) => <button key={o.value} type="button" role="radio" aria-checked={o.value === value} data-value={o.value}
+  const chosen = Math.max(0, options.findIndex((o) => o.value === value));
+  const move = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const next = (chosen + step + options.length) % options.length;
+    (e.currentTarget.children[next] as HTMLElement).focus();
+    onChange(options[next].value);
+  };
+  return <div role="radiogroup" id={id} aria-label={label} data-testid={testId} className="set-segments" onKeyDown={move}>
+    {options.map((o, i) => <button key={o.value} type="button" role="radio" aria-checked={o.value === value} tabIndex={i === chosen ? 0 : -1} data-value={o.value}
       onClick={() => onChange(o.value)}>{o.label}</button>)}
   </div>;
 }
@@ -137,7 +148,7 @@ export function AddLine({ testId, value, onValue, onAdd, label, placeholder, add
 }) {
   return <div className="flex gap-2 pt-1">
     <input data-testid={`${testId}-input`} value={value} autoComplete="off" maxLength={maxLength} aria-label={label} placeholder={placeholder}
-      onChange={(e) => onValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onAdd(); }} className="set-value set-wide" />
+      onChange={(e) => onValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !composing(e)) onAdd(); }} className="set-value set-wide" />
     <button type="button" data-testid={`${testId}-add`} disabled={disabled} onClick={onAdd} className="set-value shrink-0">{add}</button>
   </div>;
 }

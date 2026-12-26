@@ -23,7 +23,8 @@ export default function AboutSection() {
   );
   return (
     <div className="pt-[34px] text-[13px] text-muted-foreground" data-testid="settings-about">
-      <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+      <div data-foot="" className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+        <span hidden data-words={t("settingsPage.about")} />
         <span>Arslan{about?.version ? ` ${about.version}` : ""}</span>
         {part('new', "settingsPage.whatsNew")}{part('copy', "settingsPage.build")}
         <span className="ml-auto text-[12px]">{t("settings.footerNote")}</span>

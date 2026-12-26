@@ -833,7 +833,7 @@ export default function ProviderConfigList({
 
       </div>
 
-      <div className="flex items-baseline gap-6 py-2 text-[13px]">
+      <div data-setting="" className="flex items-baseline gap-6 py-2 text-[13px]">
         <button type="button" data-testid="provider-add-model" onClick={openDraft} className="set-quiet"
           disabled={draft !== null || llmProviders.length === 0}>{t('settings.btnAddModel')}</button>
         {providerConfigs.length > 0 && <button type="button" data-testid="provider-test-all" onClick={handleTestAll} disabled={testAllBusy}
