@@ -49,9 +49,8 @@ async def begun(what: Callable[[], object], name: str) -> None:
 def computing(clock=time.thread_time):
     """`with computing() as took: …`, then `took.seconds`: the processor time of that stretch, without Python's garbage
     collector. A full collection reads every object the process holds, and a CI worker that has run thousands of tests holds
-    millions: one that fell into a stretch of 0.1 s took more than a second there."""
+    millions: with ten million kept, one collection in a stretch of 0.1 s took a second on a fast Mac."""
     took, was_on = types.SimpleNamespace(seconds=None), gc.isenabled()
-    gc.collect()
     gc.disable()
     began = clock()
     try:
