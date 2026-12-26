@@ -1,16 +1,23 @@
 import { useCallback, useRef, useState } from "react";
-import type { ArslanServerMessage } from "../api/client.types";
+import type { ArslanServerMessage, PastedPicture } from "../api/client.types";
 import { announceProactiveChange } from "../api/proactive";
-import type { TurnFailure } from "../types";
+import type { SentAttachments } from "../lib/lastSend";
+import type { MessageAttachment, TurnFailure } from "../types";
 import type { CameIn } from "../lib/cameIn";
 import { _cardV2, type PendingAction } from "../stores/arslanStore";
 import { cardDrafts } from "../components/kit/cardLook";
 import { useWorkbench, type SideEnd } from "../stores/workbenchStore";
 import { useWebSocket } from "./useWebSocket";
 
-export interface SideLine { id: number; role: "user" | "arslan"; text: string; cancelled?: boolean; failed?: TurnFailure }
+/** An attachment as it is sent and stored: its name and, when not all of it was read, why. */
+export interface AttachedEarlier { name: string; status?: string }
+export interface SideLine {
+  id: number; role: "user" | "arslan"; text: string; cancelled?: boolean; failed?: TurnFailure;
+  /** What was attached to a message sent from here (this window's own previews); a stored one's names and saved pictures. */
+  attachments?: MessageAttachment[]; attached?: AttachedEarlier[]; pasted?: PastedPicture[];
+}
 
-type Frame = { type?: string; messages?: { message_id: number; role: string; content: string; turn_failed?: TurnFailure }[];
+type Frame = { type?: string; messages?: { message_id: number; role: string; content: string; turn_failed?: TurnFailure; attached?: AttachedEarlier[]; pasted?: PastedPicture[] }[];
   message_id?: number | null; role?: string; content?: string; message?: string };
 
 type ActionFrame = Extract<ArslanServerMessage, { type: "propose_action" }>;
@@ -64,7 +71,9 @@ export function useSideChat(id: string) {
         setHeard(true);
         setLines((f.messages ?? []).filter((m) => m.role === "user" || m.role === "arslan")
           .map((m) => ({ id: m.message_id, role: m.role as SideLine["role"], text: m.content,
-            ...(m.turn_failed ? { failed: m.turn_failed } : {}) })));
+            ...(m.turn_failed ? { failed: m.turn_failed } : {}),
+            ...(m.role === "user" && m.attached?.length ? { attached: m.attached } : {}),
+            ...(m.role === "user" && m.pasted?.length ? { pasted: m.pasted } : {}) })));
         break;
       case "message":
         if ((f.role === "user" || f.role === "arslan") && f.content && f.message_id != null)
@@ -116,12 +125,16 @@ export function useSideChat(id: string) {
   }, [setEnded, over]);
 
   const { send: wsSend, reconnecting } = useWebSocket(`/ws/arslan/${id}`, onFrame);
-  const send = useCallback((content: string, cameIn?: CameIn) => {
+  const send = useCallback((content: string, cameIn?: CameIn, attached?: SentAttachments) => {
     if (!content.trim()) return;
-    setLines((prev) => [...prev, { id: clientSeq--, role: "user", text: content }]);
+    setLines((prev) => [...prev, { id: clientSeq--, role: "user", text: content,
+      ...(attached?.display?.length ? { attachments: attached.display } : {}) }]);
     setBusy(true);
     setEnded(null);
-    wsSend({ type: "user_message", content, ...cameIn });
+    // The main chat's fields (App's `user_message`), each left out when there is nothing for it.
+    wsSend({ type: "user_message", content, ...(attached?.context ? { attached_context: attached.context } : {}),
+      ...(attached?.display?.length ? { attached: attached.display.map((a) => ({ name: a.name, ...(a.extractionStatus ? { status: a.extractionStatus } : {}) })) } : {}),
+      ...(attached?.images?.length ? { images: attached.images } : {}), ...cameIn });
   }, [wsSend, setEnded]);
 
   /** The person's answer to one of `cards`, which leaves with it. */

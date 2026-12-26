@@ -71,6 +71,18 @@ export function attachmentDelivery(items: Attachment[], t: (key: string) => stri
   return { display, sources };
 }
 
+/** What a stored message says was attached, as the sent message shows it: every name once. A picture Arslan saved
+ *  (`pasted`) is shown by itself, so its name is left out here. */
+export function attachedEarlier(attached?: { name: string; status?: string }[], pasted?: { name: string }[]): MessageAttachment[] {
+  const pictures = (pasted ?? []).map((p) => p.name);
+  return (attached ?? []).filter(({ name }) => {
+    const at = pictures.indexOf(name);
+    if (at >= 0) pictures.splice(at, 1);
+    return at < 0;
+  }).map(({ name, status }) => ({ name,
+    ...(status === 'truncated' || status === 'empty' || status === 'image_unavailable' ? { extractionStatus: status } : {}) }));
+}
+
 export function attachmentImageBudgetExceeded(items: Attachment[]): boolean {
   const images = attachmentImages(items);
   return images.length > 9 || images.reduce((sum, item) => sum + item.data.length, 0) > 12 * 1024 * 1024;
