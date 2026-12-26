@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 import json
 import logging
+from typing import NamedTuple
 from uuid import uuid4
 
 from sqlalchemy import and_, bindparam, func, or_, select, text, update
@@ -130,10 +131,32 @@ def bind(context: TaskMemoryContext):
             _in_view.reset(view_token)
 
 
-def note_shown(shown) -> str:
-    """Of notes or practices the turn is shown, each as (origin, text), the texts of those Arslan wrote with others' text
-    in view: whoever shows them marks the turn with those."""
-    return "\n".join(text or "" for origin, text in shown if origin == "read")
+#: Stored with a note's version and with a practice: whether the turn that wrote it was marked then
+#: (`untrusted.external_seen`), or that of any row it was made or changed from.
+MARKED = "marked"
+
+
+def written_marked(origin: str | None, facts: dict | None) -> bool:
+    """MARKED of a stored row; one Arslan wrote with others' text in view that doesn't say counts as yes."""
+    return bool((facts or {}).get(MARKED, origin == "read"))
+
+
+class Shown(NamedTuple):
+    """A note or a practice that a turn is shown. `facts`: where its MARKED stands. `his`: the user said yes to it, or put
+    it in view."""
+    origin: str | None
+    text: str | None
+    facts: dict | None
+    his: bool = False
+
+
+def _others(rows) -> tuple[str, bool, str]:
+    """Of these, the texts that mark the turn (`written_marked`), whether any counts as a text of others, and the texts whose
+    sites are judged as such a text's: also those the user said yes to."""
+    rows = list(rows)
+    marking = [one.text or "" for one in rows if not one.his and written_marked(one.origin, one.facts)]
+    held = [one for one in rows if one.origin in FROM]
+    return "\n".join(marking), bool(marking) or any(not one.his for one in held), "\n".join(one.text or "" for one in held)
 
 
 def approved(entry, origin: str | None) -> bool:
@@ -142,13 +165,19 @@ def approved(entry, origin: str | None) -> bool:
     return origin in ("read", "kept") and entry.confirmation_kind == "user_form"
 
 
-def show_in_turn(shown) -> None:
-    """`note_shown` for what a running turn is shown; one from a text the user pasted only holds others' words."""
+def shown(entry, revision) -> Shown:
+    return Shown(revision.origin, revision.content, revision.structured_value, approved(entry, revision.origin))
+
+
+def show_in_turn(rows) -> None:
+    """The same for a turn that is running."""
     from server.orchestrator import untrusted
-    shown = list(shown)
-    if any(origin == "kept" for origin, _ in shown):
+    outside, others, named = _others(rows)
+    if others:
         untrusted.mark_others()
-    if outside := note_shown(shown):
+    if named:
+        untrusted.note_sites(named)
+    if outside:
         untrusted.mark_external(outside)
 
 
@@ -166,10 +195,11 @@ class PersonalContext:
     receipt: ContextReceipt
     #: beta.4 (item 9): the core entries ("About you", Arslan's notes) this text shows, also in `receipt.used`
     core: tuple[ResourceRef, ...] = ()
-    #: v0.1.69: the texts in it that Arslan wrote with others' text in view (`note_shown`), and whether it shows one from
-    #: a text the user pasted
+    #: v0.1.69 (`_others`): the texts in it that mark the turn, whether one counts as a text of others, and those whose
+    #: sites are judged as such a text's
     outside: str = ""
-    kept: bool = False
+    others: bool = False
+    named: str = ""
 
 
 @dataclass(frozen=True)
@@ -449,10 +479,8 @@ async def assemble(query: str = "", *, context: TaskMemoryContext | None = None,
     receipt = receipt.model_copy(update={"eligible": len(rows), "past_review": past})
     result = _render(rows, indexed, browse, terms, limit_tokens, receipt, ctx, leave_out, only_words=origin is not None)
     used = {ref.id for ref in result.receipt.used}
-    return replace(result, outside=note_shown((revision.origin, revision.content) for entry, revision in rows
-                                              if entry.id in used and not approved(entry, revision.origin)),
-                   kept=any(entry.id in used and revision.origin == "kept" and not approved(entry, revision.origin)
-                            for entry, revision in rows))
+    outside, others, named = _others([shown(entry, revision) for entry, revision in rows if entry.id in used])
+    return replace(result, outside=outside, others=others, named=named)
 
 
 def _words_key(entry):

@@ -106,11 +106,26 @@ def tokens(value: str) -> frozenset[str]:
                              re.findall(r"\d+", value)) - _ABOUT_EVERYONE
 
 
+def _marked(value: dict, actor: MemoryActor, origin: str | None, *made_of, stays: bool = False) -> dict:
+    """A version's `structured_value` with MARKED, for one of this origin, made or changed from those. The turn's mark is
+    read here, where the version is written, and only where Arslan wrote it READ: `recall` can mark a turn that had none of
+    others' text. The user's own words have none; their yes to Arslan's makes the row theirs, and so does a change
+    they typed of one they put in view (`stays`). A marked one stands in no set."""
+    from server.orchestrator import untrusted
+    from server.services.personal_context import MARKED, written_marked
+    if origin == OWNER or actor.origin == "user" or stays:
+        return value | ({MARKED: False} if origin == READ else {})
+    if READ in (origin, actor.words_from) and untrusted.external_seen() or any(
+            written_marked(one.origin, one.structured_value) for one in made_of):
+        return {name: held for name, held in value.items() if name != "core"} | {MARKED: True}
+    return value | ({MARKED: False} if origin == READ else {})
+
+
 def level(origin: str | None) -> int:
     """How much a note weighs, by whose words it holds and nothing else. One not known (from before 0113) counts as the
     user's. What a new note contradicts, or an edit changes, goes for it at the same level or below; above it, the new one
     is stored beside, out of effect. With others' text in view or without, a note Arslan wrote weighs the same: it corrects
-    its own; the origin says where the note may stand, and that it marks a turn."""
+    its own; the origin says where the note may stand."""
     return {KEPT: 2, ARSLAN: 1, READ: 1}.get(origin, 3)
 
 
@@ -393,14 +408,16 @@ class MemoryRepository:
         # is for a new entry only: a waiting one keeps waiting for its own proposal.
         user_confirmed = decision.confirmation_kind in ("user_form", "explicit_user_request")
 
+        from server.services.personal_context import written_marked
+
         async def fate(row) -> str:
             if (row.status == "paused" and not user_confirmed) or (
                     decision.confirmation_kind == "arslan_about_you" and row.status != "active"):
                 return "refuses"
             previous = await self.db.get(MemoryRevision, row.current_revision_id)
-            # Others' words go into a set only by the user's own hand, or once they are the user's.
+            # Others' words, or a marked note, go into a set only by the user's own hand, or once they are the user's.
             core_changed = "core" in write.model_fields_set and (previous.structured_value or {}).get("core") != write.core and (
-                origin == OWNER or previous.origin not in OUTSIDE)
+                origin == OWNER or not (previous.origin in OUTSIDE or written_marked(previous.origin, previous.structured_value)))
             return "revives" if (decision.status == "active" and row.status != "active") or core_changed else "same"
 
         duplicate, beside, use, held = (duplicates[0] if duplicates else None), False, None, False
@@ -481,7 +498,8 @@ class MemoryRepository:
         await self.db.flush()
         self.db.add(MemoryRevision(
             id=revision_id, entry_id=entry_id, version=1, content=write.content.strip(),
-            structured_value=_structured(write) | ({AGAINST: against} if status == "paused" else {}),
+            structured_value=_marked(_structured(write), actor, origin, *[await self._revision(row) for row in outweighed]) | (
+                {AGAINST: against} if status == "paused" else {}),
             previous_version=None, change_reason="created" if status == "active" else status, origin=origin,
         ))
         await self.db.flush()
@@ -770,7 +788,8 @@ class MemoryRepository:
                         row.status, row.dedup_key = "superseded", None
                 await self.db.flush()
                 return await self.revise(entry.id, entry.version, write, actor, shows=seen.get("shows"), replaces=True,
-                                         origin=self._origin(own, decision, actor))
+                                         origin=self._origin(own, decision, actor),
+                                         made_of=[await self._revision(row) for row in same])
         return await self.propose_over(entry.id, entry.version, write, actor, reason="contradicts")
 
     @staticmethod
@@ -881,13 +900,14 @@ class MemoryRepository:
 
     async def revise(self, entry_id: str, expected_version: int, write: MemoryWrite,
                      actor: MemoryActor, *, confirm_scope_change: bool = False, shows=None, replaces: bool = False,
-                     origin: str | None = _BY_ITS_WRITER, stays: bool = False) -> dict:
+                     origin: str | None = _BY_ITS_WRITER, stays: bool = False, made_of=()) -> dict:
         """`shows` marks a model's edit (as for `create`). I3 (#1071 design note): an entry the model can't see never
         refuses its edit; where one holds the words' key, the edited entry takes none. `replaces`: Arslan's edit, told
         in the chat with an Undo, for which it keeps BEFORE. `origin` (0113): whose words the new text is,
         where the caller knows better than the writer tells: the user's yes to a proposal doesn't make Arslan's words
         theirs. Otherwise an edit that keeps the words (a setting, punctuation) keeps whose they are, and other words are
-        their writer's. `stays`: a change the user typed of a note they put in view, which it stays in."""
+        their writer's. `stays`: a change the user typed of a note they put in view, which it stays in. `made_of`: the
+        versions of other notes that go into this one (`_marked`)."""
         entry = await self.get(entry_id, owner_id=actor.owner_id)
         if entry.status == "deleted":
             raise MemoryError("memory_deleted")
@@ -997,7 +1017,8 @@ class MemoryRepository:
             raise MemoryError("memory_version_conflict")
         self.db.add(MemoryRevision(
             id=revision_id, entry_id=entry_id, version=version, content=write.content.strip(),
-            structured_value=_structured(write) | before, previous_version=expected_version,
+            structured_value=_marked(_structured(write), actor, origin, previous, *made_of, stays=stays) | before,
+            previous_version=expected_version,
             change_reason="replaced" if replaces else "user_confirmed", origin=origin,
         ))
         self.edits.append((entry_id, expected_version, version))
@@ -1187,6 +1208,7 @@ class MemoryRepository:
     async def set_status(self, entry_id: str, expected_version: int, status: str, actor: MemoryActor) -> dict:
         if actor.origin != "user" or status not in {"active", "paused"}:
             raise MemoryError("user_confirmation_required")
+        from server.services.personal_context import MARKED, written_marked
         entry = await self.get(entry_id, owner_id=actor.owner_id)
         if entry.scope_kind == "expert":
             # C7c-5c guard (a): the expert scope is retired. 0103 moves every such entry to global and its trigger
@@ -1201,6 +1223,10 @@ class MemoryRepository:
         if status == "active" and entry.expires_at and entry.expires_at <= datetime.utcnow():
             raise MemoryError("memory_expired")
         previous = await self.db.get(MemoryRevision, entry.current_revision_id)
+        # The user's switch, either way: from here on it isn't out of effect for another note's sake.
+        value = {name: held for name, held in (previous.structured_value or {}).items() if name not in (AGAINST, BEFORE)}
+        if status == "active" and written_marked(previous.origin, value):
+            value[MARKED] = False                       # switched on by the user, it marks no turn (`lessons.switched_on`)
         revision_id = _id()
         result = await self.db.execute(update(MemoryEntry).where(
             MemoryEntry.id == entry_id, MemoryEntry.version == expected_version,
@@ -1211,9 +1237,7 @@ class MemoryRepository:
             raise MemoryError("memory_version_conflict")
         self.db.add(MemoryRevision(
             id=revision_id, entry_id=entry_id, version=expected_version + 1, content=previous.content,
-            # The user's switch, either way: from here on it isn't out of effect for another note's sake.
-            structured_value={name: value for name, value in (previous.structured_value or {}).items()
-                              if name not in (AGAINST, BEFORE)},
+            structured_value=value,
             previous_version=expected_version, change_reason=f"status_{status}", origin=previous.origin,
         ))
         await self.db.flush()

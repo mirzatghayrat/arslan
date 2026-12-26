@@ -32,8 +32,12 @@ def _write(text, **more):
 
 
 async def _store(text, writer="arslan", **more):
-    async with repository() as repo:
-        return await repo.create(_write(text, **more), WRITERS[writer])
+    token = untrusted.track_turn()          # a turn that isn't marked: a marked one's note stands in no set
+    try:
+        async with repository() as repo:
+            return await repo.create(_write(text, **more), WRITERS[writer])
+    finally:
+        untrusted.end_turn(token)
 
 
 async def _place(older, text, writer="arslan", relation="contradicts", **more):

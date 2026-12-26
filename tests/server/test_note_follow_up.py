@@ -191,9 +191,10 @@ async def test_their_own_request_brings_the_words_back(turn, judged, core):  # n
     assert len(await _in_effect()) == 1
 
 
-async def test_words_that_a_note_of_their_kind_says_take_no_note_of_another_kinds_place(turn):  # noqa: F811
-    """Or two notes in effect would say the same."""
-    await _stored(FRIDAYS, kind="experience", core=None, actor=ARSLANS)
+@pytest.mark.parametrize("kind", ["experience", "preference"])
+async def test_words_that_another_note_says_take_no_notes_place(turn, kind):  # noqa: F811
+    """Or two notes in effect would say the same: one of their own kind, or of the kind of the note they contradict."""
+    await _stored(FRIDAYS, kind=kind, core=None, actor=USER if kind == "preference" else ARSLANS)
     other = await _stored(MONDAYS, kind="preference", core=None, actor=ARSLANS)
     write = MemoryWrite(content=FRIDAYS, kind="experience", scope=MemoryScope(kind="global"))
     async with repository() as repo:
@@ -332,11 +333,22 @@ async def test_their_words_reach_the_judges_model_and_not_its_record(turn, monke
     assert (changes.budget, changes.daily_cap) == (same.budget, same.daily_cap)
 
 
-@pytest.mark.parametrize("why", ["the day's share is spent", "for this Mac only", "changed since", "their words are private"])
+async def test_a_private_change_is_not_shown_to_the_judge(turn, judged):  # noqa: F811
+    """By the reading's mark, where the words themselves don't show it and private notes are for no model."""
+    his = await _stored(LIVES)
+    lines, _ = await turn("I moved to Berlin", reading=[{"new_facts": [
+        {"content": MOVED, "sensitive": True, "replaces": his, "message": 1, "words": "I moved to Berlin"}]}])
+    assert judged.asked == [] and [line["type"] for line in lines] == ["memory_proposed"]
+
+
+@pytest.mark.parametrize("why", ["the day's share is spent", "for this Mac only", "marked sensitive", "changed since",
+                                 "their words are private"])
 async def test_the_judge_is_not_asked(turn, monkeypatch, judged, why):  # noqa: F811
     async with repository() as repo:
         made = await repo.create(MemoryWrite(content=LIVES, kind="preference", scope=MemoryScope(kind="global"), core="about_you",
-                                             use_policy="local_only" if "Mac" in why else "cloud_allowed"), USER)
+                                             use_policy="local_only" if "Mac" in why else "cloud_allowed",
+                                             sensitivity="sensitive" if "sensitive" in why else "normal",
+                                             sensitive_acknowledged=True), USER)
 
     async def cloud(_db):
         return False
@@ -457,3 +469,27 @@ async def test_asked_for_again_after_they_turned_it_off_it_is_in_effect(turn, ju
     assert [one["type"] for one in lines] == ["fact_saved"]
     async with repository() as repo:
         assert "active" in [row["status"] for row in await repo.list_entries()]
+
+
+async def test_asked_for_again_after_it_gave_way_it_is_in_effect(turn, judged):  # noqa: F811
+    """Arslan's note with these words went out of use for theirs, in a conversation that still names it, and this time
+    nothing says which note they contradict."""
+    await turn("Have a look around", learning(MONDAYS), cid="c-1")
+    await _stored(FRIDAYS, kind="experience", core=None)
+    _contradicts(judged, MONDAYS, FRIDAYS)
+    for n, words in enumerate((MONDAYS, FRIDAYS), 2):
+        await turn(f"Remember that {words}", learning(words), cid=f"c-{n}")
+    judged.says = lambda point, state: False
+    lines, _ = await turn(f"Remember that {MONDAYS}", learning(MONDAYS), cid="c-1")
+    async with repository() as repo:
+        assert {row["content"] for row in await repo.list_entries() if row["status"] == "active"} == {MONDAYS, FRIDAYS}
+    assert [line["type"] for line in lines] == ["fact_saved"]
+
+
+@pytest.mark.parametrize("call", [learning, mac_note])
+async def test_said_again_unasked_where_it_was_turned_off_no_card_comes(turn, judged, call):  # noqa: F811
+    [line], _ = await turn(f"Remember that {MONDAYS}", call(MONDAYS), cid="c-1")
+    async with repository() as repo:
+        await repo.set_status(line["entry_id"], line["version"], "paused", USER)
+    lines, _ = await turn("Have a look around", call(MONDAYS), cid="c-1")
+    assert (lines, await _statuses()) == ([], ["paused"])

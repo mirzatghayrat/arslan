@@ -207,8 +207,9 @@ class MemoryRevision(Base):
     change_reason = Column(String(100), nullable=False)
     # 0113: whose words `content` is. "owner": the user typed it, or it was noticed in what they typed. "arslan":
     # Arslan wrote it, also when the user said yes to it. "kept" (v0.1.69): from a piece they pasted and asked to
-    # keep. "read" (v0.1.69): Arslan wrote it with others' text in view. NULL: not known, which counts as not theirs. No
-    # default here: a store from before 0113 is written to before its migrations (memory_restore).
+    # keep. "read" (v0.1.69): Arslan wrote it with others' text in view. NULL: not known; not shown
+    # to the reading as theirs, but weighs as theirs (`memory_repository.level`). No default here: a store from before 0113
+    # is written to before its migrations (memory_restore).
     origin = Column(String(10), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 

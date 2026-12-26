@@ -380,8 +380,8 @@ tried too if he uses one, and nothing is installed for it.
 A note with the origin of a kept piece is not his words anywhere his words are asked for. From 2a-2 on that includes
 the check of whether a turn's context holds outside content: there it is traced to the run it came from, like a note
 Arslan wrote, and is not taken as his. A turn in which he only pasted read nothing outside, so a later turn that is
-shown its note doesn't count as having seen outside content. That is so until the cut "his own words" records the sites
-named in kept notes one by one: marking every such turn would bring cards for nothing, since most turns are shown a note.
+shown its note doesn't count as having seen outside content. The sites such a note names are recorded as a pasted
+text's; marking every such turn would bring cards for nothing, since most turns are shown a note.
 
 *2a-2. Whether his words ask is judged without the pasted text in view.* A PR right behind 2a, same builder level
 and review. As built, any word of his in a mixed message can be cited, so whether a note is let in is the model's
@@ -458,26 +458,38 @@ of the note, in every conversation.
   paste, saved in other words or another language, is read. *Kept* takes most of the note's words from the paste, and
   nothing of others but pastes in view; so "from a text you pasted" is true wherever it stands. Practices follow the
   same rule. Both are labelled wherever they are shown ("from a text you pasted", "noted by Arslan with others' text
-  in view"), also once he keeps one in view, and the sites they name are judged as such a text's. A turn shown a read
-  note is marked; one shown a kept note isn't. Neither goes into the set that stands in every turn until he puts it
+  in view"), also once he keeps one in view, and the sites they name are judged as such a text's, wherever the note is
+  shown and whether he approved it or not; one he typed himself in that conversation stays his.
+- **The turn's mark is a second fact.** That others' text was in view says how a note is shown. Whether the turn was
+  marked when the note was written is stored with it then, read from the turn itself, and only that marks a later turn
+  that is shown the note, in a chat and in a job. So a read note from a turn that took in only a command's output or a
+  paste marks none; a kept one by itself never does. A note made or changed from several is marked if any of them is;
+  an Undo brings back the older version with its own fact. A merge that leaves the words as they are changes nothing.
+  His yes ends it: on the card of one that waited, when he switches one on or puts it in view, or types a change of
+  one he put in view. A note he only switches on still counts as others' text, a practice doesn't. A read note that
+  doesn't say counts as marked, and so does one written outside any turn, where nothing says what was in view; what he
+  writes himself there (Memory, the import card) and a kept one mark none. One from before this, which has no such
+  origin, marks nothing: no released version let what a marked turn wrote take effect without his yes. Practices the
+  same.
+- **Where they stand.** Neither goes into the set that stands in every turn until he puts it
   there: each of those turns would count as one with others' text in view. With that click it marks no turn and counts
   as no text of others any more, and keeps its label: that is what ends it. The chat line of one he asked for says so.
 - **Others' text in view is one question**, the same for a note he asked for, one he didn't, an edit and a removal.
   Yes, when the turn took in anything but his typed words and Arslan's own answers (INB2's list), or the conversation
   did before, compacted since or not. So a page counts, and as much a file, what a command printed, and a paste
-  anywhere in the conversation, though the last three leave no mark on the turn. A note shown again goes by its own
+  anywhere in the conversation, though the last two leave no mark on the turn. A note shown again goes by its own
   origin: his and Arslan's are no text of others, a kept or a read one is. That holds for its own turn; for later ones
   an earlier recall counts whatever it found, since the run's record says no more: safe, only strict. So is that a
   turn which only looked for a tool or read a skill counts.
 - **Which of two that contradict each other counts** follows from that origin alone, in one function: his words, above
   what he pasted, above what Arslan wrote. Between Arslan's and read the newer counts, so that Arslan corrects its own
-  notes, which it nearly always does after a command; each keeps its label, which says where the note may stand and
-  that it marks a turn. A new note and an edit go the same way. A note that he put in view himself weighs as his
-  against what he didn't ask for, and beside others' text against any call. A yes on the card of one that waited, or
-  switching one on, puts it in view; a yes to a change of one in view doesn't. His own typed change leaves it in view.
-  At the older one's level or above it, the newer takes its place as a new version of the same note, and Undo brings
-  the older back with its origin, its sources and its settings. Below it, the newer is stored beside, out of effect.
-  The reading after a turn goes through the same function, so his newer words replace his older ones.
+  notes, which it nearly always does after a command; each keeps its label, which says where the note may stand. A new
+  note and an edit go the same way. A note that he put in view himself weighs as his against what he didn't ask for,
+  and beside others' text against any call. A yes on the card of one that waited, or switching one on, puts it in
+  view; a yes to a change of one in view doesn't. His own typed change leaves it in view. At the older one's level or
+  above it, the newer takes its place as a new version of the same note, and Undo brings the older back with its
+  origin, its sources and its settings. Below it, the newer is stored beside, out of effect. The reading after a turn
+  goes through the same function, so his newer words replace his older ones.
 - **Asked for, never silent.** What he asks for in typed words is in effect also beside one that weighs more, and the
   tool's answer says that both stand and why. It replaces only by its level.
 - **Out of effect is not turned off.** The Memory page says what such a note goes against and has a switch; the switch

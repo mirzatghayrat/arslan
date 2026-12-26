@@ -57,9 +57,11 @@ async def _others(repo, ctx, *, pastes: bool = True) -> bool:
     return await repo.others_in_view(ctx.conversation_id, now=untrusted.others_in_view(), run=ctx.source_run_id, pastes=pastes)
 
 
-def _apart(actor) -> dict:
-    """For the chat line of a note they asked for that is in no turn's view by itself: how it gets there."""
-    return {"out_of_view": True} if actor.asked and actor.words_from in OUTSIDE else {}
+def _apart(actor, result: dict | None = None, place: str | None = None) -> dict:
+    """For the chat line of a note they asked for that is in no turn's view by itself: how it gets there. Also one that was
+    to go to the set `place` and is in none, because it took the place of a marked one."""
+    left = place and result and result.get("status") == "active" and not result.get("core")
+    return {"out_of_view": True} if actor.asked and (actor.words_from in OUTSIDE or left) else {}
 
 
 async def _new(actor, content: str, kind: str, ctx):
@@ -86,7 +88,7 @@ NOT_CHANGED = {"ok": True, "changed": False, "note": (
 
 
 def _was_shown(entry, revision) -> None:
-    pc.show_in_turn([] if pc.approved(entry, revision.origin) else [(revision.origin, revision.content)])
+    pc.show_in_turn([pc.shown(entry, revision)])
 
 
 async def _edit(repo, ctx, actor, entry, version: int, write, gone: bool = False) -> dict | None:
@@ -127,8 +129,10 @@ async def _edit(repo, ctx, actor, entry, version: int, write, gone: bool = False
                 placed := await repo.place(match, apart, actor, **_seen(repo, ctx))) is not None:
             return placed | _apart(actor)
         stays = whose in OUTSIDE and await repo.weight(revision, False) == level(OWNER)
-        return await repo.revise(entry.id, version, write, actor, shows=_seen(repo, ctx)["shows"], replaces=not gone,
-                                 stays=stays, **({"origin": whose} if whose else {})) | ({} if stays else _apart(actor))
+        result = await repo.revise(entry.id, version, write, actor, shows=_seen(repo, ctx)["shows"], replaces=not gone,
+                                   stays=stays, **({"origin": whose} if whose else {}))
+        held = None if gone else (revision.structured_value or {}).get("core")
+        return result | ({} if stays else _apart(actor, result, held))
     if gone:
         return dict(NOT_REMOVED)
     return {**await repo.create(apart, actor, **_seen(repo, ctx),
@@ -264,7 +268,7 @@ async def recall(args, caller):
     if args.get("kind") != "material":
         if result.text:
             hits.append({"kind": "memory", "content": result.text})
-            if result.outside or result.kept:
+            if result.others:
                 untrusted.mark_others()
         try:
             with pc.bind(ctx):
@@ -423,7 +427,7 @@ NOTE_SETS = {"about_you": ("preference", pc.CORE_ABOUT_YOU_CHARS), "notes": ("ex
 
 async def _listed(ctx, listing: dict, answer: dict) -> dict:
     """An answer that lists a set's entries, word for word: receipted (B7), like any memory the model is shown."""
-    pc.show_in_turn((KEPT, row["text"]) for row in listing["entries"] if row.get(_TOLD[KEPT]) and not row.get(_CHOSEN))
+    pc.show_in_turn(pc.Shown(KEPT, row["text"], None) for row in listing["entries"] if row.get(_TOLD[KEPT]) and not row.get(_CHOSEN))
     await pc.record_returned(ctx, listing["entries"])
     return {**answer, **listing}
 
@@ -576,12 +580,12 @@ async def note(args, caller):
             if merged is not None:
                 result = merged                               # MEM1: nothing added to the set
                 if not merged.get("merged") or merged.get("proposal_id"):
-                    _tell_the_window(ctx, {"ok": True, **merged, **_apart(actor)})
+                    _tell_the_window(ctx, {"ok": True, **merged, **_apart(actor, merged, place)})
             elif action == "add":
                 result = await repo.create(MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"),
                                                        sensitivity=_flagged(args), **core), actor, **_seen(repo, ctx),
                                            also=(match.id,) if match else (), wait=hold)
-                _tell_the_window(ctx, {"ok": True, **result, **_apart(actor)})
+                _tell_the_window(ctx, {"ok": True, **result, **_apart(actor, result, place)})
             else:
                 # An id the listing withholds answers exactly as an unknown one (review of #1059): the model may only
                 # change what it may see.

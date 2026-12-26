@@ -56,6 +56,7 @@ NOT_IN_EFFECT = "not_in_effect"
 # One that waits because it conflicts with an active lesson keeps that lesson's id here, whatever
 # its reason says: it waits for the user to choose, and the user's own correction is that choice.
 CONFLICTS_WITH = "conflicts_with"
+SWITCHED_ON = "switched_on"         # `switched_on`; gone with the words it was said of
 # L11 (b) (the user, 2026-11-02): where the user's corrections of a practice happened. CORRECTED_IN is the chosen
 # folder of every correction so far ("" once they came from more than one place, or from no chosen folder, or when
 # the practice replaced one for everywhere); FOLDER_SCOPE is set when that folder saw the correction again, and then
@@ -135,6 +136,14 @@ _NEGATED = re.compile(r"(?:\b(?:don'?t|do not|never|not|no|without|instead of|ra
 def _from(evidence: dict | None) -> str | None:
     """Where a practice's words come from, when they are neither the user's nor what Arslan saw on this Mac alone."""
     return next((origin for origin in (READ, KEPT) if (evidence or {}).get(origin)), None)
+
+
+def _mark(was: dict, now: dict) -> dict:
+    """`personal_context.MARKED` for a waiting practice that takes a candidate's words: yes where either was learned in a
+    marked turn, as was one that waits for that reason."""
+    from server.services.personal_context import MARKED, written_marked
+    marked = was.get(NOT_IN_EFFECT) == "outside_content" or any(written_marked(_from(one), one) for one in (was, now))
+    return {MARKED: marked} if marked or _from(now) == READ else {}
 
 
 def _done(pattern: re.Pattern, text: str, *, used: bool = False) -> bool:
@@ -236,8 +245,11 @@ def not_in_effect(row) -> str | None:
 
 
 def switched_on(row) -> None:
-    """The user switched it on by hand (Memory): what said why it was not in effect goes."""
-    row.evidence = {k: v for k, v in (row.evidence or {}).items() if k not in _NOT_IN_EFFECT_KEYS}
+    """The user switched it on by hand (Memory): what said why it was not in effect goes. One whose words aren't theirs is
+    theirs by that click: it marks no turn and counts as no text of others (`recall`), and keeps saying where it is from."""
+    from server.services.personal_context import MARKED
+    held = {k: v for k, v in (row.evidence or {}).items() if k not in _NOT_IN_EFFECT_KEYS}
+    row.evidence = held | ({SWITCHED_ON: True} if _from(held) or held.get(MARKED) else {})
 
 
 def scope_of(row) -> dict | None:
@@ -451,7 +463,7 @@ async def capture(candidates: list[Candidate], *, conversation_id: str | None = 
 async def _capture(candidates, *, conversation_id, external_seen, emit) -> list[dict]:
     from arslan.companion.content_policy import contains_credential
     from server.db.models import Lesson
-    from server.services import memory_history, settings_service
+    from server.services import memory_history, personal_context, settings_service
     async with db_session.AsyncSessionLocal() as db:
         take_effect = await settings_service.learned_practices_take_effect(db)
         here = await _corrected_in(db, conversation_id)
@@ -462,7 +474,9 @@ async def _capture(candidates, *, conversation_id, external_seen, emit) -> list[
         text = render(cand)
         wins = cand.source == "user_correction" and not _from(cand.evidence)      # the user's own, newer words
         worth = await _yes("memory.worth", {"kind": cand.source, "candidate": text,
-                                            "evidence": json.dumps(cand.evidence, ensure_ascii=False)[:400]},
+                                            "evidence": json.dumps({
+                                                key: value for key, value in cand.evidence.items() if key != personal_context.MARKED},
+                                                ensure_ascii=False)[:400]},
                            conversation_id)
         if worth is False or (worth is None and cand.source != "user_correction"):
             continue
@@ -535,8 +549,10 @@ async def _capture(candidates, *, conversation_id, external_seen, emit) -> list[
                 else:
                     ours = takes_effect and (wins or row.status == "proposed")
                     if ours:
-                        evidence = {key: value for key, value in evidence.items() if key not in (KEPT, READ)}
+                        evidence = {key: value for key, value in evidence.items() if key not in (
+                            KEPT, READ, SWITCHED_ON, personal_context.MARKED)}
                         evidence |= {origin: True} if (origin := _from(cand.evidence)) else {}
+                        evidence |= {} if wins else _mark(row.evidence or {}, cand.evidence)
                         row.situation, row.advice, row.polarity = cand.situation, cand.advice, cand.polarity
                         row.source = cand.source        # #475 recheck, J2: the words, and so the lesson, are theirs now
                         evidence.pop(NOT_IN_EFFECT, None)
@@ -631,12 +647,13 @@ async def recall(query: str) -> list[dict]:
             # #475 H1: a practice carries no run to trace, so only the user's own correction or one the user
             # pinned is theirs, and none whose words aren't (`_from`); detours and quirks come from tool calls, never on INB2's allowlist.
             picked.append({"id": row.id, "text": text, "origin": origin,
+                           "shown": personal_context.Shown(origin, text, row.evidence, bool((row.evidence or {}).get(SWITCHED_ON))),
                            "users": row.source == "user_correction" and not origin or bool(row.pinned)})
         if picked:
             await db.execute(update(Lesson).where(Lesson.id.in_([p["id"] for p in picked])).values(
                 recalled=Lesson.recalled + 1, last_used_at=datetime.utcnow()))
             await db.commit()
-        personal_context.show_in_turn((one["origin"], one["text"]) for one in picked)
+        personal_context.show_in_turn(one.pop("shown") for one in picked)
     return picked
 
 
@@ -733,7 +750,7 @@ async def after_turn(*, conversation_id: str | None, user_request: str, trace: l
                     conversation_id, now=external_seen or others, run=ctx.source_run_id)
             made = await detour_candidates(found, user_request, conversation_id)
             for one in made:
-                one.evidence.update({READ: True} if read else {})
+                one.evidence.update({READ: True, personal_context.MARKED: external_seen} if read else {})
             await capture(made,
                           conversation_id=conversation_id, external_seen=external_seen, emit=emit)
     except Exception as exc:  # noqa: BLE001

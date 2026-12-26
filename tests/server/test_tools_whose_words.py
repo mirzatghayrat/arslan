@@ -675,9 +675,15 @@ async def test_words_they_typed_are_theirs_also_in_a_turn_that_read_a_page(turn,
 # -- an edit ----------------------------------------------------------------------------------------------------------
 
 async def _stored(text, kind="preference", core="about_you", actor=None) -> str:
-    async with repository() as repo:
-        made = await repo.create(MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"), core=core,
-                                             use_policy="cloud_allowed"), actor or MemoryActor(origin="user"))
+    """One in a set as from a turn that wasn't marked, for a marked one stands in none; any other outside a turn."""
+    token = untrusted.track_turn() if core else None
+    try:
+        async with repository() as repo:
+            made = await repo.create(MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"), core=core,
+                                                 use_policy="cloud_allowed"), actor or MemoryActor(origin="user"))
+    finally:
+        if token:
+            untrusted.end_turn(token)
     return made["id"]
 
 
