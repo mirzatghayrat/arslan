@@ -167,10 +167,11 @@ _GIT_VERBS = frozenset(
     "symbolic-ref tag update-index update-ref version worktree".split())
 _SUBMODULE_VERBS = frozenset({"add", "init", "update", "status", "sync", "deinit", "summary", "set-branch", "set-url",
                               "absorbgitdirs"})
-#: git running a command its line gives: (short letters, long names) by verb. A merge strategy with a / is a path.
+#: git running a command its line gives: (short letters, long names) by verb. A merge strategy git doesn't have is a
+#: program, `git-merge-<name>`; a clone's template may hold settings, as its `-c` sets one.
 _GIT_RUNS = {"rebase": ("xs", ("exec", "strategy")), "cherry-pick": ("", ("strategy",)), "revert": ("", ("strategy",)),
-             "pull": ("s", ("upload-pack", "strategy")), "push": ("", ("receive-pack", "exec")),
-             "grep": ("O", ("open-files-in-pager",)), "clone": ("cu", ("config", "upload-pack")),
+             "pull": ("s", ("upload-pack", "strategy")), "merge": ("s", ("strategy",)), "push": ("", ("receive-pack", "exec")),
+             "grep": ("O", ("open-files-in-pager",)), "clone": ("cu", ("config", "upload-pack", "template")),
              **dict.fromkeys(("fetch", "ls-remote"), ("", ("upload-pack", "exec"))), "submodule": ("", ())}
 _NAME_MAX = 300
 #: What a line may write in a name, so that the card's title is one name and nothing else.
