@@ -133,16 +133,28 @@ describe("AdvancedSection", () => {
         .toBe(shown ? "settings.shellPolicyUndoPointer" : null);
     });
 
-  it("offers the three voice modes and reports the pick", () => {
+  it("offers the two voice modes and reports the pick", () => {
     const props = setup({ voiceMode: "push_to_talk" });
     const sel = screen.getByTestId("voice-mode") as HTMLSelectElement;
+    expect(Array.from(sel.options).map((o) => o.value)).toEqual(["off", "push_to_talk"]);
+    expect(screen.getByText("ui.voiceHoldDesc")).toBeInTheDocument();
+    expect(screen.queryByTestId("voice-endpoint-silence"), "the pause belongs to Conversation").toBeNull();
+    fireEvent.change(sel, { target: { value: "off" } });
+    expect(props.onVoiceModeChange).toHaveBeenCalledWith("off");
+  });
+
+  it("Conversation shows only to someone who has it chosen, who can leave it", () => {
+    const props = setup({ voiceMode: "conversation" });
+    const sel = screen.getByTestId("voice-mode") as HTMLSelectElement;
     expect(Array.from(sel.options).map((o) => o.value)).toEqual(["off", "push_to_talk", "conversation"]);
-    fireEvent.change(sel, { target: { value: "conversation" } });
-    expect(props.onVoiceModeChange).toHaveBeenCalledWith("conversation");
+    expect(sel.value).toBe("conversation");
+    expect(screen.getByText("settings.voiceModeDesc")).toBeInTheDocument();
+    fireEvent.change(sel, { target: { value: "push_to_talk" } });
+    expect(props.onVoiceModeChange).toHaveBeenCalledWith("push_to_talk");
   });
 
   it("the endpoint silence is a number in milliseconds, clamped to 300–3000", () => {
-    const props = setup({ voiceEndpointSilenceMs: 900 });
+    const props = setup({ voiceMode: "conversation", voiceEndpointSilenceMs: 900 });
     const input = screen.getByTestId("voice-endpoint-silence") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "50" } });
     expect(props.onVoiceEndpointSilenceChange).toHaveBeenLastCalledWith(300);
