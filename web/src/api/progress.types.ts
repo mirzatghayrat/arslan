@@ -56,6 +56,11 @@ export interface ProgressWaiting {
 /** Calls or runs added up; `unknown` of them have no known price. */
 export interface ProgressMoney { usd: number; calls: number; unknown: number }
 
+/** What one model took in these days, the dearest first; together they are the page's whole cost. `estimated`: some of its tokens are.
+ *  `unknown`: that many of its calls have no known price.
+ *  `model` null: not recorded, as in a run a restart cut. */
+export interface ProgressModel { provider: string | null; model: string | null; tokens: number; estimated: boolean; usd: number; unknown: number }
+
 export interface ProgressCounts {
   tasks: number;
   done: number;
@@ -75,6 +80,7 @@ export interface ProgressList {
   today: string;
   waiting: ProgressWaiting[];
   totals: ProgressCounts & { usd_partial: number; not_in_tasks: ProgressMoney };
+  by_model: ProgressModel[];
   by_day: ProgressDay[];
   rows: ProgressRow[];
   rows_total: number;

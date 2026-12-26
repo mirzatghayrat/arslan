@@ -627,13 +627,14 @@ def _c():
     if _libc is None:
         import ctypes
         import ctypes.util
-        _libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-        _libc.acl_init.restype = ctypes.c_void_p
-        _libc.acl_init.argtypes = [ctypes.c_int]
-        _libc.acl_set_fd_np.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
-        _libc.acl_free.argtypes = [ctypes.c_void_p]
-        _libc.setattrlistat.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p,
-                                        ctypes.c_size_t, ctypes.c_uint32]
+        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        libc.acl_init.restype = ctypes.c_void_p
+        libc.acl_init.argtypes = [ctypes.c_int]
+        libc.acl_set_fd_np.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        libc.acl_free.argtypes = [ctypes.c_void_p]
+        libc.setattrlistat.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p,
+                                       ctypes.c_size_t, ctypes.c_uint32]
+        _libc = libc                    # only when it has them all: one that lacks a call isn't remembered
     return _libc
 
 

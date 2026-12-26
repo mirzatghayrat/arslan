@@ -4,6 +4,9 @@ type Six = [en: string, zh: string, ja: string, es: string, de: string, fr: stri
 const TEXTS: Record<string, Six> = {
   /** Ends a sentence; the space before the next one is part of it. */
   stop: [". ", "。", "。", ". ", ". ", ". "],
+  fullRecord: ["Full record", "完整记录", "すべての記録", "Registro completo", "Vollständiger Verlauf", "Relevé complet"],
+  onlyLabel: ["Which tasks", "看哪些任务", "表示するタスク", "Qué tareas", "Welche Aufgaben", "Quelles tâches"],
+  only_all: ["All", "全部", "すべて", "Todas", "Alle", "Toutes"],
   openConversation: ["Open the conversation", "打开这段对话", "会話を開く", "Abrir la conversación", "Unterhaltung öffnen", "Ouvrir la conversation"],
   missingTitle: ["This task is not here any more", "这个任务已经不在了", "このタスクはもうありません", "Esta tarea ya no está", "Diese Aufgabe gibt es nicht mehr", "Cette tâche n’existe plus"],
   missingBody: ["It was deleted, or it belongs to another list.", "它被删除了，或者不属于这个列表。", "削除されたか、この一覧のものではありません。", "Se eliminó o no pertenece a esta lista.", "Sie wurde gelöscht oder gehört nicht in diese Liste.", "Elle a été supprimée ou n’appartient pas à cette liste."],
@@ -142,12 +145,13 @@ const TEXTS: Record<string, Six> = {
   part_summary: ["Summary", "汇总", "まとめ", "Resumen", "Zusammenfassung", "Résumé"],
   tokensIn: ["{{n}} tokens in", "输入 {{n}} token", "入力 {{n}} トークン", "{{n}} tokens de entrada", "{{n}} Token rein", "{{n}} tokens en entrée"],
   tokensOut: ["{{n}} tokens out", "输出 {{n}} token", "出力 {{n}} トークン", "{{n}} tokens de salida", "{{n}} Token raus", "{{n}} tokens en sortie"],
+  byModel: ["By model", "按模型", "モデル別", "Por modelo", "Nach Modell", "Par modèle"],
+  tokensN: ["{{n}} tokens", "{{n}} token", "{{n}} トークン", "{{n}} tokens", "{{n}} Token", "{{n}} tokens"],
+  modelUnknown: ["Model not recorded", "没记下模型", "モデルの記録なし", "Modelo no registrado", "Modell nicht erfasst", "Modèle non enregistré"],
+  modelsMore: ["{{count}} more models", "还有 {{count}} 个模型", "ほか {{count}} モデル", "{{count}} modelos más", "{{count}} weitere Modelle", "{{count}} autres modèles"],
   about: ["about {{text}}", "约 {{text}}", "約 {{text}}", "unos {{text}}", "etwa {{text}}", "environ {{text}}"],
   helperCalls_one: ["{{count}} helper call (title, memory, checks): {{usd}}", "{{count}} 次辅助调用（起标题、记忆、检查）：{{usd}}", "補助呼び出し {{count}} 回（タイトル、記憶、確認）：{{usd}}", "{{count}} llamada auxiliar (título, memoria, comprobaciones): {{usd}}", "{{count}} Hilfsaufruf (Titel, Gedächtnis, Prüfungen): {{usd}}", "{{count}} appel auxiliaire (titre, mémoire, vérifications) : {{usd}}"],
   helperCalls_other: ["{{count}} helper calls (title, memory, checks): {{usd}}", "{{count}} 次辅助调用（起标题、记忆、检查）：{{usd}}", "補助呼び出し {{count}} 回（タイトル、記憶、確認）：{{usd}}", "{{count}} llamadas auxiliares (título, memoria, comprobaciones): {{usd}}", "{{count}} Hilfsaufrufe (Titel, Gedächtnis, Prüfungen): {{usd}}", "{{count}} appels auxiliaires (titre, mémoire, vérifications) : {{usd}}"],
-
-  previousPage: ["Show the previous version of this page", "看这个页面原来的样子", "このページの以前の表示", "Ver la versión anterior de esta página", "Vorherige Fassung dieser Seite zeigen", "Voir l’ancienne version de cette page"],
-  newPage: ["Back to the new page", "回到新页面", "新しいページに戻る", "Volver a la página nueva", "Zurück zur neuen Seite", "Revenir à la nouvelle page"],
 };
 
 const pick = (at: number) => Object.fromEntries(Object.entries(TEXTS).map(([key, six]) => [key, six[at]]));

@@ -1,9 +1,10 @@
 /** The progress page's list (components/progress/ProgressList.tsx): it says what the server answered and nothing more. All data is made up. */
+import { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ProgressCounts, ProgressDays, ProgressList as Listing, ProgressRow, ProgressState } from "../api/progress.types";
-import ProgressList from "../components/progress/ProgressList";
+import type { ProgressCounts, ProgressDays, ProgressList as Listing, ProgressModel, ProgressRow, ProgressState } from "../api/progress.types";
+import ProgressList, { type Only } from "../components/progress/ProgressList";
 import { costWords, reasonWords, span } from "../components/progress/parts";
 import type { ProgressListView } from "../hooks/useProgress";
 import i18n from "../i18n";
@@ -27,15 +28,16 @@ function listing(rows: ProgressRow[], days: ProgressDays = 7, over: Partial<List
   return {
     days, from: names[0], today: TODAY, waiting: [], rows, rows_total: rows.length,
     totals: { ...count(rows), usd_partial: 0, not_in_tasks: { usd: 0, calls: 0, unknown: 0 } },
-    by_day: names.map((day) => ({ day, ...count(rows.filter((r) => r.day === day)) })),
+    by_model: [], by_day: names.map((day) => ({ day, ...count(rows.filter((r) => r.day === day)) })),
     left_out: { side_chats: { usd: 0, calls: 0, unknown: 0, runs: 0 } }, ...over,
   };
 }
 const onOpenRun = vi.fn(), onOpenConversation = vi.fn(), onDays = vi.fn(), reload = vi.fn();
 function show(list: Listing | null, view: Partial<ProgressListView> = {}) {
   const days = list?.days ?? 7;
-  return render(<ProgressList days={days} onDays={onDays} onOpenRun={onOpenRun} onOpenConversation={onOpenConversation}
-    view={{ status: list ? "ready" : "loading", list, empty: false, stale: false, error: null, reload, ...view } as ProgressListView} />);
+  const Shown = () => { const [only, onOnly] = useState<Only>("all"); return <ProgressList days={days} onDays={onDays} only={only} onOnly={onOnly} onOpenRun={onOpenRun} onOpenConversation={onOpenConversation}
+    view={{ status: list ? "ready" : "loading", list, empty: false, stale: false, error: null, reload, ...view } as ProgressListView} />; };
+  return render(<Shown />);
 }
 
 beforeEach(async () => {
@@ -43,6 +45,73 @@ beforeEach(async () => {
   await i18n.changeLanguage("en");
 });
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
+
+describe("what each model took", () => {
+  const model = (name: string, over: Partial<ProgressModel> = {}): ProgressModel => ({ provider: "acme", model: name, tokens: 1_200_000, estimated: false, usd: 3.1, unknown: 0, ...over });
+  const withModels = (models: ProgressModel[]) => show(listing([row()], 7, { by_model: models }));
+  const line = () => within(screen.getByTestId("progress-models")).getAllByRole("listitem").map((li) => [...li.children].map((x) => x.textContent).join(" "));
+
+  it("says its tokens and its cost, as sure as they are, in the server's order", () => {
+    withModels([model("large"), model("small", { tokens: 900, estimated: true, usd: 0.02, unknown: 2 }), model("own", { tokens: 50_000, usd: 0, unknown: 4 })]);
+    expect(line()).toEqual(["large 1.2M tokens $3.10", "small about 900 tokens at least $0.02", "own 50k tokens Price unknown"]);
+  });
+
+  it("a free model costs $0, and one name from two providers says which", () => {
+    withModels([model("twin", { usd: 1 }), model("twin", { provider: "local", usd: 0 })]);
+    expect(line()).toEqual(["twin (acme) 1.2M tokens $1.00", "twin (local) 1.2M tokens $0"]);
+  });
+
+  it("a model that wasn't recorded is said so, with its cost still in the line", () => {
+    withModels([model("large"), model("", { provider: null, model: null, usd: 0, unknown: 1 }), model("", { model: null, usd: 0.1 })]);
+    expect(line().slice(1)).toEqual(["Model not recorded 1.2M tokens Price unknown", "Model not recorded (acme) 1.2M tokens $0.10"]);
+  });
+
+  it("keeps to three, the rest behind the end of the line", () => {
+    const { unmount } = withModels(["a", "b", "c", "d"].map((name) => model(name)));
+    expect(line().map((x) => x[0]), "one more is as short as saying so").toEqual(["a", "b", "c", "d"]);
+    unmount();
+    withModels(["a", "b", "c", "d", "e"].map((name) => model(name)));
+    expect(line()).toHaveLength(4);
+    fireEvent.click(screen.getByRole("button", { name: "2 more models" }));
+    expect(line().map((x) => x[0])).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("isn't there while the server doesn't say, or has none", () => {
+    const { unmount } = show(listing([row()]));
+    expect(screen.queryByTestId("progress-models")).toBeNull();
+    unmount();
+    withModels([]);
+    expect(screen.queryByTestId("progress-models")).toBeNull();
+  });
+});
+
+describe("which tasks", () => {
+  const names = () => screen.queryAllByTestId(/^progress-row-/).map((r) => r.querySelector(".truncate")!.textContent);
+  const press = (name: RegExp) => fireEvent.click(within(screen.getByTestId("progress-only")).getByRole("button", { name }));
+
+  it("shows the failed ones or the scheduled ones, older ones unfolded under their day, and all again", () => {
+    show(listing([row({ title: "Fine" }), row({ title: "Broke", state: "failed" }), row({ title: "Mail", origin: "scheduled", day: back(1) }),
+      row({ title: "Broke before", state: "failed", origin: "scheduled", day: back(4) })]));
+    const squares = screen.getByTestId("progress-chart").innerHTML;
+    press(/^Failed\s*2$/);
+    expect(names()).toEqual(["Broke", "Broke before"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Today", "Fri, Dec 18"]);
+    expect(screen.getByTestId("progress-chart").innerHTML).toBe(squares);
+    expect(screen.getByTestId("progress-totals")).toHaveTextContent(/^4\s*tasks/);
+    press(/^Scheduled\s*2$/);
+    expect(names()).toEqual(["Mail", "Broke before"]);
+    press(/^All$/);
+    expect(names()).toEqual(["Fine", "Broke", "Mail"]);
+  });
+
+  it("offers only what there is, and nothing when neither is there", () => {
+    const { unmount } = show(listing([row(), row({ origin: "scheduled" })]));
+    expect(within(screen.getByTestId("progress-only")).getAllByRole("button").map((b) => b.textContent)).toEqual(["All", "Scheduled1"]);
+    unmount();
+    show(listing([row(), row({ state: "stopped" })]));
+    expect(screen.queryByTestId("progress-only")).toBeNull();
+  });
+});
 
 describe("a row", () => {
   it("says why it stopped or failed, how long it took and what it cost, and opens its task", () => {

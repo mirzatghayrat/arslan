@@ -2255,19 +2255,6 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
   font-family: var(--font-mono, monospace);
   font-variant-numeric: tabular-nums;
 }
-.usage-card__notcovered {
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-.usage-card__notcovered summary {
-  cursor: pointer;
-  user-select: none;
-}
-.usage-card__notcovered-list {
-  padding: 6px 2px 0;
-  font-family: var(--font-mono, monospace);
-  line-height: 1.7;
-}
 
 /* S3-M4 scheduled-tasks card (Diagnostics) — same section idiom as the usage card. */
 .sched-card__error {

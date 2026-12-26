@@ -439,12 +439,12 @@ export default function App() {
       .catch(() => { /* offline: keep the last list */ });
   }, [activeSection]);
   const [openProjectId, setOpenProjectId] = useState<string | null>(null);
-  // 0.1.58 §1: a reply's ⋯ → "在「动态」里看这一轮", or a scheduled run, opens Progress with that run picked in the inspector.
+  // 0.1.58 §1: "See this turn in Progress" in a reply's menu, or a scheduled run, opens Progress on that task.
   useEffect(() => {
     const open = (e: Event) => {
       const runId = (e as CustomEvent<number>).detail;
       if (typeof runId !== 'number') return;
-      useActivityStore.getState().showRun(runId);   // the pick for the inspector (INB7-c1)
+      useActivityStore.getState().setPickedRun(runId);
       setActiveSection('progress');
     };
     window.addEventListener(OPEN_ACTIVITY_RUN_EVENT, open);

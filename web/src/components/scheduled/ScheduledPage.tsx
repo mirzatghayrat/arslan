@@ -20,7 +20,7 @@ import { OPEN_ACTIVITY_RUN_EVENT } from "../reply/ReplyFooter";
  * page or folder changed. A task's problem and its away entries show under its runs, a change under its watch with the guess and
  * next step. Opening a task's row marks it seen, which clears what its runs could not ask you so far. "Check now" lives here.
  */
-/** A scheduled run opens on Progress, picked in the inspector with its 「诊断」 (the old drawer is gone: the user, 2026-11-02). */
+/** A scheduled run opens on Progress, as the task it is. */
 function openRun(runId: number) {
   window.dispatchEvent(new CustomEvent(OPEN_ACTIVITY_RUN_EVENT, { detail: runId }));
 }
