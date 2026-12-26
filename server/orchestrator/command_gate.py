@@ -1335,10 +1335,12 @@ async def _network(d: _Draft, args: dict, conversation_id: str | None) -> dict |
     # Here, after the command's own card, so a command refused anyway asks nothing more. The proxy stays the enforcement:
     # on a no (or with nobody to ask) the command still runs without the grant, told so (`network["note"]`), and the
     # card after the run isn't asked again for those hosts (`preflight_refused`, tool_execute).
-    from server.services import command_sandbox, net_policy
-    if (not d.network.get("offline") and not d.offline_reason and d.sandbox_on and command_sandbox.available()
+    from server.services import command_sandbox, net_policy, terminal_exec
+    if (not d.network.get("offline") and not d.offline_reason and not terminal_exec.OFFLINE.get()
+            and d.sandbox_on and command_sandbox.available()
             and not d.run_outside and not d.unwrapped):
-        refused = await net_policy.preflight(d.command, conversation_id, clicked=d.sends, folder=d.cwd)
+        refused = await net_policy.preflight(d.command, conversation_id, clicked=d.sends, folder=d.cwd,
+                                             unread=d.unread_online)
         if refused:
             d.network = {**d.network, "note": " ".join(filter(None, (d.network.get("note"), refused["note"]))),
                          "preflight_refused": refused["hosts"]}

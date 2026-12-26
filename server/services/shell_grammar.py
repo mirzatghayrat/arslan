@@ -21,7 +21,8 @@ It reads:
 
 Everything else is not understood: other quoting forms, backquotes, arithmetic, brace expansion, ${…} with operators,
 process substitution, function definitions, [[ … ]], other builtins, a program named by an expansion or a pattern,
-any / in a program word, a shell or interpreter running a file, any wrapper option, xargs, awk and other launchers.
+any / in a program word (`commands_by_name` reads one plain form of it), a shell or interpreter running a file, any
+wrapper option, xargs, awk and other launchers.
 
 `commands` lists, when understood, every simple command in the text, on every branch whether or not a condition skips
 it, and each wrapper's command after the wrapper. It goes by name, and in any case, because the default macOS disk
@@ -67,6 +68,8 @@ _BRACED_PARAMETER = re.compile(r"\{(?:" + _PARAMETER_TEXT + r")\}")
 _BODY_RUNS = re.compile(r"`|\$[(\[]|\$\{(?!(?:" + _PARAMETER_TEXT + r")\})|\\$")
 # No `=` and no leading `-`, so a wrapper's option or `sudo A=1` is not a program. A tilde is only `~/`: `~-` is $OLDPWD.
 _PROGRAM = re.compile(r"\[|~/[A-Za-z0-9_.+/~@:,-]*|[A-Za-z0-9_./@:][A-Za-z0-9_.+/~@:,-]*")
+# `commands_by_name`: where the system and Homebrew keep programs, as they are written, in this case.
+_PROGRAM_FOLDERS = frozenset({"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"})
 _DURATION = re.compile(r"[0-9.]+[smhd]?")
 
 _THEN = frozenset({"then"})
@@ -137,9 +140,10 @@ class Reading:
 
 class _Out:
     __slots__ = ("commands", "folders", "writes", "fold_partial", "fold_guard", "effects", "effect_scopes", "backgrounds",
-                 "track_folders", "folders_known", "owners", "carriers", "named_unreadable", "fixed", "programs")
+                 "track_folders", "folders_known", "owners", "carriers", "named_unreadable", "fixed", "programs", "by_name")
 
-    def __init__(self, fold_partial: bool = True, fold_guard=None, *, track_folders=False, programs=False):
+    def __init__(self, fold_partial: bool = True, fold_guard=None, *, track_folders=False, programs=False, by_name=False):
+        self.by_name = by_name                                          # `commands_by_name`
         self.track_folders = track_folders
         self.programs: list[int] | None = [] if programs else None      # `programs`: the indexes in `commands`
         self.folders_known = True
@@ -704,6 +708,8 @@ class _Reader:
         """A simple command: the program it starts, read through the wrappers to the one that runs."""
         layers = 0
         while True:
+            if self.out.by_name:
+                _by_its_name(words[0])
             name = words[0].literal
             if name is None:
                 raise _NotUnderstood("the program it runs comes from a variable, a substitution or a pattern")
@@ -927,6 +933,14 @@ def _check_builtin(base: str, args: list[_Word]) -> None:
                 k += 1
 
 
+def _by_its_name(program: _Word) -> None:
+    """For `commands_by_name`: a program written out plainly by its path in one of _PROGRAM_FOLDERS, as its name alone.
+    Never one of SAFE_BUILTINS: `/usr/bin/cd` is a program of its own, which moves nothing."""
+    folder, _, name = program.text.rpartition("/")
+    if not program.quoted and folder in _PROGRAM_FOLDERS and name.lower() not in SAFE_BUILTINS:
+        program.chars = list(name)
+
+
 def _after_wrapper(base: str, args: list[_Word]) -> list[_Word] | None:
     """The words of the command a wrapper starts, [] when it starts none, or None when `base` is not a wrapper."""
     if base in _PLAIN_WRAPPERS:
@@ -996,6 +1010,16 @@ def programs(text: str) -> tuple[Reading, tuple[int, ...]]:
         return Reading(understood=False, why=prefix.why, capped=prefix.capped), ()
     return Reading(understood=True, commands=tuple(out.commands), folders=tuple(out.folders), writes=tuple(out.writes),
                    fixed=tuple(out.fixed)), tuple(out.programs)
+
+
+def commands_by_name(text: str) -> tuple[tuple[str, ...], ...]:
+    """v0.1.69: `commands` as `read` gives them, with a program in one of _PROGRAM_FOLDERS by its name too
+    (`/usr/bin/curl` as `curl`); () where the text isn't understood. For the question about a site before the run alone
+    (`net_policy._connects_to`), where one name too many costs a question. Never for a verdict, a rule, a permission or
+    what a click opens: to those a line with a path stays unread, since the path says which file runs and its name only
+    what that file is called."""
+    out = _Out(track_folders=True, by_name=True)
+    return () if _read_commands(text, out).refused else tuple(out.commands)
 
 
 def read(text: str, *, fold_partial: bool = True,
