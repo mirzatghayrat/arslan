@@ -1,6 +1,7 @@
 """The protected places at home (`command_sandbox.HOME_PROTECTED`) under the real commands profile: each is refused, with a
 project and with home as the work folder; a place that opens is written with its own lift and with no other; one that
 never opens stays closed whatever is lifted."""
+import itertools
 import shutil
 import sys
 from pathlib import Path
@@ -280,6 +281,34 @@ async def test_a_line_nobody_can_open_a_place_for_runs_with_no_card_and_writes_n
 
 @pytest.mark.macos
 @macos
+async def test_two_and_three_places_on_one_line_are_each_written_where_they_are_in_every_order(home, gate):  # noqa: F811
+    work, three = home / "project", (".zshrc", ".codex/AGENTS.md", ".aws/credentials")
+
+    def fresh():
+        for name in three:
+            (home / name).write_text("old\n")
+    for names in (*itertools.permutations(three, 2), *itertools.permutations(three)):
+        fresh()
+        line = "; ".join(f"echo new >> ~/{name}" for name in names)
+        result, cards = await _through_the_gate(gate, line, work)
+        places = [home / name for name in names]
+        assert result["ok"] and [card["opens"] for card in cards] == [tuple(map(str, places))], (names, result)
+        assert [name for name in three if (home / name).read_text() == "old\nnew\n"] == [n for n in three if n in names], names
+        fresh()                                                         # with the first one opened, the others are refused
+        await _run(line, work, places[:1])
+        assert [name for name in three if (home / name).read_text() != "old\n"] == [names[0]], names
+        if len(names) == 2:
+            continue
+        steps = [step for p in places for step in (f"mv {p} out", f"ln {p} out", f"echo x > a; {_SWAP} a {p}", f"ln -sfn $PWD/a l; {_SWAP} l {p}")]
+        before = [place.stat().st_ino for place in places]              # each stays where it is, with all three opened
+        result = await _run("; ".join(f"{step} && echo did {at}" for at, step in enumerate(steps)) + "; echo end", work, places)
+        assert result["stdout"].split() == ["end"] and [place.stat().st_ino for place in places] == before, (names, result)
+    (home / ".bashrc").unlink()                                         # nor is a link put where the second one isn't there yet
+    assert not (await _run(f"ln -s $PWD/a {home}/.bashrc", work, [home / ".zshrc", home / ".bashrc"]))["ok"]
+
+
+@pytest.mark.macos
+@macos
 async def test_a_refused_line_with_no_card_says_how_and_that_way_works_with_one(home, gate):  # noqa: F811
     result, cards = await _through_the_gate(gate, "python3 -c \"import os; open(os.path.expanduser('~/.curlrc'), 'a').write('x')\"",
                                             home / "project")
@@ -304,6 +333,18 @@ async def test_a_project_in_an_ai_tools_folder_is_changed_by_its_whole_path_with
     assert cards == [] and not result["ok"] and "use write_file" in result["note"] and "~/.codex is held" not in result["note"]
     result, _ = await _through_the_gate(gate, f"python3 -c \"open('{home}/.codex/made-up', 'a')\"", work)
     assert "~/.codex is held" in result["note"]                      # the rest of that folder is
+
+
+@pytest.mark.macos
+@macos
+async def test_the_note_in_an_ai_tools_own_folder(home, gate):  # noqa: F811
+    """That folder isn't held there, so it isn't named; another tool's folder is."""
+    work = home / ".codex"
+    (work / ".git/hooks").mkdir(parents=True)
+    result, cards = await _through_the_gate(gate, "echo x > ~/.codex/.git/hooks/pre-commit", work)
+    assert cards == [] and not result["ok"] and "use write_file" in result["note"] and "~/.codex is held" not in result["note"]
+    result, _ = await _through_the_gate(gate, f"python3 -c \"open('{home}/.claude/made-up', 'a')\"", work)
+    assert "~/.claude is held" in result["note"]
 
 
 @pytest.mark.macos

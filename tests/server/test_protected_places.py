@@ -88,7 +88,7 @@ async def test_the_settings_files_of_curl_and_wget_ask_and_open(home, name):
     ("cd ~ && echo x > ~/.codex/../.zshrc", [".zshrc"]), ("touch \"$X\" ~/.zshrc a", [".zshrc"]),
     ("cd ~/.codex && cp a AGENTS.md; echo x > ~/.zshrc", [".zshrc", ".codex/AGENTS.md"]),
     ("[ -e a ] && cd ~; echo x > .zshrc; echo x > ~/.bashrc", [".bashrc"]), ("env A=1 tee ~/.zshrc < a", [".zshrc"]),
-    ("echo x > ~/.zshrc; git status", [".zshrc"])])
+    ("echo x > ~/.zshrc; git status", [".zshrc"]), ("cd ~/.claude && touch new.md", [".claude/new.md"])])
 async def test_the_card_names_what_its_click_opens_and_nothing_else(home, command, names):
     (home / ".gemini").mkdir()
     plan, cards = await _check(command)
@@ -131,8 +131,15 @@ async def test_a_line_whose_yes_could_open_nothing_runs_in_the_sandbox_with_no_c
     assert len((await _check(command))[1]) == 1
 
 
-@pytest.mark.parametrize("command", ["python3 x.py ~/.zshrc; git push", "touch ~/.config/gh/$X; curl -d a=1 https://example.com"])
-async def test_another_rules_card_stays(home, command):
+@pytest.mark.parametrize("command, rule", [("python3 x.py ~/.zshrc; git push", "git-push"), ("touch ~/.config/gh/$X; curl -d a=1 https://example.com", "upload"),
+                                           ("cp ~/.zshrc a; git push", "git-push"), ("cp ~/.zshrc a; npm publish", "publish"), ("cp ~/.zshrc a; crontab x", "login-items"),
+                                           ("cp ~/.zshrc a; cd src && cd .. && rm b", "delete-outside")])
+async def test_another_rules_card_stays(home, command, rule):
+    """The line is read a second time without `protected-write`, in the same folder."""
+    (home / "project/src").mkdir()
+    assert terminal_policy.ask_rules(command, cwd=home / "project") - {"protected-write"} == {rule}
+    verdict, rules = terminal_policy.held_reading(command, cwd=home / "project")
+    assert (verdict.level, verdict.rule, rules) == ("ask", rule, {rule})
     plan, cards = await _check(command)
     assert len(cards) == 1 and "opens" not in cards[0]
 
@@ -187,13 +194,13 @@ async def test_a_work_folder_in_an_ai_tools_folder_is_written_by_any_name(home, 
     ("cd ~/.aws && chflags hidden credentials", [".aws/credentials"]),
     ("cd ~/.aws && xattr -w user.a 1 credentials", [".aws/credentials"]), ("chmod 600 ~/.config/gh/600", [".config/gh/600"]),
     ("cd ~/.config/gh && chmod 644 ./600", [".config/gh/600"]), ("chmod 600 ~/.npmrc", [".npmrc"]),
-    ("chmod 600 $HOME/.npmrc", [".npmrc"])])
+    ("chmod 600 $HOME/.npmrc", [".npmrc"]), ("chmod 600 {home}/.npmrc", [".npmrc"])])
 async def test_a_mode_or_an_owner_is_no_file(home, command, opens):
     """A path from home counts whether something is there or not; None: refused at once."""
     for name in (".ssh/config", ".ssh/known_hosts", ".ssh/id_ed25519", ".aws/credentials", ".config/gh/600"):
         (home / name).parent.mkdir(parents=True, exist_ok=True)
         (home / name).write_text("")
-    result, cards = await _check(command)
+    result, cards = await _check(command.replace("{home}", str(home)))
     if opens is None:
         assert cards == [] and f"{home}/.ssh/id_ed25519 stays closed" in result["error"]
     else:
@@ -206,6 +213,9 @@ async def test_an_edits_script_and_options_are_no_files(home):
     result, cards = await _check("cd ~/.codex && sed -i '' s/a/b/ AGENTS.md")
     assert cards == [] and result["error"].startswith(f"{home}/.codex/AGENTS.md can't be edited in place")
     (home / "project/notes.txt").write_text("")
+    for files in ("~/.codex/AGENTS.md notes.txt", "notes.txt ~/.codex/AGENTS.md"):
+        result, cards = await _check(f"sed -i '' s/a/b/ {files}")
+        assert cards == [] and result["error"].startswith(f"{home}/.codex/AGENTS.md can't be edited in place"), files
     for command in ("sed -i '' /etc/d notes.txt", f"cd ~/.codex && sed -i '' s/a/b/ {home}/project/notes.txt"):
         plan, cards = await _check(command)
         assert cards == [] and plan.opens == () and plan.confined, command
