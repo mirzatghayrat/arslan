@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from server.services import command_sandbox, delete_to_trash as dt
+from tests.server.conftest import computing
 
 SHAPES = ["cd {X}", "{{ cd {X}; }}", "( cd {X} )", "while false; do cd {X}; done", "while true; do cd {X}; break; done",
           "for d in a; do cd {X}; done", "if false; then cd {X}; fi", "if true; then cd {X}; fi",
@@ -79,9 +80,9 @@ def test_a_where_a_cd_leaves_the_folder_matches_bash(tree, tmp_path):
 def test_b_nesting_never_raises_and_stays_in_budget(tree, opening, closing):
     _home, ws = tree
     for depth in (10, 600, 4000):
-        start = time.thread_time()
-        dt.reach(opening * depth + "rm -rf build" + closing * depth, ws)
-        assert time.thread_time() - start < dt._BUDGET_S + 1.0, depth
+        with computing() as took:
+            dt.reach(opening * depth + "rm -rf build" + closing * depth, ws)
+        assert took.seconds < dt._BUDGET_S + 1.0, depth
 
 
 @pytest.mark.parametrize("cut", [1, 2, 700])

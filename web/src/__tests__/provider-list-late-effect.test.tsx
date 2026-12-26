@@ -4,19 +4,13 @@
  * ProviderConfigList keeps its selection valid in an effect that read `selectedId` from the render it closed over.
  * When Settings is open before the configs arrive (App loads them async), the first list renders with nothing
  * selected; a card clicked before that render's effects ran was put back to the primary when they did. Same race as
- * AskQueue's (askqueue-late-effect.test.tsx); here React's scheduler task is delayed on purpose, so the order is the
- * bad one every time.
+ * AskQueue's (askqueue-late-effect.test.tsx); here the test holds React's scheduler tasks, so the order is the bad one
+ * every time.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
-
-vi.hoisted(() => {
-  // React's scheduler runs passive effects on setImmediate in Node, captured when it loads: make it late.
-  const g = globalThis as unknown as { setImmediate: (cb: (...a: unknown[]) => void, ...a: unknown[]) => unknown };
-  g.setImmediate = (cb, ...a) => setTimeout(() => cb(...a), 80);
-});
-
+import { late, until } from "./helpers/lateEffects";       // before React
 import { useEffect, useState } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { changeLanguage: vi.fn() } }),
@@ -70,8 +64,9 @@ function Late() {
 describe("ProviderConfigList", () => {
   it("keeps the card picked when the effect that picks the primary runs late", async () => {
     render(<Late />);
-    fireEvent.click(await screen.findByTestId("provider-card-row-1", {}, { timeout: 2000 }));
-    await act(async () => { await new Promise((r) => setTimeout(r, 400)); });   // the late effect has run by now
+    await until(() => screen.getByTestId("provider-card-row-1"));
+    fireEvent.click(screen.getByTestId("provider-card-row-1"));
+    await late();
     expect(screen.getByTestId("provider-card-row-1")).toHaveAttribute("data-selected", "true");
     expect(screen.getByTestId("provider-card-row-0")).toHaveAttribute("data-selected", "false");
   });

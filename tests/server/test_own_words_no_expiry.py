@@ -5,7 +5,6 @@
    the words off or has them as sensitive.
 3. Nothing else brings back a note that left, Arslan's own repeats included.
 """
-import time
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -23,6 +22,7 @@ from server.orchestrator.tool_caller import ToolCaller
 from server.services import memory_repository, memory_tools_v2, personal_context as pc, task_context
 from server.services.memory_repository import repository
 from server.services.pasted_images import PICTURE_LINE
+from tests.server.conftest import computing
 from tests.server.test_companion_api import api as _api
 from tests.server.test_own_note_edit import (
     GLOBAL, USER, _accept, _ctx, _fresh, _host, _review, _stored, store as _store)
@@ -367,9 +367,9 @@ def test_words_that_begin_like_the_end_of_a_request():
                                      "remember " * 8_000, "remember. " * 8_000, "xrememberを覚えて。" * 5_000,
                                      "`" * 60_000, "```\nremember that\n" * 5_000, "~~~~\n~~~\n" * 8_000, "を" * 60_000])
 def test_a_long_message_is_read_quickly(message):
-    began = time.thread_time()
-    own_words("remember " * 800, message)
-    assert time.thread_time() - began < 2
+    with computing() as took:
+        own_words("remember " * 800, message)
+    assert took.seconds < 2
 
 
 @pytest.mark.parametrize(("says", "text"), [pair for pair in ASKS if pair[0] in (

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from server.orchestrator import untrusted
+from tests.server.conftest import computing
 
 VECTORS = json.loads((Path(__file__).resolve().parents[2] / "spec" / "unicode" / "hidden-characters.json")
                      .read_text(encoding="ascii"))["cases"]
@@ -72,13 +73,12 @@ def test_the_cases_cover_both_sides_of_every_rule():
 
 def test_a_long_run_of_joiners_between_letters_is_marked_in_one_pass():
     """UNI1b-4: each joiner of the run is marked, and the pass stays linear in the run's length."""
-    import time
-    start = time.thread_time()
-    out = untrusted.hidden_summary("a" + "\u200c\u200d" * 100_000 + "b")
-    assert out["count"] == 200_000 and time.thread_time() - start < 5
-    start = time.thread_time()
-    calm = untrusted.hidden_summary("\U0001F469\u200d" * 100_000)        # each one alone, after an emoji
-    assert calm["count"] == 0 and time.thread_time() - start < 5
+    with computing() as took:
+        out = untrusted.hidden_summary("a" + "\u200c\u200d" * 100_000 + "b")
+    assert out["count"] == 200_000 and took.seconds < 5
+    with computing() as took:
+        calm = untrusted.hidden_summary("\U0001F469\u200d" * 100_000)        # each one alone, after an emoji
+    assert calm["count"] == 0 and took.seconds < 5
 
 
 def test_a_run_starts_where_it_is():
