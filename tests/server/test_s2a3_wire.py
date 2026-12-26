@@ -242,6 +242,12 @@ async def test_the_gate_reads_the_working_folder_on_every_call(unread, monkeypat
         reads.append(1)
         return folder()
     monkeypatch.setattr(settings_service, "workspace_dir", workspace_dir)
+
+    async def not_full_access():
+        return False
+    # The mode's own check reads the folder once more. Without this line that depended on whether an earlier test on the same worker
+    # had made the suite's database: with none the mode can't be read.
+    monkeypatch.setattr(command_gate, "_full_access", not_full_access)
     for _ in range(2):
         asked: list = []
         ex, _result, _steps = await _gate(monkeypatch, {"command": STAND_IN}, _cards(asked, False), home=None)
