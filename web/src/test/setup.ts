@@ -1,7 +1,10 @@
 import "@testing-library/jest-dom";
-import { configure } from "@testing-library/react";
+import { configure } from "@testing-library/dom";
 import { vi } from "vitest";
 
+// From `dom`, never from `react`: that loads React here, before a test's own stubs of what React takes when it loads
+// (`setImmediate` in the three *-late-effect tests), and those stubs then do nothing.
+//
 // How long `findBy` and `waitFor` wait for what never comes. What does come ends the wait at once. Kept short: a screen that only
 // the app's next look puts right passes when that look comes sooner, as the ones of 3 s and less do; those of 5 s and more don't.
 configure({ asyncUtilTimeout: 4_000 });
