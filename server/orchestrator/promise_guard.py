@@ -26,10 +26,18 @@ logger = logging.getLogger(__name__)
 # NOTE — deliberate deviation from the spec sketch: the 交给…(生成|…) gap is 0,20 (spec
 # sketched 0,12) because the real incident string has 14 chars between 交给 and 生成
 # ("交给 Deck Master 来生成" — an English spawn name in the gap). 0,12 missed the incident.
+# English "working on" and "generating" count only where the text says that it is happening: after a form of "be" (or
+# "started", "keep") whose subject isn't the user, or as a sentence of its own ("Working on it"). What the user works on
+# and what code generates are no promise.
+_DOING = (r"(?:(?<!you )(?<!you have )(?<!you['’]ve )(?<!you all )\b(?:am|is|are|be|been|started|begun|began|keep)|"
+          r"(?<!you)['’](?:m|s|re))"
+          r"\s+(?:(?:now|currently|still|already|actively|also|just|right now|busy)\s+)*(?:working on|generating)\b"
+          r"|(?:^|[.!?,;:…—\n])[ \t*_>-]{0,8}(?:(?:now|currently|still|already)\s+)?(?:working on|generating)\s+"
+          r"(?:(?:it|this|that)\b|[^.!?\n]{1,60}?(?:\bnow\b|\bright away\b|…|\.\.\.))")
 PROMISE_RE = re.compile(
     r"正在生成|正在为你|稍等|马上(?:就好|给你)|已交给"
     r"|交给.{0,20}?(?:生成|制作|处理|来做)"
-    r"|working on|generating|in progress"
+    r"|" + _DOING + r"|(?<!work )in progress"
     r"|I(?:'|’)ll (?:get|have)",
     re.IGNORECASE,
 )
