@@ -177,6 +177,8 @@ _GIT_RUNS = {"rebase": ("xs", ("exec", "strategy")), "cherry-pick": ("", ("strat
 #: The verbs that take an address, and the schemes git reads itself: any other one is a program, `git-remote-<scheme>`.
 _GIT_CONNECTS = frozenset({"clone", "fetch", "ls-remote", "pull", "push", "remote", "submodule"})
 _GIT_SCHEMES = frozenset({"http", "https", "ftp", "ftps", "ssh", "git", "file", "git+ssh", "ssh+git"})
+#: `git remote` only writing or reading an address, whatever it is.
+_REMOTE_WRITES = frozenset({"set-url", "get-url", "set-branches", "rename", "remove", "rm"})
 _NAME_MAX = 300
 #: What a line may write in a name, so that the card's title is one name and nothing else.
 _PLAIN = re.compile(r"[\w@./:+~#=-]+")
@@ -209,23 +211,29 @@ def _helped(word: str) -> bool:
 
 
 def _git_elsewhere(before, folders, cwd) -> bool:
-    """git takes its settings from a folder the line names (`--git-dir`), or works on files inside a `.git`."""
-    git_dir, places, i = None, [], 0
+    """git takes its settings from a folder the line names (`--git-dir`), or works on files inside a `.git`. Read as git
+    does: an option's value is never an option, each `-C` starts from the one before it, and links are followed."""
+    from server.services import terminal_policy as policy
+    given, moves, i = {}, [], 0
     while i < len(before):
         option, equals, value = before[i].partition("=")
-        if option in ("--git-dir", "--work-tree", "-C"):
+        if option in policy._GIT_GLOBAL_VALUES:
             if not equals:
                 i += 1
                 value = before[i] if i < len(before) else ""
-            if option == "--git-dir":
-                git_dir = value
+            if option == "-C":
+                moves.append(os.path.expanduser(value))
             else:
-                places.append(value)
+                given[option] = value
         i += 1
-    if git_dir is not None and os.path.basename(os.path.normpath(git_dir)).casefold() != ".git":
+    git_dir, tree = given.get("--git-dir"), given.get("--work-tree")
+    if git_dir is not None and git_dir.rstrip("/").rsplit("/", 1)[-1].casefold() != ".git":
+        return True                                     # `x/..` too: what it leads to depends on the links in it
+    if not folders and (git_dir, tree) != (None, None):
         return True
-    return any(".git" in os.path.realpath(os.path.join(cwd or "/", os.path.expanduser(folder), place)).casefold().split("/")
-               for folder in folders or ("",) for place in ("", *places))
+    return any(".git" in os.path.realpath(os.path.join(cwd or "/", os.path.expanduser(folder), *moves, place)
+                                          ).casefold().split("/")
+               for folder in folders or ("",) for place in ("", tree or ""))
 
 
 def _git_runs_another(args, fixed: bool, folders=(), cwd=None) -> bool:
@@ -243,6 +251,8 @@ def _git_runs_another(args, fixed: bool, folders=(), cwd=None) -> bool:
     if verb[0] == "submodule" and next((word for word in verb[1:] if not word.startswith("-")), "status"
                                        ) not in _SUBMODULE_VERBS:
         return True
+    if verb[0] == "remote" and verb[1:2] and verb[1] in _REMOTE_WRITES:
+        return False
     changed = not fixed and any(map(policy._expands, verb))         # not `HEAD~3`, and not a quoted '*'
     return verb[0] in _GIT_RUNS and (changed or verb[0] in _GIT_CONNECTS and any(map(_helped, verb))
                                      or _has_option(verb[1:], *_GIT_RUNS[verb[0]]))
