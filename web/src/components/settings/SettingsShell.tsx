@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft } from 'lucide-react';
 import { SETTINGS_SECTIONS, type SettingsSectionId } from './sectionRegistry';
 import { OpenedAt, Searching } from './Row';
+import { OLD_NAMES } from './oldNames';
 
 interface SettingsShellProps {
   /** The section on screen: a tab's click brings it to the top, scrolling the page tells which it is. */
@@ -64,13 +65,16 @@ export default function SettingsShell({ activeSection, onSectionChange, onBack, 
   useLayoutEffect(() => {
     const root = column.current;
     if (!root) return;
+    const wasCalled = new Set(q ? Object.entries(OLD_NAMES).filter(([, was]) => t(`settingsPage.was_${was}`).toLowerCase().includes(q))
+      .map(([name]) => t(name)) : []);
     const mark = () => {
       let found = 0;
       for (const section of root.querySelectorAll<HTMLElement>('[data-section]')) {
-        const whole = !q || (section.querySelector('h2')?.textContent ?? '').toLowerCase().includes(q);
+        const name = section.querySelector('h2')?.textContent ?? '';
+        const whole = !q || name.toLowerCase().includes(q) || wasCalled.has(name);
         let here = 0;
         for (const row of section.querySelectorAll<HTMLElement>('[data-setting]')) {
-          const hit = whole || words(row).includes(q);
+          const hit = whole || words(row).includes(q) || wasCalled.has(row.querySelector('h4')?.textContent ?? '');
           row.toggleAttribute('data-miss', !hit);
           if (hit) here += 1;
         }
@@ -84,7 +88,7 @@ export default function SettingsShell({ activeSection, onSectionChange, onBack, 
     const watch = new MutationObserver(mark);
     watch.observe(root, { childList: true, subtree: true });
     return () => watch.disconnect();
-  }, [q]);
+  }, [q, t]);
 
   const release = () => { kept.current = null; };
   const onScroll = () => {
