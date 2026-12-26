@@ -662,8 +662,7 @@ the existing `confirm_*` / `cancel_*` frames. Its private keys live in its own K
   conversation the Bridge created on first use; it is retired and never linked.
 - The one backend change for messages: a `user_message` frame may carry `source: "phone"`; the message
   is stored and shown with "from iPhone". Since 2026-10-29 it also carries `sent_at`, the envelope's
-  `ts`: the Mac counts the user as present for that turn only when the phone sent it a few minutes ago
-  (INB2, `server/services/presence.py`). It is also sent at once, as a `message` frame with
+  `ts`: when the user said it, for a memory deleted since (`server/services/presence.py`). It is also sent at once, as a `message` frame with
   `source: "phone"`, to every Mac window open on that conversation (the Bridge ignores it).
 - Cards of a turn the phone started go to every socket on the conversation: the Bridge's (→
   `approval.request`) and each Mac window's. The first answer from either side decides; the backend

@@ -29,6 +29,7 @@ from server.services.memory_repository import VERSION_NOTE_REVIEW_DAYS, reposito
 from server.services.task_repository import TaskError
 
 USER = MemoryActor(origin="user")
+ARSLAN = MemoryActor(origin="host", cloud_memory_default=True)
 GLOBAL = MemoryScope(kind="global")
 OLD, NEW = "Homebrew lives in /usr/local", "Homebrew lives in /opt/homebrew"
 
@@ -45,10 +46,9 @@ async def store(execution_db):
     return execution_db
 
 
-async def _note(text=OLD, **fields):
+async def _note(text=OLD, by=ARSLAN, **fields):
     async with repository() as repo:
-        return await repo.create(MemoryWrite(content=text, kind="experience", scope=GLOBAL, core="notes", **fields),
-                                 USER)
+        return await repo.create(MemoryWrite(content=text, kind="experience", scope=GLOBAL, core="notes", **fields), by)
 
 
 def _calls(*calls):
@@ -84,7 +84,8 @@ def turn(store, monkeypatch):
 
         @task_context.scoped_turn
         async def body(conversation_id, user_message, emit):
-            task_context.source_message(await memory.add_message(conversation_id, "user", user_message))
+            task_context.source_message(await memory.add_message(
+                conversation_id, "user", user_message, came_in=("typed", None)), user_message)
             return await arslan._handle_answer(conversation_id, user_message, emit)
         await body(conversation, "Homebrew moved, fix your note", (events if events is not None else []).append)
         return run.requests
@@ -135,15 +136,14 @@ async def test_a_turn_that_keeps_a_shown_learning_in_view_goes_on(turn):
     assert (stored["version"], stored["core"]) == (2, "notes") and len(sent) == 2
 
 
-async def test_remembers_supersede_of_a_shown_learning_waits_and_the_turn_goes_on(turn):
+async def test_remembers_supersede_of_a_note_that_weighs_more_goes_beside_it_and_the_turn_goes_on(turn):
     async with repository() as repo:
         shown = await repo.create(MemoryWrite(content=OLD, kind="experience", scope=GLOBAL), USER)
     sent = await turn(_calls(("remember", {"action": "supersede", "kind": "learning", "content": NEW,
                                            "target_id": f"[{shown['id']} v1]"})))
     async with repository() as repo:
-        waiting = (await repo.db.scalars(select(MemoryProposal.candidate))).all()
-    assert [candidate["content"] for candidate in waiting] == [NEW]
-    assert (await _stored(shown["id"]))["version"] == 1 and len(sent) == 2
+        notes = {entry["content"]: (entry["status"], entry["version"]) for entry in await repo.list_entries()}
+    assert notes == {OLD: ("active", 1), NEW: ("paused", 1)} and len(sent) == 2
 
 
 async def _the_user(change, entry_id):
@@ -237,12 +237,14 @@ async def _stopped(runtime):
         await runtime.check_memory()
 
 
-async def test_the_users_edit_just_before_arslans_own_still_stops_the_task(store):
+async def test_another_conversations_edit_just_before_arslans_own_still_stops_the_task(store):
     """Arslan's edit then replaces a version the task was never shown: nothing it holds moves."""
     note = await _note()
 
     async def body(runtime):
-        await _the_user("edits", note["id"])
+        async with repository() as repo:
+            await repo.revise(note["id"], 1, MemoryWrite(content="Homebrew is not on this Mac", kind="experience",
+                                                         scope=GLOBAL), ARSLAN)
         await _edits(note["id"])
         assert (await _stored(note["id"]))["version"] == 3 and _held(runtime) == {(note["id"], 1)}
         await _stopped(runtime)
@@ -253,8 +255,7 @@ async def test_an_edit_that_waits_for_the_user_moves_nothing_and_their_yes_stops
     note = await _note()
 
     async def body(runtime):
-        untrusted.mark_external()
-        await _edits(note["id"])
+        await _waits(note["id"], NEW)
         assert (await _stored(note["id"]))["version"] == 1 and _held(runtime) == {(note["id"], 1)}
         await runtime.check_memory()                                    # nothing changed: the turn goes on
         async with repository() as repo:
@@ -345,10 +346,17 @@ DATED, DATED_TOO, UNDATED = ("Arslan 0.1.61 needs a restart after an update", "A
 CHOSEN = datetime(2031, 5, 1, tzinfo=UTC)
 
 
-async def _tool(name="memory_note", *, external=False, **args):
-    with pc.bind(_ctx()), _host():
-        if external:
-            untrusted.mark_external()
+async def _waits(entry_id, text):
+    """Arslan's words for a note, waiting for the user's yes."""
+    async with repository() as repo:
+        entry = await repo.get(entry_id)
+        core = ((await repo.db.get(MemoryRevision, entry.current_revision_id)).structured_value or {}).get("core")
+        assert await repo.propose_over(entry_id, entry.version, MemoryWrite(
+            content=text, kind="experience", scope=GLOBAL, core=core), MemoryActor(origin="host"), reason="contradicts")
+
+
+async def _tool(name="memory_note", *, ctx=None, **args):
+    with pc.bind(ctx or _ctx()), _host():
         out = await getattr(memory_tools_v2, {"memory_note": "note", "remember": "remember"}[name])(
             args, ToolCaller(actor="host", spawn_id=None, conversation_id="c1"))
     assert out["ok"], out
@@ -394,8 +402,10 @@ async def _accept(store, entry_id):
 async def test_an_edits_review_date_follows_its_words(store, before, after, dated, waits):
     """Taking effect at once, or by the user's yes to the proposal."""
     entry_id = await _arslans_note(store, before)
-    await _tool(external=waits, action="replace", set="notes", id=entry_id, text=after)
-    if waits:
+    if not waits:
+        await _tool(action="replace", set="notes", id=entry_id, text=after)
+    else:
+        await _waits(entry_id, after)
         old = await _review(store, entry_id)
         assert (old is not None) == (before == DATED) and not _fresh(old)          # nothing changes before the yes
         await _accept(store, entry_id)
@@ -419,9 +429,11 @@ async def test_a_date_the_user_set_stays_through_arslans_edits(store, before, af
         await repo.revise(entry_id, 1, MemoryWrite(content=before, kind="experience", scope=GLOBAL, core="notes",
                                                    review_at=CHOSEN), USER)
     for text in (after, before):
-        await _tool(external=waits, action="replace", set="notes", id=entry_id, text=text)
         if waits:
+            await _waits(entry_id, text)
             await _accept(store, entry_id)
+        else:
+            await _tool(action="replace", set="notes", id=entry_id, text=text)
         assert await _review(store, entry_id) == CHOSEN.replace(tzinfo=None)
 
 
@@ -438,7 +450,7 @@ async def test_a_date_the_user_set_two_weeks_out_is_still_theirs(store):
 
 async def test_the_users_own_words_against_an_older_note_are_not_dated(store):
     from types import SimpleNamespace
-    note = await _note(UNDATED)
+    note = await _note(UNDATED, USER)
     async with repository() as repo:
         await repo.place(SimpleNamespace(id=note["id"], version=1, relation="contradicts"),
                          MemoryWrite(content=DATED, kind="experience", scope=GLOBAL), USER)
@@ -454,22 +466,15 @@ async def test_remembers_supersede_follows_the_same_rule(store, after, dated):
         await db.execute(update(MemoryRevision).values(structured_value={}))        # a learning outside the sets
         await db.commit()
     await _tool("remember", action="supersede", kind="learning", target_id=f"[{entry_id} v1]", content=after)
-    await _accept(store, entry_id)
     date = await _review(store, entry_id)
     assert _fresh(date) if dated else date is None
 
 
-@pytest.mark.parametrize("relation", ["same", "contradicts"])
 @pytest.mark.parametrize("users_date", [False, True])
-async def test_words_that_wait_against_an_older_note_carry_their_date(store, relation, users_date):
-    """MEM1 and its contradictions (`MemoryRepository.place`): the user's yes puts those words on the older note."""
-    from types import SimpleNamespace
-    note = await _note(UNDATED, **({"review_at": CHOSEN} if users_date else {}))
-    async with repository() as repo:
-        out = await repo.place(SimpleNamespace(id=note["id"], version=1, relation=relation),
-                               MemoryWrite(content=DATED, kind="experience", scope=GLOBAL, core="notes"),
-                               MemoryActor(origin="host"))
-        assert out["status"] == "proposed"
+async def test_words_that_wait_against_an_older_note_carry_their_date(store, users_date):
+    """The user's yes puts those words on the older note."""
+    note = await _note(UNDATED, USER, **({"review_at": CHOSEN} if users_date else {}))
+    await _waits(note["id"], DATED)
     await _accept(store, note["id"])
     date = await _review(store, note["id"])
     assert date == CHOSEN.replace(tzinfo=None) if users_date else _fresh(date)
@@ -488,17 +493,15 @@ async def test_the_users_edit_keeps_arslans_date_only_on_arslans_words_and_arsla
         return await _review(store, entry_id)
     assert await edit(1, DATED, review_at=rule.replace(tzinfo=UTC)) == rule
     assert await edit(2, DATED + ", mostly", review_at=rule.replace(tzinfo=UTC)) is None       # their words now
-    await _tool(action="replace", set="notes", id=entry_id, text=UNDATED)
-    assert await _review(store, entry_id) is None
     # a proposal's date, once the user said yes to it: the rule's too
-    await _tool(external=True, action="replace", set="notes", id=entry_id, text=DATED)
+    await _waits(entry_id, DATED)
     await _accept(store, entry_id)
     assert _fresh(await _review(store, entry_id))
     await _tool(action="replace", set="notes", id=entry_id, text=UNDATED)
     assert await _review(store, entry_id) is None
 
 
-@pytest.mark.parametrize("way", ["replace", "replace, waiting", "remove", "supersede", "same", "contradicts"])
+@pytest.mark.parametrize("way", ["replace", "waiting", "remove", "supersede", "contradicts"])
 async def test_arslans_edit_keeps_the_start_and_expiry_of_the_note(store, way):
     """The Memory API sets both (and the v2 migration a start). A lost expiry kept a note the user wanted gone."""
     from types import SimpleNamespace
@@ -506,76 +509,52 @@ async def test_arslans_edit_keeps_the_start_and_expiry_of_the_note(store, way):
     in_view = {} if way == "supersede" else {"core": "notes"}
     async with repository() as repo:
         note = await repo.create(MemoryWrite(content=UNDATED, kind="experience", scope=GLOBAL, valid_from=start,
-                                             expires_at=end, **in_view), USER)
-    waits = way not in ("replace", "remove")
-    if way in ("same", "contradicts"):
+                                             expires_at=end, **in_view), ARSLAN)
+    if way == "contradicts":
         async with repository() as repo:
             await repo.place(SimpleNamespace(id=note["id"], version=1, relation=way),
                              MemoryWrite(content=NEW, kind="experience", scope=GLOBAL, core="notes"),
                              MemoryActor(origin="host"))
     elif way == "supersede":
         await _tool("remember", action="supersede", kind="learning", target_id=f"[{note['id']} v1]", content=NEW)
-    else:
-        await _tool(external=waits, action=way.split(",")[0], set="notes", id=note["id"], text=NEW)
-    if waits:
+    elif way == "waiting":
+        await _waits(note["id"], NEW)
         await _accept(store, note["id"])
+    else:
+        await _tool(action=way, set="notes", id=note["id"], text=NEW)
     async with store() as db:
         entry = await db.get(MemoryEntry, note["id"])
         assert (entry.version, entry.valid_from, entry.expires_at) == (
             2, start.replace(tzinfo=None), end.replace(tzinfo=None))
 
 
-@pytest.mark.parametrize("waits", [False, True])
-async def test_the_users_undated_words_stay_undated_when_arslan_takes_them_out_of_view(store, waits):
+async def test_the_users_undated_words_stay_undated_when_arslan_takes_them_out_of_view(store):
     """They name a version, but the user wrote them: the rule never dated them. Arslan's own new words are dated."""
-    note = await _note(DATED)
+    note = await _note(DATED, USER)
     assert await _review(store, note["id"]) is None
-    await _tool(external=waits, action="remove", set="notes", id=note["id"])
-    if waits:
-        await _accept(store, note["id"])
+    asked = await memory.add_message("talk-task-a", "user", "Remove that note", came_in=("typed", None))
+    await _tool(ctx=_ctx(asked_message_id=asked), action="remove", set="notes", id=note["id"])
     stored = await _stored(note["id"])
     assert (stored["version"], stored["content"], stored["core"], stored["review_at"]) == (2, DATED, None, None)
 
 
 async def _proposed_ago(store, entry_id, past):
-    """As if the waiting proposal, and the entry when it is waiting itself, had been written `past` ago."""
+    """As if the waiting proposal had been written `past` ago."""
     async with store() as db:
         proposal = await db.scalar(select(MemoryProposal).where(MemoryProposal.target_entry_id == entry_id,
                                                                 MemoryProposal.status == "pending"))
         proposal.created_at -= past
-        if proposal.candidate is not None:
-            due = proposal.candidate["review_at"]
-            proposal.candidate = {**proposal.candidate, "review_at": due and (
-                datetime.fromisoformat(due.replace("Z", "+00:00")) - past).isoformat()}
-        else:
-            entry = await db.get(MemoryEntry, entry_id)
-            entry.created_at, entry.review_at = entry.created_at - past, entry.review_at - past
-            for revision in await db.scalars(select(MemoryRevision).where(MemoryRevision.entry_id == entry_id)):
-                revision.created_at -= past
+        due = proposal.candidate["review_at"]
+        proposal.candidate = {**proposal.candidate, "review_at": due and (
+            datetime.fromisoformat(due.replace("Z", "+00:00")) - past).isoformat()}
         await db.commit()
 
 
 @pytest.mark.parametrize("before", [DATED, UNDATED])
-@pytest.mark.parametrize("way", ["replace", "supersede", "same", "contradicts", "add"])
-async def test_a_yes_two_weeks_later_dates_the_words_from_the_yes(store, way, before):
+async def test_a_yes_two_weeks_later_dates_the_words_from_the_yes(store, before):
     """The note is in view after the yes, and Arslan's next edit still reads that date as the rule's."""
-    from types import SimpleNamespace
-    if way == "add":                                            # a new note that waits: the proposal has no candidate
-        entry_id = await _tool(external=True, action="add", set="notes", text=DATED_TOO)
-    else:
-        entry_id = await _arslans_note(store, before)
-    if way == "replace":
-        await _tool(external=True, action="replace", set="notes", id=entry_id, text=DATED_TOO)
-    elif way == "supersede":
-        async with store() as db:
-            await db.execute(update(MemoryRevision).values(structured_value={}))
-            await db.commit()
-        await _tool("remember", action="supersede", kind="learning", target_id=f"[{entry_id} v1]", content=DATED_TOO)
-    elif way != "add":
-        async with repository() as repo:
-            await repo.place(SimpleNamespace(id=entry_id, version=1, relation=way),
-                             MemoryWrite(content=DATED_TOO, kind="experience", scope=GLOBAL, core="notes"),
-                             MemoryActor(origin="host"))
+    entry_id = await _arslans_note(store, before)
+    await _waits(entry_id, DATED_TOO)
     await _proposed_ago(store, entry_id, timedelta(days=VERSION_NOTE_REVIEW_DAYS + 1))
     await _accept(store, entry_id)
     stored = await _stored(entry_id)
@@ -584,14 +563,14 @@ async def test_a_yes_two_weeks_later_dates_the_words_from_the_yes(store, way, be
     async with repository() as repo:
         entry = await repo.get(entry_id)
         await repo.revise(entry_id, entry.version, MemoryWrite(content=NEW, kind="experience", scope=GLOBAL),
-                          MemoryActor(origin="host", auto_activate_own_notes=True))
+                          MemoryActor(origin="host", cloud_memory_default=True))
     assert (await _stored(entry_id))["content"] == NEW and await _review(store, entry_id) is None
 
 
 async def test_a_no_to_a_proposal_doesnt_make_the_users_date_the_rules(store):
     """The user says no and, in the same minute, picks two weeks for the note."""
-    note = await _note(UNDATED)
-    await _tool(external=True, action="replace", set="notes", id=note["id"], text=DATED)
+    note = await _note(UNDATED, USER)
+    await _waits(note["id"], DATED)
     async with store() as db:
         proposal = await db.scalar(select(MemoryProposal))
         proposal.created_at -= timedelta(days=1)
@@ -601,14 +580,14 @@ async def test_a_no_to_a_proposal_doesnt_make_the_users_date_the_rules(store):
         await repo.resolve_proposal(proposal.id, accept=False, actor=USER)
         await repo.revise(note["id"], 1, MemoryWrite(content=UNDATED, kind="experience", scope=GLOBAL, core="notes",
                                                      review_at=chosen), USER)
-    await _tool(action="replace", set="notes", id=note["id"], text=NEW)
+        await repo.revise(note["id"], 2, MemoryWrite(content=NEW, kind="experience", scope=GLOBAL), ARSLAN)
     assert await _review(store, note["id"]) == chosen.replace(tzinfo=None)
 
 
 async def test_the_users_own_proposal_isnt_dated_at_their_yes(store):
     """Its words are theirs, its dates as they were proposed. Two weeks out is still the user's date after that yes."""
     from types import SimpleNamespace
-    note = await _note(UNDATED, expires_at=CHOSEN)
+    note = await _note(UNDATED, USER, expires_at=CHOSEN)
     chosen = datetime.now(UTC) + timedelta(days=VERSION_NOTE_REVIEW_DAYS)
     async with repository() as repo:
         await repo.place(SimpleNamespace(id=note["id"], version=1, relation="same"),
@@ -622,8 +601,8 @@ async def test_the_users_own_proposal_isnt_dated_at_their_yes(store):
 
 async def test_a_proposal_stored_before_proposals_carried_dates_keeps_the_notes_own(store):
     start, end = datetime(2026, 1, 1, tzinfo=UTC), datetime(2032, 1, 1, tzinfo=UTC)
-    note = await _note(UNDATED, valid_from=start, expires_at=end, review_at=CHOSEN)
-    await _tool(external=True, action="replace", set="notes", id=note["id"], text=NEW)
+    note = await _note(UNDATED, USER, valid_from=start, expires_at=end, review_at=CHOSEN)
+    await _waits(note["id"], NEW)
     async with store() as db:
         proposal = await db.scalar(select(MemoryProposal))
         proposal.candidate = {key: value for key, value in proposal.candidate.items()

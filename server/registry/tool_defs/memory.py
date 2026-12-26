@@ -6,8 +6,7 @@ _SENSITIVE_FLAG = {"type": "boolean", "description": "true if private"}
 
 MEMORY = (
     Tool("recall",
-         "Search the user's memory, notes and materials for relevant "
-         "context before answering.",
+         "Search the user's memory, notes and materials first.",
          {"type": "object",
           "properties": {"query": {"type": "string"},
                          "kind": {"type": "string",
@@ -18,7 +17,9 @@ MEMORY = (
          # #1117: the one note that a write may wait (the answer says only "recorded"), within main's length (K7).
          # beta.4 (toolcall): the table offers only what memory_tools_v2.remember accepts (run 914 step 45 sent
          # kind "note" with supersede and was refused); deleting or marking stale is the user's, in Memory.
-         "Keep a fact/learning/preference (may wait in To sort). target_id: [<id> vN]. Pasted list: import_memories.",
+         # v0.1.69: what they say of themselves unasked has one writer, the reading after the turn.
+         "Keep what the user asks, or a learning (may wait in To sort); the rest is read later. "
+         "target_id: [<id> vN]. Pasted list: import_memories.",
          {"type": "object",
           "properties": {
               "kind": {"type": "string",
@@ -46,7 +47,8 @@ MEMORY = (
          traits=Traits(effect="external_write", parallel=False, outside="fetched", saves=False)),
     Tool("memory_note",
          "Edit the two memory sets that are always in view, by entry id. set \"about_you\": "
-         "lasting facts and preferences about the user; set \"notes\": what you learned about this "
+         "lasting facts and preferences the user asks you to keep, change or drop (what else they say of themselves "
+         "is read after the turn, not stored here); set \"notes\": what you learned about this "
          "Mac and setup (paths, tools, quirks). args: {action: add|replace|remove, set, id?, text?, "
          "sensitive?}. Keep entries short. Add sensitive: true for anything private (health, beliefs, "
          "relationships, money); the user is asked first. A recorded entry may wait for the user in "

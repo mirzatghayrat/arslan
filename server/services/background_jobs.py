@@ -662,8 +662,7 @@ async def _execute(job: Job) -> tuple[str, str, str | None]:
     async with db_session.AsyncSessionLocal() as db:
         tier = await settings_service.background_job_budget(db)
     ctx = await task_context.load(job.conversation_id, user_message=job.goal)
-    ctx = replace(ctx, task_id=job.job_id, run_id=f"job-{job.job_id}", explicit_save_digest=None,
-                  explicit_save_ref=None, allow_global_save=False)    # SUB5c: `sub_folder` kept from the load
+    ctx = replace(ctx, task_id=job.job_id, run_id=f"job-{job.job_id}")    # SUB5c: `sub_folder` kept from the load
     # SUB3: a sub-session's cards are asked in its parent's conversation, and answered for the sub-session.
     confirmations = approvals.JobConfirmations(job.conversation_id, job_id=job.job_id,
                                                **({"ask_in": job.parent_id} if job.parent_id else {}))

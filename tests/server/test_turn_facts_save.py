@@ -143,6 +143,7 @@ def test_the_wire_frame_keeps_what_undo_needs():
 
 NOTICED = pc.TaskMemoryContext(task_id="task-a", run_id="run-a", conversation_id="c-a", model_is_local=True,
                                auto_activate_noticed=True)
+ASKS_FIRST = dataclasses.replace(NOTICED, auto_activate_noticed=False)          # "Remember me" is off: a card for each
 MONDAY, TUESDAY = "The weekly meeting is on Monday at 10", "The weekly meeting is on Tuesday at 10"
 CHANGED = [
     (MONDAY, TUESDAY),
@@ -167,10 +168,18 @@ async def _cards(db):
 
 
 @pytest.mark.parametrize(("old", "new"), BOTH_WAYS)
-async def test_a_noticed_correction_waits_against_the_older_note(active_memory, judge, old, new):  # noqa: F811
+async def test_a_noticed_correction_takes_the_older_notes_place(active_memory, judge, old, new):  # noqa: F811
     judge.answers.update({"memory.same": False, "memory.contradicts": True})
     [first] = await _notice(old)
     [said] = await _notice(new)
+    assert (said.status, said.replaced, said.content, said.entry_id, said.version) == ("active", True, new, first.entry_id, 2)
+    assert await _cards(active_memory) == [] and await active_contents() == [new]
+
+
+async def test_with_remember_me_off_a_correction_waits_against_the_older_note(active_memory, judge):  # noqa: F811
+    judge.answers.update({"memory.same": False, "memory.contradicts": True})
+    (old, new), [first] = (MONDAY, TUESDAY), await _notice(MONDAY)
+    [said] = await _notice(new, ctx=ASKS_FIRST)
     assert (said.status, said.reason, said.content, said.entry_id) == ("proposed", "contradicts", new, first.entry_id)
     assert await _cards(active_memory) == [(first.entry_id, "contradicts", new)]
     assert await active_contents() == [old]                    # the older note is used until the user answers
@@ -210,14 +219,14 @@ async def test_a_waiting_correction_noticed_again_makes_no_second_card(active_me
     asked = []
     judge.answers.update({"memory.same": False, "memory.contradicts": lambda state: asked.append(state) or True})
     [first] = await _notice(MONDAY)
-    assert [len(await _notice(TUESDAY)) for _ in range(3)] == [1, 0, 0]
+    assert [len(await _notice(TUESDAY, ctx=ASKS_FIRST)) for _ in range(3)] == [1, 0, 0]
     assert await _notice(f"{TUESDAY}.") == []
     assert len(await _cards(active_memory)) == 1 and len(asked) == 1             # nor a judge call for each turn
     # The note was edited since: that card can no longer be accepted, so the correction waits against the new version.
     async with repository() as repo:
         await repo.revise(first.entry_id, first.version, MemoryWrite(content=f"{MONDAY} sharp", scope=MemoryScope(
             kind="global")), MemoryActor(origin="user"))
-    [said] = await _notice(TUESDAY)
+    [said] = await _notice(TUESDAY, ctx=ASKS_FIRST)
     assert (said.status, said.version) == ("proposed", first.version + 1)
 
 
@@ -232,16 +241,16 @@ async def test_a_no_to_a_correction_holds_for_those_words_against_that_note(acti
                           "memory.contradicts": lambda state: asked.append(state["candidate"]) or True})
     wednesday = "The weekly meeting is on Wednesday at 10"
     [first] = await _notice(MONDAY)
-    [said] = await _notice(TUESDAY)
+    [said] = await _notice(TUESDAY, ctx=ASKS_FIRST)
     await _say_no(said)
     assert await _notice(TUESDAY) == await _notice(f" {TUESDAY.lower()}.") == []       # noticed on the next two turns
     assert await _cards(active_memory) == [] and asked == [TUESDAY]
-    [other] = await _notice(TUESDAY, wednesday)                                        # another correction is asked about
+    [other] = await _notice(TUESDAY, wednesday, ctx=ASKS_FIRST)                                        # another correction is asked about
     assert (other.reason, other.content) == ("contradicts", wednesday) and asked == [TUESDAY, wednesday]
     async with repository() as repo:
         await repo.revise(first.entry_id, first.version, MemoryWrite(content=f"{MONDAY} sharp", scope=MemoryScope(
             kind="global")), MemoryActor(origin="user"))
-    [again] = await _notice(TUESDAY)                                                   # the note is another one now
+    [again] = await _notice(TUESDAY, ctx=ASKS_FIRST)                                                   # the note is another one now
     assert (again.status, again.version) == ("proposed", first.version + 1)
 
 
@@ -251,7 +260,7 @@ async def test_two_corrections_refused_stay_refused_together(active_memory, judg
     wednesday = "The weekly meeting is on Wednesday at 10"
     await _notice(MONDAY)
     for refused in (f"{TUESDAY}.", wednesday):
-        [said] = await _notice(refused)
+        [said] = await _notice(refused, ctx=ASKS_FIRST)
         await _say_no(said)
     assert await _notice(TUESDAY, wednesday) == [] and await _cards(active_memory) == []
 
@@ -264,7 +273,7 @@ async def test_a_no_to_what_a_tool_wrote_does_not_silence_the_users_words(active
             kind="global")), MemoryActor(origin="host"), reason="contradicts")
         await repo.resolve_proposal(card["proposal_id"], accept=False, actor=MemoryActor(origin="user"))
     [said] = await _notice(TUESDAY)
-    assert (said.reason, said.content) == ("contradicts", TUESDAY)
+    assert (said.replaced, said.content) == (True, TUESDAY)
 
 
 async def _project(db):
@@ -279,7 +288,7 @@ async def test_a_correction_in_one_scope_stops_nothing_in_another(active_memory,
     judge.answers.update({"memory.same": False, "memory.contradicts": True})
     project = await _project(active_memory)
     await _notice(MONDAY)
-    [said] = await _notice(TUESDAY)
+    [said] = await _notice(TUESDAY, ctx=ASKS_FIRST)
     if answered:
         await _say_no(said)
     [there] = await _notice(TUESDAY, ctx=project)
@@ -289,7 +298,7 @@ async def test_a_correction_in_one_scope_stops_nothing_in_another(active_memory,
 async def test_a_correction_of_a_note_that_is_no_longer_live_stops_nothing(active_memory, judge):  # noqa: F811
     judge.answers.update({"memory.same": False, "memory.contradicts": True})
     [first] = await _notice(MONDAY)
-    await _notice(TUESDAY)
+    await _notice(TUESDAY, ctx=ASKS_FIRST)
     async with active_memory() as db:                          # set aside with its version unchanged
         (await db.get(MemoryEntry, first.entry_id)).status = "quarantined"
         await db.commit()
@@ -374,8 +383,8 @@ async def test_a_correction_noticed_in_a_turn_that_asks_to_remember_is_judged(ac
     assert first.status == ("active" if in_use else "proposed")
     [said] = await _notice(TUESDAY, ctx=dataclasses.replace(NOTICED, explicit_save_ref="message:7",
                                                             explicit_save_digest="d" * 64))
-    # A waiting note takes no proposal against it: the correction is stored, with Undo.
-    assert (said.status, said.content) == ("proposed" if in_use else "active", TUESDAY)
+    # Only a note in use is replaced: beside a waiting one the correction is stored as a new note.
+    assert (said.status, said.content, said.replaced) == ("active", TUESDAY, in_use)
 
 
 async def test_a_near_equal_text_is_only_skipped_where_the_judge_may_not_be_asked(active_memory, judge):  # noqa: F811
@@ -396,7 +405,7 @@ async def test_what_a_no_keeps_is_a_digest_and_goes_with_the_note(active_memory,
     judge.answers.update({"memory.same": False, "memory.contradicts": True})
     ctx = dataclasses.replace(NOTICED, source_message_id=77)
     [first] = await _notice(MONDAY, ctx=ctx)
-    [said] = await _notice(TUESDAY)
+    [said] = await _notice(TUESDAY, ctx=ASKS_FIRST)
     await _say_no(said)
 
     async def row():

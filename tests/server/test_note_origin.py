@@ -23,7 +23,7 @@ from server.services.task_context import explicit_save_digest
 ARCHIVE = Path(__file__).parent / "fixtures" / "store_v0_1_67.zip"
 USER = MemoryActor(origin="user")
 NOTICED = MemoryActor(origin="extractor", auto_activate_noticed=True)
-HOST = MemoryActor(origin="host", user_present=True, conversation_clean=True)
+HOST = MemoryActor(origin="host", asked=True)
 AWAY = MemoryActor(origin="host")                            # a preference of its own waits
 TEXT = "Prefers oat milk"
 
@@ -56,7 +56,7 @@ async def _origin(entry) -> str | None:
 async def _asked(text) -> MemoryActor:
     """The user asks for these very words in a message, as `remember` gets it."""
     said = f"Remember that {text}"
-    message = await memory.add_message("c-1", "user", said)
+    message = await memory.add_message("c-1", "user", said, came_in=("typed", None))
     return MemoryActor(origin="host", conversation_id="c-1", source_message_id=message, asked_message_id=message,
                        explicit_save_ref=f"message:{message}", explicit_save_digest=explicit_save_digest(said),
                        allow_global_save=True)
@@ -80,7 +80,7 @@ async def test_words_the_user_asked_to_keep_are_theirs_and_arslans_wording_of_th
 
 async def test_a_yes_to_other_punctuation_keeps_whose_the_words_are(execution_db):
     typed = await _create(USER)
-    proposed = await _revise(typed, "prefers  oat milk.", HOST)
+    proposed = await _revise(typed, "prefers  oat milk.", AWAY)
     assert proposed["proposal_id"] and await _origin(await _accept(proposed)) == "owner"
     written = await _create(HOST, "Drinks coffee")
     proposed = await _revise(written, "Drinks coffee!", dataclasses.replace(NOTICED, auto_activate_noticed=False))
@@ -98,7 +98,7 @@ async def test_a_note_brought_back_by_the_users_own_entry_is_theirs(execution_db
 async def test_a_yes_makes_nobodys_words_the_users(execution_db):
     assert await _origin(await _accept(await _create(AWAY))) == "arslan"
     typed = await _create(USER, "Drinks coffee")
-    proposed = await _revise(typed, "Drinks coffee, says a page", HOST)
+    proposed = await _revise(typed, "Drinks coffee, says a page", AWAY)
     assert await _origin(await _accept(proposed)) == "arslan"
     june = "The salary is due in June"
     proposed = await _revise(await _create(HOST, "Drinks tea"), june, await _asked(june))
@@ -137,7 +137,7 @@ async def test_the_very_words_of_arslans_note_asked_for_by_the_user_become_their
         return True
     async with repository() as repo:
         again = await repo.create(_write(), actor, **({} if shows is None else {"shows": answer, "known": known}))
-    assert again["id"] == made["id"] and again["version"] == 1 and await _origin(made) == "owner"
+    assert again["id"] == made["id"] and again["version"] == 2 and await _origin(made) == "owner"
 
 
 async def test_the_same_words_again_by_arslan_change_nothing(execution_db):

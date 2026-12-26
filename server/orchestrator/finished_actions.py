@@ -43,7 +43,8 @@ async def _read_trace(state: TurnState) -> list[tuple[str, str]]:
     new, state.finished_seen = state.tool_trace[state.finished_seen:], len(state.tool_trace)
     for step in new:
         tool, args = str(step.get("tool")), step.get("args") or {}
-        if (step.get("result") or {}).get("ok") is not True or tool in _LOOKS_ONLY | _ASKS_ONLY:
+        result = step.get("result") or {}
+        if result.get("ok") is not True or False in (result.get("stored"), result.get("changed")) or tool in _LOOKS_ONLY | _ASKS_ONLY:
             continue
         try:
             effect = await task_service.effect_of(tool, args)

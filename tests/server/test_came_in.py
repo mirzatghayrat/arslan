@@ -3,7 +3,7 @@ known; with "mixed", where the text that isn't his is (`pasted_at`).
 
 The client reports both with the message (a `user_message` frame) and they are stored with the message whatever
 way the message takes to the store. Rows from before it, clients that send nothing and text that isn't the user's stay
-NULL. Nothing decides anything by it yet."""
+NULL. What reads it: services/whose_words.py (test_whose_words.py)."""
 import asyncio
 import json
 import sqlite3

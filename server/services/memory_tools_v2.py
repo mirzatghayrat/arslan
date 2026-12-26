@@ -7,46 +7,143 @@ from datetime import datetime
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
 
-from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite
+from arslan.companion.memory import MemoryError, MemoryScope, MemoryWrite, decide_write, same_but_punctuation
+from server.db import session as db_session
 from server.db.companion_models import MemorySource
 from server.db.models import MemoryEntry, MemoryRevision
 from server.services import personal_context as pc
-from server.services.memory_repository import repository
+from server.services.memory_repository import (
+    ARSLAN,
+    KEPT,
+    OUTSIDE,
+    OWNER,
+    READ,
+    MemoryRepository,
+    level,
+    repository,
+)
 
 logger = logging.getLogger(__name__)
 
 
-async def _about_you(actor, ctx):
-    """INB2: the turn's own state for a new "about you" entry: the user present (the allowlist,
-    server/services/presence.py) and the whole conversation clean: everything this turn took in is on the
-    user's allowlist (untrusted.known_local: nothing attached, no project knowledge, only known-local tools;
-    #475 F2), and every other run of the conversation recorded the same (`runs.read_outside`; no record,
-    NULL, counts as off it: older runs, a crashed one, a job still running). Off the list too: a turn with a
-    note or practice in view that came from a run off it, or with the project card (#475 H1/H2)."""
-    from sqlalchemy import or_
-
-    from server.db import session as db_session
-    from server.db.models import Run
-    from server.orchestrator import run_trace, untrusted
-    from server.services import presence
-    # This turn and every earlier turn of this run (#475 review, F5); with no conversation whose other runs can
-    # be checked, nothing is known to be clean (F7).
-    clean = untrusted.known_local() and run_trace.outside() is not True and bool(ctx.conversation_id)
-    if clean:
-        async with db_session.AsyncSessionLocal() as db:
-            query = select(Run.id).where(Run.conversation_id == ctx.conversation_id,
-                                         or_(Run.read_outside.is_(None), Run.read_outside.is_(True)))
-            if ctx.source_run_id is not None:
-                query = query.where(Run.id != ctx.source_run_id)
-            clean = (await db.execute(query.limit(1))).first() is None
-    return replace(actor, user_present=presence.present(), conversation_clean=clean)
+#: The answer to a note about the user that they didn't ask for: neither an error nor a success.
+NOT_STORED = {"ok": True, "stored": False, "note": (
+    "This call stored nothing, and nothing went wrong: don't tell the user it was saved, or that it failed. What they "
+    "say about themselves is read from their own words after the turn. Something you found out yourself goes in "
+    "memory_note's notes, or here as a learning.")}
 
 
-# #475 H1 (the user, 2026-10-29): entries that took effect as the user's words or choice, or as an "about you"
-# entry from a clean conversation. Every other entry in a turn's context (Arslan's notes, and any kind added
-# later) is traced back to the run that wrote it.
-USER_KINDS = frozenset({"user_form", "explicit_user_request", "legacy_user_edit", "legacy_manual", "auto_noticed",
-                        "arslan_about_you"})
+async def _writer(repo, actor, content: str, kind: str, ctx, edits: str | None = None):
+    """The writer of a tool's note by the user's own words; None when the tool stores nothing
+    (docs/specs/2026-12-22-saving-notes.md, section 9). What the user says of themselves has one writer, the reading after
+    the turn: a note about them is a tool's only when they ask for it. Asked for, it is theirs or their paste's (KEPT;
+    with more than that in view READ, for up to half of its words may come from there). What Arslan found out itself takes
+    effect, and is READ when others' text was in view (`_others`). So is what they asked for in other words. Only for a
+    paste's own words the paste itself doesn't count."""
+    by = await repo.whose(content, actor, edits)
+    if by is None and kind == "preference":
+        return None
+    if by == OWNER:
+        origin = None
+    elif await _others(repo, ctx, pastes=by != KEPT):
+        origin = READ
+    else:
+        origin = KEPT if by == KEPT else None
+    return replace(actor, words_from=origin, asked=by is not None)
+
+
+async def _others(repo, ctx, *, pastes: bool = True) -> bool:
+    from server.orchestrator import untrusted
+    return await repo.others_in_view(ctx.conversation_id, now=untrusted.others_in_view(), run=ctx.source_run_id, pastes=pastes)
+
+
+def _apart(actor, result: dict | None = None, place: str | None = None) -> dict:
+    """For the chat line of a note they asked for that is in no turn's view by itself: how it gets there. Also one that was
+    to go to the set `place` and is in none, because it took the place of a marked one."""
+    left = place and result and result.get("status") == "active" and not result.get("core")
+    return {"out_of_view": True} if actor.asked and (actor.words_from in OUTSIDE or left) else {}
+
+
+async def _new(actor, content: str, kind: str, ctx):
+    async with db_session.AsyncSessionLocal() as db:            # it only reads: nothing to commit, or to fail at that
+        return await _writer(MemoryRepository(db), actor, content, kind, ctx)
+
+
+def _set_for(actor, member: str) -> str | None:
+    """The always-in-view set a tool's note goes to. None, so found by relevance alone, for one that holds others' words
+    or was written with them in view: from the set it would stand in every turn, and each would count as one with others'
+    text in view. The user can put it there on the Memory page."""
+    return None if actor.words_from in OUTSIDE else member
+
+
+#: The answers to taking out, or changing, a note that isn't this turn's to change.
+NOT_REMOVED = {"ok": True, "changed": False, "note": (
+    "This call changed nothing: with text in view that isn't the user's, no call takes a note out. Their own words are "
+    "read when your turn ends, and if a note was taken out, a line under your reply says which. Don't tell the user it was "
+    "removed; they can also take it out in Memory.")}
+NOT_CHANGED = {"ok": True, "changed": False, "note": (
+    "This call changed nothing: with text in view that isn't the user's, a note of theirs changes only by their own words. "
+    "Those are read when your turn ends, and a line under your reply says what changed. Don't tell the user it was changed, "
+    "nor that it can't be.")}
+
+
+def _was_shown(entry, revision) -> None:
+    pc.show_in_turn([pc.shown(entry, revision)])
+
+
+async def _edit(repo, ctx, actor, entry, version: int, write, gone: bool = False) -> dict | None:
+    """A note changed, or taken out of its set (`gone`). Unasked, by its weight (`memory_repository.level`): the same or
+    less goes for the newer words, as a version the user can undo; more keeps its own, and the new note is stored beside
+    it, out of effect. Asked for in words they typed, it is their edit when no word came from elsewhere (`his_edit`);
+    else it goes by its weight too, but beside a heavier one it is in effect. None: nothing stored.
+    Which note it is, the call says, and a text in view may have told it which, and what to leave out. So with others' text
+    in view (`_others`) no call changes a heavier note, asked for or not: the reading after the turn finds in the user's
+    own words what they changed (`turn_facts.save_facts`). Nor does one take out any note: no line would say so."""
+    if entry.status == "deleted" or entry.version != version:
+        raise MemoryError("memory_deleted" if entry.status == "deleted" else "memory_version_conflict")
+    revision = await repo.db.get(MemoryRevision, entry.current_revision_id)
+    _was_shown(entry, revision)                                         # who changes a note was
+    others = await _others(repo, ctx)
+    gone = gone or others and same_but_punctuation(write.content, revision.content or "")       # nothing but its set would go
+    actor = await _writer(repo, actor, "" if gone else write.content, entry.kind, ctx, revision.content or "")
+    if actor is None:
+        return dict(NOT_REMOVED) if gone else None
+    heavier = level(actor.words_from or ARSLAN) < await repo.weight(revision, actor.asked and not others)
+    if others and (heavier or gone):
+        return dict(NOT_REMOVED if gone else NOT_CHANGED)
+    actor, whose = replace(actor, explicit_save_ref=None, allow_global_save=False), None
+    if actor.asked and not others and not gone:
+        whose = await repo.his_edit(write.content, actor, revision)
+        if whose is not None:
+            actor = replace(actor, words_from=whose if whose in OUTSIDE else None)
+    # In no set, and silent about it: one that says these words already keeps its own.
+    apart = MemoryWrite.model_validate(write.model_dump(exclude={"core"}, exclude_unset=True))
+    if whose is not None or actor.asked and gone or not heavier:
+        # A change of a lighter note goes against heavier ones as a new note would, and is stored beside them then. No other
+        # note is changed for it.
+        flagged = {"sensitive": write.sensitivity != "normal"}
+        match = None if gone or whose == OWNER else await _same_meaning(
+            write.content, entry.kind, write.scope, None, flagged, ctx, actor, entry.id)
+        above = match and await repo.db.get(MemoryEntry, match.id)
+        if above and await repo.outweighs(above, apart, actor) and (
+                placed := await repo.place(match, apart, actor, **_seen(repo, ctx))) is not None:
+            return placed | _apart(actor)
+        stays = whose in OUTSIDE and await repo.weight(revision, False) == level(OWNER)
+        result = await repo.revise(entry.id, version, write, actor, shows=_seen(repo, ctx)["shows"], replaces=not gone,
+                                   stays=stays, **({"origin": whose} if whose else {}))
+        held = None if gone else (revision.structured_value or {}).get("core")
+        return result | ({} if stays else _apart(actor, result, held))
+    if gone:
+        return dict(NOT_REMOVED)
+    return {**await repo.create(apart, actor, **_seen(repo, ctx),
+                                against=None if actor.asked else {"id": entry.id, "words": entry.normalized_hash}),
+            "beside": entry.id, "both": actor.asked, **_apart(actor)}
+
+
+# #475 H1 (the user, 2026-10-29): entries that took effect as the user's words or choice. Every other entry in a turn's
+# context (Arslan's notes, one the user asked for in Arslan's words, and any kind added later) is traced back to the run
+# that wrote it. So is one whose words aren't theirs, though they asked for it (v0.1.69, `OUTSIDE`).
+USER_KINDS = frozenset({"user_form", "explicit_user_request", "legacy_user_edit", "legacy_manual", "auto_noticed"})
 
 
 async def from_off_the_list(used) -> bool:
@@ -63,11 +160,11 @@ async def from_off_the_list(used) -> bool:
         return False
     async with db_session.AsyncSessionLocal() as db:
         rows = (await db.execute(select(MemoryEntry.id, MemoryEntry.confirmation_kind, MemoryRevision.id,
-                                        MemoryRevision.version).join(
+                                        MemoryRevision.version, MemoryRevision.origin).join(
             MemoryRevision, MemoryRevision.entry_id == MemoryEntry.id).where(
             MemoryEntry.id.in_({entry for entry, _ in shown})))).all()
-        traced = {revision for entry, kind, revision, version in rows
-                  if (entry, version) in shown and kind not in USER_KINDS}
+        traced = {revision for entry, kind, revision, version, origin in rows
+                  if (entry, version) in shown and (kind not in USER_KINDS or origin in OUTSIDE)}
         if not traced:
             return False
         sources = (await db.scalars(select(MemorySource).where(MemorySource.revision_id.in_(traced)))).all()
@@ -89,11 +186,29 @@ def _flagged(args, sensitivity: str = "normal") -> str:
     return "sensitive" if args.get("sensitive") and sensitivity in ("normal", "unknown") else sensitivity
 
 
-async def _same_meaning(content: str, kind: str, scope, core, args, ctx):
-    """MEM1: the entry this new one would repeat in other words (memory_merge), or None."""
+async def _same_meaning(content: str, kind: str, scope, core, args, ctx, actor, edits: str | None = None):
+    """MEM1: the entry this new one, or the new text of `edits`, would repeat in other words, or contradicts (memory_merge),
+    or None. What the user asks for takes effect without an answer too."""
     from server.services import memory_merge
-    return await memory_merge.same_meaning(content, ctx=ctx, kind=kind, scope=scope, core=core,
-                                           sensitive=_flagged(args) != "normal")
+    try:
+        decision = decide_write(MemoryWrite(content=content, kind=kind, scope=scope, sensitivity=_flagged(args)), actor)
+    except (MemoryError, ValueError):
+        return None                                                     # refused where it is stored
+    match = await memory_merge.same_meaning(content, ctx=ctx, kind=kind, scope=scope, core=core,
+                                            sensitive=_flagged(args) != "normal", weighs=level(actor.words_from or ARSLAN),
+                                            edits=edits, same=decision.confirmation_kind != "explicit_user_request")
+    return None if match is not None and match.relation == "unanswered" and actor.asked else match
+
+
+async def _is_new(ctx, actor, content: str, target) -> bool:
+    """A change of a note, where the user asked to remember this and for no change of that one: a new note then, whatever
+    note the call names. What it replaces is the judge's to find (`_same_meaning`) and its weight's to say (`place`)."""
+    async with db_session.AsyncSessionLocal() as db:
+        repo, target = MemoryRepository(db), _target(target)[0] if isinstance(target, str) else None
+        shown = await _shows(repo, ctx, target)
+        note = await repo.db.scalar(select(MemoryRevision.content).join(
+            MemoryEntry, MemoryEntry.current_revision_id == MemoryRevision.id).where(MemoryEntry.id == target)) if shown else ""
+        return await repo.only_remembers(content, note or "", actor)
 
 
 def _tell_the_window(ctx, result: dict) -> None:
@@ -104,12 +219,13 @@ def _tell_the_window(ctx, result: dict) -> None:
     from server.services import run_registry
     if not ctx.conversation_id or not result.get("ok") or not result.get("id"):
         return
-    if result.get("status") not in ("active", "proposed"):
-        return          # #475 recheck, G2: it landed on a paused or quarantined entry: nothing was remembered
+    if result.get("status") not in ("active", "proposed") or result.get("deduplicated"):
+        return          # #475 recheck, G2: it landed on a paused or quarantined entry, or one there already: nothing new
     waiting = result.get("status") == "proposed"
     frame = {"type": "memory_proposed" if waiting else "fact_saved", "content": result.get("content"),
              "sensitive": result.get("sensitivity", "normal") != "normal",
-             "entry_id": result.get("id"), "version": result.get("version")}
+             "entry_id": result.get("id"), "version": result.get("version"),
+             **{name: True for name in ("replaced", "out_of_view") if result.get(name)}}
     if waiting:
         frame |= {"proposal_id": result.get("proposal_id"), "reason": result.get("reason"),
                   "waits_because": result.get("waits_because")}
@@ -135,6 +251,7 @@ async def _context(caller):
 
 
 async def recall(args, caller):
+    from server.orchestrator import untrusted
     ctx = await _context(caller)
     if ctx is None:
         return {"ok": True, "hits": [], "reason": "memory_context_unavailable"}
@@ -151,6 +268,8 @@ async def recall(args, caller):
     if args.get("kind") != "material":
         if result.text:
             hits.append({"kind": "memory", "content": result.text})
+            if result.others:
+                untrusted.mark_others()
         try:
             with pc.bind(ctx):
                 await pc.record(result, block=False)
@@ -164,6 +283,8 @@ async def recall(args, caller):
             materials = await knowledge.retrieve_scoped(query, spawn_id=caller.spawn_id, record_usage=False, asked_for=True)
             missed = not materials and await knowledge.has_materials()
         hits.extend({"kind": "material", "content": content, "source": source} for source, content in materials)
+        if materials:
+            untrusted.mark_others()
         if missed:
             return {"ok": True, "hits": hits, "note": NO_MATERIAL}
     return {"ok": True, "hits": hits}
@@ -192,8 +313,7 @@ def _target(raw: str) -> tuple[str, int | None]:
 
 
 def _own_edits(ctx, edits) -> None:
-    """Once they are committed: the running task's own edits, told to that task alone (as `pc.record` registers).
-    memory_note's only: what `remember` writes over an entry a turn was shown always waits for the user."""
+    """Once they are committed: the running task's own edits, told to that task alone (as `pc.record` registers)."""
     from server.services import task_service
     runtime = task_service.current()
     if runtime is not None and runtime.task_id == ctx.task_id:
@@ -230,11 +350,12 @@ async def remember(args, caller):
     actor = replace(ctx.actor("host"), tool="remember")
     scope = MemoryScope(kind="project", id=ctx.project_id) if ctx.project_id else MemoryScope(kind="global")
     kind = "experience" if args.get("kind") == "learning" else "preference"
-    if action == "append" and caller.actor == "host" and kind == "preference":
-        actor = await _about_you(actor, ctx)                  # INB2: a new "about you" entry only
     content = untrusted.clean_body(args.get("content"), shown_only=True)     # here: a click, a paste, any client
-    match = await _same_meaning(content, kind, scope, None, args, ctx) if action == "append" else None
-    write = None
+    if action == "supersede" and await _is_new(ctx, actor, content, args.get("target_id")):
+        action = "append"
+    if action == "append" and (actor := await _new(actor, content, kind, ctx)) is None:
+        return dict(NOT_STORED)
+    match = await _same_meaning(content, kind, scope, None, args, ctx, actor) if action == "append" else None
     try:
         async with repository() as repo:
             if action == "append":
@@ -242,9 +363,9 @@ async def remember(args, caller):
                 # MEM1 lands only on an entry the model may see or already holds (I2); any other match binds the
                 # write's restrictions instead (I1).
                 lands = match is not None and await _lands(repo, ctx, match.id)
-                result = (await repo.place(match, write, actor) if lands else None) \
-                    or await repo.create(write, actor, shows=lambda entry_id: _shows(repo, ctx, entry_id),
-                                         known=lambda entry_id: _known(repo, ctx, entry_id),
+                seen = _seen(repo, ctx)
+                result = (await repo.place(match, write, actor, **seen) if lands else None) \
+                    or await repo.create(write, actor, **seen,
                                          also=(match.id,) if match and not lands else ())
             else:
                 # v0.1.66 (memory merge, 0104): the entry id the memory block shows (`[<id> vN]`), as memory_note takes
@@ -271,28 +392,26 @@ async def remember(args, caller):
                 if not isinstance(expected, int) or isinstance(expected, bool):
                     return {"ok": False, "code": "memory_version_required"}
                 revision = await repo.db.get(MemoryRevision, entry.current_revision_id)
-                # A model's supersede is an edit proposal, even when a previous
-                # explicit save request exists. Replacing confirmed text needs UI
-                # review of the exact old/new versions.
-                result = await repo.revise(entry.id, expected, MemoryWrite(
+                result = await _edit(repo, ctx, actor, entry, expected, MemoryWrite(
                     content=content, kind=entry.kind, scope=scope,
                     sensitivity=_flagged(args, entry.sensitivity), use_policy=entry.use_policy,
                     topic=(revision.structured_value or {}).get("topic"),
-                ), replace(actor, explicit_save_ref=None, allow_global_save=False),
-                    shows=lambda entry_id: _shows(repo, ctx, entry_id))
+                ))
+                if result is None or result.get("changed") is False:
+                    return result or dict(NOT_STORED)
             # The window's chat line reads the whole result (its words, sensitivity, proposal); the model is answered
             # only that its write was recorded (`_answer`).
-            out = _answer(result)
+            told, beside = await _both(repo, ctx, result)
+            out = _answer(result) | told
             # B7 (#1056): it landed on an existing entry this context may show: receipted by id. One it may not show is
             # never cited, so no receipt holds a hidden entry at its stored version (review of #1064).
             cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])
-        if cite:            # after the write commits: the receipt's own session must not wait on this one's lock
-            await pc.record_returned(ctx, [result])
-        window = {"ok": True, **result}
+        _own_edits(ctx, repo.edits)
+        if cite or beside:  # after the write commits: the receipt's own session must not wait on this one's lock
+            await pc.record_returned(ctx, [result, *beside] if cite else beside)
         # MEM1: a refresh is not a new memory; a proposal a merge made or joined is announced (②Main's L2).
-        if action == "append" and kind == "preference" and caller.actor == "host" and (
-                not result.get("merged") or result.get("proposal_id")):
-            _tell_the_window(ctx, window)
+        if not result.get("merged") or result.get("proposal_id"):
+            _tell_the_window(ctx, {"ok": True, **result, **_apart(actor)})
         return out
     except MemoryError as exc:
         return _refused(exc)
@@ -300,11 +419,15 @@ async def remember(args, caller):
         return {"ok": False, "code": "invalid_memory_input"}
 
 
+#: How a listing says where a note's words come from.
+_TOLD = {KEPT: "pasted_by_the_user", READ: "written_with_others_text_in_view"}
+_CHOSEN = "put_in_view_by_the_user"
 NOTE_SETS = {"about_you": ("preference", pc.CORE_ABOUT_YOU_CHARS), "notes": ("experience", pc.CORE_NOTES_CHARS)}
 
 
 async def _listed(ctx, listing: dict, answer: dict) -> dict:
     """An answer that lists a set's entries, word for word: receipted (B7), like any memory the model is shown."""
+    pc.show_in_turn(pc.Shown(KEPT, row["text"], None) for row in listing["entries"] if row.get(_TOLD[KEPT]) and not row.get(_CHOSEN))
     await pc.record_returned(ctx, listing["entries"])
     return {**answer, **listing}
 
@@ -320,7 +443,9 @@ async def _note_set(repo, owner_id: str, member: str) -> list[dict]:
             ).order_by(MemoryEntry.updated_at.desc()))).all()
     return [{"id": entry.id, "version": entry.version, "status": entry.status,
              "text": " ".join((revision.content or "").split()),
-             "sensitivity": entry.sensitivity, "use_policy": entry.use_policy}
+             "sensitivity": entry.sensitivity, "use_policy": entry.use_policy,
+             **({_TOLD[revision.origin]: True} if revision.origin in _TOLD else {}),
+             **({_CHOSEN: True} if pc.approved(entry, revision.origin) else {})}
             for entry, revision in rows if (revision.structured_value or {}).get("core") == member]
 
 
@@ -335,7 +460,8 @@ async def _listing(repo, ctx, member: str, cap: int, current: list[dict]) -> dic
     ids = [row["id"] for row in current]
     allowed = set((await repo.db.execute(eligible.with_only_columns(MemoryEntry.id).where(
         MemoryEntry.id.in_(ids)))).scalars()) if ids else set()
-    shown = [{key: row[key] for key in ("id", "version", "status", "text")} for row in current if row["id"] in allowed]
+    told = ("id", "version", "status", "text", *_TOLD.values(), _CHOSEN)
+    shown = [{key: row[key] for key in told if key in row} for row in current if row["id"] in allowed]
     return {"set": member, "limit_chars": cap, "used_chars": sum(len(row["text"]) for row in shown), "entries": shown}
 
 
@@ -364,6 +490,11 @@ async def _shows(repo, ctx, entry_id) -> bool:
     return await repo.db.scalar(eligible.with_only_columns(MemoryEntry.id).where(MemoryEntry.id == entry_id)) is not None
 
 
+def _seen(repo, ctx) -> dict:
+    """What `create` is told of a tool's context."""
+    return {"shows": lambda entry_id: _shows(repo, ctx, entry_id), "known": lambda entry_id: _known(repo, ctx, entry_id)}
+
+
 def _answer(result: dict) -> dict:
     """What the model is told of its write: that it was recorded, and the entry's id (I2 keeps that id the same with or
     without entries it can't see). Nothing else, and the same fields whatever became of it: whether it took effect or
@@ -375,6 +506,23 @@ def _answer(result: dict) -> dict:
     return {"ok": True, "id": result.get("id") or result.get("target_id"), "recorded": True}
 
 
+async def _both(repo, ctx, result: dict) -> tuple[dict, list[dict]]:
+    """What `_answer` adds where the note was stored beside one it goes against, when the model may see that one: what
+    the other says, and that the other stayed or that the new one is not in effect. True in both worlds of I2: it follows
+    from who asked, and a new note that waits, for a hidden entry or as a private one, isn't called in effect. And the other one, for the receipt."""
+    beside = (result.get("against") or {}).get("id") if result.get("deduplicated") else result.get("beside")
+    if not beside or not await _shows(repo, ctx, beside):
+        return {}, []
+    entry = await repo.get(beside, owner_id=ctx.owner_id)
+    revision = await repo.db.get(MemoryRevision, entry.current_revision_id)
+    _was_shown(entry, revision)
+    return {"goes_against": revision.content, "note": (
+        "The user asked for this one, and the other one stayed, though the two go against each other. Tell them, and that "
+        "they can name the one to take out. A private note waits for their yes first." if result.get("both") else
+        "Stored, but not in effect: it goes against a note that weighs more. The user finds it in Memory.")}, [
+            {"id": entry.id, "version": entry.version}]
+
+
 def _full(listing: dict, answer: dict) -> dict:
     """A full set: what the model is shown of it (I2: nothing about entries it isn't shown)."""
     return {**answer, **listing}
@@ -383,11 +531,9 @@ def _full(listing: dict, answer: dict) -> dict:
 async def note(args, caller):
     """0.1.52 S4: memory_note — edit the two always-in-view sets by entry id.
 
-    "about_you" follows the normal write rules: active only when it is the user's own
-    explicit save request, otherwise a proposal. "notes" (facts about this Mac and
-    setup) take effect at once only when this turn read nothing from outside
-    (D2); after web, file or command output the same write is a proposal. "remove"
-    takes an entry out of the set; deleting stays the user's (Brain)."""
+    "about_you" is the user's: written only when they ask (`_writer`). "notes" (facts about
+    this Mac and setup) take effect at once, marked when other text than the user's was in
+    view. "remove" takes an entry out of the set; deleting stays the user's (Brain)."""
     from server.orchestrator import untrusted
     if caller is None or caller.actor != "host":
         return {"ok": False, "code": "memory_note_host_only"}
@@ -404,11 +550,13 @@ async def note(args, caller):
     if action != "remove" and not text:
         return {"ok": False, "code": "memory_text_required"}
     actor = replace(ctx.actor("host"), tool="memory_note")
-    if member == "notes":
-        actor = replace(actor, auto_activate_own_notes=not untrusted.external_seen())
-    elif action == "add":
-        actor = await _about_you(actor, ctx)                  # INB2: a new "about you" entry only
-    match = await _same_meaning(text, kind, MemoryScope(kind="global"), member, args, ctx) if action == "add" else None
+    if action == "replace" and await _is_new(ctx, actor, text, args.get("id")):
+        action = "add"
+    if action == "add" and (actor := await _new(actor, text, kind, ctx)) is None:
+        return dict(NOT_STORED)
+    place = _set_for(actor, member) if action == "add" else member
+    core = {"core": place} if place else {}
+    match = await _same_meaning(text, kind, MemoryScope(kind="global"), place, args, ctx, actor) if action == "add" else None
     try:
         async with repository() as repo:
             current = await _note_set(repo, ctx.owner_id, member)
@@ -420,27 +568,24 @@ async def note(args, caller):
             # shown nothing, so an add longer than the whole set is the only one refused.
             used = sum(len(row["text"]) for row in current if row["status"] == "active")
             lands = match is not None and await _lands(repo, ctx, match.id)
-            if action == "add" and not lands and listing.get("used_chars", 0) + len(text) > cap:
+            if action == "add" and place and not lands and listing.get("used_chars", 0) + len(text) > cap:
                 return await _listed(ctx, listing, _full(listing, {
                     "ok": False, "code": "core_set_full",
                     "next_action": "shorten it to fit the set" if len(text) > cap else
                     "replace or remove an entry by id, then add"}))
-            hold = action == "add" and not lands and used + len(text) > cap
+            hold = action == "add" and place is not None and used + len(text) > cap
             merged = await repo.place(match, MemoryWrite(
-                content=text, kind=kind, scope=MemoryScope(kind="global"), core=member,
-                sensitivity=_flagged(args)), actor) if lands else None
+                content=text, kind=kind, scope=MemoryScope(kind="global"), sensitivity=_flagged(args), **core), actor,
+                wait=hold, **_seen(repo, ctx)) if lands else None
             if merged is not None:
-                result = merged                               # MEM1: nothing added to the set (yet: a proposal)
-                if member == "about_you" and merged.get("proposal_id"):
-                    _tell_the_window(ctx, {"ok": True, **merged})
+                result = merged                               # MEM1: nothing added to the set
+                if not merged.get("merged") or merged.get("proposal_id"):
+                    _tell_the_window(ctx, {"ok": True, **merged, **_apart(actor, merged, place)})
             elif action == "add":
                 result = await repo.create(MemoryWrite(content=text, kind=kind, scope=MemoryScope(kind="global"),
-                                                       core=member, sensitivity=_flagged(args)), actor,
-                                           shows=lambda entry_id: _shows(repo, ctx, entry_id),
-                                           known=lambda entry_id: _known(repo, ctx, entry_id),
+                                                       sensitivity=_flagged(args), **core), actor, **_seen(repo, ctx),
                                            also=(match.id,) if match else (), wait=hold)
-                if member == "about_you":
-                    _tell_the_window(ctx, {"ok": True, **result})
+                _tell_the_window(ctx, {"ok": True, **result, **_apart(actor, result, place)})
             else:
                 # An id the listing withholds answers exactly as an unknown one (review of #1059): the model may only
                 # change what it may see.
@@ -451,11 +596,8 @@ async def note(args, caller):
                 freed = len(target["text"]) if target["status"] == "active" else 0
                 if action == "replace" and listing.get("used_chars", 0) - freed + len(text) > cap:
                     return await _listed(ctx, listing, _full(listing, {"ok": False, "code": "core_set_full"}))
-                hold = action == "replace" and used - freed + len(text) > cap        # the room, as for an add
                 entry = await repo.get(target["id"], owner_id=ctx.owner_id)
                 revision = await repo.db.get(MemoryRevision, entry.current_revision_id)
-                # Like remember's supersede: an earlier explicit save request never
-                # covers a different text or leaving the set.
                 edit = MemoryWrite(
                     content=text if action == "replace" else (revision.content or target["text"]),
                     kind=kind, scope=MemoryScope(kind="global"),
@@ -464,17 +606,20 @@ async def note(args, caller):
                     topic=(revision.structured_value or {}).get("topic"),
                     core=member if action == "replace" else None,
                 )
-                editor = replace(actor, explicit_save_ref=None, allow_global_save=False)
                 # The version the listing read: a change by the user since then wins, and the model is told.
-                result = await repo.revise(entry.id, target["version"], edit, editor, wait=hold,
-                                           shows=lambda entry_id: _shows(repo, ctx, entry_id))
-            out = _answer(result)
+                result = await _edit(repo, ctx, actor, entry, target["version"], edit, gone=action == "remove")
+                if result is None or result.get("changed") is False:
+                    return result or dict(NOT_STORED)
+                if action == "replace":
+                    _tell_the_window(ctx, {"ok": True, **result})
+            told, beside = await _both(repo, ctx, result)
+            out = _answer(result) | told
             # B7, as for `remember`: a landing on an existing entry this context may show is receipted by id
             # (review of #1058; only `remember` did).
             cite = bool(result.get("deduplicated") or result.get("merged")) and await _shows(repo, ctx, out["id"])
         _own_edits(ctx, repo.edits)
-        if cite:            # after the write commits: the receipt's own session must not wait on this one's lock
-            await pc.record_returned(ctx, [result])
+        if cite or beside:  # after the write commits: the receipt's own session must not wait on this one's lock
+            await pc.record_returned(ctx, [result, *beside] if cite else beside)
         return out
     except MemoryError as exc:
         return _refused(exc)

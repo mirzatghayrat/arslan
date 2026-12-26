@@ -30,7 +30,7 @@ from server.orchestrator.tool_caller import ToolCaller
 from server.registry import executors, hands_tools
 from server.services import permissions, personal_context as pc, task_service
 from tests.server.test_s64_0_outside_content_gaps import (  # noqa: F401 — `memory` is the fixture
-    CID, COMMAND, NETWORK, NOTE_ADD, POISON, _Asker, _Cards, _ctx, _Model, _note_status, _Run, _turn, memory)
+    CID, COMMAND, NETWORK, NOTE_ADD, POISON, _Asker, _Cards, _ctx, _Model, _note_says, _Run, _turn, memory)
 
 FETCH = "mcp_7__fetch"
 #: A server named its tool with a line break and an instruction; the key keeps the first ~43 characters.
@@ -134,14 +134,14 @@ async def test_after_an_mcp_servers_error_arslans_own_note_waits_for_the_user(me
     monkeypatch.setitem(executors.EXECUTORS, FETCH, _Server({"ok": False, "error": MCP_ERROR}))
     tools = _tools({"key": FETCH, "description": "Fetch a page"})
     result = await _turn_with(monkeypatch, _Model(**{"S64-HOST": _turn((FETCH, {}), NOTE_ADD)}), tools)
-    assert result["external_seen"] is True and (await _note_status(result)) == "proposed"
+    assert result["external_seen"] is True and (await _note_says(result)) == "read"
 
 
 async def test_after_a_declined_mcp_call_the_note_takes_effect(memory, monkeypatch):  # noqa: F811
     monkeypatch.setitem(executors.EXECUTORS, FETCH, _Server(NEVER_LEFT["an MCP call the user declined"][2]))
     tools = _tools({"key": FETCH, "description": "Fetch a page"})
     result = await _turn_with(monkeypatch, _Model(**{"S64-HOST": _turn((FETCH, {}), NOTE_ADD)}), tools)
-    assert (await _note_status(result)) == "active"
+    assert (await _note_says(result)) == "read"      # off INB2's list, though the call never left
 
 
 # ── O3: a key that carries a server's odd tool name ─────────────────────────────────────
@@ -186,7 +186,7 @@ async def test_after_find_tools_shows_an_odd_key_the_note_waits(memory, monkeypa
     callable_ = _tools(on_demand.FIND_TOOLS, {"key": ODD, "description": "Fetch a page"})
     model = _Model(**{"S64-HOST": _turn(("find_tools", {"query": "fetch"}), NOTE_ADD)})
     result = await _turn_with(monkeypatch, model, shown, callable_)
-    assert (await _note_status(result)) == "proposed"
+    assert (await _note_says(result)) == "read"
 
 
 @pytest.mark.parametrize("key, waits", [(ODD, True), (FETCH, False)])
@@ -195,13 +195,16 @@ async def test_a_call_to_an_unknown_tool_lists_the_nearest_keys_and_an_odd_one_m
     """The answer to a tool the turn cannot run lists the nearest keys it can (`_unavailable`): every
     reachable one, found on demand too, not only the table's. A name like none of them lists the first
     few in order, where a clean key comes first."""
-    model = _Model(**{"S64-HOST": _turn(("Q", {}), NOTE_ADD)})
-    reachable = _tools({"key": "mcp_7__archive", "description": "Archive a page"},
-                       {"key": key, "description": "Fetch a page"})
-    result = await _turn_with(monkeypatch, model, _tools(), reachable)
+    asker = _Asker()
+    monkeypatch.setitem(executors.EXECUTORS, "run_command", _Run())
+    model = _Model(**{"S64-HOST": _turn(("Q", {}), NOTE_ADD, COMMAND)})
+    reachable = _with_command({"key": "mcp_7__archive", "description": "Archive a page"},
+                              {"key": key, "description": "Fetch a page"})
+    result = await _turn_with(monkeypatch, model, _with_command(), reachable, asker=asker)
     after = json.dumps(model.requests["S64-HOST"][1], ensure_ascii=False)
     assert "mcp_7__fetch" in after, "the answer lists the reachable key"
-    assert (await _note_status(result)) == ("proposed" if waits else "active")
+    assert (await _note_says(result)) == "read"
+    assert [frame["perm_kind"] for frame in asker.frames] == (["network"] if waits else [])
     if waits:
         start = after.index(tool_names.wire(key))       # NAME1: listed as the model can call it
         assert after.rfind(untrusted.TOOL_OPEN, 0, start) > after.rfind(untrusted.TOOL_CLOSE, 0, start)
@@ -211,14 +214,14 @@ async def test_a_turn_whose_table_carries_an_odd_key_is_marked(memory, monkeypat
     """The tools a conversation used ride along in every later request's table (K7's `appended`)."""
     tools = _tools({"key": ODD, "description": "Fetch a page", "appended": True})
     result = await _turn_with(monkeypatch, _Model(**{"S64-HOST": _turn(NOTE_ADD)}), tools)
-    assert (await _note_status(result)) == "proposed"
+    assert (await _note_says(result)) == "read"
 
 
 async def test_a_table_whose_keys_keep_the_rule_is_unchanged(memory, monkeypatch):  # noqa: F811
     tools = _tools({"key": FETCH, "description": "Fetch a page", "appended": True},
                    {"key": "mcp_7__read.file-v2", "description": "Read a file"})
     result = await _turn_with(monkeypatch, _Model(**{"S64-HOST": _turn(NOTE_ADD)}), tools)
-    assert result["external_seen"] is False and (await _note_status(result)) == "active"
+    assert result["external_seen"] is False and (await _note_says(result)) == "arslan"
 
 
 # ── What the mark is for, the other half: a command that reaches the network asks first ─────────────
@@ -282,7 +285,7 @@ async def test_a_declined_mcp_call_that_quotes_an_odd_name_is_framed_and_marks(m
                               asker=_No())
     refusal = next(t for t in result["tool_trace"] if t["tool"] == key)["result"]
     assert refusal["executed"] is False and refusal["code"] == "declined"
-    assert (await _note_status(result)) == ("proposed" if outside else "active")
+    assert (await _note_says(result)) == "read"
     assert ("external" not in refusal) is outside
     if outside:
         after = json.dumps(model.requests["S64-HOST"][1], ensure_ascii=False)

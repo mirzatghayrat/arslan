@@ -177,6 +177,8 @@
     "memoryWhy_not_present": "あなたがいないときに書かれた",
     "memoryWhy_sensitive": "機微な内容",
     "memoryWhy_confirmation_required": "あなたの確認が必要",
+    "memoryOutOfView": "ほかの人の文章を見ながら書いたメモなので、毎回の会話には入りません。入れるには「メモリ」で「目の前に置く」を選んでください。",
+    "memoryTakenOut": "すべての会話には出さなくなりました：{{text}}",
     "memorySeeInMemory": "「メモリ」で見る",
     "memoryWhy_contradicts": "既にあるものと矛盾する",
     "memoryWhy_same_as_existing": "既にある",

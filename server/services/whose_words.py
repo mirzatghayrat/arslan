@@ -1,12 +1,12 @@
-"""Which words of a message are the user's own.
+"""Which words of a message are the user's own (docs/specs/2026-12-22-saving-notes.md, section 9, cut 2a).
 
 What a message says of itself decides (`ArslanMessage.came_in`, `pasted_at`; `ws/protocol.came_in`): typed or spoken,
 it is his; mixed, all but its places is; pasted or not known, nothing is. A message from the iPhone that says nothing is
 his by the way it came, until its app says how the text came in. Lines that quote a reply ("> ", web/src/lib/quote.ts)
-are nobody's here and are left out, as is all from the first line that names a file or a picture on (`arslan.split_files`).
-Not for the sites a message names: there a pasted place is pasted whole, whatever its lines start with (`pastes`,
-`net_policy._read`).
-Every place that takes a stored message as the user's words goes through here, but the notes
+are nobody's here and are left out, as is all from the first line that names a file or a picture on
+(`arslan.split_files`). Not for the sites a message names: there a pasted place is pasted whole, whatever its lines
+start with (`pastes`, `net_policy._read`).
+Every place that takes a stored message as the user's words goes through here
 (tests/server/test_one_function_says_whose_words.py); what it does with the rest is its own rule.
 
 A place is found by comparing the text before and after a paste, so it may begin or end inside a word: "8090" pasted
@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 import unicodedata
 
+#: The ways a message comes in whose words are all the user's.
+HIS = ("typed", "spoken")
 #: Signs that hold a number together between two digits (one space too), and a word or a name between two letters.
 _IN_A_NUMBER = frozenset(".,:;/'- \u00b7\u00a0\u2009\u202f\u2019\u2010\u2011\u2012\u2013\u2212\u066b\u066c\uff0c\uff0e\uff1a")
 _IN_A_WORD = frozenset(".'@/\\+-&#%=~\u00b7\u2019\u2010\u2011")
@@ -61,6 +63,11 @@ def _one_run(text: str, at: int, outside: int) -> bool:
             or _sign(before) and after.isdigit() or before.isdigit() and _sign(after))
 
 
+def cuts_a_word(text: str, at: int) -> bool:
+    """Whether `at` stands inside a word or a number. Never beside a letter of a script that writes no spaces."""
+    return _one_run(text, at, at) and _one_run(text, at, at - 1)
+
+
 def _places(text: str, pasted_at: str | None) -> list[tuple[int, int]]:
     """The places as the message names them. Places that can't be read, stand out of order or past the end: all of the
     text."""
@@ -93,7 +100,7 @@ def spans(text: str, came_in: str | None, pasted_at: str | None = None, source: 
     """`text` (a message as it was sent, or as it is stored) in pieces, in order: from, to, and whether they are the user's
     words. Without the lines that quote a reply, the files' lines and the pieces that hold nothing but space."""
     from server.orchestrator.arslan import typed_text
-    if came_in in ("typed", "spoken") or (came_in is None and source == "phone"):
+    if came_in in HIS or (came_in is None and source == "phone"):
         places = []
     else:
         places = widened(text, _places(text, pasted_at))
@@ -123,10 +130,21 @@ def spans(text: str, came_in: str | None, pasted_at: str | None = None, source: 
 def pastes(text: str, came_in: str | None, pasted_at: str | None = None) -> list[tuple[int, int]]:
     """Where the text that came in otherwise than from the user stands, whole and not widened: all of the message where
     the places aren't known. None in a message that is the user's, or that doesn't say."""
-    return [] if came_in in ("typed", "spoken", None) else _places(text, pasted_at)
+    return [] if came_in in (*HIS, None) else _places(text, pasted_at)
 
 
 def words(text: str, came_in: str | None, pasted_at: str | None = None, source: str | None = None) -> str:
     """The user's words in `text` and nothing else, for a reader that judges or quotes them: a line apart where something
     else stood between."""
     return "\n".join(text[start:end].strip() for start, end, his in spans(text, came_in, pasted_at, source) if his)
+
+
+def part(text: str, came_in: str | None, pasted_at: str | None = None, source: str | None = None, *,
+         his: bool = True) -> str:
+    """`text` with only the user's words in it, or only the others (`his` False): a sign that belongs to no word stands
+    for each character of the rest, so nothing on its two sides reads as one."""
+    out = [char if char.isspace() else "\N{REPLACEMENT CHARACTER}" for char in text]
+    for start, end, own in spans(text, came_in, pasted_at, source):
+        if own is his:
+            out[start:end] = text[start:end]
+    return "".join(out)

@@ -177,6 +177,8 @@
     "memoryWhy_not_present": "no estabas cuando se escribió",
     "memoryWhy_sensitive": "es sensible",
     "memoryWhy_confirmation_required": "necesita tu visto bueno",
+    "memoryOutOfView": "Se anotó con texto ajeno a la vista, así que no está en todas las conversaciones. Para incluirlo, elige «Mantener a la vista» en Memoria.",
+    "memoryTakenOut": "Ya no está en todas las conversaciones: {{text}}",
     "memorySeeInMemory": "Ver en Memoria",
     "memoryWhy_contradicts": "contradice algo que ya tienes",
     "memoryWhy_same_as_existing": "ya lo tienes",

@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from server.db.companion_models import ConversationContext, MemoryEntry, MemoryRevision
-from server.db.models import ArslanMessage, MemoryProposal, Project, Setting
+from server.db.models import ArslanMessage, Project, Setting
 from server.orchestrator import arslan, tool_loop
 from server.registry import executors
 from server.services import background_jobs, judgment, lessons, memory_merge, turn_facts
@@ -92,7 +92,7 @@ def _remember(content=WORDS, **args):
 async def _turn(monkeypatch, message, tool=None, args=None, cid=CID, before=()):
     model = _Model([*before, (tool, args)] if tool else before)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)
-    await arslan.handle_user_message(cid, message, lambda event: None)
+    await arslan.handle_user_message(cid, message, lambda event: None, came_in=("typed", None))
     await settle_after_turn()
     await asyncio.gather(*list(lessons._background))
     return "\n".join(model.prompts)
@@ -187,9 +187,7 @@ async def test_a_job_whose_goal_is_a_save_isnt_the_users_request(memory, monkeyp
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _Model([_remember()]))
     job = await background_jobs.start(CID, ASK, [], outside_seen=outside)
     await job.task
-    entry = (await _stored(memory))[WORDS]
-    assert (entry.status, entry.confirmation_kind, entry.use_policy) == ("proposed", None, "local_only")
-    assert WORDS not in await _next_prompt(monkeypatch)
+    assert await _stored(memory) == {}
 
 
 async def test_a_project_conversations_note_doesnt_become_global(memory, monkeypatch):
@@ -287,15 +285,13 @@ async def test_hidden_characters_cant_split_a_keyword(memory, monkeypatch):
     assert (entry.status, entry.sensitivity, entry.use_policy) == ("proposed", "sensitive", "local_only")
 
 
-async def test_an_edit_proposal_is_cleaned_too(memory, monkeypatch):
+async def test_an_edit_is_cleaned_too(memory, monkeypatch):
     await _turn(monkeypatch, ASK, *_remember())
     entry = (await _stored(memory))[WORDS]
     other = "I want short worked examples"
     await _turn(monkeypatch, "Change that", *_remember(other + HIDDEN, action="supersede", target_id=entry.id,
                                                        expected_version=entry.version))
-    async with memory() as session:
-        proposal = await session.scalar(select(MemoryProposal).where(MemoryProposal.target_entry_id == entry.id))
-    assert proposal.candidate["content"] == other
+    assert set(await _stored(memory)) == {WORDS, other}           # beside theirs: these words are Arslan's
 
 
 SCOTLAND = chr(0x1F3F4) + "".join(chr(0xE0000 + ord(c)) for c in "gbsct") + chr(0xE007F)    # a flag's tags

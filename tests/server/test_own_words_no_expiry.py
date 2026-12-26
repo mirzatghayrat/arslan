@@ -6,9 +6,11 @@
 3. Nothing else brings back a note that left, Arslan's own repeats included.
 """
 import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import or_, select, update
@@ -18,7 +20,7 @@ from server.db.companion_models import MemoryEntry, MemoryRevision, MemorySource
 from server.db.models import ArslanMessage, MemoryProposal, Project, Run
 from server.orchestrator import untrusted
 from server.orchestrator.tool_caller import ToolCaller
-from server.services import memory_tools_v2, personal_context as pc, task_context
+from server.services import memory_repository, memory_tools_v2, personal_context as pc, task_context
 from server.services.memory_repository import repository
 from server.services.pasted_images import PICTURE_LINE
 from tests.server.test_companion_api import api as _api
@@ -30,6 +32,8 @@ CLOUD = {"model_is_local": False, "cloud_memory_default": True}
 SAYS = [("Remember that {}", "Since Arslan 0.1.60 I want every report export in German"),
         ("Merke dir: {}", "Seit Arslan 0.1.60 will ich jeden Bericht auf Deutsch"),
         ("请记住：{}", "Arslan 0.1.60 之后，所有报告都用德文")]
+CHANGES = [("Change the note on Arslan: {}", SAYS[0][1]), ("Ändere die Notiz zu Arslan: {}", SAYS[1][1]),
+           ("把 Arslan 那条改成：{}", SAYS[2][1])]
 HIS_SALARY = [("Remember that {}", "Since Arslan 0.1.60 my salary report goes out in German"),       # waits for his yes
               ("请记住：{}", "Arslan 0.1.60 之后，工资报告都用德文")]
 ARSLANS = ["Arslan 0.1.60 needs a restart after an update", "Arslan 0.1.60 braucht nach dem Update einen Neustart",
@@ -42,7 +46,8 @@ async def _asked(says, task="task-a", source=None, run_id=None, **fields):
     digest = task_context.explicit_save_digest(says)
     ctx = _ctx(task, **fields)
     async with repository() as repo:
-        message = ArslanMessage(conversation_id=ctx.conversation_id, role="user", content=says, source=source, run_id=run_id)
+        message = ArslanMessage(conversation_id=ctx.conversation_id, role="user", content=says, source=source, run_id=run_id,
+                                came_in="typed")
         repo.db.add(message)
         await repo.db.flush()
         return replace(ctx, explicit_save_digest=digest, source_message_id=message.id,
@@ -50,8 +55,19 @@ async def _asked(says, task="task-a", source=None, run_id=None, **fields):
                        allow_global_save=bool(digest) and not ctx.project_id)
 
 
-async def _tool(ctx, name, *, external=False, **args):
-    with pc.bind(ctx), _host():
+@contextmanager
+def _waits(on=True):
+    """Until v0.1.69 a note of Arslan's from a turn that read a page waited for his yes. A card from then may be open."""
+    def decide(write, actor):
+        decision = decide_write(write, actor)
+        return decision if decision.confirmation_kind != "arslan_note" else replace(
+            decision, status="proposed", use_policy="local_only", confirmation_kind=None, reason="confirmation_required")
+    with patch.object(memory_repository, "decide_write", decide) if on else nullcontext():
+        yield
+
+
+async def _tool(ctx, name, *, external=False, waits=False, **args):
+    with pc.bind(ctx), _host(), _waits(waits):
         if external:
             untrusted.mark_external()
         out = await getattr(memory_tools_v2, name)(args, ToolCaller(actor="host", spawn_id=None,
@@ -132,7 +148,7 @@ async def test_nor_when_they_waited_for_his_yes(store, says, text):
     assert (await _stored(entry_id))["status"] == "active" and await _review(store, entry_id) is None
 
 
-@pytest.mark.parametrize(("says", "text"), SAYS)
+@pytest.mark.parametrize(("says", "text"), CHANGES)
 async def test_nor_when_arslan_puts_them_on_its_own_note(store, says, text):
     entry_id = await _arslans(store, days=5)
     await _tool(await _asked(says.format(text)), "note", action="replace", set="notes", id=entry_id, text=text)
@@ -141,19 +157,31 @@ async def test_nor_when_arslan_puts_them_on_its_own_note(store, says, text):
     assert await _review(store, entry_id) is None
 
 
-@pytest.mark.parametrize("way", ["replaces", "contradicts"])
 @pytest.mark.parametrize(("says", "text"), SAYS)
+async def test_nor_when_a_request_to_remember_is_sent_as_a_change(store, says, text):
+    """Their words are a note of their own then, and Arslan's stays, with its date."""
+    entry_id = await _arslans(store, days=5)
+    date = await _review(store, entry_id)
+    theirs = await _tool(await _asked(says.format(text)), "note", action="replace", set="notes", id=entry_id, text=text)
+    assert theirs != entry_id and await _review(store, theirs) is None and (await _stored(theirs))["content"] == text
+    assert (await _stored(entry_id))["content"] == ARSLANS[0] and await _review(store, entry_id) == date
+    await _went_by(store, theirs, 100)
+    assert await _sent(text)
+
+
+@pytest.mark.parametrize(("says", "text", "way"), [(*one, "replaces") for one in CHANGES] + [(*one, "contradicts") for one in SAYS])
 async def test_nor_when_his_yes_puts_them_on_another_note(store, says, text, way):
     """Arslan's edit has no authority of his, but the words are still the ones he asked to keep."""
     entry_id = await _arslans(store, days=5)
     ctx = await _asked(says.format(text))
     if way == "replaces":
-        await _tool(ctx, "note", action="replace", set="notes", id=entry_id, text=text, external=True)
+        await _tool(ctx, "note", action="replace", set="notes", id=entry_id, text=text, waits=True)
     else:
         async with repository() as repo:
-            await repo.place(SimpleNamespace(id=entry_id, version=1, relation=way),
-                             MemoryWrite(content=text, kind="experience", scope=GLOBAL, core="notes"),
-                             replace(ctx.actor("host"), explicit_save_ref=None, allow_global_save=False))
+            with _waits():
+                await repo.place(SimpleNamespace(id=entry_id, version=1, relation=way),
+                                 MemoryWrite(content=text, kind="experience", scope=GLOBAL, core="notes"),
+                                 replace(ctx.actor("host"), explicit_save_ref=None, allow_global_save=False))
     async with store() as db:
         assert (await db.scalar(select(MemoryProposal))).candidate["review_at"] is None              # nor on the card
     await _accept(store, entry_id)
@@ -222,11 +250,11 @@ async def test_a_date_he_chose_is_his_while_it_lies_ahead(store, days):
 
 
 async def test_a_date_he_chose_that_passed_before_his_yes_to_his_words_is_not_theirs(store):
-    says, text = SAYS[0]
+    says, text = CHANGES[0]
     async with repository() as repo:
         entry_id = (await repo.create(MemoryWrite(content=OTHER, kind="experience", scope=GLOBAL, core="notes",
                                                   review_at=datetime.now(UTC) + timedelta(days=3)), USER))["id"]
-    await _tool(await _asked(says.format(text)), "note", action="replace", set="notes", id=entry_id, text=text, external=True)
+    await _tool(await _asked(says.format(text)), "note", action="replace", set="notes", id=entry_id, text=text, waits=True)
     await _went_by(store, entry_id, 4)
     await _accept(store, entry_id)
     assert await _review(store, entry_id) is None and await _sent(text)
@@ -235,7 +263,7 @@ async def test_a_date_he_chose_that_passed_before_his_yes_to_his_words_is_not_th
 @pytest.mark.parametrize("text", ARSLANS)
 async def test_arslans_words_keep_their_date_in_a_turn_where_he_asked_for_others(store, text):
     ctx = await _asked(SAYS[0][0].format(SAYS[0][1]))
-    note, learning = await _keep(ctx, text), await _learn(ctx, text + "!!")
+    note, learning = await _keep(ctx, text), await _learn(ctx, text + "!!", waits=True)
     assert _fresh(await _review(store, note)) and _fresh(await _review(store, learning))
     await _accept(store, learning)                              # his yes to Arslan's words doesn't make them his
     assert _fresh(await _review(store, learning))
@@ -244,7 +272,7 @@ async def test_arslans_words_keep_their_date_in_a_turn_where_he_asked_for_others
 async def test_arslan_taking_his_words_out_of_view_does_not_date_them(store):
     says, text = SAYS[0]
     entry_id = await _keep(await _asked(says.format(text)), text)
-    await _tool(_ctx(), "note", action="remove", set="notes", id=entry_id)
+    await _tool(await _asked("Take out the note on the report export"), "note", action="remove", set="notes", id=entry_id)
     assert (await _stored(entry_id))["core"] is None and await _review(store, entry_id) is None
 
 
@@ -348,23 +376,20 @@ def test_a_long_message_is_read_quickly(message):
     "Remember that {}.", "Fix the export. Also remember that {}", "Can you remember that {}?", "Merk dir: {}", "帮我记住：{}")])
 @pytest.mark.parametrize("accepted", ["the save itself", "its card"])
 async def test_his_words_have_no_date_however_he_asked(store, says, text, accepted):
-    """Which words skip the question is as before: only the date follows the wider reading."""
     ctx = await _asked(says.format(text))
-    entry_id = await _learn(ctx, text)
-    if accepted == "its card":
-        assert (await _stored(entry_id))["status"] == "proposed" or ctx.explicit_save_digest
-        if (await _stored(entry_id))["status"] == "proposed":
-            await _accept(store, entry_id)
+    entry_id = await _learn(ctx, text, waits=accepted == "its card")
+    if (await _stored(entry_id))["status"] == "proposed":
+        await _accept(store, entry_id)
     assert await _review(store, entry_id) is None
 
 
-def test_the_wider_reading_lets_nothing_skip_the_question():
+def test_the_wider_reading_is_no_request_word_for_word():
     write = MemoryWrite(content=X, kind="experience", scope=GLOBAL)
     for says in ("Remember that {}. Now export the report.", "Keep in mind that {}"):
         digest = task_context.explicit_save_digest(says.format(X))
         actor = replace(_ctx(), explicit_save_digest=digest, explicit_save_ref="message:1" if digest else None,
                         allow_global_save=True).actor("host")
-        assert own_words(X, says.format(X)) and decide_write(write, actor).status == "proposed"
+        assert own_words(X, says.format(X)) and decide_write(write, actor).confirmation_kind == "arslan_note"
 
 
 async def test_a_pictures_name_is_not_his_words(store):
@@ -449,7 +474,7 @@ async def test_when_it_must_wait_his_yes_brings_that_note_back(store, task):
     """"Keep in mind" is his too, but it still asks: no second note, and it is the older one that he keeps."""
     text = SAYS[0][1]
     entry_id = await _arslans(store, text)
-    waiting = await _keep(await _asked(f"Keep in mind that {text}", task), text, external=True)
+    waiting = await _keep(await _asked(f"Keep in mind that {text}", task), text, waits=True)
     assert waiting != entry_id and not await _sent(text)
     await _accept(store, waiting)
     assert await _review(store, entry_id) is None and await _sent(text)
@@ -472,7 +497,7 @@ async def test_the_note_his_yes_brings_back_is_his_when_either_was(store, older,
     async with store() as db:
         await db.execute(update(MemoryRevision).where(MemoryRevision.entry_id == entry_id).values(origin=older))
         await db.commit()
-    waiting = await _keep(await _asked(says.format(text), "task-b"), text, external=True)
+    waiting = await _keep(await _asked(says.format(text), "task-b"), text, waits=True)
     assert waiting != entry_id
     await _accept(store, waiting)
     async with store() as db:
@@ -486,10 +511,10 @@ async def test_his_words_on_a_card_that_still_waited_are_his(store):
         repo.db.add(Project(id="project-a", name="A"))
     text = SAYS[0][1]
     await _arslans(store, text)
-    waiting = await _keep(_ctx("task-b"), text, external=True)
+    waiting = await _keep(_ctx("task-b"), text, waits=True)
     assert _fresh(await _review(store, waiting))
     ctx = await _asked(f"Remember that {text}", "task-b", project_id="project-a")
-    assert await _keep(ctx, text, external=True) == waiting and not await _sent(text)
+    assert await _keep(ctx, text, waits=True) == waiting and not await _sent(text)
     await _accept(store, waiting)
     [entry_id] = await _in_use(store)
     assert await _review(store, entry_id) is None and await _sent(text)
@@ -498,7 +523,7 @@ async def test_his_words_on_a_card_that_still_waited_are_his(store):
 async def test_a_card_still_open_when_the_note_came_back_makes_no_second_note(store):
     text = SAYS[0][1]
     entry_id = await _arslans(store, text)
-    waiting = await _keep(_ctx("task-b"), text, external=True)
+    waiting = await _keep(_ctx("task-b"), text, waits=True)
     assert await _keep(await _asked(f"Remember that {text}", "task-c"), text) == entry_id
     with pytest.raises(MemoryError, match="memory_already_stored"):
         await _accept(store, waiting)
@@ -514,16 +539,23 @@ async def test_his_words_taken_as_the_same_as_arslans_note(store, card, says):
     match = SimpleNamespace(id=entry_id, version=1, relation="same")
     actor = (await _asked(f"{says} {X}")).actor("host")
     write = MemoryWrite(content=X, kind="experience", scope=GLOBAL)
-    async with repository() as repo:
-        if card.startswith("an open one"):
-            await repo.place(match, write if card.endswith("these words") else write.model_copy(update={
-                "content": ARSLANS[0] + ", always"}), _ctx().actor("host"))
-        landed = await repo.place(match, write, replace(actor, auto_activate_own_notes=card == "none needed"))
-        assert landed.get("proposal_id") == (None if card == "none needed" else 1)
+    with _waits(card != "none needed"):
+        async with repository() as repo:
+            if card.startswith("an open one"):
+                await repo.place(match, write if card.endswith("these words") else write.model_copy(update={
+                    "content": ARSLANS[0] + ", always"}), _ctx().actor("host"))
+            landed = await repo.place(match, write, actor)
+            if card == "none needed" and says.startswith("Keep"):        # theirs stand beside it, with no date
+                assert landed is None
+                theirs = (await repo.create(write, actor))["id"]
+            else:
+                assert landed.get("proposal_id") == (None if card == "none needed" else 1)
     if card != "none needed":
         await _accept(store, entry_id)
     now = await _review(store, entry_id)
-    if says.startswith("Keep") and not card.endswith("others"):
+    if card == "none needed" and says.startswith("Keep"):
+        assert theirs != entry_id and await _review(store, theirs) is None and now == date
+    elif says.startswith("Keep") and not card.endswith("others"):
         assert now is None
     else:                                                       # what the yes put there is Arslan's, whatever he said
         assert now == date if card == "none needed" else _fresh(now)
@@ -538,14 +570,14 @@ async def test_words_that_say_the_same_leave_a_date_he_chose_while_it_lies_ahead
     async with repository() as repo:
         await repo.place(SimpleNamespace(id=entry_id, version=1, relation="same"),
                          MemoryWrite(content=X, kind="experience", scope=GLOBAL),
-                         replace(his, auto_activate_own_notes=True))
+                         his)
     assert await _review(store, entry_id) == ((chosen - timedelta(days=days)).replace(tzinfo=None) if days < 3 else None)
 
 
 async def _turned_off(store, text):
     """Arslan's note left; its repeat waited in another chat; he said No there."""
     entry_id = await _arslans(store, text)
-    waiting = await _keep(_ctx("task-b"), text, external=True)
+    waiting = await _keep(_ctx("task-b"), text, waits=True)
     async with repository() as repo:
         proposal = await repo.db.scalar(select(MemoryProposal.id).where(MemoryProposal.target_entry_id == waiting))
         await repo.resolve_proposal(proposal, accept=False, actor=USER)
@@ -624,13 +656,13 @@ async def test_what_he_asks_is_not_lost_on_a_card_already_folded_into_the_note(s
     """His yes in chat B brought the note back and it left again; what he asks there now waits on a card of its own."""
     text = SAYS[0][1]
     entry_id = await _arslans(store, text)
-    folded = await _keep(_ctx("task-b"), text, external=True)
+    folded = await _keep(_ctx("task-b"), text, waits=True)
     await _accept(store, folded)
     for one in (entry_id, folded):
         await _went_by(store, one)
     if task == "task-b":                                        # Arslan's repeat there makes no card, as on main
-        assert await _keep(_ctx(task), text, external=True) == folded
-    made = await _keep(await _asked(f"Keep in mind that {text}", task), text, external=True)
+        assert await _keep(_ctx(task), text, waits=True) == folded
+    made = await _keep(await _asked(f"Keep in mind that {text}", task), text, waits=True)
     assert made not in (entry_id, folded) and (await _stored(made))["status"] == "proposed"
     await _accept(store, made)
     assert await _in_use(store) == [entry_id] and await _review(store, entry_id) is None and await _sent(text)
@@ -661,7 +693,7 @@ async def test_arslans_repeat_renews_nothing(store, days, external, task):
 
 async def test_his_yes_to_arslans_repeat_keeps_one_note_dated_from_the_yes(store):
     entry_id = await _arslans(store)
-    waiting = await _keep(_ctx("task-b"), ARSLANS[0], external=True)
+    waiting = await _keep(_ctx("task-b"), ARSLANS[0], waits=True)
     await _accept(store, waiting)
     assert await _in_use(store) == [entry_id] and _fresh(await _review(store, entry_id)) and await _sent(ARSLANS[0])
     await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=OTHER)
@@ -684,7 +716,7 @@ async def test_his_yes_loosens_no_older_note(store, api, stricter):
         for name, value in stricter.items():
             setattr(await db.get(MemoryEntry, entry_id), name, value)
         await db.commit()
-    waiting = await _keep(_ctx("task-b"), ARSLANS[0], external=True)
+    waiting = await _keep(_ctx("task-b"), ARSLANS[0], waits=True)
     async with store() as db:                                   # the card itself is as free as a card can be
         (await db.get(MemoryEntry, waiting)).sensitivity = "normal"
         await db.commit()
@@ -701,7 +733,7 @@ async def test_his_yes_loosens_no_older_note(store, api, stricter):
 async def test_the_note_his_yes_brings_back_is_for_the_models_he_says(store, api, use):
     """The row in the chat always says local only."""
     entry_id = await _arslans(store, **CLOUD)
-    waiting = await _keep(_ctx("task-b"), ARSLANS[0], external=True)
+    waiting = await _keep(_ctx("task-b"), ARSLANS[0], waits=True)
     assert (await _yes(store, api, waiting, use_policy=use)).status_code == 200 and await _in_use(store) == [entry_id]
     assert await _sent(ARSLANS[0]) and await _sent(ARSLANS[0], **CLOUD) == (use == "cloud_allowed")
 
@@ -715,7 +747,7 @@ async def test_his_yes_keeps_the_older_notes_expiry(store, api, days):
         entry = await db.get(MemoryEntry, entry_id)
         entry.valid_from, entry.expires_at = since, until
         await db.commit()
-    waiting = await _keep(_ctx("task-b"), ARSLANS[0], external=True)
+    waiting = await _keep(_ctx("task-b"), ARSLANS[0], waits=True)
     assert (await _yes(store, api, waiting)).status_code == (200 if days > 0 else 409)
     async with store() as db:
         entry = await db.get(MemoryEntry, entry_id)
@@ -728,7 +760,7 @@ async def test_his_yes_to_an_edit_changes_the_note_it_is_about(store):
     old = await _arslans(store)
     new = await _keep(_ctx("task-b"), ARSLANS[0])
     assert new != old
-    await _tool(_ctx("task-b"), "note", action="replace", set="notes", id=new, text=OTHER, external=True)
+    await _tool(_ctx("task-b"), "note", action="replace", set="notes", id=new, text=OTHER, waits=True)
     await _accept(store, new)
     assert (await _stored(new))["content"] == OTHER and (await _stored(old))["content"] == ARSLANS[0]
 
@@ -736,7 +768,7 @@ async def test_his_yes_to_an_edit_changes_the_note_it_is_about(store):
 async def test_his_yes_to_a_note_in_use_is_that_notes(store):
     """Nothing older left: the yes is about the note that waited."""
     await _arslans(store, days=5)
-    waiting = await _keep(_ctx("task-b"), ARSLANS[1], external=True)
+    waiting = await _keep(_ctx("task-b"), ARSLANS[1], waits=True)
     await _accept(store, waiting)
     assert (await _stored(waiting))["status"] == "active" and len(await _in_use(store)) == 2
 

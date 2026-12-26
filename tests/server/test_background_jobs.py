@@ -45,7 +45,7 @@ def active(monkeypatch):
         identity = str(uuid.uuid4())
         return pc.TaskMemoryContext(task_id=identity, run_id=f"turn-{identity}", conversation_id=cid,
                                     no_memory=True, no_learning=True,
-                                    query=kwargs.get("retrieval_query") or kwargs.get("user_message", ""))
+                                    query=kwargs.get("user_message", ""))
     monkeypatch.setattr(task_context, "load", load)
 
 

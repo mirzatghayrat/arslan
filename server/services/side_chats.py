@@ -171,6 +171,14 @@ async def listing(db, parent_id: str) -> list[dict]:
     return [_item(row, *said.get(row.id, (0, None))) for row in rows]
 
 
+async def took_in_others(db, conversation_id: str, *, but: int | None = None) -> bool:
+    """Whether a run of the conversation, `but` this one, took in more than INB2's list (`runs.read_outside`; NULL, a run
+    still going or one that crashed, counts)."""
+    return await db.scalar(select(Run.id).where(Run.conversation_id == conversation_id, or_(
+        Run.read_outside.is_(None), Run.read_outside.is_(True)), *([Run.id != but] if but is not None else [])).limit(1)
+    ) is not None
+
+
 async def carries_outside(db, conversation_id: str) -> bool:
     """SIDE-2's seam (⓪Plan, 2026-11-14): "Bring back to main" puts a side chat's reply into the main input framed as a
     quote, and the main turn that sends it starts as having read outside content when this is true: the side chat
@@ -179,8 +187,7 @@ async def carries_outside(db, conversation_id: str) -> bool:
     row = await db.get(ConversationContext, conversation_id)
     if row is None or row.outside_at_start is not False:
         return True
-    return await db.scalar(select(Run.id).where(Run.conversation_id == conversation_id, or_(
-        Run.read_outside.is_(None), Run.read_outside.is_(True))).limit(1)) is not None
+    return await took_in_others(db, conversation_id)
 
 
 #: A user message brought back from a side chat that carries outside content (`brought_back`), as stored in

@@ -36,6 +36,29 @@ beforeEach(async () => {
 });
 afterEach(async () => { cleanup(); vi.restoreAllMocks(); await i18n.changeLanguage("en"); });
 
+describe("where a practice came from", () => {
+  it("one from a text the user pasted isn't called their correction, on its row and in the sheet", async () => {
+    await show([lesson({ id: 1, evidence: { kept: true } }), lesson({ id: 2 }), lesson({ id: 3, status: "proposed", evidence: { kept: true } })]);
+    for (const id of [1, 3]) {
+      expect(screen.getByTestId(`practice-${id}`)).toHaveTextContent("Noticed in a conversation");
+      expect(screen.getByTestId(`practice-${id}`)).not.toHaveTextContent("Your correction");
+    }
+    expect(screen.getByTestId("practice-2")).toHaveTextContent("Your correction");
+    const button = within(screen.getByTestId("practice-3")).getByText("View and turn on");
+    await waitFor(() => expect(button).not.toBeDisabled());
+    fireEvent.click(button);
+    const sheet = await screen.findByTestId("practice-open-sheet");
+    expect(sheet).toHaveTextContent("Noticed in a conversation");
+    expect(sheet).not.toHaveTextContent("Your correction");
+  });
+
+  it("one learned in a turn that read outside content says so", async () => {
+    await show([lesson({ id: 1, evidence: { read: true } })]);
+    expect(screen.getByTestId("practice-1")).toHaveTextContent("Noted by Arslan with others' text in view");
+    expect(screen.getByTestId("practice-1")).not.toHaveTextContent("Your correction");
+  });
+});
+
 describe("the tag on a practice's row", () => {
   it("names the folder, in the mono font, first in the meta line", async () => {
     await show([lesson({ id: 1, ...scoped })]);

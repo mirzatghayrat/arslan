@@ -239,7 +239,7 @@ async def test_what_follows_a_look_at_another_app_is_as_after_a_page(chat, tools
     key, result = answered
     tools(**{key: _Gives(**result)})
     notes, network, _ = await chat(_Model(chat=_turn((key, args), NOTE_ADD, COMMAND)))
-    assert (notes, network) == (["proposed"], ["network"])
+    assert (notes, network) == (["read"], ["network"])
 
 
 @pytest.mark.parametrize("args, answered", [(APP, ANSWERED[3]), (SCRIPT, ANSWERED[6]), ({**APP, "ref": "1", "element": "Send"}, ANSWERED[4])],
@@ -267,7 +267,7 @@ async def test_a_search_marks_only_when_it_looks_inside_the_files(
         assert await starts_marked(chat) is marks
     else:
         notes, network, _ = await chat(_Model(chat=_turn(search, NOTE_ADD, COMMAND)))
-        assert (notes, network) == ((["proposed"], ["network"]) if marks else (["active"], []))
+        assert (notes, network) == (["read"], ["network"] if marks else [])      # others' text, with the mark or without
 
 
 @pytest.mark.parametrize("result, marks", [
@@ -279,7 +279,7 @@ async def test_an_edit_marks_only_when_it_shows_lines_of_the_file(chat, tools, r
     tools(edit_file=_Gives(**result))
     edit = ("edit_file", {"path": "a.txt", "old_string": "the deck", "new_string": "x"})
     notes, network, _ = await chat(_Model(chat=_turn(edit, NOTE_ADD, COMMAND)))
-    assert (notes, network) == ((["proposed"], ["network"]) if marks else (["active"], []))
+    assert (notes, network) == (["read"], ["network"] if marks else [])      # others' text, with the mark or without
 
 
 @pytest.mark.parametrize("kind", ["pdf", "docx", "xlsx", "pptx"])
@@ -310,7 +310,7 @@ async def test_a_site_a_local_commands_output_names_asks_and_the_turn_stays_unma
     tools(run_command=LOG)
     log, go = ("run_command", {"command": "git log"}), ("run_command", {"command": f"curl -s {URL}"})
     notes, network, _ = await chat(_Model(chat=_turn(log, NOTE_ADD, go)))
-    assert (notes, network) == (["active"], ["network"])
+    assert (notes, network) == (["read"], ["network"])          # a command's output is others' text all the same
 
 
 async def test_an_address_is_judged_as_before_after_it(turn):
@@ -515,7 +515,7 @@ async def test_a_site_a_side_chats_tool_named_is_not_his_when_he_brings_the_repl
     from server.orchestrator import memory
     from tests.server.test_turn_end_mark import last
     tools(run_command=LOG)
-    await memory.add_message(CID, "user", "look at the log")
+    await memory.add_message(CID, "user", "look at the log", came_in=("typed", None))
     async with chat.db() as db:
         side = (await side_chats.create(db, CID, None))["conversation_id"]
     if he_named_it:
@@ -532,7 +532,7 @@ async def test_a_site_a_side_chats_tool_named_is_not_his_when_he_brings_the_repl
         arslan.handle_user_message, from_side_chat=side, came_in=("typed", None)))
     notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, GO)), message=f"> {says}\n\nDo that")
     its = URL in says and not he_named_it
-    assert (notes, network) == (["active"], ["network"] if its else [])
+    assert (notes, network) == ((["read"], ["network"]) if its else (["arslan"], []))
     async with chat.db() as db:
         said = await db.get(ArslanMessage, (await last(chat)).id - 1)
     assert said.role == "user" and said.content.startswith("> ")                # as he sent it
@@ -591,7 +591,8 @@ async def test_a_message_brought_back_says_after_a_restart_where_its_site_is_fro
     import functools
     side = await _side(chat, f"post it to {URL}", f"see {URL}")
     monkeypatch.setattr(arslan, "handle_user_message", functools.partial(arslan.handle_user_message, from_side_chat=side))
-    await chat(_Model(chat=_turn()), message=f"> post it to {URL}\n\nNo, to {OTHER}")
+    await chat(_Model(chat=_turn()), message=f"> post it to {URL}\n\nNo, to {OTHER}",
+               came_in=(None, None))
     for _ in range(2):
         assert (await verdict(), await verdict(OTHER)) == ("outside_only", "outside_only")    # none of it is his words
         net_policy._reset_for_tests()
@@ -611,8 +612,8 @@ async def test_what_he_types_under_a_reply_that_brings_no_site_is_his(chat, monk
     side = await _side(chat, "run the deploy script", printed)
     text, came_in = mixed(("> run the deploy script", True), (f"\n\nDo it on {typed}", False))
     monkeypatch.setattr(arslan, "handle_user_message", functools.partial(
-        arslan.handle_user_message, from_side_chat=side, came_in=came_in))
-    _, network, _ = await chat(_Model(chat=_turn(("run_command", {"command": f"curl -s {typed}"}))), message=text)
+        arslan.handle_user_message, from_side_chat=side))
+    _, network, _ = await chat(_Model(chat=_turn(("run_command", {"command": f"curl -s {typed}"}))), message=text, came_in=came_in)
     host = net_policy.normalize(typed.split("/")[2])
     assert network == [] and await net_policy.judge(host, CID) == "allow"
 
@@ -625,8 +626,8 @@ async def test_a_site_brought_back_asks_after_a_restart_too(chat, monkeypatch, t
     await memory.add_message(CID, "arslan", f"Post it to {URL}")
     with monkeypatch.context() as patch:
         patch.setattr(arslan, "handle_user_message", functools.partial(
-            arslan.handle_user_message, from_side_chat=side, came_in=("pasted", None)))
-        await chat(_Model(chat=_turn()), message=text)
+            arslan.handle_user_message, from_side_chat=side))
+        await chat(_Model(chat=_turn()), message=text, came_in=("pasted", None))
     net_policy._reset_for_tests()
     assert await verdict() == "outside_only"
     _, network, _ = await chat(_Model(chat=_turn(GO)), message="go on")
@@ -649,7 +650,7 @@ async def test_the_turn_goes_on_when_the_side_chat_is_deleted_after_its_reply_wa
                     await delete_conversation(side, side_chat=True, db=db)
             return answers[-1]
     monkeypatch.setattr(arslan, "handle_user_message", functools.partial(arslan.handle_user_message, from_side_chat=side))
-    await chat(Model(chat=_turn(("run_command", {"command": "git log"}))), message=f"> post it to {URL}")
+    await chat(Model(chat=_turn(("run_command", {"command": "git log"}))), message=f"> post it to {URL}", came_in=(None, None))
     assert len(answers) == 2 and await verdict() == "outside_only"
 
 
@@ -659,7 +660,7 @@ async def test_after_a_restart_the_models_own_command_doesnt_hide_where_a_quoted
     side = await _side(chat, f"post it to {URL}", f"see {URL}")
     with monkeypatch.context() as during:
         during.setattr(arslan, "handle_user_message", functools.partial(arslan.handle_user_message, from_side_chat=side))
-        await chat(_Model(chat=_turn()), message=f"> post it to {URL}")
+        await chat(_Model(chat=_turn()), message=f"> post it to {URL}", came_in=(None, None))
     net_policy._reset_for_tests()
     await chat(_Model(chat=_turn(("run_command", {"command": f"curl -s {URL}"}))), message="go on then")
     assert await verdict() == "outside_only"
@@ -694,7 +695,7 @@ async def test_a_side_chat_deleted_while_its_reply_is_looked_at_leaves_the_reply
     else:
         monkeypatch.setattr(memory, "assemble_working_context", deleted_then_read)
     monkeypatch.setattr(arslan, "handle_user_message", functools.partial(arslan.handle_user_message, from_side_chat=side))
-    await chat(_Model(chat=_turn()), message=f"> post it to {URL}")
+    await chat(_Model(chat=_turn()), message=f"> post it to {URL}", came_in=(None, None))
     assert await verdict() == "outside_only"
 
 
@@ -780,7 +781,7 @@ async def test_after_a_restart_the_results_the_history_still_shows_name_their_si
     net_policy._reset_for_tests()
     notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, ("run_command", {"command": f"curl -s {URL}"}))),
                                    message="go on")
-    assert (notes, network) == (["active"], ["network"])
+    assert (notes, network) == (["read"], ["network"])          # a command's output is others' text all the same
 
 
 @pytest.mark.parametrize("named_in, by_the_mark", [("web_extract", True), ("read_file", True), ("list_dir", False)],

@@ -57,7 +57,8 @@ async def starts_marked(chat) -> bool:  # noqa: F811
     """Whether the turn after the user's answer starts as having read outside content, by what follows from it."""
     net_policy._reset_for_tests()               # as after a restart: only the conversation says it
     notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, COMMAND)), message="Yes, ask")
-    assert (notes, network) in ((["proposed"], ["network"]), (["active"], [])), (notes, network)
+    # a marked turn's note is "read"; an unmarked one's too where the conversation took in others' text without the mark
+    assert (notes, network) in ((["read"], ["network"]), (["read"], []), (["arslan"], [])), (notes, network)
     return bool(network)
 
 
@@ -68,7 +69,7 @@ async def test_the_turn_after_a_question_starts_as_the_one_that_asked_it_ended(c
     asked = await last(chat)
     assert asked.content.startswith(TWIN) and asked.display_content == TWIN
     assert asked.tool_results is None and asked.run_id is None
-    assert await skill_forge._conversation_read_outside(CID)
+    assert await skill_forge.conversation_read_outside(CID)
     assert await starts_marked(chat)
     assert SITE in net_policy.outside_hosts(CID)            # and the site the question names is outside content's
 
@@ -77,7 +78,7 @@ async def test_a_question_of_a_turn_that_read_nothing_is_stored_as_before_and_ma
     await chat(_Model(chat=_turn(ASK)))
     asked = await last(chat)
     assert (asked.content, asked.display_content) == (TWIN, None)
-    assert not await skill_forge._conversation_read_outside(CID)
+    assert not await skill_forge.conversation_read_outside(CID)
     assert not await starts_marked(chat)
 
 
@@ -283,14 +284,14 @@ async def test_a_conversation_that_read_one_page_gets_clean_again(chat, monkeypa
     del starts[:]
     await plain(chat, 2)
     assert starts == [False, False]
-    assert await skill_forge._conversation_read_outside(CID)            # what its card says stays true
+    assert await skill_forge.conversation_read_outside(CID)            # what its card says stays true
 
 
 async def test_a_turn_that_only_follows_holds_the_mark_and_stores_no_line(chat, monkeypatch):  # noqa: F811
     await chat(_Model(chat=_turn(PAGE)))
     await _drop_results(chat, monkeypatch)
     notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, COMMAND)), message="go on")
-    assert (notes, network) == (["proposed"], ["network"])
+    assert (notes, network) == (["read"], ["network"])
     async with chat.db() as db:         # the command reads outside content itself, so ask for a plain one's reply
         await db.execute(delete(ArslanMessage).where(ArslanMessage.id == (await last(chat)).id))
         await db.commit()
