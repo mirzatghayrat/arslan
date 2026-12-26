@@ -22,14 +22,14 @@ from tests.server.test_project_evidence import _active, api  # noqa: F401  (the 
 fresh, active = bg.fresh, bg.active
 
 
-async def _a_turn(conversation_id: str, message: str, monkeypatch, **context) -> int:
+async def _a_turn(conversation_id: str, message: str, monkeypatch, *, came_in=(None, None), **context) -> int:
     """A real chat turn; its after-turn work goes on (`_settled`). Returns the turn's run id, as its events carry it."""
     from server.orchestrator import arslan, tool_loop
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: MockAdapter(stream_chunks=["ok"], chat_content="ok"))
     events = []
     with pc.bind(pc.TaskMemoryContext(task_id=f"t-{uuid.uuid4()}", run_id="turn-1", conversation_id=conversation_id,
                                       **context)):
-        await arslan.handle_user_message(conversation_id, message, events.append)
+        await arslan.handle_user_message(conversation_id, message, events.append, came_in=came_in)
     (run_id,) = {e["run_id"] for e in events if "run_id" in e}
     return run_id
 
@@ -124,7 +124,7 @@ async def test_project_progress_after_a_turn_names_the_turn(api, execution_db, j
     pid, _ = await _active(api)
     judge_with(_Adapter('{"answer": false, "p": 0.1}'))      # the gate says no: one row, nothing ticked
     monkeypatch.setattr(turn_facts, "extract", _no_facts)
-    run_id = await _a_turn("c-pr", "The fun test went great", monkeypatch, project_id=pid)
+    run_id = await _a_turn("c-pr", "The fun test went great", monkeypatch, project_id=pid, came_in=("typed", None))
     await _settled()
     assert [(r.point, r.run_id) for r in await _rows(execution_db)] == [("project.progress", run_id)]
 

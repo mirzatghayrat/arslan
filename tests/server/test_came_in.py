@@ -63,7 +63,7 @@ def _stored(path) -> list:
     *(({"came_in": value}, value) for value in ("typed", "pasted", "spoken")),
     *(({"came_in": value}, None) for value in ("Typed", " typed", "typed ", "unknown", "", "phone", None, True, 1,
                                                ["typed"], {"typed": 1})),
-    ({}, None), ({"source": "typed"}, None), ({"came_in": "mixed"}, None),
+    ({}, None), ({"source": "typed"}, None), ({"came_in": "mixed"}, "mixed"),
     ({"came_in": "typed", "pasted_at": [[0, 1]]}, None)])
 def test_only_the_exact_known_values_are_taken(frame, read):
     assert protocol.came_in({"content": "abcdef", **frame}) == (read, None)
@@ -82,21 +82,21 @@ def test_good_places_are_kept_as_they_are(text, places):
     None, [], {}, "[[0, 1]]", 1, [0, 1], [[0]], [[0, 1, 2]], [["0", "1"]], [[0.0, 1.0]], [[False, True]], [[None, 1]],
     [{"0": 1}], ["ab"], [[-1, 1]], [[1, 1]], [[2, 1]], [[0, 7]], [[6, 7]], [[2, 3], [0, 1]], [[0, 3], [2, 4]],
     [[0, 1], [0, 1]], [[0, 1], "ab"], [[0, 1]] * (protocol.MOST_PLACES + 1)])
-def test_with_bad_places_nothing_is_known(places):
-    assert protocol.came_in({"content": "abcdef", "came_in": "mixed", "pasted_at": places}) == (None, None)
+def test_with_bad_places_it_isnt_known_which_part_is_his(places):
+    assert protocol.came_in({"content": "abcdef", "came_in": "mixed", "pasted_at": places}) == ("mixed", None)
 
 
 def test_one_place_too_many_and_places_in_no_text():
     many = [[n, n + 1] for n in range(protocol.MOST_PLACES + 1)]
-    assert protocol.came_in({"content": "a" * 999, "came_in": "mixed", "pasted_at": many}) == (None, None)
-    assert protocol.came_in({"came_in": "mixed", "pasted_at": [[0, 1]]}) == (None, None)
+    assert protocol.came_in({"content": "a" * 999, "came_in": "mixed", "pasted_at": many}) == ("mixed", None)
+    assert protocol.came_in({"came_in": "mixed", "pasted_at": [[0, 1]]}) == ("mixed", None)
 
 
 # -- every way to the store, over the real socket --------------------------------------------------------------------
 
 @pytest.mark.parametrize("sent, stored", [
     ({"came_in": "typed"}, "typed"), ({"came_in": "pasted"}, "pasted"), ({"came_in": "spoken"}, "spoken"), ({}, None),
-    ({"came_in": "mixed", "pasted_at": [[1, 3]]}, ("mixed", [[1, 3]])), ({"came_in": "mixed", "pasted_at": [[1, 9]]}, None),
+    ({"came_in": "mixed", "pasted_at": [[1, 3]]}, ("mixed", [[1, 3]])), ({"came_in": "mixed", "pasted_at": [[1, 9]]}, "mixed"),
     ({"came_in": "Typed"}, None), ({"came_in": ["typed"]}, None), ({"source": "phone"}, None),
     ({"source": "phone", "came_in": "typed"}, "typed")])
 def test_the_first_message_of_a_conversation_sent_directly(app_client, monkeypatch, sent, stored):
@@ -155,11 +155,25 @@ def test_a_pictures_name_follows_the_text_the_places_are_in(app_client, monkeypa
     assert "a file's text" not in content
 
 
+@pytest.mark.parametrize("said", ["pasted", "mixed"])
+@pytest.mark.parametrize("text", ["what is this", "what is\n[\u56fe\u7247: b.png] this", "a\n\nAttached from iPhone: x\nb"],
+                         ids=["one line", "a line like a picture's in it", "a line like a file's in it"])
+def test_a_paste_sent_with_a_picture_ends_before_the_pictures_line(app_client, monkeypatch, text, said):
+    k9b._wire(monkeypatch, k9b._Model())
+    with app_client.websocket_connect("/ws/arslan/pasted-picture") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": text, "came_in": said,
+                      "images": [{"name": "a.png", "mime_type": "image/png", "data": "AAAA"}]})
+        _collect_until(ws, "stream_end")
+    [(content, *stored)] = _of(app_client, "pasted-picture")
+    assert stored == [said, [[0, len(text)]]] and content.startswith(f"{text}\n[")
+
+
 @pytest.mark.parametrize("said, note", [(("typed", None), "typed"), (("pasted", None), "pasted"),
-                                        (("mixed", "[[11, 14]]"), None)])
+                                        (("mixed", "[[11, 14]]"), "mixed")])
 async def test_a_note_to_a_running_goal(execution_db, monkeypatch, said, note):
     """`/goal note <text>` puts the user's text in the goal's own box, as a message of its own; the places are of the
-    whole text, so of the note alone nothing is known when it is mixed."""
+    whole text, so of the note alone it isn't known which part is theirs when it is mixed."""
     async def on(_db):
         return True
 

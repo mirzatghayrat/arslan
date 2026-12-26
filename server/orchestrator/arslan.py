@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 from collections.abc import Callable
@@ -367,14 +368,20 @@ async def handle_user_message(
     starts marked, as for a sub-session's brief; its own answer starts marked, recording them as outside content's,
     and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`).
     One that carries none and names a site that chat only knows from a tool's result is stored so too, and marks nothing
-    (`side_chats.brings_a_site`).
+    (`side_chats.brings_a_site`). Any other message that is only the quote, so that says nothing of how it came in, is
+    stored as pasted.
     `said_at`: when the user sent it (`memory.add_message`). `came_in`: how (`ws/protocol.came_in`); not known when it
     is stored as `side_chats.BACK_SOURCE`, whose text isn't the user's. `attached`: the message's files
     (`ws/protocol.attached`), kept beside it for the window; the turn isn't told them."""
-    from server.services import side_chats
+    from server.services import side_chats, whose_words
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
-    quoted = back or bool(from_side_chat) and await side_chats.brings_a_site(conversation_id, from_side_chat, user_message)
-    came_in = (None, None) if quoted else came_in
+    brought = "\n".join(user_message[start:end] for start, end in whose_words.widened(
+        user_message, whose_words.pastes(user_message, *came_in))) or user_message        # not what he typed under it
+    quoted = back or bool(from_side_chat) and await side_chats.brings_a_site(conversation_id, from_side_chat, brought)
+    came_in = (None, None) if quoted else ("pasted", None) if from_side_chat and came_in[0] is None else came_in
+    if images and came_in[0] in ("pasted", "mixed") and came_in[1] is None:
+        # the pictures' lines, added below, aren't part of what he pasted
+        came_in = (came_in[0], json.dumps([[0, len(whole or user_message)]]))
     # 1. persist the user turn. D4: its pictures are saved with the conversation first, and the model's copy names
     #    where (`persisted_user_text`); the window's copy names the files only. Never base64 in the Text column.
     saved = await asyncio.to_thread(pasted_images.save, conversation_id, images) if images else []
@@ -401,7 +408,7 @@ async def handle_user_message(
         emit(protocol.message(source_message_id, stored_text, "user") | {"source": "phone"})
     from server.services.task_context import source_message
     source_message(source_message_id)
-    # a goal's note is only part of the text, so the places don't go along ("mixed" is then not known)
+    # a goal's note is only part of the text, so the places don't go along ("mixed" is then all not his)
     if not images and await _goal_command(conversation_id, user_message, emit, source=source, came_in=came_in[0]):
         return
     from server.services import personal_context, task_context

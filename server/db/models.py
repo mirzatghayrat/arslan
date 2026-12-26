@@ -96,8 +96,8 @@ class ArslanMessage(Base):
     # the text he sent; `content` starts with that text, and only the names of pictures sent along follow it (a file's
     # text isn't stored).
     came_in = Column(String(10), nullable=True)
-    # 0114: with "mixed" only, where the text that isn't his is: [[start, end], ...] as JSON, in characters (code
-    # points) of that text.
+    # 0114: with "mixed", where the text that isn't his is: [[start, end], ...] as JSON, in characters (code points) of
+    # that text. None there: not known where. All of what he sent, when pictures' lines follow it: "pasted", or not known where.
     pasted_at = Column(Text, nullable=True)
     # T1 (0108): on an answer, what its turn's tool calls returned, as the model was shown it (turn_tools.results,
     # JSON, capped per result and per turn). The history replays it while the conversation fits; compaction drops it

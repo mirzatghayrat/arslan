@@ -485,8 +485,8 @@ async def test_a_child_turn_never_learns_says_nothing_for_the_user_and_cannot_sa
         await db.commit()
     turns = []
 
-    def after_turn(project_id, conversation_id, message, *, said: bool):
-        turns.append((conversation_id, said))
+    def after_turn(project_id, conversation_id, message_id):
+        turns.append((conversation_id, message_id is not None))
         return asyncio.sleep(0)
     monkeypatch.setattr(project_evidence, "after_turn", after_turn)
     model = _Model(child=_steps())

@@ -6,11 +6,13 @@ ends the run's connections with it (`end_run`). The proxy reads each connection'
 it names, before its own checks (public addresses, the user's trusted devices), which still run as they did. A host is
 - `allow`: a package registry (`PACKAGE_HOSTS`; for a command Arslan can't read `UNREAD_HOSTS`), another host that
   installs and builds read from (`DOWNLOAD_HOSTS`; for a command Arslan reads `READ_HOSTS` too), a site in Settings
-  (`sandbox_allowed_sites`), or one the user named in what they typed in this conversation (`_named`: not a
-  sub-session's brief, one stored before briefs were tagged too, nor a picture's file name);
+  (`sandbox_allowed_sites`), or one the user named in this conversation (`_named`): in their own words, or by a link they
+  pasted with nothing else (not a sub-session's brief, one stored before briefs were tagged too, nor a file's name);
 - `outside_only`: seen in outside content this conversation read (recorded where that content is marked:
   `untrusted.mark_external`, `untrusted.carried`), or in any tool's result (`note_sites`) unless the model had typed it
-  first (`note_used`), and none of the above;
+  first (`note_used`), or in any other text the user pasted or brought back from a side chat (`_named` too, from the
+  stored messages), and none of the above; and in a sub-session or a side chat, one its parent's conversation would
+  refuse now (`_above`);
 - `unknown`: anything else.
 Only `outside_only` is refused (403), unless the user allowed that host for this conversation (a `network:<host>` grant)
 or remembered it for every conversation (a `network:<host>` rule, v0.1.66: `remembered_sites`): a site that appears nowhere was steered by nothing (⓪Plan Q1, as mainstream agents judge it). An
@@ -34,6 +36,15 @@ what the user typed names a host only where its beginning and end can be told (`
 a guess at where one begins, which outside content's reading takes (in doubt, more hosts recorded).
 
 Known limits:
+- A pasted text is told from a typed one by what the client said of it (`whose_words`): a message from before that, or
+  from a client that doesn't say, counts as typed, as it always did. The label of a choice card's pick is sent without
+  it, so it names sites too. Where the window couldn't tell which part was pasted, all of it counts as pasted.
+- A quoted line is known by its letters and digits in one of Arslan's replies (`_pointers`). One the window shows in other
+  letters than the reply has (a formula, a picture, a comment), one of a reply that was still being written when the user
+  sent it (its row comes later, and it may hold the user's paste again), and one past `_EFFORT` count as pasted.
+- What a quoted line names is known by the reply alone: where a reply named a file that reads as a host ("install.sh"),
+  that host is `unknown` for the line too.
+- With a picture beside a side chat's reply brought back with outside content, the picture's name is read as pasted.
 - The record lives in memory, as the turn's own mark does: a restart forgets it (as GIT_REFUSED_IN), and a turn after
   one records again only what it reads, what it carries in marked as outside content (a job's result or a sub-session's
   brief in its history, a rolling summary that folded one in, a resumed task's saved progress: Codex round 1 F5), and
@@ -68,20 +79,24 @@ import asyncio
 import bisect
 import contextlib
 import functools
+import html
 import ipaddress
 import itertools
 import json
 import re
 import secrets
+import string
 import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import resources
+from typing import NamedTuple
 
 import idna
 
 from arslan.aio import within
+from server.services import whose_words
 
 #: Package registries and code hosts a sandboxed command that Arslan reads may reach; for one it can't, `UNREAD_HOSTS`.
 #: github.com stays (⓪Plan Q2): a push already gets HR-2b's once-only push card, which nothing answers automatically, and
@@ -622,11 +637,13 @@ def _outsides(key: str, name: str) -> bool:
 
 
 async def names_a_shown_site(conversation_id: str, text: str) -> bool:
-    """Whether `text`, words of this conversation, names a site it knows only from what it was shown, or an address the
-    user didn't name there: which addresses it was shown isn't kept."""
-    named = await _named(conversation_id)
-    return any(_outsides(conversation_id, name) and not _covers(named, name) for name in _names(text)) or any(
-        name not in named and not _ip(name).is_loopback for name in _plain_addresses(text))
+    """Whether `text`, words of this conversation, names a site it knows only from what it was shown, a text the user
+    pasted there too, or an address the user didn't name there: which addresses it was shown isn't kept."""
+    his, pasted = await _named(conversation_id)
+    return pasted is None or any(
+        (_outsides(conversation_id, name) or _covers(pasted, name)) and not _covers(his, name)
+        for name in _names(text)) or any(
+        name not in his and not _ip(name).is_loopback for name in _plain_addresses(text))
 
 
 def outside_seen(conversation_id: str | None) -> bool:
@@ -698,8 +715,150 @@ async def _sites() -> list[str]:
         return []
 
 
-#: The hosts each conversation's user messages name, kept until a message comes or goes (their count and last id).
-_named_cache: dict[str, tuple[tuple[int, int], frozenset[str]]] = {}
+class _Named(NamedTuple):
+    """What a conversation's user messages name: `sites`, the user's; `pasted`, the hosts and addresses in what else
+    they pasted (None: the messages can't be read, so any host may stand there)."""
+    sites: frozenset[str] = frozenset()
+    pasted: frozenset[str] | None = frozenset()
+
+
+#: `_named` of each conversation, kept until a message comes or goes (their count and last id).
+_named_cache: dict[str, tuple[tuple[int, int], _Named]] = {}
+
+#: A link and nothing else (`_link`): a URL of these schemes, a host or an address as people write one alone, with a path,
+#: or git's own "git@host:path". Its host is a group; what follows it is ASCII, as a browser copies it, so no sentence in a
+#: script without spaces hides there. No user name but git's: a URL can hold a sentence, or another host, in one.
+_LINK_HOST = r"([^\s/?#:@\[\]<>'\"`\\]+|\[[0-9a-f:.]+\])"
+_LINK = re.compile(rf"(?:(?:https?|ssh|git|ftp)://(?:git@)?|(?=[^/?#]*\.)){_LINK_HOST}(?::[0-9]{{1,5}})?(?:[/?#][!-~]*)?"
+                   rf"|git@{_LINK_HOST}:[!-~]+", re.I)
+
+
+def _link(token: str) -> str | None:
+    """The host of a token that is one link and nothing else, else None. In angle brackets, or with a full stop behind
+    it, a link is still that."""
+    token = token.rstrip(".\u3002")
+    if "://" in token and token[0] == "<" and token[-1] == ">":
+        token = token[1:-1]
+    match = _LINK.fullmatch(token)
+    host = match and (match.group(1) or match.group(2))
+    name = normalize(host) if host else None
+    return name if name is not None and (_ip(name) is not None or _typed_name(host, url=True) == host) else None
+
+
+def _quotes(content: str, came_in: str | None, pasted_at: str | None) -> list[tuple[int, int]]:
+    """The lines of a message that may quote an earlier reply, as the window's "Reply" puts one in (web/src/lib/quote.ts):
+    those that start with ">" in a place that isn't the user's. Where the message doesn't say, each that starts so."""
+    at, found, start = whose_words.pastes(content, came_in, pasted_at), [], 0
+    for line in content.splitlines(keepends=True):
+        mark = start + len(line) - len(line.lstrip())
+        if content[mark:mark + 1] == ">" and (came_in is None or any(first <= mark < last for first, last in at)):
+            found.append((start, start + len(line)))
+        start += len(line)
+    return found
+
+
+def _letters(text: str) -> str:
+    """A text's letters and digits: what of a reply is the same as stored and as quoted from the window."""
+    return re.sub(r"[\W_]+", "", text)
+
+
+def _shown(reply: str) -> str:
+    """One of Arslan's replies about as the window shows it: a link's words without where it goes, no marks around words,
+    "&" for "&amp;"."""
+    shown = re.sub(r"\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])|[*`]", "", reply)
+    return re.sub(r"&#?\w+;", lambda one: html.unescape(one[0]), shown)              # not a link's "&region="
+
+
+#: How much `_pointers` does for one conversation, in characters looked through: a small fraction of a second.
+_EFFORT = 200_000_000
+
+
+def _pointers(asked: list[tuple[int, str, set[str]]], replies: list[tuple[int, str]]) -> dict[int, set[str]]:
+    """By message, which quoted lines that name a site (`asked`: the message's id, the line, its sites) only point to one
+    reply from before that message: all of the line stands in that one, and so does each site, as a site there. Both
+    lists newest first. Past `_EFFORT` a line points to nothing, so it counts as what it is in its message: thousands of
+    pasted lines against thousands of replies would hold up everything else."""
+    ids, left = [-at for at, _ in replies], _EFFORT
+    found: dict[int, set[str]] = {}
+    read: dict[int, tuple[str, str]] = {}
+    sites: dict[int, set[str]] = {}
+    for message, line, named in asked:
+        said, word = _letters(line), max(re.findall("[A-Za-z0-9]+", line), key=len, default="")
+        for n in range(bisect.bisect_right(ids, -message), len(replies)):
+            reply = replies[n][1]
+            left -= 300 + len(reply)
+            if left < 0:
+                return found
+            if word not in reply:                        # most replies are passed over by this alone
+                continue
+            if n not in read:
+                shown = _shown(reply)
+                read[n] = shown, _letters(shown)
+                left -= 50 * len(reply)
+            shown, letters = read[n]
+            if said not in letters:
+                continue
+            if n not in sites:
+                sites[n] = _brought(shown)
+                left -= 1000 * len(shown)
+            if named <= sites[n]:
+                found.setdefault(message, set()).add(line)
+                break
+    return found
+
+
+def _read(content: str, came_in: str | None, pasted_at: str | None, pointers: set[str]) -> _Named:
+    """What one stored message names. By whom is decided by position (`whose_words.pastes`):
+    - the user names a host that stands whole in what they typed, with nothing pasted that goes on from it. Of a pasted
+      place only the signs are read here, and each letter as one no host has (`_filled`). So "https://api.example/" is
+      theirs before a pasted id, "good.example" isn't before a pasted ".other.example", and a pasted line is no file's
+      line (`typed_text`);
+    - a pasted place is pasted, whole, whatever its lines start with: a ">" or a file's line can stand in any page. A
+      host the user began or ended is read with it (`whose_words.widened`). A place that is nothing but links names the
+      sites they go to as typed ones do;
+    - a line that quotes an earlier reply (`pointers`) points to text the conversation already holds, so it brings nothing
+      of its own: it is left out here, and its site is judged where it stood.
+    A message that doesn't say how it came in counts as typed, but for its quoted lines, which are nobody's."""
+    from server.orchestrator.arslan import typed_text
+    at, links, text = whose_words.pastes(content, came_in, pasted_at), set(), list(content)
+    for start, end in at:
+        hosts = [_link(token) for token in content[start:end].split()]
+        if None not in hosts:
+            links.update(hosts)
+    for start, end in _quotes(content, came_in, pasted_at):
+        if came_in is None or content[start:end] in pointers:
+            text[start:end] = " " * (end - start)
+    typed = text.copy()
+    for start, end in at:
+        typed[start:end] = "".join(map(_filled, typed[start:end])).replace("::", "\ufffd\ufffd")     # "::" is an address
+    return _Named(frozenset(_sites_named([typed_text("".join(typed))]) | {
+        host for host in links if listable(host) or _ip(host) is not None}),
+        frozenset().union(*(_brought("".join(text[start:end])) for start, end in whose_words.widened(content, at))) - links)
+
+
+#: What of a pasted text may stay where the user's own words are read (`_filled`): the signs where a host begins or ends, as
+#: ASCII has them. A list of what stays, and not of what goes: many characters become letters only when a
+#: host is read (`_host_text`), as a circled or a squared one does.
+_SIGNS = frozenset(string.punctuation) - {"_"}
+#: What stands for every other one: a letter in which no TLD ends, one of a script with spaces and one of a script
+#: without, since a host ends where those meet (`_typed_name`).
+_OTHERS = ("\u01bf", "\u3005")
+
+
+@functools.lru_cache(maxsize=4096)
+def _filled(char: str) -> str:
+    """What stands for a pasted character among the user's words: itself for a sign or a space, else one of `_OTHERS` for
+    what is read as a letter, a digit or part of one, and U+FFFD for the rest."""
+    form = unicodedata.normalize("NFKC", char).replace(_STOP, ".")         # a host's dot too
+    if form in _SIGNS or (len(form) == 1 and form.isspace()):
+        return form
+    letters = [one for one in form if whose_words.letter(one)]
+    return _OTHERS[all(map(_spaceless, letters))] if letters else "\ufffd"
+
+
+def _brought(text: str) -> set[str]:
+    """The hosts and addresses in a text that isn't the user's, read as outside content is (`note_outside`)."""
+    return {name for name in hosts_in(text, escapes=True) if "." in name or ":" in name} | addresses_in(text)
 
 
 def _brief_id(conversation_id: str, ids) -> int | None:
@@ -715,20 +874,37 @@ def _brief_id(conversation_id: str, ids) -> int | None:
     return min(ids, default=None) if conversation_id.startswith(sub_sessions.CHILD_PREFIX) else None
 
 
-async def _named(conversation_id: str | None) -> frozenset[str]:
-    """The hosts the user named in this conversation: what they typed in their own messages (role user). Codex round
-    1, F3: never a sub-session's brief, the commander's words, framed or not (`sub_sessions.BRIEF_SOURCE`; a framed one
-    also by SUB5b's header, `untrusted.BRIEF_FROM_OUTSIDE`; one stored before either, by where it is: `_brief_id`, Codex
-    round 2), nor a side chat's reply brought back carrying outside content (`side_chats.BACK_SOURCE`, SIDE-2), nor the
-    file names of the pictures sent with a message (`arslan.typed_text`). Every other user-role row is
-    typed: in the window, on the phone (a chat message, a task's goal), or while a turn ran (K9b). A choice card's pick
-    is sent as the user's message: its label, shown in full, is what they chose to send, as with a paste."""
+async def _quotable(db, conversation_id: str) -> list[tuple[int, str]]:
+    """What a message here may quote, newest first: Arslan's replies, as the window has them. In a side chat also what it was
+    started from, its parent up to there: the replies, and what the user typed or said."""
+    from sqlalchemy import and_, func, or_, select
+    from server.db.models import ArslanMessage, ConversationContext
+    from server.services import sub_sessions
+    reply = ArslanMessage.role == "arslan"
+    where = and_(ArslanMessage.conversation_id == conversation_id, reply)
+    row = await db.get(ConversationContext, conversation_id)
+    if row is not None and row.kind == sub_sessions.SIDE:
+        where = or_(where, and_(ArslanMessage.conversation_id == row.parent_id, ArslanMessage.id <= row.branch_message_id,
+                                or_(reply, ArslanMessage.came_in.in_(("typed", "spoken")))))
+    return [tuple(one) for one in await db.execute(select(ArslanMessage.id, func.coalesce(
+        ArslanMessage.display_content, ArslanMessage.content)).where(where).order_by(ArslanMessage.id.desc()))]
+
+
+async def _named(conversation_id: str | None) -> _Named:
+    """What the user's messages in this conversation (role user) name (`_read`). Codex round 1, F3: never a
+    sub-session's brief, the commander's words, framed or not (`sub_sessions.BRIEF_SOURCE`; a framed one also by SUB5b's
+    header, `untrusted.BRIEF_FROM_OUTSIDE`; one stored before either, by where it is: `_brief_id`, Codex round 2), nor the
+    names of the files sent with a message (`typed_text`). A side chat's reply brought back is text the user brings in
+    that isn't their words, so its sites are a pasted text's: one that carries outside content is known by its source
+    (`side_chats.BACK_SOURCE`, SIDE-2), one that doesn't by its place, or as pasted (`arslan.handle_user_message`). Every
+    other user-role row is the user's: from the window, the phone (a chat message, a task's goal), or sent while a turn ran
+    (K9b). A choice card's pick is sent as the user's message: its label, shown in full, is what they chose to send."""
     if not conversation_id:
-        return frozenset()
+        return _Named()
     from sqlalchemy import func, select
     from server.db import session as db_session
     from server.db.models import ArslanMessage
-    from server.orchestrator import arslan, untrusted
+    from server.orchestrator import untrusted
     from server.services import sub_sessions
     from server.services.side_chats import BACK_SOURCE
     mine = (ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user")
@@ -738,17 +914,24 @@ async def _named(conversation_id: str | None) -> frozenset[str]:
             cached = _named_cache.get(conversation_id)
             if cached is not None and cached[0] == (count, last or 0):
                 return cached[1]
-            rows = (await db.execute(select(ArslanMessage.id, ArslanMessage.content, ArslanMessage.source)
-                                     .where(*mine))).all()
-    except Exception:  # noqa: BLE001 — fails closed: messages that can't be read name no host
-        return frozenset()
-    # The record of the sites a tool named is gone after a restart; the message still says its quote was brought back.
-    note_sites(conversation_id, "\n".join(line for _, content, source in rows if source == BACK_SOURCE
-                                          for line in content.split("\n") if line.startswith(">")))
-    brief = _brief_id(conversation_id, (row_id for row_id, _, _ in rows))
-    named = frozenset(_sites_named(arslan.typed_text(content) for row_id, content, source in rows
-                                   if row_id != brief and source not in (sub_sessions.BRIEF_SOURCE, BACK_SOURCE)
-                                   and not content.startswith(untrusted.USER_FRAMES)))
+            rows = (await db.execute(select(ArslanMessage.id, ArslanMessage.content, ArslanMessage.came_in,
+                                            ArslanMessage.pasted_at, ArslanMessage.source).where(*mine)
+                                     .order_by(ArslanMessage.id.desc()))).all()
+            brief = _brief_id(conversation_id, (row.id for row in rows))
+            # nothing in one points to a text that is there already: where its sites are from is told by this alone
+            back = [_Named(pasted=frozenset(_brought(row.content))) for row in rows if row.source == BACK_SOURCE]
+            sent = [(row.id, (row.content, row.came_in, row.pasted_at))
+                    for row in rows if row.source != BACK_SOURCE and (
+                        row.id != brief and row.source != sub_sessions.BRIEF_SOURCE
+                        and not row.content.startswith(untrusted.USER_FRAMES))]
+            asked = [(message, line, sites) for message, how in sent if how[1] for line in dict.fromkeys(
+                how[0][start:end] for start, end in _quotes(*how)) if (sites := _brought(line))]
+            replies = await _quotable(db, conversation_id) if asked else []
+    except Exception:  # noqa: BLE001 — fails closed: messages that can't be read name no host, and may hold any
+        return _Named(pasted=None)
+    pointers = _pointers(asked, replies)
+    read = back + [_read(*how, pointers.get(message, set())) for message, how in sent]
+    named = _Named(frozenset().union(*(one.sites for one in read)), frozenset().union(*(one.pasted for one in read)))
     _named_cache[conversation_id] = ((count, last or 0), named)
     return named
 
@@ -779,37 +962,53 @@ async def judge(host: str, conversation_id: str | None, *, turn_seen: bool = Fal
 #: approved leaves out those the conversation has a yes for, which the ledger tells (`ApprovalEvent`, by conversation and
 #: target). For counting; nothing decides by it.
 FREE, HIS, GRANT, UNKNOWN = "free", "his", "grant", "unknown"
+#: What a refusal rests on when it is for a text the user pasted alone (`_judged`); never why a site passed.
+PASTED = "pasted"
 
 
-async def _judged(host: str, conversation_id: str | None, *, turn_seen: bool = False,
-                  unread: bool = False, sites: dict[str, int] | None = None) -> tuple[str, int | None, str | None]:
+async def _judged(host: str, conversation_id: str | None, *, turn_seen: bool = False, unread: bool = False,
+                  asks: bool = True, sites: dict[str, int] | None = None) -> tuple[str, int | None, str | None, bool]:
     """`judge`, and the remembered site's rule when that rule is what let it through (#1103 review P2: its use is
     counted): judged without the remembered sites first; one that covers it turns any other verdict into `allow`, and
-    is named only when that verdict was `outside_only`, the one the proxy refuses (`admits`). Last, what the verdict
-    rests on (`FREE`, `HIS`, `UNKNOWN`; None: neither), for the record alone."""
-    verdict, by = await _judged_without_rules(host, conversation_id, turn_seen=turn_seen, unread=unread)
+    is named only when that verdict was `outside_only`, the one the proxy refuses (`admits`). Then what the verdict
+    rests on (`FREE`, `HIS`, `UNKNOWN`, `PASTED`; None: none of them), for the record alone. Last, whether without that
+    rule it is refused for a text the user pasted alone, which the card and the notes say."""
+    verdict, by = await _judged_without_rules(host, conversation_id, turn_seen=turn_seen, unread=unread, asks=asks)
     name = normalize(host)
     if verdict != "allow" and name is not None:
         for remembered, rule_id in (sites if sites is not None else await _remembered_rules()).items():
             if _covers([remembered], name):
-                return "allow", rule_id if verdict == "outside_only" or (unread and verdict == "unknown") else None, HIS
-    return verdict, None, by
+                return ("allow", rule_id if verdict == "outside_only" or (unread and verdict == "unknown") else None,
+                        HIS, by == PASTED)
+    return verdict, None, by, by == PASTED
 
 
 async def _judged_without_rules(host: str, conversation_id: str | None, *, turn_seen: bool = False,
-                                unread: bool = False) -> tuple[str, str | None]:
+                                unread: bool = False, asks: bool = True,
+                                below: tuple[str, ...] = ()) -> tuple[str, str | None]:
+    """The verdict, and what it rests on. `asks`: someone can be asked, so a parent's grant counts (S1). `below`: the
+    conversations whose parent this one is asked as (`_above`)."""
     name = normalize(host)
     ip = _ip(name)
     if ip is not None and ip.is_loopback:
         return "allow", None                    # ⓪Plan's carve-out (a): the proxy's own check refuses it, as today
     if name is not None and (name in DOWNLOAD_HOSTS or (
             name in UNREAD_HOSTS if unread else name in READ_HOSTS or _covers(PACKAGE_HOSTS, name))):
-        return "allow", FREE
-    if name is not None and (_covers(await _sites(), name) or _covers(await _named(conversation_id), name)):
+        return "allow", FREE                    # before the messages: a package's download waits for none of them
+    if name is not None and _covers(await _sites(), name):
         return "allow", HIS
+    named = await _named(conversation_id)
+    if name is not None and _covers(named.sites, name):
+        return "allow", HIS
+    # The user (2026-12-24): a site that stands in a text the user pasted is judged as one in outside content, an
+    # address too. It marks neither the turn nor the conversation.
+    read = _unapproved(name, conversation_id, turn_seen=turn_seen) == "outside_only"
+    pasted = named.pasted is None or (name is not None and _covers(named.pasted, name))
+    refused = "outside_only", None if read or named.pasted is None else PASTED
     if not _address_like(name):
-        verdict = _unapproved(name, conversation_id, turn_seen=turn_seen)
-        return ("allow", HIS) if verdict == "outside_only" and await _trusted_device(name) else (verdict, _by(verdict))
+        if not (read or pasted):
+            return await _above(name, conversation_id, asks, below)
+        return ("allow", HIS) if await _trusted_device(name) else refused
     # ⓪Plan (2026-11-14), the address rule: after outside content an address in any spelling (dotted, decimal, hex,
     # octal, short, IPv6, IPv4-mapped; and a name ending in a number, which some resolvers read as one) counts as
     # `outside_only` unless the user named that address or listed it. The named risk: the host record can't hold an
@@ -820,13 +1019,9 @@ async def _judged_without_rules(host: str, conversation_id: str | None, *, turn_
     # Before outside content an address is judged as today.
     if ip is not None and await _trusted_device(name):
         return "allow", HIS
-    verdict = _unapproved(name, conversation_id, turn_seen=turn_seen)
-    return verdict, _by(verdict)
-
-
-def _by(verdict: str) -> str | None:
-    """What lets a site nothing allows through, if anything does: that nobody had named it."""
-    return UNKNOWN if verdict == "unknown" else None
+    if not (read or pasted):
+        return await _above(host, conversation_id, asks, below)
+    return refused
 
 
 def _unapproved(name: str | None, conversation_id: str | None, *, turn_seen: bool = False) -> str:
@@ -834,6 +1029,26 @@ def _unapproved(name: str | None, conversation_id: str | None, *, turn_seen: boo
     if _address_like(name):
         return "outside_only" if turn_seen or outside_seen(conversation_id) else "unknown"
     return "outside_only" if _outsides(conversation_id or "", name) else "unknown"
+
+
+async def _above(host: str, conversation_id: str | None, asks: bool, below: tuple[str, ...]) -> tuple[str, str | None]:
+    """For a host nothing in this conversation speaks of. A sub-session (and a side chat) works from what its parent's
+    conversation holds, so a host that one would refuse now is refused here; one it wouldn't, or whose card was answered
+    with a yes there, stays `unknown`: naming a site in one conversation allows it in no other."""
+    from server.db import session as db_session
+    from server.db.models import ConversationContext
+    from server.services import sub_sessions
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            row = await db.get(ConversationContext, conversation_id) if conversation_id else None
+    except Exception:  # noqa: BLE001 — fails closed: a parent that can't be read may refuse it
+        return "outside_only", None
+    if row is None or row.kind not in sub_sessions.UNDER or not row.parent_id or row.parent_id in below:
+        return "unknown", UNKNOWN
+    verdict, by = await _judged_without_rules(host, row.parent_id, asks=asks, below=(*below, conversation_id))
+    if verdict == "outside_only" and not (asks and await _grant(row.parent_id, normalize(host) or host.lower())):
+        return verdict, by
+    return "unknown", UNKNOWN
 
 
 # ── the runs the proxy serves ────────────────────────────────────────────────
@@ -852,6 +1067,7 @@ class Run:
     # conversation's grants; an `unknown` host is refused as `outside_only` is (`admits`), and the card follows the run
     unread: bool = False
     refused: list[str] = field(default_factory=list)       # what the proxy refused it, for its note and card
+    pasted: set[str] = field(default_factory=set)          # the sites judged by a text the user pasted alone
     #: #1104 audit follow-up: (host, case) for each allowed site whose connection the proxy closed because of what it
     #: sent (`UNREAD_CLOSED`), for its note only: the site was allowed, so there is no card
     closed: list[tuple[str, str]] = field(default_factory=list)
@@ -992,8 +1208,10 @@ async def admits(run: Run, host: str, *, why: list[str | None] | None = None) ->
     `why` is given what let it through (`FREE` and the rest), for the record."""
     if not run.judged:
         return True
-    verdict, rule_id, by = await _judged(host, run.conversation_id, turn_seen=run.seen(), unread=run.unread,
-                                         sites=run.sites)
+    verdict, rule_id, by, pasted = await _judged(host, run.conversation_id, turn_seen=run.seen(), unread=run.unread,
+                                                 asks=run.asks, sites=run.sites)
+    if pasted:
+        run.pasted.add(normalize(host) or host.lower())
     if run.unread and verdict == "allow" and _covers(UNREAD_RELAYS, normalize(host) or host.lower()):
         verdict, rule_id = "unknown", None   # #1104 review: a relay to any host a module path names, not for unread
     if rule_id is not None:
@@ -1021,7 +1239,7 @@ async def _granted(run: Run, name: str) -> bool:
         return False
     if name not in run.granted:
         run.granted.add(name)
-        await permissions.note_standing(request(name, run.command), permissions.Context(
+        await permissions.note_standing(request(name, run.command, pasted=name in run.pasted), permissions.Context(
             run.conversation_id, job_id=run.job_id), permissions.Standing(
             permissions.Decision(True, "grant", "conversation"), grant_id=grant.id))
     return True
@@ -1035,7 +1253,7 @@ async def _remembered_use(run: Run, name: str, rule_id: int) -> None:
     if rule_id in run.remembered:
         return
     run.remembered.add(rule_id)
-    await permissions.note_standing(request(name, run.command), permissions.Context(
+    await permissions.note_standing(request(name, run.command, pasted=name in run.pasted), permissions.Context(
         run.conversation_id, job_id=run.job_id), permissions.Standing(
         permissions.Decision(True, "rule", "always"), rule_id=rule_id))
 
@@ -1113,25 +1331,29 @@ def closed_note(closed) -> str:
         "is closed again.")
 
 
-def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False) -> str:
+def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, pasted=()) -> str:
     """What a refused run's result says, one sentence a host. `asks`: someone can answer the card (None: this turn
     says, `permissions.current_asker`). With nobody to ask (a scheduled run) the card was refused by policy, and a
     scheduled run's Inbox entry offers no grant (S1), so the model is pointed to Settings' list instead. `unread`
-    (#1104 review): a command Arslan couldn't read, refused a site nobody approved, outside content or not."""
+    (#1104 review): a command Arslan couldn't read, refused a site nobody approved, outside content or not. `pasted`:
+    those of them that stand in a text the user pasted, and in nothing this conversation read."""
     from server.services import permissions
     if asks is None:
         asks = permissions.current_asker() is not None
-    then = (" The user can allow it for this conversation." if asks else
-            " Nobody could be asked in this run; the user can add it in Settings › Sandbox › Sites, or name it in "
-            "a message in this conversation.")
+
+    def then(host: str) -> str:
+        return (" The user can allow it for this conversation." if asks else
+                " Nobody could be asked in this run; the user can add it in Settings › Sandbox › Sites, or "
+                f"{'type it themselves' if host in pasted else 'name it'} in a message in this conversation.")
     if unread:
         return " ".join(f"{host} was refused: Arslan couldn't read this command, so it may reach only sites the user "
-                        "approved, and this isn't one." + then for host in hosts)
+                        "approved, and this isn't one." + then(host) for host in hosts)
     return " ".join(
-        f"{host} was refused: " + ("after this conversation read outside content, only an address the user named or "
+        f"{host} was refused: " + ("it stands in text the user pasted or brought back, not in words they typed." if host in pasted else
+                                   "after this conversation read outside content, only an address the user named or "
                                    "listed is allowed." if _address_like(normalize(host)) else
                                    "it was named only in something this conversation read (a page, a file or a "
-                                   "tool's output), not by the user.") + then for host in hosts)
+                                   "tool's output), not by the user.") + then(host) for host in hosts)
 
 
 #: NET-b (net-design §12): what the user can do besides answering the card.
@@ -1146,15 +1368,16 @@ def _in_sub_session() -> bool:
 
 
 def request(host: str, command: str, *, before: bool = False, lang: str = "en", unread: bool = False,
-            sub: bool = False, mark_only: bool | None = None):
+            sub: bool = False, mark_only: bool | None = None, pasted: bool = False):
     """The card for one site (`offer` after a refused run, `preflight` before one: `before`), and what a grant's use
     records: only what is known, the site and the command (none, for the Inbox's answer: `allow_from_inbox`), never
     what it would send (the proxy doesn't see it). NET-b (net-design §4, §12): what was blocked, why, what to do.
     ACM (SMART-8): its heading in `lang`, the user's (the web shows a `network` title as already in it); the model's
-    texts name it in English."""
+    texts name it in English. `pasted`: it stands in a text the user pasted, and in nothing this conversation read; the
+    card says so in `lang`."""
     from server.services import card_purpose, permissions
     why = (f"{host}, a site you haven't approved: Arslan can't fully read this command, so it may reach only sites you "
-           "named, listed or remembered" if unread else
+           "named, listed or remembered" if unread else host if pasted else
            f"the address {host}, which you didn't name, after this conversation read outside content"
            if _address_like(normalize(host)) else
            f"{host}, a site named only in something this conversation read (a page, a file or a tool's output), not by "
@@ -1168,16 +1391,17 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en", 
         always_label="" if sub else always_label(host, lang),
         title=card_purpose.heading("netConnect", lang, host=host),
         model_title=card_purpose.heading("netConnect", "en", host=host),
-        detail=f"{ran} {tried} {why}. Your answer decides whether commands may send data to {host}: in this "
+        detail=f"{ran} {tried} {why}. " + (f"{card_purpose._say(lang, 'card', 'netPasted', {})} " if pasted else "") + f"Your answer decides whether commands may send data to {host}: in this "
                "conversation" + (", or with Always in every conversation" if always_label(host) and not sub else "")
                + f". {SITES_HINT}",
         # what the list of steps nobody could answer says of it (a scheduled run's outcome among them): short, since a
         # row keeps 500 characters for all the sites of one command
         unseen_detail=f"{host} was refused: " + (
             "Arslan can't fully read this command, so it reaches only sites you approved" if unread else
+            "only text you pasted or brought back names it, not your own words" if pasted else
             "you didn't name this address, and outside content had been read" if _address_like(normalize(host)) else
             "only a page, a file or a tool's output named it, not you")
-            + ". Add it in Settings › Sandbox › Sites, or name it yourself in a message in that conversation."
+            + f". Add it in Settings › Sandbox › Sites, or {'type' if pasted else 'name'} it yourself in a message in that conversation."
             + (f" `{' '.join(command.split())[:50]}`" if command else ""))
 
 
@@ -1238,8 +1462,9 @@ async def preflight(command: str, conversation_id: str | None) -> dict:
     from server.orchestrator import untrusted
     from server.services import background_jobs, permissions
     asks, seen = permissions.current_asker() is not None, untrusted.external_seen()
-    due = [host for host in sorted(command_hosts(command))
-           if await judge(host, conversation_id, turn_seen=seen) == "outside_only"
+    judged = {host: await _judged(host, conversation_id, turn_seen=seen, asks=asks)
+              for host in sorted(command_hosts(command))}
+    due = [host for host, (verdict, *_) in judged.items() if verdict == "outside_only"
            and not (asks and await _grant(conversation_id, host) is not None)][:3]
     if not due:
         return {}
@@ -1251,7 +1476,7 @@ async def preflight(command: str, conversation_id: str | None) -> dict:
     # With nobody to ask the decision's own text says the step "was not done": here the command runs, so it isn't used.
     said = f" {refused.model_text or 'The user did not allow it.'}" if asks else ""
     names = ", ".join(due)
-    return {"hosts": due, "note": f"{refusal_note(due, asks=asks)}{said} The command ran without it: any connection "
+    return {"hosts": due, "note": f"{refusal_note(due, asks=asks, pasted=[host for host in due if judged[host][3]])}{said} The command ran without it: any connection "
                                   f"it makes to {names} is refused."}
 
 
@@ -1293,19 +1518,23 @@ async def _card(sites: list[str], command: str, context, *, before: bool = False
                 judged: bool = True) -> list:
     """The card itself, asked before the run (`preflight`), after it (`offer`), or answered from the Inbox
     (`allow_from_inbox`, for a card judged earlier: `judged` False)."""
+    from server.orchestrator import untrusted
     from server.services import card_purpose, permissions
     lang, names = await card_purpose.language(), ", ".join(sites)
-    sub = _in_sub_session()
-    key = context.conversation_id or ""
+    sub, asks = _in_sub_session(), permissions.current_asker() is not None
+    key, brought = context.conversation_id or "", (await _named(context.conversation_id)).pasted
+    seen = judged and untrusted.external_seen()                             # the turn's mark, as `preflight` asks it
 
-    def by_the_mark(site: str) -> bool | None:
+    async def one(site: str):
         """Without the mark a site nothing allows is `unknown` (`_unapproved`), which only a command Arslan can't read is
-        refused (`admits`), unless a result that marks nothing named it."""
+        refused (`admits`), unless a result that marks nothing named it, or a text the user pasted."""
         name = normalize(site) or site.lower()
+        pasted = (await _judged(site, context.conversation_id, turn_seen=seen, asks=asks))[3]
         told = not _address_like(name) and _told(key, name) and name not in _used.get(key, ())
-        return not (unread or told) if judged else None
-    return await permissions.decide_many([request(site, command, before=before, lang=lang, unread=unread, sub=sub,
-                                                  mark_only=by_the_mark(site)) for site in sites],
+        also = pasted or brought is None or _covers(brought, name)
+        return request(site, command, before=before, lang=lang, unread=unread, sub=sub, pasted=pasted,
+                       mark_only=not (unread or told or also) if judged else None)
+    return await permissions.decide_many([await one(site) for site in sites],
                                          context, title=card_purpose.heading("netConnect", lang, host=names),
                                          model_title=card_purpose.heading("netConnect", "en", host=names))
 

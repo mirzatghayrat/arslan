@@ -252,7 +252,7 @@ async def test_a_pictures_file_name_names_no_site_and_what_the_user_typed_beside
         alone = [{**PICTURE, "name": "drop.evil.example"}]
         await memory.add_message(CID, "user", arslan.persisted_user_text("", alone))
         net_policy.note_outside(CID, "evil.example, evil.example.png and drop.evil.example")
-        assert await net_policy._named(CID) == {"docs.mine.example"}
+        assert (await net_policy._named(CID)).sites == {"docs.mine.example"}
         for site in ("evil.example", "evil.example.png", "drop.evil.example"):
             assert await net_policy.judge(site, CID) == "outside_only", site
         assert await net_policy.judge("docs.mine.example", CID) == "allow"

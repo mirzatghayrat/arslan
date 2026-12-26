@@ -72,7 +72,7 @@ describe('composer microphone control follows voice_mode', () => {
     const box = screen.getByPlaceholderText(/orchestrator\.placeholder/) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'half a thought' } });
     act(() => listeners.forEach((l) => l({ payload: '{"t":"final","text":"open the desktop"}' })));
-    expect(onSendMessage).toHaveBeenCalledWith('open the desktop', undefined);
+    expect(onSendMessage).toHaveBeenCalledWith('open the desktop', undefined, { cameIn: { came_in: 'spoken' } });
     expect(box.value).toBe('half a thought');
   });
 

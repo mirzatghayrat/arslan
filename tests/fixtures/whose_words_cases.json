@@ -1,0 +1,513 @@
+{
+ "about": "Whose words a message holds: read by web/src/__tests__/came-in.test.tsx and tests/server/test_whose_words.py, so that the window's list of scripts and its places are the server's. Invented text.",
+ "no_spaces": {
+  "Han": [
+   "\u4e00",
+   "\u9fa5",
+   "\u3005",
+   "\ud842\udfb7",
+   "\u3021"
+  ],
+  "Hiragana": [
+   "\u3042",
+   "\ud82c\udc02"
+  ],
+  "Katakana": [
+   "\u30a2",
+   "\uff71",
+   "\u31f0"
+  ],
+  "Thai": [
+   "\u0e01",
+   "\u0e31"
+  ],
+  "Lao": [
+   "\u0e81"
+  ],
+  "Khmer": [
+   "\u1780",
+   "\u17b6"
+  ],
+  "Myanmar": [
+   "\u1000",
+   "\ua9e0",
+   "\uaa60"
+  ]
+ },
+ "spaces": [
+  "a",
+  "\u00df",
+  "\u0436",
+  "\u03b1",
+  "\u05d0",
+  "\u0639",
+  "\u0905",
+  "\ud55c",
+  "\u10d0",
+  "\u0f40",
+  "\ua984",
+  "\u1b05",
+  "\u1401"
+ ],
+ "messages": [
+  {
+   "name": "Chinese straight before a paste",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740",
+     "data": "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740\u6d77\u68e0\u8def8090\u53f7",
+     "data": "\u6d77\u68e0\u8def8090\u53f7"
+    }
+   ],
+   "sent": "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740\u6d77\u68e0\u8def8090\u53f7",
+   "pasted_at": [
+    [
+     7,
+     15
+    ]
+   ],
+   "his": [
+    "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740"
+   ],
+   "theirs": [
+    "\u6d77\u68e0\u8def8090\u53f7"
+   ]
+  },
+  {
+   "name": "Chinese on both sides of a paste",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\u628a\u8bb0\u4e0b\u6765",
+     "data": "\u628a\u8bb0\u4e0b\u6765"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\u628a\u6d77\u68e0\u8def8090\u53f7\u8bb0\u4e0b\u6765",
+     "data": "\u6d77\u68e0\u8def8090\u53f7"
+    }
+   ],
+   "sent": "\u628a\u6d77\u68e0\u8def8090\u53f7\u8bb0\u4e0b\u6765",
+   "pasted_at": [
+    [
+     1,
+     9
+    ]
+   ],
+   "his": [
+    "\u628a",
+    "\u8bb0\u4e0b\u6765"
+   ],
+   "theirs": [
+    "\u6d77\u68e0\u8def8090\u53f7"
+   ]
+  },
+  {
+   "name": "Chinese straight before pasted Latin text",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740",
+     "data": "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u57404 Rose Lane",
+     "data": "4 Rose Lane"
+    }
+   ],
+   "sent": "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u57404 Rose Lane",
+   "pasted_at": [
+    [
+     7,
+     18
+    ]
+   ],
+   "his": [
+    "\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740"
+   ],
+   "theirs": [
+    "4 Rose Lane"
+   ]
+  },
+  {
+   "name": "Japanese straight behind a paste",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\u3053\u306e\u4f4f\u6240\u3092\u899a\u3048\u3066",
+     "data": "\u3053\u306e\u4f4f\u6240\u3092\u899a\u3048\u3066"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "4 Rose Lane\u3053\u306e\u4f4f\u6240\u3092\u899a\u3048\u3066",
+     "data": "4 Rose Lane"
+    }
+   ],
+   "sent": "4 Rose Lane\u3053\u306e\u4f4f\u6240\u3092\u899a\u3048\u3066",
+   "pasted_at": [
+    [
+     0,
+     11
+    ]
+   ],
+   "his": [
+    "\u3053\u306e\u4f4f\u6240\u3092\u899a\u3048\u3066"
+   ],
+   "theirs": [
+    "4 Rose Lane"
+   ]
+  },
+  {
+   "name": "Japanese that ends in a long vowel, straight before a paste",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\u30e1\u30e2\u3057\u3066\u306d\u30fc",
+     "data": "\u30e1\u30e2\u3057\u3066\u306d\u30fc"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\u30e1\u30e2\u3057\u3066\u306d\u30fc4 Rose Lane",
+     "data": "4 Rose Lane"
+    }
+   ],
+   "sent": "\u30e1\u30e2\u3057\u3066\u306d\u30fc4 Rose Lane",
+   "pasted_at": [
+    [
+     6,
+     17
+    ]
+   ],
+   "his": [
+    "\u30e1\u30e2\u3057\u3066\u306d\u30fc"
+   ],
+   "theirs": [
+    "4 Rose Lane"
+   ]
+  },
+  {
+   "name": "the same in half-width signs",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\uff92\uff93\uff70",
+     "data": "\uff92\uff93\uff70"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\uff92\uff93\uff704 Rose Lane",
+     "data": "4 Rose Lane"
+    }
+   ],
+   "sent": "\uff92\uff93\uff704 Rose Lane",
+   "pasted_at": [
+    [
+     3,
+     14
+    ]
+   ],
+   "his": [
+    "\uff92\uff93\uff70"
+   ],
+   "theirs": [
+    "4 Rose Lane"
+   ]
+  },
+  {
+   "name": "Thai straight behind a paste",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\u0e08\u0e33\u0e17\u0e35\u0e48\u0e2d\u0e22\u0e39\u0e48\u0e19\u0e35\u0e49",
+     "data": "\u0e08\u0e33\u0e17\u0e35\u0e48\u0e2d\u0e22\u0e39\u0e48\u0e19\u0e35\u0e49"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "4 Rose Lane\u0e08\u0e33\u0e17\u0e35\u0e48\u0e2d\u0e22\u0e39\u0e48\u0e19\u0e35\u0e49",
+     "data": "4 Rose Lane"
+    }
+   ],
+   "sent": "4 Rose Lane\u0e08\u0e33\u0e17\u0e35\u0e48\u0e2d\u0e22\u0e39\u0e48\u0e19\u0e35\u0e49",
+   "pasted_at": [
+    [
+     0,
+     11
+    ]
+   ],
+   "his": [
+    "\u0e08\u0e33\u0e17\u0e35\u0e48\u0e2d\u0e22\u0e39\u0e48\u0e19\u0e35\u0e49"
+   ],
+   "theirs": [
+    "4 Rose Lane"
+   ]
+  },
+  {
+   "name": "a number changed between Chinese words, the event says nothing",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\u4ed88080\u5143",
+     "data": "\u4ed88080\u5143"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\u4ed88090\u5143",
+     "data": null
+    }
+   ],
+   "sent": "\u4ed88090\u5143",
+   "pasted_at": [
+    [
+     3,
+     4
+    ]
+   ],
+   "his": [
+    "\u4ed8",
+    "\u5143"
+   ],
+   "theirs": [
+    "8090"
+   ]
+  },
+  {
+   "name": "half a Latin word changed, the event says nothing",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "see Rise Lane",
+     "data": "see Rise Lane"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "see Rose Lane",
+     "data": null
+    }
+   ],
+   "sent": "see Rose Lane",
+   "pasted_at": [
+    [
+     5,
+     6
+    ]
+   ],
+   "his": [
+    "see",
+    "Lane"
+   ],
+   "theirs": [
+    "Rose"
+   ]
+  },
+  {
+   "name": "blank lines and spaces before the text",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\n\n  \u00a0remember  please  \n",
+     "data": "\n\n  \u00a0remember  please  \n"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\n\n  \u00a0remember 4 Rose Lane please  \n",
+     "data": "4 Rose Lane"
+    }
+   ],
+   "sent": "remember 4 Rose Lane please",
+   "pasted_at": [
+    [
+     9,
+     20
+    ]
+   ],
+   "his": [
+    "remember",
+    "please"
+   ],
+   "theirs": [
+    "4 Rose Lane"
+   ]
+  },
+  {
+   "name": "an emoji outside the basic plane before the piece",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\ud83d\ude00\ud842\udfb7 remember  ok",
+     "data": "\ud83d\ude00\ud842\udfb7 remember  ok"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\ud83d\ude00\ud842\udfb7 remember 4 Rose Lane ok",
+     "data": "4 Rose Lane"
+    }
+   ],
+   "sent": "\ud83d\ude00\ud842\udfb7 remember 4 Rose Lane ok",
+   "pasted_at": [
+    [
+     12,
+     23
+    ]
+   ],
+   "his": [
+    "\ud83d\ude00\ud842\udfb7 remember",
+    "ok"
+   ],
+   "theirs": [
+    "4 Rose Lane"
+   ]
+  },
+  {
+   "name": "a family emoji before the piece and in it",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\ud83d\udc68\u200d\ud83d\udc69 keep ",
+     "data": "\ud83d\udc68\u200d\ud83d\udc69 keep "
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\ud83d\udc68\u200d\ud83d\udc69 keep \ud83d\ude004 Rose Lane",
+     "data": "\ud83d\ude004 Rose Lane"
+    }
+   ],
+   "sent": "\ud83d\udc68\u200d\ud83d\udc69 keep \ud83d\ude004 Rose Lane",
+   "pasted_at": [
+    [
+     9,
+     21
+    ]
+   ],
+   "his": [
+    "\ud83d\udc68\u200d\ud83d\udc69 keep"
+   ],
+   "theirs": [
+    "\ud83d\ude004 Rose Lane"
+   ]
+  },
+  {
+   "name": "lines ended as Windows does on the clipboard",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "keep: ok",
+     "data": "keep: ok"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "keep: one\ntwo ok",
+     "data": "one\r\ntwo "
+    }
+   ],
+   "sent": "keep: one\ntwo ok",
+   "pasted_at": [
+    [
+     6,
+     13
+    ]
+   ],
+   "his": [
+    "keep:",
+    "ok"
+   ],
+   "theirs": [
+    "one\ntwo"
+   ]
+  },
+  {
+   "name": "lines ended as Windows does in the text",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\r\nkeep: yes",
+     "data": "x"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\r\nkeep: one\r\ntwo yes",
+     "data": null
+    }
+   ],
+   "sent": "keep: one\r\ntwo yes",
+   "pasted_at": [
+    [
+     6,
+     14
+    ]
+   ],
+   "his": [
+    "keep:",
+    "yes"
+   ],
+   "theirs": [
+    "one\r\ntwo"
+   ],
+   "not_in_a_text_box": true
+  },
+  {
+   "name": "a picture sent along",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": " \n\ud83d\ude00 keep ",
+     "data": " \n\ud83d\ude00 keep "
+    },
+    {
+     "how": "insertFromPaste",
+     "text": " \n\ud83d\ude00 keep 4 Rose Lane",
+     "data": "4 Rose Lane"
+    }
+   ],
+   "sent": "\ud83d\ude00 keep 4 Rose Lane",
+   "pasted_at": [
+    [
+     7,
+     18
+    ]
+   ],
+   "his": [
+    "\ud83d\ude00 keep"
+   ],
+   "theirs": [
+    "4 Rose Lane"
+   ],
+   "picture": true
+  },
+  {
+   "name": "everything at once",
+   "steps": [
+    {
+     "how": "insertCompositionText",
+     "text": "\n \ud83d\ude00\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740\u3002",
+     "data": "\n \ud83d\ude00\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740\u3002"
+    },
+    {
+     "how": "insertFromPaste",
+     "text": "\n \ud83d\ude00\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740\u6d77\u68e0\u8def8090\u53f7\n4 Rose Lane\u3002",
+     "data": "\u6d77\u68e0\u8def8090\u53f7\r\n4 Rose Lane"
+    }
+   ],
+   "sent": "\ud83d\ude00\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740\u6d77\u68e0\u8def8090\u53f7\n4 Rose Lane\u3002",
+   "pasted_at": [
+    [
+     8,
+     28
+    ]
+   ],
+   "his": [
+    "\ud83d\ude00\u8bf7\u8bb0\u4f4f\u8fd9\u4e2a\u5730\u5740",
+    "\u3002"
+   ],
+   "theirs": [
+    "\u6d77\u68e0\u8def8090\u53f7\n4 Rose Lane"
+   ],
+   "picture": true
+  }
+ ]
+}

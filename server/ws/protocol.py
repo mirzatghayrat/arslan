@@ -17,19 +17,20 @@ _LINK = re.compile(r"(https?://)(?:[^/?#]*@)?([^?#]*)", re.IGNORECASE)
 def came_in(frame: dict[str, Any]) -> tuple[str | None, str | None]:
     """How the user's message came in, as the client that sent this `user_message` says: `ArslanMessage.came_in` and
     `pasted_at`. Only the exact known values are taken, and places only with "mixed", which needs them: sorted, none
-    over another, inside the text as it is stored (`_whole`: ws/arslan `_files_apart`). Anything else, or nothing, is
-    not known."""
+    over another, inside the text as it is stored (`_whole`: ws/arslan `_files_apart`). With places that don't fit, some
+    of it isn't the user's and it isn't clear which: "mixed" without them. Anything else, or nothing, is not known."""
     said, places = frame.get("came_in"), frame.get("pasted_at")
     if said != "mixed":
         return (said if said in ("typed", "pasted", "spoken") and places is None else None), None
     if not isinstance(places, list) or not 0 < len(places) <= MOST_PLACES:
-        return None, None
+        return "mixed", None
     last = 0
     for place in places:
         if not isinstance(place, list) or [type(n) for n in place] != [int, int] or not last <= place[0] < place[1]:
-            return None, None
+            return "mixed", None
         last = place[1]
-    return ("mixed", json.dumps(places)) if last <= len(str(frame.get("_whole") or frame.get("content") or "")) else (None, None)
+    fits = last <= len(str(frame.get("_whole") or frame.get("content") or ""))
+    return "mixed", json.dumps(places) if fits else None
 
 
 def attached(frame: dict[str, Any]) -> list[dict[str, str]]:

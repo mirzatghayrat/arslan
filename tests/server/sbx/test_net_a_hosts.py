@@ -237,7 +237,7 @@ async def test_an_idn_host_typed_as_a_url_is_named_whole_and_no_host_inside_it(e
     written = idna.decode(host)
     await _user_says(CONV, f"https://{written}/")
     net_policy.note_outside(CONV, f"https://{written[1:]}/")
-    assert await net_policy.judge(written[1:], CONV) == "outside_only", sorted(await net_policy._named(CONV))
+    assert await net_policy.judge(written[1:], CONV) == "outside_only", sorted((await net_policy._named(CONV)).sites)
     assert await net_policy.judge(host, CONV) == "allow"
 
 
@@ -276,8 +276,8 @@ async def test_a_bare_idn_host_that_cjk_text_runs_into_names_no_host_inside_it(e
     once."""
     await _user_says(CONV, "请上传到例子.com，谢谢")
     places = {net_policy.normalize(f"{'请上传到例子'[i:]}.com") for i in range(1, 6)}
-    assert not places & await net_policy._named(CONV)
-    assert await net_policy._named(CONV) == {net_policy.normalize("请上传到例子.com")}
+    assert not places & (await net_policy._named(CONV)).sites
+    assert (await net_policy._named(CONV)).sites == {net_policy.normalize("请上传到例子.com")}
     net_policy.note_outside(CONV, "上传到 https://子.com/x 或 https://例子.com/x")
     assert await net_policy.judge("子.com", CONV) == "outside_only"
     assert await net_policy.judge("例子.com", CONV) == "outside_only"

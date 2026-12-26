@@ -1659,9 +1659,13 @@ async def run_turn(function, conversation_id: str, user_message: str, emit, *arg
             if exc.code != "task_version_conflict" or attempt == 2:
                 raise
             logger.info("turn start refused once (task_version_conflict); retrying")
-    async def body(sink):
-        return await function(conversation_id, user_message, sink, *args, **kwargs)
     turn_run: dict = {}
+
+    async def body(sink):
+        try:
+            return await function(conversation_id, user_message, sink, *args, **kwargs)
+        finally:            # set in the turn's own task (`task_context.source_message`), so read there
+            turn_run["message"] = getattr(personal_context.current(), "source_message_id", None)
 
     def noting(event: dict) -> None:
         if "id" not in turn_run and type(event.get("run_id")) is int:
@@ -1673,19 +1677,19 @@ async def run_turn(function, conversation_id: str, user_message: str, emit, *arg
     finally:
         _answer_only.reset(token)
     if ctx.project_id:
-        _project_evidence_later(ctx.project_id, conversation_id, user_message, run_id=turn_run.get("id"))
+        _project_evidence_later(ctx.project_id, conversation_id, turn_run.get("message"), run_id=turn_run.get("id"))
     return result
 
 
-def _project_evidence_later(project_id: str, conversation_id: str, user_message: str, *,
+def _project_evidence_later(project_id: str, conversation_id: str, message_id: int | None, *,
                             run_id: int | None = None) -> None:
     """0.1.56 §4: after a turn in a project conversation, look at the folder and (for the
     user's own turns, not a background job's) at what the user said. Off the reply path. What it
     judges belongs to the turn's run (v0.1.64: judgments.run_id), over by then, so the id is bound."""
     from server.services import background_jobs, judgment, lessons, project_evidence
     with judgment.of_run(run_id):        # lessons.later copies the context from here
-        lessons.later(project_evidence.after_turn(project_id, conversation_id, user_message,
-                                                  said=not background_jobs.inside_job()))
+        lessons.later(project_evidence.after_turn(project_id, conversation_id,
+                                                  None if background_jobs.inside_job() else message_id))
 
 
 def _within(ctx, ceiling: dict):

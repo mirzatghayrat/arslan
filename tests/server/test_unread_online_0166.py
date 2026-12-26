@@ -218,7 +218,7 @@ def test_an_unread_runs_refusal_says_why_without_blaming_outside_content():
 
 
 @pytest.mark.parametrize("unread_online", [True, False])
-async def test_the_card_after_the_run_is_told_it_was_unread(unread, monkeypatch, unread_online):  # noqa: F811
+async def test_the_card_after_the_run_is_told_it_was_unread(execution_db, unread, monkeypatch, unread_online):  # noqa: F811
     """The tool loop hands `unread=` to `offer`, so the card after the run says why (`request(unread=)`)."""
     seen = []
 

@@ -30,7 +30,7 @@ import PermissionModePill from './modes/PermissionModePill';
 import ModeStrip from './modes/ModeStrip';
 import { usePermissionMode } from './modes/usePermissionMode';
 import { lastSend, rememberSend } from '../lib/lastSend';
-import { noteInput, noteSpoken, takeCameIn } from '../lib/cameIn';
+import { noteInput, notePutBack, noteSpoken, takeCameIn } from '../lib/cameIn';
 import { useProfileStore } from '../stores/profileStore';
 import SFSymbol from './SFSymbol';
 import { SpawnAvatar } from './SpawnAvatar';
@@ -208,7 +208,7 @@ export default function OrchestratorChat({
     enabled: voiceMode === 'conversation' && conversationOn,
     locale: voiceLocale,
     silenceMs: clampEndpointSilenceMs(settings?.voice_endpoint_silence_ms),
-    onFinal: (text) => { setVoiceError(null); sendMessage?.(text, undefined); },
+    onFinal: (text) => { setVoiceError(null); sendMessage?.(text, undefined, { cameIn: { came_in: 'spoken' } }); },
     onError: (msg) => { setVoiceError(msg); setConversationOn(false); },
     // The helper is gone (it exited, or the shell lost it). The toggle is ours,
     // so put it back — a lit button over a dead session takes two presses to
@@ -340,7 +340,7 @@ export default function OrchestratorChat({
       sendMessage(sent.text, sent.attached, sent.cameIn && { cameIn: sent.cameIn });
       return;
     }
-    if (last) setInputValue(last.text);
+    if (last) { notePutBack(draftKey, last.text); setInputValue(last.text); }
   };
   // Draft survives unmount. The composer used to hold its text in plain
   // component state, so switching to Settings (say, to fix an API key) and
