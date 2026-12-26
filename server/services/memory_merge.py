@@ -236,7 +236,7 @@ async def same_meaning(content: str, *, ctx, kind: str, scope, core: str | None,
 
 async def for_user_write(write) -> Match | None:
     """The user's own write from Memory's form: the same question, in a context built as a conversation's would be
-    (the memory models' locality and "Remember me and use it in conversations"; sensitive entries are never shown).
+    (the memory models' locality and "Remember what I say and use it in chats"; sensitive entries are never shown).
     Not asked at all when the judge is a cloud model and the write is not cloud-allowed: the form's default is local
     only, and its words must not leave the machine to be compared (#1058 review). All its judge calls together get
     USER_WRITE_BUDGET_S; past that, or on any error, the write is stored as it is."""

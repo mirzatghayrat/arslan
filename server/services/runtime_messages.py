@@ -73,7 +73,7 @@ MESSAGES = {
         "correction": "Correction: the answer above is my own; nothing is running in the background for it.",  # K5
         "job_interrupted": "Background work was interrupted when Arslan restarted, before it finished: {goal}. Nothing more was done. Ask me to start it again if you still want it.",
         "job_not_begun": "Background work had not begun yet when Arslan restarted: {goal}. Nothing was done. Ask me to start it again if you still want it.",
-        "job_out_of_budget": "Background work ran out of budget before finishing: {goal}. It used all of its {what} ({used}/{limit}) after {steps} steps, and nothing was written up. Ask me to start it again with a narrower scope, or raise the background work budget in Settings → Advanced.",
+        "job_out_of_budget": "Background work ran out of budget before finishing: {goal}. It used all of its {what} ({used}/{limit}) after {steps} steps, and nothing was written up. Ask me to start it again with a narrower scope, or raise the background work budget in Settings › Background › How far one job may go.",
         "sub_summary_goal": "Sum up what the sub-sessions reported",   # SUB4
         "command_ended_goal": "Say how a background command ended",   # a woken turn (`background_tasks._wake`)
         "capability_ended_goal": "Say how adding a capability went",
@@ -202,7 +202,7 @@ MESSAGES = {
         "correction": "更正:上面的内容是我自己作答的,没有为它在后台运行任何任务。",  # K5
         "job_interrupted": "后台作业在 Arslan 重启时中断，没有做完：{goal}。之后没有再继续。如果还需要，跟我说一声，我重新开始。",
         "job_not_begun": "Arslan 重启时，这项后台作业还没有开始：{goal}。什么都没有做。如果还需要，跟我说一声，我重新开始。",
-        "job_out_of_budget": "后台作业在做完之前用完了预算：{goal}。它用满了{what}（{used}/{limit}），共做了 {steps} 步，还没有整理成结果。可以让我缩小范围重新开始，或在「设置 → 高级」里调大后台作业预算。",
+        "job_out_of_budget": "后台作业在做完之前用完了预算：{goal}。它用满了{what}（{used}/{limit}），共做了 {steps} 步，还没有整理成结果。可以让我缩小范围重新开始，或在「设置 › 后台 › 一件活做到多少为止」里调大后台作业预算。",
         "sub_summary_goal": "汇总各子会话的汇报",
         "command_ended_goal": "说明后台命令的结果",
         "capability_ended_goal": "说明添加能力的结果",
@@ -326,7 +326,7 @@ MESSAGES = {
         "correction": "訂正：上の回答は私自身のものです。これのためにバックグラウンドで動いている処理はありません。",  # K5
         "job_interrupted": "Arslan の再起動でバックグラウンド作業が完了前に中断されました：{goal}。その後は何も行っていません。必要なら、もう一度始めるよう伝えてください。",
         "job_not_begun": "Arslan が再起動したとき、このバックグラウンド作業はまだ始まっていませんでした：{goal}。何も行っていません。必要なら、もう一度始めるよう伝えてください。",
-        "job_out_of_budget": "バックグラウンド作業が完了前に予算を使い切りました：{goal}。{what}を上限まで使いました（{used}/{limit}、{steps} ステップ）。結果はまだまとめていません。範囲を絞って再開するか、「設定 → 詳細」でバックグラウンド作業の予算を増やしてください。",
+        "job_out_of_budget": "バックグラウンド作業が完了前に予算を使い切りました：{goal}。{what}を上限まで使いました（{used}/{limit}、{steps} ステップ）。結果はまだまとめていません。範囲を絞って再開するか、「設定 › バックグラウンド › 1 つの作業をどこまで進めるか」でバックグラウンド作業の予算を増やしてください。",
         "sub_summary_goal": "サブセッションの報告をまとめる",
         "command_ended_goal": "バックグラウンドのコマンドの結果を伝える",
         "capability_ended_goal": "機能の追加の結果を伝える",
@@ -450,7 +450,7 @@ MESSAGES = {
         "correction": "Corrección: la respuesta anterior es mía; no hay nada ejecutándose en segundo plano para ella.",  # K5
         "job_interrupted": "El trabajo en segundo plano se interrumpió al reiniciarse Arslan, antes de terminar: {goal}. No se hizo nada más. Pídeme que lo empiece de nuevo si todavía lo necesitas.",
         "job_not_begun": "El trabajo en segundo plano aún no había empezado cuando Arslan se reinició: {goal}. No se hizo nada. Pídeme que lo empiece de nuevo si todavía lo necesitas.",
-        "job_out_of_budget": "El trabajo en segundo plano agotó su presupuesto antes de terminar: {goal}. Usó todo su límite de {what} ({used}/{limit}) tras {steps} pasos y no se redactó nada. Pídeme que lo empiece de nuevo con un alcance menor, o sube el presupuesto en Ajustes → Avanzado.",
+        "job_out_of_budget": "El trabajo en segundo plano agotó su presupuesto antes de terminar: {goal}. Usó todo su límite de {what} ({used}/{limit}) tras {steps} pasos y no se redactó nada. Pídeme que lo empiece de nuevo con un alcance menor, o sube el presupuesto en Ajustes › En segundo plano › Hasta dónde llega un trabajo.",
         "sub_summary_goal": "Resumir lo que informaron las subsesiones",
         "command_ended_goal": "Contar cómo terminó un comando en segundo plano",
         "capability_ended_goal": "Contar cómo fue la instalación de una capacidad",
@@ -574,7 +574,7 @@ MESSAGES = {
         "correction": "Korrektur: Die Antwort oben ist meine eigene; dafür läuft nichts im Hintergrund.",  # K5
         "job_interrupted": "Die Hintergrundarbeit wurde beim Neustart von Arslan unterbrochen, bevor sie fertig war: {goal}. Seitdem ist nichts weiter passiert. Sag mir, wenn ich neu anfangen soll.",
         "job_not_begun": "Die Hintergrundarbeit hatte beim Neustart von Arslan noch nicht begonnen: {goal}. Es ist nichts passiert. Sag mir, wenn ich neu anfangen soll.",
-        "job_out_of_budget": "Die Hintergrundarbeit hat ihr Budget aufgebraucht, bevor sie fertig war: {goal}. Sie hat ihr Limit an {what} ausgeschöpft ({used}/{limit}) nach {steps} Schritten; nichts wurde ausgearbeitet. Lass mich mit engerem Umfang neu beginnen oder erhöhe das Budget unter Einstellungen → Erweitert.",
+        "job_out_of_budget": "Die Hintergrundarbeit hat ihr Budget aufgebraucht, bevor sie fertig war: {goal}. Sie hat ihr Limit an {what} ausgeschöpft ({used}/{limit}) nach {steps} Schritten; nichts wurde ausgearbeitet. Lass mich mit engerem Umfang neu beginnen oder erhöhe das Budget unter Einstellungen › Hintergrund › Wie weit ein Auftrag gehen darf.",
         "sub_summary_goal": "Zusammenfassen, was die Teilgespräche berichtet haben",
         "command_ended_goal": "Berichten, wie ein Hintergrundbefehl ausging",
         "capability_ended_goal": "Berichten, wie das Hinzufügen einer Fähigkeit ausging",
@@ -698,7 +698,7 @@ MESSAGES = {
         "correction": "Correction : la réponse ci-dessus est la mienne ; rien ne tourne en arrière-plan pour elle.",  # K5
         "job_interrupted": "Le travail en arrière-plan a été interrompu au redémarrage d’Arslan, avant la fin : {goal}. Rien d’autre n’a été fait. Demandez-moi de le relancer si vous en avez encore besoin.",
         "job_not_begun": "Le travail en arrière-plan n’avait pas encore commencé quand Arslan a redémarré : {goal}. Rien n’a été fait. Demandez-moi de le relancer si vous en avez encore besoin.",
-        "job_out_of_budget": "Le travail en arrière-plan a épuisé son budget avant la fin : {goal}. Il a utilisé toute sa limite de {what} ({used}/{limit}) en {steps} étapes, et rien n’a été rédigé. Demandez-moi de le relancer avec un périmètre plus étroit, ou augmentez le budget dans Réglages → Avancé.",
+        "job_out_of_budget": "Le travail en arrière-plan a épuisé son budget avant la fin : {goal}. Il a utilisé toute sa limite de {what} ({used}/{limit}) en {steps} étapes, et rien n’a été rédigé. Demandez-moi de le relancer avec un périmètre plus étroit, ou augmentez le budget dans Paramètres › Arrière-plan › Jusqu’où va un travail.",
         "sub_summary_goal": "Résumer ce que les sous-sessions ont rapporté",
         "command_ended_goal": "Dire comment s’est terminée une commande en arrière-plan",
         "capability_ended_goal": "Dire comment s’est passé l’ajout d’une capacité",

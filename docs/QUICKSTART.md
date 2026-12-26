@@ -80,11 +80,11 @@ On first load, a **first-run wizard** appears automatically (because no model is
 
 Your key is encrypted at rest (Fernet / PBKDF2-HMAC-SHA256), and the first model you save becomes your primary.
 
-> **If the wizard's model id doesn't match your provider,** fix it later in **Settings → Providers** (that screen also has a **Test** button the wizard doesn't). The wizard saves without a connectivity test, so a wrong/expired key or an unknown model id only surfaces as an error later, in chat.
+> **If the wizard's model id doesn't match your provider,** fix it later in **Settings → Models** (that screen also has a **Test** button the wizard doesn't). The wizard saves without a connectivity test, so a wrong/expired key or an unknown model id only surfaces as an error later, in chat.
 
 **Alternatives:**
 
-- **Settings → Providers → Add config** — paste the key (it commits when the field loses focus), with a **Test** button.
+- **Settings → Models → Add model** — paste the key (it commits when the field loses focus), with a **Test** button.
 - **CLI** (dev/localhost, no auth header needed). Replace the placeholder with your own key — never paste a real key into a shared shell/history you don't control:
 
   ```bash
@@ -150,7 +150,7 @@ This is the self-improving half of the product. It's **optional and slow** — o
 | Symptom | Fix |
 | --- | --- |
 | Backend `ImportError` at boot | You ran a bare `uv sync` — re-run `uv sync --extra dev --extra server`. |
-| Nothing answers | No model saved — reopen the wizard or add a key in **Settings → Providers**. |
+| Nothing answers | No model saved — reopen the wizard or add a key in **Settings → Models**. |
 | Only the host answers, never a spawn | Roster is empty — **+ Pull Into Chat** or `@`-mention a spawn first (see step 4). |
 | Unstyled page | You bypassed `npm run dev` — use it, not a direct `vite` call. |
 | `/api` or `/ws` refused | Use `127.0.0.1:5173`, not `localhost:5173`. |

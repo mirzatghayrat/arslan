@@ -873,7 +873,7 @@ def _app_arg(args: dict) -> str | None:
 # Why a look came without a screenshot, said once per conversation (or job) and code.
 _SHOT_NOTES = {
     "screen_recording_off": "No screenshot: Arslan Hands is not allowed to record the screen. Working from the "
-                            "window's text. The user can allow it in Arslan's Settings → Arslan Hands.",
+                            "window's text. The user can allow it in Arslan's Settings › Permissions › Use Mac apps.",
     "needs_macos_14": "No screenshot: window screenshots need macOS 14 or later. Working from the window's text.",
 }
 _shot_notes_said: set[tuple[str, str]] = set()

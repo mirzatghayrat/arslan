@@ -799,7 +799,7 @@ def outside_hosts(conversation_id: str | None) -> frozenset[str]:
 async def remembered_sites() -> list[str]:
     """v0.1.66 (remembered sites): the hosts the user said "Always" to on a site card (`network:<host>` rules), each
     as `normalize` writes it, read as the Sites list is (`_covers`), in every conversation, and with nobody to ask too
-    (as Settings › What Arslan may do › Sites already counts there: the design note). A rule that isn't a listable host counts for nothing.
+    (as Settings › Permissions › Sites commands may always reach already counts there: the design note). A rule that isn't a listable host counts for nothing.
     Unreadable means none: the host is then judged without them."""
     return list(await _remembered_rules())
 
@@ -1425,7 +1425,7 @@ async def owns(run: Run, client, server) -> bool:
 async def admits(run: Run, host: str, port: int | None = None, *, why: list[str | None] | None = None,
                  reachable: Callable[[bool], Awaitable[None]] | None = None) -> bool:
     """The proxy's question for one connection of `run` to `host`: let through when the host is built in (for a command
-    Arslan can't read, `run.unread`, only a download host), the user approved it (`allow`: Settings › What Arslan may do › Sites, sites named
+    Arslan can't read, `run.unread`, only a download host), the user approved it (`allow`: Settings › Permissions › Sites commands may always reach, sites named
     in the conversation, remembered sites), or this conversation has a yes for it; else refused, and kept on the run
     (`refused`). A remembered site's use is counted where its rule decided (#1103 P2). A site that the user's click on
     the command's own publish, push or upload card opened (`Run.sends`) passes.
@@ -1668,7 +1668,7 @@ def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, paste
     if asks is None:
         asks = permissions.current_asker() is not None
     settings = (" The user can allow it for this conversation." if asks else
-                " Nobody could be asked in this run; the user can add it in Settings › What Arslan may do › Sites.")
+                " Nobody could be asked in this run; the user can add it in Settings › Permissions › Sites commands may always reach.")
 
     def then(host: str) -> str:
         return (settings if asks else
@@ -1698,7 +1698,7 @@ def refusal_note(hosts, *, asks: bool | None = None, unread: bool = False, paste
 
 
 #: NET-b (net-design §12): what the user can do besides answering the card.
-SITES_HINT = "You can also add it in Settings › What Arslan may do › Sites."
+SITES_HINT = "You can also add it in Settings › Permissions › Sites commands may always reach."
 
 
 def _in_sub_session() -> bool:
@@ -1734,11 +1734,11 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en", 
                    + (f" ({place})" if place else "") + ". Your yes lets commands in this conversation do there "
                    "what that sign-in allows, publishing and pushing included, while they work in this folder. "
                    "Or keep the sign-in where commands can't read it: under your home folder, where the tool looks for "
-                   f"it, or in the keychain. Settings › What Arslan may do › Sites opens {host} for every folder.",
+                   f"it, or in the keychain. Settings › Permissions › Sites commands may always reach opens {host} for every folder.",
             unseen_detail=f"{host} was refused: the work folder {_holds(key)} a sign-in for it"
                           + (", and only text you pasted or brought back names it, not your own words" if pasted else
                              ", and only a page, a file or a tool's output named it, not you" if outside else "") + ". Move the sign-in to where "
-                          "commands can't read it, or add the site in Settings › What Arslan may do › Sites, which opens it for every folder."
+                          "commands can't read it, or add the site in Settings › Permissions › Sites commands may always reach, which opens it for every folder."
                           + (f" `{' '.join(command.split())[:50]}`" if command else ""))
     why = (f"{host}. The site is allowed, but only its web ports (80 and 443) are open without asking" if port else
            f"{host}, a site you haven't approved: Arslan can't fully read this command, so it may reach only sites you "
@@ -1777,7 +1777,7 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en", 
             if outside and _address_like(normalize(host)) else
             "only a page, a file or a tool's output named it, not you" if outside else
             "only sites you listed, allowed or named in a message are open")
-            + f". Add it in Settings › What Arslan may do › Sites, or {'type' if pasted else 'name'} it yourself in a message in that conversation."
+            + f". Add it in Settings › Permissions › Sites commands may always reach, or {'type it yourself in a message' if pasted else 'name it'} in that conversation."
             + (f" `{' '.join(command.split())[:50]}`" if command else ""))
 
 
@@ -1918,7 +1918,7 @@ def _no_stands(sites) -> str:
     return (f"The user said no to {', '.join(split_folder(site)[0] for site in sites)} earlier in this conversation, "
             "so they weren't asked again. They can still open a site "
             + ("by naming it in a message or " if any(split_folder(site)[1] is None for site in sites) else "")
-            + "in Settings › What Arslan may do › Sites." if sites else "")
+            + "in Settings › Permissions › Sites commands may always reach." if sites else "")
 
 
 async def preflight(command: str, conversation_id: str | None, *, clicked: frozenset[str] = frozenset(),

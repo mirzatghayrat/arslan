@@ -1,4 +1,4 @@
-"""Settings › iPhone over the Bridge's control channel (mobile-bridge-protocol §6.1): the hub
+"""Settings › Connections › Use on iPhone over the Bridge's control channel (mobile-bridge-protocol §6.1): the hub
 relays codes, pending requests, devices and revocation; accepting is a window-side REST call;
 /ws/bridge has the same handshake rules as /ws/arslan."""
 import asyncio

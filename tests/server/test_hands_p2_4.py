@@ -33,7 +33,7 @@ def test_new_settings_are_empty_by_default_and_saved():
 
 
 async def test_the_old_always_list_becomes_app_rules_once():
-    """0.1.61 §A5: Settings → Hands' apps allowed for good become `app` rules, and the setting is
+    """0.1.61 §A5: the apps allowed for good in the old Hands list in Settings become `app` rules, and the setting is
     emptied, so the permission store is the only "Always"."""
     hands_service.update_settings(always=[{"bundle_id": "com.apple.Notes", "name": "Notes"}])
     assert [a["bundle_id"] for a in await hands_service.always_apps()] == ["com.apple.Notes"]

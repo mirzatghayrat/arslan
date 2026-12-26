@@ -1,6 +1,6 @@
 """v0.1.66 (the restriction review's loosening 1, remembered sites): NET-a's site card offers "Always" for one listable
 host, from a Mac window only; a remembered site is `allow` in every conversation (and with nobody to ask, as
-Settings › What Arslan may do › Sites is), is listed in Settings › Remembered answers with when and in which conversation it was given, and
+Settings › Permissions › Sites commands may always reach is), is listed in Settings › Permissions › Remembered answers with when and in which conversation it was given, and
 taken back there it is judged as before. Design: docs/plans/0166/remembered-approvals.md."""
 from __future__ import annotations
 

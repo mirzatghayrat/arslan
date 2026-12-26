@@ -91,7 +91,7 @@ def _always(raw) -> list[dict]:
 
 
 async def migrate_always() -> None:
-    """0.1.61 §A5: the apps allowed for good in Settings → Hands (the `always` setting before 0.1.61)
+    """0.1.61 §A5: the apps allowed for good in Settings › Permissions › Use Mac apps (the `always` setting before 0.1.61)
     become `app` rules in the permission store, once; the setting is emptied afterwards, so the store
     is the only "Always" — what Settings lists, and what `permissions.decide` reads."""
     old = settings()["always"]
@@ -108,7 +108,7 @@ async def migrate_always() -> None:
 
 
 async def always_apps() -> list[dict]:
-    """The apps allowed for good (`app` rules), as Settings → Hands lists them."""
+    """The apps allowed for good (`app` rules), as Settings › Permissions › Use Mac apps lists them."""
     from server.db import session as db_session
     from server.services import permission_store
     await migrate_always()

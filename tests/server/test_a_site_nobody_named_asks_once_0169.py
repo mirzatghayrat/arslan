@@ -182,7 +182,7 @@ async def test_after_a_no_it_isnt_asked_again_and_naming_it_opens_it(execution_d
     asker = _Answers()
     await _asked(asker, SITE)
     told = await _asked(asker, SITE, f"a.{SITE}")
-    assert len(asker.frames) == 1 and f"The user said no to {SITE}" in told and "Settings › What Arslan may do › Sites" in told
+    assert len(asker.frames) == 1 and f"The user said no to {SITE}" in told and "Settings › Permissions › Sites commands may always reach" in told
     async with _turn(asker=asker):
         up_front = await net_policy.preflight(f"curl https://{SITE}/x", CONV)
     assert len(asker.frames) == 1 and up_front["hosts"] == [SITE] and "said no" in up_front["note"]
@@ -635,7 +635,7 @@ async def test_the_kept_row_and_the_note_say_who_named_the_site(execution_db, si
         assert await _tries(run, site) == [False]
         note = net_policy.refusal_note(run.refused)
         await net_policy.offer(run.refused, "make", CONV)
-    assert ("this conversation read" in note) is shown and "Settings › What Arslan may do › Sites, or name it in a message" in note
+    assert ("this conversation read" in note) is shown and "Settings › Permissions › Sites commands may always reach, or name it in a message" in note
     async with execution_db() as db:
         [row] = await permission_store.recent(db)
     assert row.detail.startswith(f"{site} was refused: {why}. Add it in Settings")
@@ -690,7 +690,7 @@ async def test_a_scheduled_run_is_refused_and_its_entry_names_the_site(execution
         assert await _tries(run, SITE) == [False]
         note = net_policy.refusal_note(run.refused)
         await net_policy.offer(run.refused, run.command, CONV)
-    assert SITE in note and "Settings › What Arslan may do › Sites" in note
+    assert SITE in note and "Settings › Permissions › Sites commands may always reach" in note
     listed = (await api.get("/api/v1/approvals/refused", params={"conversation_id": CONV})).json()
     [entry] = [row for row in listed if row["kind"] == "network"]
     assert entry["site_names"] == [SITE] and entry["sites"] == [] and entry["unattended"]
