@@ -1134,7 +1134,7 @@
     "paste_source": "Pasted",
     "nothing_read": "{{name}}: nothing could be read from this file — it was not saved",
     "image_not_readable": "{{name}}: couldn't read this image — check that your model is configured and supports images",
-    "image_goes_to_model": "Pictures and scanned PDFs are sent to the model you configured, to be read."
+    "image_goes_to_model": "Pictures you add, and pages of a scan this Mac can't read, go to the model you configured"
   },
   "updater": {
     "available": "Arslan {{version}} is available",

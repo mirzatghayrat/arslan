@@ -1134,7 +1134,7 @@
     "paste_source": "粘贴",
     "nothing_read": "{{name}}:没能从这个文件里读出内容,未保存",
     "image_not_readable": "{{name}}:没能读取这张图 —— 请确认已配置模型且该模型支持图片",
-    "image_goes_to_model": "图片和扫描的 PDF 会发给你配置的模型来读取"
+    "image_goes_to_model": "图片会发给你配置的模型；扫描件只有这台 Mac 读不出的页才会发"
   },
   "updater": {
     "available": "Arslan {{version}} 可更新",

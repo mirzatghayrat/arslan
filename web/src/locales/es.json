@@ -1134,7 +1134,7 @@
     "paste_source": "Pegado",
     "nothing_read": "{{name}}: no se pudo leer nada de este archivo — no se guardó",
     "image_not_readable": "{{name}}: no se pudo leer esta imagen — comprueba que tu modelo esté configurado y admita imágenes",
-    "image_goes_to_model": "Las imágenes y los PDF escaneados se envían al modelo que configuraste para leerlos."
+    "image_goes_to_model": "Las imágenes que añades y las páginas de un escaneo que este Mac no puede leer se envían al modelo que configuraste"
   },
   "updater": {
     "available": "Arslan {{version}} está disponible",
