@@ -74,10 +74,10 @@ def pushes(command: str, folder: Path) -> frozenset[str]:
     return _as_sites(found)
 
 
-def push_later(command: str, folder: Path) -> tuple[str, str] | None:
+def push_later(command: str, folder: Path) -> tuple[str, str, list[str]] | None:
     """The one site that a push which isn't alone in its line goes to, as `folder` stands now (`git_read.push_urls`), and
-    its address, "" where it may be one of several there or isn't plain and short (a repository's text doesn't speak on a
-    card); None: more than one site, none by http, or not known."""
+    its address for the card, "" where it may be one of several there or isn't plain and short (a repository's text
+    doesn't speak on a card), and every address. None: more than one site, none by http, or not known."""
     from server.services import git_read
     urls = dict.fromkeys(git_read.push_urls(folder, command) or ())
     parts = [urllib.parse.urlsplit(url) for url in urls]
@@ -85,7 +85,7 @@ def push_later(command: str, folder: Path) -> tuple[str, str] | None:
     if len(sites) != 1 or any(part.scheme not in ("https", "http") or not part.hostname for part in parts):
         return None
     [url, *more] = urls
-    return next(iter(sites)), url if not more and re.fullmatch("[!-~]{1,200}", url) else ""
+    return next(iter(sites)), url if not more and re.fullmatch("[!-~]{1,200}", url) else "", [*urls]
 
 
 def _as_sites(found) -> frozenset[str]:

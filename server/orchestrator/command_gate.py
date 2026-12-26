@@ -1274,7 +1274,7 @@ async def _push_opens(d: _Draft, args: dict, conversation_id: str | None) -> dic
         return {}
     try:
         later = await asyncio.to_thread(sent_to.push_later, d.command, Path(d.cwd))
-        key = await net_policy.asked_with_a_push(later[0], conversation_id, d.cwd) if later else None
+        key = await net_policy.asked_with_a_push(later[0], later[2], conversation_id, d.cwd) if later else None
     except Exception:  # noqa: BLE001 — not known: the push's card says nothing of the site, and the site's own comes
         return {}
     return {"push_opens": (key, later[1])} if key else {}

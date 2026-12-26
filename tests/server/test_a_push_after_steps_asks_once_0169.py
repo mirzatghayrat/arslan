@@ -23,6 +23,7 @@ from sqlalchemy import select
 from server.db.models import ApprovalEvent, PermissionGrant, PermissionRule
 from server.orchestrator import command_gate, memory, tool_loop
 from server.orchestrator.turn_state import ToolTurn
+from server.registry import net_pin
 from server.services import (approvals, card_purpose, command_confirm, git_read, net_policy, permissions, sandbox_proxy,
                              sent_to, settings_service, terminal_exec)
 from tests.server.sbx.test_net_a_proxy import CONV, OTHER, _fresh, _online, _setting, _turn, _user_says  # noqa: F401
@@ -704,10 +705,35 @@ async def test_not_for_an_address_the_sites_yes_wouldnt_open(execution_db, app, 
     assert await _opens(LINE) is None
 
 
+@pytest.mark.parametrize(("stand_in", "url", "more", "asks"), [
+    (True, URL, None, False), (False, URL, None, True), (True, URL, f"http://{GITHUB}/fork/app.git", False),
+    (True, URL, f"https://{GITHUB}/fork/app.git", True), (True, f"https://{GITHUB}/team/app.git", None, True)])
+async def test_not_where_no_yes_could_open_the_site(execution_db, app, monkeypatch, stand_in, url, more, asks):
+    """Behind DNS with stand-in addresses the proxy carries https alone: the card doesn't promise what its yes can't do."""
+    monkeypatch.setattr(net_pin, "_fake_ip_dns", lambda: stand_in)
+    _git(app, "config", "remote.origin.url", url)
+    if more:
+        _git(app, "config", "remote.fork.url", more)
+    assert (await _opens(LINE) is not None) is asks
+
+
+async def test_the_yes_is_among_the_remembered_answers_and_can_be_taken_back(execution_db, app):
+    from server.api import permissions as api
+    await _user_says(CONV, "commit and push")
+    _, [card] = await _carded(LINE, YES)
+    assert _asks_too(card)
+    async with execution_db() as db:
+        [shown] = await api.list_grants(None, db)
+        assert (shown["kind"], shown["target"], shown["conversation_id"]) == ("network", f"network:{GITHUB} in {app}", CONV)
+        assert GITHUB in shown["name"]
+        await api.delete_grant(shown["id"], db)
+    assert await _grants(execution_db) == [] and await _opens(LINE) is not None
+
+
 def test_not_where_the_addresses_are_on_two_sites(app):
-    assert sent_to.push_later(LINE, app) == (GITHUB, URL)
+    assert sent_to.push_later(LINE, app) == (GITHUB, URL, [URL])
     _git(app, "config", "remote.fork.url", AWAY)
-    assert sent_to.push_later(LINE, app) is None and sent_to.push_later(f"{LINE} fork", app) == (ELSEWHERE, AWAY)
+    assert sent_to.push_later(LINE, app) is None and sent_to.push_later(f"{LINE} fork", app) == (ELSEWHERE, AWAY, [AWAY])
 
 
 async def test_not_where_one_of_the_addresses_names_no_site(execution_db, app):

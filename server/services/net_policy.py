@@ -1979,12 +1979,12 @@ async def preflight(command: str, conversation_id: str | None, *, clicked: froze
     return {"hosts": due, "note": f"{note} The command ran without it: any connection it makes to {names} is refused."}
 
 
-async def asked_with_a_push(host: str, conversation_id: str | None, folder: Path) -> str | None:
+async def asked_with_a_push(host: str, urls: list[str], conversation_id: str | None, folder: Path) -> str | None:
     """v0.1.69: the name (`in_folder`) under which the card of a push that isn't alone in its line asks for `host` too,
     where the site's own card would follow the run and say no more than `signin_words`: the work `folder` holds a sign-in
-    for it, it isn't open yet, no no stands, and it isn't something read or pasted alone that named it. None: that card
-    says nothing of the site, and the site is asked about as for any command. So with nobody to ask, and in a
-    sub-session."""
+    for it, it isn't open yet, no no stands, it isn't something read or pasted alone that named it, and a yes could open
+    one of the push's addresses there, `urls` (`_none_can_open`). None: that card says nothing of the site, and the site
+    is asked about as for any command. So with nobody to ask, and in a sub-session."""
     from server.services import folder_signins, permissions
     if permissions.current_asker() is None or _in_sub_session():
         return None
@@ -1995,7 +1995,7 @@ async def asked_with_a_push(host: str, conversation_id: str | None, folder: Path
     verdict, *_ = await _judged(host, conversation_id, unread=True)
     if verdict == "outside_only" or (await _still_to_ask([key], conversation_id))[1]:     # a pasted site too
         return None
-    return key
+    return None if await _none_can_open(" ".join(urls), [host]) else key
 
 
 async def offer(hosts, command: str, conversation_id: str | None, *, unread: bool = False) -> str:
