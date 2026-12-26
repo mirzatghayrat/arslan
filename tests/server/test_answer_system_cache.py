@@ -5,6 +5,7 @@ never live in the cached system prompt. Since K3 the system carries none of them
 in the turn's reference block (`_turn_context`) at the start of the request.
 """
 import re
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -125,3 +126,30 @@ def test_now_line_carries_utc_hour_for_boundary_tz_conversion(
         f"{tz_name} (UTC{offset_hours:+d}) at {utc} → derived {local.date()}, "
         f"expected {expected_local_date}"
     )
+
+
+@pytest.fixture
+def zone(monkeypatch):
+    def at(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+    yield at
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize("name,utc,here", [
+    ("Asia/Shanghai", datetime(2026, 7, 12, 23, 30), "2026-07-13 07:00 (Monday), UTC+08:00."),
+    ("America/New_York", datetime(2026, 7, 13, 3, 30), "2026-07-12 23:00 (Sunday), UTC-04:00."),
+    ("America/New_York", datetime(2026, 12, 13, 3, 30), "2026-12-12 22:00 (Saturday), UTC-05:00."),     # winter time
+    ("Asia/Kolkata", datetime(2026, 7, 13, 14, 37), "2026-07-13 19:30 (Monday), UTC+05:30."),
+    ("UTC", datetime(2026, 7, 13, 14, 37), "2026-07-13 14:00 (Monday), UTC+00:00."),
+])
+def test_now_line_gives_this_macs_own_time_too(monkeypatch, zone, name, utc, here):
+    zone(name)
+    _freeze_utcnow(monkeypatch, utc)
+    line = arslan._now_line()
+    assert f"the user's own time: {here}" in line
+    assert f"UTC): {utc:%Y-%m-%d %H}:00" in line                    # the UTC hour stays, first
+    _freeze_utcnow(monkeypatch, utc.replace(minute=59, second=59))
+    assert arslan._now_line() == line                               # it changes once an hour, no more
