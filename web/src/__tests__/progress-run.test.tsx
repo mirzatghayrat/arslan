@@ -207,7 +207,7 @@ it("has every text in six languages, with the same blanks to fill", () => {
 describe("the page", () => {
   const waiting = { count: 0, conversations: [], projects: [], scheduled: [], loaded: true };
   const totals = { tasks: 1, done: 1, stopped: 0, failed: 0, ended: 0, running: 0, waiting: 0, usd: 0.31, cost_unknown: 0 };
-  const answer = { days: 7, from: "2026-12-16", today: "2026-12-22", waiting: [], rows: [task()], rows_total: 1, by_day: [{ day: "2026-12-22", ...totals }],
+  const answer = { days: 7, from: "2026-12-16", today: "2026-12-22", waiting: [], rows: [task()], rows_total: 1, by_model: [], by_day: [{ day: "2026-12-22", ...totals }],
     totals: { ...totals, usd_partial: 0, not_in_tasks: { usd: 0, calls: 0, unknown: 0 } }, left_out: { side_chats: { usd: 0, calls: 0, unknown: 0, runs: 0 } } };
   beforeEach(() => { list.mockResolvedValue(answer); runOne.mockResolvedValue(task({ made: { total: 1, items: [{ kind: "file", run_id: 5, filename: "f1", title: "out/report.md", bytes: 10, sha256: "0", media_type: "text/markdown", url: "/x" }] } })); });
 

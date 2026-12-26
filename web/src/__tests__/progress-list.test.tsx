@@ -28,7 +28,7 @@ function listing(rows: ProgressRow[], days: ProgressDays = 7, over: Partial<List
   return {
     days, from: names[0], today: TODAY, waiting: [], rows, rows_total: rows.length,
     totals: { ...count(rows), usd_partial: 0, not_in_tasks: { usd: 0, calls: 0, unknown: 0 } },
-    by_day: names.map((day) => ({ day, ...count(rows.filter((r) => r.day === day)) })),
+    by_model: [], by_day: names.map((day) => ({ day, ...count(rows.filter((r) => r.day === day)) })),
     left_out: { side_chats: { usd: 0, calls: 0, unknown: 0, runs: 0 } }, ...over,
   };
 }

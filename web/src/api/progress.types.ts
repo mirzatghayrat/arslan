@@ -80,7 +80,7 @@ export interface ProgressList {
   today: string;
   waiting: ProgressWaiting[];
   totals: ProgressCounts & { usd_partial: number; not_in_tasks: ProgressMoney };
-  by_model?: ProgressModel[];
+  by_model: ProgressModel[];
   by_day: ProgressDay[];
   rows: ProgressRow[];
   rows_total: number;

@@ -93,7 +93,7 @@ function Filled({ list, w, only: asked, onOnly, onOpenRun, onOpenConversation }:
         {STATES.filter((state) => totals[state] > 0).map((state) => (
           <li key={state} className="flex items-center gap-[7px]"><StateMark state={state} size={10} />{w(`state_${state}`)}</li>))}
       </ul>
-      <Models models={list.by_model ?? []} w={w} />
+      <Models models={list.by_model} w={w} />
       <div className="mt-3 space-y-0.5 text-[12.5px] text-muted-foreground">
         {totals.not_in_tasks.calls > 0 && <p>{w("notInTasks", { count: totals.not_in_tasks.calls, usd: money(totals.not_in_tasks, w) })}</p>}
         {list.left_out.side_chats.runs > 0 && <p>{w("sideChats", { count: list.left_out.side_chats.runs, usd: money(list.left_out.side_chats, w) })}</p>}
