@@ -18,6 +18,7 @@ import type { TFunction } from "i18next";
 import { ConfirmHost, ToastHost } from "../components/kit";
 import { api } from "../api/client";
 import { projectsMessages } from "../locales/projects";
+import { projectMaterialsMessages } from "../locales/projectMaterials";
 import { companionApi, type Project } from "../api/companion";
 import { projectsApi, type Board, type BoardCard, type Level, type Material, type Plan } from "../api/projects";
 import { OPEN_CONVERSATION_EVENT } from "../lib/openConversation";
@@ -239,52 +240,18 @@ describe("a project's page", () => {
   const HELD: Material[] = [{ id: 9, name: "tide.pdf", type: "PDF", added_at: "2026-12-20T09:00:00Z" },
     { id: 4, name: "tide.pdf", type: "PDF", added_at: "2026-11-02T09:00:00Z" }];
 
-  it("#1378: the materials tab says who uses them and lists each file with its day", async () => {
-    mountPage(undefined, PROJECT, HELD);
-    fireEvent.click(await screen.findByTestId("project-tab-materials"));
-    const tab = screen.getByTestId("project-materials");
-    expect(within(tab).getByTestId("materials-use")).toHaveTextContent(
-      "projectsUI.materialsUse projectsUI.materialsStay projectsUI.materialsStop");
-    const rows = within(tab).getAllByRole("listitem");
-    expect(rows.map(row => row.textContent)).toEqual(HELD.map(m =>
-      `tide.pdf${m.type} · ${new Date(m.added_at!).toLocaleDateString()}projectsUI.takeOut`));
-    expect(within(tab).queryByText("projectsUI.noMaterials")).toBeNull();
-    expect(screen.queryByTestId("project-materials-notice")).toBeNull();
-  });
-
-  it.each([[[], "tookOut"], [[{ conversation_id: "c1", title: "Trip" }], "tookOutStops"]])(
-  "#1378: taking one out names that file only, says so if work stops (%j), and Undo puts it back", async (stopped, said) => {
-    mountPage(undefined, PROJECT, HELD);
-    const out = vi.spyOn(projectsApi, "takeMaterialOut").mockResolvedValue({ stopped });
-    const put = vi.spyOn(projectsApi, "putMaterial").mockResolvedValue(undefined);
-    fireEvent.click(await screen.findByTestId("project-tab-materials"));
-    vi.mocked(projectsApi.materials).mockResolvedValue([HELD[0]]);
-    fireEvent.click(within(screen.getAllByRole("listitem")[1]).getByText("projectsUI.takeOut"));
-    await waitFor(() => expect(within(screen.getByTestId("project-materials")).getAllByRole("listitem")).toHaveLength(1));
-    expect(out.mock.calls).toEqual([["p1", 4]]);
-    expect((await screen.findAllByTestId("kit-toast")).at(-1)).toHaveTextContent(`projectsUI.${said}:{"name":"tide.pdf"}`);
-    fireEvent.click(await screen.findByTestId("kit-toast-action"));
-    await waitFor(() => expect(put.mock.calls).toEqual([["p1", 4]]));
-  });
-
-  it("#1378: with none, it says so and offers nothing that does nothing", async () => {
-    mountPage();
-    fireEvent.click(await screen.findByTestId("project-tab-materials"));
-    const tab = screen.getByTestId("project-materials");
-    expect(within(tab).getByText("projectsUI.noMaterials")).toBeVisible();
-    expect(within(tab).queryAllByRole("button")).toEqual([]);
-    expect(within(tab).getByTestId("materials-use")).not.toHaveTextContent("projectsUI.materialsStop");
-  });
-
-  it("#1378: a project that held whole types says once what it holds now, and leads to the list", async () => {
+  it("#1378: a project that held whole types says what it holds now until he has read it, and leads to the list", async () => {
     const shown = vi.spyOn(projectsApi, "materialsNoticeShown").mockResolvedValue(undefined);
     mountPage(undefined, { ...PROJECT, materials_notice: true }, HELD);
     const notice = await screen.findByTestId("project-materials-notice");
-    expect(notice).toHaveTextContent('projectsUI.materialsKept:{"count":2} projectsUI.materialsUse');
-    expect(shown).toHaveBeenCalledWith("p1");
+    expect(notice).toHaveTextContent('projectsUI.materialsKept:{"count":2}projectsUI.materialsUse');
     fireEvent.click(within(notice).getByText("projectsUI.seeMaterials"));
-    expect(screen.getAllByText("projectsUI.takeOut")).toHaveLength(2);
+    expect(screen.getByTestId("project-materials")).toBeInTheDocument();
     expect(within(notice).queryByText("projectsUI.seeMaterials")).toBeNull();
+    expect(shown).not.toHaveBeenCalled();
+    fireEvent.click(within(notice).getByText("projectMaterials.gotIt"));
+    expect(shown).toHaveBeenCalledWith("p1");
+    expect(screen.queryByTestId("project-materials-notice")).toBeNull();
   });
 
   it("#1378: no notice for a project without the mark, nor for one that holds nothing now", async () => {
@@ -321,8 +288,10 @@ describe("a project's page", () => {
       const said = (projectsMessages as Record<string, Record<string, string>>)[language];
       expect(said.materialsUse).toContain(cloud);
       expect(said.materialsStop).toContain(stops);
-      expect(said.tookOutStops).toContain(stops);
-      expect(said.tookOutStops).toContain("{{name}}");
+      const picker = projectMaterialsMessages[language as "en"];
+      expect(picker.stops).toContain(stops);
+      expect(picker.out).toContain("{{name}}");
+      expect(Object.values(picker).filter(text => text.includes(archiving))).toEqual([]);
       expect(Object.entries(said).filter(([key, text]) => key.startsWith("materials") && text.includes(archiving))).toEqual([]);
       expect(said.materialsKept_other ?? said.materialsKept).toContain("{{count}}");
     }

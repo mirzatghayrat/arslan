@@ -2,18 +2,22 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { ChevronLeft, FileText, Folder, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { companionApi, type Project } from "../../api/companion";
-import { openCheckpointsOf, projectsApi, type Leftover, type Level, type Material, type Plan, type ProjectEvent } from "../../api/projects";
+import { openCheckpointsOf, projectsApi, type Leftover, type Level, type Plan, type ProjectEvent } from "../../api/projects";
 import { OPEN_CONVERSATION_EVENT } from "../../lib/openConversation";
 import { Button, Dialog, Notice, Tag, confirmSheet, toast, windowGuard } from "../kit";
 import LeftoverSheet from "./LeftoverSheet";
 import { ProjectEditor } from "../companion/ProjectsSection";
 import { companionError } from "../companion/errors";
+import DropArea from "./DropArea";
 import LevelMap from "./LevelMap";
+import MaterialsPicker from "./MaterialsPicker";
+import MaterialsTab from "./MaterialsTab";
 import PlanProposalCard from "./PlanProposalCard";
 import RetroCard from "./RetroCard";
 import { templateOf } from "./NewProject";
 import PlanEditor, { planIsValid } from "./PlanEditor";
 import { daysSince, evidenceText } from "./projectUi";
+import { useProjectMaterials } from "./useProjectMaterials";
 import { treeOrder } from "../../lib/subTree";
 
 /** Arslan's changed plan, waiting on the page. It comes and goes as a card of the conversation does: for a moment after, nothing answers a
@@ -49,20 +53,16 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
   const [error, setError] = useState<string | null>(null);
   // 0.1.58 §5: the open checkpoints the "提前过关…" sheet asks about (null = closed).
   const [leftover, setLeftover] = useState<{ id: string; text: string }[] | null>(null);
-  const [materials, setMaterials] = useState<Material[]>([]);
-  // #1378: whole types were linked before v0.1.69 — this visit says what the project holds now, and no later one does.
-  const [materialsNotice, setMaterialsNotice] = useState(false);
+  const materials = useProjectMaterials(projectId);
+  // #1378: whole types were linked before v0.1.69: the page says what the project holds now, until he has said "Got it".
+  const [noticeRead, setNoticeRead] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [all, p, ev, conv, held] = await Promise.all([companionApi.projects(true), projectsApi.plan(projectId),
-        projectsApi.events(projectId, 40), projectsApi.conversations(projectId), projectsApi.materials(projectId)]);
+      const [all, p, ev, conv] = await Promise.all([companionApi.projects(true), projectsApi.plan(projectId),
+        projectsApi.events(projectId, 40), projectsApi.conversations(projectId)]);
       const found = all.find(x => x.id === projectId) ?? null;
-      setProject(found); setPlan(p); setEvents(ev); setConversations(conv); setMaterials(held);
-      if (found?.materials_notice && held.length) {
-        setMaterialsNotice(true);
-        void projectsApi.materialsNoticeShown(projectId).catch(() => undefined);     // not recorded: it says it again
-      }
+      setProject(found); setPlan(p); setEvents(ev); setConversations(conv);
     } catch (cause) { setError(companionError(cause)); }
   }, [projectId]);
   useEffect(() => { void load(); }, [load]);
@@ -94,15 +94,6 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
     finally { setBusy(false); }
   }
 
-  /** Out of this project only, and back with one click. */
-  function takeOut(m: Material) {
-    return act(async () => {
-      const { stopped } = await projectsApi.takeMaterialOut(projectId, m.id);
-      toast(t(stopped.length ? "projectsUI.tookOutStops" : "projectsUI.tookOut", { name: m.name }), {
-        action: { label: t("projectsUI.undo"), onClick: () => void act(() => projectsApi.putMaterial(projectId, m.id)) } });
-    });
-  }
-
   if (!project || !plan) return <section className="p-8 text-[13px] text-muted-foreground" role="status">
     {error ? <Notice tone="error">{t(error)}</Notice> : t("companion.loading")}</section>;
 
@@ -128,7 +119,7 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
     { key: "settings", label: t("projectsUI.tab_settings") },
   ];
 
-  return (
+  const page = (
     <section className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto px-5 py-4 sm:px-8" data-testid="project-page">
       <button type="button" onClick={onBack} className="inline-flex items-center gap-1 self-start text-[12px] text-muted-foreground hover:text-foreground"
         data-testid="project-back"><ChevronLeft size={13} />{t("projectsUI.title")}</button>
@@ -151,9 +142,15 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
             ? "border-foreground font-semibold" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{x.label}</button>)}
       </nav>
       {error && <Notice tone="error">{t(error)}</Notice>}
-      {materialsNotice && materials.length > 0 && <Notice testId="project-materials-notice"
-        action={tab !== "materials" && <Button size="sm" onClick={() => setTab("materials")}>{t("projectsUI.seeMaterials")}</Button>}>
-        {t("projectsUI.materialsKept", { count: materials.length })} {t("projectsUI.materialsUse")}</Notice>}
+      {project.materials_notice && !noticeRead && !!materials.held?.length && <div role="status" data-testid="project-materials-notice"
+        className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-xl bg-fill px-3.5 py-3 text-[13px]">
+        <span className="flex-1 basis-[280px]"><span className="block">{t("projectsUI.materialsKept", { count: materials.held.length })}</span>
+          {tab !== "materials" && <span className="block">{t("projectsUI.materialsUse")}</span>}</span>
+        {tab !== "materials" && <Button size="sm" tone="outline" onClick={() => setTab("materials")}>{t("projectsUI.seeMaterials")}</Button>}
+        <Button size="sm" tone="outline" onClick={() => {
+          setNoticeRead(true);
+          void projectsApi.materialsNoticeShown(projectId).catch(() => undefined);     // not recorded: it says it again
+        }}>{t("projectMaterials.gotIt")}</Button></div>}
 
       {tab === "levels" && !levels.length && (
         <Notice tone="info" title={t("projectsUI.noPlan")} action={<Button size="sm" onClick={() => onPlan(project)}>{t("projectsUI.planIt")}</Button>}>
@@ -267,16 +264,8 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
         </>}
       </div>}
 
-      {tab === "materials" && <div className="flex flex-col gap-2" data-testid="project-materials">
-        <p className="text-[13px] text-muted-foreground" data-testid="materials-use">{t("projectsUI.materialsUse")} {t("projectsUI.materialsStay")}{materials.length > 0 && ` ${t("projectsUI.materialsStop")}`}</p>
-        {!materials.length && <Notice tone="info">{t("projectsUI.noMaterials")}</Notice>}
-        {materials.length > 0 && <ul className="overflow-hidden rounded-xl border border-border bg-background">
-          {materials.map(m => <li key={m.id} className="flex items-center gap-2 border-t border-border px-4 py-2 text-[13px] first:border-t-0">
-            <FileText size={14} className="shrink-0 text-subtle-foreground" /><span className="min-w-0 flex-1 truncate" title={m.name}>{m.name}</span>
-            <span className="shrink-0 text-[12px] text-subtle-foreground">{m.type}{m.added_at && ` · ${new Date(m.added_at).toLocaleDateString()}`}</span>
-            <Button size="sm" disabled={busy} onClick={() => void takeOut(m)}>{t("projectsUI.takeOut")}</Button></li>)}
-        </ul>}
-      </div>}
+      {tab === "materials" && <MaterialsTab materials={materials} />}
+      {materials.picking && <MaterialsPicker project={project.name} materials={materials} />}
 
       {tab === "settings" && <div className="flex flex-col gap-2" data-testid="project-settings">
         <dl className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-1.5 text-[13px]">
@@ -297,4 +286,5 @@ export default function ProjectPage({ projectId, onBack, onStart, onPlan, onChan
       {settings && <ProjectEditor project={project} onClose={() => setSettings(false)} onSaved={() => { setSettings(false); void load(); onChanged(); }} />}
     </section>
   );
+  return <DropArea on={tab === "materials"} title={t("projectMaterials.drop")} note={t("feed.image_goes_to_model")} onFiles={materials.addFiles}>{page}</DropArea>;
 }
