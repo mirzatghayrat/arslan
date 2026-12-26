@@ -439,9 +439,59 @@ async def test_a_registry_that_changes_after_the_click_isnt_opened(execution_db,
     ("twine upload dist/*", {PYPI}), ("uv publish", {PYPI}), ("gem push a.gem", {GEMS}), ("npm run release", set()),
     (f"curl -T a.zip -e https://{NPM} https://uploads.github.com/a && curl https://github.com/x", {"uploads.github.com"}),
     ("curl -T a.zip https://$WHERE/a", set()), ("cd $WHERE && npm publish", set()), ("cd lib && npm publish", {NPM}),
-    ("gh pr create --fill", set()), ("npm publish --dry-run && npm view x", {NPM}), ("npm publish; eval $X", set())])
+    ("gh pr create --fill", set()), ("npm publish; eval $X", set())])
 def test_the_sites_a_commands_own_card_is_about(work, command, sites):
     assert sent_to.sites(command, work) == sites
+
+
+#: For each program the click's sites are read of: steps that ask, with the site their own card is about, and steps that don't.
+ASKS = {"npm publish": NPM, "npm --loglevel verbose publish": NPM, "npx npm publish": NPM, "pnpm publish": NPM, "yarn npm publish": YARN,
+        "npm publish --registry https://npm.example": "npm.example", "cargo publish": CRATES, "twine upload dist/a.whl": PYPI,
+        "uv publish": PYPI, "poetry publish": PYPI, "gem push a.gem": GEMS, "curl -T a.zip https://up.example/a": "up.example",
+        "wget --post-file a.zip https://up.example/a": "up.example",
+        # on the card, and left to the site's own card
+        "npx --registry https://npm.example npm publish": None, "python3 -m twine upload dist/a.whl": None,
+        "git push origin main": None, "git push --dry-run": None, "npx git push": None, "gh release upload v1 a.zip": None,
+        "gh release create v1": None, "docker push a/b": None}
+HARMLESS = ["npm publish --dry-run", "npm view publish", "npm --otp publish view x", "npm --new view publish", "npm pack",
+            "npm exec npm --tag publish view x", "npx npm publish --dry-run", "pnpm publish --dry-run", "yarn --mutex publish info x",
+            "yarn info publish", "cargo publish --dry-run", "cargo --color publish build", "cargo package", "twine check dist/a.whl",
+            "uv publish --dry-run", "uv --python publish run x", "uv build", "poetry publish --dry-run", "poetry build",
+            "gem build a.gemspec", "gem list push", "curl https://down.example/a", "wget https://down.example/a", "git log -1",
+            "git fetch origin", "gh release view v1", "echo npm publish"]
+
+
+@pytest.mark.parametrize("harmless", HARMLESS)
+def test_the_click_opens_the_site_of_the_step_that_asked_and_of_no_other(work, harmless):
+    from server.services import terminal_policy as policy
+    assert not policy.ask_rules(harmless, cwd=work) & policy.SENDS_RULES and sent_to.sites(harmless, work) == set()
+    for asks, site in ASKS.items():
+        assert policy.ask_rules(asks, cwd=work) & policy.SENDS_RULES, asks
+        assert sent_to.sites(asks, work) == ({site} if site else set()), asks
+        for line in (f"{harmless} && {asks}", f"{asks}; {harmless}", f"{asks} | {harmless}"):
+            assert sent_to.sites(line, work) <= ({site} if site else set()), line
+
+
+@pytest.mark.parametrize(("command", "sites"), [
+    ("npm publish --registry https://npm.example && npm publish", set()), ("npm publish && cargo publish", set()),
+    ("npm publish && cargo publish --registry $R", set()), ("gh release create v1 && npm publish", set()),
+    ("npm exec --registry https://npm.example -- npm publish && npm publish", set()),
+    ("npm publish && npm publish ./lib", {NPM}), ("npm publish && cargo publish --dry-run", {NPM}),
+    ("npm publish && curl -T a.zip https://up.example/a", {NPM, "up.example"})])
+def test_a_line_that_publishes_to_two_places_opens_neither(work, command, sites):
+    """The card's sentence is about one of them. An address an upload names stands in the command it shows."""
+    assert sent_to.sites(command, work) == sites
+
+
+@pytest.mark.parametrize("command", [
+    "npm publish --registry https://npm.example", "npx npm publish --registry https://npm.example",
+    "npm --loglevel verbose publish --registry https://npm.example", "npx --registry https://npm.example npm publish",
+    "npm exec --registry https://npm.example -- npm publish",
+    "npm --otp publish exec -- npm publish --registry https://npm.example"])
+def test_a_registry_the_card_names_is_the_one_opened_or_none(work, command):
+    from server.services import terminal_policy
+    assert "npm.example" in terminal_policy.consequence(command)[1].values()
+    assert sent_to.sites(command, work) <= {"npm.example"}
 
 
 @pytest.mark.parametrize(("command", "name", "text", "sites"), [

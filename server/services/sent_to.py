@@ -1,6 +1,9 @@
 """v0.1.69: the sites a command's own card is about, so that the user's click on it opens those, and no other, to that
 run (`net_policy.Run.sends`), whatever sign-in the work folder holds: the registry a publish goes to, the remote a push
 goes to, the address an upload names. A registry only a project's file names isn't one: the card doesn't show it.
+Only a step that the card came for counts, by the rule that brought it (`terminal_policy._own_rules`, which the card's
+sentence reads too): never another step of the line. The sentence names one publish, so a line that publishes to two
+places opens neither.
 
 Read twice, by the words and by the project's files: as the card is shown and as it is clicked
 (`command_gate._command_card`). Only a site both readings give is opened, and the proxy holds the run to it by its exact
@@ -45,18 +48,25 @@ def sites(command: str, folder: Path) -> frozenset[str]:
     Reads files and asks git: off the event loop."""
     from server.services import git_read, net_policy, shell_grammar
     from server.services import terminal_policy as policy
-    reading, found = shell_grammar.read(command), set()
+    reading, found, published = shell_grammar.read(command), set(), set()
     if not reading.understood:
         return frozenset()
     for (program, *words), folders, fixed in zip(reading.commands, reading.folders, reading.fixed):
         args = tuple(words)
-        if program in _TOOLS and policy._place(program, args, policy._REGISTRY_VERBS):
-            if (fixed or all(map(_PLAIN.fullmatch, args))) and len(folders) == 1 and not folders[0].startswith("~"):
-                found.add(_registry(program, args, command, folder / folders[0]))
-        elif policy._uploads(program, args) and program in ("curl", "wget"):
+        rules = policy._own_rules((program, *args))
+        if "publish" in rules:
+            told = (program in _TOOLS and policy._place(program, args, policy._REGISTRY_VERBS)
+                    and (fixed or all(map(_PLAIN.fullmatch, args))) and len(folders) == 1 and not folders[0].startswith("~"))
+            published.add(_registry(program, args, command, folder / folders[0]) if told else None)
+        elif any("publish" in policy._own_rules(started) and not _read_itself((program, *args), started, reading.commands)
+                 for started in policy._started((program, *args))):
+            published.add(None)
+        if "upload" in rules and program in ("curl", "wget"):
             for option, value in policy._options(args, policy._OPTION_VALUES[program]):
                 if option in ("", "--url") and not policy._expands(value):
                     found.update(net_policy.command_hosts(value))
+    if len(published) == 1:
+        found |= published
     if "git-push" in policy.ask_rules(command, cwd=folder):
         for url in git_read.push_destination(folder, command) or ():
             try:
@@ -64,6 +74,14 @@ def sites(command: str, folder: Path) -> frozenset[str]:
             except ValueError:
                 continue
     return frozenset(filter(None, (net_policy.normalize(host) for host in found if host)))
+
+
+def _read_itself(runner: tuple[str, ...], started: tuple[str, ...], commands: tuple[tuple[str, ...], ...]) -> bool:
+    """What a package runner starts is a command of the line for the reader too (`npx npm publish`), so it is read there. Not
+    with an option in front of it: that may choose the registry for what it starts."""
+    front = runner[:-len(started)]
+    return started in commands and (*front, *started) == runner and not any(
+        word.startswith("-") and word not in ("-y", "--yes") for word in front)
 
 
 def _registry(program: str, args: tuple[str, ...], command: str, folder: Path) -> str | None:
