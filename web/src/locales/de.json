@@ -1428,7 +1428,7 @@
     "devicesDesc": "Befehle in der Sandbox erreichen dein lokales Netzwerk standardmäßig nicht (Router, NAS, Drucker, andere Computer). Ein hier hinzugefügtes Gerät ist erreichbar, auf allen Ports. Ein per Name hinzugefügtes Gerät behält seine jetzige Adresse, die bei jeder Verbindung erneut geprüft wird. Die eigenen Adressen dieses Macs können nicht hinzugefügt werden.",
     "devicesEmpty": "Noch keine vertrauenswürdigen Geräte.",
     "sitesTitle": "Websites",
-    "sitesDesc": "Befehle dürfen sich immer mit diesen Websites verbinden, auch nachdem sie externe Inhalte gelesen haben. Das gilt für die Ports 80 und 443; einen anderen Port erlaubst du, indem du ihn an den Namen anhängst, etwa example.com:8443. Bei jeder anderen Website wird einmal pro Unterhaltung gefragt.",
+    "sitesDesc": "Befehle dürfen sich immer mit diesen Websites verbinden, auch nachdem sie externe Inhalte gelesen haben. Das gilt für die Ports 80 und 443; einen anderen Port erlaubst du, indem du ihn an den Namen anhängst, etwa example.com:8443. Bei jeder anderen Website wird einmal pro Unterhaltung gefragt, außer bei den eingebauten, von denen Installationen und Builds lesen.",
     "siteRelay": "Ruft auf Anfrage Daten von anderen Websites ab.",
     "siteAnybody": "Jeder kann empfangen, was hierhin gesendet wird.",
     "sitesEmpty": "Noch keine Websites in der Liste.",

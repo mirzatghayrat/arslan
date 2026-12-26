@@ -842,6 +842,14 @@ def test_in_plan_mode_it_offers_no_way_out(tmp_path):
     assert command_sandbox.SIGN_IN_KEPT_NOTE in note and "outside_sandbox" not in note
 
 
+@pytest.mark.parametrize("folder", [("kid",), None], ids=["its folder", "one that can't be named"])
+def test_in_a_sub_session_which_never_leaves_the_sandbox_it_offers_no_way_out(tmp_path, monkeypatch, folder):
+    from server.services import settings_service
+    monkeypatch.setattr(settings_service, "run_sub_folder", lambda: folder)
+    note = _told(tmp_path, SWITCH)["note"]
+    assert command_sandbox.SIGN_IN_KEPT_NOTE in note and "outside_sandbox" not in note
+
+
 @pytest.mark.parametrize("line", [
     "error: unable to unlink old 'sub/.netrc': No such file or directory\n",                 # not the sandbox's refusal
     "M\tsub/.netrc\n",                                                                       # named, not refused

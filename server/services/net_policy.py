@@ -182,6 +182,9 @@ KNOWN_FOR = {**dict.fromkeys(RELAYS, "siteRelay"), **dict.fromkeys(ANYBODYS, "si
 TOGETHER = (RELAYS, frozenset({
     "huggingface.co", "cas-server.xethub.hf.co", "cas-server.xethub-eu.hf.co", "transfer.xethub.hf.co",
     "transfer.xethub-eu.hf.co", "us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"}))
+#: Delivery networks of one owner that name a host for each file (YouTube's `rr3---sn-….googlevideo.com`): a refusal, a
+#: card and an entry name the site, not the file's host, or every file would ask and no yes would hold for the next one.
+ONE_SITE = frozenset({"googlevideo.com"})
 
 #: The Public Suffix List as the `tld` package bundles it (a locked dependency: THIRD_PARTY_NOTICES.md): upstream's
 #: file at the commit its `// COMMIT:` line names, MPL-2.0. Codex round 1, F4: the whole list, not a short set kept
@@ -561,8 +564,8 @@ def _sites_named(texts) -> set[str]:
 def _covers(hosts, name: str) -> bool:
     """`name` is one of `hosts`, or a subdomain of one within that one's site: never across a public suffix (F4), so a
     listed amazonaws.com.cn covers none of the buckets under s3.cn-north-1.amazonaws.com.cn, each its owner's site,
-    and a public suffix covers only itself. An address only as itself."""
-    if name in hosts:
+    and a public suffix covers only itself. An address only as itself. One of `ONE_SITE` is also what named a host of it."""
+    if name in hosts or name in ONE_SITE and any(host.endswith(f".{name}") for host in hosts):
         return True
     if not hosts or _address_like(name):
         return False
@@ -603,6 +606,11 @@ def _open_at(entries, port: int | None) -> set[str]:
     """The hosts that `entries`, approvals as `at_port` writes them, open at `port`."""
     wanted = None if port in WEB_PORTS else port
     return {name for name, own in map(split_port, entries) if name is not None and own == wanted}
+
+
+def _asked_as(name: str) -> str:
+    """The site a refusal and a card name for the host `name`: itself, or the one of `ONE_SITE` it is a host of."""
+    return next((site for site in ONE_SITE if _covers({site}, name)), name)
 
 
 def _together(name: str) -> frozenset[str]:
@@ -1430,7 +1438,7 @@ async def admits(run: Run, host: str, port: int | None = None, *, why: list[str 
         return True
     verdict, rule_id, by, pasted = await _judged(host, run.conversation_id, turn_seen=run.seen(), unread=run.unread,
                                                  asks=run.asks, sites=run.sites, port=port)
-    name = at_port(normalize(host) or host.lower(), port)
+    name = at_port(_asked_as(normalize(host) or host.lower()), port)
     if pasted:
         run.pasted.add(name)
     if name in run.sends:
@@ -1819,7 +1827,7 @@ def _addresses(command: str) -> Iterator[tuple[str, str, int | None]]:
 
 
 def _site(host: str, port: int | None) -> str:
-    return at_port(normalize(host), split_port(f"x.example:{port}")[1] if port is not None else None)
+    return at_port(_asked_as(normalize(host)), split_port(f"x.example:{port}")[1] if port is not None else None)
 
 
 def command_hosts(command: str) -> set[str]:
@@ -1980,7 +1988,9 @@ async def offer(hosts, command: str, conversation_id: str | None, *, unread: boo
     decisions = await _card(shown, command, permissions.Context(conversation_id,
                                                                 job_id=background_jobs._inside_job.get()), unread=unread)
     refused = next((decision for decision in decisions if not decision.allowed), None)
-    said = (f"The user allowed {names} for this conversation: run the command again." if refused is None else
+    done = ("What this line already did, such as a commit, stays done: leave it out the second time. "
+            if re.search(r"[;\n]|&&", command.strip()) else "")
+    said = (f"{done}The user allowed {names} for this conversation: run the command again." if refused is None else
             refused.model_text or f"The user did not allow {names}.")
     if unread and (refused is None or refused.by == "policy"):
         said += await _without_the_question(shown, conversation_id)

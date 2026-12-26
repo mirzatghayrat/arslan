@@ -229,6 +229,91 @@ async def test_a_yes_at_a_port_opens_its_group_at_that_port_alone(execution_db):
         assert await _tries(run, GO[1], port=8443) == [True] and await _tries(run, GO[1]) == [False]
 
 
+CLIPS = [f"rr{n}---sn-4g5e{n}nsz.googlevideo.com" for n in (1, 2, 3)]                      # a new one for each file
+
+
+@READ
+async def test_a_delivery_network_that_names_a_host_for_each_file_asks_as_one_site(execution_db, unread):
+    asker = _Answers(YES)
+    for clip in CLIPS:
+        await _asked(asker, clip, unread=unread)
+    [card] = asker.frames
+    assert card["target"] == "network:googlevideo.com" and "googlevideo.com" in card["title"] and "rr1" not in card["title"]
+    async with _run(asker=asker) as run:
+        run.unread = unread
+        assert await _tries(run, *CLIPS, "googlevideo.com") == [True] * 4 and run.refused == []
+
+
+@READ
+async def test_a_no_to_one_of_its_files_holds_for_the_next(execution_db, unread):
+    asker = _Answers()
+    told = [await _asked(asker, clip, unread=unread) for clip in CLIPS]
+    assert len(asker.frames) == 1 and "asked again" in told[1] and told[1] == told[2], told
+
+
+@pytest.mark.parametrize("how", ["listed", "remembered"])
+async def test_a_scheduled_download_works_the_day_after_the_site_is_listed(execution_db, api, how):  # noqa: F811
+    async with _run() as run:
+        assert await _tries(run, CLIPS[0]) == [False] and run.refused == ["googlevideo.com"]
+        await net_policy.offer(run.refused, run.command, CONV)
+    [entry] = (await api.get("/api/v1/approvals/refused", params={"conversation_id": CONV})).json()
+    assert entry["site_names"] == ["googlevideo.com"]
+    await _approve(execution_db, how, entry["site_names"][0])
+    async with _run() as run:
+        assert await _tries(run, *CLIPS[1:]) == [True, True]
+
+
+async def test_a_lookalike_and_another_port_ask_for_themselves(execution_db):
+    asker = _Answers(YES)
+    await _asked(asker, CLIPS[0])
+    others = ["rr1.notgooglevideo.com", "googlevideo.com.evil.example", "rr1.googlevideo.example"]
+    async with _run(asker=asker) as run:
+        assert await _tries(run, *others) == [False] * 3 and run.refused == others
+    async with _run(asker=asker) as run:
+        assert await _tries(run, *CLIPS, port=8443) == [False] * 3 and run.refused == ["googlevideo.com:8443"]
+
+
+@READ
+@pytest.mark.parametrize("how", ["typed", "listed", "remembered", "allowed"])
+async def test_a_yes_to_a_host_of_any_other_site_doesnt_open_the_site(execution_db, how, unread):
+    await _approve(execution_db, how, f"api.{SITE}")
+    async with _run(asker=_Answers()) as run:
+        run.unread = unread
+        assert await _tries(run, f"api.{SITE}", SITE, f"www.{SITE}") == [True, False, False]
+
+
+async def test_a_command_that_names_a_file_there_asks_for_the_site_before_it_runs(execution_db):
+    asker, line = _Answers(YES), f"curl -sO https://{CLIPS[0]}/videoplayback && curl -sO https://{CLIPS[1]}/videoplayback"
+    async with _turn(asker=asker):
+        assert await net_policy.preflight(line, CONV) == {} and await net_policy.preflight(line, CONV) == {}
+    assert [card["target"] for card in asker.frames] == ["network:googlevideo.com"]
+    await _user_says(OTHER, f"fetch https://{CLIPS[2]}/videoplayback")                       # one the user typed
+    async with _turn(OTHER, asker=asker):
+        assert await net_policy.preflight(f"curl -sO https://{CLIPS[2]}/videoplayback", OTHER) == {}
+    async with _run(OTHER, asker=asker) as run:
+        assert await _tries(run, CLIPS[2], CLIPS[1]) == [True, False] and len(asker.frames) == 1
+
+
+@pytest.mark.parametrize("read", [True, False], ids=["a page named it", "nothing did"])
+async def test_its_card_still_says_that_only_a_page_named_it(execution_db, read):
+    asker = _Answers()
+    async with _run(asker=asker) as run:
+        net_policy.note_outside(CONV, "see https://notgooglevideo.com/a" + f" and https://{CLIPS[0]}/videoplayback" * read)
+        await _tries(run, CLIPS[0])
+        await net_policy.offer(run.refused, run.command, CONV)
+        assert net_policy.outside(run.refused[0], CONV) is read and len(asker.frames) == 1
+
+
+@pytest.mark.parametrize(("line", "said"), [
+    ("git commit -m x && git push", True), ("npm run build; npm run send", True), ("git commit -m x\ngit push", True),
+    ("git push", False), ("npx npm publish", False), ("python3 send.py | tail -3", False)])
+async def test_after_a_yes_a_line_of_several_steps_runs_only_what_is_missing(execution_db, line, said):
+    for answer, yes in ((YES, True), (None, False)):
+        async with _turn(CONV if yes else OTHER, asker=_Answers(answer)):
+            told = await net_policy.offer([SITE], line, CONV if yes else OTHER)
+        assert ("already did" in told) is (said and yes) and told.endswith("run the command again.") is yes, told
+
+
 @pytest.mark.parametrize("lang", ["en", "zh", "ja", "es", "de", "fr"])
 def test_what_is_said_of_a_host_is_in_every_language(lang):
     label = net_policy.always_label("storage.googleapis.com", lang)

@@ -1428,7 +1428,7 @@
     "devicesDesc": "Les commandes du bac à sable n'atteignent pas ton réseau local par défaut (routeur, NAS, imprimante, autres ordinateurs). Un appareil ajouté ici est joignable, sur tous ses ports. Un appareil ajouté par son nom garde l'adresse qu'il a maintenant, vérifiée de nouveau à chaque connexion. Les adresses de ce Mac ne peuvent pas être ajoutées.",
     "devicesEmpty": "Aucun appareil de confiance pour l'instant.",
     "sitesTitle": "Sites",
-    "sitesDesc": "Les commandes peuvent toujours se connecter à ces sites, même après avoir lu du contenu externe. Cela vaut pour les ports 80 et 443 ; pour en autoriser un autre, ajoute-le au nom, par exemple example.com:8443. Pour tout autre site, la question est posée une fois par conversation.",
+    "sitesDesc": "Les commandes peuvent toujours se connecter à ces sites, même après avoir lu du contenu externe. Cela vaut pour les ports 80 et 443 ; pour en autoriser un autre, ajoute-le au nom, par exemple example.com:8443. Pour tout autre site, la question est posée une fois par conversation, sauf pour les sites intégrés que lisent les installations et les builds.",
     "siteRelay": "Va chercher des données sur d’autres sites à la demande.",
     "siteAnybody": "N’importe qui peut recevoir ce qui est envoyé ici.",
     "sitesEmpty": "Aucun site dans la liste pour l'instant.",
