@@ -15,7 +15,7 @@ from sqlalchemy import select
 from server import security
 from server.auth import is_ws_token_valid
 from server.db import session as db_session
-from server.db.models import ArslanMessage
+from server.db.models import ArslanMessage, ConversationEvent
 from server.orchestrator import arslan
 from server.services import approvals, background_jobs, desktop_status, host_run, permissions, steering, turn_failures
 from server.services import (
@@ -23,6 +23,7 @@ from server.services import (
     run_registry,
     turn_journal,
 )
+from server.services.recap_service import ATTACHED
 from server.ws import protocol
 
 logger = logging.getLogger(__name__)
@@ -116,6 +117,8 @@ async def _history(conversation_id: str) -> list[dict]:
         msgs = rows.scalars().all()
         made = await reply_extras(db, [m.run_id for m in msgs if m.run_id and m.role != "user"])
         failures = await turn_failures.of(db, msgs)
+        attached = {ref["message_id"]: ref["attached"] for ref in await db.scalars(select(ConversationEvent.ref).where(
+            ConversationEvent.conversation_id == conversation_id, ConversationEvent.kind == ATTACHED))}
     pasted = await _pasted(conversation_id, msgs)
     return [
         {
@@ -135,6 +138,8 @@ async def _history(conversation_id: str) -> list[dict]:
             **(made.get(m.run_id, {}) if m.role != "user" else {}),
             # The pictures the user pasted into it that are still saved: their ids, for the window to show them.
             **({"pasted": pasted[m.id]} if m.id in pasted else {}),
+            # The files the user attached to it, by name, and how each was read (`protocol.attached`).
+            **({"attached": attached[m.id]} if m.id in attached else {}),
             # The turn this message started failed, or a restart cut it short: which, and why, from its run.
             **({"turn_failed": failures[m.id]} if m.id in failures else {}),
         }
@@ -812,6 +817,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                                                    from_side_chat=_from_side_chat(data),
                                                    said_at=data.get("_said_at"),
                                                    came_in=protocol.came_in(data), whole=data.get("_whole"),
+                                                   attached=protocol.attached(data),
                                                    confirm_command=confirm_command,
                                                    confirm_workspace_write=confirm_workspace_write,
                                                    confirm_schedule=confirm_schedule),

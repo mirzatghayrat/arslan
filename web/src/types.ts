@@ -39,6 +39,9 @@ export interface MessageAttachment {
   extractionStatus?: 'truncated' | 'empty' | 'image_unavailable';
 }
 
+/** One file of a stored user message (server: ws/protocol.attached): its name, and `status` when it wasn't read whole. */
+export interface AttachedFile { name: string; status?: MessageAttachment['extractionStatus'] }
+
 /** A turn that ended without its answer (server `turn_failures.of`): its run, whether it failed or a restart cut it short, and
  *  the reason the live view showed, a sentence or a task code; "" when it could not be shown. */
 export interface TurnFailure {
@@ -58,6 +61,8 @@ export interface Message {
   timestamp: string;
   /** Attachments sent with this user message (session-only display echo; see MessageAttachment). */
   attachments?: MessageAttachment[];
+  /** The files the user attached, from the history row: what a reload has in place of `attachments`. */
+  attached?: AttachedFile[];
   /** The pictures the user pasted, saved by Arslan, from the history row (see PastedPictures). */
   pasted?: import('./api/client.types').PastedPicture[];
   /** Sent from a paired iPhone through the Arslan Bridge (shown "from iPhone"). */

@@ -585,7 +585,7 @@ class KnowledgeChunk(Base):
 class ConversationEvent(Base):
     """A growth/learning event during a conversation (distill, memory, skill, evolution,
     invite) for the in-rail recap timeline. Runs live in `runs` and are merged at read time,
-    NOT duplicated here."""
+    NOT duplicated here. One kind is no event: a user message's attached files (`recap_service.ATTACHED`)."""
 
     __tablename__ = "conversation_events"
 

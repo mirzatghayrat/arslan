@@ -1,4 +1,4 @@
-"""A side chat's `user_message` may carry `images`, `attached_context` and `attached_names`, as a main chat's does.
+"""A side chat's `user_message` may carry `images` and `attached_context`, as a main chat's does.
 
 Each claim is made of a main chat and of a side chat over the same socket (`/ws/arslan/{id}`), on a stand-in model:
 what the provider's request carries, what is saved and shown again on reload, the limits on a picture, the mark of
@@ -131,7 +131,7 @@ def test_attached_text_reaches_the_model_framed(app, monkeypatch, kind, protocol
     sent = _wire(monkeypatch, protocol)
     cid = _chat(app, kind)
     before = len(sent)
-    _say(app, cid, "what is it", attached_context=f"  {ATTACHED}\n", attached_names=["report.txt"])
+    _say(app, cid, "what is it", attached_context=f"  {ATTACHED}\n")
     assert FRAMED in _asked(sent[before])
     # Not stored, in either: the row is the user's words.
     [row] = _reload(app, cid)
@@ -182,7 +182,7 @@ def test_only_the_newest_pictures_go_again(app, monkeypatch, kind):
 FRAMES = {
     "text": ({}, False),
     "picture": ({"images": [picture(RED)]}, True),
-    "attached": ({"attached_context": ATTACHED, "attached_names": ["report.txt"]}, True),
+    "attached": ({"attached_context": ATTACHED}, True),
     "both": ({"images": [picture(RED)], "attached_context": ATTACHED}, True),
 }
 

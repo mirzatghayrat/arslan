@@ -355,6 +355,7 @@ async def handle_user_message(
     said_at: datetime | None = None,
     came_in: tuple[str | None, str | None] = (None, None),
     whole: str | None = None,
+    attached: list[dict] | None = None,
 ) -> None:
     """Process one user turn end-to-end, emitting event dicts for the transport layer.
     `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone. `whole`: the message as it
@@ -368,7 +369,8 @@ async def handle_user_message(
     One that carries none and names a site that chat only knows from a tool's result is stored so too, and marks nothing
     (`side_chats.brings_a_site`).
     `said_at`: when the user sent it (`memory.add_message`). `came_in`: how (`ws/protocol.came_in`); not known when it
-    is stored as `side_chats.BACK_SOURCE`, whose text isn't the user's."""
+    is stored as `side_chats.BACK_SOURCE`, whose text isn't the user's. `attached`: the message's files
+    (`ws/protocol.attached`), kept beside it for the window; the turn isn't told them."""
     from server.services import side_chats
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
     quoted = back or bool(from_side_chat) and await side_chats.brings_a_site(conversation_id, from_side_chat, user_message)
@@ -384,7 +386,7 @@ async def handle_user_message(
                                                      **({"display_content": stored_text}
                                                         if framed or context_text != stored_text else {}),
                                                      source=side_chats.BACK_SOURCE if quoted else source,
-                                                     said_at=said_at, came_in=came_in)
+                                                     said_at=said_at, came_in=came_in, attached=attached)
     except BaseException:
         # Never stored (the conversation was deleted meanwhile): nothing names them. A cancel can also arrive after the
         # row was committed; then the message names them and they stay.

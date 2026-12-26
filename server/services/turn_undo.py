@@ -44,6 +44,7 @@ from sqlalchemy import delete, func, select, text
 
 from server.db import session as db_session
 from server.db.models import ArslanMessage, ArslanSummary, CompanionTask, ConversationEvent, PermissionGrant
+from server.services.recap_service import ATTACHED
 from arslan.aio import within
 
 FINISH_WAIT_S = 5.0
@@ -270,6 +271,9 @@ async def _take_back(db, turn: _Turn) -> dict:
     if turn.tasks:
         await db.execute(delete(PermissionGrant).where(
             PermissionGrant.conversation_id == cid, PermissionGrant.task_id.in_(list(turn.tasks))))
+    await db.execute(delete(ConversationEvent).where(
+        ConversationEvent.conversation_id == cid, ConversationEvent.kind == ATTACHED,
+        func.json_extract(ConversationEvent.ref, "$.message_id").between(turn.first, turn.last)))
     await db.execute(delete(ArslanMessage).where(
         ArslanMessage.conversation_id == cid, ArslanMessage.id >= turn.first, ArslanMessage.id <= turn.last))
     db.add(ConversationEvent(conversation_id=cid, kind=UNDONE, summary="", ref={
