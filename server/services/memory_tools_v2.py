@@ -267,7 +267,7 @@ async def recall(args, caller):
     hits = []
     if args.get("kind") != "material":
         if result.text:
-            hits.append({"kind": "memory", "content": result.text})
+            hits.append({"kind": "memory", "content": result.text, pc.MARKED: bool(result.outside)})     # `_recalled`
             if result.others:
                 untrusted.mark_others()
         try:

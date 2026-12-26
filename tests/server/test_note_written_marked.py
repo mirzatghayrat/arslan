@@ -11,7 +11,7 @@ from arslan.companion.memory import MemoryActor, MemoryScope, MemoryWrite
 from server.db.models import Lesson, MemoryEntry, MemoryProposal, MemoryRevision
 from server.orchestrator import arslan, untrusted
 from server.orchestrator.tool_caller import ToolCaller
-from server.services import lessons, memory_tools_v2, net_policy, task_context
+from server.services import knowledge, lessons, memory_tools_v2, net_policy, task_context
 from server.services import personal_context as pc
 from server.services.memory_repository import repository
 from server.services.memory_restore import mark_restored_sync
@@ -107,7 +107,8 @@ async def test_the_sites_of_a_note_with_others_words_are_outside_contents_wherev
     elif door == "job":
         assert await _job(monkeypatch, CID) is marks
     else:
-        await turn("What time is it?", RECALL)      # marks whatever it finds
+        await turn("What time is it?", RECALL)
+        assert net_policy.outside_seen(CID) is marks
     assert await net_policy.judge(SITE, CID) == ("unknown" if whose is None and door != "recall" else "outside_only")
 
 
@@ -184,12 +185,58 @@ async def test_one_from_before_that_is_not_read_marks_nothing(turn, origin):  # 
 
 
 async def test_a_note_written_after_recall_alone_is_no_text_of_others(turn):  # noqa: F811
-    """`recall` marks its turn; with nothing of others in view the note stands in every turn and marks none."""
+    """With nothing of others in view the note stands in every turn and marks none."""
     await turn("Have a look around", _tc("recall", {"query": "Homebrew"}), mac_note(BREW), cid="c-2")
     _, revision = await _row(turn.maker, BREW)
     assert (revision.origin, revision.structured_value) == (
         "arslan", {"topic": None, "style_reference": None, "core": "notes"})
     assert not await _marks(turn, "What time is it?")
+
+
+@pytest.mark.parametrize("found", ["nothing", "their own", "Arslan's", "from a paste", "read, unmarked", "read, marked"])
+async def test_recall_marks_its_turn_and_the_next_by_what_it_showed(turn, monkeypatch, found):  # noqa: F811
+    if found != "nothing":
+        whose = {"from a paste": "kept", "read, unmarked": "read", "read, marked": "read"}.get(found)
+        await _stored(AT, kind="experience", core=None, actor=USER if found == "their own" else dataclasses.replace(
+            ARSLANS, words_from=whose))
+        if whose == "read":
+            async with turn.maker() as db:
+                await db.execute(update(MemoryRevision).values(structured_value={pc.MARKED: found == "read, marked"}))
+                await db.commit()
+    marks = found == "read, marked"
+    net_policy._reset_for_tests()
+    await turn("What time is it?", RECALL, cid="c-3")
+    assert net_policy.outside_seen("c-3") is marks
+    net_policy._reset_for_tests()       # as after a restart: only what the conversation holds says it to the next turn
+    await turn("And in Tokyo?", cid="c-3")
+    assert net_policy.outside_seen("c-3") is marks
+
+
+@pytest.mark.parametrize("result, marks", [
+    ({"ok": True, "hits": []}, False), ({"ok": True, "hits": [{"kind": "memory", "content": "x", "marked": False}]}, False),
+    ({"ok": True, "hits": [{"kind": "memory", "content": "x", "marked": True}]}, True),
+    ({"ok": True, "hits": [{"kind": "memory", "content": "x"}]}, True),                             # stored before it said so
+    ({"ok": True, "hits": [{"kind": "material", "content": "x", "source": "a.pdf"}]}, True),
+    ({"ok": True, "hits": [{"kind": "memory", "content": "x", "marked": False}, {"kind": "material", "content": "x"}]}, True),
+    ({"ok": True, "hits": [{"kind": "material", "content": "x", "marked": False}]}, True),          # only a hit of notes says so
+    ({"ok": True, "hits": ["x"]}, True), ({"ok": False, "error": "x"}, True), ({}, True), (None, True)])
+def test_a_result_of_recall_that_does_not_say_marks(result, marks):
+    assert untrusted.counts_as_external("recall", {"query": "x"}, result) is marks
+
+
+async def test_a_recall_that_fails_after_it_found_notes_marks(turn, monkeypatch):  # noqa: F811
+    """Its result is an error, which doesn't say what was found."""
+    await _stored(AT, kind="experience", core=None, actor=dataclasses.replace(ARSLANS, words_from="kept"))
+    found, asked = knowledge.retrieve_scoped, []
+
+    async def broken(query, **kwargs):
+        if not kwargs.get("asked_for"):
+            return await found(query, **kwargs)     # the turn's own look, before the model runs
+        asked.append(query)
+        raise RuntimeError("the index is broken")
+    monkeypatch.setattr(knowledge, "retrieve_scoped", broken)
+    await turn("What time is it?", _tc("recall", {"query": "Homebrew"}), cid="c-3")
+    assert asked == ["Homebrew"] and net_policy.outside_seen("c-3")
 
 
 THEN = "Homebrew updates itself from there"
@@ -219,7 +266,7 @@ async def test_what_is_written_from_a_marked_one_is_marked_too(turn, monkeypatch
 
 
 @pytest.mark.parametrize("whose", ["kept", "read"])
-@pytest.mark.parametrize("door", ["in view", "a job"])
+@pytest.mark.parametrize("door", ["in view", "recall", "a job"])
 async def test_beside_one_with_others_words_that_marks_nothing_it_is_read_and_unmarked(
         turn, monkeypatch, door, whose):  # noqa: F811
     await _stored(AT, kind="experience", core=None, actor=dataclasses.replace(ARSLANS, words_from=whose))
