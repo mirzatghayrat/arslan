@@ -102,10 +102,13 @@ export function noteSpoken(key: string, text: string): void {
 }
 
 /** A message of the conversation was put back in the composer to be sent again. The window doesn't know how it came in the
- * first time, so all of it counts as pasted. */
-export function notePutBack(key: string, text: string): void {
-  composers.set(key, withPiece(FRESH, text, true));
+ * first time, so all of it counts as pasted; the `draft` it stands before stays as it was. */
+export function notePutBack(key: string, text: string, draft = ''): void {
+  composers.set(key, withPiece(held(key, draft), putBefore(text, draft), true, text));
 }
+
+/** The composer's text with a message put back in it. */
+export const putBefore = (text: string, draft: string) => (draft ? `${text}\n\n${draft}` : text);
 
 /** How the `text` being sent came in; the composer starts afresh. */
 export function takeCameIn(key: string, text: string): CameIn | undefined {

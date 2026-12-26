@@ -575,7 +575,9 @@ export type ServerMessage =
   | { type: "stream_chunk"; content: string }
   | { type: "stream_end"; message_id: number }
   | { type: "message"; message_id: number; content: string; role: string }
-  | { type: "error"; code: string; message: string; recoverable?: boolean; message_i18n?: Record<string, string>; call?: ModelCall }
+  | { type: "error"; code: string; message: string; recoverable?: boolean; message_i18n?: Record<string, string>; call?: ModelCall;
+      /** The `client_id` of the user's message whose turn failed; null: one no window of the Mac sent. */
+      answers?: string | null }
   | { type: "ping"; ts: number };
 
 export interface SuggestDraft {
@@ -899,6 +901,8 @@ export interface ArslanThreadItem {
   /** role === "user": attachments sent with this message (session-only display echo —
    *  set client-side on send, never present on history-restored items). */
   attachments?: MessageAttachment[];
+  /** role === "user", sent by this window since the last history: the id it went out with (`client_id`). */
+  clientId?: string;
   /** PA-3 structured clarification card (from a `clarify_options` frame): question +
    *  2-4 one-click options. `answered` flips true once the user picks (disables the
    *  card). Session-only — a history reload shows the persisted compact text instead. */
@@ -1060,7 +1064,9 @@ export type ArslanServerMessage =
       artifact?: { kind: string; content?: string; spec?: Record<string, unknown>;
                    filename?: string; bytes_b64?: string; slides?: number };
     }
-  | { type: "error"; code: string; message: string; recoverable?: boolean; message_i18n?: Record<string, string>; call?: ModelCall }
+  | { type: "error"; code: string; message: string; recoverable?: boolean; message_i18n?: Record<string, string>; call?: ModelCall;
+      /** The `client_id` of the user's message whose turn failed; null: one no window of the Mac sent. */
+      answers?: string | null }
   | { type: "propose_staffing"; candidates: StaffingCandidate[]; create_draft: SuggestDraft | null }
   | { type: "clarify_options"; question: string; options: ClarifyOption[] }
   // SBX settings: the sandbox stopped a command (protocol.sandbox_card). 🔒 Backend only; a device card's answer goes

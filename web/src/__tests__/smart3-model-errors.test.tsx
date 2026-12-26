@@ -5,6 +5,7 @@
  * on DeepSeek's balance after the user picked Claude.
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
@@ -145,10 +146,12 @@ describe('the error banner', () => {
     expect(onSendMessage).toHaveBeenCalledWith('Plan my week', attached);
   });
 
-  describe('a newer message that is not the one that failed', () => {
-    const CALL = { role: 'chat', provider: 'deepseek', model: 'deepseek-v4-flash' };
-    const say = (text: string) => { rememberSend('c1', text, undefined); act(() => useArslanStore.getState().addUserMessage(text)); };
+  describe('which message goes again', () => {
+    const say = (text: string) => { rememberSend('c1', text, undefined); act(() => useArslanStore.getState().addUserMessage(text, undefined, `id-${text}`)); };
     const frame = (f: object) => act(() => useArslanStore.getState().handleFrame(f as never));
+    const fails = (answers: string | null) => frame({ type: 'error', code: 'LLM_ERROR', message: 'Insufficient Balance', answers,
+      call: { role: 'chat', provider: 'deepseek', model: 'deepseek-v4-flash' } });
+    const fromPhone = (text: string) => frame({ type: 'message', message_id: 90, role: 'user', content: text, source: 'phone' });
     const mount = () => {
       conv.get.mockResolvedValue({ choice: null });
       conv.set.mockResolvedValue({ choice: { config_id: 3, model: 'claude-sonnet-5-5' } });
@@ -161,42 +164,46 @@ describe('the error banner', () => {
     beforeEach(() => { act(() => useArslanStore.getState().resetForNewConversation()); composerDrafts.delete('c1'); });
 
     it.each([
-      ['waited while it ran', () => { say('A'); say('B'); frame({ type: 'queued' }); failed(CALL); }],
-      ['waited, and runs now', () => { say('A'); say('B'); frame({ type: 'queued' }); failed(CALL); frame({ type: 'dequeued' }); }],
-      ['waited with another', () => { say('A'); say('B'); frame({ type: 'queued' }); say('C'); frame({ type: 'queued' }); failed(CALL); }],
-      ['was sent after the failure', () => { say('A'); failed(CALL); say('B'); }],
-    ])('is not sent again: it %s', async (_when, happens) => {
+      ['a newer one waits', 'A', () => { say('A'); say('B'); frame({ type: 'queued' }); fails('id-A'); }],
+      ['a newer one was sent after it', 'A', () => { say('A'); fails('id-A'); say('B'); }],
+      ['a newer one was added to the turn before it, and answered', 'B', () => {
+        say('A'); say('B'); frame({ type: 'queued' }); say('C'); frame({ type: 'queued' });
+        frame({ type: 'dequeued', inserted: true }); frame({ type: 'dequeued' }); fails('id-B'); }],
+      ["the iPhone's came in between", 'B', () => { say('A'); say('B'); frame({ type: 'queued' }); fromPhone('P'); fails('id-B'); }],
+      ['the connection came back since', 'A', () => { say('A'); fails('id-A'); say('B');
+        frame({ type: 'history', messages: [{ message_id: 1, role: 'user', content: 'A' }, { message_id: 2, role: 'user', content: 'B' }] }); }],
+    ])('the one that failed goes back to the composer and none is sent when %s', async (_when, failed, happens) => {
       happens();
       const { onSendMessage, box } = mount();
       await retry();
       expect(onSendMessage).not.toHaveBeenCalled();
-      expect(box().value).toBe('A');
+      expect(box().value).toBe(failed);
     });
 
-    it.each([
-      ['a waiting one failed in its own turn', () => { say('A'); say('B'); frame({ type: 'queued' }); frame({ type: 'dequeued' }); failed(CALL); }],
-      ['one was added to the turn that failed', () => { say('A'); say('B'); frame({ type: 'queued' }); frame({ type: 'dequeued', inserted: true }); failed(CALL); }],
-    ])('the newest is sent when %s', async (_when, happens) => {
-      happens();
+    it('the newest is sent when it is the one that failed, whatever ran before it', async () => {
+      say('A'); say('B'); frame({ type: 'queued' }); say('C'); frame({ type: 'queued' }); frame({ type: 'dequeued', inserted: true });
+      fails('id-C');
       const { onSendMessage } = mount();
       await retry();
-      expect(onSendMessage).toHaveBeenCalledWith('B', undefined);
+      expect(onSendMessage).toHaveBeenCalledWith('C', undefined);
     });
 
-    it('of two that waited, the one whose turn came and failed goes back to the composer', async () => {
-      say('A'); say('B'); frame({ type: 'queued' }); say('C'); frame({ type: 'queued' }); frame({ type: 'dequeued' }); failed(CALL);
+    it.each([[null], ['id-of-another-window']])("nothing is offered to send again when it was none of this window's (%s)", (answers) => {
+      say('A'); fails(answers);
+      mount();
+      expect(screen.getByTestId('chat-error-call')).toBeInTheDocument();
+      expect(screen.queryByTestId('chat-error-switch')).toBeNull();
+    });
+
+    it('stands before what he has begun to write, which stays his', async () => {
+      say('A'); fails('id-A'); say('B');
       const { onSendMessage, box } = mount();
-      await retry();
-      expect(onSendMessage).not.toHaveBeenCalled();
-      expect(box().value).toBe('B');
-    });
-
-    it('the text put back stands before what he has begun to write', async () => {
-      say('A'); failed(CALL); say('B');
-      composerDrafts.set('c1', 'half a thought');
-      const { box } = mount();
+      const u = userEvent.setup();
+      await u.type(box(), 'half a thought');
       await retry();
       expect(box().value).toBe('A\n\nhalf a thought');
+      await u.type(box(), '{Enter}');
+      expect(onSendMessage).toHaveBeenLastCalledWith('A\n\nhalf a thought', undefined, { cameIn: { came_in: 'mixed', pasted_at: [[0, 1]] } });
     });
   });
 

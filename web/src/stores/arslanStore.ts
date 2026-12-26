@@ -53,10 +53,9 @@ interface ArslanState {
   errorTranslations: RuntimeErrorTranslations | null;
   /** SMART-3: which call the error came from, when the server said (the banner names it and offers the way out). */
   errorCall: ModelCall | null;
-  /** The user's message whose turn the error ended: the newest one that wasn't waiting (`waiting`). */
-  errorMessageId: number | null;
-  /** This window's messages that wait for the running turn (`queued`), oldest first. */
-  waiting: number[];
+  /** The message whose turn the error ended, as sent (`user_message.client_id`); null: none of this window's. Not there:
+   * the server didn't say. */
+  errorMessage?: { id: number; text: string } | null;
   lastMessageId: number;
   pending: boolean;
   // Live tool-loop steps for the in-flight turn, paired from
@@ -128,7 +127,7 @@ interface ArslanState {
   speaking: boolean;
 
   setThinking: (v: boolean) => void;
-  addUserMessage: (content: string, attachments?: MessageAttachment[]) => void;
+  addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) => void;
   handleFrame: (frame: ArslanServerMessage) => void;
   // PA-3: flip a clarify card to its answered (disabled) state once the user picked
   // an option — a stale re-click can never send a second user_message.
@@ -385,8 +384,7 @@ function initialData() {
     error: null as string | null,
     errorTranslations: null as RuntimeErrorTranslations | null,
     errorCall: null as ModelCall | null,
-    errorMessageId: null as number | null,
-    waiting: [] as number[],
+    errorMessage: undefined as ArslanState["errorMessage"],
     lastMessageId: 0,
     pending: false,
     activitySteps: [] as ToolStep[],
@@ -420,16 +418,6 @@ function initialData() {
 
 type SetState = (partial: Partial<ArslanState>) => void;
 
-/** The newest message of the user's that isn't one of `but`. */
-const _newestOwn = (items: ArslanThreadItem[], but: number[]): number | undefined =>
-  items.filter((it) => it.kind === "message" && it.role === "user" && !but.includes(it.id)).at(-1)?.id;
-
-/** `waiting` and the message just sent, in the order they were sent. */
-const _nowWaiting = (items: ArslanThreadItem[], waiting: number[]): number[] => {
-  const newest = _newestOwn(items, waiting);
-  return items.map((it) => it.id).filter((id) => id === newest || waiting.includes(id));
-};
-
 // L7-5h: the frames after which `/goal` is no longer drafting.
 const DRAFT_OVER = new Set(["stream_chunk", "stream_end", "run_cancelled", "error", "message"]);
 type GetState = () => ArslanState;
@@ -445,9 +433,10 @@ function makeActions(set: SetState, get: GetState) {
 
     // attachments = session-only display echo (image thumbnails via object-URL, doc chips);
     // never persisted — history-restored items simply won't carry them.
-    addUserMessage: (content: string, attachments?: MessageAttachment[]) =>
+    addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) =>
       set({
-        items: [...get().items, { id: nextClientId(), kind: "message", role: "user", content, ...(attachments?.length ? { attachments } : {}) }],
+        items: [...get().items, { id: nextClientId(), kind: "message", role: "user", content, ...(attachments?.length ? { attachments } : {}),
+          ...(clientId ? { clientId } : {}) }],
         pending: true,
         cardExpired: false,               // the user is back: the "waiting for you" line has done its job
         cardExpiredKind: null,
@@ -513,7 +502,7 @@ function makeActions(set: SetState, get: GetState) {
       if (_shows(s, callId)) { set({ ..._withoutCard(s, callId), ..._ranOut(s, callId) }); recordCardEnd(callId, "expired"); }
     },
     dismissCardExpired: () => set({ cardExpired: false, cardExpiredKind: null }),
-    clearError: () => set({ error: null, errorTranslations: null, errorCall: null, errorMessageId: null }),
+    clearError: () => set({ error: null, errorTranslations: null, errorCall: null, errorMessage: undefined }),
 
     // Clear all conversation state so the incoming `history` frame for the new
     // conversation_id repopulates from scratch with no stale carry-over.
@@ -1055,12 +1044,13 @@ function makeActions(set: SetState, get: GetState) {
                ...(frame.background ? _approvalNotice(state) : {}) });
           _place(state, frame.call_id, frame);
           break;
-        case "error":
+        case "error": {
+          const failed = frame.answers ? state.items.find((it) => it.clientId === frame.answers) : undefined;
           set({
             error: frame.message,
             errorTranslations: runtimeErrorTranslations(frame.message_i18n),
             errorCall: frame.call ?? null,
-            errorMessageId: _newestOwn(state.items, state.waiting) ?? null,
+            errorMessage: frame.answers === undefined ? undefined : failed ? { id: failed.id, text: failed.content } : null,
             pending: false,
             streaming: false,
             streamingText: "", streamingDrafts: [],
@@ -1070,21 +1060,22 @@ function makeActions(set: SetState, get: GetState) {
             inserted: false,               // K9b: the reply it was added to ended
           });
           break;
+        }
         // 0.1.59: a long answer is not "Interrupted" — the beat above kept the watchdog quiet.
         case "working":
           break;
         // 0.1.59: this window's message waits for the conversation's current turn…
         case "queued":
-          set({ queued: true, waiting: _nowWaiting(state.items, state.waiting) });
+          set({ queued: true });
           break;
         // …and its own turn has started now.
         case "dequeued":
           // K9b: added to the turn that is running — that turn goes on, timer and all.
           if (frame.inserted) {
-            set({ queued: false, inserted: true, waiting: state.waiting.slice(1) });
+            set({ queued: false, inserted: true });
             break;
           }
-          set({ queued: false, thinking: true, workStartedAt: Date.now(), lastStepAt: Date.now(), waiting: state.waiting.slice(1) });
+          set({ queued: false, thinking: true, workStartedAt: Date.now(), lastStepAt: Date.now() });
           break;
         default:
           break;
