@@ -168,19 +168,24 @@ _GIT_VERBS = frozenset(
 _SUBMODULE_VERBS = frozenset({"add", "init", "update", "status", "sync", "deinit", "summary", "set-branch", "set-url",
                               "absorbgitdirs"})
 #: git running a command its line gives: (short letters, long names) by verb. A merge strategy git doesn't have is a
-#: program, `git-merge-<name>`; a clone's template may hold settings, as its `-c` sets one.
+#: program, `git-merge-<name>`; a template or a separate folder may hold hooks and settings, as a clone's `-c` sets one.
 _GIT_RUNS = {"rebase": ("xs", ("exec", "strategy")), "cherry-pick": ("", ("strategy",)), "revert": ("", ("strategy",)),
              "pull": ("s", ("upload-pack", "strategy")), "merge": ("s", ("strategy",)), "push": ("", ("receive-pack", "exec")),
              "grep": ("O", ("open-files-in-pager",)), "clone": ("cu", ("config", "upload-pack", "template")),
-             **dict.fromkeys(("fetch", "ls-remote"), ("", ("upload-pack", "exec"))), "submodule": ("", ())}
+             **dict.fromkeys(("fetch", "ls-remote"), ("", ("upload-pack", "exec"))), "submodule": ("", ()), "remote": ("", ()),
+             "init": ("", ("template", "separate-git-dir"))}
+#: The verbs that take an address, and the schemes git reads itself: any other one is a program, `git-remote-<scheme>`.
+_GIT_CONNECTS = frozenset({"clone", "fetch", "ls-remote", "pull", "push", "remote", "submodule"})
+_GIT_SCHEMES = frozenset({"http", "https", "ftp", "ftps", "ssh", "git", "file", "git+ssh", "ssh+git"})
 _NAME_MAX = 300
 #: What a line may write in a name, so that the card's title is one name and nothing else.
 _PLAIN = re.compile(r"[\w@./:+~#=-]+")
 
 
 def _has_option(args, letters: str, names: tuple[str, ...]) -> bool:
-    """An option of `args` is one of these: a letter in a cluster, or a long name, shortened or not. Generous."""
-    return any(set(re.match(r"[A-Za-z]*", word[1:]).group()) & set(letters) if word[1:2] != "-" else
+    """An option of `args` is one of these: a letter in a cluster (`-4c`, `-3O`), or a long name, shortened or not.
+    Generous."""
+    return any(set(re.match(r"[A-Za-z0-9()]*", word[1:]).group()) & set(letters) if word[1:2] != "-" else
                len(word) > 2 and any(name.startswith(word[2:].split("=", 1)[0]) for name in names)
                for word in args if word.startswith("-"))
 
@@ -197,12 +202,39 @@ def _only_reads(program: str, args, fixed: bool, folders, cwd) -> bool:
     return program in _READERS
 
 
-def _git_runs_another(args, fixed: bool) -> bool:
+def _helped(word: str) -> bool:
+    """git starts a program for this address: `x::y`, or a scheme it doesn't know."""
+    return "::" in word or any(scheme not in _GIT_SCHEMES
+                               for scheme in re.findall(r"([A-Za-z0-9][A-Za-z0-9+.-]*)://", word))
+
+
+def _git_elsewhere(before, folders, cwd) -> bool:
+    """git takes its settings from a folder the line names (`--git-dir`), or works on files inside a `.git`."""
+    git_dir, places, i = None, [], 0
+    while i < len(before):
+        option, equals, value = before[i].partition("=")
+        if option in ("--git-dir", "--work-tree", "-C"):
+            if not equals:
+                i += 1
+                value = before[i] if i < len(before) else ""
+            if option == "--git-dir":
+                git_dir = value
+            else:
+                places.append(value)
+        i += 1
+    if git_dir is not None and os.path.basename(os.path.normpath(git_dir)).casefold() != ".git":
+        return True
+    return any(".git" in os.path.realpath(os.path.join(cwd or "/", os.path.expanduser(folder), place)).casefold().split("/")
+               for folder in folders or ("",) for place in ("", *places))
+
+
+def _git_runs_another(args, fixed: bool, folders=(), cwd=None) -> bool:
     """git may start a program this line names. A word the shell still changes may be any option, or several."""
     from server.services import terminal_policy as policy
     verb = policy._verb(args, policy._GIT_VALUES)
     before = args[:len(args) - len(verb)]
-    if any(map(policy._expands, before)) or policy._git_targets(before, ("",)):   # `-c`, by the policy's one list
+    if (any(map(policy._expands, before)) or policy._git_targets(before, ("",))   # `-c`, by the policy's one list
+            or _git_elsewhere(before, folders, cwd)):
         return True
     if not verb:
         return False
@@ -212,7 +244,7 @@ def _git_runs_another(args, fixed: bool) -> bool:
                                        ) not in _SUBMODULE_VERBS:
         return True
     changed = not fixed and any(map(policy._expands, verb))         # not `HEAD~3`, and not a quoted '*'
-    return verb[0] in _GIT_RUNS and (changed or any("::" in word for word in verb)      # `ext::./x` is an address
+    return verb[0] in _GIT_RUNS and (changed or verb[0] in _GIT_CONNECTS and any(map(_helped, verb))
                                      or _has_option(verb[1:], *_GIT_RUNS[verb[0]]))
 
 
@@ -232,7 +264,7 @@ def _name(words, folders, cwd, fixed: bool) -> str | None:
     program, args = words[0], words[1:]
     base = program.rsplit("/", 1)[-1].lower()
     lower = (base, *(word.lower() for word in args))
-    if terminal_policy._option_command((words,)) or base == GIT and _git_runs_another(args, fixed):
+    if terminal_policy._option_command((words,)) or base == GIT and _git_runs_another(args, fixed, folders, cwd):
         return None
     if any(lower[:len(runs)] == runs for runs in _RUNS_ANOTHER):
         return None
