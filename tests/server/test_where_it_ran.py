@@ -175,12 +175,12 @@ def test_of_several_programs_of_one_call_one_outside_counts():
 
 
 def test_nothing_that_decides_reads_the_mark():
-    """It is a record. Read by the recorder that stores it, the page that shows it and the erase that keeps it, by nothing
-    else."""
+    """It is a record. Read by the recorder that stores it (for a command that was handed back, with what holds it), the
+    page that shows it and the erase that keeps it, by nothing else."""
     root = Path(run_trace.__file__).parents[1]
     readers = {str(path.relative_to(root)) for path in root.rglob("*.py") if "ran_in" in path.read_text(encoding="utf-8")}
     assert readers <= {"orchestrator/run_trace.py", "services/run_recorder.py", "services/run_redact.py",
-                       "services/progress_page.py"}
+                       "services/background_tasks.py", "services/progress_page.py"}
 
 
 @pytest.mark.skipif(not command_sandbox.available(), reason="needs macOS seatbelt")

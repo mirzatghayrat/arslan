@@ -27,7 +27,7 @@ from server.db import session as db_session
 from server.db.models import CapabilitySource, MCPServer
 from server.orchestrator import untrusted
 from server.services import (background_tasks, capability_allowlist, capability_install, capability_runtime, capability_scan,
-                             capability_search, osv_check, plugin_hooks, plugin_package)
+                             capability_search, net_policy, osv_check, plugin_hooks, plugin_package)
 from arslan import execution_budget
 from arslan.aio import within
 
@@ -515,6 +515,7 @@ async def propose(args: dict, *, conversation_id: str | None, ask, emit) -> dict
         # CAP11a: the user's typed reason for the no, bounded as every card's "No" note is (permissions.decide), and
         # in the sentence as a declined permission card's is: the model reads why in this same turn.
         said = str(decision.get("note") or "").strip()[:500]
+        net_policy.note_used(conversation_id, said)      # his words come back in the call's result
         return {"ok": False, "declined": True, "executed": False, **approvals.unanswered(),
                 "note": f"The user did not add it ({outcome}). Do the task another way or say what is missing; do not "
                         "propose it again now." + (f" They said: {said}" if said else "")}

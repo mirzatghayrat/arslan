@@ -8,7 +8,7 @@ from server.registry.tool import Tool, Traits
 from server.services import task_service
 
 OBJECT = {"type": "object", "properties": {}}
-_TRAITS = dict(effect="read", parallel=False, outside=False, saves=False)
+_TRAITS = dict(effect="read", parallel=False, outside="own", saves=False)
 
 
 def test_the_derived_sets_are_the_ones_before_a6():
@@ -23,8 +23,9 @@ def test_the_derived_sets_are_the_ones_before_a6():
         "process"}      # L6 (#1266): it may stop a background command
     assert tool_loop.WRAP_UP_TOOLS == {"write_file", "edit_file"}
     assert tool_loop.FINISH_TOOLS == {"write_file", "edit_file", "run_command", "process"}
-    # Before a6 a tuple without the browser tools, which `counts_as_external` matched by their prefix instead.
-    assert untrusted._OUTSIDE_TOOLS == {
+    # what marks its turn when nothing is known of the call, whatever it returned (test_mark_by_the_tool holds every tool's kind)
+    refused = {"ok": False, "external": False, "executed": False}
+    assert {key for key in tool_defs.TRAITS if untrusted.counts_as_external(key, None, refused)} == {
         "web_search", "web_extract", "read_file", "search_files", "conversation_search", "recall", "find_capability",
         "task_progress", "browser_open", "browser_look", "browser_back", "browser_click",
         "browser_type", "browser_select", "browser_press",
@@ -48,7 +49,7 @@ def test_a_tool_without_its_traits_is_refused_when_it_is_defined():
 
 
 @pytest.mark.parametrize("change,why", [
-    ({"effect": "write"}, "effect"), ({"parallel": None}, "parallel"), ({"outside": 1}, "outside"),
+    ({"effect": "write"}, "effect"), ({"parallel": None}, "parallel"), ({"outside": True}, "outside"),
     ({"saves": 0}, "saves")])
 def test_a_trait_that_is_not_one_of_its_values_is_refused(change, why):
     with pytest.raises(ValueError, match=why):

@@ -24,6 +24,8 @@ from server.orchestrator import answer_rules
 from server.orchestrator import arslan as arslan_mod
 from server.orchestrator import tool_loop as tool_loop_mod
 from server.orchestrator.turn_answer import CUT_NOTE, EMPTY_NOTE
+from server.registry import tool_defs
+from server.registry.tool import Traits
 from tests.server.test_continue_history_repro import (  # noqa: F401  (fixtures and helpers)
     ASK, PLAN, _clean, age, cut_reply, flat, make_client, rows, seen, send, text_reply)
 
@@ -144,6 +146,8 @@ def world(monkeypatch):
     monkeypatch.setattr(arslan_mod, "_callable_tools", tools)
     monkeypatch.setitem(tool_loop_mod.EXECUTORS, "fixture_read", read)
     monkeypatch.setitem(tool_loop_mod.EXECUTORS, "fixture_write", write)
+    for key in ("fixture_read", "fixture_write"):        # as every real tool says it: nothing from outside
+        monkeypatch.setitem(tool_defs.TRAITS, key, Traits(effect="read", parallel=False, outside="brought", saves=False))
 
     def wire(replies, streamed):
         provider = Provider(replies, streamed)

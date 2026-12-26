@@ -125,7 +125,7 @@ def _line(call: dict) -> str:
     result = call.get("result") if isinstance(call.get("result"), dict) else {}
     key = _key_arg(tool, args)
     head = f"- {_shown(tool)}" + (f" {key}" if key else "")
-    if (result.get("external") is True or counts_as_external(tool, args, result)) and not result.get("background_task"):
+    if counts_as_external(tool, args, result) and not result.get("background_task"):
         if result.get("ok", True):
             return head + ": external content, source only"
         # An external tool's error text can carry the outside's words: its code only.
@@ -235,15 +235,12 @@ def results(tool_trace: list[dict] | None, *, outside: bool = False, read: bool 
     if not calls or not enabled():
         return None
     from arslan.companion.content_policy import contains_credential
-    from server.orchestrator.untrusted import counts_as_external
+    from server.orchestrator.untrusted import marks_turn
 
     def external(call) -> bool:
         result = call.get("result") if isinstance(call.get("result"), dict) else {}
         args = call.get("args") if isinstance(call.get("args"), dict) else {}
-        if result.get("external") is True:
-            return True
-        # one that never ran (the user said no) holds nothing from outside, as in `tool_loop._record_tool_result`
-        return result.get("executed") is not False and counts_as_external(str(call.get("tool") or "?"), args, result)
+        return marks_turn(str(call.get("tool") or "?"), args, result)
     # over every call of the turn, not only the lines kept (max review of #1302, P1-3)
     own = any(external(call) for call in calls)
     read, outside = own or (outside if read is None else read), own or outside

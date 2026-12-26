@@ -230,13 +230,7 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     # T1: what the model was shown, framed as it was shown, for the next turns' history (turn_tools.results). Text only:
     # a screenshot goes to the model with this result and nowhere else.
     traced["sent"] = framed
-    # S64-0c: a failure counts once the call reached the outside (an MCP server's error, a network command's
-    # output on a non-zero exit); only a result that says it never left (`executed: False`) does not.
-    reached = result.get("executed") is not False
-    if reached and (_untrusted.counts_as_external(tool_key, args, result)
-                    or (tool_key in ("read_skill", "background_status", "find_tools")  # S64-0b/0c: per result
-                        and result.get("external") is True)):
-        _untrusted.mark_external(raw_payload)    # 0.1.52: this turn read outside content (NET-a: its sites, as read)
+    _untrusted.note_result(tool_key, args, result, raw_payload)
     if not _untrusted.known_local_call(tool_key, result):
         _untrusted.mark_off_the_list()       # INB2 (#475 F2): any call off the user's allowlist, run or not
     # PB-3 degrade hint. Placement is deliberate: `framed` ends with its frame's close, so the
@@ -1007,6 +1001,7 @@ async def run_native(**kwargs) -> dict:
         # summary's are recorded by the caller that has its text, `untrusted.outside_summary`, Codex round 1 F5)
         _untrusted.mark_external("\n".join(framed), by=_untrusted.REPLAYED if turn_tools.replays_outside(request.history)
                                  else _untrusted.FOLLOWED)
+    _untrusted.note_history(request.conversation_id, request.history)
     sent_is_final = _SENT_IS_FINAL.set(False)
     # v0.1.66 (7): this run's limits are its own (set in _open_turn by its model); the run around it keeps its own.
     from server.orchestrator import context_window

@@ -144,28 +144,28 @@ def _cases():
 
 
 CASES = _cases()
-# effect, then the traits that are true, then its own gate
+# effect, then the traits that are true, then its own gate (`outside`: test_mark_by_the_tool.PLACED)
 TRAITS = {
-    "web_search": "read parallel outside", "web_extract": "read parallel outside",
-    "render_chart": "read", "recall": "read parallel outside", "remember": "local_write",
-    "conversation_search": "external_write outside", "memory_note": "external_write",
-    "task_progress": "read parallel outside", "start_sub_session": "external_write",
+    "web_search": "read parallel", "web_extract": "read parallel",
+    "render_chart": "read", "recall": "read parallel", "remember": "local_write",
+    "conversation_search": "external_write", "memory_note": "external_write",
+    "task_progress": "read parallel", "start_sub_session": "external_write",
     "update_plan": "read",
     "ask_user_choice": "external_write", "start_background_work": "local_write", "background_status": "read parallel",
-    "stop_background_work": "local_write", "browser_open": "read outside", "browser_look": "read outside",
-    "browser_back": "read outside", "browser_click": "external_write outside", "browser_type": "external_write outside",
-    "browser_select": "external_write outside", "browser_press": "external_write outside",
+    "stop_background_work": "local_write", "browser_open": "read", "browser_look": "read",
+    "browser_back": "read", "browser_click": "external_write", "browser_type": "external_write",
+    "browser_select": "external_write", "browser_press": "external_write",
     "mac_list_shortcuts": "read parallel", "mac_run_shortcut": "external_write", "mac_applescript": "external_write",
     "desktop_apps": "read", "desktop_access": "external_write", "desktop_look": "read",
     "desktop_click": "external_write", "desktop_type": "external_write", "desktop_select": "external_write",
     "desktop_scroll": "external_write", "desktop_open": "external_write", "desktop_batch": "external_write",
     "desktop_menu": "external_write", "desktop_press": "external_write", "desktop_takeover": "external_write",
     "read_skill": "read parallel", "propose_plan_change": "external_write",
-    "find_capability": "external_write outside", "propose_capability": "external_write", "create_skill": "local_write",
-    "import_memories": "local_write", "verify": "local_write outside", "whats_new": "read parallel",
+    "find_capability": "external_write", "propose_capability": "external_write", "create_skill": "local_write",
+    "import_memories": "local_write", "verify": "local_write", "whats_new": "read parallel",
     "my_status": "read parallel", "progress_report": "read parallel", "list_my_capabilities": "read parallel",
-    "read_file": "read parallel outside gate=file_arguments_then_app_data", "list_dir": "read parallel gate=app_data",
-    "search_files": "read parallel outside", "write_file": "local_write saves gate=file_arguments_then_write",
+    "read_file": "read parallel gate=file_arguments_then_app_data", "list_dir": "read parallel gate=app_data",
+    "search_files": "read parallel", "write_file": "local_write saves gate=file_arguments_then_write",
     "edit_file": "local_write saves gate=workspace_write", "move_to_trash": "local_write gate=trash", "scan_local_network": "external_write",
     "ssh_probe": "external_write", "enroll_node": "external_write gate=enrol",
     "ssh_run": "external_write gate=remote_command", "list_nodes": "read parallel",
@@ -242,7 +242,7 @@ async def test_each_case_offers_its_tools_with_their_traits(name, monkeypatch, _
     for tool in tool_defs.TOOLS:
         if tool.name in listed:
             traits = tool.traits
-            stated = " ".join([traits.effect, *(trait for trait in ("parallel", "outside", "saves")
+            stated = " ".join([traits.effect, *(trait for trait in ("parallel", "saves")
                                                 if getattr(traits, trait)),
                                *([f"gate={tool.gate.__name__}"] if tool.gate else [])])
             assert stated == TRAITS[tool.name], f"{tool.name}: {stated}"

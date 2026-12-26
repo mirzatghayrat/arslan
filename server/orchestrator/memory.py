@@ -199,13 +199,14 @@ async def _latest_summary(db, conversation_id: str) -> ArslanSummary | None:  # 
     return rows.scalars().first()
 
 
-async def assemble_working_context(conversation_id: str, *, budget: int | None = None) -> dict:
+async def assemble_working_context(conversation_id: str, *, budget: int | None = None, reads: bool = True) -> dict:
     """Return {summary, history} for the router/answer prompt, within `budget` estimated tokens
     (turn_budget; without one, today's fixed budget).
 
     `history` is the CONTEXT copy (arslan_messages.content; the user's by `arslan.later_texts`) of turns AFTER the
     latest compaction point, newest last. `summary` is the rolling compaction summary ("" if none).
     SIDE-1: a side chat's are its parent's summary and messages up to the branch, then its own messages.
+    `reads`: whether the running task is given these messages, so that deleting one stops it.
     """
     from server.services import side_chats
     async with db_session.AsyncSessionLocal() as db:
@@ -300,7 +301,7 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
     bounded = [{**message, **tagged.get(index, {})} for index, message in bounded]
     from server.services import task_service
     runtime = task_service.current()
-    if runtime is not None:
+    if reads and runtime is not None:
         # Each under its own conversation (SIDE-1: a side chat's parent part under the parent), so deleting what it
         # read stops the turn.
         summaries = [(summ.conversation_id, (summ.id, summ.updated_at))] if summ and summary else []

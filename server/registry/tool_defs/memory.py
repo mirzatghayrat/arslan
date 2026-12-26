@@ -13,7 +13,7 @@ MEMORY = (
                          "kind": {"type": "string",
                                   "enum": ["fact", "material", "learning", "note"]}},
           "required": ["query"]},
-         traits=Traits(effect="read", parallel=True, outside=True, saves=False)),
+         traits=Traits(effect="read", parallel=True, outside="fetched", saves=False)),
     Tool("remember",
          # #1117: the one note that a write may wait (the answer says only "recorded"), within main's length (K7).
          # beta.4 (toolcall): the table offers only what memory_tools_v2.remember accepts (run 914 step 45 sent
@@ -30,7 +30,7 @@ MEMORY = (
               "sensitive": _SENSITIVE_FLAG,
           },
           "required": ["kind", "action", "content"]},
-         traits=Traits(effect="local_write", parallel=False, outside=False, saves=False)),
+         traits=Traits(effect="local_write", parallel=False, outside="brought", saves=False)),
     Tool("conversation_search",
          "Find what was said in earlier conversations with the user — their own "
          "words and your replies — as original snippets with date and a link. "
@@ -43,7 +43,7 @@ MEMORY = (
                          "until": {"type": "string", "description": "YYYY-MM-DD, optional."},
                          "limit": {"type": "integer", "minimum": 1, "maximum": 20}},
           "required": ["query"], "additionalProperties": False},
-         traits=Traits(effect="external_write", parallel=False, outside=True, saves=False)),
+         traits=Traits(effect="external_write", parallel=False, outside="fetched", saves=False)),
     Tool("memory_note",
          "Edit the two memory sets that are always in view, by entry id. set \"about_you\": "
          "lasting facts and preferences about the user; set \"notes\": what you learned about this "
@@ -60,5 +60,5 @@ MEMORY = (
                                   "description": "The entry, for add or replace. One short line."},
                          "sensitive": _SENSITIVE_FLAG},
           "required": ["action", "set"], "additionalProperties": False},
-         traits=Traits(effect="external_write", parallel=False, outside=False, saves=False)),
+         traits=Traits(effect="external_write", parallel=False, outside="brought", saves=False)),
 )

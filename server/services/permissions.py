@@ -37,7 +37,7 @@ from datetime import datetime
 
 from server.db import session as db_session
 from server.db.models import ApprovalEvent, PermissionRule
-from server.services import app_events, approvals, permission_store, run_redact
+from server.services import app_events, approvals, net_policy, permission_store, run_redact
 
 logger = logging.getLogger(__name__)
 
@@ -369,7 +369,7 @@ async def decide_many(reqs: list[Request], ctx: Context, *, title: str, why: str
         combined = Request(
             kind=shown[0].kind, target="\x1e".join(r.target for r in shown), title=title, model_title=model_title,
             why=why if frame is not None else "",
-            detail=detail, frame=frame,
+            detail=detail, frame=frame, unseen_detail="\n".join(r.unseen_detail or r.detail or r.target for r in shown),
             always_label=(", ".join(r.always_label for r in shown)
                           if all(r.always_label for r in shown) else ""),
             conversation_ok=all(r.conversation_ok for r in shown),
@@ -564,7 +564,6 @@ async def _find_standing(db, req: Request, ctx: Context):
 
 def _a_site(target: str) -> bool:
     """A `network:<host>` target a remembered site can be: the host as `net_policy.normalize` writes it, listable."""
-    from server.services import net_policy
     host = target.removeprefix("network:") if target.startswith("network:") else None
     name = net_policy.normalize(host) if host else None
     return name is not None and name == host and net_policy.listable(name)
@@ -640,6 +639,7 @@ async def _asked(req: Request, ctx: Context, mode: str, asker: Asker, frame: dic
     # records that card, not its own never-shown call_id.
     card_id = answer.get("call_id") or frame["call_id"]
     note = str(answer.get("note") or "").strip()[:500]
+    net_policy.note_used(ctx.conversation_id, note)      # his words come back in the call's result
     # The card never opened: an earlier card of this job or turn went unanswered, so the person is
     # away and the surface answered at once (`"by": None, "away": True` — BroadcastAsker, the chat
     # window's latch). To the caller and the model it is expired, NOT a refusal. Its ledger row is

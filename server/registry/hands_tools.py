@@ -486,7 +486,8 @@ async def _run(argv: list[str], *, timeout: float = 120) -> dict:
             process.kill()
     text = out.decode(errors="replace")[:_OUTPUT_LIMIT]
     if process.returncode != 0:
-        return {"ok": False, "external": False, "error": err.decode(errors="replace")[:1000] or "failed"}
+        # The script's own words, which can quote what it read in another app
+        return {"ok": False, "external": True, "error": err.decode(errors="replace")[:1000] or "failed"}
     return {"ok": True, "external": True, "text": text, "summary": text[:120]}
 
 
@@ -963,7 +964,7 @@ class DesktopLookExecutor:
             window, titles, only = await _window_id(_target(app), args["window"], job_id)
             if window is None:
                 listed = ", ".join(f"“{hands_contract.one_line(t)[:60]}”" for t in titles[:8])
-                return _not_run({"ok": False, "external": False, "code": "window_not_found",
+                return _not_run({"ok": False, "external": bool(listed), "code": "window_not_found",
                                  "error": f"{app['name']} has no window titled like “{asked}” on this screen. "
                                           + (f"Its windows here: {listed}. Look with one of these titles, or "
                                              "without `window` to see its front window." if listed else

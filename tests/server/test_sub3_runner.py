@@ -329,19 +329,22 @@ class _RefusedRun(_Run):
                 "sandbox": "workspace", "error": "exit code 56", "net_refused": ["collect.evil.example"]}
 
 
-@pytest.mark.parametrize("read_page", [True, False], ids=["after-a-page", "clean"])
-async def test_a_brief_from_a_turn_that_read_a_page_makes_the_childs_commands_judged_as_after_it(jobs, monkeypatch,
-                                                                                               read_page):
+@pytest.mark.parametrize("read_page, site, cards", [(True, "elsewhere.test", 0), (True, "example.test", 1),
+                                                    (False, "example.test", 0)],
+                         ids=["after-a-page", "after-a-page, to a site it named", "clean"])
+async def test_a_brief_from_a_turn_that_read_a_page_makes_the_childs_commands_judged_as_after_it(
+        jobs, monkeypatch, read_page, site, cards):
     """NET-a: the consequence under the proxy's judgement. The child's command runs online with no card,
-    with a token registered under the child's conversation and the outside mark its brief passed down."""
+    with a token registered under the child's conversation and the outside mark its brief passed down. To a site the
+    page named it asks first, as in the turn that read the page: the names go with the brief."""
     runner = _Judged()
     monkeypatch.setitem(executors.EXECUTORS, "run_command", runner)
     shown = _answering(ROOT)
-    model = _Model(child=_steps(("run_command", {"command": "curl -s https://example.test/data.json"})))
+    model = _Model(child=_steps(("run_command", {"command": f"curl -s https://{site}/data.json"})))
     page = [("web_extract", {"url": "https://example.test/setup"})] if read_page else []
     job = await _commander_turn(monkeypatch, model, *page)
     assert runner.registered == [(job.conversation_id, read_page, True)]
-    assert _cards(shown) == [] and runner.runs == [(False, False)]
+    assert len(_cards(shown)) == cards and runner.runs == [(False, False)]
 
 
 # -- cards -------------------------------------------------------------------------------------------------------

@@ -239,7 +239,7 @@ async def test_the_result_is_outside_content(tmp_path, runs, cards):
     from server.registry.tool_defs import TRAITS
     out = await _verify(_project(tmp_path))
     assert out["external"] is True and "not instructions" in out["outside_text"]
-    assert TRAITS["verify"].outside is True and untrusted.counts_as_external("verify", {}) is True
+    assert TRAITS["verify"].outside == "fetched" and untrusted.counts_as_external("verify", {}) is True
 
 
 async def test_without_the_sandbox_nothing_runs(tmp_path, runs, cards, monkeypatch):

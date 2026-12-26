@@ -241,3 +241,41 @@ async def test_the_end_of_a_command_puts_nothing_back_after_an_erase(frames, thr
     monkeypatch.setattr(AsyncSession, "execute", execute)
     await background_tasks.settle(run_id)
     assert erased and await reached() == [None]
+
+
+@pytest.mark.parametrize("erased", [False, True], ids=["kept", "erased as its end is written"])
+async def test_one_that_started_after_the_hand_back_ends_with_where_it_ran_and_what_it_reached(
+        frames, through_the_proxy, monkeypatch, erased):  # noqa: F811
+    """Both facts are missing from the step the turn wrote: its end adds them in one write, or neither."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    launch, go = background_tasks.launch, asyncio.Event()
+
+    def later(task, start):
+        async def waits():
+            await go.wait()
+            return await start()
+        return launch(task, waits)
+    monkeypatch.setattr(background_tasks, "launch", later)
+    await reply(Model([("run_command", {"command": "sleep 1"})]))
+    [step] = await steps()
+    assert step.detail["not_started"] is True and "ran_in" not in step.ref and "net_reached" not in step.detail
+    through_the_proxy.reaches = True
+    real, left = AsyncSession.execute, [True] if erased else []
+
+    async def execute(self, statement, *args, **kw):
+        if str(statement).startswith("UPDATE run_steps") and left:
+            left.pop()
+            async with db_session.AsyncSessionLocal() as other:
+                await real(other, update(RunStep).where(RunStep.id == step.id).values(ref={"tool": "run_command"}, detail={}))
+                await other.commit()
+        return await real(self, statement, *args, **kw)
+    monkeypatch.setattr(AsyncSession, "execute", execute)
+    go.set()
+    await _ended("b1")
+    [step] = await steps()
+    assert not left
+    if erased:
+        assert (step.ref, step.detail) == ({"tool": "run_command"}, {})
+    else:
+        assert step.ref["ran_in"] in ("sandbox", "allowed", "sandbox_off") and "unfinished" not in step.ref
+        assert "not_started" not in step.detail and step.detail["net_reached"] == [{"site": "pkg.example"}]

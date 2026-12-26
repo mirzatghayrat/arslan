@@ -27,6 +27,7 @@ the window talks to it over the socket as to any conversation.
 from __future__ import annotations
 
 import logging
+import sys
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -36,7 +37,7 @@ from server.db import session as db_session
 from server.db.companion_models import ConversationContext
 from server.db.models import ArslanMessage, ArslanSummary, Run
 from server.orchestrator import untrusted
-from server.services import phone_ids, sub_sessions
+from server.services import net_policy, phone_ids, sub_sessions
 from server.services.memory_history import eligible_messages
 
 logger = logging.getLogger(__name__)
@@ -151,6 +152,8 @@ async def create(db, parent_id: str, branch_message_id: int | None) -> dict:
         await db.flush()
         made = _item(row, 0, None)
         await db.commit()
+    await net_policy._named(parent_id)          # after a restart: the sites of a quote brought back there
+    net_policy.hand_on(parent_id, made["conversation_id"])
     return made
 
 
@@ -209,3 +212,27 @@ async def brought_back(conversation_id: str, side_id) -> bool:
     except Exception:  # noqa: BLE001 — fails closed: what can't be checked carries outside content
         logger.warning("from_side_chat %s could not be checked: treated as outside content", side_id, exc_info=True)
         return True
+
+
+async def brings_a_site(conversation_id: str, side_id, text: str) -> bool:
+    """A reply brought back from a side chat of this conversation that carries no outside content (`brought_back` said
+    no) can still name a site that chat only knows from a tool's result. The site is no more the user's here than it was
+    there, so the message is stored as `BACK_SOURCE`, with no mark, and this conversation is told where the site is from.
+    So is one from a side chat that is deleted before this has looked at it: nothing says any more what it was shown."""
+    from server.orchestrator import memory, untrusted
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            row = await db.get(ConversationContext, side_id)
+        if not sub_sessions.is_deleted(side_id, row):
+            if row is None or row.kind != sub_sessions.SIDE or row.parent_id != conversation_id:
+                return False
+            untrusted.note_history(side_id, (await memory.assemble_working_context(
+                side_id, budget=sys.maxsize, reads=False))["history"])   # after a restart; all of it, not one turn's budget
+            if not await net_policy.names_a_shown_site(side_id, text):
+                async with db_session.AsyncSessionLocal() as db:
+                    if not sub_sessions.is_deleted(side_id, await db.get(ConversationContext, side_id)):
+                        return False
+    except Exception:  # noqa: BLE001 — fails closed: what can't be checked isn't the user's
+        logger.warning("from_side_chat %s: its sites could not be checked", side_id, exc_info=True)
+    net_policy.hand_on(side_id, conversation_id)
+    return True

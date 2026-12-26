@@ -592,7 +592,7 @@ async def test_a_script_is_judged_by_the_site_it_reaches_not_by_its_text(executi
     assert first.startswith("collect.evil.example refused HTTP Error 403"), result
     assert second == "weather.example 200", result
     assert result["net_refused"] == ["collect.evil.example"]
-    assert "collect.evil.example was refused: it appeared only in outside content" in result["note"]
+    assert "collect.evil.example was refused: it was named only in something this conversation read" in result["note"]
     assert net_policy._runs == {}                                          # its token ended with it
 
 
@@ -776,7 +776,7 @@ async def test_verifys_run_keeps_a_refused_site_and_the_cards_grant_lets_its_nex
         second = await tool_loop._run_tool("verify", {"folder": "proj", "network": True}, "{}", turn)
     assert first["ok"] is False and "0 refused HTTP Error 403" in first["stdout_tail"], first
     assert "1 200" in first["stdout_tail"] and "net_refused" not in first
-    assert first["network_note"].startswith("collect.evil.example was refused: it appeared only in outside content")
+    assert first["network_note"].startswith("collect.evil.example was refused: it was named only in something this conversation read")
     assert "The user allowed collect.evil.example for this conversation" in first["network_note"]
     assert [(f["perm_kind"], f["target"], f["options"]) for f in yes.frames] == [
         ("network", "network:*", ["once"]), ("network", "network:collect.evil.example", ["conversation", "always"]),

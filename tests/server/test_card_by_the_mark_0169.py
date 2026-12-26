@@ -67,6 +67,37 @@ async def test_a_site_only_the_page_named_asks_only_by_the_mark(execution_db, mo
     assert KEY not in str(asker.frames)
 
 
+@pytest.mark.parametrize("tool, args, result, by_the_mark", [
+    ("read_file", {"path": "a.txt"}, {"ok": True, "content": f"see https://{SITE}/in"}, True),
+    ("search_files", {"query": "see"}, {"ok": True, "matches": [{"line": 1, "text": f"see https://{SITE}/in"}]}, True),
+    ("search_files", {"glob": "collect*"}, {"ok": True, "files": [{"path": f"~/{SITE}"}]}, False),
+    ("run_command", {"command": "cat a.txt"}, {"ok": True, "stdout": f"see https://{SITE}/in"}, False)],
+    ids=["a file", "a text in files", "a name", "a command's output"])
+async def test_a_site_a_result_named_asks_by_the_mark_only_where_the_result_marks(
+        execution_db, tool, args, result, by_the_mark):
+    """In a turn that read a page as well: without it, the site of a result that marks nothing would ask all the same."""
+    with _read_a_page(), permissions.asking_with(_Asker(approve=False)):
+        untrusted.note_result(tool, args, result, str(result))
+        assert (await net_policy.preflight(f"curl -s https://{SITE}/in", "c1")) != {}
+        await net_policy.preflight("curl http://93.184.216.34/", "c1")              # an address, by the mark alone
+    assert await _rows(execution_db) == [by_the_mark, True]
+    with _clean("c2"), permissions.asking_with(_Asker(approve=False)):
+        untrusted.note_result(tool, args, result, str(result))
+        await net_policy.preflight(f"curl -s https://{SITE}/in", "c2")
+    assert await _rows(execution_db) == [by_the_mark, True, by_the_mark]
+
+
+async def test_a_site_the_model_typed_before_a_result_named_its_domain_asks_by_the_mark(execution_db):
+    """Typed first, it would pass without the mark, whatever a listing says of the domain."""
+    with _read_a_page(), permissions.asking_with(_Asker(approve=False)):
+        net_policy.note_used("c1", "curl https://docs.pier.example/in")
+        untrusted.note_result("list_dir", {}, {"ok": True}, "pier.example")
+        assert await net_policy.preflight("curl -s https://docs.pier.example/in", "c1") == {}
+        untrusted.mark_external("see https://docs.pier.example/in")
+        await net_policy.preflight("curl -s https://docs.pier.example/in", "c1")
+    assert await _rows(execution_db) == [True]
+
+
 async def test_an_address_after_outside_content_asks_only_by_the_mark(execution_db):
     with _read_a_page(), permissions.asking_with(_Asker(approve=False)):
         await net_policy.preflight("curl http://93.184.216.34/", "c1")

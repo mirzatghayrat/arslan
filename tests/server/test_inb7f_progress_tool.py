@@ -205,7 +205,7 @@ async def test_it_is_a_read_the_model_finds_on_demand(client):
     from server.registry import tool_defs
     from server.services import task_service
     traits = tool_defs.TRAITS["progress_report"]
-    assert (traits.effect, traits.parallel, traits.outside, traits.saves) == ("read", True, False, False)
+    assert (traits.effect, traits.parallel, traits.outside, traits.saves) == ("read", True, "brought", False)
     assert "progress_report" in parallel_reads.READS and "progress_report" in task_service._READ_TOOLS
     assert await task_service.effect_of("progress_report", {}) == "read"
     shown = {t["key"] for t in await arslan._arslan_tools()}

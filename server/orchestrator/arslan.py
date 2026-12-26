@@ -365,11 +365,14 @@ async def handle_user_message(
     never the user's (`net_policy._named`), and framed (`untrusted.brought_back`), so every later turn reading it
     starts marked, as for a sub-session's brief; its own answer starts marked, recording them as outside content's,
     and no fact or lesson is noticed from it (as from an attachment, which never reaches `turn_facts`).
+    One that carries none and names a site that chat only knows from a tool's result is stored so too, and marks nothing
+    (`side_chats.brings_a_site`).
     `said_at`: when the user sent it (`memory.add_message`). `came_in`: how (`ws/protocol.came_in`); not known when it
     is stored as `side_chats.BACK_SOURCE`, whose text isn't the user's."""
     from server.services import side_chats
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
-    came_in = (None, None) if back else came_in
+    quoted = back or bool(from_side_chat) and await side_chats.brings_a_site(conversation_id, from_side_chat, user_message)
+    came_in = (None, None) if quoted else came_in
     # 1. persist the user turn. D4: its pictures are saved with the conversation first, and the model's copy names
     #    where (`persisted_user_text`); the window's copy names the files only. Never base64 in the Text column.
     saved = await asyncio.to_thread(pasted_images.save, conversation_id, images) if images else []
@@ -380,7 +383,7 @@ async def handle_user_message(
         source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,
                                                      **({"display_content": stored_text}
                                                         if framed or context_text != stored_text else {}),
-                                                     source=side_chats.BACK_SOURCE if back else source,
+                                                     source=side_chats.BACK_SOURCE if quoted else source,
                                                      said_at=said_at, came_in=came_in)
     except BaseException:
         # Never stored (the conversation was deleted meanwhile): nothing names them. A cancel can also arrive after the

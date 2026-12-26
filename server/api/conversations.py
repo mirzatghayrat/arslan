@@ -308,8 +308,9 @@ async def delete_conversation(
     with run_redact.messages_go():
         await db.commit()
     # D4: the pictures pasted into it, saved with it (server/services/pasted_images.py), go with its messages.
-    from server.services import pasted_images
+    from server.services import net_policy, pasted_images
     for gone in ids:
+        net_policy.forget_replayed(gone)
         await asyncio.to_thread(pasted_images.delete, gone)
     # So do the pictures connected servers' tools returned in it; its runs' other files stay.
     from server.mcp import pictures
