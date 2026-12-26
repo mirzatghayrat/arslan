@@ -31,6 +31,7 @@ from tests.server.conftest import build_ws_client
 from tests.server.test_arslan_loop import _LLMResp, _NativeAdapter, settle_after_turn
 
 CID, OTHER = "c-long", "c-other"
+TYPED = ("typed", None)                 # how a message came in (ws/protocol.came_in)
 TEA, TEA_AGAIN = "I drink oolong every morning", "Oolong is the user's breakfast drink"
 LATER = "My oolong tin is empty, where do I buy more"
 #: what the user's words hold -> what the stand-in notices, first and when it reads the same words again
@@ -40,8 +41,9 @@ NOTICES = {"oolong": ["Drinks oolong every morning", TEA_AGAIN], "allotment": ["
 
 @pytest.fixture
 async def chat(client, monkeypatch):
-    """`await chat("…")`: one real turn in CID with its post-turn job; the lines the window got after it."""
-    prompts, during, practices = [], [], []
+    """`await chat("…")`: one real turn in CID with its post-turn job; the lines the window got after it. The message is
+    typed unless `came_in` says otherwise. Each fact the stand-in names carries `turn.cites`, nothing at first."""
+    prompts, during, practices, cites = [], [], [], {}
 
     class Notices:
         async def chat(self, system, user, **kwargs):
@@ -51,20 +53,20 @@ async def chat(client, monkeypatch):
             if during:
                 await during.pop()()
             return LLMResponse(usage={}, tool_calls=[], content=json.dumps(
-                {"new_facts": [{"content": text, "sensitive": False} for text in found], "practices": practices}))
+                {"new_facts": [{"content": text, "sensitive": False, **cites} for text in found], "practices": practices}))
 
     async def adapter():
         return Notices()
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _NativeAdapter([_LLMResp(content="Noted: oolong.")]))
 
-    async def turn(text, cid=CID, *, settle=True):
+    async def turn(text, cid=CID, *, settle=True, came_in=TYPED, **kw):
         events = []
-        await arslan.handle_user_message(cid, text, events.append, said_at=datetime.utcnow())
+        await arslan.handle_user_message(cid, text, events.append, said_at=datetime.utcnow(), came_in=came_in, **kw)
         if settle:
             await settle_after_turn()
         return [event for event in events if event["type"] in ("fact_saved", "memory_proposed")]
-    turn.prompts, turn.during, turn.practices, turn.client = prompts, during, practices, client
+    turn.prompts, turn.during, turn.practices, turn.cites, turn.client = prompts, during, practices, cites, client
     return turn
 
 
@@ -310,7 +312,7 @@ NOW = datetime(2026, 1, 5, 12, 0, 0)          # in the past: a source with no ti
 
 
 async def _message(maker, at, cid=CID) -> int:
-    message = await memory.add_message(cid, "user", "a message")
+    message = await memory.add_message(cid, "user", "a message", came_in=TYPED)
     async with maker() as db:
         await db.execute(update(ArslanMessage).where(ArslanMessage.id == message).values(timestamp=at))
         await db.commit()
@@ -377,8 +379,8 @@ async def test_the_newest_delete_counts(execution_db, by, cid):
 async def test_a_clock_that_was_ahead_at_a_delete_stops_nothing_later(execution_db, monkeypatch, cid):
     """The delete is dated two hours from now; the clock was put right after it. What was there goes by its row, and
     what was sent while the clock ran ahead, stored only now, by a time that has not come yet."""
-    before = await memory.add_message(cid, "user", LATER, said_at=datetime.utcnow())
-    asked_before = await memory.add_message(cid, "user", "Remember that I live in Porto", said_at=datetime.utcnow())
+    before = await memory.add_message(cid, "user", LATER, said_at=datetime.utcnow(), came_in=TYPED)
+    asked_before = await memory.add_message(cid, "user", "Remember that I live in Porto", said_at=datetime.utcnow(), came_in=TYPED)
 
     class Ahead(datetime):
         @classmethod
@@ -388,21 +390,21 @@ async def test_a_clock_that_was_ahead_at_a_delete_stops_nothing_later(execution_
     with monkeypatch.context() as clock:
         clock.setattr(memory_repository, "datetime", Ahead)
         await _delete_a_note(CID)
-    waited = await memory.add_message(cid, "user", LATER, said_at=Ahead.utcnow() - timedelta(minutes=1))
-    after = await memory.add_message(cid, "user", "I rent an allotment", said_at=datetime.utcnow())
+    waited = await memory.add_message(cid, "user", LATER, said_at=Ahead.utcnow() - timedelta(minutes=1), came_in=TYPED)
+    after = await memory.add_message(cid, "user", "I rent an allotment", said_at=datetime.utcnow(), came_in=TYPED)
 
     def noticed(message):
         return MemoryActor(origin="extractor", conversation_id=cid, source_message_id=message)
     assert not await _stores(noticed(before)) and not await _stores(noticed(waited))
     assert await _stores(noticed(after))
-    asked = await memory.add_message(cid, "user", "Remember that I play the cello", said_at=datetime.utcnow())
+    asked = await memory.add_message(cid, "user", "Remember that I play the cello", said_at=datetime.utcnow(), came_in=TYPED)
     assert await _stores(dataclasses.replace(_asked(asked), conversation_id=cid), "Plays the cello")
     assert await _stores(dataclasses.replace(_asked(asked_before), conversation_id=cid), "Lives in Porto") is (cid != CID)
 
 
 async def test_a_delete_never_lands_between_the_check_and_the_write(execution_db, monkeypatch):
     """It is seen, or it waits until the note is stored."""
-    message = await memory.add_message(CID, "user", "I rent an allotment", said_at=datetime.utcnow())
+    message = await memory.add_message(CID, "user", "I rent an allotment", said_at=datetime.utcnow(), came_in=TYPED)
     checks, deletes = MemoryRepository._not_suppressed, []
 
     async def and_then_a_delete(self, write, actor):
@@ -441,14 +443,14 @@ async def test_arslans_own_writes_stay_refused_there(execution_db):
     message = await _message(execution_db, NOW + timedelta(minutes=1))
     await _suppress(execution_db, "conversation_id", CID)
     assert not await _stores(MemoryActor(origin="host", conversation_id=CID, source_message_id=message,
-                                         user_present=True, conversation_clean=True))
+                                         asked=True))
 
 
 async def test_a_restored_backups_messages_never_teach_and_new_ones_do(execution_db):
-    before = await memory.add_message(CID, "user", TEA)
+    before = await memory.add_message(CID, "user", TEA, came_in=TYPED)
     async with execution_db.kw["bind"].begin() as connection:
         await connection.run_sync(mark_restored_sync)
-    after = await memory.add_message(CID, "user", "I rent an allotment", said_at=datetime.utcnow())
+    after = await memory.add_message(CID, "user", "I rent an allotment", said_at=datetime.utcnow(), came_in=TYPED)
     assert not await _stores(MemoryActor(origin="extractor", conversation_id=CID, source_message_id=before))
     assert await _stores(MemoryActor(origin="extractor", conversation_id=CID, source_message_id=after))
 
@@ -572,7 +574,7 @@ async def test_what_was_stored_before_the_delete_stays_so_when_the_clock_was_ahe
 
 def _asked(message, digest=None) -> MemoryActor:
     return MemoryActor(origin="host", conversation_id=CID, source_message_id=message, explicit_save_ref=f"message:{message}",
-                       explicit_save_digest=digest, allow_global_save=True, user_present=True, conversation_clean=True)
+                       explicit_save_digest=digest, allow_global_save=True, asked=True)
 
 
 @pytest.mark.parametrize("text,at,stores", [
@@ -581,7 +583,7 @@ def _asked(message, digest=None) -> MemoryActor:
     ("Drinks oolong", NOW + timedelta(minutes=1), False),       # not what the user asked to keep
     ("Rents an allotment", None, False)])
 async def test_what_the_user_asks_to_remember_after_the_delete_is_saved(execution_db, text, at, stores):
-    message = await memory.add_message(CID, "user", "Remember that I rent an allotment")
+    message = await memory.add_message(CID, "user", "Remember that I rent an allotment", came_in=TYPED)
     async with execution_db() as db:
         await db.execute(update(ArslanMessage).where(ArslanMessage.id == message).values(timestamp=at))
         await db.commit()
@@ -608,7 +610,7 @@ async def test_a_remember_that_waited_while_a_memory_was_deleted_waits_for_a_cli
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda calls=Calls(): calls)
     said = datetime.utcnow() - timedelta(minutes=5 if sent == "before" else 0)
     events = []
-    await arslan.handle_user_message(OTHER, "Remember that I rent an allotment", events.append, said_at=said)
+    await arslan.handle_user_message(OTHER, "Remember that I rent an allotment", events.append, said_at=said, came_in=TYPED)
     await settle_after_turn()
     async with chat.client.db_maker() as db:
         rows = (await db.execute(select(MemoryRevision.content, MemoryEntry.status).join(
@@ -624,7 +626,7 @@ async def test_the_deleted_text_itself_is_saved_when_asked_for_again(chat):
     [saved] = await chat(TEA)
 
     async def ask() -> bool:
-        message = await memory.add_message(CID, "user", f"Remember that {TEA}", said_at=datetime.utcnow())
+        message = await memory.add_message(CID, "user", f"Remember that {TEA}", said_at=datetime.utcnow(), came_in=TYPED)
         return await _saves(message)
 
     async def _saves(message) -> bool:
@@ -638,7 +640,7 @@ async def test_the_deleted_text_itself_is_saved_when_asked_for_again(chat):
     await _undo_line(chat.client, saved)
     assert await ask()
     assert await _live(maker) == [saved["content"]]
-    early = await memory.add_message("c-other", "user", f"Remember that {TEA}", said_at=datetime.utcnow())
+    early = await memory.add_message("c-other", "user", f"Remember that {TEA}", said_at=datetime.utcnow(), came_in=TYPED)
     async with maker() as db:
         entry = await db.scalar(select(MemoryEntry).where(MemoryEntry.status != "deleted"))
     await _undo_line(chat.client, {"entry_id": entry.id, "version": entry.version})
@@ -667,7 +669,7 @@ async def test_what_the_tool_answers_is_true(chat, monkeypatch, name, args, ask)
     if ask.startswith("Remember"):
         assert kept and "memory_source_deleted" not in seen[-1]
     else:                                                       # not a plain request: noticed after the reply instead
-        assert not kept and "may still be remembered after your reply" in seen[-1]
+        assert not kept and "This call stored nothing" in seen[-1]
 
 
 # -- sent before the delete, stored after it ------------------------------------------------------------------------
@@ -678,7 +680,7 @@ async def test_what_the_tool_answers_is_true(chat, monkeypatch, name, args, ask)
 @pytest.mark.parametrize("cid", [CID, "c-x"], ids=["the note's conversation", "another"])
 async def test_a_message_goes_by_when_it_was_sent(execution_db, said, marked, cid):
     await _suppress(execution_db, "conversation_id", CID)
-    message = await memory.add_message(cid, "user", "I rent an allotment", said_at=said)
+    message = await memory.add_message(cid, "user", "I rent an allotment", said_at=said, came_in=TYPED)
     assert await _stores(MemoryActor(origin="extractor", conversation_id=cid, source_message_id=message)) is not marked
     async with execution_db() as db:
         assert (await db.scalars(select(MemorySuppression.source_id).where(
@@ -710,7 +712,6 @@ def test_when_a_frame_says_it_was_sent():
     assert near_now(presence.said_at({})) and near_now(presence.said_at({"sent_at": "yesterday"}))
     for odd in ("0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00"):          # no such moment in UTC
         assert near_now(presence.said_at({"sent_at": odd})) and presence.said_at({"source": "phone", "sent_at": odd}) is None
-        assert not presence.typed_just_now({"source": "phone", "sent_at": odd})
     assert presence.said_at({"source": "phone"}) is None and presence.said_at({"source": "phone", "sent_at": "x"}) is None
 
 
@@ -795,7 +796,8 @@ def test_sent_before_the_delete_and_stored_after_it(window, monkeypatch, how):
         assert got.status_code == 200, got.text
 
     def say(ws, text, **more):
-        ws.send_json({"type": "user_message", "content": text, **more})
+        ws.send_json({"type": "user_message", "content": text, **({} if "source" in more else {"came_in": "typed"}),
+                      **more})
 
     def settled():
         end = time.monotonic() + 10
@@ -808,7 +810,7 @@ def test_sent_before_the_delete_and_stored_after_it(window, monkeypatch, how):
         saved = _until(ws, "fact_saved")
         if how in ("queued", "read mid-turn"):
             say(ws, "SLOW" if how == "queued" else "TOOL")
-            assert model.busy.wait(5)
+            assert model.busy.wait(30)
             say(ws, LATER)
             _until(ws, "queued")
             undo(saved)

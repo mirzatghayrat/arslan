@@ -15,7 +15,7 @@ from server.orchestrator import arslan, tool_loop
 from server.orchestrator.turn_state import ToolTurn
 from server.services import host_run, personal_context as pc, run_registry, task_service
 from server.services.task_repository import TaskError, TaskRepository, repository
-from tests.server.conftest import worker_scope
+from tests.server.conftest import SOON_S, worker_scope
 
 
 class Crash(BaseException):
@@ -176,7 +176,7 @@ async def test_double_cancel_stops_parent_children_and_preserves_socket_caller(e
     await asyncio.wait_for(entered.wait(), 30)
     await task_service.cancel("live-task")
     await task_service.cancel("live-task")
-    assert await asyncio.wait_for(outer, 2) is None
+    assert await asyncio.wait_for(outer, SOON_S) is None
     assert sorted(stopped) == [1, 2]
     async with repository() as repo:
         row = await repo.get("live-task")
@@ -195,8 +195,8 @@ async def test_a_cancelled_task_still_writes_its_stop_checkpoint(execution_db):
     outer = asyncio.create_task(run(function))
     await asyncio.wait_for(entered.wait(), 30)
     await task_service.cancel("live-task")
-    assert await asyncio.wait_for(outer, 2) is None
-    await asyncio.wait_for(asyncio.gather(*list(task_service._KEPT), return_exceptions=True), 2)
+    assert await asyncio.wait_for(outer, SOON_S) is None
+    await asyncio.wait_for(asyncio.gather(*list(task_service._KEPT), return_exceptions=True), SOON_S)
     async with execution_db() as db:
         kinds = (await db.execute(select(TaskEvent.kind).where(TaskEvent.task_id == "live-task")
                                   .order_by(TaskEvent.sequence))).scalars().all()

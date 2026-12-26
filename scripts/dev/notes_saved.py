@@ -4,7 +4,8 @@
     scripts/dev/probe.sh scripts/dev/notes_saved.py CASES.jsonl OUT.jsonl --provider P --model M < KEYFILE
 
 A case is {"id": ..., "turns": [{"user": ..., "arslan": ...}, ...]}; anything else in it is copied to OUT and never
-shown to the model. To compare with an older version, run this file with that tree's own probe.sh (absolute paths): it
+shown to the model. A turn may say how its message came in, as the window does: "came_in" ("typed" when left out;
+null: not known) and "pasted_at". A tree that can't store it reads every message as typed. To compare with an older version, run this file with that tree's own probe.sh (absolute paths): it
 uses only what v0.1.68 has too. The key comes on stdin and is written nowhere. It scores nothing: OUT has what each
 case saved, for whoever holds the marks. Each case runs on a new database of its own in a temporary folder, never the
 app's. It spends whatever the model costs, one call or none a turn; nothing runs it on its own. Not covered: what the
@@ -87,11 +88,14 @@ async def _one(case: dict, database: Path) -> list[list[str]]:
     from server.db.models import MemoryEntry, MemoryRevision
     from server.orchestrator import memory
     from server.services import personal_context, turn_facts
+    from server.ws import protocol
     engine = db_session.build_engine(f"sqlite+aiosqlite:///{database}")
     db_session.AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
     try:
         for turn in case["turns"]:
-            message = await memory.add_message("case", "user", turn["user"])
+            says = {"came_in": "typed", **turn, "content": turn["user"]}
+            how = {"came_in": protocol.came_in(says)} if hasattr(protocol, "came_in") else {}
+            message = await memory.add_message("case", "user", turn["user"], **how)
             await memory.add_message("case", "arslan", turn.get("arslan") or "OK.")
             with personal_context.bind(personal_context.TaskMemoryContext(
                     task_id="case", run_id=uuid.uuid4().hex, conversation_id="case", source_message_id=message,

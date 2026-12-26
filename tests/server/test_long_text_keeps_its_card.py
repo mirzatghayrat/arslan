@@ -4,13 +4,13 @@ about a command asks nothing new. Text only: nothing here is run."""
 import ast
 import json
 import re
-import time
 from pathlib import Path
 
 import pytest
 
 from server.orchestrator import command_gate
 from server.services import permissions, shell_copy, shell_text, terminal_policy as tp
+from tests.server.conftest import computing
 
 #: One ordinary command for each rule that asks by name, and the publishes that can work inside the sandbox.
 COMMANDS = {
@@ -399,18 +399,18 @@ def test_the_copy_has_no_long_blank_run_and_loses_nothing_that_never_closes():
                                   "A=a ", "\n<<A", "$'\\'", "git push\n", "``", "x|", "cat <<A\n$(\nA\n"])
 def test_the_copy_is_quick(unit):
     line = (unit * 8000)[:tp.MAX_COMMAND_CHARS]
-    started = time.perf_counter()
-    shell_copy.without_data(line)
-    assert time.perf_counter() - started < 1.5
+    with computing() as took:
+        shell_copy.without_data(line)
+    assert took.seconds < 1.5
 
 
 @pytest.mark.parametrize("unit", ["\\`", "\\` ", "\\`\"'\" ", "\n<<A", "\n<a", "<<A ", "' ' ", "\" \" ", "a "])
 def test_no_text_makes_the_whole_reading_slow(unit):
     """Behind a long message, where nothing but the second look reads them: well under a second each."""
     line = (LONG["a message in single quotes"] + unit * 8000)[:tp.MAX_COMMAND_CHARS]
-    started = time.perf_counter()
-    tp.ask_rules(line)
-    assert time.perf_counter() - started < 2
+    with computing() as took:
+        tp.ask_rules(line)
+    assert took.seconds < 2
 
 
 @pytest.mark.parametrize("command, rule", [("git push", "git-push"), ("npm publish", "publish"), ("rm -rf ~/x", "delete-outside")])

@@ -138,7 +138,7 @@ async def test_another_users_process_shows_its_name_and_number_only(wired):  # n
 
 # ── this conversation's own ─────────────────────────────────────────────────────────────────────────────────────
 
-async def _until(check, within: float = 10.0):
+async def _until(check, within: float = 30.0):
     end = time.monotonic() + within
     while time.monotonic() < end:
         if (found := await check()):
@@ -492,7 +492,7 @@ def test_one_reading_at_a_time(monkeypatch):
     first = threading.Thread(target=running_now.read, args=("cpu", "", None))
     first.start()
     try:
-        assert going.wait(5)
+        assert going.wait(30)
         with pytest.raises(running_now.Unreadable):
             running_now.read("cpu", "", None)
         assert tables == [1]

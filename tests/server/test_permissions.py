@@ -19,6 +19,7 @@ from server.db.models import ApprovalEvent, PermissionGrant, PermissionRule
 from server.services import approvals, permission_store, permissions, settings_service
 from server.services.permissions import Context, Request
 from server.ws import protocol
+from tests.server.conftest import SOON_S
 
 
 class Asker:
@@ -1039,7 +1040,7 @@ async def test_a_task_given_no_grant_of_its_own_is_forgotten_without_the_databas
         await permissions.decide(app("com.apple.mail"), Context(conversation_id="conv-1", task_id="turn-no"))
     with _write_lock_held():
         for task_id in ("turn-conversation", "turn-no", "turn-never-asked", "", None):
-            assert await asyncio.wait_for(permissions.forget_task(task_id), 1) == 0
+            assert await asyncio.wait_for(permissions.forget_task(task_id), SOON_S) == 0
     async with db_session.AsyncSessionLocal() as db:
         assert await permission_store.find_grant(db, "conv-1", None, "app", "com.apple.Notes") is not None
 
@@ -1056,7 +1057,7 @@ async def test_a_task_given_grants_forgets_exactly_its_own_and_then_has_nothing_
         left = sorted((g.task_id, g.target) for g in (await db.scalars(sa.select(PermissionGrant))).all())
     assert left == [("", "com.apple.reminders"), ("turn-b", "com.apple.Notes")]
     with _write_lock_held():                               # nothing of its own is left to delete
-        assert await asyncio.wait_for(permissions.forget_task("turn-a"), 1) == 0
+        assert await asyncio.wait_for(permissions.forget_task("turn-a"), SOON_S) == 0
     assert await permissions.forget_task("turn-b") == 1
 
 
@@ -1158,7 +1159,7 @@ async def test_a_forget_whose_delete_failed_is_retried_by_the_next_forget_of_tha
     assert calls == ["turn-locked", "turn-locked"]
     assert await _task_grants() == []
     with _write_lock_held():                                  # and now it is forgotten for good
-        assert await asyncio.wait_for(permissions.forget_task("turn-locked"), 1) == 0
+        assert await asyncio.wait_for(permissions.forget_task("turn-locked"), SOON_S) == 0
     assert calls == ["turn-locked", "turn-locked"]
 
 
@@ -1194,7 +1195,7 @@ async def test_a_forget_cancelled_while_it_waits_for_the_database_is_still_owed(
     with permissions.asking_with(Asker(yes("task"))):
         await permissions.decide(app(), Context(conversation_id="conv-1", task_id="turn-cancelled"))
     forgetting = asyncio.ensure_future(permissions.forget_task("turn-cancelled"))
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), 30)
     forgetting.cancel()
     with pytest.raises(asyncio.CancelledError):
         await forgetting

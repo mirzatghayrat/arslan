@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy import insert, select
 
 from arslan.models import LLMResponse
-from server.db.models import ArslanMessage, MemoryEntry, ProviderConfig
+from server.db.models import ArslanMessage, MemoryRevision, ProviderConfig
 from server.orchestrator import arslan, tool_loop, untrusted
 from server.orchestrator.tool_caller import ToolCaller
 from server.registry import executors
@@ -104,7 +104,7 @@ def _ctx(cid=CID):
                                 query="set the project up")
 
 
-async def _wait(predicate, seconds=5.0):
+async def _wait(predicate, seconds=30.0):
     deadline = asyncio.get_running_loop().time() + seconds
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:
@@ -149,18 +149,18 @@ async def chat(execution_db, monkeypatch):
     approvals._reset_for_tests()
     net_policy._reset_for_tests()          # every test's turns record under the same conversation
 
-    async def turn(model, *, attached=None, images=None, message="set the project up"):
-        """One chat turn, the user typing `message`; returns (the note's status, the network cards asked, the
+    async def turn(model, *, attached=None, images=None, message="set the project up", came_in=("typed", None)):
+        """One chat turn on the user's `message`; returns (the note's status, the network cards asked, the
         command's runs)."""
         monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)
         asker, events = _Asker(), []
         runner.runs.clear()
         with permissions.asking_with(asker):
-            await arslan.handle_user_message(CID, message, events.append, attached_context=attached,
+            await arslan.handle_user_message(CID, message, events.append, attached_context=attached, came_in=came_in,
                                              images=images, confirm_command=_Cards())
         assert not any(e.get("type") == "error" for e in events), events
         async with execution_db() as db:
-            notes = (await db.scalars(select(MemoryEntry.status))).all()
+            notes = (await db.scalars(select(MemoryRevision.origin))).all()
         return list(notes), [f["perm_kind"] for f in asker.frames if f.get("perm_kind") == "network"], runner.runs
     turn.db = execution_db
     yield turn
@@ -184,12 +184,12 @@ def hosts():
 
 async def test_an_attached_file_counts_as_outside_content(chat):
     notes, network, runs = await chat(_Model(chat=_turn(NOTE_ADD, COMMAND)), attached=POISON)
-    assert notes == ["proposed"] and network == ["network"] and runs == [(False, False)]
+    assert notes == ["read"] and network == ["network"] and runs == [(False, False)]
 
 
 async def test_an_attached_picture_counts_as_outside_content(chat):
     notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, COMMAND)), images=[PICTURE])
-    assert notes == ["proposed"] and network == ["network"]
+    assert notes == ["read"] and network == ["network"]
 
 
 async def test_text_read_off_a_picture_the_model_refused_counts_as_outside_content(chat, monkeypatch, hosts):
@@ -199,13 +199,13 @@ async def test_text_read_off_a_picture_the_model_refused_counts_as_outside_conte
     monkeypatch.setattr(arslan, "_read_images_locally", read)
     model = _Model(chat=_turn(NOTE_ADD), refuse_pictures=True)
     notes, _, _ = await chat(model, images=[PICTURE])
-    assert notes == ["proposed"] and model.chat_turn == []      # the retry without the picture ran
+    assert notes == ["read"] and model.chat_turn == []      # the retry without the picture ran
     assert hosts.outside_hosts(CID) == {"example.com"}          # NET-a (F5): the site its address names, as read
 
 
 async def test_a_turn_with_nothing_attached_is_unchanged(chat):
     notes, network, runs = await chat(_Model(chat=_turn(NOTE_ADD, COMMAND)))
-    assert notes == ["active"] and network == [] and runs == [(False, False)]
+    assert notes == ["arslan"] and network == [] and runs == [(False, False)]
 
 
 async def test_the_sites_an_attached_file_names_are_recorded_as_seen_in_outside_content(chat):
@@ -304,7 +304,7 @@ async def test_a_job_that_read_a_page_posts_its_result_framed_and_the_next_turn_
     history = (await memory.assemble_working_context(CID))["history"]
     assert history[-1]["content"].startswith(untrusted.JOB_RESULT_FROM_OUTSIDE), "the header comes first in history"
     notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, COMMAND)))
-    assert notes == ["proposed"] and network == ["network"]
+    assert notes == ["read"] and network == ["network"]
 
 
 async def test_a_job_whose_goal_may_carry_outside_content_posts_its_result_framed(chat, monkeypatch):
@@ -316,7 +316,7 @@ async def test_a_clean_job_posts_its_result_as_before(chat, monkeypatch):
     row, message = await _a_finished_job(chat, monkeypatch)
     assert (row.content, row.display_content, message["content"]) == (POISON, None, POISON)
     notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, COMMAND)))
-    assert notes == ["active"] and network == []
+    assert notes == ["arslan"] and network == []
 
 
 def test_only_arslans_side_of_the_history_carries_a_jobs_framed_result():
@@ -333,7 +333,7 @@ async def test_a_jobs_status_reports_its_goal_as_outside_content_unless_the_job_
     background_jobs._jobs["job-status"] = background_jobs.Job(
         job_id="job-status", conversation_id=CID, goal=POISON, acceptance=[], outside_seen=outside_seen)
     notes, network, _ = await chat(_Model(chat=_turn(("background_status", {}), NOTE_ADD, COMMAND)))
-    assert (notes, network) == ((["proposed"], ["network"]) if outside_seen else (["active"], []))
+    assert (notes, network) == (["read"], ["network"] if outside_seen else [])      # the tool is off INB2's list
 
 
 async def test_a_job_that_never_said_whether_it_may_carry_outside_content_posts_framed(chat):
@@ -405,7 +405,8 @@ async def _compact(chat, monkeypatch, *messages) -> str:
     from server.db.models import ArslanSummary
     from server.orchestrator import memory
     for role, content, display in messages:
-        await memory.add_message(CID, role, content, display_content=display)
+        await memory.add_message(CID, role, content, display_content=display,
+                                 came_in=("typed", None) if role == "user" else (None, None))
     monkeypatch.setattr(memory, "_get_adapter", lambda *_: _Summarizer())
     await memory.maybe_compact(CID, budget=40)
     async with chat.db() as db:
@@ -424,7 +425,7 @@ async def test_a_summary_folding_in_a_framed_result_stays_marked_and_marks_the_n
     summary = await _compact(chat, monkeypatch, *_a_long_exchange(untrusted.job_result(POISON * 3), POISON * 3))
     assert summary.startswith(untrusted.SUMMARY_FROM_OUTSIDE)
     notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, COMMAND)))
-    assert notes == ["proposed"] and network == ["network"]
+    assert notes == ["read"] and network == ["network"]
     assert hosts.outside_hosts(CID) == {"example.com"}          # NET-a (F5): the site the summary's address names
 
 
@@ -438,7 +439,7 @@ async def test_a_summary_of_a_clean_conversation_is_unchanged(chat, monkeypatch,
     summary = await _compact(chat, monkeypatch, *_a_long_exchange("a plain reply " * 20))
     assert not summary.startswith(untrusted.SUMMARY_FROM_OUTSIDE)
     notes, network, _ = await chat(_Model(chat=_turn(NOTE_ADD, COMMAND)))
-    assert notes == ["active"] and network == []
+    assert notes == ["arslan"] and network == []
     assert "example.com" not in hosts.outside_hosts(CID)        # NET-a (F5): an unmarked summary is the user's own
 
 

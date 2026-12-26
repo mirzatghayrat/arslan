@@ -111,8 +111,8 @@ async def test_stable_memory_host(case_id, execution_db, monkeypatch, tmp_path):
 
     @task_context.scoped_turn
     async def turn(conversation_id, user_message, emit):
-        message_id = await memory.add_message(conversation_id, "user", user_message)
-        task_context.source_message(message_id)
+        message_id = await memory.add_message(conversation_id, "user", user_message, came_in=("typed", None))
+        task_context.source_message(message_id, user_message)
         return await arslan._handle_answer(conversation_id, user_message, emit)
 
     records = []

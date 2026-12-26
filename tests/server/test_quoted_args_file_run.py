@@ -4,11 +4,11 @@ No command here is executed. The opt-in quoted_args_file_run_mutations plugin
 removes each new rule independently; controls keep ordinary commands readable.
 """
 import shlex
-import time
 
 import pytest
 
 from server.services import shell_grammar as sg, terminal_policy as tp
+from tests.server.conftest import computing
 from tests.server.test_quoted_command_word import SEPARATORS
 from tests.server.quoted_args_baseline_data import levels
 from tests.server.quoted_args_option_profiles import (
@@ -255,9 +255,9 @@ def test_multiple_rebuilt_commands_keep_all_ask_rules():
 
 def test_rebuilt_text_obeys_the_existing_blank_run_limit():
     command = "git " + shlex.quote(" " * 100 + "push")
-    started = time.thread_time()
-    assert tp.assess(command).rule == "git-push"
-    assert time.thread_time() - started < 1.0
+    with computing() as took:
+        assert tp.assess(command).rule == "git-push"
+    assert took.seconds < 1.0
     assert tp.ask_rules(command) == {"git-push", "unreadable"}
     assert tp._command_words(command) == (("git", " " * 100 + "push"),)
 

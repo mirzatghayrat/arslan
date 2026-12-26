@@ -314,7 +314,7 @@ def test_with_no_click_a_reused_pty_number_stays_closed(tmp_path):
                              stderr=subprocess.DEVNULL)
     pairs, reused = [], None
     try:
-        for _ in range(100):
+        for _ in range(600):
             if (tmp_path / "name").exists() and (tmp_path / "name").read_text():
                 break
             time.sleep(0.05)

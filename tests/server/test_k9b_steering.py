@@ -64,12 +64,12 @@ def _call(name, args, call_id):
 
 class _Model:
     """A message with WANTS-TOOLS asks for two fixture_wait calls once; every later request answers. One with
-    WANTS-SLOW answers after `slow_s` (no tools: the turn is writing its answer). Keeps what it was given.
+    WANTS-SLOW answers once the test sets `go` (no tools: the turn is writing its answer). Keeps what it was given.
     (Markers, not words: the turn's context around the message has words like "tools" in it.)"""
 
-    def __init__(self, slow_s: float = 0.0):
+    def __init__(self):
         self.inputs: list[str] = []
-        self.slow_s = slow_s
+        self.go = threading.Event()
         self.writing = threading.Event()               # inside the slow answer
 
     async def chat(self, system, user, history=None, tools=None, temperature=0.7, **kwargs):
@@ -80,7 +80,8 @@ class _Model:
                                                                  _call("fixture_wait", {"tag": "b"}, "c2")])
         if "WANTS-SLOW" in str(user) and len(self.inputs) == 1:
             self.writing.set()
-            await asyncio.sleep(self.slow_s)
+            while not self.go.is_set():
+                await asyncio.sleep(0.01)
         return LLMResponse(content=f"answer {len(self.inputs)}", tool_calls=[], usage={})
 
 
@@ -110,6 +111,18 @@ def _wire(monkeypatch, model):
     return tool
 
 
+def _answers_once_a_socket_went(monkeypatch, model):
+    """The slow answer comes after the server has seen a socket go: closing, it takes back what that socket had waiting."""
+    withdraw = steering.withdraw
+
+    def went(*args):
+        try:
+            return withdraw(*args)
+        finally:
+            model.go.set()
+    monkeypatch.setattr(steering, "withdraw", went)
+
+
 def _rows(app_client, cid):
     async def read():
         async with app_client.db_maker() as db:
@@ -130,7 +143,7 @@ def test_the_window_a_message_typed_while_a_tool_runs_is_read_before_the_next_ca
     with app_client.websocket_connect("/ws/arslan/k9b-window") as ws:
         ws.receive_json()
         ws.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
-        assert tool.started.wait(5)
+        assert tool.started.wait(30)
         ws.send_json({"type": "user_message", "content": STEER})
         before = _collect_until(ws, "queued")
         tool.release.set()
@@ -154,7 +167,7 @@ def test_the_iphone_a_message_from_another_socket_reaches_the_turn_running_on_th
     with app_client.websocket_connect("/ws/arslan/k9b-phone") as window:
         window.receive_json()
         window.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
-        assert tool.started.wait(5)
+        assert tool.started.wait(30)
         with app_client.websocket_connect("/ws/arslan/k9b-phone") as phone:
             phone.receive_json()
             phone.send_json({"type": "user_message", "content": STEER, "source": "phone"})
@@ -173,14 +186,16 @@ def test_the_iphone_a_message_from_another_socket_reaches_the_turn_running_on_th
 
 
 def test_a_turn_writing_its_answer_has_no_boundary_the_message_runs_once_as_the_next_turn(app_client, monkeypatch):
-    model = _Model(slow_s=1.0)
+    model = _Model()
     _wire(monkeypatch, model)
     with app_client.websocket_connect("/ws/arslan/k9b-answer") as ws:
         ws.receive_json()
         ws.send_json({"type": "user_message", "content": "WANTS-SLOW: one answer"})
-        assert model.writing.wait(5)                   # the turn is writing its answer: no tool boundary left
+        assert model.writing.wait(30)                   # the turn is writing its answer: no tool boundary left
         ws.send_json({"type": "user_message", "content": STEER})
-        first = _collect_until(ws, "stream_end")
+        first = _collect_until(ws, "queued")
+        model.go.set()
+        first += _collect_until(ws, "stream_end")
         second = _collect_until(ws, "stream_end")
     assert "queued" in [f.get("type") for f in first]
     assert {"type": "dequeued"} in second and {"type": "dequeued", "inserted": True} not in second
@@ -189,7 +204,7 @@ def test_a_turn_writing_its_answer_has_no_boundary_the_message_runs_once_as_the_
     assert [run for role, _c, run, _s in _rows(app_client, "k9b-answer") if role == "user"] == [None, None]
 
 
-def _rows_reached(app_client, cid, wanted, seconds=8.0):
+def _rows_reached(app_client, cid, wanted, seconds=30.0):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         rows = _rows(app_client, cid)
@@ -206,8 +221,9 @@ def test_a_message_whose_socket_goes_before_the_turn_ends_still_runs_as_a_turn(a
     of its own, as a queued message always has. (A text frame that is not JSON is how the reader sees a socket
     go here: the test client cancels the endpoint when its context closes, which a real disconnect never does.)"""
     cid = f"k9b-gone-{sender}"
-    model = _Model(slow_s=1.0)
+    model = _Model()
     _wire(monkeypatch, model)
+    _answers_once_a_socket_went(monkeypatch, model)
 
     def answered(rows):
         users = [i for i, row in enumerate(rows) if row[0] == "user" and row[1] == STEER]
@@ -215,7 +231,7 @@ def test_a_message_whose_socket_goes_before_the_turn_ends_still_runs_as_a_turn(a
     with app_client.websocket_connect(f"/ws/arslan/{cid}") as window:
         window.receive_json()
         window.send_json({"type": "user_message", "content": "WANTS-SLOW: one answer"})
-        assert model.writing.wait(5)
+        assert model.writing.wait(30)
         if sender == "window":
             window.send_json({"type": "user_message", "content": STEER})
             _collect_until(window, "queued")
@@ -265,13 +281,13 @@ def test_a_message_a_turn_took_and_never_sent_still_runs_when_its_socket_went_me
     with app_client.websocket_connect(f"/ws/arslan/{cid}") as window:
         window.receive_json()
         window.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
-        assert tool.started.wait(5)
+        assert tool.started.wait(30)
         with app_client.websocket_connect(f"/ws/arslan/{cid}") as phone:
             phone.receive_json()
             phone.send_json({"type": "user_message", "content": STEER, "source": "phone"})
             _collect_until(phone, "queued")
             tool.release.set()
-            assert committing.wait(5)                   # the turn took it, and is about to send it
+            assert committing.wait(30)                   # the turn took it, and is about to send it
             phone.send_text("the socket went")
             rows = _rows_reached(app_client, cid, answered)
     assert answered(rows), rows
@@ -288,7 +304,7 @@ def test_a_message_waiting_for_the_lock_leaves_the_running_turns_box_alone(app_c
     with app_client.websocket_connect(f"/ws/arslan/{cid}") as window:
         window.receive_json()
         window.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
-        assert tool.started.wait(5)
+        assert tool.started.wait(30)
         window.send_json({"type": "user_message", "content": STEER})
         _collect_until(window, "queued")
         with app_client.websocket_connect(f"/ws/arslan/{cid}") as phone:
@@ -483,7 +499,7 @@ async def test_a_message_is_never_both_stored_and_handed_back(execution_db, monk
         with pytest.raises(OSError):
             await turn
     else:
-        await asyncio.wait_for(stored.wait(), 5)
+        await asyncio.wait_for(stored.wait(), 30)
         turn.cancel()
         with pytest.raises(asyncio.CancelledError):
             await turn

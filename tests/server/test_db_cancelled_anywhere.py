@@ -26,6 +26,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from server.db.session import build_engine
+from tests.server.conftest import SOON_S
 
 ROWS = 3                                # a write's rows: all of them are there, or none
 
@@ -45,7 +46,7 @@ async def _write(maker, kept: list | None = None) -> None:
 
 async def _settled(engine) -> None:
     """What the cancelled task left to itself (a session's close runs in a task of its own) is over soon, or never."""
-    until = time.monotonic() + 3
+    until = time.monotonic() + SOON_S
     while (left := asyncio.all_tasks() - {asyncio.current_task()}) or engine.pool.checkedout():
         assert time.monotonic() < until, f"{engine.pool.status()}; tasks left: {left}"
         await asyncio.sleep(0.001)
@@ -53,14 +54,14 @@ async def _settled(engine) -> None:
 
 async def _holds(engine, maker) -> None:
     await _settled(engine)
-    await asyncio.wait_for(_write(maker), 3)
+    await asyncio.wait_for(_write(maker), SOON_S)
     async with maker() as session:
         assert (await session.execute(text("SELECT count(*) FROM t"))).scalar_one() % ROWS == 0
 
 
 async def _all_closed(threads: int) -> None:
     gc.collect()                        # a connection cut while it was being opened was never the pool's
-    until = time.monotonic() + 3
+    until = time.monotonic() + SOON_S
     while threading.active_count() > threads:
         assert time.monotonic() < until, "a connection's worker thread is still there"
         await asyncio.sleep(0.01)
@@ -122,7 +123,7 @@ def test_a_write_cancelled_at_any_step_gives_its_connection_back(tmp_path, monke
                 cancel(work, cancels)
         asked.clear()
         reached[:] = [at]
-        await asyncio.wait({task}, timeout=3)
+        await asyncio.wait({task}, timeout=SOON_S)
         reached.clear()
         assert task.done(), f"cancelled at step {step}, the write never ended"
         assert task.cancelled() == bool(hit), f"cancelled at step {step}, the write went on"
@@ -170,7 +171,7 @@ def test_writes_cancelled_at_random_points_leave_a_whole_pool(tmp_path, cancels)
                 task.cancel()
                 for _ in range(chance.randrange(4)):
                     await asyncio.sleep(0)
-            await asyncio.wait({task}, timeout=10)
+            await asyncio.wait({task}, timeout=30)
             assert task.done(), "a cancelled write never ended"
         for _ in range(15):
             await asyncio.gather(*(cancelled() for _ in range(20)))

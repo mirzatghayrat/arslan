@@ -7,6 +7,7 @@ from sqlalchemy import select
 from arslan.llm import usage_sink
 from server.db.models import Run, RunStep
 from server.services import execution_context, host_run, run_registry
+from tests.server.conftest import SOON_S
 
 pytestmark = pytest.mark.asyncio
 
@@ -54,7 +55,7 @@ async def test_host_cancel_preserves_partial_and_caller(execution_db):
     snapshot = run_registry.journal_snapshots("host-cancel")[0][1]
     assert snapshot[0]["run_id"] == run_id
     assert run_registry.cancel(run_id)
-    assert await asyncio.wait_for(task, 2) is None
+    assert await asyncio.wait_for(task, SOON_S) is None
     async with execution_db() as db:
         run = await db.get(Run, run_id)
     assert run.status == "cancelled" and run.final_output == "partial"

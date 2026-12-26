@@ -12,6 +12,7 @@ import pytest
 from server import auth
 from server.db.models import ArslanMessage
 from server.services import pasted_images
+from tests.server.conftest import computing
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"synthetic"
 FILE = "20261201-101500-0a1b2c3d-shot.png"
@@ -342,15 +343,14 @@ def test_shown_never_sends_the_stored_path_as_a_name(uploads):
 def test_shown_never_parses_a_line_longer_than_any_stored_one(uploads):
     """A real stored line is under ~4.4 KB; one longer than `MAX_LINE` is never matched (so a crafted line can't make
     the line pattern's backtracking add up), and gets no id even when it would parse."""
-    import time
     base, _ = uploads
     long_name = "n" * pasted_images.MAX_LINE
     assert pasted_images.shown(_line(long_name, "conv1", FILE), [base / "conv1"]) == []
     assert pasted_images.shown(_line("shot.png", "conv1", FILE), [base / "conv1"])[0]["id"] == f"conv1/{FILE}"
     crafted = pasted_images.PICTURE_LINE + ", saved at / (image/a, " * 20_000
-    started = time.perf_counter()
-    assert pasted_images.shown("\n".join([crafted] * 5), [base / "conv1"]) == []
-    assert time.perf_counter() - started < 1.0
+    with computing() as took:
+        assert pasted_images.shown("\n".join([crafted] * 5), [base / "conv1"]) == []
+    assert took.seconds < 1.0
 
 
 async def test_rows_the_user_did_not_type_get_no_pictures(client, uploads):

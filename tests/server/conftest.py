@@ -1,8 +1,13 @@
 """Shared fixtures for server tests."""
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import gc
 import importlib
 import os
+import time
+import types
 
 # Belt to the root-conftest guard: disable secret auto-generation BEFORE the server.*
 # imports below build the frozen settings singleton (see tests/conftest.py for why).
@@ -24,6 +29,36 @@ from tests.server.portal_teardown import shared_portal
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
+
+#: The limit on something the user waits for: a Stop, an answer, a quit, a switch-off. It guards "late" as well as "never", so
+#: it stays below the product's own delays (5 s of `busy_timeout`, 7 s of `CANCEL_RECORD_WAIT_S`): one that got in the way
+#: passes under a longer one. A wait for "it has begun" guards "never" alone and can be as long as a busy machine needs.
+SOON_S = 4.0
+
+
+async def begun(what: Callable[[], object], name: str) -> None:
+    """Before a Stop: until what it stops has begun. A fixed sleep only guesses that, and on a busy machine the Stop then
+    comes before there is anything to stop."""
+    until = time.monotonic() + 30
+    while not what():
+        assert time.monotonic() < until, f"{name} never began"
+        await asyncio.sleep(0.01)
+
+
+@contextlib.contextmanager
+def computing(clock=time.thread_time):
+    """`with computing() as took: …`, then `took.seconds`: the processor time of that stretch, without Python's garbage
+    collector. A full collection reads every object the process holds, and a CI worker that has run thousands of tests holds
+    millions: with ten million kept, one collection in a stretch of 0.1 s took a second on a fast Mac."""
+    took, was_on = types.SimpleNamespace(seconds=None), gc.isenabled()
+    gc.disable()
+    began = clock()
+    try:
+        yield took
+    finally:
+        took.seconds = clock() - began
+        if was_on:
+            gc.enable()
 
 
 def _paths(settings) -> tuple:

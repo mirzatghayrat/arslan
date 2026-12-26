@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from server.services import command_sandbox, delete_to_trash as dt
+from tests.server.conftest import computing
 
 SHAPES = ["cd {X}", "{{ cd {X}; }}", "( cd {X} )", "while false; do cd {X}; done", "while true; do cd {X}; break; done",
           "for d in a; do cd {X}; done", "if false; then cd {X}; fi", "if true; then cd {X}; fi",
@@ -79,9 +80,33 @@ def test_a_where_a_cd_leaves_the_folder_matches_bash(tree, tmp_path):
 def test_b_nesting_never_raises_and_stays_in_budget(tree, opening, closing):
     _home, ws = tree
     for depth in (10, 600, 4000):
-        start = time.monotonic()
-        dt.reach(opening * depth + "rm -rf build" + closing * depth, ws)
-        assert time.monotonic() - start < dt._BUDGET_S + 1.0, depth
+        with computing() as took:
+            dt.reach(opening * depth + "rm -rf build" + closing * depth, ws)
+        assert took.seconds < dt._BUDGET_S + 1.0, depth
+
+
+@pytest.mark.parametrize("cut", [1, 2, 700])
+@pytest.mark.parametrize("opening,closing", [("{ ", "; }"), ("( ", " )"), ("if true; then ", "; fi"),
+                                             ("while false; do ", "; done")])
+def test_b_past_its_budget_the_reader_reads_nothing_more(tree, monkeypatch, opening, closing, cut):
+    """By a clock that stands still until its `cut`th look past the start, then is over the budget: that look is the last,
+    and at most one command was read for each look before it. No machine's speed is in it."""
+    _home, ws = tree
+    looks, read, real = [], [], dt._command
+
+    def clock():
+        looks.append(1)
+        return 0.0 if len(looks) <= cut else dt._BUDGET_S + 0.001
+
+    def command(*args):
+        read.append(1)
+        return real(*args)
+    monkeypatch.setattr(dt, "_command", command)
+    with monkeypatch.context() as stopped:
+        stopped.setattr(time, "monotonic", clock)
+        found = dt.reach(opening * 4000 + "rm -rf build" + closing * 4000, ws)
+    assert found == dt.Reach((), (), True)
+    assert len(looks) == cut + 1 and len(read) < cut
 
 
 def test_b_deep_substitutions_are_unsure_past_the_depth_bound(tree):

@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from server.services import capability_sandbox, command_sandbox, run_later, run_temp, terminal_exec
+from tests.server.conftest import begun
 
 STAND_IN = "zz-stand-in-word"
 
@@ -126,12 +127,10 @@ async def test_the_file_is_gone_after_a_time_limit(fake_exec, late_reap, tmp_pat
 async def test_the_file_is_gone_after_a_cancel(fake_exec, late_reap, tmp_path):
     """The same after a cancel: the cancel waits for the reap (`terminal_exec._reap_then_cancel`), and then the run's
     temp folder goes."""
+    started = []
+    terminal_exec.ON_SPAWN.set(lambda pid, *_how: started.append(pid))      # this test's own context
     task = asyncio.ensure_future(_run(_work(tmp_path), "sleep 30"))
-    for _ in range(200):
-        if fake_exec:
-            break
-        await asyncio.sleep(0.02)
-    await asyncio.sleep(0.2)                       # started
+    await begun(lambda: started, "the command")
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

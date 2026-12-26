@@ -746,8 +746,9 @@ def track_turn(conversation_id: str | None = None) -> contextvars.Token:
     seen = bool(run and run["seen"])
     if seen:
         _note_outside(conversation_id, "\n".join(run["texts"]))
-    return _EXTERNAL.set({"seen": seen, "by": run["by"] if seen else 0, "off_list": _PUT_IN.get(),
-                          "conversation": conversation_id})
+    return _EXTERNAL.set({"seen": seen, "by": run["by"] if seen else 0, "off_list": _PUT_IN.get() is not None,
+                          "conversation": conversation_id,
+                          "others": seen or _PUT_IN.get() == "others"})       # `others_in_view`
 
 
 @contextlib.contextmanager
@@ -782,12 +783,13 @@ def end_turn(token: contextvars.Token) -> bool:
     return seen
 
 
-def mark_external(text: str | None = None, *, by: int = TOOK_IN) -> None:
+def mark_external(text: str | None = None, *, by: int = TOOK_IN, stored: bool = False) -> None:
     """This turn read outside content. NET-a: `text`, that content where the caller has it, names sites its
     conversation records as seen in outside content (net_policy)."""
     holder = _EXTERNAL.get()
     if holder is not None:
         holder["seen"], holder["by"] = True, max(holder["by"], by)
+        holder["others"] = holder["others"] or not stored
         _note_outside(holder.get("conversation"), text)
 
 
@@ -803,7 +805,9 @@ def note_result(tool_key: str, args: dict | None, result: dict, text: str) -> No
     """A tool's result as the model is shown it (`text`), by its two rules: it marks the turn (`marks_turn`), and the
     sites it names are recorded as named by outside content, mark or no mark, unless it is Arslan's own words."""
     if marks_turn(tool_key, args, result):
-        mark_external(text)
+        # recall says itself whose what it showed is. For most tools the tool loop says the same again (`mark_off_the_list`),
+        # but not for one on INB2's list, and any tool's result may say that it holds outside content.
+        mark_external(text, stored=tool_key == "recall")
     elif kind(tool_key, args, result) != "own":
         note_sites(text)
 
@@ -817,21 +821,21 @@ def note_sites(text: str) -> None:
 
 
 # ── v0.1.64 INB2 (#475 F2): the user's allowlist for "about you" memory ─────────────────────────
-# An "about you" memory Arslan writes takes effect directly only in a clean conversation, and the user
-# decided (2026-10-29) that clean is an allowlist: nothing attached, nothing from off the list put into a turn
+# What a run took in is recorded (`runs.read_outside`), and a side chat branched from one that took in more than the
+# user's allowlist names (2026-10-29) starts as having read outside content. On the list: nothing attached, nothing from off the list put into a turn
 # (project knowledge, the project card, a note or practice in view that came from a run off it: #475 H1/H2),
 # and only the tools below called. Any other call counts, whether or not it ran and whatever it returned,
-# run_command included (it can read a file), and so does everything the mark above counts. Only INB2 reads
-# this (memory_tools_v2._about_you, `runs.read_outside`); lessons and Arslan's own notes keep the mark above.
+# run_command included (it can read a file), and so does everything the mark above counts. Lessons and
+# Arslan's own notes go by the mark above.
 KNOWN_LOCAL_TOOLS = frozenset({"remember", "memory_note", "update_plan", "ask_user_choice"})
-_PUT_IN: contextvars.ContextVar[bool] = contextvars.ContextVar("off_list_put_in", default=False)
+_PUT_IN: contextvars.ContextVar[str | None] = contextvars.ContextVar("off_list_put_in", default=None)
 
 
 @contextlib.contextmanager
-def off_list_in(injected: bool):
+def off_list_in(injected: bool, *, notes: bool = False):
     """Every turn started inside had material off the list put into its context when `injected`: project
     knowledge (#475 F2), the project card (H2), or a note in view that came from a run off the list (H1)."""
-    token = _PUT_IN.set(_PUT_IN.get() or bool(injected))
+    token = _PUT_IN.set("others" if injected or _PUT_IN.get() == "others" else "notes" if notes else _PUT_IN.get())
     try:
         yield
     finally:
@@ -845,10 +849,28 @@ def known_local_call(tool_key: str, result: dict) -> bool:
     return tool_key in KNOWN_LOCAL_TOOLS and not (tool_key == "memory_note" and result.get("entries"))
 
 
-def mark_off_the_list() -> None:
+def mark_off_the_list(*, stored: bool = False) -> None:
+    """`stored`: what came in is notes or practices shown again (`others_in_view`)."""
     holder = _EXTERNAL.get()
     if holder is not None:
         holder["off_list"] = True
+        holder["others"] = holder["others"] or not stored
+
+
+def mark_others() -> None:
+    """A text of others came in with something `stored`; the turn's marks stay as they are."""
+    holder = _EXTERNAL.get()
+    if holder is not None:
+        holder["others"] = True
+
+
+def others_in_view() -> bool:
+    """v0.1.69: whether the turn, or an earlier one of its run, took in a text that is neither the user's typed words nor on
+    INB2's list, for whose words a note holds (`MemoryRepository.others_in_view`). As `known_local`, but a note or practice
+    shown again goes by its own origin: only one made with others' text counts. Outside a turn, yes."""
+    from server.orchestrator import run_trace
+    holder = _EXTERNAL.get()
+    return holder is None or holder["others"] or run_trace.outside() is True
 
 
 def known_local() -> bool:
@@ -951,6 +973,13 @@ def turn_so_far():
     now); outside a turn, yes. S64-0: a background job asks when it gets its slot."""
     holder = _EXTERNAL.get()
     return (lambda: True) if holder is None else (lambda: bool(holder["seen"]))
+
+
+def turn_notes() -> dict:
+    """What this turn keeps for its own length (its holder), for a caller with something to remember for the turn;
+    outside a turn, an empty one of the caller's own."""
+    holder = _EXTERNAL.get()
+    return {} if holder is None else holder
 
 
 def external_seen() -> bool:

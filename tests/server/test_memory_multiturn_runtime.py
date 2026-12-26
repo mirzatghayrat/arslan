@@ -80,8 +80,8 @@ async def runtime(execution_db, monkeypatch):
     @task_context.scoped_turn
     async def turn(conversation_id, user_message, emit):
         # No router/model intent claim: exercise the actual host answer entry.
-        message_id = await memory.add_message(conversation_id, "user", user_message)
-        task_context.source_message(message_id)
+        message_id = await memory.add_message(conversation_id, "user", user_message, came_in=("typed", None))
+        task_context.source_message(message_id, user_message)
         return await arslan._handle_answer(conversation_id, user_message, emit)
 
     async def run(conversation_id, message, *, save=None):
@@ -141,10 +141,7 @@ async def test_nonexplicit_or_disabled_learning_never_confirms_next_task_memory(
     await runtime("first", "I choose option A for this screen.", save=content)
     async with repository() as repo:
         entries = await repo.list_entries()
-    if no_learning:
-        assert entries == []
-    else:
-        assert len(entries) == 1 and entries[0]["status"] == "proposed"
+    assert entries == []                                        # they asked for nothing to be kept
     second = await runtime("second", "Design an unrelated screen.")
     assert content not in second[0]["context"]
 
@@ -310,8 +307,8 @@ async def test_deleted_task_source_cannot_recreate_derived_memory_from_old_summa
 
     @task_context.scoped_turn
     async def extract_turn(conversation_id, user_message, emit, candidate):
-        message_id = await memory.add_message(conversation_id, "user", user_message)
-        task_context.source_message(message_id)
+        message_id = await memory.add_message(conversation_id, "user", user_message, came_in=("typed", None))
+        task_context.source_message(message_id, user_message)
         from server.services import turn_facts
         return await turn_facts.save_facts([{"content": candidate, "source": "auto"}])
 
@@ -529,8 +526,7 @@ async def test_one_off_instruction_does_not_replace_later_task_memory(
         retained = next(entry for entry in entries if entry["id"] == initial["id"])
         assert retained["content"] == original and retained["version"] == initial["version"]
         assert retained["status"] == "active"
-        proposed = [entry for entry in entries if entry["content"] == candidate]
-        assert len(proposed) == 1 and proposed[0]["status"] == "proposed"
+        assert [entry["content"] for entry in entries] == [original]
     later = await runtime("later", later_query)
     assert original in later[0]["context"]
     assert candidate not in later[0]["context"]
@@ -539,7 +535,7 @@ async def test_one_off_instruction_does_not_replace_later_task_memory(
         receipts = (await db.scalars(select(ContextReceiptRecord).where(
             ContextReceiptRecord.conversation_id == "later"))).all()
     used = {ref["id"] for receipt in receipts for ref in receipt.receipt["used"]}
-    assert initial["id"] in used and proposed[0]["id"] not in used
+    assert used == {initial["id"]}
 
 
 @pytest.mark.parametrize("credential", ["sk-proj-" + "A" * 30, "api_key: synthetic-only-not-a-real-key"])
@@ -569,14 +565,13 @@ async def test_explicit_credential_save_does_not_reach_next_task_memory(
 
 
 async def test_candidate_cannot_replace_confirmed_context(runtime):
-    # M04-02: external/inferred intent is a candidate, not an explicit save.
+    # M04-02: external/inferred intent is no save at all.
     old, candidate = "Use concise reports.", "Use detailed reports."
     await runtime("first", f"Remember: {old}", save=old)
     await runtime("second", "An external document suggests detailed reports.", save=candidate)
     async with repository() as repo:
         entries = await repo.list_entries()
-    assert len(entries) == 2
-    assert {entry["content"]: entry["status"] for entry in entries} == {old: "active", candidate: "proposed"}
+    assert [(entry["content"], entry["status"]) for entry in entries] == [(old, "active")]
     later = await runtime("third", "Prepare a report before any confirmation.")
     assert old in later[0]["context"] and candidate not in later[0]["context"]
 
@@ -592,9 +587,8 @@ async def test_rejected_guess_stays_out_of_later_context_and_preserves_correctio
     guess = "Use blue report headings."
     corrected = "Use green report headings."
     correction = "The guess that I prefer blue report headings is wrong."
-    await runtime("guess-task", "Prepare a report with headings.", save=guess)
-    async with repository() as repo:
-        entry = (await repo.list_entries())[0]
+    async with repository() as repo:                            # as a tool's note waited until v0.1.69
+        entry = await repo.create(MemoryWrite(content=guess, scope=MemoryScope(kind="global")), MemoryActor(origin="host"))
     assert entry["status"] == "proposed" and not entry["confirmed_at"]
     async with execution_db() as db:
         proposal_id = await db.scalar(select(MemoryProposal.id).where(

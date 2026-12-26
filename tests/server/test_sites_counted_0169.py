@@ -16,6 +16,7 @@ from server.db.models import Run, RunStep
 from server.orchestrator import run_trace
 from server.services import background_tasks, net_policy, run_redact, run_registry, terminal_exec
 from server.services.run_recorder import RUN_RAW_CAP
+from tests.server.conftest import begun
 from tests.server.test_background_tasks_1266 import CONV, _ended, wired  # noqa: F401 — a fixture
 from tests.server.test_slow_commands import Model, quick, through_the_proxy, turn  # noqa: F401 — fixtures
 from tests.server.test_slow_commands_reply import frames, reply  # noqa: F401 — a fixture
@@ -93,11 +94,20 @@ async def test_one_that_ended_while_its_turn_went_on_has_its_last_sites(frames, 
 async def test_a_command_stopped_with_its_turn_keeps_what_it_reached(frames, through_the_proxy, monkeypatch):  # noqa: F811
     through_the_proxy.reaches = True
 
+    stopping = []
+
+    async def once_it_runs(run_id):
+        try:                                            # its record is there and its process has started
+            await begun(lambda: through_the_proxy and background_tasks._in_call, "the command")
+        finally:
+            run_registry.cancel(run_id)
+
     async def stop(_request):
-        asyncio.get_running_loop().call_later(1.5, run_registry.cancel, run_registry.active_for(CONV)[0])
+        stopping.append(asyncio.create_task(once_it_runs(run_registry.active_for(CONV)[0])))
         return [("run_command", {"command": "sleep 60"})]
-    monkeypatch.setattr(terminal_exec, "WAIT_S", 20)
+    monkeypatch.setattr(terminal_exec, "WAIT_S", 60)    # handed back later than the wait above gives up
     await reply(Model(stop))
+    await stopping[0]
     assert await reached() == [["pkg.example"]]
 
 

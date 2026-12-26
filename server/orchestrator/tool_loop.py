@@ -231,8 +231,8 @@ def _record_tool_result(tool_key, args, result, emit, tool_trace, assistant_cont
     # a screenshot goes to the model with this result and nowhere else.
     traced["sent"] = framed
     _untrusted.note_result(tool_key, args, result, raw_payload)
-    if not _untrusted.known_local_call(tool_key, result):
-        _untrusted.mark_off_the_list()       # INB2 (#475 F2): any call off the user's allowlist, run or not
+    if not _untrusted.known_local_call(tool_key, result):       # INB2 (#475 F2): any call off the user's allowlist, run or not
+        _untrusted.mark_off_the_list(stored=tool_key in ("recall", "memory_note"))      # these say what they showed
     # PB-3 degrade hint. Placement is deliberate: `framed` ends with its frame's close, so the
     # hint sits AFTER the data frame — it is OUR trusted framing (like the
     # "TOOL RESULT for X" header and the "Use this to continue" trailer), never inside
@@ -1085,13 +1085,14 @@ def _learn_after(request: TurnRequest, state: TurnState, result: dict) -> None:
     turn recalled, then any detour worth keeping (lessons.after_turn)."""
     if not _host_turn(request.caller, request.progress_lane):
         return
+    from server.orchestrator import untrusted as _untrusted
     from server.services import lessons, personal_context
     ctx = personal_context.current()
     lessons.note_turn(request.conversation_id, list(state.tool_trace))
     lessons.later(lessons.after_turn(
         conversation_id=request.conversation_id, user_request=(ctx.query if ctx else "") or "",
         trace=list(state.tool_trace), external_seen=bool(result.get("external_seen")),
-        recalled=list(state.recalled_lessons),
+        others=_untrusted.others_in_view(), recalled=list(state.recalled_lessons),
         ok=bool(result.get("final")) and not result.get("stop_reason"), emit=request.emit))
 
 
@@ -1241,7 +1242,7 @@ async def _open_turn(request: TurnRequest, state: TurnState) -> dict | None:
         lesson_notes = lessons.status_lines(recalled)
         if not all(item["users"] for item in recalled):
             from server.orchestrator import untrusted as _untrusted
-            _untrusted.mark_off_the_list()   # #475 H1: a practice in view that came from a run off the list
+            _untrusted.mark_off_the_list(stored=True)    # #475 H1: a practice in view that came from a run off the list
         state.recalled_lessons = recalled
     research_source_feedback: list = []
     # PB-3 (条件2): consecutive-failure counts per mcp_* tool key. These are LOCALS of this

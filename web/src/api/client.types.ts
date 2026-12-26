@@ -676,6 +676,12 @@ export interface RememberedFact {
   sensitive: boolean;
   entryId?: string | null;
   version?: number | null;
+  /** It took an older note's place: Undo puts that one back. */
+  replaced?: boolean;
+  /** They asked for it, but no conversation has it in view by itself: the line says how it gets there. */
+  outOfView?: boolean;
+  /** They asked to take it out of what every conversation sees: said of it instead of "Remembered". */
+  takenOut?: boolean;
   /** "active" took effect (undoable); "proposed" waits for the user in Memory. */
   status: "active" | "proposed";
   /** INB2: a waiting one names its proposal and why it waits (sensitive, external_seen, not_present or
@@ -1023,7 +1029,7 @@ export type ArslanServerMessage =
       name: string; tools: number; stage?: string; code?: string; detail?: string }
   | ({ type: "propose_action"; call_id: string; kind: ActionKind | (string & {}); target: string;
       detail: string; background?: boolean } & CardV2Fields)
-  | { type: "fact_saved"; content: string; sensitive: boolean; entry_id?: string | null; version?: number | null; reply_message_id?: number }
+  | { type: "fact_saved"; content: string; sensitive: boolean; entry_id?: string | null; version?: number | null; reply_message_id?: number; replaced?: boolean; out_of_view?: boolean; taken_out?: boolean }
   | { type: "memory_proposed"; content: string; sensitive: boolean; entry_id?: string | null; version?: number | null; reply_message_id?: number;
       proposal_id?: number | null; reason?: string | null; waits_because?: string | null }
   | { type: "plan_proposed"; project_id: string; proposal_id: string; diff: import("./projects").PlanDiffLine[]; reason: string; cleared: number }

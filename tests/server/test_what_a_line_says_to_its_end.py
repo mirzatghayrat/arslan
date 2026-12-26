@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from server.services import card_purpose, shell_copy, shell_grammar, terminal_policy as tp
+from tests.server.conftest import computing
 
 EVERY_START = shell_copy.every_start
 
@@ -170,9 +171,9 @@ def test_a_line_that_closes_is_read_without_that():
 
 @pytest.mark.parametrize("unit", NEVER_CLOSED)
 def test_a_long_text_of_brackets_that_never_close_is_read_fast(unit):
-    start = time.process_time()
-    assert tp.UNREADABLE in tp.ask_rules(("./x `a`; " + unit * tp.MAX_COMMAND_CHARS)[:tp.MAX_COMMAND_CHARS])
-    assert time.process_time() - start < 2
+    with computing(time.process_time) as took:
+        assert tp.UNREADABLE in tp.ask_rules(("./x `a`; " + unit * tp.MAX_COMMAND_CHARS)[:tp.MAX_COMMAND_CHARS])
+    assert took.seconds < 2
 
 
 @pytest.mark.parametrize("line", ["cat > f.md <<'E'\nit isn't (always) git push\n1) git push\nE\n./build.sh", "./build.sh; echo 'a) git push'; case $x in 1) ls;; esac",

@@ -43,6 +43,19 @@ describe("Settings > Sandbox > Sites", () => {
     expect(screen.getAllByTestId("allowed-site")).toHaveLength(1);
   });
 
+  it("v0.1.69: says beside a site what the user should know of it, listed or remembered, at any port", async () => {
+    request.mockImplementation(async (path: string) => {
+      if (path === "/settings") return { sandbox_allowed_sites: JSON.stringify(["example.com", "storage.googleapis.com:8443"]) };
+      if (path === "/permissions/rules") return [{ kind: "network", target: "network:proxy.golang.org" }];
+      return { devices: [] };
+    });
+    render(<SandboxNetworkPanel systemCertificates={false} />);
+    await screen.findByTestId("remembered-site");
+    expect(screen.getAllByTestId("site-known-for").map((note) => [note.parentElement?.textContent, note.textContent])).toEqual([
+      [expect.stringContaining("storage.googleapis.com:8443"), "sandboxNet.siteAnybody"],
+      [expect.stringContaining("proxy.golang.org"), "sandboxNet.siteRelay"]]);
+  });
+
   it("shows no remembered sites when there are none or the rules can't be read", async () => {
     serve(["example.com"]);
     render(<SandboxNetworkPanel systemCertificates={false} />);

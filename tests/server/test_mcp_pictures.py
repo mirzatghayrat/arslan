@@ -20,6 +20,7 @@ from arslan.llm.providers.openai_provider import OpenAIProvider
 from server.orchestrator import model_call as mc
 from server.orchestrator import tool_loop, turn_replay, untrusted
 from server.services import net_policy
+from tests.server.conftest import computing
 from tests.server.test_mcp_executor import _a_yes_to_every_card, maker  # noqa: F401
 from tests.server.test_screenshot_ocr_tier2 import Adapter, REFUSAL, faked  # noqa: F401
 
@@ -525,13 +526,12 @@ async def test_only_an_mcp_result_gets_that_line():
 
 
 def test_hostile_text_is_matched_cheaply():
-    import time
 
     from server.mcp import pictures
-    start = time.monotonic()
-    for text_ in ("[screenshot " * 500, "saved " * 1000, "[" * 6000, "[image](" * 750, "saved .png" + "g" * 6000):
-        pictures.says_saved(text_)
-    assert time.monotonic() - start < 2
+    with computing() as took:
+        for text_ in ("[screenshot " * 500, "saved " * 1000, "[" * 6000, "[image](" * 750, "saved .png" + "g" * 6000):
+            pictures.says_saved(text_)
+    assert took.seconds < 2
 
 
 # ── #1393: a picture shrunk until it can't be read says so ───────────────────────────────────────────────────────────

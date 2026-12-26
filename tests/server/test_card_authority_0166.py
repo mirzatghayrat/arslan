@@ -9,13 +9,13 @@ userinfo it pinned is gone here too. Stand-in values only (`zz-user:FAKE`, examp
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 
 import pytest
 
 from server.services import card_purpose
 from server.ws import protocol
+from tests.server.conftest import computing
 from tests.server.test_hr3_card_credentials import FORMS, LANGS, LINE, _no_userinfo
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -109,9 +109,9 @@ def test_over_hiding_is_the_cost_and_is_pinned(text, shown):
 ])
 def test_long_texts_read_in_linear_time(text):
     """No regex search for a scheme (quadratic on a run of letters): `://` is found and read back."""
-    start = time.perf_counter()
-    card_purpose.shown_words(text)
-    assert time.perf_counter() - start < 0.5
+    with computing() as took:
+        card_purpose.shown_words(text)
+    assert took.seconds < 0.5
 
 
 #: Arguments whose record a scrub made name a host the command never contacts (after #1042, on e99f03612): an MCP

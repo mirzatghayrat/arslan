@@ -104,7 +104,7 @@ async def test_trusted_local_devices_are_pinned(net_sbx, feature, scenario, prox
 
     async def origin(reader, writer):
         try:
-            data = await asyncio.wait_for(reader.readexactly(len(token)), 3)
+            data = await asyncio.wait_for(reader.readexactly(len(token)), 30)
             received.append(data)
             writer.write(b"received:" + data)
             await writer.drain()

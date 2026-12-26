@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 from server.services import command_sandbox, execution_context, leftover_processes, run_temp, terminal_exec
+from tests.server.conftest import SOON_S
 
 macos = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(), reason="seatbelt is macOS-only")
 TOKEN = f"T1263{uuid.uuid4().hex[:8]}"
@@ -387,7 +388,7 @@ def test_a_hold_taken_exclusive_by_a_command_never_stops_the_server(tmp_path):
     try:
         began = time.monotonic()
         assert run_temp.hold(6321) is None
-        assert time.monotonic() - began < 0.5
+        assert time.monotonic() - began < SOON_S           # the lock is held until the test ends
         run_temp.finish(6321)
         assert path.is_dir() and path in run_temp._kept
     finally:

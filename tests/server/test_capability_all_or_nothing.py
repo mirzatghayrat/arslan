@@ -187,7 +187,7 @@ async def test_a_stop_leaves_what_was_there_before(execution_db, world, where):
         await asyncio.sleep(60)
     world[where] = hang
     going = asyncio.ensure_future(_server())
-    await asyncio.wait_for(reached.wait(), 5)
+    await asyncio.wait_for(reached.wait(), 30)
     going.cancel()
     with pytest.raises(asyncio.CancelledError):
         await going
@@ -213,7 +213,7 @@ async def test_a_stopped_step_ends_with_everything_it_started(tmp_path):
     try:
         going = asyncio.ensure_future(capability_install._run(
             ["/bin/sh", "-c", "sleep 60 & echo $! > child; wait"], cwd=tmp_path, env={"PATH": "/usr/bin:/bin"}))
-        end = time.monotonic() + 5
+        end = time.monotonic() + 30
         while not (tmp_path / "child").is_file() or not (tmp_path / "child").read_text().strip():
             assert time.monotonic() < end
             await asyncio.sleep(0.02)

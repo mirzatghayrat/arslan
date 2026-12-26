@@ -376,14 +376,16 @@ async def test_pause_resume_404(client):
 async def test_fire_now_dispatches_supervised_fire(client, monkeypatch):
     tid = await _seed_task()
     fired: list[int] = []
+    ran = asyncio.Event()
 
     async def fake_fire(task):
         fired.append(task.id)
+        ran.set()
 
     monkeypatch.setattr(scheduler, "_fire", fake_fire)
     r = await client.post(f"/api/v1/scheduled-tasks/{tid}/fire-now", headers=AUTH)
     assert r.status_code == 202
-    await asyncio.sleep(0.01)                 # let the supervised task run
+    await asyncio.wait_for(ran.wait(), 30)    # the supervised task runs
     assert fired == [tid]
 
 

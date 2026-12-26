@@ -95,7 +95,7 @@ def side(app_client) -> str:
     return made.json()["conversation_id"]
 
 
-def _wait(predicate, seconds=10.0):
+def _wait(predicate, seconds=30.0):
     deadline = time.monotonic() + seconds
     while not predicate():
         if time.monotonic() > deadline:

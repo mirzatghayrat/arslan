@@ -26,6 +26,8 @@ from server.orchestrator.turn_state import ToolTurn
 from server.services import (capability_sandbox, command_sandbox, permissions, run_later, settings_service,
                              terminal_exec)
 
+from tests.server.conftest import computing
+
 STAND_IN = "zz-stand-in-word"
 
 #: The names' regexes, one deny line per family in run_later.FAMILIES' order. Every profile writes each regex
@@ -558,18 +560,16 @@ def test_the_held_byte_cap_bounds_deep_long_paths(tmp_path):
 
 def test_holding_many_folders_and_the_folders_above_them_is_linear(tmp_path):
     """#813 review 7: `held_ancestors` judged membership against a list, quadratic in the folders held. 1,000
-    repositories (3,000 held folders, uncapped walk) now take about 0.2 s alone; the list took 6 to 8 s. The bound is
-    generous for a loaded parallel run."""
-    import time
+    repositories (3,000 held folders, uncapped walk) take about 0.2 s of the processor's time, and with the list 1.5 s on a
+    fast Mac."""
     ws = _repositories(tmp_path / "ws", 1000)
     walk = run_later.held_folders([ws], max_held=10**6, max_held_bytes=10**9)
-    started = time.perf_counter()
-    held = command_sandbox.held_ancestors([ws], [], kept=walk.folders)
-    took = time.perf_counter() - started
-    print(f"\nHR-1 review 7: 3,000 held folders, hold {took:.3f} s")
+    with computing() as took:
+        held = command_sandbox.held_ancestors([ws], [], kept=walk.folders)
+    print(f"\nHR-1 review 7: 3,000 held folders, hold {took.seconds:.3f} s")
     assert walk.complete and len(walk.folders) == 3000
     assert len(held) == len(set(held)) == 1 + 1 + 4000                      # ws, fixtures, each r, .git, hooks, .vscode
-    assert took < 2.0
+    assert took.seconds < 1.0
 
 
 def test_a_folder_the_walk_cannot_list_ends_it_incomplete(tmp_path):

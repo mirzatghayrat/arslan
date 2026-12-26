@@ -4,13 +4,13 @@
   "checker_revision": 2,
   "previous_checker_sha256": "1519d15c499b8b541153bd04cbc1ef4a6bf61e47066c117f5abf6d6158fa1d46",
   "checker_change": "CSV extracted representation now has logical-record locators. Reconstruct and compare every cell with unchanged input before checking the same totals and missing rows. No live acceptance or source inputs changed; old paid evidence stays immutable.",
-  "binding_revision": 8,
-  "previous_binding_sha256": "66fda8bd6acbd5f84db8bcaae415d2736933ba445885a16f12e35683ed83ae98",
-  "binding_change": "The two memory switches of a single conversation went with their columns (#1378, migration 0115). The two memory tests no longer set them on the conversation, and the restore test in test_task_repository.py checks the task's own switch for sensitive memory instead of the one for cloud models. Inputs, scenarios and the other assertions are unchanged; old paid evidence stays immutable.",
+  "binding_revision": 9,
+  "previous_binding_sha256": "95e904772d7bc17ae45a6cd4b77929cd33e869a0951368bc115e9ac0dc869814",
+  "binding_change": "A tool stores nothing about the user that they didn't ask for in words they typed (v0.1.69): the not-asked cases, M04-02 among them, now find no candidate where one waited, and the rejected guess is stored as a waiting one directly. The turns say that their messages were typed. Inputs, scenarios and the other assertions are unchanged; old paid evidence stays immutable.",
   "sha256": {
     "evals/companion/stage2-inputs.json": "4b7b44a802a0f8ebf67cda81852756ca5f703d7cada3841897728736e390fff3",
     "tests/server/test_stage2_inputs.py": "9a2302ee03c64d5a80eb61ddf245a0fab7ee0eb980c5bb1182eec0ac49822f8e",
-    "tests/server/test_memory_multiturn_runtime.py": "06e0b888fb4dfc79b13623a0fad02a93f32c5f82906dfe5a24eabbe8d3983945",
+    "tests/server/test_memory_multiturn_runtime.py": "a81bdd8dc5388c12b9e151d51db0d4c4d3bce0cba43d699984841fd6706fbfc8",
     "tests/server/test_task_repository.py": "2744b0813ca2105a4ad274e6910d0ff651351e254ad633765f032e8c2f42ae5c",
     "web/src/__tests__/stage2-input-retention.test.tsx": "2773d7702febead228a771d83b4651f8c0d110e45a3587181d6e82a15a4ad574"
   }

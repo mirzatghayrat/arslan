@@ -92,9 +92,10 @@ class ArslanMessage(Base):
     source = Column(String(20), nullable=True)
     # 0114: how a message of the user's came in, as its client reported it (ws/protocol.came_in): "typed", "pasted",
     # "spoken", or "mixed" (his words around text that was pasted or that the app put there). NULL: not known (older
-    # rows, clients that don't say, text that isn't the user's), and every reader treats that as pasted. It is about
-    # the text he sent; `content` starts with that text, and only the names of pictures sent along follow it (a file's
-    # text isn't stored).
+    # rows, clients that don't say, text that isn't the user's): counts as pasted for a note or a project's progress; a
+    # site it names outside a quoted line still counts as the user's (`whose_words`, net_policy). It is about the text
+    # he sent; `content` starts with that text, and only the names of pictures sent along follow it (a file's text isn't
+    # stored).
     came_in = Column(String(10), nullable=True)
     # 0114: with "mixed", where the text that isn't his is: [[start, end], ...] as JSON, in characters (code points) of
     # that text. None there: not known where. All of what he sent, when pictures' lines follow it: "pasted", or not known where.

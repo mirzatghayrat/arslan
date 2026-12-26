@@ -18,6 +18,7 @@ import pytest
 from server.db.models import ConversationContext
 from server.orchestrator import memory, untrusted
 from server.services import card_purpose, net_policy, permission_store, permissions, sandbox_proxy, sub_sessions
+from tests.server.conftest import computing
 from tests.server.test_net_a_gate import _Asker, _dispatch, _Exec
 from tests.server.test_whose_words import mixed
 
@@ -270,9 +271,9 @@ async def test_thousands_of_quoted_lines_against_thousands_of_replies_hold_nothi
         async with execution_db() as db:
             replies = await net_policy._quotable(db, CONV)
         read.clear()
-        start = process_time()
-        assert net_policy._pointers(asked, replies) == {}, conversation
-        assert process_time() - start < 3, conversation                       # 0.1 s here; 25 s and more without a bound
+        with computing(process_time) as took:
+            assert net_policy._pointers(asked, replies) == {}, conversation
+        assert took.seconds < 3, conversation                       # 0.1 s here; 25 s and more without a bound
         assert len(read) < 200 and len(set(read)) == len(read), conversation  # a reply's sites are read once, and few are
     read.clear()
     net_policy._pointers([(5000, f"> no.te{'.' * n}", {"no.te"}) for n in range(8)], replies[1:4])
@@ -454,12 +455,21 @@ def _run(asks=True, conversation=CONV):
 
 
 async def test_the_proxy_refuses_it_until_the_card_is_answered(execution_db):
+    await _sent("Take it from else.example", TYPED)                  # a site nobody named asks too (v0.1.69)
     await _sent(PAGE)
     run = _run()
     assert not await net_policy.admits(run, SITE) and await net_policy.admits(run, "else.example")
     assert (run.refused, run.pasted) == ([SITE], {SITE})
     await _allow()
     assert await net_policy.admits(_run(), SITE) and not await net_policy.admits(_run(asks=False), SITE)      # S1
+
+
+@pytest.fixture
+def _asks_again(monkeypatch):
+    """A no stands for the rest of its conversation (v0.1.69, `net_policy._still_to_ask`); here each card is read alone."""
+    async def none(conversation_id):
+        return set()
+    monkeypatch.setattr(net_policy, "_said_no", none)
 
 
 SAYS = "This site is in text you pasted or brought back, not in words you typed."
@@ -501,7 +511,7 @@ async def test_it_marks_neither_the_turn_nor_the_conversation(execution_db):
         untrusted.end_turn(seen)
 
 
-async def test_the_card_after_a_run_says_it_too_and_one_read_in_outside_content_stays_that(execution_db):
+async def test_the_card_after_a_run_says_it_too_and_one_read_in_outside_content_stays_that(execution_db, _asks_again):
     await _sent(PAGE)
     asker = _Asker(approve=False)
     with permissions.asking_with(asker):
@@ -515,7 +525,7 @@ async def test_the_card_after_a_run_says_it_too_and_one_read_in_outside_content_
 
 
 @pytest.mark.parametrize("kind", [None, sub_sessions.SUB])
-async def test_a_card_for_a_pasted_site_does_not_come_by_the_mark(execution_db, kind):
+async def test_a_card_for_a_pasted_site_does_not_come_by_the_mark(execution_db, _asks_again, kind):
     """The ledger's record: it asks without the mark too, also where a page named the site as well."""
     from tests.server.test_card_by_the_mark_0169 import _clean, _read_a_page, _rows
     await _child(kind, "c1")
@@ -523,19 +533,19 @@ async def test_a_card_for_a_pasted_site_does_not_come_by_the_mark(execution_db, 
     for where in (_clean, _read_a_page)[:1 if kind else 2]:
         with where(), permissions.asking_with(_Asker(approve=False)):
             for url in (f"https://{SITE}/in", f"http://{ADDRESS}/"):
-                assert await net_policy.preflight(f"curl -s {url}", "c1") != {}
+                assert await net_policy.preflight(f"echo {url}", "c1") != {}      # one it goes to asks with no mark
     with _clean(), permissions.asking_with(_Asker(approve=False)):
         untrusted.mark_external("see https://else.example/")               # a page that names another site
-        assert await net_policy.preflight(f"curl -s https://{SITE}/in", "c1") != {}
+        assert await net_policy.preflight(f"echo https://{SITE}/in", "c1") != {}
     rows = await _rows(execution_db)
     assert rows == [False] * (3 if kind else 5)
     with _read_a_page(), permissions.asking_with(_Asker(approve=False)):
-        await net_policy.preflight("curl -s http://8.8.8.8/", "c1")
+        await net_policy.preflight("echo http://8.8.8.8/", "c1")
     assert await _rows(execution_db) == [*rows, True]
 
 
 @pytest.mark.parametrize("known", [True, False])
-async def test_the_card_and_the_note_give_one_reason_for_a_pasted_address(execution_db, known):
+async def test_the_card_and_the_note_give_one_reason_for_a_pasted_address(execution_db, _asks_again, known):
     """Where the turn isn't known, it counts as having read outside content (`external_seen`): that is the reason, in both."""
     await _sent(PAGE)
     asker = _Asker(approve=False)
@@ -580,7 +590,9 @@ def test_every_language_has_the_sentence():
 
 
 async def test_the_note_of_a_refused_run_says_which_was_pasted(tmp_path):
-    from server.services import terminal_exec
+    from server.services import terminal_exec, tool_outputs
+    net_policy.note_outside(CONV, "see read.example")
+    tool_outputs.conversation.set(CONV)
     run = _run()
     run.refused, run.pasted = [SITE, "read.example"], {SITE}
     note = json.dumps(await terminal_exec._execute(
@@ -601,6 +613,7 @@ async def _child(kind=sub_sessions.SUB, name=KID, parent=CONV):
 
 @pytest.mark.parametrize("kind", [sub_sessions.SUB, sub_sessions.SIDE])
 async def test_what_the_parent_would_refuse_now_is_refused_below_it_and_no_more(execution_db, kind):
+    await _child(None, CONV, None)                                       # as `create_child` keeps a parent
     await _child(kind)
     await _child(kind, "sub-2", KID)
     assert await _judge(conversation=KID) == "unknown"
@@ -611,11 +624,12 @@ async def test_what_the_parent_would_refuse_now_is_refused_below_it_and_no_more(
     assert not await net_policy.admits(_run(conversation=KID), SITE)
     await _allow()
     assert await _judge(conversation=KID) == await _judge(conversation="sub-2") == "unknown"     # allowed there
-    assert await net_policy.admits(_run(conversation=KID), SITE)
+    assert not await net_policy.admits(_run(conversation=KID), SITE)          # and it asks here once (v0.1.69)
     assert not await net_policy.admits(_run(asks=False, conversation=KID), SITE)                  # S1: no grant counts
     assert (await net_policy.preflight(f"curl -s https://{SITE}/in", KID))["hosts"] == [SITE]     # nor before the run
     await _sent(f"Use {ADDRESS}", TYPED)
-    assert await _judge(ADDRESS, KID) == "unknown"                                               # named there
+    # what he typed there counts in a sub-session as it does there; a side chat asks (v0.1.69)
+    assert await _judge(ADDRESS, KID) == ("allow" if kind == sub_sessions.SUB else "unknown")
 
 
 @pytest.mark.parametrize("he_typed", [False, True])

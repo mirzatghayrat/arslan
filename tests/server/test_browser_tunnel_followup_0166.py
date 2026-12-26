@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import os
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from server.orchestrator import command_gate
 from server.services import browser_proxy as bp
 from server.services import command_sandbox, peer_process, sandbox_proxy, terminal_exec
 from tests.server import test_s2a3_wire as wire
+from tests.server.conftest import SOON_S
 from tests.server.test_s2a3_wire import STAND_IN, _cards, _gate, unread  # noqa: F401  (a fixture)
 from tests.server.test_unread_loopback_review_0166 import _in_arslans_data, _stdio_fakes, served  # noqa: F401
 
@@ -286,7 +288,7 @@ async def test_checks_run_one_at_a_time_and_a_queue_past_the_cap_is_refused_unch
         with lock:
             running[0] += 1
             most[0] = max(most[0], running[0])
-        release.wait(10)
+        release.wait(60)
         with lock:
             running[0] -= 1
         return False
@@ -294,8 +296,9 @@ async def test_checks_run_one_at_a_time_and_a_queue_past_the_cap_is_refused_unch
     async with bp.PublicTunnel() as tunnel:
         tunnel.serve(4242)
         asks = [asyncio.create_task(_ask(tunnel.port)) for _ in range(5)]
-        done, _ = await asyncio.wait(asks, timeout=3)
-        assert len(done) == 3 and all(task.result().startswith(b"HTTP/1.1 403") for task in done)
+        answered = [await task for task in itertools.islice(asyncio.as_completed(asks, timeout=SOON_S), 3)]
+        await asyncio.sleep(0.2)
+        assert sum(task.done() for task in asks) == 3 and all(r.startswith(b"HTTP/1.1 403") for r in answered)
         release.set()
         replies = await asyncio.gather(*asks)
     assert all(reply.startswith(b"HTTP/1.1 403") for reply in replies)

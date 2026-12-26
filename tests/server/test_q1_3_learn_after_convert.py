@@ -69,7 +69,7 @@ async def _row(client, conversation_id):
 
 async def _say(db_maker, conversation_id, text, role="user") -> int:
     async with db_maker() as db:
-        message = ArslanMessage(conversation_id=conversation_id, role=role, content=text,
+        message = ArslanMessage(conversation_id=conversation_id, role=role, content=text, came_in="typed",
                                 timestamp=datetime(2026, 10, 29, 8, 0, 0))
         db.add(message)
         await db.commit()
@@ -325,7 +325,7 @@ async def test_a_turned_quick_question_teaches_from_its_next_turn(execution_db, 
     monkeypatch.setattr(lessons, "detours", lambda trace: [{"failed": "a", "worked": "b"}])
 
     async def candidates(found, user_request, conversation_id):
-        return ["a practice"]
+        return [lessons.candidate("the report", "open the folder first", source="detour")]
     taken = []
 
     async def capture(made, **kwargs):

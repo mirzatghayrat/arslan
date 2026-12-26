@@ -51,8 +51,8 @@ async def live_host(execution_db, monkeypatch, tmp_path):
 
     @task_context.scoped_turn
     async def turn(conversation_id, user_message, emit):
-        message_id = await memory.add_message(conversation_id, "user", user_message)
-        task_context.source_message(message_id)
+        message_id = await memory.add_message(conversation_id, "user", user_message, came_in=("typed", None))
+        task_context.source_message(message_id, user_message)
         return await arslan._handle_answer(conversation_id, user_message, emit, confirm_workspace_write=confirm_write)
 
     async def run(case_id, prompt, *, record_id=None, write_path=None):

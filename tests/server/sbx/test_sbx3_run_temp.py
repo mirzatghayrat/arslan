@@ -13,6 +13,7 @@ That a sandboxed command cannot write the shared temp folders is a deny, so it i
 Here the only real-seatbelt test checks that a command can use its own TMPDIR.
 """
 import asyncio
+import contextlib
 import os
 import shutil
 import signal
@@ -25,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from server.services import command_sandbox, execution_context, host_run, run_temp, terminal_exec
+from tests.server.conftest import begun
 
 macos = pytest.mark.skipif(sys.platform != "darwin" or not command_sandbox.available(),
                            reason="seatbelt is macOS-only")
@@ -131,18 +133,25 @@ async def test_a_runs_folder_goes_when_the_run_ends_however_it_ends(execution_db
 
 
 async def test_a_time_limit_or_a_cancel_leaves_nothing_behind(tmp_path):
-    with execution_context.bind_run(8):
-        timed = await _env("sleep 30", tmp_path, timeout_s=1)
-        assert timed["code"] == "time_limit"
-        task = asyncio.ensure_future(_env("sleep 30", tmp_path))
-        await asyncio.sleep(0.5)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
     path = run_temp.folder(8)
-    await _reaped(path)                                                # both groups were killed
-    run_temp.finish(8)
-    assert not path.exists()
+    try:
+        with execution_context.bind_run(8):
+            timed = await _env("sleep 120", tmp_path, timeout_s=1)        # longer than `_reaped` waits
+            assert timed["code"] == "time_limit"
+            started = []
+            terminal_exec.ON_SPAWN.set(lambda pid, *_how: started.append(pid))      # this test's own context
+            task = asyncio.ensure_future(_env("sleep 120", tmp_path))
+            await begun(lambda: started, "the command")
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        await _reaped(path)                                                # both groups were killed
+        run_temp.finish(8)
+        assert not path.exists()
+    finally:                                                               # one that wasn't killed ends here, not after 120 s
+        for group in run_temp._groups(path):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(group, signal.SIGKILL)
 
 
 async def test_a_process_left_running_keeps_the_folder_until_the_sweep_after_it(tmp_path, own_root):

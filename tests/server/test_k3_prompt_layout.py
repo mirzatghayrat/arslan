@@ -55,7 +55,7 @@ def _vary(monkeypatch, *, facts: str, now: str):
     from server.services import personal_context
 
     async def assemble(query="", **kwargs):
-        return SimpleNamespace(text=facts, receipt=SimpleNamespace(used=()))
+        return personal_context.PersonalContext(facts, receipt=SimpleNamespace(used=()))
 
     async def record(result):
         return None

@@ -51,6 +51,7 @@ import { rememberSend } from "../lib/lastSend";
 import { quoteIntoMain } from "../lib/quote";
 import { useArslanStore } from "../stores/arslanStore";
 import { useWorkbench } from "../stores/workbenchStore";
+import { cpuMs } from "./helpers/cpu";
 
 beforeAll(() => { Element.prototype.scrollIntoView = vi.fn(); });
 
@@ -260,9 +261,9 @@ describe("what a composer's changes say", () => {
     "a very long text pasted twice is looked through quickly: %s", (_name, long) => {
       change("insertFromPaste", "", long);
       change("insertFromPaste", long, long + long, long);
-      const began = performance.now();
+      const began = cpuMs();
       expect(takeCameIn("k", long + long)).toEqual({ came_in: "pasted" });
-      expect(performance.now() - began).toBeLessThan(1000);
+      expect(cpuMs() - began).toBeLessThan(1000);
     });
 
   it("a message whose pieces take too long to find is pasted, not his where the search stopped", () => {
@@ -332,10 +333,10 @@ describe("what a composer's changes say", () => {
 
   it("looks through a long message quickly", () => {
     const long = "a".repeat(60000);
-    const began = performance.now();
+    const began = cpuMs();
     expect(after([["insertFromPaste", long], ["insertText", `${long} b `], ["insertFromPaste", `${long} b ${long}`],
       ["deleteContentBackward", `${long} b ${long.slice(1)}`]])).toBe("pasted");
-    expect(performance.now() - began).toBeLessThan(2000);
+    expect(cpuMs() - began).toBeLessThan(2000);
   });
 });
 

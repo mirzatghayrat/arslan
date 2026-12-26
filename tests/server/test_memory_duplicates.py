@@ -1,7 +1,7 @@
 """Duplicates (v0.1.66, plan :215): what MEM1 catches at write time, beyond "the same words".
 
-1. A write that contradicts an active entry waits against it in "To sort" (reason `contradicts`); the user's yes puts
-   the newer words on that entry, and nothing changes before.
+1. A write that contradicts an active entry goes by its weight (test_note_levels.py): at the older one's level or above
+   it takes its place, and the user's Undo puts that one back. A private one waits against it in "To sort".
 2. For a global entry the nearest are looked for in every kind: an experience note that says what a preference
    says merges into it.
 3. The user's own write from the form is asked too; a match there waits (same_as_existing / contradicts), never a
@@ -19,7 +19,7 @@ from server.db.companion_models import MemoryEntry
 from server.db.models import MemoryProposal
 from server.services import memory_merge
 from server.services.memory_repository import VERSION_NOTE_REVIEW_DAYS, repository
-from tests.server.test_inb2_about_you_direct import _write, memory  # noqa: F401  (the fixture)
+from tests.server.test_inb2_about_you_direct import _ctx, _write, memory  # noqa: F401  (the fixture)
 from tests.server.test_s64_0_outside_content_gaps import judge  # noqa: F401  (the fixture)
 from tests.server.memory_outcome import became, version_of  # noqa: F401
 
@@ -46,18 +46,30 @@ async def _pending(db, entry_id):
 
 
 @pytest.mark.parametrize("tool", ["remember", "memory_note"])
-async def test_a_contradiction_waits_against_the_older_entry_and_the_users_yes_replaces_it(memory, judge, tool):  # noqa: F811
+async def test_a_contradiction_of_the_same_weight_replaces_the_older_entry(memory, judge, tool):  # noqa: F811
     judge.answers["memory.same"] = False
     judge.answers["memory.contradicts"] = _pair(FIRST, OPPOSITE)
     first = await _write(tool, FIRST)
     out = await _write(tool, OPPOSITE)
+    assert ((await became(out)), out["id"], await version_of(out)) == ("active", first["id"], 2)
+    [entry] = await _live(memory)
+    async with repository() as repo:
+        assert (await repo.present(entry))["content"] == OPPOSITE
+
+
+async def test_a_private_contradiction_waits_and_the_users_yes_replaces_the_older_entry(memory, judge):  # noqa: F811
+    judge.answers["memory.same"] = False
+    judge.answers["memory.contradicts"] = _pair(FIRST, OPPOSITE)
+    first = await _write("remember", FIRST)
+    out = await _write("remember", OPPOSITE, entry={"sensitive": True}, ctx=_ctx(allow_sensitive=True))
     assert ((await became(out)), out["id"]) == ("proposed", first["id"])
     [entry] = await _live(memory)                                   # nothing added, nothing replaced yet
     async with repository() as repo:
         assert (await repo.present(entry))["content"] == FIRST
         [proposal] = await _pending(memory, entry.id)
         assert (proposal.reason, proposal.candidate["content"]) == ("contradicts", OPPOSITE)
-        await repo.resolve_proposal(proposal.id, accept=True, actor=USER, use_policy="local_only")
+        await repo.resolve_proposal(proposal.id, accept=True, actor=USER, use_policy="local_only",
+                                    sensitive_acknowledged=True)
         assert (await repo.present(await repo.get(entry.id)))["content"] == OPPOSITE    # the newer one stays
 
 
@@ -65,7 +77,7 @@ async def test_dismissing_a_contradiction_keeps_the_older_entry(memory, judge): 
     judge.answers["memory.same"] = False
     judge.answers["memory.contradicts"] = _pair(FIRST, OPPOSITE)
     first = await _write("remember", FIRST)
-    await _write("remember", OPPOSITE)
+    await _write("remember", OPPOSITE, entry={"sensitive": True}, ctx=_ctx(allow_sensitive=True))
     [proposal] = await _pending(memory, first["id"])        # the model's answer carries no proposal id (#1064)
     async with repository() as repo:
         await repo.resolve_proposal(proposal.id, accept=False, actor=USER)
@@ -218,11 +230,11 @@ async def test_a_credential_is_screened_before_any_judge_call(memory, judge):  #
 
 
 async def test_a_contradiction_keeps_the_reason_it_would_have_waited_for(memory, judge):  # noqa: F811
-    """INB2: a write from a turn that read outside content waits as that; a contradiction says both."""
+    """INB2: a sensitive write from a turn that read outside content waits as that; a contradiction says both."""
     judge.answers["memory.same"] = False
     judge.answers["memory.contradicts"] = _pair(FIRST, OPPOSITE)
     first = await _write("remember", FIRST)
-    await _write("remember", OPPOSITE, outside=True)
+    await _write("remember", OPPOSITE, outside=True, entry={"sensitive": True}, ctx=_ctx(allow_sensitive=True))
     [proposal] = await _pending(memory, first["id"])
     assert (proposal.reason, proposal.provenance.get("waits_because")) == ("contradicts", "external_seen")
     frames = [f for f in memory.frames if f["type"] == "memory_proposed"]
@@ -234,7 +246,7 @@ async def test_the_proposals_list_names_both_reasons(memory, judge):  # noqa: F8
     judge.answers["memory.same"] = False
     judge.answers["memory.contradicts"] = _pair(FIRST, OPPOSITE)
     await _write("remember", FIRST)
-    await _write("remember", OPPOSITE, outside=True)
+    await _write("remember", OPPOSITE, outside=True, entry={"sensitive": True}, ctx=_ctx(allow_sensitive=True))
     async with repository() as repo:
         [row] = await memory_proposals(limit=200, offset=0, repo=repo)
     assert (row["reason"], row["waits_because"]) == ("contradicts", "external_seen")

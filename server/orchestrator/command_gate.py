@@ -366,7 +366,7 @@ OFFLINE_UNREAD_NOTE = ("ran offline in the sandbox: Arslan can't fully read this
                        "the user is asked first.")
 #: v0.1.66 (loosening 2): what the model reads when an unread command ran online, judged by destination.
 UNREAD_ONLINE_NOTE = ("ran in the sandbox with no card, online through Arslan's proxy: Arslan can't fully read this "
-                      "command ({why}), so it may reach only sites the user approved (Settings › Sites, "
+                      "command ({why}), so it may reach only sites the user approved (Settings › What Arslan may do › Sites, "
                       "sites named in this conversation, remembered sites) and a few built-in download hosts. Any "
                       "other site it tried is refused, and the user is asked about it after the run. Servers on this Mac (localhost, 127.0.0.1, ::1), "
                       "such as a dev server or a local database, it can reach, except Arslan's own ports and a proxy "
@@ -591,6 +591,9 @@ class CommandPlan:
     #: The protected places at home the user's click on this command's own card opened for it, for writing, in the
     #: sandbox (`commands_profile(opens=...)`): the ones that card named. Never stored.
     opens: tuple[str, ...] = ()
+    #: v0.1.69: the sites this command's own card was about, which the user's click on it opens to it
+    #: (`_opened_by_the_click`)
+    sends: frozenset[str] = frozenset()
     #: ASK1-b round 1 (G2): a scheduled fire's command. The executor runs it in the sandbox or not at all: a setting
     #: switched off, or seatbelt gone, after this gate is a refusal listed for the user, never the outside runner.
     sandbox_only: bool = False
@@ -762,6 +765,7 @@ class _Draft:
     net_clicked: bool = False          # the command's own card, clicked, asked for the network too
     clicked: bool = False              # HR-1: the user clicked this command's own card
     opens: tuple = ()                  # the protected places its card names, which that click opens in the sandbox
+    sends: frozenset[str] = frozenset()        # v0.1.69: `CommandPlan.sends`
     unwrapped: bool = False            # S2a-1 piece 4 (U11): an approved AE/Shortcut call runs bare
     kept_wrapped: bool = False
     network: dict = field(default_factory=dict)   # S2a-1 piece 2: {"offline", "note"} after outside content
@@ -783,7 +787,7 @@ class _Draft:
                            opens=self.opens if self.clicked else (),
                            holds_run_later=self.run_outside and self.by_grant and not self.clicked,
                            holds_launchctl=(self.run_outside or not self.sandbox_on) and not self.clicked,
-                           clicked=self.clicked)
+                           clicked=self.clicked, sends=self.sends)
 
 
 def _delete_kw(d: _Draft, outside: bool) -> dict:
@@ -1229,6 +1233,34 @@ async def _outside_card(d: _Draft, args: dict, confirm_command, conversation_id:
     return None
 
 
+async def _sends_to(d: _Draft) -> frozenset[str]:
+    """v0.1.69: the sites this command publishes, pushes or uploads to, as the project's files stand now
+    (`sent_to.sites`)."""
+    from server.services import sent_to, terminal_policy
+    if d.cwd is None or not terminal_policy.ask_rules(d.command, cwd=d.cwd) & terminal_policy.SENDS_RULES:
+        return frozenset()
+    try:
+        return await asyncio.to_thread(sent_to.sites, d.command, Path(d.cwd))
+    except Exception:  # noqa: BLE001 — not known: the click opens nothing, and the site's own card comes
+        return frozenset()
+
+
+async def _opened_by_the_click(d: _Draft, sites: frozenset[str], conversation_id: str | None) -> frozenset[str]:
+    """v0.1.69: of `sites`, which the command's own card was about, those the user's click on it opens to this run: a
+    push's always, since that card shows where it goes. Any other one not where only outside content named it: the
+    site's own card says so."""
+    from server.orchestrator import untrusted
+    from server.services import net_policy, sent_to
+    if not sites:
+        return sites
+    shown, seen, opened = await asyncio.to_thread(sent_to.pushes, d.command, Path(d.cwd)), untrusted.external_seen(), set()
+    for site in sites:
+        host, port = net_policy.split_port(site)
+        if site in shown or await net_policy.judge(host, conversation_id, turn_seen=seen, port=port) != "outside_only":
+            opened.add(site)
+    return frozenset(opened)
+
+
 async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id: str | None) -> dict | None:
     """The command's own card: layer ②, `unreadable`, "ask for every command", or layer ③ with no sandbox to run it
     in."""
@@ -1259,6 +1291,7 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     # SMART-8: the model's reason reaches the ordinary card too (its purpose line, marked as Arslan's words). HR-3 review
     # round 1: as the card shows it, a url's userinfo off before the cut (`card_purpose.shown_name`).
     said = card_purpose.shown_name(args.get("why"), 300)
+    about = await _sends_to(d)
     approved = await confirm_command(command, argv, **({"why": said} if said else {}), **d.net_kw,
                                      **_delete_kw(d, d.run_outside), **d.out_kw,
                                      **({"run_later": d.later_line} if d.lift and d.later_line else {}),
@@ -1276,6 +1309,9 @@ async def _command_card(d: _Draft, args: dict, confirm_command, conversation_id:
     d.by_grant = d.by_grant and not d.unwrapped     # a bare run is the user's click on its card, not the grant
     d.net_clicked = d.net_due and decided is not None and decided.by == "user"
     d.clicked = decided is not None and decided.by == "user"
+    if d.clicked and about:
+        # a file that changed while the card stood takes the site out
+        d.sends = await _opened_by_the_click(d, about & await _sends_to(d), conversation_id)
     if d.lift and not d.clicked:
         return _run_later_refused(d.later)          # a yes that wasn't the user's click on this card (fails closed)
     return None
@@ -1294,14 +1330,15 @@ async def _network(d: _Draft, args: dict, conversation_id: str | None) -> dict |
         return {"ok": False, "error": d.network["refused"], **({"code": d.network["code"]} if "code" in d.network else {})}
     # NET-b: the pre-flight, beside NET-a's rule above (`_network_after_outside_content`, `_where_it_runs`):
     # a command that will run online in the sandbox, through the proxy that judges each site (not offline, not let out
-    # of the sandbox, not bare), asks NET-a's card up front for a site its text names that only outside content named.
+    # of the sandbox, not bare), asks NET-a's card up front for a site its text names that only outside content named, or
+    # that it will connect to and nobody approved (v0.1.69).
     # Here, after the command's own card, so a command refused anyway asks nothing more. The proxy stays the enforcement:
     # on a no (or with nobody to ask) the command still runs without the grant, told so (`network["note"]`), and the
     # card after the run isn't asked again for those hosts (`preflight_refused`, tool_execute).
     from server.services import command_sandbox, net_policy
     if (not d.network.get("offline") and not d.offline_reason and d.sandbox_on and command_sandbox.available()
             and not d.run_outside and not d.unwrapped):
-        refused = await net_policy.preflight(d.command, conversation_id)
+        refused = await net_policy.preflight(d.command, conversation_id, clicked=d.sends, folder=d.cwd)
         if refused:
             d.network = {**d.network, "note": " ".join(filter(None, (d.network.get("note"), refused["note"]))),
                          "preflight_refused": refused["hosts"]}
