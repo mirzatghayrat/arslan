@@ -8,7 +8,7 @@ vi.mock("react-i18next", () => {
 });
 
 import ProjectPage from "../components/projects/ProjectPage";
-import { dayOf, iconName, shownName, webAddress } from "../components/projects/materialWords";
+import { dayOf, fileName, iconName, shownName, webAddress } from "../components/projects/materialWords";
 import { api, ApiError } from "../api/client";
 import { companionApi, type Project } from "../api/companion";
 import { projectsApi, type Material, type Plan } from "../api/projects";
@@ -56,6 +56,15 @@ describe("the list", () => {
     const tab = await openTab();
     expect(within(tab).getByTestId("materials-use")).toHaveTextContent("projectsUI.materialsUseprojectsUI.materialsStay");
     expect(names()).toEqual([`plan.pngImages · projectMaterials.added:{"day":"${dayOf(ALL[3].added_at!, "en")}"}projectMaterials.remove`]);
+  });
+
+  it("a scan stands under its own name, in the list and in the picker; the stored name is the hover text", async () => {
+    held = [row(11, "[OCR:scan.pdf]", "PDF")];
+    vi.mocked(projectsApi.allMaterials).mockResolvedValue([held[0], row(12, "[OCR:other.pdf (image description)]", "PDF")]);
+    const picker = await openPicker();
+    expect(within(screen.getByTestId("project-materials")).getByText("scan.pdf")).toHaveAttribute("title", "[OCR:scan.pdf]");
+    expect(within(picker).getByText("other.pdf")).toHaveAttribute("title", "[OCR:other.pdf (image description)]");
+    expect(document.body).not.toHaveTextContent("OCR:");
   });
 
   it("with none, offers to add and nothing else", async () => {
@@ -259,6 +268,12 @@ describe("words", () => {
   it("an address: what he types, with https in front when it has none", () => {
     expect(["tiles.example", " HTTPS://a.example/B ", "ftp://a.example", "two words.example", "localhost", ""].map(webAddress))
       .toEqual(["https://tiles.example", "https://a.example/B", null, null, null, null]);
+  });
+  it("a file is shown by its own name, without the marks the server put around it", () => {
+    const stored = ["[OCR:scan.pdf]", "plan.png (image description)", "[OCR:both.pdf (image description)]", "a [1].docx"];
+    expect(stored.map(shownName)).toEqual(["scan.pdf", "plan.png", "both.pdf", "a [1].docx"]);
+    expect(stored.map(fileName)).toEqual(stored.map(shownName));
+    expect(shownName("https://www.a.example/b/")).toBe("a.example/b");
   });
   it("an icon goes by the file's own ending, whatever the server put around its name", () => {
     expect(["plan.png (image description)", "[OCR:scan.pdf]", "https://a.example/b.pdf", "a (1).docx"].map(iconName)).toEqual(["plan.png", "scan.pdf", "page.html", "a (1).docx"]);

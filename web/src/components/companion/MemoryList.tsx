@@ -8,6 +8,7 @@ import { announceProactiveChange } from "../../api/proactive";
 import { loadPendingMemory, type PendingMemoryItem } from "../../lib/pendingMemory";
 import { openSection } from "../../lib/sections";
 import { Button, Notice, ProposalRow, Tag, confirmSheet } from "../kit";
+import { fileName } from "../projects/materialWords";
 import BroughtBack from "./BroughtBack";
 import CompanionDialog, { buttonClass, primaryClass } from "./CompanionDialog";
 import MemoryEditor from "./MemoryEditor";
@@ -511,7 +512,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
       <aside data-testid="memory-rail" className="flex w-full shrink-0 flex-col gap-4 lg:w-[262px]">
         <Block title={t("memoryPage.materials")}>
           <RailRow icon={<FileText size={14} />} title={t("memoryPage.materialsCount", { materials: stats?.materials.count ?? 0, notes: stats?.notes.count ?? 0 })}
-            sub={stats?.materials.latest || stats?.notes.latest ? t("memoryPage.latest", { name: stats?.materials.latest ?? stats?.notes.latest }) : undefined} />
+            sub={stats?.materials.latest || stats?.notes.latest ? t("memoryPage.latest", { name: fileName(stats?.materials.latest ?? stats?.notes.latest ?? "") }) : undefined} />
           <div className="flex flex-wrap gap-1.5 border-t border-border px-3.5 py-2.5">
             <Button size="sm" onClick={() => onOpenMaterials?.("feed")}>{t("memoryPage.feed")}</Button>
             <Button size="sm" onClick={() => onOpenMaterials?.("note")}>{t("memoryPage.writeNote")}</Button>
