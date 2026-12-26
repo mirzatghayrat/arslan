@@ -982,6 +982,8 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     # NET-a (Codex round 1 F5): so is a marked rolling summary, whose sites the job's turn records too.
     summary = untrusted.outside_summary(ctx["summary"])
     # #1378: so are the project's materials (a page, a PDF), as when `recall` returns them.
+    # `noted` in the text is no copy of `net_policy.note_sites` above: that leaves out a site a call had typed before,
+    # and one that a note which marks the turn names counts whoever typed it.
     with request_policy.prompt_cache(long=False), untrusted.off_list_in(
             bool(kb_block) or bool(card) or others, notes=traced), \
             untrusted.carried(rule_files > 0 or bool(summary or noted or kb_block),
@@ -1137,6 +1139,7 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         # but the next turn may not have it in view, and this one's reply can say what it says.
         summary = untrusted.outside_summary(ctx["summary"])
         given = bool(attached_context or images or kb_block or turn.noted) or rule_files > 0 or turn.earlier_text is not None
+        # `turn.noted` in the text: as in `background_body`, for a site a call had typed before.
         with request_policy.prompt_cache(long=True), untrusted.carried(
                 given or bool(summary) or (side and outside_at_start is not False),
                 text="\n".join(filter(None, (attached_context, turn.rules, summary, kb_block, turn.noted, ocr_text,

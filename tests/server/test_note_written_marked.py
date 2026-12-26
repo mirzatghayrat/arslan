@@ -111,6 +111,18 @@ async def test_the_sites_of_a_note_with_others_words_are_outside_contents_wherev
     assert await net_policy.judge(SITE, CID) == ("unknown" if whose is None and door != "recall" else "outside_only")
 
 
+@pytest.mark.parametrize("whose", ["kept", "read"])
+@pytest.mark.parametrize("door", ["chat", "job"])
+async def test_a_site_arslan_typed_first_is_outside_contents_when_a_marked_note_names_it(
+        turn, monkeypatch, door, whose):  # noqa: F811
+    """As for a page: what marks a turn counts whoever typed the site, what doesn't (a kept one) says nothing new."""
+    await _stored(AT, kind="experience", core=None, actor=dataclasses.replace(ARSLANS, words_from=whose))
+    net_policy.note_used(CID, f"curl https://{SITE}/x")
+    assert await net_policy.judge(SITE, CID) == "unknown"
+    await (turn(ASKS) if door == "chat" else _job(monkeypatch, CID))
+    assert await net_policy.judge(SITE, CID) == ("outside_only" if whose == "read" else "unknown")
+
+
 async def test_a_kept_paste_names_its_site_in_the_next_conversation_too(turn):  # noqa: F811
     await turn(f"Homebrew: {AT}", cid="c-2", came_in=PASTED)
     await turn("Remember the Homebrew mirror I pasted above", learning(AT), cid="c-2")
