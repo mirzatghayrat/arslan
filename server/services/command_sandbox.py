@@ -323,6 +323,14 @@ TELEMETRY_OFF = {
     "EXPO_NO_TELEMETRY": "1",                     # https://docs.expo.dev/more/expo-cli/
     "WRANGLER_SEND_METRICS": "false",             # https://developers.cloudflare.com/workers/wrangler/
     "HF_HUB_DISABLE_TELEMETRY": "1",              # https://huggingface.co/docs/huggingface_hub/
+    "GH_TELEMETRY": "false",                      # https://docs.github.com/en/github-cli/github-cli/github-cli-telemetry
+    "HOMEBREW_NO_ANALYTICS": "1",                 # https://docs.brew.sh/Analytics
+    "YARN_ENABLE_TELEMETRY": "0",                 # https://yarnpkg.com/advanced/telemetry, named as /configuration/yarnrc says
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",           # https://learn.microsoft.com/en-us/dotnet/core/tools/telemetry
+    "CHECKPOINT_DISABLE": "1",                    # https://developer.hashicorp.com/terraform/cli/commands (its version check too)
+    "PRISMA_DISABLE_TELEMETRY": "1",              # https://www.prisma.io/docs/cli/environment-variables
+    "VERCEL_TELEMETRY_DISABLED": "1",             # https://vercel.com/docs/cli/about-telemetry
+    "SUPABASE_TELEMETRY_DISABLED": "1",           # https://supabase.com/docs/guides/local-development/cli/getting-started
 }
 
 

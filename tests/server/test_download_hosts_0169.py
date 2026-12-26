@@ -86,7 +86,10 @@ async def test_a_command_in_the_sandbox_has_the_usage_reports_off_and_keeps_its_
     monkeypatch.setattr(command_sandbox, "wrapper", lambda cwd, **kw: ["/usr/bin/env"])
     assert command_sandbox.TELEMETRY_OFF == {**dict.fromkeys(
         ["NEXT_TELEMETRY_DISABLED", "ASTRO_TELEMETRY_DISABLED", "STORYBOOK_DISABLE_TELEMETRY", "TURBO_TELEMETRY_DISABLED",
-         "NUXT_TELEMETRY_DISABLED", "EXPO_NO_TELEMETRY", "HF_HUB_DISABLE_TELEMETRY"], "1"), "WRANGLER_SEND_METRICS": "false"}
+         "NUXT_TELEMETRY_DISABLED", "EXPO_NO_TELEMETRY", "HF_HUB_DISABLE_TELEMETRY",
+         "HOMEBREW_NO_ANALYTICS", "DOTNET_CLI_TELEMETRY_OPTOUT", "CHECKPOINT_DISABLE", "PRISMA_DISABLE_TELEMETRY",
+         "VERCEL_TELEMETRY_DISABLED", "SUPABASE_TELEMETRY_DISABLED"], "1"),
+        "WRANGLER_SEND_METRICS": "false", "GH_TELEMETRY": "false", "YARN_ENABLE_TELEMETRY": "0"}
     names = " ".join(command_sandbox.TELEMETRY_OFF)
     command = f"WRANGLER_SEND_METRICS=true printenv WRANGLER_SEND_METRICS; for n in {names}; do echo $n=$(printenv $n); done"
     sandbox_proxy._reset_for_tests()
