@@ -529,9 +529,9 @@ def test_the_fallback_line_names_the_command_that_carries_the_rule(family, posit
     text = "gh secret list; " + profiles.render(("/usr/local/bin/heroku", "config:unset", "K"), family, position)
     verdict = tp.assess(text)
     if family in {"single", "double", "split", "prefix"}:
-        # a path program with quoted words or an assignment before it is unreadable: it asks, and with the rule on no
-        # command's own span, no program's line (never GitHub's)
-        assert (verdict.level, verdict.rule) == ("ask", "unreadable"), text
+        # a path program with quoted words or an assignment before it is unreadable: it asks, by the kind where the words
+        # written there show it, and with the rule on no command's own span, no program's line (never GitHub's)
+        assert (verdict.level, verdict.rule) == ("ask", "unreadable" if family == "prefix" else "secret-write"), text
         assert tp.consequence(text) is None, text
         return
     assert (verdict.level, verdict.rule) == ("ask", "secret-write"), text
