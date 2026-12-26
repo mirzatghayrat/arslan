@@ -53,7 +53,7 @@ SUMMED_WITHIN = timedelta(days=7)
 
 _RUN = (Run.id, Run.conversation_id, Run.kind, Run.spawn_name, func.substr(Run.user_message, 1, 400).label("asked"),
         Run.created_at, Run.started_at, Run.ended_at, Run.total_ms, Run.status, Run.model, Run.provider, Run.tokens_in,
-        Run.input_total, Run.tokens_out, Run.tokens_estimated, Run.usd, Run.priced, Run.error_kind,
+        Run.task_tokens.label("tokens"), Run.input_total, Run.tokens_out, Run.tokens_estimated, Run.usd, Run.priced, Run.error_kind,
         func.substr(Run.error_text, 1, 400).label("error_text"),
         Run.execution_budget["stop_reason"].as_string().label("stop_reason"))
 
@@ -115,7 +115,23 @@ def _usd(row) -> float | None:
 
 
 _CALL = (UsageLedger.run_id, UsageLedger.conversation_id, UsageLedger.model, UsageLedger.provider, UsageLedger.tokens_in,
-         UsageLedger.tokens_out, UsageLedger.tokens_estimated, UsageLedger.usd, UsageLedger.priced)
+         UsageLedger.tokens_out, UsageLedger.tokens_total.label("tokens"), UsageLedger.tokens_estimated, UsageLedger.usd,
+         UsageLedger.priced)
+
+
+def _by_model(used: list) -> list[dict]:
+    """What each model cost, the largest first: these runs and calls, each counted once. A run that used several models is
+    stored with the one that read and wrote the most and its whole cost, so all of it stands there. `model` None: not
+    recorded, as in a run a restart cut."""
+    money, tokens, estimated = defaultdict(Money), defaultdict(int), defaultdict(bool)
+    for row in used:
+        key = row.provider, row.model
+        money[key].add(_usd(row))
+        tokens[key] += row.tokens
+        estimated[key] |= bool(row.tokens_estimated)
+    order = sorted(money, key=lambda key: (-round(money[key].usd, 6), -tokens[key], key[0] or "", key[1] or ""))
+    return [{"provider": key[0], "model": key[1], "tokens": tokens[key], "estimated": estimated[key],
+             "usd": round(money[key].usd, 6), "unknown": money[key].unknown} for key in order]
 
 
 # -- which runs are one task --------------------------------------------------------------------------------------
@@ -441,7 +457,7 @@ def _at(seconds: float | None) -> str | None:
 
 
 async def listing(db, days: int, now: datetime | None = None) -> dict:
-    """The last `days` local days: what waits, the totals, each day's, and the tasks, newest first."""
+    """The last `days` local days: what waits, the totals, each day's, each model's, and the tasks, newest first."""
     today = _local_day(now or datetime.utcnow())
     first = today - timedelta(days=days - 1)
     since = _utc(first)
@@ -462,7 +478,7 @@ def _list(today: date, first: date, since: datetime, runs: list, links: dict[int
           names: dict[str, str | None]) -> dict:
     tasks: dict[int, Task] = {}
     holder: dict[int, Money] = {}            # each run -> where its helper calls count
-    side, rest, side_runs = Money(), Money(), 0
+    side, rest, side_runs, used = Money(), Money(), 0, []
     for run in runs:                         # in id order: a task's own run comes before what works for it
         root, here = _above(run.id, links)[-1], run.created_at >= since
         if _is_side(run.conversation_id):
@@ -470,6 +486,8 @@ def _list(today: date, first: date, since: datetime, runs: list, links: dict[int
             side.add(_usd(run))
             holder[run.id] = side
             continue
+        if run.status != "recording":        # one still going has no model, tokens or cost yet
+            used.append(run)
         if root == run.id and (_local_day(run.created_at) >= first or run.id in held):
             tasks[root] = Task(run)
         elif root in tasks:
@@ -486,7 +504,10 @@ def _list(today: date, first: date, since: datetime, runs: list, links: dict[int
             rest.add(_usd(run))
     for call in calls:
         of_side = call.run_id is None and _is_side(call.conversation_id or "")
-        holder.get(call.run_id, side if of_side else rest).add(_usd(call))
+        where = holder.get(call.run_id, side if of_side else rest)
+        where.add(_usd(call))
+        if where is not side:
+            used.append(call)
 
     by_day = {(first + timedelta(days=n)).isoformat(): {"tasks": 0, **dict.fromkeys(_STATES, 0), "usd": 0.0, "cost_unknown": 0}
               for n in range((today - first).days + 1)}
@@ -512,6 +533,7 @@ def _list(today: date, first: date, since: datetime, runs: list, links: dict[int
     return {"days": len(by_day), "from": first.isoformat(), "today": today.isoformat(),
             "waiting": [_waiting(card, **what) for card, what in sorted(waiting, key=lambda one: one[0]["opened_at"])],
             "totals": {**totals, "usd": round(totals["usd"], 6), "usd_partial": round(partial, 6), "not_in_tasks": rest.out()},
+            "by_model": _by_model(used),
             "by_day": [{"day": day, **one, "usd": round(one["usd"], 6)} for day, one in by_day.items()],
             "rows": [{**row, "title": _title(row["title"])} for row in rows[::-1][:ROWS_MAX]], "rows_total": len(rows),
             "left_out": {"side_chats": {"runs": side_runs, **side.out()}}}

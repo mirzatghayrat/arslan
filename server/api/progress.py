@@ -13,7 +13,8 @@ router = APIRouter(dependencies=[Depends(require_auth)])
 
 @router.get("/progress/runs")
 async def progress_runs(days: int = Query(7), db: AsyncSession = Depends(get_session)) -> dict:
-    """The tasks of the last 7 or 30 local days: what waits, the totals, each day's, and the rows (progress_page.listing)."""
+    """The tasks of the last 7 or 30 local days: what waits, the totals, each day's, each model's, and the rows
+    (progress_page.listing)."""
     if days not in progress_page.RANGES:
         raise HTTPException(422, detail={"code": "days_not_offered"})
     return await progress_page.listing(db, days)

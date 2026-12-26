@@ -129,6 +129,8 @@ async def _adds_up(world, found: dict) -> None:
     for key in ("tasks", "cost_unknown", *states):
         assert totals[key] == sum(day[key] for day in found["by_day"]), key
     assert totals["usd"] == pytest.approx(sum(row["usd"] or 0.0 for row in found["rows"]), abs=1e-6)
+    assert (sum(model["usd"] for model in found["by_model"])
+            == pytest.approx(totals["usd"] + totals["usd_partial"] + totals["not_in_tasks"]["usd"], abs=1e-6))
 
 
 # -- folding ------------------------------------------------------------------------------------------------------
@@ -337,6 +339,58 @@ async def test_a_summary_just_after_midnight_goes_where_its_task_went(world):
     await world.summary("c", 0, at=datetime(2026, 12, 16, 0, 1))
     found = await world.list()
     assert found["rows"] == [] and found["totals"]["not_in_tasks"] == {"usd": 0.02, "calls": 1, "unknown": 0}
+
+
+def _model(model, tokens, usd, unknown=0, *, estimated=False, provider="example") -> dict:
+    return {"provider": provider, "model": model, "tokens": tokens, "estimated": estimated, "usd": usd, "unknown": unknown}
+
+
+async def test_each_models_share_is_every_run_and_call_once(world):
+    """A run that used two models is stored with its whole cost and the one that read and wrote the most."""
+    root = await world.run(usd=0.3, task_tokens=900)
+    await world.sub("sub-1", "c", 0, started_by=root, usd=0.05, task_tokens=70, model="model-y")
+    await world.summary("c", 3, usd=0.02, task_tokens=30)
+    await world.call(0.004, run_id=root, model="model-y", provider="example", tokens_total=11)
+    await world.call(None, run_id=root, model="model-y", provider="example", tokens_total=5)          # no known price
+    await world.call(0.001, model="model-z", provider="example", tokens_total=2000)                   # no task holds it
+    await world.run("d", 5, usd=None, task_tokens=40, tokens_estimated=True)
+    await world.run("e", 6, usd=None, model=None, provider=None, status="interrupted")
+    side = await world.run("side-1", 7, usd=7.0, task_tokens=5000, model="model-s")
+    await world.call(0.5, run_id=side, conversation="side-1", model="model-s", tokens_total=9)
+    await world.call(0.5, conversation="side-1", model="model-s", tokens_total=9)
+    for days in (7, 30):
+        found = await world.list(days)
+        assert found["by_model"] == [
+            _model("model-x", 970, 0.32, 1, estimated=True), _model("model-y", 86, 0.054, 1), _model("model-z", 2000, 0.001),
+            _model(None, 0, 0.0, 1, provider=None)]
+        await _adds_up(world, found)
+
+
+async def test_the_same_model_of_two_providers_is_two_and_ties_have_one_order(world):
+    for start, (provider, model, tokens) in enumerate((
+            ("b", "model-x", 5), ("a", "model-y", 5), (None, None, 5), ("a", "model-x", 5), ("a", "model-w", 9))):
+        await world.run(f"c{start}", start, provider=provider, model=model, task_tokens=tokens)
+    found = await world.list()
+    assert [(one["provider"], one["model"]) for one in found["by_model"]] == [
+        ("a", "model-w"), (None, None), ("a", "model-x"), ("a", "model-y"), ("b", "model-x")]
+
+
+async def test_a_run_still_going_has_no_model_yet_and_its_helper_calls_count(world):
+    root = await world.run(status="recording", model=None, provider=None, task_tokens=0)
+    await world.call(0.004, run_id=root, model="model-y", provider="example", tokens_total=11)
+    found = await world.list()
+    assert found["by_model"] == [_model("model-y", 11, 0.004)]
+    await _adds_up(world, found)
+
+
+@pytest.mark.parametrize("days,before,first", [(7, "2026-12-16T04:59", "2026-12-16T05:00"), (30, "2026-11-23T04:59", "2026-11-23T05:00")])
+async def test_each_models_share_starts_where_the_owners_first_day_does(world, local_time, days, before, first):
+    local_time("America/New_York")
+    await world.run(at=datetime.fromisoformat(before), model="model-before", task_tokens=3)
+    root = await world.run("d", at=datetime.fromisoformat(first), usd=0.2, task_tokens=4)
+    found = await world.list(days)
+    assert [row["run_id"] for row in found["rows"]] == [root] and found["by_model"] == [_model("model-x", 4, 0.2)]
+    await _adds_up(world, found)
 
 
 # -- days ---------------------------------------------------------------------------------------------------------
