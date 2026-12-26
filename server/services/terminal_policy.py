@@ -781,7 +781,7 @@ _LEADING_OPTIONS = {program: tuple(frozenset(words.split()) for words in row) fo
     # pnpm.io: pnpm-cli, filtering, cli/publish
     "pnpm": ("-C --dir -F --filter --filter-prod --workspace-packages --env-file --registry --loglevel --tag --access --otp"
              " --publish-branch", "-r --recursive -w --workspace-root --ignore-workspace -y --yes -s --silent --dry-run --json"),
-    # Yarn 1's src/cli/index.js; later versions know `--cwd` alone
+    # Yarn 1's src/cli/index.js. Later versions have others for each command (yarnpkg.com/cli): those are read both ways
     "yarn": ("--cwd --registry --use-yarnrc --link-folder --global-folder --modules-folder --preferred-cache-folder --cache-folder"
              " --mutex --proxy --https-proxy --network-concurrency --network-timeout --otp",
              "-s --silent --verbose --offline --prefer-offline --json --ignore-scripts --force --non-interactive --no-progress"
@@ -798,8 +798,9 @@ _LEADING_OPTIONS = {program: tuple(frozenset(words.split()) for words in row) fo
     "terraform": ("", "-help -version"),        # developer.hashicorp.com/terraform/cli/commands; `-chdir=DIR` is one word
     "uv": _UV_OPTIONS, "uvx": _UV_OPTIONS,      # `uv run --help`, `uvx --help` (0.11)
 }.items()}
-# Other verbs of these programs, from the same places. One right after an option Arslan doesn't know is the verb, not the
-# option's value: `npm --new view publish` looks a package up. Only what publishes nothing by itself belongs here.
+# Other verbs of these programs and of their groups, from the same places. One right after an option Arslan doesn't know is
+# the verb, not the option's value: `npm --new view publish` looks a package up. Only what publishes nothing by itself belongs
+# here; and not gh's and kubectl's: they give such an option the next word.
 _OTHER_VERBS = {program: frozenset(words.split()) for program, words in {
     "npm": "install i ci add run run-script exec x test t start stop restart list ls view info outdated audit pack help explain"
            " why init create config pkg version whoami ping doctor uninstall remove rm update link prune rebuild cache search docs"
@@ -810,13 +811,13 @@ _OTHER_VERBS = {program: frozenset(words.split()) for program, words in {
             " link init version cache dedupe",
     "cargo": "build b check c test t run r bench doc d clippy fmt fix fetch tree metadata package install uninstall add remove"
              " search update vendor init new clean help",
-    "twine": "check help", "gh": "list view status checks diff checkout clone download",
+    "twine": "check help",
     "docker": "run ps build images ls logs exec pull inspect history tag compose buildx info version start stop restart kill rm rmi"
               " cp create attach commit save load search stats top volume network system help",
+    "docker image": "build history import inspect load ls prune pull rm save tag help",
     "terraform": "plan init validate fmt output show state providers version graph import workspace get console help",
-    "kubectl": "get describe logs top explain exec diff config version cluster-info api-resources port-forward wait auth cp"
-               " kustomize completion help",
 }.items()}
+_OTHER_VERBS["yarn workspaces foreach"] = _OTHER_VERBS["yarn"]
 # `secret-write`: a secret or setting that CI or production reads, set or removed remotely (fly's, heroku's and
 # wrangler's moved from `publish`, so the card says "secret").
 _SECRET_WRITE = {
@@ -885,14 +886,14 @@ def _track(program: str, lower: tuple[str, ...]) -> tuple[str, ...]:
     return lower[1:] if program == "gcloud" and lower[:1] in (("alpha",), ("beta",)) else lower
 
 
-def _takes_next(program: str, word: str, after: str) -> tuple[bool, ...]:
+def _takes_next(program: str, word: str, after: str, others: frozenset[str]) -> tuple[bool, ...]:
     """Whether the option `word` takes the word `after` it as its value: one answer where that is known, else both. A known
     option's value is taken with it; an attached or `=` value, a known flag or a known cluster takes no word. Both, too,
     where tools differ: a flag before `false` (npm reads it as the flag's value), a missing value before an option. An option
-    that isn't known takes no verb of the program's own (`_OTHER_VERBS`)."""
+    that isn't known takes none of `others`, the verbs that may stand there (`_OTHER_VERBS`)."""
     values, flags = _LEADING_OPTIONS.get(program) or (_OPTION_VALUES.get(program, frozenset()),
                                                       _OPTION_FLAGS.get(program, frozenset()))
-    either = (False,) if after.lower() in _OTHER_VERBS.get(program, ()) else (False, True)
+    either = (False,) if after.lower() in others else (False, True)
     if "=" in word:
         return (False,)
     if word in flags:
@@ -928,7 +929,8 @@ def _placed(program: str, args: tuple[str, ...], verbs) -> Iterator[tuple[tuple[
         elif not words and program == "cargo" and word.startswith("+"):          # rustup's toolchain
             more = [(i + 1, words, options)]
         elif options and word.startswith("-") and word != "-":
-            more = [(i + 1 + takes, words, True) for takes in _takes_next(program, word, "".join(args[i + 1:i + 2]))]
+            others = _OTHER_VERBS.get(" ".join((program, *words)), frozenset())
+            more = [(i + 1 + takes, words, True) for takes in _takes_next(program, word, "".join(args[i + 1:i + 2]), others)]
         else:
             more = [(i + 1, words, options)] if program not in _DEPLOY_PROGRAMS and _expands(word) else []
             words = _track(program, (*words, word.lower()))
@@ -965,7 +967,7 @@ def _write_verbs(program: str, args: tuple[str, ...]) -> set[str]:
 _RUNNERS = {
     **{program: {(None,)} for program in ("npx", "bunx", "pnpx", "uvx", "corepack")},
     "npm": {("exec", None), ("x", None)}, "pnpm": {("exec", None), ("dlx", None), (None,)},
-    "yarn": {("run", None), ("exec", None), ("dlx", None), (None,), ("workspace", None, None), ("workspaces", "foreach", None)},
+    "yarn": {("run", None), ("exec", None), ("dlx", None), (None,), (None, "npm"), ("workspace", None, None), ("workspaces", "foreach", None)},
     "bun": {("run", None), ("x", None), (None,)}, "uv": {("run", None), ("tool", "run", None)}, "bundle": {("exec", None)},
     **{program: {("run", None)} for program in ("pipx", "poetry", "pipenv", "pdm", "rye", "hatch", "conda")},
 }
@@ -1000,9 +1002,9 @@ def _module(args: tuple[str, ...]) -> tuple[str, ...]:
 def _started(words: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
     """The commands a package runner or `python -m` in `words` starts, each as its own words, in every way the runner's
     options can be read; and what those start, one behind `env` or in a `bash -c` too.
-    Past `_STARTS_CAP` (only a crafted line) a publish stands for the rest."""
+    Past `_STARTS_CAP`, or four times the longest line in all (only a crafted one), a publish stands for the rest."""
     out: list[tuple[str, ...]] = []
-    todo = [words]
+    todo, size = [words], 0
     while todo:
         program, *args = todo.pop()
         program, args = program.lower(), tuple(args)
@@ -1023,7 +1025,8 @@ def _started(words: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
             new = [command for command in commands if command not in out]
             out += new
             todo += new
-            if len(out) > _STARTS_CAP:
+            size += sum(len(word) + 3 for command in new for word in command)       # with a blank and quotes
+            if len(out) > _STARTS_CAP or size > 4 * MAX_COMMAND_CHARS:
                 return (*out, ("npm", "publish"))
     return tuple(out)
 
@@ -2094,7 +2097,7 @@ def _ask_found(text: str, cwd: str | os.PathLike[str] | None, outside: bool) -> 
     forms = tuple(_BARE_VERCEL.sub(r"\1;\n", form) for form in forms) + shell_copy.every_start(text, forms)
     more |= _layer_two(forms, _command_words(short), text=short, cwd=cwd, outside=outside)
     behind = set().union(*map(_named_rules, _written_commands(forms)))
-    more |= {rule: describe(rule) for rule in ("git-push", "publish", "remote-shell") if rule in behind and rule not in more}
+    more |= {rule: describe(rule) for rule in sorted(behind & (_BEHIND_RUNNER | {"remote-shell"})) if rule not in more}
     more = [(rule, why) for rule, why in more.items() if rule not in dict(found)]
     return found, [] if not found and dict(more).keys() == {"force-kill"} else more
 
@@ -3049,8 +3052,10 @@ def _program_line(program: str, rules: set[str]) -> tuple[str, dict[str, str]] |
     return None
 
 
-def _words_line(program: str, args: tuple[str, ...], rules: set[str], text: str) -> tuple[str, dict[str, str]] | None:
-    """One command's line from its own words (`consequence`), else its program's (`_program_line`)."""
+def _words_line(program: str, args: tuple[str, ...], rules: set[str], text: str,
+                runner: tuple[str, ...] = ()) -> tuple[str, dict[str, str]] | None:
+    """One command's line from its own words (`consequence`), else its program's (`_program_line`). `runner`: the words of
+    the npx or npm that starts it, which hands its own `--registry` on."""
     placed = _place(program, args, _SECRET_WRITE.get(program, set()))
     if "secret-write" in rules and placed:
         verb, options, rest = placed
@@ -3064,14 +3069,15 @@ def _words_line(program: str, args: tuple[str, ...], rules: set[str], text: str)
         return None
     placed = _place(program, args, _REGISTRY_VERBS) if program in _REGISTRIES else None
     if placed:
-        _, options, rest = placed
+        verb, options, rest = placed
         more, word = _scan(rest, program)
         found = _ARTIFACT.fullmatch(word.rsplit("/", 1)[-1])
         package = _shown({**_scan(options, program)[0], **more}, _PACKAGE_NAMES.get(program, ())) or (
             found and found["name"]) or ""
         version = found["version"] if found and package == found["name"] else ""
         package = f"{package}@{version}" if version else package
-        where = _registry(program, args, text)
+        # yarn 2's `npm publish` reads no setting of npm's
+        where = _registry(program, (*(runner if verb != ("npm", "publish") else ()), *args), text)
         if where is None:
             return ("publishes", {"package": package, "registry": _REGISTRIES[program]}) if package else (
                 "publishesTo", {"registry": _REGISTRIES[program]})
@@ -3112,10 +3118,14 @@ def consequence(command: str) -> tuple[str, dict[str, str]] | None:
     `…To…`/`…A…` form when the words don't name it. A command the rule's text catches but the reader did not read gets
     its program's line (#897 review, item 4). None: no such step."""
     text = str(command or "")
-    for words in (words for command in _command_words(text) for words in (command, *_started(command))):
+    for command, words in ((command, words) for command in _command_words(text) for words in (command, *_started(command))):
         program = words[0].rsplit("/", 1)[-1].lower()
         program = _PROGRAM_ALIASES.get(program, program)
-        found = _words_line(program, words[1:], _own_rules((program, *words[1:])), text)
+        runner = ()
+        if words is not command and program in ("npm", "pnpm", "yarn"):
+            runner = tuple(itertools.dropwhile(lambda word: word.lower() not in ("npx", "npm"), command))
+            runner = runner[1:runner.index("--") if "--" in runner else None]
+        found = _words_line(program, words[1:], _own_rules((program, *words[1:])), text, runner)
         if found:
             return found
     for form in _detection_texts(text):

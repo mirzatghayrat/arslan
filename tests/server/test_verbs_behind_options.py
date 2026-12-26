@@ -86,6 +86,9 @@ QUIET = [
     "uv run gh pr --repo a/b view 3", "npx wrangler types", "npx wrangler@4 whoami", "npx vercel --version",
     "npx firebase-tools --version", "pnpm wrangler dev", "npx netlify-cli status", "bundle exec fastlane lanes",
     "npm run publish-docs-preview", "npm test -- publish", "npx jest publish", "uv run pytest -k 'publish and not upload'",
+    "yarn workspaces foreach -A run publish", "yarn workspaces foreach -Apt run publish", "yarn workspaces foreach -A test -t publish",
+    "yarn exec npm publish --dry-run", "yarn dotenv npm publish --dry-run", "yarn workspace a exec npm publish --dry-run",
+    "uvx --from npm publish", "uv run --directory npm publish", "gh -R pr create list", "kubectl -n apply get pods",
 ]
 
 
@@ -105,6 +108,32 @@ OTHER_VERBS = {
                   "terraform -chdir=i --new show apply"],
     "git": ["git --new status", "git --new log -3", "git --new -C web diff"],
 }
+
+
+@pytest.mark.parametrize("line", ["gh --new list pr create", "gh pr --new view create", "gh --new status release create v1",
+                                  "kubectl --new get apply -f a", "kubectl --new logs delete pod a"])
+def test_gh_and_kubectl_give_an_unknown_option_the_next_word(line):
+    assert tp.assess(line).rule == "publish"
+
+
+#: One option of each program's own before its verb, and as the value of one an everyday verb of that program.
+KNOWN = ["npm --tag test publish", "npm --prefix test publish", "npm -C test publish", "pnpm -F build publish",
+         "pnpm --dir build publish", "docker -c build push a", "npm -w run publish", "pnpm --filter build publish",
+         "pnpm -C test publish", "yarn --cwd build publish", "yarn --cwd test npm publish", "yarn npm --tag test publish",
+         "cargo --config build publish", "cargo --color run publish", "twine --no-color upload a", "docker --context build push a",
+         "docker -H run image push a", "terraform -chdir=plan apply", "kubectl -n get apply -f a", "kubectl --context logs delete pod a",
+         "gh -R list pr create", "npx --package test npm publish", "uv run --with run twine upload a", "uvx --from build twine upload a"]
+
+
+@pytest.mark.parametrize("line", KNOWN)
+def test_an_options_value_is_no_verb(line):
+    assert tp.assess(line).rule == "publish"
+
+
+@pytest.mark.parametrize("line", [
+    "yarn --json build npm publish", "yarn --new add npm publish", "yarn -Y run npm publish", "yarn npm --new add publish"])
+def test_what_yarn_hands_npm_publish_to_asks(line):
+    assert tp.assess(line).rule == "publish"
 
 
 @pytest.mark.parametrize("line", [line for lines in OTHER_VERBS.values() for line in lines])
@@ -127,8 +156,9 @@ def test_an_option_with_its_value_attached_takes_no_word():
 
 
 def test_no_publish_verb_is_among_the_everyday_ones():
-    for program, words in tp._OTHER_VERBS.items():
-        assert not words & {word for verb in tp._PUBLISH_FIRST[program] for word in verb}, program
+    for group, words in tp._OTHER_VERBS.items():
+        program, *lead = group.split()
+        assert not words & {verb[len(lead)] for verb in tp._PUBLISH_FIRST[program] if [*verb[:len(lead)]] == lead}, group
     for program, (values, flags) in tp._LEADING_OPTIONS.items():
         assert not values & flags, program
 
@@ -165,7 +195,7 @@ def test_an_unknown_option_hides_no_verb(program, verb):
 
 @pytest.mark.parametrize("program", sorted(tp._RUNNERS))
 def test_every_runner_is_read_past_its_options(program):
-    for head in tp._RUNNERS[program]:
+    for head in (head for head in tp._RUNNERS[program] if head[-1] is None):      # yarn's one for npm: see above
         lead = tuple("a" if word is None else word for word in head[:-1])
         for form in ((), ("--",), *FORMS):
             for gap in range(len(lead) + 1) if form != ("--",) else (len(lead),):
@@ -200,6 +230,12 @@ def test_what_a_runner_starts():
 
 def test_past_the_cap_a_publish_stands_for_the_rest():
     assert tp._started(("npx", *("--a", "npx") * 200))[-1] == ("npm", "publish")
+
+
+def test_past_four_times_the_longest_line_a_publish_stands_for_the_rest():
+    started = tp._started((*("npx",) * 60, "a" * 7000))
+    assert started[-1] == ("npm", "publish") and len(started) < 10
+    assert ("npm", "publish") not in tp._started(("npx", "npx", "a" * 7000))
 
 
 def test_behind_a_runner_only_the_kinds_that_rest_on_the_card_are_read(monkeypatch):
@@ -251,6 +287,16 @@ def test_it_asks_too_where_arslan_stops_reading(line):
         assert "publish" in tp.ask_rules(text), text
 
 
+@pytest.mark.parametrize("line, rule", [
+    ("npx git push", "git-push"), ("git -C web push", "git-push"), ("uv run git -C web push", "git-push"),
+    ("npx wrangler@4 secret put A", "secret-write"), ("gh secret --repo a/b set K", "secret-write"),
+    ("npx heroku@8 config:set K=v", "secret-write"), ("gh release --repo a/b upload v1 a.zip", "upload"),
+    ("npx gh release --repo a/b upload v1 a.zip", "upload")])
+def test_every_kind_asks_there(line, rule):
+    assert rule in tp.ask_rules(line), line
+    assert rule in tp.ask_rules(f"{STOPS}; {line}")
+
+
 def test_a_program_named_by_its_path_is_read_past_its_options():
     assert tp.assess("/usr/local/bin/npm --tag next publish").rule == "publish"
 
@@ -268,10 +314,29 @@ def test_an_everyday_line_there_asks_nothing_new(line):
     ("npm --tag next publish", "npm publish"), ("npx npm publish", "npm publish"), ("uvx twine upload dist/*", "twine upload dist/*"),
     ("python3 -m twine upload dist/*", "twine upload dist/*"), ("npx wrangler@4 deploy", "wrangler deploy"),
     ("npx netlify-cli deploy", "netlify deploy"), ("npx firebase-tools deploy", "firebase deploy"),
+    ("yarn exec npm publish", "npm publish"), ("yarn -s dotenv npm publish ./a-1.2.3.tgz", "npm publish ./a-1.2.3.tgz"),
     ("pnpm exec npm publish", "npm publish"), ("pnpm exec gh secret --repo a/b set K", "gh secret --repo a/b set K"),
 ])
 def test_the_card_says_what_the_plain_line_says(line, plain):
     assert card_purpose.consequence(line) == card_purpose.consequence(plain) is not None
+
+
+@pytest.mark.parametrize("line", [
+    "npx --registry https://r.example npm publish", "npx --registry=https://r.example -- npm publish",
+    "npm exec --registry https://r.example -- npm publish", "npx --yes --registry https://r.example pnpm publish",
+    "uv run npx --registry https://r.example npm publish", "npx -- npm publish --registry https://r.example",
+    "npx --registry https://r.example yarn publish", "npx --registry https://r.example yarn exec npm publish"])
+def test_the_card_names_the_registry_its_runner_was_given(line):
+    assert card_purpose.consequence(line) == card_purpose.consequence("npm publish --registry https://r.example")
+    assert "r.example" in card_purpose.consequence(line)
+
+
+def test_a_runners_registry_is_not_another_registrys():
+    assert card_purpose.consequence("npx --registry https://r.example yarn npm publish") == card_purpose.consequence("yarn npm publish")
+    assert card_purpose.consequence("npx --registry https://r.example cargo publish") == card_purpose.consequence("cargo publish")
+    two = card_purpose.consequence("npx --registry https://r.example npm publish --registry https://s.example")
+    assert two == card_purpose.consequence("npm publish --registry https://r.example --registry https://s.example")
+    assert "example" not in two
 
 
 # ── time ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -279,6 +344,9 @@ def test_the_card_says_what_the_plain_line_says(line, plain):
 @pytest.mark.parametrize("line", [
     "npm " + "--a b " * 1200 + "publish", "npx " + "--a npx " * 900 + "npm publish", "uv run " + "--a b " * 1200 + "pytest",
     "docker run " + "--a b " * 1200 + "x", "npx " * 1500 + "npm publish", "echo ${x:-1}; " + "npx --a b tsc; " * 500,
+    # a path's slashes, read again at each of them; each runner's words, read again at the next one
+    "yarn " * 64 + "--a '" + "\\" * 7674 + "'", "pnpm " * 64 + "--a " + "/" * 7676,
+    "npx " * 64 + "--" + "/" * 7600, "npx " * 30 + "bash -c '" + "npx " * 30 + "--" + "/" * 7000 + "'",
     "python3 -m " * 700 + "twine upload x", "uv run " + "nice uv run " * 600 + "npm publish", "gh pr " + "$A " * 2000 + "create",
 ], ids=lambda line: re.sub(r"\s.*", "", line[:20]))
 def test_a_crafted_line_is_read_fast(line):
