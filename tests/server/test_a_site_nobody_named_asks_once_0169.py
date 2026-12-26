@@ -306,12 +306,12 @@ async def test_its_card_still_says_that_only_a_page_named_it(execution_db, read)
 
 @pytest.mark.parametrize(("line", "said"), [
     ("git commit -m x && git push", True), ("npm run build; npm run send", True), ("git commit -m x\ngit push", True),
-    ("git push", False), ("npx npm publish", False), ("python3 send.py | tail -3", False)])
+    ("cd web && npx tool", True), ("git push", False), ("npx npm publish", False), ("python3 send.py | tail -3", False)])
 async def test_after_a_yes_a_line_of_several_steps_runs_only_what_is_missing(execution_db, line, said):
     for answer, yes in ((YES, True), (None, False)):
         async with _turn(CONV if yes else OTHER, asker=_Answers(answer)):
             told = await net_policy.offer([SITE], line, CONV if yes else OTHER)
-        assert ("already did" in told) is (said and yes) and told.endswith("run the command again.") is yes, told
+        assert ("done for good" in told) is ("Keep the rest, also a cd" in told) is (said and yes) and told.endswith("run the command again.") is yes, told
 
 
 @pytest.mark.parametrize("lang", ["en", "zh", "ja", "es", "de", "fr"])

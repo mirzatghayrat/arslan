@@ -1988,7 +1988,8 @@ async def offer(hosts, command: str, conversation_id: str | None, *, unread: boo
     decisions = await _card(shown, command, permissions.Context(conversation_id,
                                                                 job_id=background_jobs._inside_job.get()), unread=unread)
     refused = next((decision for decision in decisions if not decision.allowed), None)
-    done = ("What this line already did, such as a commit, stays done: leave it out the second time. "
+    done = ("If a step of this line is done for good, such as a commit, leave it out the second time. Keep the rest, also "
+            "a cd or an export: each command starts in the working folder again. "
             if re.search(r"[;\n]|&&", command.strip()) else "")
     said = (f"{done}The user allowed {names} for this conversation: run the command again." if refused is None else
             refused.model_text or f"The user did not allow {names}.")
