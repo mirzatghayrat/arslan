@@ -23,7 +23,9 @@ router = APIRouter(dependencies=[Depends(require_auth)])
 @router.get("/desktop/status")
 async def get_desktop_status(after: int = Query(0, ge=0),
                              db: AsyncSession = Depends(get_session)) -> dict:
-    snapshot = await _under_commanders(db, desktop_status.snapshot(after), named=False)
+    read = desktop_status.snapshot(after)
+    desktop_status.polled()
+    snapshot = await _under_commanders(db, read, named=False)
     task_ids ={e["task_id"] for e in snapshot["events"] if e.get("task_id") is not None}
     names: dict[int, str] = {}
     if task_ids:

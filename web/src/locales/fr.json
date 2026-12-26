@@ -1050,6 +1050,7 @@
       "run_at_past": "Cette heure est passée : il est maintenant {{now}} sur ce Mac",
       "run_at_too_far": "Une tâche unique peut être prévue au plus {{max_days}} jours à l’avance",
       "once_finished": "Cette tâche s’est exécutée une fois et est terminée. Donnez-lui une nouvelle heure pour qu’elle s’exécute à nouveau",
+      "once_kind_fixed": "Une tâche unique reste unique, et une tâche récurrente continue de se répéter. Pour changer cela, créez une nouvelle tâche",
       "enabled_limit_reached": "Vous avez déjà {{max_enabled}} tâches planifiées actives — mettez-en une en pause ou supprimez-la",
       "spawn_id_required": "Un spawn doit être choisi"
     },

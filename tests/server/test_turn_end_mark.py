@@ -679,7 +679,9 @@ STORES = {
     "server/orchestrator/arslan.py:_goal_command": "no turn: the answer to the `/goal` the user typed, before any model",
     "server/services/scheduler.py:_notify_pause": "no turn: fixed words, the name of a schedule the user approved and why "
                                                   "its last run failed",
-    "server/services/scheduler.py:_notify_once_failed": "no turn: fixed words and the name of a schedule the user approved",
+    "server/services/scheduler.py:_notify_once_failed": "no turn: fixed words and a schedule's name, on one line. "
+                                                       "Nobody may have seen the name: a yes can cover any scheduled "
+                                                       "task of the conversation",
 }
 #: What writes a row by any words: the function each call above goes through.
 THE_WRITER = "server/orchestrator/memory.py:add_message"

@@ -4,6 +4,7 @@ import time
 from datetime import datetime, timedelta
 
 import pytest
+from sqlalchemy import text
 
 from server.db import session as db_session
 from server.db.models import ScheduledTask, ScheduledTaskRun
@@ -88,7 +89,8 @@ async def test_an_offset_is_the_same_instant(client):
 
 @pytest.mark.parametrize("run_at, code", [
     (None, "scheduled.run_at_required"), (_at(timedelta(minutes=-1)), "scheduled.run_at_past"),
-    (_at(timedelta(days=367)), "scheduled.run_at_too_far")])
+    (_at(timedelta(days=367)), "scheduled.run_at_too_far"),
+    ("0001-01-01T00:00:00+14:00", "scheduled.run_at_past"), ("9999-12-31T23:59:59-12:00", "scheduled.run_at_too_far")])
 async def test_a_time_that_cannot_be_is_refused_when_made_and_when_moved(client, run_at, code):
     new = {"schedule_kind": "once", "run_at": run_at}
     assert _code(answer := await client.post(API, json={"name": "n", "prompt": "p", **new})) == (422, code)
@@ -113,15 +115,40 @@ async def test_a_finished_one_is_not_resumed_and_a_new_time_makes_it_wait_again(
     assert turns == ["p", "p"] and (await _listed(client, task["id"]))["once_state"] == "finished"
 
 
-async def test_a_finished_one_can_become_one_that_repeats_and_the_other_way_round(client):
+async def _row(task_id) -> tuple:
+    async with db_session.AsyncSessionLocal() as db:
+        return tuple((await db.execute(text("SELECT * FROM scheduled_tasks WHERE id = :id"), {"id": task_id})).one())
+
+
+@pytest.mark.parametrize("state", ["waiting", "paused", "finished"])
+async def test_a_page_that_doesnt_know_once_cant_turn_it_into_an_hourly_one(client, state):
     task = await _make(client)
     url = f"{API}/{task['id']}"
-    await _come(task["id"])
+    if state == "paused":
+        await client.post(f"{url}/pause")
+    elif state == "finished":
+        await _come(task["id"])
+    before = await _row(task["id"])
+    # What ScheduledTasksCard.tsx (v0.1.68) sends when only the name was edited.
+    form = {"name": "Call again", "prompt": "p", "schedule_kind": "interval", "interval_s": 3600, "cron": None,
+            "conversation_id": None}
+    assert _code(await client.put(url, json=form)) == (422, "scheduled.once_kind_fixed")
+    assert _code(await client.put(url, json={"schedule_kind": "cron", "cron": "0 9 * * *"})) == (422, "scheduled.once_kind_fixed")
+    assert await _row(task["id"]) == before and (await _listed(client, task["id"]))["once_state"] == state
+    renamed = await client.put(url, json={"name": "Call again", "prompt": "q"})
+    assert (renamed.json()["name"], renamed.json()["prompt"], renamed.json()["once_state"]) == ("Call again", "q", state)
+
+
+async def test_a_repeating_one_cant_become_once_and_may_change_how_it_repeats(client):
+    made = await client.post(API, json={"name": "n", "prompt": "p", "schedule_kind": "interval", "interval_s": 3600})
+    url = f"{API}/{made.json()['id']}"
+    before = await _row(made.json()["id"])
+    new = {"name": "x", "schedule_kind": "once", "run_at": _at(timedelta(hours=1))}
+    assert _code(await client.put(url, json=new)) == (422, "scheduled.once_kind_fixed")
+    assert await _row(made.json()["id"]) == before
     weekly = (await client.put(url, json={"schedule_kind": "cron", "cron": "30 15 * * 4,1"})).json()
-    assert (weekly["enabled"], weekly["run_at"], weekly["once_state"], weekly["last_fired_at"]) == (True, None, None, None)
-    assert (weekly["cron_days"], weekly["cron_time"]) == ([1, 4], "15:30")
-    once = (await client.put(url, json={"schedule_kind": "once", "run_at": _at(timedelta(hours=1))})).json()
-    assert (once["once_state"], once["cron"], once["cron_days"], once["next_due_at"]) == ("waiting", None, None, once["run_at"])
+    assert (weekly["cron_days"], weekly["cron_time"], weekly["run_at"]) == ([1, 4], "15:30", None)
+    assert (await client.put(url, json={"schedule_kind": "interval", "interval_s": 7200})).json()["interval_s"] == 7200
 
 
 async def test_paused_and_its_time_passed_it_needs_a_new_one(client, turns):

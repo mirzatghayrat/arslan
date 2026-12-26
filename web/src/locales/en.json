@@ -1050,6 +1050,7 @@
       "run_at_past": "That time has passed: it is now {{now}} on this Mac",
       "run_at_too_far": "A one-time task can be at most {{max_days}} days ahead",
       "once_finished": "This task ran once and is finished. Give it a new time to have it run again",
+      "once_kind_fixed": "A one-time task stays one-time, and a repeating one keeps repeating. To change that, make a new task",
       "enabled_limit_reached": "You already have {{max_enabled}} scheduled tasks enabled — pause or delete one first",
       "spawn_id_required": "A spawn must be chosen"
     },

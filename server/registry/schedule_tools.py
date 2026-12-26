@@ -80,6 +80,8 @@ def parse_when(when: str, now: datetime) -> Schedule:
     if kind == "every":
         if seconds < scheduler.MIN_INTERVAL_S:
             raise ValueError(f"the shortest allowed interval is {scheduler.MIN_INTERVAL_S} seconds")
+        if seconds > scheduler.MAX_AHEAD.total_seconds():
+            raise ValueError("the longest allowed interval is 366 days")
         return Schedule("interval", interval_s=seconds)
     if seconds < MIN_IN_S:
         raise ValueError(f"'in:' takes at least {MIN_IN_S} seconds")
@@ -114,11 +116,12 @@ def _at(text: str, now: datetime) -> datetime:
 
 def _refusal(problem: str, now: datetime) -> str:
     if problem == "past":
-        return f"that time has passed: it is now {_local(now)} (this Mac's time). Nothing was scheduled"
+        return f"that time has passed: it is now {local_words(now)} (this Mac's time). Nothing was scheduled"
     return "a one-time task can be at most 366 days ahead"
 
 
-def _local(instant: datetime) -> str:
+def local_words(instant: datetime) -> str:
+    """A stored instant on this Mac's clock: "Thursday 2026-12-31 at 15:30"."""
     from server.services import scheduler
     at = scheduler._to_local(instant)
     return f"{_DAYS[at.weekday()]} {at:%Y-%m-%d} at {at:%H:%M}"
@@ -130,7 +133,7 @@ def describe(schedule: Schedule | ScheduledTask, now: datetime) -> str:
     from server.services import scheduler
 
     if schedule.schedule_kind == scheduler.ONCE:
-        return f"once, on {_local(schedule.run_at)} (this Mac's time)"
+        return f"once, on {local_words(schedule.run_at)} (this Mac's time)"
     if schedule.schedule_kind == "interval":
         seconds = schedule.interval_s
         if seconds >= 7200 and seconds % 3600 == 0:
@@ -145,7 +148,7 @@ def describe(schedule: Schedule | ScheduledTask, now: datetime) -> str:
     if not getattr(schedule, "enabled", True):
         return line
     try:
-        return f"{line}, next on {_local(scheduler.cron_next(schedule.cron, now))} (this Mac's time)"
+        return f"{line}, next on {local_words(scheduler.cron_next(schedule.cron, now))} (this Mac's time)"
     except ValueError:
         return line
 

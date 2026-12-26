@@ -1050,6 +1050,7 @@
       "run_at_past": "这个时间已经过了：这台 Mac 现在是 {{now}}",
       "run_at_too_far": "只运行一次的任务最多只能提前 {{max_days}} 天安排",
       "once_finished": "这个任务只运行一次，已经结束。要再运行，请给它一个新的时间",
+      "once_kind_fixed": "只运行一次的任务不能改成重复的，重复的任务也不能改成只运行一次。要换一种，请新建一个任务",
       "enabled_limit_reached": "已启用的定时任务已达上限 {{max_enabled}} 个，请先暂停或删除",
       "spawn_id_required": "必须选择一个专家"
     },

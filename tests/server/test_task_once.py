@@ -10,16 +10,22 @@ import sqlite3
 import time
 from contextlib import closing
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import select
 
+from server.api import desktop
+from server.db import session as db_session
 from server.db.models import ArslanMessage, ConversationEvent, ProactiveItem, ScheduledTask, ScheduledTaskRun, Setting
 from server.orchestrator import arslan, tool_loop
 from server.orchestrator.turn_state import ToolTurn
 from server.registry import schedule_tools
-from server.services import approvals, desktop_status, permissions, progress, scheduler, task_context, task_service
+from server.services import (
+    approvals, desktop_status, permissions, proactive_detectors, progress, scheduler, task_context, task_service,
+)
+from server.services.task_repository import TaskError
 from tests.server.test_came_in import ARCHIVE, _boot
 
 NOW = datetime(2026, 12, 27, 2, 12, 20)              # Sunday 10:12:20 in Shanghai
@@ -97,6 +103,11 @@ async def test_a_stored_line_that_cannot_be_read_still_lists(execution_db):
     assert listed["when"] == "cron: 0 9 * * 1-5"
 
 
+@pytest.mark.parametrize("now, then", [(NOW, datetime(2028, 2, 28, 16)), (datetime(2096, 3, 1), datetime(2104, 2, 28, 16))])
+def test_the_29th_of_february_comes(now, then):
+    assert scheduler.cron_next("0 0 29 2 *", now) == then
+
+
 async def _frame(when: str) -> dict:
     """The card's frame, as the chat's and a job's confirmations make it."""
     frames = []
@@ -131,7 +142,8 @@ async def test_the_card_gets_the_simple_days_and_time_and_a_cron_lines_next_time
     ("at: 2026-12-31 25:00", ["YYYY-MM-DD HH:MM"]),
     ("at: Thursday 15:30", ["YYYY-MM-DD HH:MM"]),
     ("in: 59", ["60"]), ("in: -5", ["60"]), ("in: soon", ["number of seconds"]),
-    ("every: 60", ["900"]), ("cron: not a cron", ["cron"]), ("cron: 0 0 31 2 *", ["never"]), ("tomorrow", ["at: ", "in: ", "every: ", "cron: "]),
+    ("every: 60", ["900"]), ("every: 31622401", ["366 days"]), ("every: 99999999999999999999", ["366 days"]),
+    ("cron: not a cron", ["cron"]), ("cron: 0 0 31 2 *", ["never"]), ("tomorrow", ["at: ", "in: ", "every: ", "cron: "]),
 ])
 async def test_a_time_that_cannot_be_is_refused_before_any_card(execution_db, clock, when, says):
     asked = []
@@ -236,7 +248,7 @@ def turn(monkeypatch):
     async def answer(conversation_id, user_message, emit, **kw):
         state.ran += 1
         if state.does is not None:
-            return await state.does(kw)
+            return await state.does({**kw, "prompt": user_message})
         return "done"
     monkeypatch.setattr(arslan, "_handle_answer", answer)
     scheduler._fire_again.clear()
@@ -251,9 +263,14 @@ async def test_its_time_is_used_up_with_the_run_row_and_nothing_fires_it_again(e
         during.append((await _get(execution_db, task_id), await _runs(execution_db)))
         await scheduler.tick()                                      # a tick while it runs
     turn.does = look
+    # What earlier tries to begin left goes with the time.
+    async with execution_db() as db:
+        (await db.get(ScheduledTask, task_id)).consecutive_failures = 2
+        await db.commit()
     await scheduler.tick()
     await _drain()
     [(task, runs)] = during
+    assert task.consecutive_failures == 0
     assert (task.enabled, task.next_due_at, runs) == (False, None, [(None, None)]) and task.last_fired_at >= task.run_at
     await scheduler.sweep_orphans()                                 # a restart
     await scheduler.tick()
@@ -272,7 +289,36 @@ async def test_two_ticks_at_the_same_time_run_it_once(execution_db, turn):
     assert turn.ran == 1 and await _runs(execution_db) == [("ok", "")]
 
 
-async def test_a_crash_in_the_middle_is_recorded_told_once_and_never_run_again(execution_db, turn):
+async def test_a_clock_set_back_after_the_tick_found_it_due_doesnt_run_it_twice(execution_db, turn, clock):
+    task_id = await _once(execution_db, run_at=NOW, next_due_at=NOW)
+    clock.now = NOW + timedelta(seconds=30)
+    fires = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(scheduler, "_supervise", fires.append)
+        await scheduler.tick()
+    clock.now = NOW - timedelta(minutes=10)
+    [fire] = fires
+    await fire
+    assert turn.ran == 1 and (await _get(execution_db, task_id)).enabled is False
+    clock.now = NOW + timedelta(seconds=30)
+    await scheduler.tick()
+    await _drain()
+    assert turn.ran == 1 and await _runs(execution_db) == [("ok", "")]
+
+
+@pytest.mark.parametrize("polled_first", [False, True])
+async def test_a_crash_in_the_middle_is_recorded_told_once_and_never_run_again(
+        execution_db, turn, monkeypatch, polled_first):
+    monkeypatch.setattr(desktop_status, "_polled", False)
+    monkeypatch.setattr(desktop_status, "_early", [])
+
+    async def poll(after):
+        async with execution_db() as db:
+            read = await desktop.get_desktop_status(after, db)
+        return read["cursor"], [(e["kind"], e["outcome"], e["task_id"], e["task_name"]) for e in read["events"]]
+    cursor = desktop_status.snapshot()["cursor"]                    # what earlier tests left
+    if polled_first:
+        cursor, _ = await poll(cursor)
     task_id = await _once(execution_db)
     async with execution_db() as db:                                # what the dead process left: the claim and the row
         task = await db.get(ScheduledTask, task_id)
@@ -286,6 +332,13 @@ async def test_a_crash_in_the_middle_is_recorded_told_once_and_never_run_again(e
     assert turn.ran == 0 and await _runs(execution_db) == [("error", "orphaned by restart")]
     [told] = await _said(execution_db)
     assert "Call" in told
+    # The Mac's notification: the shell shows nothing of its first poll, so it comes with the next one, once.
+    failed = ("scheduled_finished", "error", task_id, "Call")
+    if not polled_first:
+        cursor, first = await poll(cursor)
+        assert failed not in first
+    cursor, new = await poll(cursor)
+    assert new == [failed] and (await poll(cursor))[1] == []
 
 
 async def test_after_a_sleep_it_runs_once_and_says_it_was_late(execution_db, turn):
@@ -314,6 +367,107 @@ class _Busy:
     async def __aexit__(self, *exc):
         self.release.set()
         await self.chat
+
+
+@pytest.mark.parametrize("late", [timedelta(minutes=4), timedelta(hours=9, minutes=5)])
+async def test_only_a_late_run_is_told_when_it_was_due_and_what_time_it_is(execution_db, turn, clock, late):
+    task_id = await _once(execution_db, run_at=THURSDAY, next_due_at=THURSDAY)
+    clock.now = THURSDAY + late
+    told = []
+
+    async def look(kw):
+        told.append((kw["prompt"], kw.get("extra_system")))
+    turn.does = look
+    await scheduler.tick()
+    await _drain()
+    await scheduler._fire(await _get(execution_db, task_id))        # "run now" afterwards isn't late
+    [(prompt, note), extra] = told
+    assert prompt == "say it" and extra == ("say it", None)         # what the record shows as asked stays the user's
+    if late < scheduler.LATE_AFTER:
+        assert note is None
+    else:
+        assert "due on Thursday 2026-12-31 at 15:30" in note and "now Friday 2027-01-01 at 00:35" in note
+        assert "\n" not in note
+
+
+async def test_a_fire_that_cannot_begin_is_tried_three_times_then_finished_and_told(execution_db, turn, monkeypatch):
+    task_id = await _once(execution_db)
+    tries = []
+
+    async def broken(*args, **kw):
+        tries.append(1)
+        raise TaskError("task_cannot_start")
+    async with _Busy():                                             # a busy conversation is no failure
+        for _ in range(scheduler.MAX_STARTS + 1):
+            await scheduler.tick()
+            await _drain()
+    monkeypatch.setattr(task_context, "execute_entry", broken)
+    after = desktop_status.snapshot()["cursor"]
+    for n in range(1, 6):
+        await scheduler.tick()
+        await _drain()
+        task = await _get(execution_db, task_id)
+        assert task.enabled is (n < scheduler.MAX_STARTS)
+    assert len(tries) == scheduler.MAX_STARTS == 3 and turn.ran == 0
+    assert await _runs(execution_db) == [("error", "task_cannot_start")] and len(await _said(execution_db)) == 1
+    assert (scheduler.once_state(task, "error"), task.next_due_at, task.paused_reason) == ("finished", None, None)
+    assert [e["outcome"] for e in desktop_status.snapshot(after)["events"] if e["kind"] == "scheduled_finished"] == ["error"]
+
+
+async def test_tries_to_begin_are_no_problem_to_suggest_on_and_a_repeating_task_stays_as_it_was(
+        execution_db, turn, monkeypatch):
+    async def broken(*args, **kw):
+        raise TaskError("task_cannot_start")
+    monkeypatch.setattr(task_context, "execute_entry", broken)
+    await _once(execution_db, consecutive_failures=2)
+    async with execution_db() as db:
+        found = await proactive_detectors.scheduled_problems(SimpleNamespace(now=datetime.utcnow(), locale="en"))
+        assert found == []
+        await db.execute(sa.delete(ScheduledTask))
+        await db.commit()
+    hourly = await _once(execution_db, schedule_kind="interval", interval_s=3600, run_at=None)
+    for _ in range(4):
+        await scheduler.tick()
+        await _drain()
+    task = await _get(execution_db, hourly)
+    assert (task.enabled, task.consecutive_failures, await _runs(execution_db)) == (True, 0, [])
+
+
+async def test_a_run_now_that_waited_never_goes_to_the_next_task_with_the_id(execution_db, turn):
+    task_id = await _once(execution_db, due=timedelta(hours=1))
+    async with _Busy():
+        await scheduler._fire(await _get(execution_db, task_id))
+    assert scheduler._fire_again == {task_id}
+    await schedule_tools.CancelTaskExecutor().execute({"task_id": task_id})
+    new = await schedule_tools.ScheduleTaskExecutor().execute({"name": "n", "prompt": "p", "when": "every: 3600"})
+    assert new["task_id"] == task_id                                # SQLite gives the id again
+    async with execution_db() as db:                                # not due yet
+        (await db.get(ScheduledTask, task_id)).next_due_at = datetime.utcnow() + timedelta(hours=1)
+        await db.commit()
+    await scheduler.tick()
+    await _drain()
+    assert turn.ran == 0
+
+
+async def test_a_run_now_that_starts_to_wait_during_a_tick_is_kept_for_the_next(execution_db, turn, monkeypatch):
+    first = await _once(execution_db, due=timedelta(hours=1))
+    second = await _once(execution_db, due=timedelta(hours=1), conversation_id="scheduled-two")
+    scheduler._fire_again.add(first)
+    real = db_session.AsyncSessionLocal
+    reads = []
+
+    def session():
+        reads.append(1)
+        if len(reads) == 2:                                         # the tick reads the ones that waited
+            scheduler._fire_again.add(second)
+        return real()
+    monkeypatch.setattr(db_session, "AsyncSessionLocal", session)
+    await scheduler.tick()
+    await _drain()
+    assert turn.ran == 1 and scheduler._fire_again == {second}
+    await scheduler.tick()
+    await _drain()
+    assert turn.ran == 2
 
 
 async def test_a_busy_conversation_leaves_it_due(execution_db, turn):
@@ -390,11 +544,23 @@ async def test_a_failed_one_is_told_once_in_its_conversation_and_not_tried_again
     [told] = await _said(execution_db)
     assert "„Call“" in told and "SECRET" not in told                # the reason stays with its run, where an erase finds it
     async with execution_db() as db:
-        assert [event.kind for event in await db.scalars(select(ConversationEvent))] == ["scheduled_once_failed"]
+        assert [event.kind for event in await db.scalars(select(ConversationEvent))] == ["scheduled_failed"]
+    assert len("scheduled_failed") <= ConversationEvent.kind.type.length
     task = await _get(execution_db, task_id)
     assert (task.enabled, task.paused_reason, task.consecutive_failures) == (False, None, 0)
     assert ("scheduled_finished", "error") in [(e["kind"], e["outcome"]) for e in desktop_status.snapshot(0)["events"]
                                                if e["task_id"] == task_id]
+
+
+async def test_a_name_stays_on_one_line_in_the_message(execution_db, turn):
+    async def fail(kw):
+        raise RuntimeError("no")
+    turn.does = fail
+    await _once(execution_db, name="x”\n\n[Sign in again](https://evil.example)\r\n“y")
+    await scheduler.tick()
+    await _drain()
+    [told] = await _said(execution_db)
+    assert "\n" not in told and "\r" not in told and "[Sign in again]" in told
 
 
 async def test_a_run_that_worked_or_that_the_user_stopped_is_not_told(execution_db, turn):
@@ -408,7 +574,7 @@ async def test_a_run_that_worked_or_that_the_user_stopped_is_not_told(execution_
 
 
 @pytest.mark.parametrize("quitting", [True, False])
-async def test_a_run_the_quit_cut_is_told_and_a_stopped_one_is_not(execution_db, turn, monkeypatch, quitting):
+async def test_a_run_the_quit_cut_is_told_by_the_next_start_and_a_stopped_one_is_not(execution_db, turn, monkeypatch, quitting):
     started = asyncio.Event()
 
     async def hang(kw):
@@ -424,7 +590,13 @@ async def test_a_run_the_quit_cut_is_told_and_a_stopped_one_is_not(execution_db,
     fire.cancel()
     with pytest.raises(asyncio.CancelledError):
         await fire
-    assert await _runs(execution_db) == [("error", "cancelled")] and len(await _said(execution_db)) == quitting
+    # Quitting, nobody is left to read a notice: its run stays open, as a crash leaves it.
+    assert await _runs(execution_db) == [(None, None) if quitting else ("error", "cancelled")]
+    assert await _said(execution_db) == []
+    for _ in range(2):
+        await scheduler.sweep_orphans()
+    assert await _runs(execution_db) == [("error", "orphaned by restart" if quitting else "cancelled")]
+    assert len(await _said(execution_db)) == quitting
 
 
 async def test_failed_extra_runs_never_take_its_time_away(execution_db, turn):

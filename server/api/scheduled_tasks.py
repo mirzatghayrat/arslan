@@ -13,7 +13,7 @@ Semantics (documented decisions):
   fires on the next tick — DELIBERATE (review S7): the user just fixed the cause,
   an instant retry is the honest behavior. Resume counts against MAX_ENABLED.
 - ONCE (v0.1.69): a finished one-time task isn't paused, so resume refuses it; a new `run_at` through PUT makes it wait
-  again. fire-now runs it an extra time and leaves its time as it is.
+  again. fire-now runs it an extra time and leaves its time as it is. PUT never turns it into a repeating one or back.
 - fire-now: single-flight respected (in-flight row → 409 "already running"),
   otherwise the EXACT same supervised _fire path the loop uses; 202 accepted.
 - DELETE: the task row only — scheduled_task_runs rows go with it via the FK's
@@ -77,7 +77,10 @@ def _refuse_spawn(spawn_id: int) -> None:
 
 
 def _utc_naive(at: datetime | None) -> datetime | None:
-    return at.astimezone(timezone.utc).replace(tzinfo=None) if at is not None and at.tzinfo is not None else at
+    try:
+        return at.astimezone(timezone.utc).replace(tzinfo=None) if at is not None and at.tzinfo is not None else at
+    except OverflowError:                       # the calendar's first and last hours have no UTC
+        raise _run_at_error("past" if at.year == 1 else "too_far", datetime.utcnow()) from None
 
 
 def _validate_schedule(kind: str, interval_s: int | None, cron: str | None, run_at: datetime | None) -> None:
@@ -196,6 +199,9 @@ async def update_scheduled_task(task_id: int,
         # Validate the EFFECTIVE schedule (current row + patch), then recompute
         # next_due_at only when the schedule actually changed.
         kind = data.get("schedule_kind") or task.schedule_kind
+        if (kind == scheduler.ONCE) != (task.schedule_kind == scheduler.ONCE):
+            # A form that doesn't know "once" sends the task back as an hourly one when only its name was edited.
+            raise _err(422, "scheduled.once_kind_fixed")
         interval_s = data.get("interval_s", task.interval_s)
         cron = data.get("cron", task.cron)
         run_at = _utc_naive(data.get("run_at", task.run_at)) if kind == scheduler.ONCE else None
@@ -205,8 +211,7 @@ async def update_scheduled_task(task_id: int,
                                                        task.cron, task.run_at)
         if changed:
             _validate_schedule(kind, interval_s, cron, run_at)
-            # A new time is what a finished one-time task needs to wait again; so does one that becomes a one-time task.
-            if kind == scheduler.ONCE or (task.schedule_kind == scheduler.ONCE and task.last_fired_at is not None):
+            if kind == scheduler.ONCE:            # a new time: it waits again, finished or paused before
                 if not task.enabled:
                     await _check_enabled_quota(db)
                 task.enabled, task.paused_reason = True, None

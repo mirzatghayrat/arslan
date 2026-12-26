@@ -1050,6 +1050,7 @@
       "run_at_past": "Dieser Zeitpunkt ist vorbei: Auf diesem Mac ist es jetzt {{now}}",
       "run_at_too_far": "Eine einmalige Aufgabe kann höchstens {{max_days}} Tage im Voraus liegen",
       "once_finished": "Diese Aufgabe lief einmal und ist fertig. Gib ihr einen neuen Zeitpunkt, damit sie noch einmal läuft",
+      "once_kind_fixed": "Eine einmalige Aufgabe bleibt einmalig, und eine wiederkehrende wiederholt sich weiter. Um das zu ändern, lege eine neue Aufgabe an",
       "enabled_limit_reached": "Es sind bereits {{max_enabled}} geplante Aufgaben aktiv — pausiere oder lösche zuerst eine",
       "spawn_id_required": "Es muss ein Spawn gewählt werden"
     },
