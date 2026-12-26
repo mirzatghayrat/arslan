@@ -141,6 +141,7 @@ export default function AdvancedSection({
   // 0.1.55 §11: the blocks of this card, so Settings can place each in its new home
   // (voice → General, telemetry → Memory & privacy, budget → Background, the rest →
   // What Arslan may do). Without `only`, all of them, in the old order.
+  const talks = voiceMode === 'conversation';
   const blocks: [AdvancedBlock, React.ReactNode][] = [
     ['telemetry', (<>
         {/* Toggle telemetry */}
@@ -264,12 +265,12 @@ export default function AdvancedSection({
           </select>
         </div>
 
-        {/* How the microphone is used. Conversation mode is opt-in: an app that
-            listens all the time is a choice the user makes, never a default. */}
+        {/* How the microphone is used. Conversation is not offered until voice calls exist (the user, 2026-12-26): only someone
+            who has it chosen sees it, so they can leave it. DELETE-BY: the release that has voice calls, with `talks`. */}
         <div className="flex items-start justify-between gap-4">
           <div>
             <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelVoiceMode')}</h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('settings.voiceModeDesc')}</p>
+            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t(talks ? 'settings.voiceModeDesc' : 'ui.voiceHoldDesc')}</p>
           </div>
           <select
             data-testid="voice-mode"
@@ -279,13 +280,13 @@ export default function AdvancedSection({
           >
             <option value="off">{t('settings.voiceModeOff')}</option>
             <option value="push_to_talk">{t('settings.voiceModePushToTalk')}</option>
-            <option value="conversation">{t('settings.voiceModeConversation')}</option>
+            {talks && <option value="conversation">{t('settings.voiceModeConversation')}</option>}
           </select>
         </div>
 
         {/* The one tunable of the endpointer (spec §3.1). Clamped: below 300 ms
-            every breath ends a sentence, above 3 s the app feels deaf. */}
-        <div className="flex items-start justify-between gap-4">
+            every breath ends a sentence, above 3 s the app feels deaf. Conversation alone listens for a pause. */}
+        {talks && <div className="flex items-start justify-between gap-4">
           <div>
             <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelVoiceEndpointSilence')}</h4>
             <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('settings.voiceEndpointSilenceDesc')}</p>
@@ -303,7 +304,7 @@ export default function AdvancedSection({
             }}
             className="w-24 text-[11px] font-mono bg-background border border-border rounded-lg px-2 py-1.5 shrink-0"
           />
-        </div>
+        </div>}
     </>)],
     ['lan', (<>
         {/* Local network discovery (P3a). Read-only, and off until chosen. */}
