@@ -846,6 +846,8 @@ export interface EarlierDraft {
 }
 
 export interface ArslanThreadItem {
+  /** Sent from this window before the conversation's history came: not in that history, so it is kept when it arrives. */
+  aheadOfHistory?: boolean;
   id: number;
   kind: "message" | "fact" | "system" | "job" | "lesson" | "plan" | "capability" | "sandbox";
   /** kind === "sandbox" (SBX settings): a card for a command the sandbox stopped. Live only, like a clarify card. */

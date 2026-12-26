@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ReconnectingSocket, type SocketHandlers } from "../api/ws";
 
 interface UseWebSocketResult {
-  send: (obj: unknown) => void;
+  /** False when it waits for a connection and its history (`ReconnectingSocket.send`). */
+  send: (obj: unknown) => boolean | undefined;
   reconnecting: boolean;
   setLastMessageId: (id: number) => void;
 }
