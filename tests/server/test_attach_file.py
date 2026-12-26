@@ -224,7 +224,16 @@ async def test_arslans_own_data_is_never_attached(ws, monkeypatch):
     (data / "arslan.db").write_bytes(b"SQLite format 3\x00")
     monkeypatch.setattr(config, "data_dir", lambda: data)
     result = await attach({"path": "arslan-data/arslan.db"})
-    assert result["ok"] is False and "protected" in result["error"]
+    assert result["ok"] is False and "outside the folders Arslan can read" in result["error"]
+    assert artifact_store.list_artifacts(RUN) == []
+
+
+async def test_nor_from_a_work_folder_inside_it(ws, monkeypatch):
+    from server import config
+    monkeypatch.setattr(config, "data_dir", lambda: ws.parent)
+    (ws / "shot.png").write_bytes(PNG)
+    result = await attach({"path": "shot.png"})
+    assert result["ok"] is False and "it is in a protected folder" in result["error"]
     assert artifact_store.list_artifacts(RUN) == []
 
 
@@ -234,7 +243,7 @@ async def test_a_link_swapped_in_after_the_check_is_not_followed(ws, tmp_path, m
     (outside / "private.png").write_bytes(PNG)
     os.symlink(outside / "private.png", ws / "shot.png")
 
-    def checked_then_swapped(raw, roots):        # the check saw a file; a link is there now
+    def checked_then_swapped(raw, roots, closed):        # the check saw a file; a link is there now
         return ws / "shot.png", ws.resolve()
     monkeypatch.setattr(file_reader, "resolve", checked_then_swapped)
     result = await attach({"path": "shot.png"})

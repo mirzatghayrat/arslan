@@ -888,8 +888,8 @@ async def test_a_closed_place_below_the_root_is_judged_on_what_was_opened(mac, m
     roots = await file_reader.roots()
     judge = file_reader.resolve
 
-    def judged_then_swapped(raw, readable):
-        found = judge(raw, readable)
+    def judged_then_swapped(raw, readable, closed=None):
+        found = judge(raw, readable, closed)
         os.rename(mac / "Code" / "real", mac / "Code" / "keep")
         os.symlink(mac / "Documents", mac / "Code" / "real")
         return found

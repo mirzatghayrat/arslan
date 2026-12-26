@@ -24,6 +24,7 @@ import os
 import re
 import stat as _stat         # `stat` is this module's batch stat below
 import zipfile
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -96,8 +97,10 @@ def _below(path: Path, root: Path) -> Path:
     return path
 
 
-def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
-    """(path, its root) for a readable path, or NotReadable."""
+def resolve(raw: str, readable: list[Path],
+            closed: set[tuple[int, int]] | Callable[[], set[tuple[int, int]]] | None = None) -> tuple[Path, Path]:
+    """(path, its root) for a readable path, or NotReadable. `closed`: `_closed_ids`, from a caller that judges more with
+    it, or what reads it, asked only once the path is inside a root: nothing is looked at for one that is in none."""
     text = (raw or "").strip()
     if not text or "\x00" in text:
         raise NotReadable("invalid_path")
@@ -115,7 +118,7 @@ def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
     root = max(holding, key=lambda r: len(r.parts), default=None)
     if root is None:
         raise NotReadable("outside")
-    if _closed_below(resolved, root):
+    if _closed_below(resolved, root, (closed or _closed_ids)() if closed is None or callable(closed) else closed):
         refused = NotReadable("outside")
         refused.closed = resolved           # for a caller that names the place (attach_file: whose data it is)
         raise refused
@@ -126,26 +129,18 @@ def resolve(raw: str, readable: list[Path]) -> tuple[Path, Path]:
     return resolved, root
 
 
-_CLOSED: tuple[float, str, set] = (0.0, "", set())
-
-
 def _closed_ids() -> set[tuple[int, int]]:
     """What a root never opens below it (#1193), by identity (#1205 audit F1: a case, Unicode-form or
     /System/Volumes/Data spelling is that folder): Desktop, Documents and Downloads, Arslan's own data, your keys and
-    secrets, other apps' data. Read again every few seconds (a listing judges each entry)."""
-    import time
+    secrets, other apps' data. As they are now: read once at the start of a call, which hands it down, and never kept for
+    the next one, since a place can be made, or made again, at any moment."""
     from server.services import command_sandbox, project_folders
     from server.services.workspace_paths import green_roots
-    global _CLOSED
-    stamp, home, ids = _CLOSED
-    if time.monotonic() - stamp > 5 or home != str(Path.home()):
-        ids = project_folders.identities([*green_roots(), *command_sandbox.arslan_protected(),
-                                          *command_sandbox.user_secrets(), *command_sandbox.app_data()])
-        _CLOSED = (time.monotonic(), str(Path.home()), ids)
-    return ids
+    return project_folders.identities([*green_roots(), *command_sandbox.arslan_protected(),
+                                       *command_sandbox.user_secrets(), *command_sandbox.app_data()])
 
 
-def _closed_below(path: Path, root: Path) -> bool:
+def _closed_below(path: Path, root: Path, closed: set[tuple[int, int]]) -> bool:
     """`path` is in a closed place strictly below the root holding it (a project or work folder at ~ doesn't open
     Documents or Messages); a root that is such a place, or inside one, is the user's own choice."""
     from server.services import project_folders
@@ -153,7 +148,7 @@ def _closed_below(path: Path, root: Path) -> bool:
         st = os.stat(root)
     except OSError:
         return True
-    return project_folders.holds(path, _closed_ids(), below=(st.st_dev, st.st_ino))
+    return project_folders.holds(path, closed, below=(st.st_dev, st.st_ino))
 
 
 def _home(path: Path) -> str:
@@ -170,7 +165,7 @@ def _allowed(readable: list[Path]) -> Path | None:
     return store if store in readable else None
 
 
-def _hidden_where(real: Path, readable: list[Path]) -> bool:
+def _hidden_where(real: Path, readable: list[Path], closed: set[tuple[int, int]]) -> bool:
     """`_hidden` and the closed places below a root (#1193), judged on where the open object is (its descriptor's
     path) under the nearest root holding it, by identity: what `resolve` judged by the path is judged again on what
     was opened, so a swap in between can't land in Documents or another app's data below a project at ~."""
@@ -179,14 +174,14 @@ def _hidden_where(real: Path, readable: list[Path]) -> bool:
     if root is None:
         return True
     rel = _below(real, root).parts
-    return any(part.startswith(".") for part in rel) or is_secret_name(real.name) or _closed_below(real, root)
+    return any(part.startswith(".") for part in rel) or is_secret_name(real.name) or _closed_below(real, root, closed)
 
 
 _UNREADABLE = {errno.EACCES, errno.EPERM}
 
 
 @contextmanager
-def _judged(kind: str, path: Path, raw: str, readable: list[Path]):
+def _judged(kind: str, path: Path, raw: str, readable: list[Path], closed: set[tuple[int, int]]):
     """#1195: open what `resolve` judged with no link on it, and judge the open object again where it is: inside a
     root, not hidden, not Arslan's data. A folder swapped for a link since the judgement is refused, never followed.
     One the user can't open (permissions) is `unreadable`, not taken for a change."""
@@ -194,7 +189,7 @@ def _judged(kind: str, path: Path, raw: str, readable: list[Path]):
     try:
         with opener(path, raw, readable, allowed=_allowed(readable)) as (handle, info):
             real = info if kind == "folder" else workspace_paths.fd_path(handle.fileno())
-            if real is None or _hidden_where(real, readable):
+            if real is None or _hidden_where(real, readable, closed):
                 raise NotReadable("hidden")
             yield handle, info
     except workspace_paths.PathEscape:
@@ -205,7 +200,8 @@ def _judged(kind: str, path: Path, raw: str, readable: list[Path]):
         raise NotReadable("unreadable" if exc.errno in _UNREADABLE else "missing") from None
 
 
-def _entry(fd: int, path: Path, name: str, readable: list[Path], own: list[Path]) -> dict | None:
+def _entry(fd: int, path: Path, name: str, readable: list[Path], own: list[Path],
+           closed: set[tuple[int, int]]) -> dict | None:
     """One listed entry, read relative to the listed folder's descriptor. A link's target size and date are shown only
     when where it leads (`link_target`: the kernel follows it once) is inside a root, not hidden and not Arslan's data;
     else it is listed with neither (a link to a closed file shows nothing of it)."""
@@ -215,7 +211,7 @@ def _entry(fd: int, path: Path, name: str, readable: list[Path], own: list[Path]
         return None
     if _stat.S_ISLNK(st.st_mode):
         target = workspace_paths.link_target(fd, name)
-        if target is None or _hidden_where(target[0], readable) or any(_contained(target[0], o) for o in own):
+        if target is None or _hidden_where(target[0], readable, closed) or any(_contained(target[0], o) for o in own):
             return {"name": name, "path": _home(path / name), "is_dir": False, "bytes": None, "modified": None}
         st = target[1]
     is_dir = _stat.S_ISDIR(st.st_mode)
@@ -225,17 +221,18 @@ def _entry(fd: int, path: Path, name: str, readable: list[Path], own: list[Path]
 
 def listing(raw: str, readable: list[Path], *, offset: int = 0) -> dict:
     from server.services import command_sandbox
-    path, root = resolve(raw, readable)
+    closed = _closed_ids()
+    path, root = resolve(raw, readable, closed)
     if not path.is_dir():
         raise NotReadable("not_a_folder")
     own = [Path(os.path.realpath(p)) for p in command_sandbox.arslan_protected()]
-    with _judged("folder", path, raw, readable) as (fd, _real):
+    with _judged("folder", path, raw, readable, closed) as (fd, _real):
         # Names and kinds from the descriptor (a link sorts as a file), sorted and cut to the page before any entry
         # is judged, so a big folder costs what one page does (#1202 review).
         with os.scandir(fd) as found:
             names = sorted((not e.is_dir(follow_symlinks=False), e.name.lower(), e.name) for e in found
                            if not e.name.startswith(".") and not is_secret_name(e.name))
-        page = [c for c in (_entry(fd, path, name, readable, own) for *_, name in names[offset:offset + LIST_LIMIT])
+        page = [c for c in (_entry(fd, path, name, readable, own, closed) for *_, name in names[offset:offset + LIST_LIMIT])
                 if c is not None]
     crumbs = []
     cur = path
@@ -248,11 +245,12 @@ def listing(raw: str, readable: list[Path], *, offset: int = 0) -> dict:
             "total": len(names), "more": offset + LIST_LIMIT < len(names)}
 
 
-def read_bytes(raw: str, readable: list[Path]) -> tuple[Path, bytes]:
-    path, _ = resolve(raw, readable)
+def read_bytes(raw: str, readable: list[Path], closed: set[tuple[int, int]] | None = None) -> tuple[Path, bytes]:
+    closed = _closed_ids() if closed is None else closed
+    path, _ = resolve(raw, readable, closed)
     if not path.is_file():
         raise NotReadable("not_a_file")
-    with _judged("file", path, raw, readable) as (handle, info):        # #1195: the bytes of what was judged
+    with _judged("file", path, raw, readable, closed) as (handle, info):        # #1195: the bytes of what was judged
         if info.st_size > MAX_BYTES:
             raise NotReadable("too_big")
         data = handle.read(MAX_BYTES + 1)
@@ -262,7 +260,7 @@ def read_bytes(raw: str, readable: list[Path]) -> tuple[Path, bytes]:
 
 
 def stat(paths: list[str], readable: list[Path]) -> list[dict]:
-    out = []
+    out, closed = [], _closed_ids()
     for raw in paths[:STAT_LIMIT]:
         item = {"path": raw, "exists": False, "readable": False, "is_dir": False}
         try:
@@ -271,7 +269,7 @@ def stat(paths: list[str], readable: list[Path]) -> list[dict]:
                 item["exists"] = True
                 item["is_dir"] = p.is_dir()
                 try:
-                    resolve(raw, readable)
+                    resolve(raw, readable, closed)
                     item["readable"] = True
                 except NotReadable:
                     pass
