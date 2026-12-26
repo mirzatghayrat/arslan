@@ -80,6 +80,10 @@ OPEN_ONCE: contextvars.ContextVar[Path | None] = contextvars.ContextVar("termina
 # The protected places the user's click on this command's own card opened for it, in the sandbox only, for writing
 # (`command_gate._protected`, `command_sandbox.commands_profile(opens=...)`).
 OPENS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("terminal_opens", default=())
+#: v0.1.69: set by the tool loop only, for one call whose own card said that it publishes, pushes or uploads, and which
+#: the user clicked: the sites that card was about (`sent_to.sites`), which the click opens to it, whatever sign-in the
+#: work folder holds (`net_policy.Run.sends`).
+SENDS: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar("terminal_sends", default=frozenset())
 # ASK1-b round 1 (G2): set by the tool loop only, from the gate's plan, for a scheduled fire's command: it runs in the
 # sandbox or not at all (`executors.RunCommand`).
 SANDBOX_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("terminal_sandbox_only", default=False)
@@ -379,7 +383,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
               readable: list[Path] = (), copies: list[Path] = (), unwrapped: bool = False,
               hold_run_later: bool = False, git_config: bool = False, walk_root: Path | None = None,
               open_once: Path | None = None, hold_launchctl: bool = False, read_only: bool = False,
-              private: Path | None = None, closed_again: list[Path] = ()) -> dict:
+              private: Path | None = None, closed_again: list[Path] = (), project: Path | None = None) -> dict:
     """`sandbox`: run inside the workspace sandbox. Where seatbelt is missing or
     cannot start, the command runs as before and the result says
     sandbox="unavailable" (offline mode still refuses without isolation).
@@ -409,7 +413,8 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
     #1188: `private`, a verify run's own area (`project_verify`), in the sandbox only: its TMPDIR is `private/tmp` and
     its commands cache `private/cache`, not the run's temp or the shared cache, which other commands read; its profile
     closes the rest of verify's root and lets nothing in the area get an ACL or a flag; and its process group is ended
-    when it ends, however it ends (`ended_left_running` when something was left)."""
+    when it ends, however it ends (`ended_left_running` when something was left). `project`: the work folder its copy
+    is of, which is the one looked at for a sign-in (`folder_signins`)."""
     from server.services import execution_context, git_config_lift, run_temp
     if private is not None and not sandbox:
         raise ValueError("a verify run's own area is for a sandboxed run only")
@@ -420,7 +425,7 @@ async def run(command: str, *, cwd: Path, timeout_s: int = DEFAULT_TIMEOUT_S,
                   readable=readable, copies=copies, unwrapped=unwrapped, tmp=tmp, temp_key=temp_key,
                   hold_run_later=hold_run_later, walk_root=walk_root, open_once=open_once if sandbox else None,
                   pycache=pycache, hold_launchctl=hold_launchctl, read_only=read_only and sandbox, private=private,
-                  closed_again=closed_again)
+                  closed_again=closed_again, project=project)
         lift, held_note = True, ""
         if git_config and sandbox:     # HR-1b: a config with a second name keeps the run held, as on main
             lift, held_note = await asyncio.to_thread(git_config_lift.lift_allowed, cwd, closed)
@@ -466,7 +471,8 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
                readable: list[Path], copies: list[Path], unwrapped: bool, tmp: Path, temp_key: int,
                hold_run_later: bool = False, git_config_ok: bool = False, walk_root: Path | None = None,
                open_once: Path | None = None, pycache: str | None = None, hold_launchctl: bool = False,
-               read_only: bool = False, private: Path | None = None, closed_again: list[Path] = ()) -> dict:
+               read_only: bool = False, private: Path | None = None, closed_again: list[Path] = (),
+               project: Path | None = None) -> dict:
     # TMPDIR and a nested zsh's TMPPREFIX (`zsh -c`, a `#!/bin/zsh` script, which writes its here-documents there) stay
     # in the run's folder. bash 3.2 (/bin/bash) ignores TMPDIR for its here-documents (measured under seatbelt,
     # v0.1.66-beta.3): it tries /var/tmp, /tmp, /usr/tmp and then the current folder, which the commands profile lets
@@ -554,7 +560,8 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
         if proxy_port is not None:
             # NET-a: its own token in its proxy address, registered until it exits (whatever ended it), so the proxy
             # judges each site it reaches for this conversation (net_policy); bound to its process as that starts.
-            run = await net_policy.start_run(command, unread=UNREAD.get())
+            run = await net_policy.start_run(command, unread=UNREAD.get(), folder=project or walk_root or cwd,
+                                             sends=SENDS.get())
             from server.orchestrator import run_trace
             run_trace.note_net(run.opened)
             via = sandbox_proxy.proxy_url(proxy_port, run.token)

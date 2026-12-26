@@ -29,7 +29,9 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -344,14 +346,16 @@ async def _turn(conversation: str = CONV, *, asker=None):
 
 @contextlib.asynccontextmanager
 async def _run(conversation: str = CONV, *, asker=None, judged=True):
-    """A run whose process is this test's: the clients it opens here are the run's own (F1, `net_policy.bind`)."""
-    async with _turn(conversation, asker=asker):
-        run = await net_policy.start_run("python3 fetch.py", judged=judged)
-        net_policy.bind(run, os.getpid())
-        try:
-            yield run
-        finally:
-            net_policy.end_run(run)
+    """A run whose process is this test's: the clients it opens here are the run's own (F1, `net_policy.bind`). Its work
+    folder holds nothing, so no sign-in either."""
+    with tempfile.TemporaryDirectory() as folder:
+        async with _turn(conversation, asker=asker):
+            run = await net_policy.start_run("python3 fetch.py", judged=judged, folder=Path(folder))
+            net_policy.bind(run, os.getpid())
+            try:
+                yield run
+            finally:
+                net_policy.end_run(run)
 
 
 async def test_a_site_seen_only_in_outside_content_is_refused_at_the_proxy(execution_db, proxy, origin, monkeypatch):

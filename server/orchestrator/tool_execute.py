@@ -107,6 +107,7 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
             git_config = terminal_exec.GIT_CONFIG.set(not outside and plan.git_config)   # HR-1b: the sandbox only
             once = terminal_exec.OPEN_ONCE.set(None if outside else plan.open_once)       # SBX-5b: the sandbox only
             opens = terminal_exec.OPENS.set(plan.opens)     # the protected places the click opened (the sandbox only)
+            sends = terminal_exec.SENDS.set(plan.sends)                             # v0.1.69
             only = terminal_exec.SANDBOX_ONLY.set(plan.sandbox_only)                # ASK1-b G2: a fire's command
             unread = terminal_exec.UNREAD.set(tool_key == "run_command" and plan.unread_online)   # v0.1.66
             check = terminal_exec.HOST_CHECK.set(turn.host_check)      # L6 review: a goal's check is never moved
@@ -131,6 +132,7 @@ async def run_executor(tool_key, args, executor, plan: command_gate.CommandPlan,
                 terminal_exec.CONVERSATION.reset(whose)
                 terminal_exec.READ_ONLY.reset(read_only)
                 terminal_exec.SANDBOX_ONLY.reset(only)
+                terminal_exec.SENDS.reset(sends)
                 terminal_exec.UNREAD.reset(unread)
                 terminal_exec.HOST_CHECK.reset(check)
                 terminal_exec.GATE_READINGS.reset(switch)
