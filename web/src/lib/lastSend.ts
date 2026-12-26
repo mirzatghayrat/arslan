@@ -8,7 +8,7 @@ import type { CameIn } from './cameIn';
 import type { ImagePayload } from './imagePayload';
 import type { MessageAttachment } from '../types';
 
-export type SentAttachments = { context: string; names: string[]; display?: MessageAttachment[]; images?: ImagePayload[] };
+export type SentAttachments = { context: string; display?: MessageAttachment[]; images?: ImagePayload[] };
 
 type Sent = { text: string; attached?: SentAttachments; cameIn?: CameIn };
 

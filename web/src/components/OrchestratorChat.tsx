@@ -134,9 +134,9 @@ interface OrchestratorChatProps {
   chatHistory: Message[];
   setChatHistory: React.Dispatch<React.SetStateAction<Message[]>>;
   /** When provided, user prompts are sent via this callback (live WS) instead of the mock simulation.
-   *  `display` echoes ALL attachments into the sent bubble (session-only); `context`/`names`
-   *  carry only the text-bearing ones to the backend. */
-  onSendMessage?: (text: string, attached?: { context: string; names: string[]; display?: MessageAttachment[]; images?: ImagePayload[] }, opts?: SendOpts) => void;
+   *  `display` echoes ALL attachments into the sent bubble (session-only); `context`
+   *  carries the text of the text-bearing ones to the backend. */
+  onSendMessage?: (text: string, attached?: { context: string; display?: MessageAttachment[]; images?: ImagePayload[] }, opts?: SendOpts) => void;
   /** Not read since C1c-2: its last use was the routing brief's @-mention chips. Dropping it touches every
    *  caller (App and the tests), so that is left to a follow-up. */
   spawns: Spawn[];
@@ -431,7 +431,6 @@ export default function OrchestratorChat({
 
     const { display, sources } = attachmentDelivery(attachments, t);
     const context = sources.map((a) => a.text).join("\n\n---\n\n");
-    const names = sources.map((a) => a.name);
     // Every attachment (incl. OCR-none images) echoes into the sent bubble as a
     // thumbnail/chip. previewUrl is a session-only object-URL — kept alive by clearing
     // with { revokeUrls: false } below so the rendered message can still show it.
@@ -448,7 +447,7 @@ export default function OrchestratorChat({
       // principle build_user_blocks applies on the server.
       const attached = context || display.length || images.length
         ? {
-            context, names, display,
+            context, display,
             ...(images.length ? { images: images as NonNullable<typeof images[number]>[] } : {}),
           }
         : undefined;

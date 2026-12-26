@@ -85,7 +85,7 @@ export default function SideChatTab({ chat, covered = false }: { chat: SideChat;
     const { display, sources } = attachmentDelivery(attach.attachments, t);
     // The quote is a text the app put there.
     send(content, takeCameIn(id, quote ? content : value), { display, images: attachmentImages(attach.attachments),
-      context: sources.map((s) => s.text).join("\n\n---\n\n"), names: sources.map((s) => s.name) });
+      context: sources.map((s) => s.text).join("\n\n---\n\n") });
     attach.clear({ revokeUrls: false });                          // the sent message still shows them
     setValue("");
     setSideQuote(id, null);
