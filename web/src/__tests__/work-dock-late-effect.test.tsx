@@ -9,21 +9,11 @@
  * tasks and runs them one by one, so the order is the bad one every time, however slow the machine is.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-
-const { held, setImmediate: own } = vi.hoisted(() => {
-  // React's scheduler runs its renders and passive effects on setImmediate in Node, captured when it loads: hold them.
-  const g = globalThis as unknown as { setImmediate: (cb: (...a: unknown[]) => void, ...a: unknown[]) => unknown };
-  const held: (() => void)[] = [], { setImmediate } = g;
-  g.setImmediate = (cb, ...a) => held.push(() => cb(...a));
-  return { held, setImmediate };
-});
-
+import { late, until } from "./helpers/lateEffects";       // before React
 import { useEffect, useState } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import WorkDock from "../components/WorkDock";
 import { saveDock } from "../lib/workDock";
-
-Object.assign(globalThis, { setImmediate: own });      // the scheduler has its own copy by now; nothing else is held
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../components/BrowserReader", () => ({ default: ({ conversationId }: { conversationId: string }) => <div>Reader: {conversationId}</div> }));
@@ -47,19 +37,6 @@ function TurnsTemporary() {
     <WorkDock embedded open onOpen={() => {}} onClose={() => {}} conversationId="c" taskId={null} temporary={temporary} />
   </>;
 }
-
-/** Runs the held tasks one by one until `shown` holds, and leaves what is behind it pending. */
-async function until(shown: () => void) {
-  await waitFor(() => {
-    try { shown(); } catch (notYet) { held.shift()?.(); throw notYet; }
-  }, { timeout: 20_000 });
-  expect(held.length).toBeGreaterThan(0);       // the late effect is still to come
-}
-
-/** Every late effect, and what it asks for. */
-const late = () => act(async () => {
-  while (held.length) { held.shift()!(); await Promise.resolve(); }
-});
 
 describe("WorkDock (embedded)", () => {
   it("keeps a tab closed when the effect that drops the conversation's saved tabs runs late", async () => {
