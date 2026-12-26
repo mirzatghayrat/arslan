@@ -28,6 +28,7 @@ from arslan.llm.request_policy import critique_request
 REJECTS_SAMPLING = [
     "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-opus-5-5",
     "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-fable-5-1",
+    "claude-opus-5-6", "claude-sonnet-5-6",
     "claude-fable-5", "anthropic.claude-sonnet-5-5", "us.anthropic.claude-opus-4-8",
     # A Claude id we cannot place: omitting is accepted by every model, sending is not.
     "claude-sonnet-6", "claude-next",
@@ -52,6 +53,7 @@ def _fake_api(sent: list):
                 "message": "`temperature` is deprecated for this model."}})
         thinking = (body.get("thinking") or {}).get("type")
         if thinking == "disabled" and model in {"claude-sonnet-5-5", "claude-opus-5-5",
+                                                "claude-sonnet-5-6", "claude-opus-5-6",
                                                 "claude-fable-5", "claude-fable-5-1"}:
             return httpx.Response(400, json={"type": "error", "error": {
                 "type": "invalid_request_error",
@@ -150,10 +152,11 @@ async def test_critique_on_older_models_is_deterministic_and_short():
     assert "thinking" not in sent[-1]
 
 
-@pytest.mark.parametrize("model", ["claude-opus-5-5", "claude-fable-5-1", "claude-fable-5",
+@pytest.mark.parametrize("model", ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6",
+                                   "claude-fable-5-1", "claude-fable-5",
                                    "claude-sonnet-6", "kimi-k2"])
 async def test_critique_where_thinking_cannot_be_turned_off_keeps_the_normal_budget(model):
-    """Opus 5.5 / Fable refuse every off switch; an unknown model gives no proof.
+    """Opus 5.5, Opus 5.6, Sonnet 5.6 and Fable refuse every off switch; an unknown model gives no proof.
     Capping a thinking model at 2048 tokens is the 0.1.40 failure (the cap spent on
     reasoning, nothing returned). So a critique there keeps the normal output budget.
     (A separate supports_bounded_critique() flag said the same; its only caller,

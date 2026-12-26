@@ -745,7 +745,9 @@ def test_claude_prices_and_cache_writes_cost_more_than_plain_input():
     assert acc == {"hit": 500_000, "miss": 500_000, "out": 0, "write": 400_000}
     plain = meter.cost("claude-sonnet-5-5", 500_000, 500_000, 0)
     assert meter.cost("claude-sonnet-5-5", 500_000, 500_000, 0, write=400_000) > plain
-    assert meter.PRICE["claude-sonnet-5-5"] == (0.20, 2.00, 10.00)
+    assert meter.PRICE["claude-sonnet-5-5"] == (0.10, 2.00, 10.00)
+    assert meter.PRICE["claude-sonnet-5-6"] == (0.10, 2.00, 10.00)
+    assert meter.PRICE["claude-opus-5-6"] == (0.20, 4.00, 20.00)
 
 
 def test_the_anthropic_upstream_gets_only_its_key_header_and_no_openai_stream_option():

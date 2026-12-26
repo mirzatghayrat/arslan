@@ -126,6 +126,8 @@ def test_deepseek_off_peak_is_half_the_peak_price(table, monkeypatch):
 
 
 @pytest.mark.parametrize("model, row", [
+    ("claude-opus-5-6", ((4.0, 20.0), (0.20, 5.0, 8.0))),        # 5.6 rows: read 2026-12-22
+    ("claude-sonnet-5-6", ((2.0, 10.0), (0.10, 2.5, 4.0))),
     ("claude-opus-5-5", ((4.0, 20.0), (0.20, 5.0, 8.0))),
     ("claude-sonnet-5-5", ((2.0, 10.0), (0.10, 2.5, 4.0))),
     ("claude-sonnet-5", ((2.0, 10.0), (0.20, 2.5, 4.0))),
