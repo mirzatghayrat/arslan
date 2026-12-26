@@ -550,7 +550,6 @@ NOT_FOR_A_MODEL = {
     "server/api/collections.py": "counts and names for the Materials page",
     "server/api/brain.py": "his own Materials page and its search",
     "server/services/memory_stats.py": "counts and the newest name for the Memory page",
-    "server/api/notes.py": "names only: 'suggest links' on a note offers the model every material's name to link to",
 }
 
 
@@ -560,8 +559,6 @@ def test_every_place_that_reads_a_chunk_is_named_here():
     assert found == FOR_A_MODEL | set(NOT_FOR_A_MODEL)
     for path in ("server/orchestrator/turn_replay.py", "server/services/knowledge.py"):
         assert "usable_materials(db," in (ROOT / path).read_text(encoding="utf-8")
-    text = (ROOT / "server/api/notes.py").read_text(encoding="utf-8")
-    assert len(CHUNKS.findall(text)) == text.count("SELECT DISTINCT source FROM knowledge_chunks") == 1
     asks = {str(path.relative_to(ROOT)) for path in (ROOT / "server").rglob("*.py")
             if "material_index.find(" in path.read_text(encoding="utf-8")}
     assert asks == {"server/services/knowledge.py", "server/api/brain.py"}
