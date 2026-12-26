@@ -93,6 +93,8 @@ VIEW_ONLY = {
     "a delete's mode and entries": _delete,
     "a push's destination and CI files": _push,
     "a LaunchAgent that starts at login": lambda: _command("brew services start redis"),
+    "a secret that CI reads": lambda: _command("gh secret set TOKEN", rules=["secret-write"]),
+    "a write that opens a closed file": lambda: _command("echo x >> ~/.zshrc", rules=["protected-write"]),
 }
 
 
