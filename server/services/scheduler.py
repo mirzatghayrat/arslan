@@ -417,6 +417,7 @@ async def record_outcome(task_id: int, ok: bool, *, row_id: int,
     now = datetime.utcnow()
     notify: tuple[str, str] | None = None  # (conversation_id, task_name)
     once_failed = False
+    once_ran = {}
     async with db_session.AsyncSessionLocal() as db:
         task = await db.get(ScheduledTask, task_id)
         if task is None:
@@ -437,7 +438,9 @@ async def record_outcome(task_id: int, ok: bool, *, row_id: int,
             row.reason = (reason or "")[:2000]
         if ok:
             task.consecutive_failures = 0
-            if task.schedule_kind != ONCE:
+            if task.schedule_kind == ONCE:
+                once_ran = {"due": f"{_to_local(task.run_at):%H:%M}", "late": ran_late(task)}
+            else:
                 task.last_fired_at = now
             try:
                 task.next_due_at = compute_next_due(task, now)
@@ -457,7 +460,7 @@ async def record_outcome(task_id: int, ok: bool, *, row_id: int,
         await db.commit()
     from server.services import desktop_status
     desktop_status.push("scheduled_finished", conversation_id=desktop_cid, task_id=task_id,
-                        outcome="ok" if ok else ("error" if count_failure else "cancelled"), work="scheduled")
+                        outcome="ok" if ok else ("error" if count_failure else "cancelled"), work="scheduled", **once_ran)
     if notify is not None:
         desktop_status.push("scheduled_paused", conversation_id=desktop_cid, task_id=task_id)
         await _notify_pause(notify[0], notify[1], reason or "", task_id=task_id)

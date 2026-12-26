@@ -115,6 +115,13 @@ pub struct Event {
     /// the user to look at. A count only; the backend sends it only when > 0.
     #[serde(default)]
     pub glance: Option<u32>,
+    /// A one-time task that ran: its time on this Mac's clock, as the backend
+    /// words it ("15:30"). Missing (an older backend, a repeating task): today's words.
+    #[serde(default)]
+    pub due: Option<String>,
+    /// It ran late, by the backend's own rule. Only read with `due`.
+    #[serde(default)]
+    pub late: bool,
 }
 
 impl Event {
@@ -215,6 +222,21 @@ pub fn status_line(locale: &str, status: &Status, holding_sleep: bool) -> String
 /// only ever a fixed phrase plus a scheduled task's user-chosen name: a
 /// notification can be read on a locked screen, so no message content.
 pub fn notification(locale: &str, event: &Event) -> Option<(String, String)> {
+    let name = event.task_name.as_deref().unwrap_or("");
+    // A one-time task is often a reminder: "done" would say that the errand is.
+    if let ("scheduled_finished", Some("ok"), Some(due)) = (
+        event.kind.as_str(),
+        event.outcome.as_deref(),
+        event.due.as_deref(),
+    ) {
+        let key = if event.late {
+            "notify_scheduled_once_late_title"
+        } else {
+            "notify_scheduled_once_title"
+        };
+        let title = native_locale::text(locale, key).replace("{due}", due);
+        return Some((title, name.to_string()));
+    }
     let key = match (event.kind.as_str(), event.outcome.as_deref()) {
         // INB9-a: done, with items on its acceptance sheet left to look at.
         ("turn_finished", Some("ok")) if event.glance.is_some_and(|n| n > 0) => {
@@ -232,7 +254,6 @@ pub fn notification(locale: &str, event: &Event) -> Option<(String, String)> {
         ("scheduled_paused", _) => "notify_scheduled_paused",
         _ => return None,
     };
-    let name = event.task_name.as_deref().unwrap_or("");
     let count = event.glance.unwrap_or(0).to_string();
     Some((
         native_locale::text(locale, &format!("{key}_title")),
@@ -1072,6 +1093,55 @@ mod tests {
         assert!(notification("en", &event(1, "unknown_kind", None)).is_none());
     }
 
+    #[test]
+    fn a_one_time_task_that_ran_is_titled_with_its_time_and_never_said_to_be_done() {
+        let ran = |late| Event {
+            due: Some("15:30".into()),
+            late,
+            ..event(1, "scheduled_finished", Some("ok"))
+        };
+        for locale in ["en", "zh", "ja", "es", "de", "fr"] {
+            let (on_time, body) = notification(locale, &ran(false)).unwrap();
+            let (late, late_body) = notification(locale, &ran(true)).unwrap();
+            assert_eq!([body.as_str(), late_body.as_str()], ["Morning brief"; 2]);
+            assert!(on_time.contains("15:30") && late.contains("15:30") && on_time != late);
+            assert!(!on_time.contains('{') && !late.contains('{'));
+        }
+        assert_eq!(
+            notification("en", &ran(false)).unwrap().0,
+            "Scheduled for 15:30"
+        );
+        assert_eq!(notification("en", &ran(true)).unwrap().0, "Was due 15:30");
+    }
+
+    #[test]
+    fn a_failed_one_and_one_without_its_time_keep_the_usual_words() {
+        let usual = notification("en", &event(1, "scheduled_finished", Some("ok")));
+        let no_time = Event {
+            late: true,
+            ..event(1, "scheduled_finished", Some("ok"))
+        };
+        assert_eq!(notification("en", &no_time), usual);
+        let failed = event(1, "scheduled_finished", Some("error"));
+        let timed = Event {
+            due: Some("15:30".into()),
+            ..failed.clone()
+        };
+        assert_eq!(notification("en", &timed), notification("en", &failed));
+    }
+
+    #[test]
+    fn the_time_and_late_are_read_from_the_backends_answer() {
+        let raw = "HTTP/1.1 200 OK\r\n\r\n{\"cursor\":2,\"events\":[{\"id\":1,\"kind\":\"scheduled_finished\",\"outcome\":\"ok\"},{\"id\":2,\"kind\":\"scheduled_finished\",\"outcome\":\"ok\",\"due\":\"15:30\",\"late\":true}]}";
+        let read: Vec<_> = parse_response(raw)
+            .unwrap()
+            .events
+            .into_iter()
+            .map(|e| (e.due, e.late))
+            .collect();
+        assert_eq!(read, [(None, false), (Some("15:30".into()), true)]);
+    }
+
     /// INB9-a: a background job done with items left for the user to look at.
     fn done_with_glance(glance: Option<u32>) -> Event {
         Event {
@@ -1184,6 +1254,8 @@ mod tests {
             "notify_approval_body",
             "notify_scheduled_done_title",
             "notify_scheduled_done_body",
+            "notify_scheduled_once_title",
+            "notify_scheduled_once_late_title",
             "notify_scheduled_failed_title",
             "notify_scheduled_failed_body",
             "notify_scheduled_paused_title",

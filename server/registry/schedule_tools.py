@@ -39,7 +39,9 @@ logger = logging.getLogger(__name__)
 
 MAX_NAME = 80
 _WHEN_RE = re.compile(r"^\s*(every|cron|at|in)\s*:\s*(.+?)\s*$", re.I)
+_AT_RE = re.compile(r"(\d{4}-\d{1,2}-\d{1,2})(?:T|\s+)(\d{1,2}:\d{1,2})(?::(\d{2}))?")
 MIN_IN_S = 60                      # the scheduler looks once a minute
+LISTED_FINISHED = timedelta(days=7)     # how long a finished one-time task is in Arslan's list; the page keeps it
 _DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
@@ -97,8 +99,13 @@ def _at(text: str, now: datetime) -> datetime:
     """A date and time on this Mac's clock, utc-naive."""
     from server.services import scheduler
 
+    m = _AT_RE.fullmatch(text)
+    if not m:
+        raise ValueError(f"'{text}' can't be read: write it as 'at: YYYY-MM-DD HH:MM'")
+    if int(m[3] or 0):
+        raise ValueError(f"'{text}' has seconds, and a task starts on a full minute: write it as 'at: YYYY-MM-DD HH:MM'")
     try:
-        local = datetime.strptime(text, "%Y-%m-%d %H:%M")
+        local = datetime.strptime(f"{m[1]} {m[2]}", "%Y-%m-%d %H:%M")
     except ValueError:
         raise ValueError(f"'{text}' is not a date and time that exists: write 'at: YYYY-MM-DD HH:MM'") from None
     ahead = local - scheduler._to_local(now)
@@ -251,7 +258,8 @@ class ScheduleTaskExecutor:
 
 
 class ListTasksExecutor:
-    """List the scheduled tasks (Arslan's and the user's alike)."""
+    """List the scheduled tasks (Arslan's and the user's alike). A one-time task that finished more than LISTED_FINISHED
+    ago is only counted: they stay in the table for good, and each would be in every list from then on."""
     key = "list_my_tasks"
 
     async def execute(self, args: dict) -> dict:
@@ -263,6 +271,13 @@ class ListTasksExecutor:
                 select(ScheduledTask).order_by(ScheduledTask.id))).scalars().all()
             runs = await scheduler.latest_runs(db)
 
+        def long_finished(task: ScheduledTask) -> bool:
+            run = runs.get(task.id)
+            return (scheduler.once_state(task, run.outcome if run else None) == "finished"
+                    and (run.finished_at or task.last_fired_at) < now - LISTED_FINISHED)
+        listed = [task for task in rows if not long_finished(task)]
+        older = len(rows) - len(listed)
+
         def once(task: ScheduledTask) -> dict:
             if task.schedule_kind != scheduler.ONCE:
                 return {}
@@ -272,7 +287,7 @@ class ListTasksExecutor:
             {"id": t.id, "name": t.name, "when": describe(t, now),
              "enabled": bool(t.enabled), "mine": (t.target or "spawn") == "arslan",
              "next_due_at": _with_zone(t.next_due_at), **once(t)}
-            for t in rows]}
+            for t in listed], **({"finished_over_7_days_ago": older} if older else {})}
 
 
 class CancelTaskExecutor:
