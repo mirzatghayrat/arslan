@@ -31,8 +31,8 @@ async def _standing(db_maker, *, seen: bool = True) -> None:
 #: What each site gets, for a command Arslan reads and for one it can't: refused, or let through and why.
 VERDICTS = {"pypi.org": ("free", "free"), "github.com": ("free", None), LISTED: ("his", "his"), NAMED: ("his", "his"),
             f"cdn.{NAMED}": ("his", "his"), REMEMBERED: ("his", "his"), GRANTED: ("grant", "grant"), SEEN: (None, None),
-            NOBODYS: ("unknown", None), DEVICE: ("his", "his"), NAS: ("his", "his"), ADDRESS: (None, None),
-            "proxy.golang.org": ("free", None)}
+            NOBODYS: (None, None), DEVICE: ("his", "his"), NAS: ("his", "his"), ADDRESS: (None, None),
+            "proxy.golang.org": (None, None)}
 
 
 @pytest.mark.parametrize("unread", [False, True], ids=["read", "unread"])
@@ -50,18 +50,19 @@ async def test_each_verdict_is_the_same_with_its_reason_as_without(execution_db,
     assert told == {host: by[unread] for host, by in VERDICTS.items()}
 
 
-async def test_before_outside_content_a_site_nobody_approved_passes_as_unknown(execution_db):
+async def test_before_outside_content_the_reasons_are_the_same(execution_db):
     await _standing(execution_db, seen=False)
     async with _run(asker=_Asker()) as run:
-        for host, by in {SEEN: "unknown", ADDRESS: "unknown", REMEMBERED: "his", GRANTED: "unknown", "pypi.org": "free"}.items():
+        for host, by in {SEEN: None, ADDRESS: None, REMEMBERED: "his", GRANTED: "grant", "pypi.org": "free"}.items():
             why = []
-            assert await net_policy.admits(run, host, why=why) and why == [by], host
+            assert await net_policy.admits(run, host, why=why) is (by is not None) and why == [by] * bool(by), host
 
 
 async def test_the_proxy_keeps_why_and_the_kind_of_port_of_each_connection_it_opened(execution_db, proxy, origin,  # noqa: F811
                                                                                      monkeypatch):
     _pin_to(monkeypatch, origin[0])
     await _standing(execution_db)
+    await _user_says(CONV, f"{NOBODYS}:8443 and {LISTED}:8080 are fine")                # those sites, and those ports
     async with _run(asker=_Asker()) as run:
         async def tunnel(target: str) -> bytes:
             return await _through(proxy.port, f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n".encode()
@@ -77,21 +78,24 @@ async def test_the_proxy_keeps_why_and_the_kind_of_port_of_each_connection_it_op
         assert (await tunnel(f"{SEEN}:443")).startswith(b"HTTP/1.1 403 ")
     assert net_policy.record_of([run.opened]) == [
         {"site": GRANTED, "by": "grant", "web": True}, {"site": LISTED, "by": "his", "web": False},
-        {"site": NAMED, "by": "his", "web": True}, {"site": NOBODYS, "by": "unknown", "web": False},
-        {"site": NOBODYS, "by": "unknown", "web": True}, {"site": "pypi.org", "by": "free", "web": True}]
+        {"site": NAMED, "by": "his", "web": True}, {"site": NOBODYS, "by": "his", "web": False},
+        {"site": NOBODYS, "by": "his", "web": True}, {"site": "pypi.org", "by": "free", "web": True}]
     assert run.reached == {"pypi.org", NOBODYS, GRANTED, NAMED, LISTED}                 # as before
 
 
 async def test_a_site_let_through_for_two_reasons_is_kept_once_for_each(execution_db, proxy, origin,  # noqa: F811
                                                                         monkeypatch):
     _pin_to(monkeypatch, origin[0])
-    async with _run() as run:
+    async with execution_db() as db:
+        await permission_store.add_grant(db, CONV, "", "network", "network:report.example", call_id="card")
+        await db.commit()
+    async with _run(asker=_Asker()) as run:
         for _ in range(2):
             assert (await _connect(proxy.port, "report.example", run.token)).endswith(b"ok")
         await _user_says(CONV, "report.example is mine")                                # typed while it runs
         for _ in range(2):
             assert (await _connect(proxy.port, "report.example", run.token)).endswith(b"ok")
-    assert [entry["by"] for entry in net_policy.record_of([run.opened])] == ["his", "unknown"]
+    assert [entry["by"] for entry in net_policy.record_of([run.opened])] == ["grant", "his"]
 
 
 # ── a program chooses the name it asks for ───────────────────────────────────
@@ -100,15 +104,15 @@ async def test_a_site_let_through_for_two_reasons_is_kept_once_for_each(executio
                                   f"{'x' * 64}.example", ".".join(["a" * 60] * 5)])
 async def test_a_name_that_is_no_host_is_not_kept(host):
     run = await net_policy.start_run("zz")
-    net_policy.note_reached(run, host, 443, net_policy.UNKNOWN)
+    net_policy.note_reached(run, host, 443, net_policy.HIS)
     net_policy.end_run(run)
-    assert net_policy.record_of([run.opened]) == [{"more": 1, "by": "unknown", "web": True}]
+    assert net_policy.record_of([run.opened]) == [{"more": 1, "by": "his", "web": True}]
 
 
 async def test_a_program_that_opens_any_number_of_sites_leaves_a_bounded_record():
-    """50 names, those nobody had approved first, and how many the others were for each reason and kind of port."""
+    """50 names, those a card's yes opened first, and how many the others were for each reason and kind of port."""
     run = await net_policy.start_run("zz")
-    for by, name, count in ((net_policy.FREE, "a", 30), (net_policy.UNKNOWN, "u", 40), (net_policy.HIS, "h", 30)):
+    for by, name, count in ((net_policy.FREE, "a", 30), (net_policy.GRANT, "u", 40), (net_policy.HIS, "h", 30)):
         for n in [*range(count), *range(count)]:
             net_policy.note_reached(run, f"{name}{n:04}.example", 443, by)
     net_policy.note_reached(run, "a..b", 8443, net_policy.HIS)
@@ -118,7 +122,7 @@ async def test_a_program_that_opens_any_number_of_sites_leaves_a_bounded_record(
     assert named == [*(f"a{n:04}.example" for n in range(10)), *(f"u{n:04}.example" for n in range(40))]
     assert [entry for entry in kept if "site" not in entry] == [
         {"more": 20, "by": "free", "web": True}, {"more": 1, "by": "his", "web": False}, {"more": 30, "by": "his", "web": True}]
-    long = {(f"{'x' * 60}.{'y' * 60}.{'z' * 60}.{n:060}.example", net_policy.UNKNOWN, True) for n in range(5_000)}
+    long = {(f"{'x' * 60}.{'y' * 60}.{'z' * 60}.{n:060}.example", net_policy.GRANT, True) for n in range(5_000)}
     assert len(json.dumps(net_policy.record_of([long]))) < 20_000
 
 

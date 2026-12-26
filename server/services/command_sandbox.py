@@ -50,6 +50,7 @@ from pathlib import Path
 
 from server.mcp.spawn_env import path_so_far
 from server.services import root_pin, run_later
+from server.services.folder_signins import CLOSED_NAMES
 from server.services.sandbox_profile import (BSD_PTYS, TTY_DEVICES, NetworkMode, Profile, close_private, close_trash,
                                              default_deny_profile, file_or_folder, literal, mach_services, path_of,
                                              real as _real, regex, subpath, written_devices)
@@ -322,6 +323,14 @@ TELEMETRY_OFF = {
     "EXPO_NO_TELEMETRY": "1",                     # https://docs.expo.dev/more/expo-cli/
     "WRANGLER_SEND_METRICS": "false",             # https://developers.cloudflare.com/workers/wrangler/
     "HF_HUB_DISABLE_TELEMETRY": "1",              # https://huggingface.co/docs/huggingface_hub/
+    "GH_TELEMETRY": "false",                      # https://docs.github.com/en/github-cli/github-cli/github-cli-telemetry
+    "HOMEBREW_NO_ANALYTICS": "1",                 # https://docs.brew.sh/Analytics
+    "YARN_ENABLE_TELEMETRY": "0",                 # https://yarnpkg.com/advanced/telemetry, named as /configuration/yarnrc says
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",           # https://learn.microsoft.com/en-us/dotnet/core/tools/telemetry
+    "CHECKPOINT_DISABLE": "1",                    # https://developer.hashicorp.com/terraform/cli/commands (its version check too)
+    "PRISMA_DISABLE_TELEMETRY": "1",              # https://www.prisma.io/docs/cli/environment-variables
+    "VERCEL_TELEMETRY_DISABLED": "1",             # https://vercel.com/docs/cli/about-telemetry
+    "SUPABASE_TELEMETRY_DISABLED": "1",           # https://supabase.com/docs/guides/local-development/cli/getting-started
 }
 
 
@@ -1155,6 +1164,11 @@ def commands_profile(workspace: Path, *, temp: Path | None = None, offline: bool
     after.deny("process-exec", *_no_launchctl())     # v0.1.66: launchd's state is never changed from here
     after.deny("process-exec", *map(literal, map(Path, SILENT_TOOLS)))      # v0.1.69: their services are closed here
     after.allow_paths("file-read*", given_copies(copies), literal)
+    # v0.1.69: files that hold nothing but a sign-in, by name at any depth of the work folder: not read, nor given another
+    # name (a move, a hard link) under which they could be. Written as before, so that a clone that brings one works.
+    for folder in _resolved([workspace, *walk, *allowed]):
+        after.deny("file-read-data file-link file-write-unlink", *(
+            f"(require-all {regex(run_later.pattern_regex(name))} {subpath(folder)})" for name in CLOSED_NAMES))
     items = _temporary_items()
     if items is not None:                   # v0.1.68: out of sight, so an atomic save goes beside its file; after every allow
         after.deny("file-read* file-read-metadata", literal(items))
@@ -1751,14 +1765,12 @@ def heredoc_refused(result: dict) -> bool:
     return result.get("sandbox") == "workspace" and bool(_HEREDOC_REFUSED.search(str(result.get("stderr") or "")))
 
 
-#: SBX-6a (#668 ruling): the local proxy's refusal of a destination the sandbox keeps closed (`sandbox_proxy.DENIED`,
-#: NET-a's `OUTSIDE_ONLY`, and `UNREAD_REFUSED`, which v0.1.66-beta.4 adds here). Python prints its reason, and curl
+#: SBX-6a (#668 ruling): the local proxy's refusal of a destination the sandbox keeps closed (`sandbox_proxy.DENIED`
+#: and every other 403 there; v0.1.69: by the words they all begin with). Python prints its reason, and curl
 #: without -f its body; curl and git print a refused CONNECT by its code only, which is enough because only those
 #: refusals are a 403 from the proxy. A plain-http refusal under curl -f reads like any server's 403 and is not counted
 #: (its run's note still names the host: `net_policy.Run.denied`).
-_PROXY_REFUSED = re.compile(r"Forbidden by Arslan's sandbox: (?:local or non-public destination|a site seen only in "
-                            r"outside content|a command Arslan couldn't read reaches only sites the user approved)"
-                            r"|CONNECT tunnel failed, response 403\b|"
+_PROXY_REFUSED = re.compile(r"Forbidden by Arslan's sandbox: |CONNECT tunnel failed, response 403\b|"
                             r"Received HTTP code 403 from proxy after CONNECT")
 
 
@@ -1855,6 +1867,13 @@ def _held_for_git(token: str, folder: Path, root: Path, target: Path | None) -> 
                for base in (folder, *folder.parents))
 
 
+def _refused_tokens(result: dict) -> list[str]:
+    """What may be a path in a run's refusal lines, on either stream."""
+    lines = [line for stream in (result.get("stderr") or "", result.get("stdout") or "")
+             for line in stream.splitlines() if _DENIED.search(line)]
+    return [t for line in lines for t in (run.rstrip(".") for run in _PATH_RUN.findall(line)) if t.strip(".")]
+
+
 def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = False,
                       any_program: bool = False) -> list[str]:
     """HR-1 (#813 reviews 4 and 5): the held paths a git command's refusal lines name, whatever the exit code. A line
@@ -1869,9 +1888,7 @@ def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = Fal
     where = result.get("sandbox")
     if not (where == "workspace" or (where == "outside" and hold)):
         return []
-    lines = [line for stream in (result.get("stderr") or "", result.get("stdout") or "")
-             for line in stream.splitlines() if _DENIED.search(line)]
-    tokens = [t for line in lines for t in (run.rstrip(".") for run in _PATH_RUN.findall(line)) if t.strip(".")]
+    tokens = _refused_tokens(result)
     if not tokens or not (any_program or _is_git(command)):
         return []
     folder = Path(os.path.abspath(cwd))
@@ -1881,6 +1898,26 @@ def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = Fal
         target = None           # only a note: the profile itself failed closed on this already
     root = _real(folder)
     return [token for token in tokens if _held_for_git(token, folder, root, target)]
+
+
+#: v0.1.69: what the model reads when a refusal line names a file of `folder_signins.CLOSED_NAMES`, and how to go on
+#: where no other note says it. Fixed texts: the program's own line says which file it was.
+SIGN_IN_KEPT_NOTE = ("`.netrc`, `.pypirc` and `.git-credentials` files hold only sign-ins, so the sandbox lets no command read, "
+                     "move or delete one: the file named above was kept as it was, and what this command does isn't complete "
+                     "there, even if it exited 0.")
+SIGN_IN_KEPT_WAY = ("If it's needed, run what is missing (after a branch switch, `git restore` of that file: the same switch "
+                    "again changes nothing) with outside_sandbox: true and a short why, which the user reads before "
+                    "deciding, or tell the user.")
+
+
+def sign_in_kept(result: dict, cwd: Path) -> bool:
+    """A refusal line of a run in the sandbox names such a file, whatever the program and the exit code: `git checkout`
+    leaves the old file in place and ends with 0. Not the ones at the home folder's top, which `_what_was_refused` names."""
+    if result.get("sandbox") != "workspace":
+        return False
+    homes = {str(Path.home()), os.path.realpath(Path.home())}
+    paths = [os.path.normpath(os.path.join(os.path.abspath(cwd), os.path.expanduser(t))) for t in _refused_tokens(result)]
+    return any(os.path.basename(path).casefold() in CLOSED_NAMES and os.path.dirname(path) not in homes for path in paths)
 
 
 def git_refused(result: dict, *, command: str, cwd: Path, hold: bool = False) -> bool:

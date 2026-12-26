@@ -333,6 +333,8 @@ _ASK = [
 #: (scripts/kernel_bench/arslan_driver.py) and task_service reads the outbound ones.
 SEND_OUT_RULES = frozenset({"send-mail", "send-message", "upload", "remote-shell", "git-push", "publish",
                             "secret-write"})
+#: v0.1.69: the ones whose card, clicked, is a yes to using a sign-in at a package registry or GitHub (`net_policy`).
+SENDS_RULES = frozenset({"publish", "git-push", "upload"})
 #: What may have left something behind elsewhere when it fails (task_service.known_local_failure).
 OUTBOUND_RULES = SEND_OUT_RULES | {"apple-events", "shortcuts"}
 #: The two whose approved plain call may run with no sandbox at all (U11, task_service.unwrapped_once).
@@ -2910,7 +2912,9 @@ _PUBLIC_REGISTRY = {"npm": {"registry.npmjs.org"}, "pnpm": {"registry.npmjs.org"
                     "gem": {"rubygems.org"}}
 _REGISTRY_ENV = re.compile(r"(?<![\w$])(?:npm_config_[\w@:./-]*registry|yarn_\w*registry\w*|cargo_registr\w+"
                            r"|twine_repository\w*|uv_publish_(?:url|index)|poetry_repositories_\w+|gem_host\w*"
-                           r"|rubygems_host)=", re.I)
+                           r"|rubygems_host|npm_config_(?:user|global)config|uv_config_file)=", re.I)
+#: Options that have a registry tool read other settings, which can name a registry.
+_SETTINGS_OPTIONS = ("--userconfig", "--globalconfig", "--use-yarnrc", "--config", "--config-file")
 _REGISTRY_VERBS = {("publish",), ("npm", "publish"), ("upload",), ("push",)}
 _DEPLOYS = {"vercel": {("deploy",)}, "netlify": {("deploy",)}, "fly": {("deploy",)}, "flyctl": {("deploy",)},
             "heroku": {("container:release",)}, "railway": {("up",)}, "firebase": {("deploy",), ("hosting:channel:deploy",)},
@@ -2998,8 +3002,12 @@ def _registry(program: str, args: tuple[str, ...], text: str) -> str | None:
     """Where a registry tool publishes (#897 review, item 5): None when the command proves the public registry (no
     option or environment setting choosing another, or each naming the public one); else the host they all name; ""
     when that can't be read (a name from the tool's config, a variable, a value that is no URL, a scope's registry,
-    two that differ). Every word is read, past options this can't place: such an option never hides `--registry`."""
+    two that differ, other settings (`_SETTINGS_OPTIONS`), an address after an option Arslan doesn't know). Every word is
+    read, past options this can't place: such an option never hides `--registry`. These tools take the start of an option's
+    name for the whole, so that counts as the option too, its value unread."""
     options = _REGISTRY_OPTIONS.get(program, ())
+    known = frozenset().union(*_LEADING_OPTIONS.get(program, ()), _OPTION_VALUES.get(program, ()), _OPTION_FLAGS.get(program, ()))
+    last = ""                                         # the option Arslan doesn't know right before this word
     chosen = [""] if _REGISTRY_ENV.search(text) else []
     for i, word in enumerate(args):
         if word == "--":
@@ -3009,17 +3017,28 @@ def _registry(program: str, args: tuple[str, ...], text: str) -> str | None:
             chosen.append(value if equals else args[i + 1] if i + 1 < len(args) else "")
         elif any(len(short) == 2 and word.startswith(short) for short in options):
             chosen.append(word[2:])                   # an attached short value (`-rtestpypi`)
-        elif word.startswith("-") and "registry" in word.lower():
+        elif word.startswith("-") and ("registry" in word.lower() or _starts(option, options)
+                                       or option in _SETTINGS_OPTIONS or option not in known and _starts(option, _SETTINGS_OPTIONS)):
             chosen.append("")                         # another spelling choosing one (npm's `--@scope:registry=…`)
+        elif (last or word.startswith("-") and option not in known) and ("//" in word or "\\" in word):
+            chosen.append("")
+        last = option if word.startswith("-") and not equals and option not in known and option not in options else ""
     hosts = {_registry_host(program, value) for value in chosen}
     if hosts <= {None}:
         return None
     return hosts.pop() if len(hosts) == 1 else ""
 
 
+def _starts(option: str, names: tuple[str, ...]) -> bool:
+    """`option` is the start of one of the long `names`, with one dash or two. One letter is a short option."""
+    word = option.lstrip("-").lower()
+    return len(word) > 1 and any(name.startswith("--" + word) for name in names)
+
+
 def _registry_host(program: str, value: str) -> str | None:
-    """None: `value` names the program's public registry; else the host of the URL it is; "" when it is no URL."""
-    if not value or _expands(value):
+    """None: `value` names the program's public registry; else the host of the URL it is; "" when it is no URL, or has a
+    backslash, which these tools don't all read alike."""
+    if not value or _expands(value) or "\\" in value:
         return ""
     if value.lower() in _PUBLIC_REGISTRY[program]:
         return None
@@ -3111,6 +3130,25 @@ _RULE_TEXT = {key: pattern for key, pattern, _ in _ASK_C if key in {"publish", "
 _SPAN_END = re.compile(r"[;&|\n]")
 
 
+def told_step(commands: tuple[tuple[str, ...], ...], text: str
+              ) -> tuple[int, tuple[str, ...], tuple[str, dict[str, str]]] | None:
+    """The step of `commands`, the words of `text`, that `consequence` tells of: the index of its command, its own words
+    (those of what a runner starts, where that is the step) and its line. What the click on the card opens goes by it too
+    (`sent_to`)."""
+    for i, command in enumerate(commands):
+        for words in (command, *_started(command)):
+            program = words[0].rsplit("/", 1)[-1].lower()
+            program = _PROGRAM_ALIASES.get(program, program)
+            runner = ()
+            if words is not command and program in ("npm", "pnpm", "yarn"):
+                runner = tuple(itertools.dropwhile(lambda word: word.lower() not in ("npx", "npm"), command))
+                runner = runner[1:runner.index("--") if "--" in runner else None]
+            found = _words_line(program, words[1:], _own_rules((program, *words[1:])), text, runner)
+            if found:
+                return i, words, found
+    return None
+
+
 def consequence(command: str) -> tuple[str, dict[str, str]] | None:
     """The first publish, deploy or secret write in `command` as a card line's key (card-purposes.json `fact`) and its
     values: `publishes` (package, registry), `publishesHost` (package, host) or `publishesSomewhere` (package) by the
@@ -3118,16 +3156,8 @@ def consequence(command: str) -> tuple[str, dict[str, str]] | None:
     `…To…`/`…A…` form when the words don't name it. A command the rule's text catches but the reader did not read gets
     its program's line (#897 review, item 4). None: no such step."""
     text = str(command or "")
-    for command, words in ((command, words) for command in _command_words(text) for words in (command, *_started(command))):
-        program = words[0].rsplit("/", 1)[-1].lower()
-        program = _PROGRAM_ALIASES.get(program, program)
-        runner = ()
-        if words is not command and program in ("npm", "pnpm", "yarn"):
-            runner = tuple(itertools.dropwhile(lambda word: word.lower() not in ("npx", "npm"), command))
-            runner = runner[1:runner.index("--") if "--" in runner else None]
-        found = _words_line(program, words[1:], _own_rules((program, *words[1:])), text, runner)
-        if found:
-            return found
+    if step := told_step(_command_words(text), text):
+        return step[2]
     for form in _detection_texts(text):
         for match in _COVERED_AT.finditer(form):
             # the rules on this command's own span only (#897 round 2): `gh secret list; heroku config:unset K` is Heroku's

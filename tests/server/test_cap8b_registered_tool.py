@@ -144,7 +144,7 @@ def test_control_the_job_runs_on_this_route_when_no_card_is_reached(window_clien
     post_turn.facts, post_turn.practices = NAMED[1:], [PRACTICE]
     with window_client.websocket_connect("/ws/arslan/main") as window:
         window.receive_json()
-        window.send_json({"type": "user_message", "content": "I have a cat called Miso"})
+        window.send_json({"type": "user_message", "content": "I have a cat called Miso", "came_in": "typed"})
         _turn_ends(window, portal, jobs)
     assert any("I have a cat called Miso" in prompt for prompt in post_turn.prompts)
     entries, lesson_rows = portal.call(_everything)
@@ -193,7 +193,7 @@ def test_a_no_stores_nothing_after_the_turn_and_after_the_next(window_client, po
     assert portal.call(_everything)[0] == {}
     with window_client.websocket_connect("/ws/arslan/main") as window:
         window.receive_json()
-        window.send_json({"type": "user_message", "content": "What is the time?"})
+        window.send_json({"type": "user_message", "content": "What is the time?", "came_in": "typed"})
         _turn_ends(window, portal, jobs, count=2 if answer == "no" else 1)
     assert any("What is the time?" in prompt for prompt in post_turn.prompts)     # the job ran, on its own words
     assert not any(line in prompt for prompt in post_turn.prompts for line in LINES)

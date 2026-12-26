@@ -77,6 +77,15 @@ describe("NET-a: a refused site's In this conversation, from the list", () => {
     expect(within(row()).getAllByText("inbox.scheduledNeverAsks")).toHaveLength(1);
   });
 
+  it("v0.1.69: it names the site and the way in Settings where the server names one", async () => {
+    serve([{ ...site, unattended: true, unopened: undefined, sites: [], site_names: ["weather.example", "a.example"] }]);
+    render(<NotDoneList conversationId="scheduled-1" unattended />);
+    await screen.findAllByTestId("inbox-refused-row");
+    expect(within(row()).getByTestId("inbox-refused-each-time"))
+      .toHaveTextContent(`inbox.scheduledSite:${JSON.stringify({ sites: isolate("weather.example, a.example") })}`);
+    expect(within(row()).queryByText("inbox.scheduledNeverAsks")).toBeNull();
+  });
+
   it("an entry with no site left to allow, or from an older server, offers no such button", async () => {
     serve([{ ...site, sites: [] }, { ...site, id: 51, target: "network:drop.evil.example", sites: undefined }]);
     render(<NotDoneList conversationId="c1" awayOnly />);

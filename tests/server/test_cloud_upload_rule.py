@@ -105,9 +105,9 @@ def test_a_run_of_options_with_no_values_stays_linear():
     import re
     import time
     rule = [re.compile(p, re.I) for key, p, _ in tp._ASK if key == "upload" and "gsutil" in p][0]
-    start = time.perf_counter()
+    start = time.thread_time()
     assert rule.search("aws " + "-x " * 34 + "ls") is None
-    assert time.perf_counter() - start < 0.25
+    assert time.thread_time() - start < 0.25
 
 
 @pytest.mark.parametrize("command", [
@@ -129,9 +129,9 @@ def test_the_cloud_rule_stays_linear_on_long_option_chains(command):
     import re
     import time
     rule = [re.compile(p, re.I) for key, p, _ in tp._ASK if key == "upload" and "gsutil" in p][0]
-    start = time.perf_counter()
+    start = time.thread_time()
     assert rule.search(command) is None
-    assert time.perf_counter() - start < 0.25
+    assert time.thread_time() - start < 0.25
 
 
 @pytest.mark.parametrize("depth", [256, 1000, 2000])
@@ -161,9 +161,9 @@ def test_padding_that_only_normalizing_makes_substitutions_doesnt_switch_reading
                                      '"$(' * 1000 + "\n" + ')"' * 1000], ids=["balanced", "process", "quoted"])
 def test_balanced_nesting_reaches_a_card_too(command):
     """Each reader recursed by its own road: `card_purpose._parse`, and `other_osa_language` through the launcher args."""
-    start = time.perf_counter()
+    start = time.thread_time()
     assert tp.assess(command).level == "ask"
-    assert time.perf_counter() - start < 5                  # past the limit nothing is read; it took 14 s reading on
+    assert time.thread_time() - start < 5                  # past the limit nothing is read; it took 14 s reading on
     assert tp.other_osa_language(command) is False
     assert card_purpose.phrase(command, "")
 

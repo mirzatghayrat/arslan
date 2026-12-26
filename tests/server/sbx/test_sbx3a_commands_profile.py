@@ -155,7 +155,15 @@ def _shared_caches_read_only(ws: Path | None = None) -> str:
             + RUN_LATER_TEXT + home_text() + startup_text()
             + '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.membership"))\n' + '(deny process-exec (literal "/bin/launchctl") (regex #"/[Ll][Aa][Uu][Nn][Cc][Hh][Cc][Tt][Ll]$"))\n'
             + SILENT_TOOLS_CLOSED + "\n"
-            + temporary_items_closed() + trash_closed(_own_cache(ws) if ws is not None else None))
+            + (sign_ins_closed(ws) if ws is not None else "") + temporary_items_closed() + trash_closed(_own_cache(ws) if ws is not None else None))
+
+
+def sign_ins_closed(ws: Path) -> str:
+    """v0.1.69: the files that hold nothing but a sign-in, by name at any depth of the work folder: not read, moved or
+    given another name; after every allow (`folder_signins.CLOSED_NAMES`)."""
+    names = ("[.][Pp][Yy][Pp][Ii][Rr][Cc]", "[.][Nn][Ee][Tt][Rr][Cc]", "[.][Gg][Ii][Tt]-[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll][Ss]")
+    return "(deny file-read-data file-link file-write-unlink " + " ".join(
+        f'(require-all (regex #"^.*/{name}$") (subpath "{os.path.realpath(ws)}"))' for name in names) + ")\n"
 
 
 def temporary_items_closed() -> str:
@@ -222,7 +230,8 @@ def test_a_work_folder_inside_a_closed_one_is_reopened_and_its_protected_paths_c
     later = (RUN_LATER_TEXT + (home_text() + startup_text()).replace(os.path.realpath(home), "<H>")).splitlines()
     shown = text.replace(os.path.realpath(home), "<H>").splitlines()
     # #1162: the Trash, last; #1188, #1190: the temp roots before it; v0.1.68: `TemporaryItems` before them
-    last = temporary_items_closed() + trash_closed(_own_cache(desk / "ws"))
+    # v0.1.69: the files that hold nothing but a sign-in before those, so after the reopen
+    last = sign_ins_closed(desk / "ws") + temporary_items_closed() + trash_closed(_own_cache(desk / "ws"))
     assert text.endswith(last)                              # then what is checked below
     shown = shown[:-len(last.splitlines())]
     tail = shown[len(shown) - 8 - len(later):]

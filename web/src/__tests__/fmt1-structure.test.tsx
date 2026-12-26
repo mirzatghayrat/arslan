@@ -29,6 +29,7 @@ import Formula from '../components/Formula';
 import Markdown from '../components/Markdown';
 import MessageBody, { buildStandaloneHtml } from '../components/MessageBody';
 import { texDelimiters } from '../lib/texDelimiters';
+import { cpuMs } from './helpers/cpu';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The slow-formula budget is the window's, and this file is one window: on a loaded machine, real time would spend it.
@@ -493,9 +494,9 @@ describe('texDelimiters', () => {
   });
 
   it('stays quick through the whole pipeline on 256 kB of $$ lines, where the first fence takes the rest', () => {
-    const started = Date.now();
+    const started = cpuMs();
     const c = show('$$ a\n'.repeat(52_429));
-    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(cpuMs() - started).toBeLessThan(15_000);
     expect(c.textContent!.length).toBeGreaterThan(200_000);
   }, 120_000);
 
@@ -515,9 +516,9 @@ describe('texDelimiters', () => {
     ['a long formula', `$$${'x'.repeat(256_000)}$$`],
     ['one opener far from its closer', `\\[${'x '.repeat(128_000)}\\]`],
   ])('stays linear on 256 kB of %s', (_, text) => {
-    const started = Date.now();
+    const started = cpuMs();
     texDelimiters(text, () => ({ type: 'root', children: [] }));
-    expect(Date.now() - started).toBeLessThan(1500);
+    expect(cpuMs() - started).toBeLessThan(1500);
   });
 
   // Differential, over generated replies: Markdown's literal text and link targets come through unchanged, and no fence keeps text

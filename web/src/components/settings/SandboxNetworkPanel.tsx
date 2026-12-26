@@ -72,6 +72,18 @@ function parseSites(raw: unknown): string[] {
   }
 }
 
+/** The sites of `net_policy.KNOWN_FOR`, each with what the user should know of it (its card says the same). */
+const KNOWN_FOR: Record<string, string> = {
+  'proxy.golang.org': 'sandboxNet.siteRelay', 'sum.golang.org': 'sandboxNet.siteRelay',
+  'storage.googleapis.com': 'sandboxNet.siteAnybody',
+};
+
+function KnownFor({ site }: { site: string }) {
+  const { t } = useTranslation();
+  const key = KNOWN_FOR[site.replace(/:\d+$/, '')];
+  return key ? <span data-testid="site-known-for" className="ml-2 text-[12px] text-muted-foreground">{t(key)}</span> : null;
+}
+
 function AllowedSites() {
   const { t } = useTranslation();
   const [sites, setSites] = useState<string[] | null>(null);
@@ -126,13 +138,13 @@ function AllowedSites() {
   if (sites == null) return null;
   const count = sites.length + remembered.length;
   return (
-    <SettingRow testId="allowed-sites" name={t('sandboxNet.sitesTitle')} full={t('sandboxNet.sitesDesc')} changed={count > 0} belowOpen={open}
+    <SettingRow testId="allowed-sites" name={t('sandboxNet.sitesTitle')} short={t('settingsPage.sitesElse')} full={t('sandboxNet.sitesDesc')} changed={count > 0} belowOpen={open}
       below={<>
         {sites.length === 0 ? <p className="text-[12px] text-muted-foreground">{t('sandboxNet.sitesEmpty')}</p>
           : <ul className="set-list">
             {sites.map((site) => (
               <li key={site} data-testid="allowed-site" className="set-line">
-                <span className="min-w-0 truncate">{site}</span>
+                <span className="min-w-0 break-words">{site}<KnownFor site={site} /></span>
                 <button type="button" data-testid={`allowed-site-remove-${site}`} disabled={busy || !loaded}
                   onClick={() => void save(sites.filter((s) => s !== site), site)} className="set-quiet shrink-0">
                   {t('sandboxNet.remove')}</button>
@@ -142,9 +154,10 @@ function AllowedSites() {
         {remembered.length > 0 && <div data-testid="remembered-sites" className="pt-2">
           <p className="text-[12px] text-muted-foreground">{t('sandboxNet.sitesRemembered')}</p>
           <ul className="set-list">
-            {remembered.map((site) => <li key={site} data-testid="remembered-site" title={isolate(site)} className="min-w-0 truncate py-[7px]">{site}</li>)}
+            {remembered.map((site) => <li key={site} data-testid="remembered-site" title={isolate(site)} className="min-w-0 break-words py-[7px]">{site}<KnownFor site={site} /></li>)}
           </ul>
         </div>}
+        <p className="pt-2 text-[12px] text-muted-foreground">{t('settingsPage.sitesPorts')}</p>
         <AddLine testId="allowed-site" value={text} onValue={setText} onAdd={() => void add()} label={t('sandboxNet.sitesInputLabel')}
           placeholder={t('sandboxNet.sitesPlaceholder')} add={t('sandboxNet.sitesAdd')} disabled={busy || !loaded} />
         {(error || unread) && <p role="alert" className="pt-1 text-[12px] text-danger" data-testid="allowed-site-error">

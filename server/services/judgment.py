@@ -93,8 +93,16 @@ REGISTRY: dict[str, DecisionPoint] = {p.name: p for p in (
     # memory.same's budget and daily cap, so MEM1's total cost stays bounded as before.
     DecisionPoint("memory.contradicts",
                   "Do the candidate and the existing entry contradict each other about the user, so that both cannot "
-                  "be true at the same time?",
+                  "be true at the same time? If existing is a list, one of its entries is enough: add its place in the "
+                  "list, from 1, as \"n\".",
                   ("candidate", "existing"), "active", 0.8, after_turn=True,
+                  budget="judgment.memory_same", daily_cap=MEMORY_SAME_DAILY_CAP, redact=True),
+    # v0.1.69: about a note that a reading names, where it shares no word with what the user said (memory_merge.names_another).
+    # With their words: "tea instead" changes the note on coffee, though both could be true.
+    DecisionPoint("memory.changes",
+                  "The candidate was written down from what the user said. Do the user's words change, correct or end what "
+                  "the existing entry says, so that the candidate takes its place?",
+                  ("said", "candidate", "existing"), "active", 0.8, after_turn=True,
                   budget="judgment.memory_same", daily_cap=MEMORY_SAME_DAILY_CAP, redact=True),
     DecisionPoint("memory.conflict",
                   "Does the candidate advise the opposite of the existing entry for the same situation?",
@@ -142,6 +150,7 @@ class Verdict:
     answer: bool
     probability: float
     judgment_id: int
+    which: int = 1              # of a list of existing entries: the one the answer is about, from 1
 
     def yes(self, threshold: float) -> bool:
         return self.answer and self.probability >= threshold
@@ -177,6 +186,12 @@ def parse(content: str | None) -> tuple[bool, float] | None:
     except (TypeError, ValueError):
         p = 1.0 if answer else 0.0
     return answer, min(1.0, max(0.0, p))
+
+
+def _which(content: str | None) -> int:
+    from server.orchestrator.json_protocol import parse_json_object
+    n = (parse_json_object(content or "") or {}).get("n")
+    return n if type(n) is int else 1
 
 
 async def _adapter():
@@ -234,6 +249,7 @@ async def judge(point_name: str, state: dict, *, ref: str | None = None,
     from server.db.models import Judgment
     from server.services import run_redact
     verdict = probability = model = error = None
+    which = 1
     started = time.monotonic()
     try:
         async with db_session.AsyncSessionLocal() as db:
@@ -259,6 +275,7 @@ async def judge(point_name: str, state: dict, *, ref: str | None = None,
                 error = "unparsable"
             else:
                 verdict, probability = parsed
+                which = _which(response.content)
     except TimeoutError:
         error = "timeout"
     except Exception as exc:  # noqa: BLE001 — judging is never allowed to fail the caller
@@ -287,7 +304,7 @@ async def judge(point_name: str, state: dict, *, ref: str | None = None,
             logger.info("judgments not pruned: %s", type(exc).__name__)
     if verdict is None or probability is None:
         return None
-    return Verdict(verdict, probability, judgment_id)
+    return Verdict(verdict, probability, judgment_id, which)
 
 
 # Points removed since: their old rows stay in the table until KEEP_DAYS prunes them, but Activity

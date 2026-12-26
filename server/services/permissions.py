@@ -563,10 +563,11 @@ async def _find_standing(db, req: Request, ctx: Context):
 
 
 def _a_site(target: str) -> bool:
-    """A `network:<host>` target a remembered site can be: the host as `net_policy.normalize` writes it, listable."""
-    host = target.removeprefix("network:") if target.startswith("network:") else None
-    name = net_policy.normalize(host) if host else None
-    return name is not None and name == host and net_policy.listable(name)
+    """A `network:<host>` target a remembered site can be: a listable host, with its port where that isn't a web port,
+    as `net_policy.at_port` writes it."""
+    site = target.removeprefix("network:") if target.startswith("network:") else ""
+    name, port = net_policy.split_port(site)
+    return name is not None and net_policy.at_port(name, port) == site and net_policy.listable(name)
 
 
 async def _note_standing_use(db, req: Request, ctx: Context, mode: str, decision: Decision, *,

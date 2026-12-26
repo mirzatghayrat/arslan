@@ -528,10 +528,10 @@ def test_hostile_text_is_matched_cheaply():
     import time
 
     from server.mcp import pictures
-    start = time.monotonic()
+    start = time.thread_time()
     for text_ in ("[screenshot " * 500, "saved " * 1000, "[" * 6000, "[image](" * 750, "saved .png" + "g" * 6000):
         pictures.says_saved(text_)
-    assert time.monotonic() - start < 2
+    assert time.thread_time() - start < 2
 
 
 # ── #1393: a picture shrunk until it can't be read says so ───────────────────────────────────────────────────────────

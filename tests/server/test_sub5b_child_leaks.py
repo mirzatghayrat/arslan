@@ -30,7 +30,7 @@ from server.services.task_repository import repository
 from server.orchestrator import tool_loop, untrusted
 from server.registry import executors
 from server.services import (agent_browser, approvals, background_jobs, desktop_status, proactive_service, progress,
-                             run_registry, sub_sessions, task_context)
+                             run_registry, settings_service, sub_sessions, task_context)
 import tests.server.test_s64_0b_attachments_and_job_results as s64b
 from tests.server.test_s64_0_outside_content_gaps import NETWORK, POISON, _Run, memory  # noqa: F401  (the fixture)
 from tests.server.test_s64_0b_attachments_and_job_results import COMMAND, NOTE_ADD, _turn, chat  # noqa: F401
@@ -55,7 +55,7 @@ def _fresh():
         run_registry.detach_sink(*_SINKS.pop())
 
 
-async def _wait(predicate, seconds=10.0):
+async def _wait(predicate, seconds=30.0):
     deadline = asyncio.get_running_loop().time() + seconds
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:
@@ -214,6 +214,8 @@ async def test_a_sub_sessions_follow_up_asks_its_card_for_a_refused_site_in_its_
     in its parent's window, and none in its own."""
     async with api.db() as db:
         await _family(db, KID)
+        await settings_service._set_raw(db, "sandbox_allowed_sites", '["example.test"]')       # which asks nothing
+        await db.commit()
     in_root, in_kid = _sink(ROOT), _sink(KID)
     monkeypatch.setitem(executors.EXECUTORS, "run_command", _RefusedRun())
     await follow_up(KID, "curl -s https://example.test/data.json")
@@ -473,12 +475,12 @@ async def test_a_sub_sessions_brief_names_no_site_and_one_the_user_types_there_d
 
 @pytest.mark.parametrize("outside", [True, False], ids=["brief-after-a-page", "clean-brief"])
 async def test_a_turn_typed_in_a_sub_session_counts_its_framed_brief_as_outside_content(chat, child, outside):  # noqa: F811
-    """The consequences: Arslan's own note waits for the user, and a command reaching the network asks first. (A
-    sub-session's real turn never learns, so its note never applies anyway; the chat entry's context here lets it,
-    so the mark can be seen.)"""
+    """The consequence: a command reaching the network asks first. Arslan's own note says that it was written beside
+    either brief: neither is the user's words. (A sub-session's real turn never learns, so its note never applies
+    anyway; the chat entry's context here lets it.)"""
     kid = await child(outside)
     notes, network, runs = await chat(s64b._Model(chat=_turn(NOTE_ADD, COMMAND)))
-    assert (notes, network) == ((["proposed"], ["network"]) if outside else (["active"], []))
+    assert (notes, network) == ((["read"], ["network"]) if outside else (["read"], []))
     assert runs == [(False, False)]
     async with chat.db() as db:
         [brief] = (await db.scalars(select(ArslanMessage).where(ArslanMessage.conversation_id == kid,

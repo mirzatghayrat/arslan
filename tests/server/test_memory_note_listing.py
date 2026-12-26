@@ -163,26 +163,24 @@ def _shape(out):
     return {key: out.get(key) for key in ("ok", "status", "version", "saved", "requires_confirmation")}, set(out)
 
 
-@pytest.mark.parametrize("present", [True, False], ids=["user-present", "user-not-present"])
-async def test_repeating_a_stored_entry_answers_as_a_fresh_write_would(memory, present):  # noqa: F811
+async def test_repeating_a_stored_entry_answers_as_a_fresh_write_would(memory):  # noqa: F811
     """The existence oracle: on cloud with memory off, a repeat answered "active, saved" where a fresh write answered
     "proposed" (the user not present). Now both answer with the write's own decision, field for field."""
     await _plain("Takes blood pressure pills", sensitivity="sensitive", sensitive_acknowledged=True,
                  use_policy="local_only")
     ctx = dataclasses.replace(_ctx(), **CLOUD_OFF)
-    hit = await _write("remember", "takes blood pressure pills", ctx=ctx, present=present)
-    fresh = await _write("remember", "Collects stamps", ctx=ctx, present=present)
+    hit = await _write("remember", "takes blood pressure pills", ctx=ctx)
+    fresh = await _write("remember", "Collects stamps", ctx=ctx)
     assert _shape(hit) == _shape(fresh)
     assert "proposal_id" not in hit and "proposal_id" not in fresh
 
 
-@pytest.mark.parametrize("present", [True, False], ids=["user-present", "user-not-present"])
-async def test_a_repeat_through_memory_note_answers_as_a_fresh_note_would(memory, present):  # noqa: F811
+async def test_a_repeat_through_memory_note_answers_as_a_fresh_note_would(memory):  # noqa: F811
     await _about_you("Takes blood pressure pills daily", sensitivity="sensitive", sensitive_acknowledged=True,
                      use_policy="local_only")
     ctx = dataclasses.replace(_ctx(), **CLOUD_OFF)
-    hit = await _write("memory_note", "takes blood pressure pills daily", ctx=ctx, present=present)
-    fresh = await _write("memory_note", "Collects stamps", ctx=ctx, present=present)
+    hit = await _write("memory_note", "takes blood pressure pills daily", ctx=ctx)
+    fresh = await _write("memory_note", "Collects stamps", ctx=ctx)
     assert _shape(hit) == _shape(fresh)
 
 
@@ -198,11 +196,11 @@ async def test_a_withheld_id_answers_exactly_like_an_unknown_one(memory, action)
     assert await _pending(memory, hidden["id"]) == 0                  # and nothing was proposed against it
 
 
-async def test_a_proposal_answer_names_its_version(memory):  # noqa: F811
+async def test_a_supersedes_answer_names_its_version(memory):  # noqa: F811
     first = await _write("remember", "Prefers green tea")
     out = await _write("remember", "Prefers coffee", action="supersede",
                        entry={"target_id": first["id"], "expected_version": (await version_of(first))})
-    assert (await became(out)) == "proposed" and (await version_of(out)) == (await version_of(first))
+    assert (await became(out)) == "active" and out["id"] == first["id"] and (await version_of(out)) == 2
 
 
 async def test_waiting_entries_alone_do_not_send_the_model_to_the_user(memory, monkeypatch):  # noqa: F811
@@ -268,15 +266,14 @@ async def test_a_note_repeating_an_inactive_note_answers_as_a_fresh_one(memory, 
     assert _fields(hit) == _fields(fresh)
 
 
-@pytest.mark.parametrize("present", [True, False], ids=["user-present", "user-not-present"])
-async def test_about_you_repeating_a_hidden_preference_at_v3_answers_as_a_fresh_one(memory, present):  # noqa: F811
+async def test_about_you_repeating_a_hidden_preference_at_v3_answers_as_a_fresh_one(memory):  # noqa: F811
     """F1: a repeat in another set goes through `revise`; its proposal's target_version exposed v3."""
     stored = await _plain("Prefers aisle seats on long flights", sensitivity="sensitive", sensitive_acknowledged=True,
                           use_policy="local_only")
     await _bump(stored["id"])
     ctx = dataclasses.replace(_ctx(), **CLOUD_OFF)
-    hit = await _write("memory_note", "Prefers aisle seats on long flights", ctx=ctx, present=present)
-    fresh = await _write("memory_note", "Collects stamps from Portugal", ctx=ctx, present=present)
+    hit = await _write("memory_note", "Prefers aisle seats on long flights", ctx=ctx)
+    fresh = await _write("memory_note", "Collects stamps from Portugal", ctx=ctx)
     assert _fields(hit) == _fields(fresh)
 
 
@@ -321,7 +318,7 @@ async def test_a_supersede_of_another_kinds_id_answers_like_an_unknown_one(memor
     unknown = await supersede("00000000-0000-4000-8000-0000000000ff", "learning")
     assert other_kind == unknown and other_kind["code"] == "memory_not_found"
     assert await _pending(memory, shown["id"]) == 0
-    assert await became(await supersede(shown["id"], "preference")) == "proposed"      # the right kind still works
+    assert await became(await supersede(shown["id"], "preference")) == "active"      # the right kind still works
 
 
 async def test_a_merge_into_an_unseen_entry_meets_the_full_set_check(memory, judge, monkeypatch):  # noqa: F811
@@ -352,14 +349,13 @@ async def test_withheld_ids_with_memory_on_answer_like_an_unknown_one(memory):  
     assert [await _pending(memory, e["id"]) for e in (hidden, waiting, other)] == [0, 1, 0]
 
 
-@pytest.mark.parametrize("present", [True, False], ids=["user-present", "user-not-present"])
-async def test_with_memory_off_even_a_normal_entry_answers_as_a_fresh_write(memory, present):  # noqa: F811
+async def test_with_memory_off_even_a_normal_entry_answers_as_a_fresh_write(memory):  # noqa: F811
     """Pins `_shows`' memory-off gate: a normal, cloud-allowed entry at v3 is still not shown with memory off."""
     stored = await _plain("Prefers short answers", use_policy="cloud_allowed")
     await _bump(stored["id"])
     ctx = dataclasses.replace(_ctx(), **CLOUD_OFF)
-    hit = await _write("remember", "prefers short answers", ctx=ctx, present=present)
-    fresh = await _write("remember", "Collects stamps", ctx=ctx, present=present)
+    hit = await _write("remember", "prefers short answers", ctx=ctx)
+    fresh = await _write("remember", "Collects stamps", ctx=ctx)
     assert _fields(hit) == _fields(fresh)
 
 

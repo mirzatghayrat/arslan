@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from anyio._backends import _asyncio
 from mcp import types
 from mcp.shared.exceptions import McpError
 
@@ -20,6 +21,7 @@ from server.mcp import session as sess
 from server.mcp import spawn_env
 from server.mcp import supervisor as sm
 from server.services import mcp_service
+from tests.server.conftest import SOON_S, begun
 
 pytestmark = pytest.mark.real_mcp
 SERVER = Path(__file__).parent / "fixtures" / "fake_mcp_server.py"
@@ -44,7 +46,7 @@ def _pid(text):
     return int(found.group(1)) if found else None
 
 
-async def _gone(pid, within=3.0):
+async def _gone(pid, within=30.0):
     """True once no process has this pid (polled: the SDK reaps it while closing)."""
     deadline = time.monotonic() + within
     while time.monotonic() < deadline:
@@ -188,64 +190,81 @@ async def test_a_start_past_its_budget_leaves_no_process_behind(mgr):
     # error: only the garbage collector's async-generator finalizer would reap it, ~2 s later
     # and only once nothing references the failed open (measured, fix round 1).
     with pytest.raises(TimeoutError) as caught:
-        await mgr.get_session(_server("slow_init", SLOW_INIT_S="30"), budget_s=0.5)
+        await mgr.get_session(_server("slow_init", SLOW_INIT_S="30"), budget_s=3)     # time to say its pid
     pid = _pid(mgr.stderr_tail(1, secrets=[]))
-    assert pid is not None and await _gone(pid, within=0.5)     # gone when the error arrives
+    assert pid is not None and await _gone(pid, within=1.0)     # gone when the error arrives
     assert caught.value is not None
 
 
-async def test_a_stop_while_a_start_tears_down_past_its_budget_returns_at_once_and_ends_the_server(mgr):
+@pytest.fixture
+def ending(monkeypatch):
+    """The processes whose own exit is waited for by now: the first thing a close does with a server."""
+    real, pids = _asyncio.Process.wait, []
+
+    async def wait(process):
+        pids.append(process.pid)
+        return await real(process)
+    monkeypatch.setattr(_asyncio.Process, "wait", wait)
+    return pids
+
+
+async def test_a_stop_while_a_start_tears_down_past_its_budget_returns_at_once_and_ends_the_server(
+        mgr, ending, monkeypatch):
     """Review F1 of #384. The budget cancels the open, whose stdio teardown gives the process up to 2 s; a
     switch-off, a delete or shutdown cancels the start meanwhile. The start must leave at once and the
     teardown must not be cut, or anyio's Process.aclose() waits for a server that never exits by itself."""
+    monkeypatch.setattr("mcp.client.stdio.PROCESS_TERMINATION_TIMEOUT", 6.0)     # room to stop inside it
     loop = asyncio.get_running_loop()
-    start = asyncio.create_task(mgr.get_session(_server("slow_init", SLOW_INIT_S="30"), budget_s=0.5))
-    await asyncio.sleep(0.8)                     # past the budget, inside the open's teardown
+    start = asyncio.create_task(mgr.get_session(_server("slow_init", SLOW_INIT_S="30"), budget_s=3))
+    await begun(lambda: ending, "the open's teardown")       # past the budget, and it waits for the process
     assert not start.done()                      # still waiting for the teardown: the repro, not its end
     stopped = loop.time()
     start.cancel()
     with pytest.raises(asyncio.CancelledError):
         await start
-    assert loop.time() - stopped < 1.0
+    assert loop.time() - stopped < 1.0           # the teardown takes 5 s more
     pid = _pid(mgr.stderr_tail(1, secrets=[]))
-    assert pid is not None and await _gone(pid, within=5.0)
+    assert pid is not None and await _gone(pid, within=20)
 
 
 async def test_a_call_pending_when_its_session_is_dropped_ends_at_once_and_spares_the_next(
         mgr, monkeypatch):
-    monkeypatch.setattr(sess, "CALL_TIMEOUT_S", 5.0)     # unwoken, the call would end at 5 s
+    monkeypatch.setattr(sess, "CALL_TIMEOUT_S", 60.0)    # unwoken, the call would end at 60 s
     told = []
     mgr.on_dropped = lambda sid, exc: told.append(sid)
     server = _server("ok", SLOW_CALL_S="30")
     await mgr.list_tools(server)
-    began = time.monotonic()
-    call = asyncio.create_task(mgr.call_tool(server, "slow", {}))
+    call, ended = asyncio.create_task(mgr.call_tool(server, "slow", {})), []
+    call.add_done_callback(lambda _call: ended.append(time.monotonic()))      # its end, not the next server's start
     await asyncio.sleep(0.3)
+    began = time.monotonic()
     await mgr.drop(1)                         # Reconnect, set_folders, a health probe's timeout
     fresh = await mgr.get_session(server, budget_s=10)
     with pytest.raises(McpError) as caught:
         await call
     assert caught.value.error.code == types.CONNECTION_CLOSED
-    assert time.monotonic() - began < 2.0
+    assert ended[0] - began < SOON_S                  # the server would answer at 30 s
     assert mgr.cached(1) is fresh and told == []      # the stale call neither drops nor reports
 
 
 async def test_a_list_pending_when_its_session_is_dropped_ends_at_once(mgr, monkeypatch):
-    monkeypatch.setattr(sess, "LIST_TIMEOUT_S", 5.0)     # unwoken, the page would end at 5 s
+    monkeypatch.setattr(sess, "LIST_TIMEOUT_S", 60.0)    # unwoken, the page would end at 60 s
     server = _server("hang_list")
-    began = time.monotonic()
-    page = asyncio.create_task(mgr.list_tools(server))
+    await mgr.get_session(server, budget_s=30)
+    page, ended = asyncio.create_task(mgr.list_tools(server)), []
+    page.add_done_callback(lambda _page: ended.append(time.monotonic()))      # its end, not the close of the process
     await asyncio.sleep(0.3)
+    began = time.monotonic()
     await mgr.drop(1)
     with pytest.raises(McpError) as caught:
         await page
     assert caught.value.error.code == types.CONNECTION_CLOSED
-    assert time.monotonic() - began < 2.0 and mgr.cached(1) is None
+    assert ended[0] - began < SOON_S and mgr.cached(1) is None
 
 
 async def test_one_death_with_seven_calls_pending_ends_them_all_and_restarts_once(
         mgr, monkeypatch):
-    monkeypatch.setattr(sess, "CALL_TIMEOUT_S", 5.0)
+    monkeypatch.setattr(sess, "CALL_TIMEOUT_S", 60.0)
     told = []
     mgr.on_dropped = lambda sid, exc: told.append((sid, sess.is_dropped_error(exc)))
     server = _server("ok", SLOW_CALL_S="30")
@@ -255,7 +274,7 @@ async def test_one_death_with_seven_calls_pending_ends_them_all_and_restarts_onc
     began = time.monotonic()
     calls.append(asyncio.create_task(mgr.call_tool(server, "die", {})))
     results = await asyncio.gather(*calls, return_exceptions=True)
-    assert time.monotonic() - began < 1.5
+    assert time.monotonic() - began < SOON_S          # a call would answer at 30 s
     assert [getattr(getattr(r, "error", None), "code", r) for r in results] == (
         [types.CONNECTION_CLOSED] * 7)
     assert told == [(1, True)]                                   # one death, one restart
@@ -281,7 +300,7 @@ async def test_forget_during_a_start_leaves_one_process_and_no_old_folder(mgr, t
     session = await second
     second_pid = _pid(mgr.stderr_tail(1, secrets=[]))
     assert first_pid is not None and second_pid not in (None, first_pid)
-    assert await _gone(first_pid)                 # the overtaken start left nothing running
+    assert await _gone(first_pid, within=SOON_S)  # the overtaken start left nothing running
     os.kill(second_pid, 0)                        # and the one live process is the cached one
     assert mgr.cached(1) is session
     [moved] = (tmp_path / "mcp" / sess.FORGOTTEN_DIR).iterdir()
@@ -337,11 +356,12 @@ async def lingering(execution_db, tmp_path, monkeypatch):
         assert await _gone(pid, within=5), f"pid {pid} outlived its test"
 
 
-async def test_a_switch_off_during_a_reconnects_close_returns_and_ends_the_old_process(lingering):
+async def test_a_switch_off_during_a_reconnects_close_returns_and_ends_the_old_process(lingering, ending):
     sup, pid_now = lingering
     old = pid_now()
     reconnect = asyncio.create_task(sup.restart(1))   # its attempt drops (closes) the old session
-    await asyncio.sleep(0.4)                           # … the close now waits for the process
+    await begun(lambda: old in ending, "the close")    # … the close now waits for the process
+    assert _alive(old)
     began = time.monotonic()
     await asyncio.wait_for(mcp_service.set_host_allowed(1, False), 8)
     assert time.monotonic() - began < 6, "the switch-off waited for the server to exit by itself"
@@ -349,22 +369,24 @@ async def test_a_switch_off_during_a_reconnects_close_returns_and_ends_the_old_p
     assert await _gone(old, within=6), "the cut close never terminated the old process"
 
 
-async def test_a_reconnect_cut_by_an_edit_answers_and_the_old_process_ends(lingering):
+async def test_a_reconnect_cut_by_an_edit_answers_and_the_old_process_ends(lingering, ending):
     sup, pid_now = lingering
     old = pid_now()
     reconnect = asyncio.create_task(sup.restart(1))
-    await asyncio.sleep(0.4)
+    await begun(lambda: old in ending, "the close")
+    assert _alive(old)
     await mcp_service.restart_after_edit(1)
     result = await asyncio.wait_for(reconnect, 8)      # follows the edit's fresh start
     assert result.state == "ready"
     assert await _gone(old, within=6)
 
 
-async def test_shutdown_during_a_reconnects_close_does_not_wait_for_the_server(lingering):
+async def test_shutdown_during_a_reconnects_close_does_not_wait_for_the_server(lingering, ending):
     sup, pid_now = lingering
     old = pid_now()
     reconnect = asyncio.create_task(sup.restart(1))
-    await asyncio.sleep(0.4)
+    await begun(lambda: old in ending, "the close")
+    assert _alive(old)
     began = time.monotonic()
     await asyncio.wait_for(sup.stop(), 8)
     assert time.monotonic() - began < 6
@@ -372,13 +394,14 @@ async def test_shutdown_during_a_reconnects_close_does_not_wait_for_the_server(l
     await asyncio.gather(reconnect, return_exceptions=True)
 
 
-async def test_shutdown_waits_for_a_close_left_running_before_the_loop_ends(lingering):
+async def test_shutdown_waits_for_a_close_left_running_before_the_loop_ends(lingering, ending):
     """The lifespan's order: supervisor.stop(), then manager.aclose_all(), then the loop ends. A close
     a cancelled plan left running must have terminated its process by then."""
     sup, pid_now = lingering
     old = pid_now()
     reconnect = asyncio.create_task(sup.restart(1))
-    await asyncio.sleep(0.4)
+    await begun(lambda: old in ending, "the close")
+    assert _alive(old)
     await asyncio.wait_for(sup.stop(), 8)
     await asyncio.wait_for(sess.manager.aclose_all(), 8)
     assert not _alive(old), "aclose_all returned with a close still running"

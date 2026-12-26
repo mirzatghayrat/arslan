@@ -367,6 +367,13 @@ async def edit_memory(entry_id: str, body: MemoryEdit, repo=Depends(_repository,
                              confirm_scope_change=body.confirm_scope_change)
 
 
+@router.post("/memory/entries/{entry_id}/put-back")
+async def put_back_memory(entry_id: str, expected_version: int = Query(..., ge=1),
+                          repo=Depends(_repository, scope="function")):
+    """The chat line's Undo on a note that took an older one's place: that one is in effect again."""
+    return await repo.put_back(entry_id, expected_version, USER)
+
+
 class MemoryStatus(Contract):
     expected_version: Annotated[int, Field(gt=0, strict=True)]
     status: Literal["active", "paused"]
@@ -379,7 +386,8 @@ async def memory_status(entry_id: str, body: MemoryStatus, repo=Depends(_reposit
 
 @router.delete("/memory/entries/{entry_id}")
 async def delete_memory(entry_id: str, expected_version: int = Query(..., ge=1),
-                        expected_copies: int = Query(1, ge=1), repo=Depends(_repository, scope="function")):
+                        expected_copies: int | None = Query(None, ge=1),
+                        repo=Depends(_repository, scope="function")):
     # I5: how many entries the user was told go (the Memory row's `copies`); a caller naming none deletes one entry
     # only, or is refused, so the chat line's Undo never takes a copy it didn't make.
     return await repo.delete_entry(entry_id, expected_version, USER, expected_copies=expected_copies)

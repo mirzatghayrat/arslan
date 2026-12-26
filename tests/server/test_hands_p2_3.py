@@ -124,7 +124,10 @@ async def test_a_jobs_takeover_ends_with_the_job(hands, asks, in_job):
     import asyncio
     await hands_tools.DesktopTakeoverExecutor().execute({"why": "drag", "minutes": 5})
     hands_tools.forget_job("job-1")
-    await asyncio.sleep(0.05)
+    for _ in range(1500):
+        if "takeover_end" in hands.ops():
+            break
+        await asyncio.sleep(0.02)
     assert "takeover_end" in hands.ops()
 
 

@@ -47,8 +47,59 @@ describe("what Arslan remembered after a turn", () => {
     expect(screen.getByTestId("remembered-line")).toHaveTextContent("chat.remembered:你关注 Hermes · 你在做 Sluice");
     fireEvent.click(screen.getByText("chat.rememberedUndo"));
     await waitFor(() => expect(screen.getByText("chat.rememberedUndone")).toBeInTheDocument());
-    expect(req.mock.calls.map((c) => c[0])).toEqual(["/memory/entries/a?expected_version=1",
-                                                     "/memory/entries/b?expected_version=2"]);
+    expect(req.mock.calls.map((c) => c[0])).toEqual(["/memory/entries/b?expected_version=2",
+                                                     "/memory/entries/a?expected_version=1"]);
+  });
+
+  it("Undo puts back the note that one took the place of, step by step where a turn changed it twice", async () => {
+    useArslanStore.setState(initialArslanState());
+    const store = useArslanStore.getState();
+    store.handleFrame({ type: "message", role: "arslan", content: "ok" } as never);
+    store.handleFrame(fact("Homebrew is in /opt", { entry_id: "a" }));
+    store.handleFrame(fact("Homebrew is in /usr/local", { entry_id: "a", version: 2, replaced: true }));
+    store.handleFrame(fact("The printer moved", { entry_id: "b", version: 5, replaced: true }));
+    const [message] = toUiMessages(useArslanStore.getState().items.filter((i) => i.kind === "fact"));
+    const req = vi.spyOn(client, "request").mockImplementation(async (path) => ({ version: path.includes("/b/") ? 6 : 3 }) as never);
+    render(<RememberedLine facts={message.remembered!} />);
+    fireEvent.click(screen.getByText("chat.rememberedUndo"));
+    await waitFor(() => expect(screen.getByText("chat.rememberedUndone")).toBeInTheDocument());
+    expect(req.mock.calls.map(([path, init]) => [init?.method, path])).toEqual([
+      ["POST", "/memory/entries/b/put-back?expected_version=5"], ["POST", "/memory/entries/a/put-back?expected_version=2"],
+      ["DELETE", "/memory/entries/a?expected_version=3"]]);
+  });
+
+  it("a note they asked for that no conversation sees by itself says how it gets there", () => {
+    useArslanStore.setState(initialArslanState());
+    const store = useArslanStore.getState();
+    store.handleFrame({ type: "message", role: "arslan", content: "ok" } as never);
+    store.handleFrame(fact("The readme says so", { out_of_view: true }));
+    const [message] = toUiMessages(useArslanStore.getState().items.filter((i) => i.kind === "fact"));
+    const opened = vi.fn();
+    window.addEventListener(OPEN_SECTION_EVENT, opened);
+    const { rerender } = render(<RememberedLine facts={message.remembered!} />);
+    fireEvent.click(within(screen.getByTestId("memory-out-of-view")).getByText("chat.memorySeeInMemory"));
+    expect(opened).toHaveBeenCalledTimes(1);
+    window.removeEventListener(OPEN_SECTION_EVENT, opened);
+    rerender(<RememberedLine facts={message.remembered!.map(({ outOfView: _, ...rest }) => rest)} />);
+    expect(screen.queryByTestId("memory-out-of-view")).toBeNull();
+  });
+
+  it("one they asked to take out is said as that, beside what was remembered, and Undo puts it back", async () => {
+    useArslanStore.setState(initialArslanState());
+    const store = useArslanStore.getState();
+    store.handleFrame({ type: "message", role: "arslan", content: "ok" } as never);
+    store.handleFrame(fact("The user drinks tea", { entry_id: "a" }));
+    store.handleFrame(fact("The user drinks coffee", { entry_id: "b", version: 2, replaced: true, taken_out: true }));
+    const [message] = toUiMessages(useArslanStore.getState().items.filter((i) => i.kind === "fact"));
+    const req = vi.spyOn(client, "request").mockResolvedValue({ version: 3 } as never);
+    const { rerender } = render(<RememberedLine facts={message.remembered!} />);
+    expect(screen.getByText("chat.remembered:The user drinks tea")).toBeInTheDocument();
+    expect(screen.getByText("chat.memoryTakenOut:The user drinks coffee")).toBeInTheDocument();
+    rerender(<RememberedLine facts={message.remembered!.slice(1)} />);
+    expect(screen.queryByText(/chat\.remembered:/)).toBeNull();
+    fireEvent.click(screen.getByText("chat.rememberedUndo"));
+    await waitFor(() => expect(screen.getByText("chat.rememberedUndone")).toBeInTheDocument());
+    expect(req.mock.calls.map(([path]) => path)).toEqual(["/memory/entries/b/put-back?expected_version=2"]);
   });
 
   it("a fact that waits carries its proposal and why it waits from the frame (INB2)", () => {

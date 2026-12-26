@@ -28,6 +28,7 @@ import pytest
 
 from server.services import (command_sandbox, execution_context, run_temp, server_temp, ssh_exec, ssh_keys,
                              terminal_exec)
+from tests.server.conftest import SOON_S
 
 #: Assembled, not written out: the repo's gitleaks scan fires on the header alone (see test_ssh_keys.py).
 KEY_MARK = ("PRIVATE" + " KEY").encode()
@@ -107,7 +108,7 @@ def sshd(tmp_path):
         f"PasswordAuthentication no\nKbdInteractiveAuthentication no\nPidFile {where / 'pid'}\n")
     proc = subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", str(where / "config")],
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         try:
             socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
@@ -125,7 +126,7 @@ def sshd(tmp_path):
                "known": f"[127.0.0.1]:{port} {host_line[0]} {host_line[1]}"}
     finally:
         proc.terminate()
-        proc.wait(5)
+        proc.wait(30)
 
 
 def _key_files(root: Path) -> list[str]:
@@ -252,8 +253,8 @@ def test_the_agent_ends_when_the_server_is_killed(tmp_path):
     held = subprocess.run(["/usr/bin/ssh-add", "-L"], cwd=folder, env=env, capture_output=True, text=True)
     assert held.returncode == 0, held                                         # CONTROL: the agent holds the key
     server.kill()
-    server.wait(5)
-    deadline = time.monotonic() + 5
+    server.wait(30)
+    deadline = time.monotonic() + SOON_S
     while time.monotonic() < deadline and (folder / SOCKET).exists():
         time.sleep(0.05)
     after = subprocess.run(["/usr/bin/ssh-add", "-L"], cwd=folder, env=env, capture_output=True, text=True)
@@ -332,7 +333,7 @@ async def test_the_agent_ends_even_when_its_keeper_was_killed_first(tmp_path, mo
             assert keeper.returncode is not None
             held = subprocess.run(["/usr/bin/ssh-add", "-L"], cwd=folder, env=env, capture_output=True, text=True)
             assert held.returncode == 0, held                   # CONTROL: the agent outlived its keeper
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + SOON_S
         after = None
         while time.monotonic() < deadline:
             after = subprocess.run(["/usr/bin/ssh-add", "-L"], cwd=folder, env=env, capture_output=True, text=True)

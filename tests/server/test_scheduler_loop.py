@@ -36,6 +36,7 @@ from server.services import (
     run_registry,
     scheduler,
 )
+from tests.server.conftest import SOON_S
 
 
 @pytest.fixture
@@ -110,7 +111,7 @@ def _hanging_answer(started: asyncio.Event, release: asyncio.Event):
 # ---------------------------------------------------------------------------
 
 
-async def _wait_until(predicate, why: str, *, timeout: float = 5.0) -> None:
+async def _wait_until(predicate, why: str, *, timeout: float = 30.0) -> None:
     """Poll until `predicate()` holds, or fail saying what never happened.
 
     Deliberately not `asyncio.sleep(<a guess>)`: a fixed wait encodes an
@@ -366,7 +367,7 @@ async def test_watch_loop_sweeps_orphans_ticks_and_stop_interrupts_sleep(memdb, 
     assert rows[0].reason == "orphaned by restart"
 
     stop.set()
-    await asyncio.wait_for(loop_task, 2)      # stop interrupts the 60s sleep
+    await asyncio.wait_for(loop_task, SOON_S)      # stop interrupts the 60s sleep
 
 
 async def test_start_stop_idempotent(memdb, monkeypatch):

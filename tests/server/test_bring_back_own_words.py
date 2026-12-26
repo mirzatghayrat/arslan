@@ -8,7 +8,6 @@ import sys
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
@@ -25,7 +24,7 @@ from server.services.memory_repository import MemoryRepository, repository
 from server.services.pasted_images import PICTURE_LINE
 from tests.server.test_companion_api import api as _api
 from tests.server.test_learning_after_delete import NOTICES, chat as _chat
-from tests.server.test_own_note_edit import GLOBAL, USER, _accept, _ctx, _stored, store as _store
+from tests.server.test_own_note_edit import GLOBAL, USER, _accept, _ctx, _stored, _waits, store as _store
 from tests.server.test_own_words_no_expiry import _asked, ARSLANS, HIS_SALARY, OTHER, SAYS, _keep, _learn, _sent, _tool, _went_by
 
 store, api, chat = _store, _api, _chat          # the fixtures
@@ -121,7 +120,7 @@ async def test_the_step_again_changes_nothing(store):
 async def test_what_arslan_wrote_keeps_its_date(store, text, days):
     """Also in a turn in which the user asked to keep other words, and after his yes to it."""
     note = await _dated(store, await _keep(await _asked(SAID), text), days)
-    learning = await _learn(await _asked(SAID), text + "!!")
+    learning = await _learn(await _asked(SAID), text + "!!", waits=True)
     await _accept(store, learning)
     await _dated(store, learning, days)
     await _unchanged(store)
@@ -153,7 +152,7 @@ async def test_his_words_that_waited_for_his_yes_come_back(store, says, text):
 async def test_arslans_date_on_an_edit_is_known_too(store, dated_from, by):
     """Arslan's edit waited five days for his yes; then he wrote his own words over it, and the date stayed."""
     entry_id = await _dated(store, await _keep(_ctx(), OTHER), 0)
-    await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0], external=True)
+    await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0], waits=True)
     await _went_by(store, entry_id, 5)
     await _accept(store, entry_id)
     async with store() as db:
@@ -234,7 +233,7 @@ async def test_words_he_wrote_over_arslans_come_back_also_after_a_pause(store):
 
 async def test_a_proposal_he_turned_down_is_not_his_version(store):
     entry_id = await _dated(store, await _keep(_ctx(), ARSLANS[0]), 0)
-    await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0] + " or two", external=True)
+    await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0] + " or two", waits=True)
     async with repository() as repo:
         await repo.resolve_proposal((await repo.db.scalars(select(MemoryProposal))).one().id, accept=False, actor=USER)
     await _edited(entry_id, TEXT)
@@ -252,7 +251,7 @@ async def test_a_version_of_his_with_arslans_words_does_not_count(store, how):
         await _edited(entry_id, ARSLANS[0].upper() + ".")
     else:
         waits = how.startswith("his yes")
-        await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0] + " or two", external=waits)
+        await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0] + " or two", waits=waits)
         if waits:
             await _accept(store, entry_id)
     assert (await _stored(entry_id))["version"] == 2
@@ -385,17 +384,11 @@ async def test_what_he_decided_since_stands(store, since, days):
     assert await _batch() == []
 
 
-@pytest.mark.parametrize("how", ["an edit", "a contradiction"])
 @pytest.mark.parametrize("days", [5, 15])
-async def test_a_note_with_a_correction_waiting_stays_out(store, how, days):
+async def test_a_note_with_a_correction_waiting_stays_out(store, days):
     """And its card stays as it is. A date still ahead goes as for any other: the note is in use beside the card."""
     entry_id = await _his(store, 0)
-    if how == "an edit":
-        await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0], external=True)
-    else:
-        async with repository() as repo:
-            await repo.place(SimpleNamespace(id=entry_id, version=1, relation="contradicts"),
-                             MemoryWrite(content=ARSLANS[0], kind="experience", scope=GLOBAL), _ctx().actor("host"))
+    await _waits(entry_id, ARSLANS[0])
     await _dated(store, entry_id, days)
     await _step(store)
     assert await _batch() == [] and ((await _stored(entry_id))["review_at"] is None) == (days == 5)
@@ -414,7 +407,7 @@ async def test_a_request_for_the_same_words_that_waits_keeps_them_out(store, kin
 async def test_words_he_replaced_with_others_are_judged_as_they_stand(store):
     """His words went when Arslan's took their place, at his yes: Arslan's date is on Arslan's words."""
     entry_id = await _his(store, 0)
-    await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0], external=True)
+    await _waits(entry_id, ARSLANS[0])
     await _accept(store, entry_id)
     await _carried(store, entry_id)
     await _unchanged(store)
@@ -651,7 +644,7 @@ async def test_a_change_takes_a_note_out_of_the_batch(store, change):
             await repo.set_status(entry_id, 1, "paused", USER)
             await repo.set_status(entry_id, 2, "active", USER)
     if change == "replaced":
-        await _tool(_ctx(), "note", action="replace", set="notes", id=entry_id, text=ARSLANS[0])
+        await _tool(await _asked(f"Change the note on the report export: {OTHER}"), "note", action="replace", set="notes", id=entry_id, text=OTHER)
     assert await _batch() == [other] and (await _stored(entry_id))["brought_back"] is False
 
 
@@ -828,7 +821,7 @@ async def test_after_delete_all_every_conversation_goes_on_learning_and_nothing_
         async with repository() as repo:
             await repo.create(MemoryWrite(content=TEXT, kind="experience", scope=GLOBAL), MemoryActor(
                 origin="host", conversation_id=TALKS[0], source_message_id=early.source_message_id,
-                explicit_save_ref=early.explicit_save_ref, allow_global_save=True, user_present=True, conversation_clean=True))
+                explicit_save_ref=early.explicit_save_ref, allow_global_save=True, asked=True))
     late = await memory.add_message(TALKS[1], "user", "My reports, as always in German", said_at=said)
     with pytest.raises(MemoryError, match="memory_source_deleted"):
         async with repository() as repo:

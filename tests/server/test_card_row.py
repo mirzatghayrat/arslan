@@ -17,6 +17,7 @@ from server.db.models import ApprovalEvent, ArslanMessage, Run
 from server.services import (app_events, approvals, permission_store, permissions, phone_stats, progress, progress_page,
                              run_redact, self_status)
 from server.services.permissions import Context, Request
+from tests.server.conftest import SOON_S
 from tests.server.test_app_events import crash, written
 
 CTX = Context(conversation_id="conv-1", task_id="turn-1", run_id="run:1")
@@ -288,7 +289,7 @@ async def test_a_card_opens_and_is_answered_while_records_wait(execution_db):
     app_events.submit(lambda db: go.wait())
     asking = ask()
     answer(await card())
-    assert (await within(asking, 2)).allowed
+    assert (await within(asking, SOON_S)).allowed
     go.set()
     assert await said(execution_db) == [("user", "allow")], "the opening isn't written any more"
 
@@ -296,13 +297,17 @@ async def test_a_card_opens_and_is_answered_while_records_wait(execution_db):
 async def test_an_answer_while_the_opening_is_written_does_not_lock_itself_out(execution_db, monkeypatch):
     """"Always" writes its rule first: holding the lock, it would wait for an opening that waits for the lock."""
     await app_events.start()
-    real, began, go = permission_store.record, asyncio.Event(), asyncio.Event()
+    real, began, go, opening = permission_store.record, asyncio.Event(), asyncio.Event(), []
 
     async def record(db, **fields):
-        if fields["decision"] == "open":
-            began.set()
-            await go.wait()
-        return await real(db, **fields)
+        if fields["decision"] != "open":
+            return await real(db, **fields)
+        began.set()
+        await go.wait()
+        opening.append("failed")
+        row = await real(db, **fields)
+        opening[:] = ["written"]
+        return row
     monkeypatch.setattr(permission_store, "record", record)
     asking = ask()
     shown = await card()
@@ -310,7 +315,8 @@ async def test_an_answer_while_the_opening_is_written_does_not_lock_itself_out(e
     answer(shown, scope="always")
     await asyncio.sleep(0.05)
     go.set()
-    assert (await within(asking, 2)).allowed
+    assert (await within(asking, SOON_S)).allowed          # sooner than a wait for the lock ends by itself
+    assert opening == ["written"]
     [row] = await rows(execution_db)
     assert (row.decided_by, row.decision, row.scope) == ("user", "allow", "always")
 

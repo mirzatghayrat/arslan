@@ -19,6 +19,7 @@ from server.services.goal_mode import GoalProgress
 from server.services.task_repository import TaskError, repository
 
 from tests.server import test_l7_goal_start as start
+from tests.server.test_background_jobs import _wait
 from tests.server.test_l7_goal_start import CID, DRAFT, PROMPT, _row, _say
 
 active, fresh, model = start.active, start.fresh, start.model        # L7-3's fixtures, shared
@@ -258,6 +259,7 @@ async def test_a_goal_that_waited_for_a_slot_when_the_app_quit_is_as_it_was_and_
     monkeypatch.setattr(background_jobs, "MAX_CONCURRENT", 0)                   # no slot is free
     await _say(f"/goal {how}")
     job = background_jobs.goal_job(row.id)
+    await _wait(lambda: job.phase == "queued")
     await asyncio.sleep(0.1)
     assert job.phase == "queued"
     background_jobs._reset_for_tests()                                          # the process and its memory are gone

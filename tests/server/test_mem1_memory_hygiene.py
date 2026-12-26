@@ -5,7 +5,7 @@
    asked about (the judge's `memory.same`: the same thing, adding nothing). The same meaning updates the older entry
    instead of adding a row: its id stays, its date is refreshed, the stricter sensitivity is kept, and the new
    write's source is added (#475 H1/J2). No answer from the judge means no merge.
-2. ②Main's review points: a candidate that would wait (INB2: not present, or a conversation off the list) never
+2. ②Main's review points: a candidate that would wait (INB2: a sensitive one) never
    refreshes an active entry; it waits as a proposal against it. And from the review of #559: the judge sees only
    what a prompt could (H1), the ledger keeps no memory text, an explicit request is never merged (M1), the history
    shows a merge (M2), the judge has its own share of the cap (L1), a proposal a merge makes is announced (L2).
@@ -20,7 +20,7 @@ from server.db.companion_models import MemoryEntry, MemorySource
 from server.db.models import MemoryProposal
 from server.services import turn_facts
 from server.services import personal_context as pc
-from tests.server.test_inb2_about_you_direct import _ctx, _run, _write, memory  # noqa: F401  (the fixture)
+from tests.server.test_inb2_about_you_direct import _ctx, _run, _waits, _write, memory  # noqa: F401  (the fixture)
 from tests.server.test_s64_0_outside_content_gaps import judge  # noqa: F401  (the fixture)
 from tests.server.memory_outcome import became, version_of  # noqa: F401
 
@@ -116,20 +116,20 @@ async def test_a_candidate_that_would_wait_never_refreshes_an_active_entry(memor
     judge.answers["memory.same"] = _same_as_first
     await _write("remember", FIRST)
     [before] = await _entries(memory)
-    out = await _write("remember", SAME, outside=True)                       # this turn read a page
+    out = await _write("remember", SAME, entry={"sensitive": True}, ctx=_ctx(allow_sensitive=True))
     [after] = await _entries(memory)
     assert (after.version, after.current_revision_id, after.updated_at, after.sensitivity) == (
         before.version, before.current_revision_id, before.updated_at, before.sensitivity)
-    assert len(await _sources(memory, after.id)) == 1                         # nothing of the page's turn added
+    assert len(await _sources(memory, after.id)) == 1                         # nothing of that turn added
     [proposal] = await _proposals(memory, after.id)                          # it waits, against the entry
-    assert (await became(out)) == "proposed" and proposal.reason == "external_seen" and proposal.status == "pending"
+    assert (await became(out)) == "proposed" and proposal.reason == "sensitive" and proposal.status == "pending"
 
 
 async def test_the_same_waiting_candidate_again_joins_its_proposal(memory, judge):  # noqa: F811
     judge.answers["memory.same"] = _same_as_first
     await _write("remember", FIRST)
-    await _write("remember", SAME, outside=True)
-    await _write("remember", SAME, present=False)
+    for _ in range(2):
+        await _write("remember", SAME, entry={"sensitive": True}, ctx=_ctx(allow_sensitive=True))
     [entry] = await _entries(memory)
     assert len(await _proposals(memory, entry.id)) == 1
 
@@ -148,8 +148,8 @@ async def test_the_merged_entry_carries_the_new_writes_source(memory, judge):  #
 async def test_the_stricter_sensitivity_is_kept(memory, judge):  # noqa: F811
     judge.answers["memory.same"] = _same_as_first
     ctx = _ctx(allow_sensitive=True)                                          # this context may show sensitive
-    await _write("remember", FIRST, present=False, ctx=ctx)                  # waits: not present
-    await _write("remember", SAME, present=False, entry={"sensitive": True}, ctx=ctx)
+    await _waits(FIRST)
+    await _write("remember", SAME, entry={"sensitive": True}, ctx=ctx)
     [entry] = await _entries(memory)
     assert entry.sensitivity == "sensitive" and entry.status == "proposed"
 
@@ -236,10 +236,10 @@ async def test_a_local_only_entry_is_never_sent_to_a_cloud_judge(memory, judge):
 
 async def test_a_sensitive_entry_is_sent_only_where_a_prompt_could_show_it(memory, judge):  # noqa: F811
     asked = _recorder(judge)
-    await _write("remember", FIRST, present=False, entry={"sensitive": True}, ctx=_ctx(allow_sensitive=True))
-    await _write("remember", SAME, present=False)                            # allow_sensitive off
+    await _write("remember", FIRST, entry={"sensitive": True}, ctx=_ctx(allow_sensitive=True))
+    await _write("remember", SAME)                                           # allow_sensitive off
     assert asked == []
-    await _write("remember", SAME, present=False, ctx=_ctx(allow_sensitive=True))
+    await _write("remember", SAME, ctx=_ctx(allow_sensitive=True))
     assert any(state["existing"] == FIRST for state in asked)                # positive control
 
 
@@ -352,7 +352,7 @@ async def test_a_proposal_a_merge_makes_is_announced(memory, judge):  # noqa: F8
     judge.answers["memory.same"] = _same_as_first
     await _write("remember", FIRST)
     memory.frames.clear()
-    out = await _write("remember", SAME, outside=True)
+    out = await _write("remember", SAME, entry={"sensitive": True}, ctx=_ctx(allow_sensitive=True))
     [proposal] = await _proposals(memory, out["id"])
     assert [(f["type"], f["proposal_id"], f["content"]) for f in memory.frames] == [
         ("memory_proposed", proposal.id, SAME)]

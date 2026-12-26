@@ -149,6 +149,9 @@ function LearnedPractices({ lessons, busy, change }: {
   const stopped = lessons.filter(lesson => lesson.status === "stale");
   const retired = lessons.filter(lesson => lesson.status === "archived");
   const source = { user_correction: "companion.sourceUser", detour: "companion.sourceDetour", machine_quirk: "companion.sourceQuirk" } as const;
+  // One from a text the user pasted (`kept`) isn't their correction; it is named as a note from one is.
+  const from = (lesson: Lesson) => t(lesson.evidence?.read ? "memoryPage.origin_read"
+    : lesson.evidence?.kept ? "memoryPage.origin_auto_noticed" : source[lesson.source]);
   // A waiting one learned before v0.1.64 has no reason written: the server counts it as outside content,
   // and the page says it was not recorded. A retired one with no reason written says "retired".
   const reasonOf = (lesson: Lesson) => lesson.status === "proposed" && !lesson.evidence?.not_in_effect ? "legacy"
@@ -170,7 +173,7 @@ function LearnedPractices({ lessons, busy, change }: {
         <dd className="text-[14px] text-foreground">{lesson.advice}</dd>
         {lesson.scope && <dt className="mt-1 text-[11px] text-subtle-foreground">{t("companion.practiceWhere")}</dt>}
         {lesson.scope && <dd className="font-mono text-[12.5px] text-foreground [overflow-wrap:anywhere]">{lesson.scope.folder}</dd>}
-        <dd className="mt-1 text-[11px] text-subtle-foreground">{t("companion.practiceFrom", { source: t(source[lesson.source]) })}</dd>
+        <dd className="mt-1 text-[11px] text-subtle-foreground">{t("companion.practiceFrom", { source: from(lesson) })}</dd>
       </dl>
       <p className="font-semibold text-ask">{t("companion.practiceWhyNot", { reason: t(`companion.why_${reason}`) })}</p>
       <p>{t(`companion.whyDetail_${reason}`)}</p>
@@ -198,7 +201,7 @@ function LearnedPractices({ lessons, busy, change }: {
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-subtle-foreground">
           {lesson.scope && scopeTag(lesson.scope.folder)}
           {reasonTag && <Tag tone={lesson.status === "stale" ? "danger" : "ask"}>{t(`companion.whyShort_${reasonOf(lesson)}`)}</Tag>}
-          <Tag>{t(source[lesson.source])}</Tag>{lesson.pinned ? <Tag>{t("companion.practiceUnpin")}</Tag> : null}
+          <Tag>{from(lesson)}</Tag>{lesson.pinned ? <Tag>{t("companion.practiceUnpin")}</Tag> : null}
           <span>{t("companion.practiceCounts", { recalled: lesson.recalled, followed: lesson.followed, succeeded: lesson.succeeded, failed: lesson.failed })}</span>
         </span>
       </div>
@@ -364,13 +367,15 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           <Tag>{t(`companion.${entry.kind}`)}</Tag>
           {entry.scope.kind !== "global" && <Tag tone="info">{scopeName(entry)}</Tag>}
           {inViewOf(entry) && <Tag>{t("memoryPage.inViewTag")}</Tag>}
-          {entry.status === "paused" && <Tag>{t("memoryPage.paused")}</Tag>}
+          {entry.status === "paused" && <Tag>{t(entry.against ? "companion.practicesNotInEffect" : "memoryPage.paused")}</Tag>}
+          {entry.against && <span data-testid={`memory-against-${entry.id}`}>{entry.against.content === null ? t("memoryPage.againstGone")
+            : t("memoryPage.against", { text: entry.against.content })}</span>}
           {entry.status !== "active" && entry.status !== "paused" && <Tag>{t(`companion.${entry.status}`)}</Tag>}
           {/* I5: a warning, so the strictest among the row's copies; the row's own values (edits send them) are its lead's. */}
           {(entry.strictest_sensitivity ?? entry.sensitivity) !== "normal" && <Tag tone="danger">{t("memoryPage.sensitive")}</Tag>}
           {(entry.loosest_use ?? entry.use_policy) !== "cloud_allowed" && <Tag>{t("memoryPage.localOnly")}</Tag>}
           {entry.copies_differ && <Tag tone="ask">{t("memoryPage.copiesDiffer")}</Tag>}
-          {entry.confirmation_kind && <span>{t(`memoryPage.origin_${entry.confirmation_kind}`, { defaultValue: "" })}</span>}
+          {entry.confirmation_kind && <span>{t(`memoryPage.origin_${entry.origin === "read" || entry.origin === "kept" ? entry.origin : entry.confirmation_kind}`, { defaultValue: "" })}</span>}
           <button className="hover:text-foreground" onClick={() => setDialog({ kind: "source", entry })}>{t("companion.source")}</button>
         </span>
       </div>
@@ -382,7 +387,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           {t(inViewOf(entry) ? "companion.takeOutOfView" : "companion.keepInView")}</button>}
         <button className={actionClass} disabled={busy || loading || entry.sensitivity === "secret"} onClick={() => setDialog({ kind: "edit", entry })}>{t("companion.edit")}</button>
         {LIVE.has(entry.status) && <button className={actionClass} disabled={busy || loading}
-          onClick={() => void change(() => entry.status === "active" ? pause(entry) : companionApi.setMemoryStatus(entry, "active"))}>{t(entry.status === "active" ? "companion.pause" : "companion.resume")}</button>}
+          onClick={() => void change(() => entry.status === "active" ? pause(entry) : companionApi.setMemoryStatus(entry, "active"))}>{t(entry.status === "active" ? "companion.pause" : entry.against ? "companion.practiceTurnOn" : "companion.resume")}</button>}
         <button className={actionClass} disabled={busy || loading} onClick={() => setDialog({ kind: "history", entry })}>{t("companion.history")}</button>
         {/* Not in the batch: its line promises 10 seconds to undo a delete, and only "Delete all" gives them. */}
         {!apart.has(entry.id) && <button className={`${actionClass} !text-destructive`} disabled={busy || loading} onClick={() => void remove(entry)}>{t("companion.remove")}</button>}

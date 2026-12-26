@@ -229,7 +229,7 @@ async def test_no_fact_is_noticed_from_it_then_or_later(execution_db, monkeypatc
         await _turn(PARENT, QUOTE, from_side_chat=side)
     assert not any(HOST in p for p in prompts)
     with personal_context.bind(await task_context.load(PARENT)):
-        await _turn(PARENT, "Thanks, that is all for today.")
+        await _turn(PARENT, "Thanks, that is all for today.", came_in=("typed", None))
     assert prompts and not any(HOST in p for p in prompts)          # nor read back as the user's recent words
 
 
@@ -310,7 +310,7 @@ async def test_the_same_quote_typed_leaves_only_the_users_own_words_to_notice(ex
     _real_loop(monkeypatch)
     prompts = _noticing(monkeypatch)
     with personal_context.bind(await task_context.load(PARENT)):
-        await _turn(PARENT, f"{QUOTE}\n\nI rent an allotment")
+        await _turn(PARENT, f"{QUOTE}\n\nI rent an allotment", came_in=("typed", None))
     assert any("I rent an allotment" in p for p in prompts) and not any(HOST in p for p in prompts)
 
 
@@ -374,7 +374,7 @@ def test_sent_while_a_turn_runs_it_never_steers_it_and_runs_as_its_own_turn(ws_c
     with ws_client.websocket_connect(f"/ws/arslan/{cid}") as ws:
         ws.receive_json()
         ws.send_json({"type": "user_message", "content": "WANTS-TOOLS: two waits"})
-        assert tool.started.wait(5)
+        assert tool.started.wait(30)
         ws.send_json({"type": "user_message", "content": QUOTE, "from_side_chat": side})
         before = _collect_until(ws, "queued")
         tool.release.set()

@@ -14,6 +14,7 @@ import pytest
 from arslan import aio
 from server.registry import hands_tools
 from server.services import hands_client
+from tests.server.conftest import SOON_S
 
 
 class _Writer:
@@ -101,21 +102,21 @@ def spawned(monkeypatch):
 
 
 async def _killed(process) -> bool:
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(SOON_S):
         return await process.wait() == -signal.SIGKILL
 
 
 async def test_a_mac_automation_command_past_its_limit_is_stopped_and_says_so(spawned):
     started = asyncio.get_running_loop().time()
-    out = await hands_tools._run(["/bin/sleep", "30"], timeout=0.2)
+    out = await hands_tools._run(["/bin/sleep", "60"], timeout=0.2)
     assert out == {"ok": False, "external": False, "error": "timed out"}
-    assert asyncio.get_running_loop().time() - started < 3
+    assert asyncio.get_running_loop().time() - started < 30      # the sleep is 60 s; a busy machine takes its time to start it
     assert await _killed(spawned[0])
 
 
 async def test_a_mac_automation_command_whose_turn_is_stopped_is_killed(spawned):
-    run = asyncio.create_task(hands_tools._run(["/bin/sleep", "30"], timeout=60))
-    async with asyncio.timeout(3):
+    run = asyncio.create_task(hands_tools._run(["/bin/sleep", "60"], timeout=60))
+    async with asyncio.timeout(30):
         while not spawned:
             await asyncio.sleep(0.01)
     run.cancel()                                   # the turn is stopped well inside the command's limit

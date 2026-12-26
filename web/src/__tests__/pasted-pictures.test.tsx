@@ -19,6 +19,7 @@ import { pastedPictures } from "../components/PastedPictures";
 import Reader from "../components/workbench/Reader";
 import { initialArslanState, useArslanStore } from "../stores/arslanStore";
 import { useWorkbench } from "../stores/workbenchStore";
+import { cpuMs } from "./helpers/cpu";
 
 const FILE = "20261201-101500-0a1b2c3d-shot.png";
 const ID = `conv1/${FILE}`;
@@ -112,10 +113,10 @@ describe("pictures the user pasted, in their message", () => {
     const line = "[图片:" + ", saved at / (image/a, ".repeat(20_000);
     const text = Array.from({ length: 5 }, () => line).join("\n") + "\n".repeat(50_000) + "x" + "\n".repeat(50_000);
     const pasted = Array.from({ length: 5 }, () => ({ name: "a", id: ID }));
-    const started = performance.now();
+    const started = cpuMs();
     expect(pastedPictures(text, pasted).pictures).toEqual([]);
     expect(pastedPictures(`[图片:a]\n${text}`, [...pasted, { name: "a", id: ID }]).pictures).toHaveLength(1);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(cpuMs() - started).toBeLessThan(500);
   });
 
   it("works out a bubble's pictures once per render", async () => {

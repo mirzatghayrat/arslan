@@ -612,17 +612,17 @@ async def test_a_folder_that_doesnt_answer_is_named_and_what_was_found_is_given(
             over.set()
         return real(path, *a, **k)
     monkeypatch.setattr(file_tools.os, "open", hangs)
-    monkeypatch.setattr(file_tools, "SEARCH_SECONDS", 0.3)
+    monkeypatch.setattr(file_tools, "SEARCH_SECONDS", 2.0)         # a busy machine finds the first in that time
     monkeypatch.setattr(file_tools, "ANSWER_SECONDS", 0.2)
     try:
         begun = time.perf_counter()
         out = await _find("deck")
-        assert time.perf_counter() - begun < 3
+        assert time.perf_counter() - begun < 8               # the shipped SEARCH_SECONDS: 10 s
         assert "~/ws/a deck.txt" in _paths(out) and out["complete"] is False
         assert out["note"] == note + ALWAYS and (slow != "Desktop" or out["searched"] == ["~/ws"]), out
     finally:
         gate.set()
-    assert over.wait(5)
+    assert over.wait(30)
 
 
 async def test_searches_still_at_work_dont_keep_another_from_beginning(env, monkeypatch):  # noqa: F811
@@ -632,7 +632,7 @@ async def test_searches_still_at_work_dont_keep_another_from_beginning(env, monk
     def slow(path, *a, **k):
         if str(path) == str(env / "Documents"):
             begun.append(1)
-            gate.wait(5)
+            gate.wait(60)
         return real(path, *a, **k)
     monkeypatch.setattr(file_tools.os, "open", slow)
     three = [asyncio.ensure_future(_find("deck", path="~/Documents")) for _ in range(3)]

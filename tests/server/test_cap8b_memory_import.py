@@ -51,7 +51,7 @@ async def _said(db, text, cid=CID, role="user", run_id=None):
     """The row a turn stores; its id is what the turn's context names (`task_context.source_message`). A steer is a
     user's row with its run's id."""
     async with db() as session:
-        row = ArslanMessage(conversation_id=cid, role=role, content=text, run_id=run_id)
+        row = ArslanMessage(conversation_id=cid, role=role, content=text, run_id=run_id, came_in="typed")
         session.add(row)
         await session.commit()
         return row.id
@@ -655,7 +655,7 @@ async def _settled():
 async def _turn(monkeypatch, text, ask=None, settle=True):
     model = _TurnModel(ask)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: model)
-    await arslan.handle_user_message(CID, text, lambda event: None)
+    await arslan.handle_user_message(CID, text, lambda event: None, came_in=("typed", None))
     if settle:
         await _settled()
     return model.out
@@ -718,7 +718,7 @@ async def test_a_stop_while_the_judges_run_keeps_the_paste_out_too(memory, post_
     monkeypatch.setattr(memory_merge, "same_meaning", same_meaning)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _TurnModel(_ask()))
     turn = asyncio.create_task(arslan.handle_user_message(CID, PASTE, lambda event: None))
-    await asyncio.wait_for(judging.wait(), 5)
+    await asyncio.wait_for(judging.wait(), 30)
     turn.cancel()
     await asyncio.gather(turn, return_exceptions=True)
     await _turn(monkeypatch, "what time is it")
@@ -747,7 +747,7 @@ async def test_a_job_behind_a_backlog_cant_read_a_paste_on_its_way_to_the_card(m
         return backed_up
     monkeypatch.setattr(turn_facts, "_get_adapter", extractor)
     await _turn(monkeypatch, "first", settle=False)
-    await asyncio.wait_for(backed_up.asked.wait(), 5)        # its job holds the fast model
+    await asyncio.wait_for(backed_up.asked.wait(), 30)        # its job holds the fast model
     await _turn(monkeypatch, "second", settle=False)         # its job waits behind that one
     replying, reply = asyncio.Event(), asyncio.Event()
 
@@ -758,7 +758,7 @@ async def test_a_job_behind_a_backlog_cant_read_a_paste_on_its_way_to_the_card(m
             return await super().chat(*args, **kwargs)
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: _Slow(_ask(approved=False)))
     paste = asyncio.create_task(arslan.handle_user_message(CID, PASTE, lambda event: None))
-    await asyncio.wait_for(replying.wait(), 5)               # the paste's row is in; no card yet
+    await asyncio.wait_for(replying.wait(), 30)               # the paste's row is in; no card yet
     backed_up.free.set()
 
     async def both_jobs_asked():

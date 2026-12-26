@@ -102,12 +102,21 @@ def stream_start_src(source: str, spawn_id: int | None = None,
 
 
 def fact_saved(content: str, sensitive: bool, entry_id: str | None = None,
-               version: int | None = None, reply_message_id: int | None = None) -> dict[str, Any]:
+               version: int | None = None, reply_message_id: int | None = None, replaced: bool = False,
+               out_of_view: bool = False, taken_out: bool = False) -> dict[str, Any]:
     """D1 (0.1.55): carries the entry id and version, so the chat's quiet line can
     Undo exactly that entry (DELETE at the version it was created with). K2b: and the reply
     its turn ended with, so the window puts the line under it even once the next message is
-    in (facts are looked for after the turn). The window's frame only: the phone never gets it."""
+    in (facts are looked for after the turn). The window's frame only: the phone never gets it. `replaced`: it took an
+    older note's place, so the Undo puts that one back instead. `out_of_view`: they asked for it, and no turn sees it by itself.
+    `taken_out`: they asked to have it out of the set that every turn sees."""
     frame: dict[str, Any] = {"type": "fact_saved", "content": content, "sensitive": sensitive}
+    if replaced:
+        frame["replaced"] = True
+    if out_of_view:
+        frame["out_of_view"] = True
+    if taken_out:
+        frame["taken_out"] = True
     if entry_id:
         frame["entry_id"] = entry_id
     if version is not None:

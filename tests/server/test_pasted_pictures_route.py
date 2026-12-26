@@ -348,9 +348,9 @@ def test_shown_never_parses_a_line_longer_than_any_stored_one(uploads):
     assert pasted_images.shown(_line(long_name, "conv1", FILE), [base / "conv1"]) == []
     assert pasted_images.shown(_line("shot.png", "conv1", FILE), [base / "conv1"])[0]["id"] == f"conv1/{FILE}"
     crafted = pasted_images.PICTURE_LINE + ", saved at / (image/a, " * 20_000
-    started = time.perf_counter()
+    started = time.thread_time()
     assert pasted_images.shown("\n".join([crafted] * 5), [base / "conv1"]) == []
-    assert time.perf_counter() - started < 1.0
+    assert time.thread_time() - started < 1.0
 
 
 async def test_rows_the_user_did_not_type_get_no_pictures(client, uploads):

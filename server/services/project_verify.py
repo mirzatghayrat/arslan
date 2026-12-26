@@ -1102,7 +1102,8 @@ async def _run(folder: Path, plan: Plan, online: bool, *, timeout_s: int, closed
                 out = await terminal_exec.run(plan.command, cwd=copy, offline=not online,
                                               timeout_s=max(1, round(until - time.monotonic())),
                                               sandbox=True, closed=closed, readable=[pin.path for pin in pins],
-                                              private=area, closed_again=sorted(held) if literal is not None else [])
+                                              private=area, closed_again=sorted(held) if literal is not None else [],
+                                              project=workspace or folder)
             if out.get("code") == "time_limit":
                 out["error"] = f"stopped after {timeout_s} s"       # its whole limit, not what the copying left of it
             if out.get("code") == "root_swapped":       # #1182 round 1 (P3-3): said for what verify's run holds

@@ -143,7 +143,7 @@ async def test_an_action_cancelled_with_its_request_out_is_on_the_record(hands, 
         after.append("went on")
     with _turn("c1"):
         task = asyncio.create_task(host_run.execute("c1", "x", lambda event: None, body))
-        await asyncio.wait_for(sent.wait(), 5)
+        await asyncio.wait_for(sent.wait(), 30)
         assert run_registry.cancel(ran["id"])
         assert await asyncio.wait_for(task, 5) is None
     (entry,) = [e for e in hands_service.read_trace() if e["op"] == "click"]

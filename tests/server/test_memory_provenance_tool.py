@@ -35,7 +35,7 @@ async def _sources():
 
 
 @pytest.mark.parametrize(("executor", "args", "tool"), [
-    (RememberExecutor(), {"kind": "fact", "action": "append", "content": "Use concise answers"}, "remember"),
+    (RememberExecutor(), {"kind": "learning", "action": "append", "content": "Uses zsh"}, "remember"),
     (MemoryNoteExecutor(), {"action": "add", "set": "notes", "text": "Uses zsh"}, "memory_note"),
 ])
 async def test_a_tool_write_names_its_tool(active_memory, executor, args, tool):

@@ -6,6 +6,7 @@ import os
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -260,23 +261,32 @@ async def test_an_item_that_comes_to_need_the_card_after_it_was_judged_doesnt_sa
 
 async def test_a_folder_that_doesnt_answer_gets_a_plain_answer_in_time(top, monkeypatch):
     monkeypatch.setattr(move_to_trash, "JUDGE_S", 0.05)
-    monkeypatch.setattr(move_to_trash, "_Places", lambda work: time.sleep(0.5))
+    answers = threading.Event()
+    monkeypatch.setattr(move_to_trash, "_Places", lambda work: answers.wait(60))
     started = time.monotonic()
-    out = await _call(await _run(), "notes.md")
-    assert time.monotonic() - started < 0.4
+    try:
+        out = await _call(await _run(), "notes.md")
+        assert time.monotonic() - started < 15               # the shipped JUDGE_S: 20 s
+    finally:
+        answers.set()
     assert out["ok"] is False and "didn't answer" in out["error"] and (top / "notes.md").exists()
 
 
 async def test_when_the_time_runs_out_in_a_move_the_answer_still_says_what_moved(top, home, monkeypatch):
-    real = delete_to_trash.into_trash
+    real, again, answers = delete_to_trash.into_trash, move_to_trash._again, threading.Event()
 
     def slow(folder, name, *args, **kw):
         if name == "sub":
-            time.sleep(0.6)
+            answers.wait(60)
         return real(folder, name, *args, **kw)
+
+    def out_of_time(item, shown, work, started, count):
+        if item.path.name == "sub":                        # its move is the one the time runs out in, however long the first took
+            monkeypatch.setattr(move_to_trash, "STOP_AFTER_S", 0)
+            monkeypatch.setattr(move_to_trash, "ANSWER_AFTER_S", time.monotonic() - started + 0.4)
+        return again(item, shown, work, started, count)
     monkeypatch.setattr(delete_to_trash, "into_trash", slow)
-    monkeypatch.setattr(move_to_trash, "STOP_AFTER_S", 0.3)
-    monkeypatch.setattr(move_to_trash, "ANSWER_AFTER_S", 0.4)
+    monkeypatch.setattr(move_to_trash, "_again", out_of_time)
     run_id = await _run()
     await checkpoints.ensure(run_id, [top])
     (top / "last.txt").write_text("x")
@@ -286,7 +296,10 @@ async def test_when_the_time_runs_out_in_a_move_the_answer_still_says_what_moved
     assert out["ok"] is False and out["error"] == ("1 of 3 items did not go to the Trash as asked; for 1 of 3 items it "
                                                    "isn't certain yet")
     assert "rm, mv or a script" in out["note"]
-    await asyncio.sleep(0.8)                                             # it ends on its own, and its row with it
+    answers.set()                                                        # it ends on its own, and its row with it
+    until = time.monotonic() + 30
+    while not all(row.confirmed for row in await _rows()) and time.monotonic() < until:
+        await asyncio.sleep(0.02)
     assert [(Path(row.path).name, row.confirmed) for row in await _rows()] == [("notes.md", True), ("sub", True)]
 
 

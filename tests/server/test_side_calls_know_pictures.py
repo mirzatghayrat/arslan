@@ -26,7 +26,7 @@ def _no_leak(text: str) -> None:
 async def _say(maker, content, display=None, source=None):
     async with maker() as db:
         db.add(ArslanMessage(conversation_id=C, role="user", content=content, display_content=display,
-                             source=source, timestamp=datetime(2026, 12, 21, 8, 0, 0)))
+                             source=source, came_in="typed", timestamp=datetime(2026, 12, 21, 8, 0, 0)))
         await db.commit()
 
 
@@ -109,7 +109,8 @@ async def test_the_latest_note_goes_only_with_the_message_that_had_the_picture(e
     await _say(execution_db, "thanks")
     await turn_facts.extract(C, "thanks")
     before, latest = model.prompts[0].split("Not read yet:\n")
-    assert latest == "1. thanks" and "(1 picture was attached to this message" in before
+    assert latest == "1. thanks" and f"- {ASK} (Attached and not shown to you: 1 picture.)" in before
+    assert "shot.png" not in before            # a file's name is not the user's words
     _no_leak(before)
 
 
@@ -156,7 +157,8 @@ async def test_a_picture_is_counted_with_its_own_message(execution_db, monkeypat
         return model
     monkeypatch.setattr(turn_facts, "_get_adapter", adapter)
     await _say(execution_db, f"{ASK}\n{FULL}")
-    await turn_facts.extract(C, "ok")                            # this message not stored yet
+    await _say(execution_db, "ok")
+    await turn_facts.extract(C, "ok")
     assert model.prompts[0].endswith(f"1. {ASK} (Attached and not shown to you: 1 picture.)\n2. ok")
 
 

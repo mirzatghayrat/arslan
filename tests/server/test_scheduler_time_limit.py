@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from arslan.execution_budget import Budget, Limits
 from server.db import session as db_session
@@ -23,7 +23,8 @@ from server.services import scheduler, task_service
 
 @pytest.fixture
 async def memdb(tmp_path, monkeypatch):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 's.db'}")
+    # The app's own engine: on a bare one, a statement cut by the limit keeps the next write waiting until it fails.
+    engine = db_session.build_engine(f"sqlite+aiosqlite:///{tmp_path / 's.db'}")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     Session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

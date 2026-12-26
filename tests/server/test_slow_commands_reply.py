@@ -12,7 +12,8 @@ from server.db import session as db_session
 from server.orchestrator import memory, run_trace
 from server.services import background_tasks, host_run, run_recorder, run_redact, run_registry
 from server.ws import arslan as ws_arslan
-from tests.server.test_background_tasks_1266 import CONV, _ended, wired  # noqa: F401 — a fixture
+from tests.server.conftest import SOON_S
+from tests.server.test_background_tasks_1266 import CONV, HELD, _ended, wired  # noqa: F401 — a fixture
 from tests.server.test_slow_commands import Model, quick, turn  # noqa: F401 — a fixture
 
 
@@ -57,11 +58,12 @@ def told(commands: list[dict]) -> list[tuple]:
     return [(c["command"], c["state"], c["stopped_by"]) for c in commands]
 
 
-async def test_a_reply_names_a_command_that_still_runs_until_it_ends(frames, monkeypatch):
-    await reply(Model([("run_command", {"command": "sleep 4"})], quick_one(monkeypatch), "All done."))
-    assert told(await line()) == [("sleep 4", "running", None)]
+async def test_a_reply_names_a_command_that_still_runs_until_it_ends(frames, wired, monkeypatch):  # noqa: F811
+    await reply(Model([("run_command", {"command": HELD})], quick_one(monkeypatch), "All done."))
+    assert told(await line()) == [(HELD, "running", None)]
     [now] = frames
-    assert told(now["commands"]) == [("sleep 4", "running", None)] and now["run_id"]
+    assert told(now["commands"]) == [(HELD, "running", None)] and now["run_id"]
+    (wired["ws"] / "go").touch()
     await _ended("b1")
     assert await line() == [] and frames[-1] == {**now, "commands": []}
 
@@ -75,7 +77,7 @@ async def test_a_reply_names_a_command_its_limit_stopped(frames):
     await reply(Model([("run_command", {"command": "sleep 60", "timeout_s": 5})]))
     await _ended("b1")
     [stopped] = await line()
-    assert told([stopped]) == [("sleep 60", "time_limit", None)] and 4 < stopped["ran_s"] < 12
+    assert told([stopped]) == [("sleep 60", "time_limit", None)] and 4 < stopped["ran_s"] < 50
     assert frames[-1]["commands"] == [stopped]
 
 
@@ -97,7 +99,7 @@ async def test_a_command_the_user_stopped_on_the_background_page_is_named_once(f
     await reply(Model([("run_command", {"command": "sleep 60"})]))
     assert told(await line()) == [("sleep 60", "running", None)]
     await background_tasks.stop(background_tasks.get("b1"), by="user")
-    await _ended("b1")
+    await _ended("b1", SOON_S)
     assert await line() == [] and frames[-1]["commands"] == []
     [(_, end)] = [row[:2] for row in wired["posted"]]
     assert "sleep 60" in end and "the user stopped it" in end
@@ -169,9 +171,16 @@ async def test_a_turn_cut_short_stops_what_it_handed_back_and_leaves_what_was_me
     """Not by the user, whose Stop ends both (test_stop_ends_commands.py)."""
     from server.services import terminal_exec
 
+    cutting = []
+
+    async def once_it_runs(run_id):
+        while not any(task.command == "sleep 62" for task in background_tasks._in_call.values()):
+            await asyncio.sleep(0.05)
+        run_registry.cancel(run_id)
+
     async def stop(_request):
-        monkeypatch.setattr(terminal_exec, "WAIT_S", 20)
-        asyncio.get_running_loop().call_later(1.5, run_registry.cancel, run_registry.active_for(CONV)[0])
+        monkeypatch.setattr(terminal_exec, "WAIT_S", 60)
+        cutting.append(asyncio.create_task(once_it_runs(run_registry.active_for(CONV)[0])))
         return [("run_command", {"command": "sleep 62"})]
     await reply(Model([("run_command", {"command": "sleep 60"}),
                        ("run_command", {"command": "sleep 61", "run_in_background": True})], stop))

@@ -505,16 +505,16 @@ async def facts_text(*, include_sensitive: bool = False,
 
 
 async def facts_context(*, include_sensitive: bool = False, limit_tokens: int = _FACTS_TOKEN_BUDGET,
-                        owners_words: bool = False):
+                        origin: str | tuple[str, ...] | None = None, query: str = ""):
     """facts_text's block with its receipt (which entries are in it); None with no context (#475 recheck, J3).
-    `owners_words`: `personal_context.assemble`."""
+    `origin`, `query`: `personal_context.assemble`."""
     from dataclasses import replace
     from server.services.personal_context import assemble, current
     context = current()
     if context is None:
         return None
-    return await assemble(context=replace(context, allow_sensitive=context.allow_sensitive and include_sensitive),
-                          limit_tokens=limit_tokens, owners_words=owners_words)
+    return await assemble(query, context=replace(context, allow_sensitive=context.allow_sensitive and include_sensitive),
+                          limit_tokens=limit_tokens, origin=origin)
 
 
 async def user_turn_count(conversation_id: str) -> int:

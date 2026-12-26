@@ -41,6 +41,8 @@ export interface Refusal {
    *  there yet (POST /permissions/grants {refused_id}). Empty for a scheduled run's entry (S1: a run with nobody to ask reads
    *  no grant) and any other entry; absent from an older server. */
   sites?: string[];
+  /** v0.1.69: for a scheduled run's entry, the sites it was refused; the list in Settings opens them for every run. */
+  site_names?: string[];
 }
 
 /** What a row says, a line to a thing: the command, the file, the cadence, each app of a many-app entry (their detail is newline-joined; their target
@@ -244,9 +246,11 @@ export default function NotDoneList({ onCount, conversationId, hours = 24, unatt
                       className="shrink-0 rounded-lg bg-fill px-2.5 py-1 text-[12px] font-semibold hover:bg-fill-strong disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
                       {t("inbox.alwaysAllow")}
                     </button>
-                  : <span data-testid="inbox-refused-each-time" className="shrink-0 text-[12px] text-muted-foreground">
+                  : <span data-testid="inbox-refused-each-time" className="max-w-[50%] shrink-0 text-[12px] text-muted-foreground">
                       {/* SBX-5b: another app's private data is never asked of a run with nobody there; it says so. */}
-                      {t(!row.unattended ? "inbox.asksEachTime"
+                      {row.unattended && row.site_names?.length
+                        ? t("inbox.scheduledSite", { sites: isolate(row.site_names.join(", ")) })
+                        : t(!row.unattended ? "inbox.asksEachTime"
                         : row.kind === "app_data" ? "inbox.appDataUnattended" : "inbox.scheduledNeverAsks")}</span>}
             </li>
           );

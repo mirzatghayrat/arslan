@@ -407,7 +407,9 @@ async def handle_user_message(
         # labelled "from iPhone". Raw emit, never journaled: it is in the history now.
         emit(protocol.message(source_message_id, stored_text, "user") | {"source": "phone"})
     from server.services.task_context import source_message
-    source_message(source_message_id)
+    # the places are those of the message as it came; `user_message` is its beginning where it has a line about a file
+    his = whose_words.part(whole or user_message, *came_in, source)[:len(user_message)]
+    source_message(source_message_id, "" if back else his)
     # a goal's note is only part of the text, so the places don't go along ("mixed" is then all not his)
     if not images and await _goal_command(conversation_id, user_message, emit, source=source, came_in=came_in[0]):
         return
@@ -945,11 +947,12 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     if goal_spec is not None and not steer_key:
         raise ValueError("goal_job_needs_steer_key")    # never the conversation's box
     ctx = await memory.assemble_working_context(conversation_id, budget=await memory.turn_budget(conversation_id))
-    from server.services import personal_context
-    traced = False
+    from server.services import net_policy, personal_context
+    traced, noted, others = False, "", False
     if personal_context.current() is not None:
         personal = await personal_context.assemble(goal)
-        facts = personal.text
+        facts, noted, others = personal.text, personal.outside, personal.others
+        net_policy.note_sites(conversation_id, personal.named)
         await personal_context.record(personal)
         traced = await _notes_from_off_the_list(personal)
     else:
@@ -979,9 +982,12 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
     # NET-a (Codex round 1 F5): so is a marked rolling summary, whose sites the job's turn records too.
     summary = untrusted.outside_summary(ctx["summary"])
     # #1378: so are the project's materials (a page, a PDF), as when `recall` returns them.
-    with request_policy.prompt_cache(long=False), untrusted.off_list_in(bool(kb_block) or bool(card) or traced), \
-            untrusted.carried(rule_files > 0 or bool(summary) or bool(kb_block),
-                              text="\n".join(filter(None, (rules, summary, kb_block)))):
+    # `noted` in the text is no copy of `net_policy.note_sites` above: that leaves out a site a call had typed before,
+    # and one that a note which marks the turn names counts whoever typed it.
+    with request_policy.prompt_cache(long=False), untrusted.off_list_in(
+            bool(kb_block) or bool(card) or others, notes=traced), \
+            untrusted.carried(rule_files > 0 or bool(summary or noted or kb_block),
+                              text="\n".join(filter(None, (rules, summary, noted, kb_block)))):
         result = await tool_loop.run_native(
             system=system, user_content=_with_turn_context(context, goal), history=history, emit=emit,
             on_chunk=pieces.append, resolve_tools=_sub_session_tools if sub_session else _background_tools,
@@ -1036,6 +1042,8 @@ class _AnswerContext:
     picture_model: str = ""     # D4: the model this turn's pictures go to, a refusal remembered by (`_picture_model`)
     earlier_text: str | None = None     # D4: a picture of an earlier turn went in (outside content), and its text
     receipt: dict | None = None     # T1b: turn_replay.turn_receipt
+    noted: str = ""         # v0.1.69: the notes in view that mark the turn (`personal_context._others`)
+    others: bool = False    # and whether one in view counts as a text of others
 
 
 #: The dispatch sent an error frame instead of a reply: the turn ends with nothing stored.
@@ -1048,12 +1056,13 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
     # K2: history by the turn model's context window (context_window), not a fixed 3000.
     ctx = await memory.assemble_working_context(
         conversation_id, budget=await memory.turn_budget(conversation_id, has_images=bool(images)))
-    from server.services import personal_context
+    from server.services import net_policy, personal_context
     traced = False
     personal = None
     if personal_context.current() is not None:
         personal = await personal_context.assemble(user_message)
         facts = personal.text
+        net_policy.note_sites(conversation_id, personal.named)
         await personal_context.record(personal)
         traced = await _notes_from_off_the_list(personal)
     else:
@@ -1098,7 +1107,8 @@ async def _answer_context(conversation_id: str, user_message: str, *, extra_syst
         personal=personal, card=card, rules=rules, chunks=chunks if kb_block else (),
         summary_ref=ctx.get("summary_ref"))
     return _AnswerContext(ctx=ctx, system=system, context=context, llm_user=llm_user, kb_block=kb_block, card=card,
-                          traced=traced, rule_files=rule_files, rules=rules, resent=tuple(resent),
+                          traced=traced, noted=personal.outside if personal else "",
+                          others=bool(personal and personal.others), rule_files=rule_files, rules=rules, resent=tuple(resent),
                           picture_model=picture_model, earlier_text=earlier, receipt=receipt)
 
 
@@ -1122,16 +1132,20 @@ async def _answer_dispatch(conversation_id: str, user_message: str, emit: EventS
         # NET-a (Codex round 1 F5): a marked rolling summary is outside content too; the turn records the sites it
         # names, and those of the text OCR read off a refused picture (`ocr_text`, the retry below).
         # SIDE-1 (card, rule 3): every turn of a side chat that started marked starts marked.
+        # v0.1.69: so is one with a note in view that Arslan wrote in a marked turn with others' text in view.
         # D4: so is a turn carrying a picture of an earlier turn, sent again or as the text read off it.
         # #1378: so are the project's materials (a page, a PDF), as when `recall` returns them.
-        # Of these, a summary and a side chat's start are words written after reading, not such content itself.
+        # Of these, a summary and a side chat's start are words written after reading, not such content itself; so is a note,
+        # but the next turn may not have it in view, and this one's reply can say what it says.
         summary = untrusted.outside_summary(ctx["summary"])
-        given = bool(attached_context or images or kb_block) or rule_files > 0 or turn.earlier_text is not None
+        given = bool(attached_context or images or kb_block or turn.noted) or rule_files > 0 or turn.earlier_text is not None
+        # `turn.noted` in the text: as in `background_body`, for a site a call had typed before.
         with request_policy.prompt_cache(long=True), untrusted.carried(
                 given or bool(summary) or (side and outside_at_start is not False),
-                text="\n".join(filter(None, (attached_context, turn.rules, summary, kb_block, ocr_text, turn.earlier_text))),
+                text="\n".join(filter(None, (attached_context, turn.rules, summary, kb_block, turn.noted, ocr_text,
+                                             turn.earlier_text))),
                 by=untrusted.TOOK_IN if given else untrusted.FOLLOWED), \
-                untrusted.off_list_in(bool(kb_block) or bool(card) or traced):
+                untrusted.off_list_in(bool(kb_block) or bool(card) or turn.others, notes=traced):
             return await _run_answer(user_content, history)
 
     try:
