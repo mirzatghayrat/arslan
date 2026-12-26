@@ -68,7 +68,7 @@ PLACED = {
     # tests' output; and earlier replies, which may tell of any of these
     "web_search": FETCHED, "web_extract": FETCHED, "browser_open": FETCHED, "browser_look": FETCHED,
     "browser_back": FETCHED, "browser_click": FETCHED, "browser_type": FETCHED, "browser_select": FETCHED,
-    "browser_press": FETCHED, "find_capability": FETCHED, "verify": FETCHED, "recall": FETCHED,
+    "browser_press": FETCHED, "find_capability": FETCHED, "verify": FETCHED,
     "conversation_search": FETCHED, "task_progress": FETCHED,
     # another machine, another app: once it answered
     "ssh_run": fetched_if_it_answered, "ssh_probe": fetched_if_it_answered,
@@ -82,6 +82,8 @@ PLACED = {
     "run_command": "by its command", "process": "by its command",
     # Arslan's own words for one it ships
     "read_skill": "by its command",
+    # by the notes it showed; a passage of a material is what stands in a file
+    "recall": "by its command",
     # what stands in a file of his; a search by name alone tells of names only, and an edit shows lines only where it
     # didn't find its own
     "read_file": READ, "search_files": "by its command", "edit_file": "by its command",
