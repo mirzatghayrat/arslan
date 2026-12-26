@@ -364,7 +364,8 @@ async def test_a_place_is_never_moved_replaced_or_linked(home, command, name):
     for there in (".netrc", ".zshrc"):
         (home / there).write_text("")
     (home / ".config/gh").mkdir(parents=True)
-    (home / ".aws").mkdir()
+    for there in (".aws", ".AWS"):                              # one folder on a Mac's disk
+        (home / there).mkdir(exist_ok=True)
     result, cards = await _check(command)
     assert cards == [] and f"{home}/{name} can't be edited in place, moved or replaced" in result["error"]
     assert "outside_sandbox: true" in result["note"] and result["note"].startswith("For this" if name in (".config/gh", ".AWS") else "Write the whole")
