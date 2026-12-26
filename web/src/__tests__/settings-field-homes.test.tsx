@@ -22,7 +22,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  SETTINGS_SECTIONS, SETTINGS_GROUPS, FIELD_HOMES, resolveSection, sectionsByGroup,
+  SETTINGS_SECTIONS, FIELD_HOMES, resolveSection,
   type SettingsSectionId,
 } from "../components/settings/sectionRegistry";
 import en from "../locales/en.json";
@@ -69,19 +69,10 @@ describe("settings section registry", () => {
     expect(ids).not.toContain("usage");
   });
 
-  it("every nav label and group label resolves to a real string", () => {
-    for (const g of SETTINGS_GROUPS) {
-      expect(hasKey(g.labelKey), `${g.labelKey} missing from en.json`).toBe(true);
-    }
+  it("every section's name resolves to a real string", () => {
     for (const s of SETTINGS_SECTIONS) {
       expect(hasKey(s.labelKey), `${s.labelKey} missing from en.json`).toBe(true);
-      if (s.hintKey) expect(hasKey(s.hintKey), `${s.hintKey} missing`).toBe(true);
     }
-  });
-
-  it("grouping covers every section exactly once", () => {
-    const grouped = sectionsByGroup().flatMap((g) => g.sections.map((s) => s.id));
-    expect(grouped.sort()).toEqual(SETTINGS_SECTIONS.map((s) => s.id).sort());
   });
 
   it("everything that can spend money is in one section", () => {
@@ -96,10 +87,10 @@ describe("settings section registry", () => {
   });
 });
 
-describe("0.1.55: seven places", () => {
-  it("the nav is exactly the seven sections, in this order", () => {
+describe("six places; the version is the page's last line", () => {
+  it("the tabs are exactly the six sections, in this order", () => {
     expect(SETTINGS_SECTIONS.map((s) => s.id)).toEqual(
-      ["general", "models", "abilities", "background", "memory", "connections", "about"]);
+      ["general", "models", "abilities", "background", "memory", "connections"]);
   });
 
   it("a section id resolves to itself; an id that is no section or anchor resolves to nothing (Settings opens General)", () => {
@@ -182,11 +173,12 @@ describe("the settings chrome says nothing in a language nobody chose", () => {
 });
 
 describe("settings search", () => {
-  it("searches the registry rather than a second hand-kept list", () => {
-    // A search index maintained separately from the nav is one that goes stale
-    // the first time a section is added. This asserts the source, not the feature.
+  it("reads the rows on the page rather than a second hand-kept list", () => {
+    // A search index maintained separately from the rows is one that goes stale
+    // the first time a row is added. This asserts the source, not the feature.
     const src = read("components/settings/SettingsShell.tsx");
-    expect(src).toMatch(/SETTINGS_SECTIONS|sectionsByGroup/);
+    expect(src).toMatch(/SETTINGS_SECTIONS/);
+    expect(src).toMatch(/\[data-setting\]/);
     expect(src).toMatch(/query|search/i);
   });
 });

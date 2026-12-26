@@ -1,4 +1,4 @@
-"""Settings › iPhone (docs/specs/mobile-bridge-protocol.md §6.1): the connected Bridge, paired
+"""Settings › Connections › Use on iPhone (docs/specs/mobile-bridge-protocol.md §6.1): the connected Bridge, paired
 phones, a new pairing code, accepting or declining a request, revoking a phone. Behind the
 API token like every setting; accepting is the user's click in Arslan's window.
 

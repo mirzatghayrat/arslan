@@ -1,7 +1,7 @@
 """Standing answers ("Always" rules) and "in this conversation" grants: listed and taken back (0.1.61 §A5, S4a, S6).
 
-S6 (v0.1.64): Settings › What Arslan may do › "Remembered answers" lists both, each with a way to take it back:
-`GET /permissions/rules` (the apps allowed for good, which Settings › Hands also lists: the same rows) and
+S6 (v0.1.64): Settings › Permissions › "Remembered answers" lists both, each with a way to take it back:
+`GET /permissions/rules` (the apps allowed for good, which "Use Mac apps" there also lists: the same rows) and
 `GET /permissions/grants` (every conversation's grants, by conversation). Nothing is added from that page. A
 site's, a Shortcut's and an MCP tool's "Always" is still not offered (`permissions._NEVER_ALWAYS`, the user's
 choice of 2026-11-11). The only way to add a rule here is the
@@ -53,7 +53,7 @@ class AllowRefused(BaseModel):
 @router.get("/permissions/rules")
 async def list_rules(db: AsyncSession = Depends(get_session)) -> list[dict]:
     """Every "Always" rule, newest first, with when it was last used and how often. S6: an app still in the old
-    Settings › Hands list becomes its rule first, as Hands' own list does (`hands_service.always_apps`)."""
+    Hands list in Settings becomes its rule first, as Hands' own list does (`hands_service.always_apps`)."""
     await hands_service.migrate_always()
     rows = await permission_store.list_rules(db)
     # v0.1.66 (remembered sites): each rule names the conversation it was given in, by its title (as grants do)

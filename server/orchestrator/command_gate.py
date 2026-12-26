@@ -113,8 +113,8 @@ FIRE_REFUSED_NOTE = ("A scheduled run runs only commands that need no OK, inside
 #: can't be chosen: it was kept from before, or stands in for a mode that can't be read.
 FIRE_ASK_ALL_NOTE = ("This conversation asks before every step, so a scheduled run runs no commands. To let "
                      "scheduled runs run commands in the sandbox, the user can pick “Ask only when risky” from the mode "
-                     "button by this conversation's input, or, if it has no mode of its own, in Settings › What Arslan "
-                     "may do › Mode for new conversations › “Ask only when risky”. The window no longer offers "
+                     "button by this conversation's input, or, if it has no mode of its own, in Settings › Permissions "
+                     "› New chats start in › “Ask only when risky”. The window no longer offers "
                      "“Ask every step”, so it can't be picked again after that.")
 
 
@@ -303,7 +303,7 @@ def _bare_once(command: str, *, by_user: bool, cwd=None) -> tuple[bool, bool]:
 
 
 async def _sandbox_enabled() -> bool:
-    """Settings → Advanced → "Run commands in a sandbox" (0.1.51 P3), default on."""
+    """Settings › Permissions › "Keep commands in the sandbox" (0.1.51 P3), default on."""
     from server.db import session as db_session
     from server.services import settings_service
     try:
@@ -366,7 +366,7 @@ OFFLINE_UNREAD_NOTE = ("ran offline in the sandbox: Arslan can't fully read this
                        "the user is asked first.")
 #: v0.1.66 (loosening 2): what the model reads when an unread command ran online, judged by destination.
 UNREAD_ONLINE_NOTE = ("ran in the sandbox with no card, online through Arslan's proxy: Arslan can't fully read this "
-                      "command ({why}), so it may reach only sites the user approved (Settings › What Arslan may do › Sites, "
+                      "command ({why}), so it may reach only sites the user approved (Settings › Permissions › Sites commands may always reach, "
                       "sites named in this conversation, remembered sites) and a few built-in download hosts. Any "
                       "other site it tried is refused, and the user is asked about it after the run. Servers on this Mac (localhost, 127.0.0.1, ::1), "
                       "such as a dev server or a local database, it can reach, except Arslan's own ports and a proxy "

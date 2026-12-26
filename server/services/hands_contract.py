@@ -36,8 +36,8 @@ MESSAGES = {
                    "looks on. Stop this part of the task: do not do it with AppleScript, osascript or the "
                    "terminal instead (every script would ask the user again). Tell the user exactly this: open "
                    "System Settings → Privacy & Security → Accessibility; if “Arslan Hands” is listed, remove "
-                   "it with “−”; then in Arslan open Settings → Arslan Hands, click “Ask macOS” and turn "
-                   "Arslan Hands on. Then try again.",
+                   "it with “−”; then in Arslan open Settings › Permissions › Use Mac apps, click “Ask macOS” "
+                   "and turn Arslan Hands on. Then try again.",
     # FRONT1 (B, as the user corrected it, 2026-10-30): agent-desktop's actionability gate refused the element
     # (gates.rs:114-156 at the pin): it offers no action agent-desktop can do in the background, and the focus
     # or pointer fallback needs `--headed`. Arslan never passes that (spec 0153 §1), and a borrow runs the same

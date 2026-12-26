@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { request } from "../../api/client";
+import { SettingRow } from "./Row";
 
 export default function DeletionManifestExport() {
   const { t } = useTranslation();
@@ -26,12 +26,9 @@ export default function DeletionManifestExport() {
     } catch { if (alive.current) setFailed(true); }
     finally { pending.current = false; if (alive.current) setBusy(false); }
   }
-  return <section className="space-y-2 border-t border-border/40 pt-5">
-    <button type="button" disabled={busy} onClick={() => void download()}
-      className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50">
-      <Download size={16} aria-hidden="true" />{t(busy ? "companion.loading" : "companion.exportDeletionManifest")}
-    </button>
-    <p className="text-xs text-muted-foreground">{t("companion.deletionManifestHint")}</p>
-    {failed && <p role="alert" className="text-xs text-destructive">{t("companion.deletionManifestFailure")}</p>}
-  </section>;
+  return <SettingRow name={t("settingsPage.deletedList")} full={t("companion.deletionManifestHint")}
+    below={failed && <p role="alert" className="text-[12px] text-danger">{t("companion.deletionManifestFailure")}</p>}>
+    <button type="button" disabled={busy} aria-label={t("companion.exportDeletionManifest")} className="set-value" onClick={() => void download()}>
+      {t(busy ? "companion.loading" : "settingsPage.export")}</button>
+  </SettingRow>;
 }

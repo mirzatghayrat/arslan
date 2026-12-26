@@ -14,7 +14,7 @@
 
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Star, Trash2, Loader2, FlaskConical, MoreHorizontal, ChevronRight, LockKeyhole, AlertTriangle } from 'lucide-react';
+import { Star, Trash2, Loader2, MoreHorizontal, ChevronRight, LockKeyhole, AlertTriangle } from 'lucide-react';
 import type { ModelInfo, ProviderOption, ProviderConfig } from '../../api/client.types';
 import Select from '../Select';
 import type { SelectOption } from '../Select';
@@ -25,7 +25,7 @@ import ToolTransportWarning from './ToolTransportWarning';
 import { maskSecretForDisplay } from '../../lib/maskSecretForDisplay';
 
 const INPUT_CLS =
-  'w-full bg-background border border-border focus:border-primary/50 focus:ring-1 focus:ring-primary/20 rounded-lg px-3 py-2.5 text-xs text-foreground placeholder-subtle-foreground focus:outline-none transition-all font-mono';
+  'set-value set-wide !py-2';
 
 const LABEL_CLS = 'block mb-1.5 text-xs font-medium font-sans text-muted-foreground';
 
@@ -123,7 +123,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
     return (
       <div
         data-testid="provider-detail-pane"
-        className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-4 items-start"
+        className="set-fields min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-4 items-start"
       >
         {/* Provider select */}
         <div className="min-w-0">
@@ -201,7 +201,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
             <span className={LABEL_CLS}>{t('settings.modelLabel')}</span>
             {draft.provider && (
               <span data-testid="provider-draft-model-source" data-source={modelSource}
-                className={`text-xs ${modelSource === 'live' ? 'text-success' : 'text-muted-foreground'}`}>
+                className={`text-xs ${modelSource === 'live' ? 'text-foreground' : 'text-muted-foreground'}`}>
                 {modelSource === 'live'
                   ? t('settings.addModelLive', { provider: providerLabel, count: draftModels.length })
                   : modelSource === 'loading'
@@ -221,7 +221,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
         </div>
 
         {/* Confirm / Cancel */}
-        <div className="sm:col-span-2 flex items-center gap-2 flex-wrap pt-1 border-t border-border/40">
+        <div className="sm:col-span-2 flex flex-wrap items-center gap-2 pt-1">
           <button
             type="button"
             data-testid="provider-draft-confirm"
@@ -232,14 +232,14 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
               (draft.provider === 'custom' && !draft.base_url.trim()) ||
               props.draftBusy
             }
-            className="flex items-center gap-1 px-2 py-1.5 text-[10px] font-mono font-medium text-primary-text border border-primary/40 hover:border-primary/80 rounded-lg transition-colors disabled:opacity-30"
+            className="rounded-[9px] bg-foreground px-3 py-[5px] text-[13px] text-background transition-opacity hover:opacity-90 disabled:opacity-30"
           >
             {t('settings.btnAddConfirm')}
           </button>
           <button
             type="button"
             onClick={props.onDraftCancel}
-            className="flex items-center gap-1 px-2 py-1.5 text-[10px] font-mono font-medium text-subtle-foreground hover:text-foreground border border-border hover:border-border-strong rounded-lg transition-colors"
+            className="set-value"
           >
             {t('common.cancel')}
           </button>
@@ -281,7 +281,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
   return (
     <div
       data-testid="provider-detail-pane"
-      className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-4 items-start"
+      className="set-fields min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-4 items-start"
     >
       {/* Provider select */}
       <div className="min-w-0">
@@ -390,7 +390,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
         key={`${config.id}:${config.provider}`}
         open={config.provider === 'custom' ? true : undefined}
         data-testid={`provider-config-advanced-${index}`}
-        className="sm:col-span-2 group/connection border-t border-border/70 pt-3"
+        className="sm:col-span-2 group/connection"
       >
         <summary className="flex items-center gap-2 text-xs font-medium text-muted-foreground cursor-pointer list-none [&::-webkit-details-marker]:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded">
           <ChevronRight className="w-3.5 h-3.5 transition-transform group-open/connection:rotate-90" aria-hidden />
@@ -432,19 +432,15 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
           model-list endpoint, and a "Deep test" that sent a real message. Only
           the second answered the question anyone actually has, and the first was
           the one that lit up green — so the pair was worse than either alone. */}
-      <div className="sm:col-span-2 flex items-center gap-2 pt-3 mt-1 border-t border-border">
+      <div className="sm:col-span-2 flex items-center gap-2 pt-1">
         <button
           type="button"
           data-testid={`provider-config-test-${index}`}
           onClick={() => props.onTest(config)}
           disabled={props.testStatus?.state === 'testing'}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 text-[11px] font-mono font-medium text-primary-foreground bg-primary hover:bg-primary-hover rounded-lg transition-colors disabled:opacity-60"
+          className="set-value flex items-center gap-1.5"
         >
-          {props.testStatus?.state === 'testing' ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
-          ) : (
-            <FlaskConical className="w-3 h-3" />
-          )}
+          {props.testStatus?.state === 'testing' && <Loader2 aria-hidden className="h-3 w-3 animate-spin" />}
           {t('settings.btnTest')}
         </button>
 

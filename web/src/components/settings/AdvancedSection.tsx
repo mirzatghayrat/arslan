@@ -1,25 +1,17 @@
 /**
- * AdvancedSection — the "Advanced" settings section.
- *
- * Self-contained card lifted verbatim out of SettingsScreen's `advanced` slot.
- * Per spec B1 this section groups: the
- * terminal toggle + the commands the user said never to ask about again, the
- * mode for new conversations (S5a), workspace, voice input, LAN/SSH reach, background-job budget.
- *
- * Presentational: owns NO persistence. onChange callbacks are value-based so the
- * host keeps the exact save path it had before extraction (Task 6 owns save).
+ * The settings that save through the host's one form: permissions, commands, other computers, voice, background work.
+ * Each block is one or two rows and stands where SettingsScreen puts it (`only`). It owns no persistence.
  */
 
-import React from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LANGUAGE_OPTIONS } from '../../lib/languages';
 import { VOICE_LOCALE_BY_CODE } from '../../lib/speech';
-import { AlertTriangle, Sliders } from 'lucide-react';
 import Select from '../Select';
-import McpTokenControl from './McpTokenControl';
 import SshIdentityPanel from './SshIdentityPanel';
 import SshNodesPanel from './SshNodesPanel';
 import SandboxNetworkPanel from './SandboxNetworkPanel';
+import { Segments, SettingRow, Switch } from './Row';
 import type { VoiceMode } from '../../types';
 import type { ChoosableMode, PermissionMode } from '../../api/permissionMode';
 import { MODES, modeInfo } from '../modes/modes';
@@ -83,14 +75,10 @@ export interface AdvancedSectionProps {
   onSshChange: (value: boolean) => void;
   /** 0.1.55 §11: render only these blocks (each lives in a different section now). */
   only?: AdvancedBlock[];
-  /** No card and title: the section around it provides them. */
-  bare?: boolean;
 }
 
-export type AdvancedBlock = 'workspace' | 'defaultRead' | 'folderRules' | 'goalMode' | 'voice' | 'lan' | 'ssh' | 'terminal' | 'budget';
-
-// Moved out of here, deliberately, and the moves are the point of the redesign:
-//   mcpServerEnabled  → AccessTokenSettings (beside the token that guards it)
+export type AdvancedBlock = 'mode' | 'defaultRead' | 'workspace' | 'terminal' | 'folderRules' | 'network' | 'lan' | 'ssh'
+  | 'timeout' | 'budget' | 'goalMode' | 'voice' | 'voiceLocale';
 
 export default function AdvancedSection({
   orchestratorShellEnabled,
@@ -126,342 +114,112 @@ export default function AdvancedSection({
   sshEnabled,
   onSshChange,
   only,
-  bare = false,
 }: AdvancedSectionProps) {
   const { t } = useTranslation();
   // Gone as soon as a mode is picked, before the server answers.
   const defaultUnread = defaultPermissionModeUnread && defaultPermissionMode === 'ask';
 
-  // 0.1.55 §11: the blocks of this card, so Settings can place each in its new home
-  // (voice → General, budget → Background, the rest →
-  // What Arslan may do). Without `only`, all of them, in the old order.
   const talks = voiceMode === 'conversation';
-  const blocks: [AdvancedBlock, React.ReactNode][] = [
-    ['workspace', (<>
-        {/* Where Arslan saves its work. Empty = Arslan's own folder (~/Arslan). */}
-        <div className="space-y-1.5">
-          <label htmlFor="workspace-dir" className="text-[11px] font-mono text-muted-foreground">
-            {t('settings.labelWorkspaceDir')}
-          </label>
-          <input
-            id="workspace-dir"
-            type="text"
-            data-testid="settings-workspace-dir"
-            value={workspaceDir}
-            onChange={(e) => onWorkspaceDirChange(e.target.value)}
-            placeholder={t('settings.workspaceDirPlaceholder')}
-            className="w-full bg-surface border border-border-strong focus:border-primary focus:outline-none rounded-lg px-3 py-2 text-[12px] text-foreground font-mono"
-          />
-          <p className="text-[10.5px] text-subtle-foreground font-sans">
-            {t('settings.workspaceDirHint')}
-          </p>
-          {workspaceOtherVolume && <p className="text-[10.5px] text-warning font-sans" data-testid="settings-workspace-other-volume">
-            {t('settings.workspaceOtherVolume')}
-          </p>}
-        </div>
-    </>)],
-    ['defaultRead', (<>
-        {/* Default read (spec 2026-08-24). ON by default — the one switch here
-            that ships enabled, because reading is the low-risk half and it is
-            what makes a fresh install useful. Turning it off reverts to
-            "workspace only". */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">
-              {t('settings.labelDefaultRead')}
-            </h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
-              {t('settings.defaultReadDesc')}
-            </p>
-          </div>
-          <input
-            id="settings-default-read"
-            data-testid="default-read-toggle"
-            type="checkbox"
-            checked={defaultReadEnabled}
-            onChange={(e) => onDefaultReadChange(e.target.checked)}
-            className="kit-switch mt-0.5"
-          />
-        </div>
-    </>)],
-    ['folderRules', (<>
-        {/* K10-1 / L11-0 (the user's pick): ON by default, as Claude Code and Codex read these files. Off for a
-            folder the user doesn't trust, such as a cloned repo. */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">{t('workbench.rulesSetting')}</h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('workbench.rulesSettingDesc')}</p>
-          </div>
-          <input
-            id="settings-folder-rules"
-            data-testid="folder-rules-toggle"
-            type="checkbox"
-            checked={folderRulesEnabled}
-            onChange={(e) => onFolderRulesChange?.(e.target.checked)}
-            className="kit-switch mt-0.5"
-          />
-        </div>
-    </>)],
-    ['goalMode', (<>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">{t('jobs.goal.setting')}</h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('jobs.goal.settingDesc')}</p>
-          </div>
-          <input id="settings-goal-mode" data-testid="goal-mode-toggle" type="checkbox" checked={goalMode}
-            onChange={(e) => onGoalModeChange?.(e.target.checked)} className="kit-switch mt-0.5" />
-        </div>
-    </>)],
-    ['voice', (<>
-        {/* The language you SPEAK. Separate from the interface language on
-            purpose: reading replies aloud followed the interface language and
-            handed an English voice Chinese sentences, and reading an English
-            UI while speaking Chinese is the ordinary case, not the edge one. */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">
-              {t('settings.labelVoiceInputLocale')}
-            </h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
-              {t('settings.voiceInputLocaleDesc')}
-            </p>
-          </div>
-          <select
-            data-testid="voice-input-locale"
-            value={voiceInputLocale}
-            onChange={(e) => onVoiceInputLocaleChange(e.target.value)}
-            className="text-[11px] font-mono bg-background border border-border rounded-lg px-2 py-1.5 shrink-0"
-          >
-            <option value="">{t('settings.labelLanguage')}</option>
-            {LANGUAGE_OPTIONS.map((o) => (
-              <option key={o.code} value={VOICE_LOCALE_BY_CODE[o.code] ?? o.code}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* How the microphone is used. Conversation is not offered until voice calls exist (the user, 2026-12-26): only someone
-            who has it chosen sees it, so they can leave it. DELETE-BY: the release that has voice calls, with `talks`. */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelVoiceMode')}</h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t(talks ? 'settings.voiceModeDesc' : 'ui.voiceHoldDesc')}</p>
-          </div>
-          <select
-            data-testid="voice-mode"
-            value={voiceMode}
-            onChange={(e) => onVoiceModeChange(e.target.value as VoiceMode)}
-            className="text-[11px] font-mono bg-background border border-border rounded-lg px-2 py-1.5 shrink-0"
-          >
-            <option value="off">{t('settings.voiceModeOff')}</option>
-            <option value="push_to_talk">{t('settings.voiceModePushToTalk')}</option>
-            {talks && <option value="conversation">{t('settings.voiceModeConversation')}</option>}
-          </select>
-        </div>
-
-        {/* The one tunable of the endpointer (spec §3.1). Clamped: below 300 ms
-            every breath ends a sentence, above 3 s the app feels deaf. Conversation alone listens for a pause. */}
-        {talks && <div className="flex items-start justify-between gap-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelVoiceEndpointSilence')}</h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('settings.voiceEndpointSilenceDesc')}</p>
-          </div>
-          <input
-            data-testid="voice-endpoint-silence"
-            type="number"
-            min={300}
-            max={3000}
-            step={100}
-            value={voiceEndpointSilenceMs}
-            onChange={(e) => {
-              const n = Number.parseInt(e.target.value, 10);
-              onVoiceEndpointSilenceChange(Math.min(3000, Math.max(300, Number.isNaN(n) ? 900 : n)));
-            }}
-            className="w-24 text-[11px] font-mono bg-background border border-border rounded-lg px-2 py-1.5 shrink-0"
-          />
-        </div>}
-    </>)],
-    ['lan', (<>
-        {/* Local network discovery (P3a). Read-only, and off until chosen. */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">
-              {t('settings.labelLanDiscovery')}
-            </h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
-              {t('settings.lanDiscoveryDesc')}
-            </p>
-          </div>
-          <input
-            id="settings-lan-discovery"
-            data-testid="lan-discovery-toggle"
-            type="checkbox"
-            checked={lanDiscoveryEnabled}
-            onChange={(e) => onLanDiscoveryChange(e.target.checked)}
-            className="kit-switch mt-0.5"
-          />
-        </div>
-    </>)],
-    ['ssh', (<>
-        {/* Reaching another machine (P3b). A separate consent from discovery:
-            seeing a machine and logging into it are different decisions. */}
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">
-              {t('settings.labelSsh')}
-            </h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
-              {t('settings.sshDesc')}
-            </p>
-          </div>
-          <input
-            id="settings-ssh"
-            data-testid="ssh-toggle"
-            type="checkbox"
-            checked={sshEnabled}
-            onChange={(e) => onSshChange(e.target.checked)}
-            className="kit-switch mt-0.5"
-          />
-        </div>
-        {sshEnabled ? <SshIdentityPanel /> : null}
-        {sshEnabled ? <SshNodesPanel /> : null}
-    </>)],
-    ['terminal', (<>
-        {/* Terminal (0.1.48): on by default; the policy decides what asks first. */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelOrchestratorShell')}</h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
-              {t('settings.orchestratorShellDesc')}
-            </p>
-          </div>
-          <input
-            id="settings-shell-toggle"
-            type="checkbox"
-            checked={orchestratorShellEnabled}
-            onChange={(e) => onOrchestratorShellChange(e.target.checked)}
-            className="kit-switch"
-          />
-        </div>
-
-        {/* S5a: the mode a new conversation starts in, shown with the terminal off too (modes govern writes, MCP,
-            apps and schedules, not only commands). Each conversation switches its own from the composer. */}
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelDefaultPermissionMode')}</h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
-              {t('settings.defaultPermissionModeDesc')}
-            </p>
-            {/* R63 (user 10-24): where to take a turn back, under a default that changes files unasked. */}
-            {(defaultPermissionMode === 'ask_risky' || defaultPermissionMode === 'full_access') && (
-              <p data-testid="shell-policy-undo-pointer" className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
-                {t('settings.shellPolicyUndoPointer')}
-              </p>
-            )}
-            {defaultUnread && (
-              <p data-testid="settings-default-mode-unread" role="note" className="text-[12px] leading-snug text-warning mt-1 max-w-xl">
-                {t('settings.defaultPermissionModeUnread')}
-              </p>
-            )}
-          </div>
-          <Select
-            id="settings-default-permission-mode"
-            value={defaultUnread ? '' : defaultPermissionMode}
-            placeholder={t(defaultUnread ? 'modes.askForNow' : modeInfo(defaultPermissionMode).name)}
-            onChange={(v) => onDefaultPermissionModeChange(v as ChoosableMode)}
-            options={MODES.map((m) => ({ value: m.mode, label: t(m.name) }))}
-            className="w-56"
-            triggerClassName="min-h-[44px]"
-            ariaLabel={t('settings.labelDefaultPermissionMode')}
-          />
-        </div>
-        {orchestratorShellEnabled && (
-          <div className="flex items-start justify-between gap-4 pl-4 border-l-2 border-primary/20">
-            <div>
-              <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelTerminalSandbox')}</h4>
-              <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
-                {t('settings.terminalSandboxDesc')}
-              </p>
-              {!terminalSandboxEnabled && (
-                <p data-testid="settings-terminal-sandbox-off-note" role="note"
-                  className="text-[12px] leading-snug text-danger mt-1 max-w-xl">
-                  {t('settings.terminalSandboxOffNote')}
-                </p>
-              )}
-            </div>
-            <input
-              id="settings-terminal-sandbox-toggle"
-              data-testid="settings-terminal-sandbox-toggle"
-              type="checkbox"
-              checked={terminalSandboxEnabled}
-              onChange={(e) => onTerminalSandboxChange?.(e.target.checked)}
-              className="kit-switch mt-0.5"
-            />
-          </div>
-        )}
-        {/* SBX settings (the mock the user OK'd): under the sandbox, the certificate switch and the trusted local devices. */}
-        {orchestratorShellEnabled && (
-          <SandboxNetworkPanel systemCertificates={sandboxSystemCertificates}
-            onSystemCertificatesChange={onSandboxSystemCertificatesChange} />
-        )}
-        {/* S6: the remembered command rules and the conversations let out of the sandbox are listed with every other
-            remembered answer, the last group of this page (RememberedAnswers). */}
-        {/* v0.1.66 (7): the time limit of a tool that declares none (a command keeps its own). Clamped 10-120 s. */}
-        {onToolTimeoutChange && (
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelToolTimeout')}</h4>
-              <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('settings.toolTimeoutDesc')}</p>
-            </div>
-            <input
-              data-testid="tool-timeout"
-              type="number"
-              min={10}
-              max={120}
-              step={5}
-              value={toolTimeoutS}
-              onChange={(e) => {
-                const n = Number.parseInt(e.target.value, 10);
-                onToolTimeoutChange(Math.min(120, Math.max(10, Number.isNaN(n) ? 20 : n)));
-              }}
-              className="w-24 text-[11px] font-mono bg-background border border-border rounded-lg px-2 py-1.5 shrink-0"
-            />
-          </div>
-        )}
-    </>)],
-    ['budget', (<>
-        {/* 0.1.43: where a background job stops gathering and writes up its result. */}
-        {onBackgroundJobBudgetChange && <>
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">{t('jobs.budgetLabel')}</h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl" data-testid="job-budget-desc">
-              {t('jobs.budgetDesc', JOB_TIER_NUMBERS[backgroundJobBudget])}
-            </p>
-          </div>
-          <Select
-            id="settings-background-job-budget"
-            value={backgroundJobBudget}
-            onChange={(v) => onBackgroundJobBudgetChange(v as BackgroundJobBudget)}
-            options={(['lean', 'standard', 'ample'] as const).map(value => ({ value, label: t(`jobs.budgetTier.${value}`) }))}
-            className="w-40"
-            ariaLabel={t('jobs.budgetLabel')}
-          />
-        </div>
-        </>}
-    </>)],
-  ];
-  const shown = blocks.filter(([k]) => !only || only.includes(k))
-    .map(([k, node]) => <React.Fragment key={k}>{node}</React.Fragment>);
-  if (bare) return <div className="space-y-4" data-testid="settings-advanced-blocks">{shown}</div>;
-  return (
-    <div className="bg-surface/60 border border-border rounded-2xl p-6 space-y-6">
-      <div className="flex items-center gap-2 pb-4 border-b border-border/50 select-none">
-        <Sliders className="w-4.5 h-4.5 text-primary-text" />
-        <h3 className="text-xs font-semibold font-mono uppercase tracking-widest text-foreground leading-none">{t('settings.navAdvanced')}</h3>
-      </div>
-      <div className="space-y-4">{shown}</div>
-    </div>
+  const onOff = (name: string, full: ReactNode, id: string, testId: string, checked: boolean, onChange: ((v: boolean) => void) | undefined,
+    byDefault: boolean, short?: string) => (
+    <SettingRow name={t(name)} short={short && t(short)} full={full} changed={checked !== byDefault}>
+      <Switch id={id} testId={testId} label={t(name)} checked={checked} onChange={onChange} />
+    </SettingRow>
   );
+
+  // The blocks, in the order of the page. Without `only`, all of them.
+  const blocks: [AdvancedBlock, ReactNode][] = [
+    // S5a: the mode a new conversation starts in, shown with commands off too (modes govern writes, MCP, apps and
+    // schedules, not only commands). Each conversation switches its own from the composer.
+    ['mode', <SettingRow name={t('settings.labelDefaultPermissionMode')} short={t('settingsPage.modes')}
+      warning={defaultUnread && <p data-testid="settings-default-mode-unread" role="note">{t('settings.defaultPermissionModeUnread')}</p>}
+      full={<><p>{t('settings.defaultPermissionModeDesc')}</p>
+        {/* R63 (user 10-24): where to take a turn back, under a default that changes files unasked. */}
+        {(defaultPermissionMode === 'ask_risky' || defaultPermissionMode === 'full_access') &&
+          <p data-testid="shell-policy-undo-pointer">{t('settings.shellPolicyUndoPointer')}</p>}</>}>
+      <Select onRow id="settings-default-permission-mode" value={defaultUnread ? '' : defaultPermissionMode}
+        placeholder={t(defaultUnread ? 'modes.askForNow' : modeInfo(defaultPermissionMode).name)}
+        onChange={(v) => onDefaultPermissionModeChange(v as ChoosableMode)}
+        options={MODES.map((m) => ({ value: m.mode, label: t(m.name), note: t(`settingsPage.mode_${m.mode}`) }))}
+        ariaLabel={t('settings.labelDefaultPermissionMode')} />
+    </SettingRow>],
+    // Default read (spec 2026-08-24): ON by default, because reading is the low-risk half and what makes a fresh install
+    // useful. Off = the working folder only.
+    ['defaultRead', onOff('settings.labelDefaultRead', t('settings.defaultReadDesc'), 'settings-default-read', 'default-read-toggle',
+      defaultReadEnabled, onDefaultReadChange, true, 'settingsPage.read')],
+    // Where Arslan saves its work. Empty = Arslan's own folder (~/Arslan).
+    ['workspace', <SettingRow name={<label htmlFor="workspace-dir">{t('settings.labelWorkspaceDir')}</label>} full={t('settings.workspaceDirHint')}
+      warning={workspaceOtherVolume && <p data-testid="settings-workspace-other-volume">{t('settings.workspaceOtherVolume')}</p>}>
+      <input id="workspace-dir" type="text" data-testid="settings-workspace-dir" value={workspaceDir} title={workspaceDir || undefined}
+        onChange={(e) => onWorkspaceDirChange(e.target.value)} placeholder={t('settings.workspaceDirPlaceholder')} className="set-value" />
+    </SettingRow>],
+    ['terminal', <>
+      {onOff('settings.labelOrchestratorShell', t('settings.orchestratorShellDesc'), 'settings-shell-toggle', 'settings-shell-toggle',
+        orchestratorShellEnabled, onOrchestratorShellChange, true, 'settingsPage.commands')}
+      {orchestratorShellEnabled && <SettingRow name={t('settings.labelTerminalSandbox')} short={t('settingsPage.sandbox')} full={t('settings.terminalSandboxDesc')}
+        warning={!terminalSandboxEnabled && <p data-testid="settings-terminal-sandbox-off-note" role="note" className="text-danger">{t('settings.terminalSandboxOffNote')}</p>}>
+        <Switch id="settings-terminal-sandbox-toggle" testId="settings-terminal-sandbox-toggle" label={t('settings.labelTerminalSandbox')}
+          checked={terminalSandboxEnabled} onChange={onTerminalSandboxChange} />
+      </SettingRow>}
+    </>],
+    // K10-1 / L11-0 (the user's pick): ON by default, as Claude Code and Codex read these files.
+    ['folderRules', onOff('workbench.rulesSetting', t('workbench.rulesSettingDesc'), 'settings-folder-rules', 'folder-rules-toggle',
+      folderRulesEnabled, onFolderRulesChange, true)],
+    // SBX settings: what a command in the sandbox may reach.
+    ['network', orchestratorShellEnabled && <SandboxNetworkPanel systemCertificates={sandboxSystemCertificates}
+      onSystemCertificatesChange={onSandboxSystemCertificatesChange} />],
+    // Local network discovery (P3a). Read-only, and off until chosen.
+    ['lan', onOff('settings.labelLanDiscovery', t('settings.lanDiscoveryDesc'), 'settings-lan-discovery', 'lan-discovery-toggle',
+      lanDiscoveryEnabled, onLanDiscoveryChange, false)],
+    // Reaching another machine (P3b). A separate consent from discovery: seeing a machine and logging into it are
+    // different decisions.
+    ['ssh', <SettingRow name={t('settings.labelSsh')} short={t('settingsPage.ssh')} full={t('settings.sshDesc')} changed={sshEnabled}
+      below={sshEnabled && <div className="flex flex-col gap-3"><SshIdentityPanel /><SshNodesPanel /></div>}>
+      <Switch id="settings-ssh" testId="ssh-toggle" label={t('settings.labelSsh')} checked={sshEnabled} onChange={onSshChange} />
+    </SettingRow>],
+    // v0.1.66 (7): the time limit of a tool that declares none (a command keeps its own). Clamped 10-120 s.
+    ['timeout', onToolTimeoutChange && <SettingRow name={t('settings.labelToolTimeout')} full={t('settings.toolTimeoutDesc')} changed={toolTimeoutS !== 20}>
+      <input data-testid="tool-timeout" type="number" min={10} max={120} step={5} value={toolTimeoutS} aria-label={t('settings.labelToolTimeout')}
+        onChange={(e) => {
+          const n = Number.parseInt(e.target.value, 10);
+          onToolTimeoutChange(Math.min(120, Math.max(10, Number.isNaN(n) ? 20 : n)));
+        }} className="set-value" />
+      <span aria-hidden className="text-muted-foreground">{t('settingsPage.seconds')}</span>
+    </SettingRow>],
+    // 0.1.43: where a background job stops gathering and writes up its result.
+    ['budget', onBackgroundJobBudgetChange && <SettingRow name={t('jobs.budgetLabel')}
+      full={<span data-testid="job-budget-desc">{t('jobs.budgetDesc', JOB_TIER_NUMBERS[backgroundJobBudget])}</span>}>
+      <Segments id="settings-background-job-budget" label={t('jobs.budgetLabel')} value={backgroundJobBudget} onChange={onBackgroundJobBudgetChange}
+        options={(['lean', 'standard', 'ample'] as const).map((value) => ({ value, label: t(`jobs.budgetTier.${value}`) }))} />
+    </SettingRow>],
+    ['goalMode', onOff('jobs.goal.setting', t('jobs.goal.settingDesc'), 'settings-goal-mode', 'goal-mode-toggle', goalMode, onGoalModeChange, false)],
+    // How the microphone is used. Conversation is not offered until voice calls exist (the user, 2026-12-26): only someone
+    // who has it chosen sees it, with the pause that ends a sentence, so they can leave it. DELETE-BY: the release that has
+    // voice calls, with `talks`.
+    ['voice', <>
+      <SettingRow name={t('settings.labelVoiceMode')} full={talks ? t('settings.voiceModeDesc') : undefined}>
+        <Segments testId="voice-mode" label={t('settings.labelVoiceMode')} value={voiceMode} onChange={onVoiceModeChange} options={[
+          { value: 'off', label: t('settings.voiceModeOff') }, { value: 'push_to_talk', label: t('settings.voiceModePushToTalk') },
+          ...(talks ? [{ value: 'conversation' as const, label: t('settings.voiceModeConversation') }] : [])]} />
+      </SettingRow>
+      {/* Clamped: below 300 ms every breath ends a sentence, above 3 s the app feels deaf (spec §3.1). */}
+      {talks && <SettingRow name={t('settings.labelVoiceEndpointSilence')} full={t('settings.voiceEndpointSilenceDesc')}>
+        <input data-testid="voice-endpoint-silence" type="number" min={300} max={3000} step={100} value={voiceEndpointSilenceMs}
+          aria-label={t('settings.labelVoiceEndpointSilence')} onChange={(e) => {
+            const n = Number.parseInt(e.target.value, 10);
+            onVoiceEndpointSilenceChange(Math.min(3000, Math.max(300, Number.isNaN(n) ? 900 : n)));
+          }} className="set-value" />
+      </SettingRow>}
+    </>],
+    // The language you SPEAK, apart from the interface language on purpose: reading an English interface while speaking
+    // Chinese is the ordinary case, not the edge one.
+    ['voiceLocale', <SettingRow name={t('settings.labelVoiceInputLocale')} full={t('settings.voiceInputLocaleDesc')} changed={voiceInputLocale !== ''}>
+      <select data-testid="voice-input-locale" aria-label={t('settings.labelVoiceInputLocale')} value={voiceInputLocale}
+        onChange={(e) => onVoiceInputLocaleChange(e.target.value)} className="set-value">
+        <option value="">{t('settingsPage.sameAsInterface')}</option>
+        {LANGUAGE_OPTIONS.map((o) => <option key={o.code} value={VOICE_LOCALE_BY_CODE[o.code] ?? o.code}>{o.label}</option>)}
+      </select>
+    </SettingRow>],
+  ];
+  return <>{blocks.filter(([k]) => !only || only.includes(k)).map(([k, node]) => <Fragment key={k}>{node}</Fragment>)}</>;
 }

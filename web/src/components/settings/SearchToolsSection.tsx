@@ -1,22 +1,11 @@
-/**
- * SearchToolsSection — the "Search & Tools" settings section.
- *
- * Self-contained card lifted verbatim out of SettingsScreen's `search` slot.
- * Per spec B1 this section groups the search provider + search key AND the
- * GitHub token (the token belongs here — its earlier mis-labeling, not
- * mis-placement, was spec problem 3). The eye-toggle state for the two secret
- * fields is now local to this component.
- *
- * Presentational: owns NO persistence. onChange callbacks are value-based so the
- * host keeps the exact save path it had before extraction (Task 6 converts these
- * to blur-save without touching this component's surface).
- */
+/** Searching the web, and the GitHub token. Presentational: the host saves; the two secrets are saved when their field is left. */
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Search, Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { testSearchInstance, type SearchProbeResult } from '../../api/client';
 import Select from '../Select';
+import { SettingRow } from './Row';
 import CryptoHealthNotice from './CryptoHealthNotice';
 import type { CryptoHealth } from '../../lib/cryptoHealth';
 
@@ -46,7 +35,11 @@ export interface SearchToolsSectionProps {
   searchBaseUrl?: string;
   onSearchBaseUrlChange?: (value: string) => void;
   onSearchBaseUrlBlur?: (value: string) => void;
+  only?: 'search' | 'github';
 }
+
+/** Services whose own spelling is more than a capital first letter. */
+const SPELLED: Record<string, string> = { duckduckgo: 'DuckDuckGo', searxng: 'SearXNG' };
 
 export default function SearchToolsSection({
   searchProvider,
@@ -62,6 +55,7 @@ export default function SearchToolsSection({
   onSearchBaseUrlChange,
   onSearchBaseUrlBlur,
   cryptoHealth = null,
+  only,
 }: SearchToolsSectionProps) {
   const { t } = useTranslation();
   const [showSearchKey, setShowSearchKey] = useState(false);
@@ -103,148 +97,49 @@ export default function SearchToolsSection({
     }
   };
 
-  return (
-    <div className="bg-surface/60 border border-border rounded-2xl p-6 space-y-6">
-      <div className="flex items-center gap-2 pb-4 border-b border-border/50 select-none">
-        <Search className="w-4.5 h-4.5 text-primary-text" />
-        <h3 className="text-xs font-semibold font-mono uppercase tracking-widest text-foreground leading-none">{t('settings.sectionSearch')}</h3>
-      </div>
-      <CryptoHealthNotice health={cryptoHealth} />
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Search Provider select */}
-        <div className="space-y-2">
-          <label
-            htmlFor="settings-search-provider"
-            className="block text-[10.5px] font-mono font-medium text-muted-foreground uppercase tracking-wide"
-          >
-            {t('settings.labelSearchProvider')}
-          </label>
-          <Select
-            id="settings-search-provider"
-            value={searchProvider}
-            onChange={(v) => onSearchProviderChange(v)}
-            options={
-              searchProviders.length > 0
-                ? searchProviders.map((k) => ({
-                    value: k,
-                    label: k.charAt(0).toUpperCase() + k.slice(1),
-                  }))
-                : [{ value: searchProvider, label: searchProvider || 'Loading…' }]
-            }
-            ariaLabel={t('settings.labelSearchProvider')}
-          />
-        </div>
-
-        {/* Search API Key input */}
-        <div className="space-y-2">
-          <label className="block text-[10.5px] font-mono font-medium text-muted-foreground uppercase tracking-wide">
-            {t('settings.labelSearchKey')}
-          </label>
-          <div className="relative">
-            <input
-              id="settings-search-key"
-              type={showSearchKey ? "text" : "password"}
-              value={searchKey}
-              onChange={(e) => onSearchKeyChange(e.target.value)}
-              onBlur={(e) => onSearchKeyBlur?.(e.target.value)}
-              className="w-full bg-surface border border-border-strong focus:border-primary focus:ring-1 focus:ring-ring rounded-xl px-4 py-3 text-xs text-foreground placeholder-subtle-foreground focus:outline-none pr-12 transition-all font-mono"
-              placeholder={t('settings.placeholderSearchKey')}
-            />
-            <button
-              id="toggle-show-search-key"
-              type="button"
-              onClick={() => setShowSearchKey(!showSearchKey)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-subtle-foreground hover:text-foreground transition-colors"
-            >
-              {showSearchKey ? <EyeOff className="w-4.5 h-4.5" /> : <Eye className="w-4.5 h-4.5" />}
-            </button>
-          </div>
-          <p className="text-[10px] text-subtle-foreground font-sans leading-relaxed">
-            {/* This paragraph was hardcoded English AND said the wrong thing. The
-                localized hint existed in six languages and nothing rendered it, so
-                nobody ever saw "there is a free key" — or, now, "you do not need
-                one at all". */}
-            {t('settings.search_api_key_hint')}
-          </p>
-        </div>
-      </div>
-
-      <div data-testid="search-native-note" className="space-y-1.5 text-[10px] text-subtle-foreground font-sans leading-relaxed">
-        <p>{t('ui.searchRuleNote')}</p>
-        <p>{t('ui.searchCostNote')}</p>
-      </div>
-
-      {needsBaseUrl && (
-        <div className="space-y-2">
-          <label
-            htmlFor="settings-search-base-url"
-            className="block text-[10.5px] font-mono font-medium text-muted-foreground uppercase tracking-wide"
-          >
-            {t('settings.labelSearchBaseUrl')}
-          </label>
-          <div className="flex gap-2">
-            <input
-              id="settings-search-base-url"
-              data-testid="searxng-base-url"
-              type="text"
-              value={searchBaseUrl}
-              onChange={(e) => onSearchBaseUrlChange?.(e.target.value)}
-              onBlur={(e) => onSearchBaseUrlBlur?.(e.target.value)}
-              className="flex-1 bg-surface border border-border-strong focus:border-primary focus:ring-1 focus:ring-ring rounded-xl px-4 py-3 text-xs text-foreground placeholder-subtle-foreground focus:outline-none transition-all font-mono"
-              placeholder="http://192.168.1.10:8080"
-            />
-            <button
-              type="button"
-              data-testid="searxng-test-button"
-              onClick={runProbe}
-              disabled={probing}
-              className="shrink-0 px-4 py-3 rounded-xl border border-border-strong text-xs font-mono text-foreground hover:border-primary disabled:opacity-50 transition-all"
-            >
-              {t('settings.searxngTestButton')}
-            </button>
-          </div>
-          {probe && (
-            <p
-              data-testid="searxng-test-result"
-              role="status"
-              data-verdict={probe.verdict}
-              className="text-[10px] text-subtle-foreground font-sans leading-relaxed"
-            >
-              {verdictText(probe)}
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* GitHub Token input — secret, raises Tool-Hub discovery rate limit */}
-      <div className="space-y-2">
-        <label className="block text-[10.5px] font-mono font-medium text-muted-foreground uppercase tracking-wide">
-          {t('settings.labelGithubToken')}
-        </label>
-        <div className="relative">
-          <input
-            id="settings-github-token"
-            type={showGithubToken ? "text" : "password"}
-            value={githubToken}
-            onChange={(e) => onGithubTokenChange(e.target.value)}
-            onBlur={(e) => onGithubTokenBlur?.(e.target.value)}
-            className="w-full bg-surface border border-border-strong focus:border-primary focus:ring-1 focus:ring-ring rounded-xl px-4 py-3 text-xs text-foreground placeholder-subtle-foreground focus:outline-none pr-12 transition-all font-mono"
-            placeholder={t('ui.githubToken')}
-          />
-          <button
-            id="toggle-show-github-token"
-            type="button"
-            onClick={() => setShowGithubToken(!showGithubToken)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-subtle-foreground hover:text-foreground transition-colors"
-          >
-            {showGithubToken ? <EyeOff className="w-4.5 h-4.5" /> : <Eye className="w-4.5 h-4.5" />}
-          </button>
-        </div>
-        <p className="text-[10px] text-subtle-foreground font-sans leading-relaxed">
-          {t('ui.githubHint')}
-        </p>
-      </div>
+  const secret = (id: string, name: string, value: string, shown: boolean, onShown: (v: boolean) => void, placeholder: string,
+    onChange: (v: string) => void, onBlur?: (v: string) => void) => (
+    <div className="relative min-w-0 flex-1">
+      <input id={id} type={shown ? 'text' : 'password'} value={value} aria-label={t(name)} placeholder={t(placeholder)}
+        autoComplete="off" spellCheck={false} onChange={(e) => onChange(e.target.value)} onBlur={(e) => onBlur?.(e.target.value)}
+        className="set-value set-wide !pr-9" />
+      <button id={id.replace('settings-', 'toggle-show-')} type="button" onClick={() => onShown(!shown)} aria-pressed={shown}
+        aria-label={t(shown ? 'settings.accessToken.hide' : 'settings.accessToken.reveal')}
+        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+        {shown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>
     </div>
   );
+
+  return <>
+    {only !== 'github' && <>
+      <CryptoHealthNotice health={cryptoHealth} />
+      <SettingRow name={<label htmlFor="settings-search-provider">{t('settings.labelSearchProvider')}</label>} short={t('settingsPage.search')}
+        full={<><div data-testid="search-native-note"><p>{t('ui.searchRuleNote')}</p><p>{t('ui.searchCostNote')}</p></div>
+          <p>{t('settings.search_api_key_hint')}</p></>}
+        below={<div className="flex flex-col gap-2">
+          {/* The address belongs to exactly one provider: for the others it would be a live-looking control nothing reads. */}
+          {needsBaseUrl && <>
+            <div className="flex gap-2">
+              <input id="settings-search-base-url" data-testid="searxng-base-url" type="text" value={searchBaseUrl}
+                aria-label={t('settings.labelSearchBaseUrl')} placeholder="http://192.168.1.10:8080" className="set-value set-wide"
+                onChange={(e) => onSearchBaseUrlChange?.(e.target.value)} onBlur={(e) => onSearchBaseUrlBlur?.(e.target.value)} />
+              <button type="button" data-testid="searxng-test-button" onClick={runProbe} disabled={probing} className="set-value shrink-0">
+                {t('settings.searxngTestButton')}</button>
+            </div>
+            {probe && <p data-testid="searxng-test-result" role="status" data-verdict={probe.verdict}
+              className={`text-[12px] ${probe.verdict === 'ok' ? 'text-muted-foreground' : 'text-danger'}`}>{verdictText(probe)}</p>}
+          </>}
+          {secret('settings-search-key', 'settings.labelSearchKey', searchKey, showSearchKey, setShowSearchKey, 'settings.placeholderSearchKey',
+            onSearchKeyChange, onSearchKeyBlur)}
+        </div>}>
+        <Select onRow id="settings-search-provider" value={searchProvider} onChange={onSearchProviderChange} ariaLabel={t('settings.labelSearchProvider')}
+          options={searchProviders.length > 0 ? searchProviders.map((k) => ({ value: k, label: SPELLED[k] ?? k.charAt(0).toUpperCase() + k.slice(1) }))
+            : [{ value: searchProvider, label: searchProvider || t('companion.loading') }]} />
+      </SettingRow>
+    </>}
+    {only !== 'search' && <SettingRow name={<label htmlFor="settings-github-token">{t('settings.labelGithubToken')}</label>} full={t('ui.githubHint')}
+      changed={Boolean(githubToken)}
+      below={secret('settings-github-token', 'settings.labelGithubToken', githubToken, showGithubToken, setShowGithubToken, 'ui.githubToken',
+        onGithubTokenChange, onGithubTokenBlur)} />}
+  </>;
 }

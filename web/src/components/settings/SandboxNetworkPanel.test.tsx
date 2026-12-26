@@ -49,7 +49,8 @@ describe("SBX settings: the certificate switch and the trusted local devices (th
     render(<SandboxNetworkPanel systemCertificates={false} />);
     const rows = await screen.findAllByTestId("trusted-device");
     expect(rows.map((r) => r.textContent)).toEqual(["nas.local192.168.1.20不再信任", "192.168.1.42不再信任"]);
-    expect(screen.getByText("信任的本地设备")).toBeInTheDocument();
+    expect(screen.getByText("命令能连的家里设备")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("trusted-toggle"));
     const input = screen.getByRole("textbox", { name: "名称或局域网 IP" });
     expect(input).toHaveAttribute("placeholder", "名称或局域网 IP，比如 nas.local 或 192.168.1.20");
 
@@ -86,6 +87,7 @@ describe("SBX settings: the certificate switch and the trusted local devices (th
     request.mockResolvedValueOnce(devices(IP));
     render(<SandboxNetworkPanel systemCertificates={false} />);
     await screen.findAllByTestId("trusted-device");
+    fireEvent.click(screen.getByTestId("trusted-toggle"));
     request.mockRejectedValueOnce(new ApiError(code, 422, { code, value }));
     fireEvent.change(screen.getByTestId("trusted-device-input"), { target: { value } });
     await act(async () => { fireEvent.click(screen.getByTestId("trusted-device-add")); });
@@ -104,7 +106,8 @@ describe("SBX settings in English", () => {
     render(<SandboxNetworkPanel systemCertificates />);
     expect((screen.getByRole("checkbox", { name: "Allow system certificate checks in the sandbox" }) as HTMLInputElement)
       .checked).toBe(true);
-    expect(await screen.findByText("Trusted local devices")).toBeInTheDocument();
+    expect(await screen.findByText("Home devices commands may reach")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("trusted-toggle"));
     expect(screen.getByRole("button", { name: "Stop trusting" })).toBeInTheDocument();
   });
 });

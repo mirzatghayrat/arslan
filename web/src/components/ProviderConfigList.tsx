@@ -12,7 +12,7 @@ import {
   testProviderConfig,
 } from '../api/client';
 import type { TestLlmResult } from '../api/client';
-import { Loader2, FlaskConical, ChevronDown, Plus, AlertCircle, Info, Sliders } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import ProviderStatusPill from './settings/ProviderStatusPill';
 import type { SelectOption } from './Select';
 import ProviderCard from './settings/ProviderCard';
@@ -634,7 +634,7 @@ export default function ProviderConfigList({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[10px] font-mono text-subtle-foreground">
+        <span className="text-[12px] text-muted-foreground">
           {t('settings.customQuickFill')}
         </span>
         {CUSTOM_BASE_URL_TEMPLATES.map((tpl) => {
@@ -646,7 +646,7 @@ export default function ProviderConfigList({
               // Keeps focus in the field: a blur would commit what was typed there, and the key would go to it.
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => opts.onChip(tpl.url)}
-              className="px-2 py-0.5 text-[10px] font-mono text-muted-foreground hover:text-primary-text border border-border hover:border-primary/50 rounded-lg transition-colors"
+              className="set-value !px-2 !py-0.5 !text-[12px]"
             >
               {label}
             </button>
@@ -655,7 +655,7 @@ export default function ProviderConfigList({
       </div>
       <p
         data-testid={opts.noteTestId}
-        className="text-[10px] font-mono text-subtle-foreground"
+        className="text-[12px] text-muted-foreground"
       >
         {t('settings.customCompatNote')}
       </p>
@@ -686,39 +686,19 @@ export default function ProviderConfigList({
   const primaryFailed = primaryConfig && statusFor(primaryConfig).status === 'failed';
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 id="settings-models-title" className="text-[22px] font-bold text-foreground">{t('settings.navModels')}</h2>
-          <p className="mt-1 max-w-2xl text-[13px] text-muted-foreground">{t('settings.modelsDescription')}</p>
-        </div>
-        <button type="button" data-testid="provider-add-model" onClick={openDraft}
-          disabled={draft !== null || llmProviders.length === 0}
-          className="flex shrink-0 items-center gap-2 px-3.5 py-2 text-[13px] font-medium bg-foreground text-background hover:opacity-90 rounded-lg disabled:opacity-50">
-          <Plus className="w-4 h-4" />{t('settings.btnAddModel')}
-        </button>
-      </div>
-      {primaryConfig && <div data-testid="provider-default-summary" className="flex flex-wrap items-center gap-5 rounded-lg border border-border bg-surface/40 px-5 py-4">
-        <span className="text-sm text-muted-foreground">{t('settings.defaultModel')}</span>
-        <span className="text-sm font-medium">{primaryConfig.label || primaryConfig.provider}</span>
-        <ProviderStatusPill status={statusFor(primaryConfig).status} />
-      </div>}
+    <div>
       {primaryFailed && (
-        <div data-testid="provider-primary-warning" className="flex items-start gap-3 rounded-xl bg-danger/5 border border-danger/20 p-4">
-          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-danger" aria-hidden />
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-foreground">{t('settings.defaultNeedsAttention')}</p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('settings.defaultNeedsAttentionBody')}</p>
+        <div data-testid="provider-primary-warning" role="status" className="flex items-start gap-3 py-2 text-[12px]">
+          <div className="min-w-0 flex-1">
+            <p className="text-danger">{t('settings.defaultNeedsAttention')}</p>
+            <p className="text-muted-foreground">{t('settings.defaultNeedsAttentionBody')}</p>
           </div>
-          <button type="button" data-testid="provider-review-primary"
-            onClick={() => setSelectedId(primaryConfig.id)} disabled={draft !== null}
-            className="text-xs font-medium text-primary-text hover:underline shrink-0 py-0.5 disabled:opacity-40">
-            {t('settings.reviewDefault')}
-          </button>
+          <button type="button" data-testid="provider-review-primary" className="set-value shrink-0"
+            onClick={() => setSelectedId(primaryConfig.id)} disabled={draft !== null}>{t('settings.reviewDefault')}</button>
         </div>
       )}
-      {/* One column of cards; the selected one expands its fields inline. */}
-      <div className="flex flex-col border-t border-border">
+      {/* One row a model; the selected one unfolds its fields under it. */}
+      <div>
         {providerConfigs.map((config, idx) => (
           <ProviderCard
             key={config.id}
@@ -787,8 +767,8 @@ export default function ProviderConfigList({
 
         {/* Draft (add-new) form as its own card at the end of the list. */}
         {draft && (
-          <div data-testid="provider-draft-card" className="bg-surface border border-primary/30 rounded-xl p-4">
-            <h3 className="text-sm font-semibold mb-4">{t('settings.btnAddModel')}</h3>
+          <div data-testid="provider-draft-card" className="py-4">
+            <h3 className="mb-4 text-[13px] font-semibold">{t('settings.btnAddModel')}</h3>
             <ProviderDetailPane
               llmProviders={llmProviders}
               providerSelectOptions={providerSelectOptions}
@@ -853,20 +833,12 @@ export default function ProviderConfigList({
 
       </div>
 
-      <p className="flex items-center gap-2 text-xs text-muted-foreground"><Info className="w-4 h-4 shrink-0" />{t('settings.modelsPrivateHint')}</p>
-
-      <details className="border-b border-border group/advanced">
-        <summary className="flex items-center gap-3 pb-5 cursor-pointer list-none text-sm">
-          <Sliders className="w-4 h-4 text-muted-foreground" />{t('settings.advancedConnections')}
-          <ChevronDown className="w-4 h-4 ml-auto -rotate-90 group-open/advanced:rotate-0" />
-        </summary>
+      <div className="flex items-baseline gap-6 py-2 text-[13px]">
+        <button type="button" data-testid="provider-add-model" onClick={openDraft} className="set-quiet"
+          disabled={draft !== null || llmProviders.length === 0}>{t('settings.btnAddModel')}</button>
         {providerConfigs.length > 0 && <button type="button" data-testid="provider-test-all" onClick={handleTestAll} disabled={testAllBusy}
-          className="mb-4 flex items-center gap-2 px-3 py-2 text-xs border border-border rounded-lg disabled:opacity-50">
-          {testAllBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FlaskConical className="w-3.5 h-3.5" />}{t('settings.btnTestAll')}
-        </button>}
-
-      </details>
-
+          className="set-quiet flex items-center gap-1.5">{testAllBusy && <Loader2 aria-hidden className="h-3 w-3 animate-spin" />}{t('settings.btnTestAll')}</button>}
+      </div>
     </div>
   );
 }

@@ -45,15 +45,15 @@ _PLAIN_KEYS = (
                # waits for review can be accepted.
                "goal_mode",
                # SBX-6a (the user's decision, 2026-11-02: off by default, as Anthropic's, with a switch): sandboxed commands may ask
-               # macOS's certificate trust service ("true" | "false"; default off). Its switch is in Settings › What
-               # Arslan can do › Terminal (SBX settings), written by PUT /settings only.
+               # macOS's certificate trust service ("true" | "false"; default off). Its switch is in Settings ›
+               # Permissions › "Allow system certificate checks in the sandbox", written by PUT /settings only.
                "sandbox_system_certificates",
                # SBX-6a (the user's decision, 2026-11-02): the LAN devices sandboxed commands may reach through the proxy,
                # a JSON list of {"host"?: name, "address": IP} (default empty: the LAN stays refused). Read here; written
                # only by trusted_devices (the Settings list and a card's answer), never by PUT /settings.
                "sandbox_trusted_devices",
                # NET-a (v0.1.64): the sites every sandboxed command may reach, a JSON list of hosts (default empty),
-               # checked and kept in one spelling when PUT /settings saves it (SettingsIn). NET-b: Settings › What Arslan may do › Sites edits it (SandboxNetworkPanel).
+               # checked and kept in one spelling when PUT /settings saves it (SettingsIn). NET-b: Settings › Permissions › Sites commands may always reach edits it (SandboxNetworkPanel).
                "sandbox_allowed_sites",
                "voice_input_locale", "voice_mode", "voice_endpoint_silence_ms",
                # v0.1.66 (7): seconds a tool may run when it declares no limit of its own (default 20; 10-120).
@@ -247,7 +247,7 @@ async def desktop_notifications_enabled(session: AsyncSession) -> bool:
 
 
 async def memory_in_conversations(session: AsyncSession) -> bool:
-    """"Remember me and use it in conversations" (0.1.52 P4a, user decision D1).
+    """"Remember what I say and use it in chats" (0.1.52 P4a, user decision D1).
     Default ON: what Arslan remembers reaches the chosen model, cloud models
     included; sensitive entries also need `sensitive_memory_in_conversations`. Only
     an explicit 'false' turns it off (back to the 0.1.51 behaviour)."""
@@ -256,7 +256,7 @@ async def memory_in_conversations(session: AsyncSession) -> bool:
 
 
 async def sensitive_memory_in_conversations(session: AsyncSession) -> bool:
-    """"Use sensitive entries too" (v0.1.67, the user's decision, 2026-12-16): one switch for every conversation, in
+    """"Use private things too" (v0.1.67, the user's decision, 2026-12-16): one switch for every conversation, in
     place of the old per-conversation tick. Default OFF, and only an explicit 'true' turns it on. It covers the model
     in use, cloud models included, and works only while `memory_in_conversations` is on (`sensitive_memory_allowed`).
     An entry kept for this Mac only (`local_only`) still never reaches a cloud model. Restoring a backup turns it off."""
@@ -264,12 +264,12 @@ async def sensitive_memory_in_conversations(session: AsyncSession) -> bool:
 
 
 async def sensitive_memory_allowed(session: AsyncSession) -> bool:
-    """Whether sensitive entries may be used right now: their own switch and "Remember me", both on."""
+    """Whether sensitive entries may be used right now: their own switch and "Remember what I say and use it in chats", both on."""
     return await memory_in_conversations(session) and await sensitive_memory_in_conversations(session)
 
 
 async def learned_practices_take_effect(session: AsyncSession) -> bool:
-    """"Learned practices take effect" (0.1.52 S5, D2). Default ON: a practice from
+    """"Use better ways it has learned right away" (0.1.52 S5, D2). Default ON: a practice from
     the user's own correction, or from a detour in a turn that read nothing from
     outside, is used at once (visible, undoable). Off: every learned practice waits
     for the user's OK. Only an explicit 'false' turns it off."""
@@ -278,7 +278,7 @@ async def learned_practices_take_effect(session: AsyncSession) -> bool:
 
 
 async def phone_bridge_enabled(session: AsyncSession) -> bool:
-    """"Use Arslan from your iPhone" (mobile bridge §6.1). Default OFF: the Arslan Bridge
+    """"Use on iPhone" (mobile bridge §6.1). Default OFF: the Arslan Bridge
     polls iCloud every few seconds, which nobody without an iPhone should pay for. Only an
     explicit 'true' turns it on; the desktop shell starts or stops the Bridge from this."""
     raw = await _get_raw(session, "phone_bridge_enabled")
@@ -321,7 +321,7 @@ async def folder_rules_enabled(session: AsyncSession) -> bool:
 
 
 async def goal_mode(session: AsyncSession) -> bool:
-    """L7: whether `/goal` sets a goal (Settings → Advanced). Default OFF, and with it off
+    """L7: whether `/goal` sets a goal (Settings › Background › "Keep going until it is met"). Default OFF, and with it off
     `/goal` is plain text. Only an explicit 'true' turns it on. The user decided on 2026-12-24 that
     it stays off until its effect is measured and a goal that waits for review can be accepted."""
     raw = await _get_raw(session, "goal_mode")

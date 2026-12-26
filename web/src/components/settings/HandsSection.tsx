@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Hand } from 'lucide-react';
 import { request } from '../../api/client';
+import { AddLine, Searching, SettingRow, Switch } from './Row';
 
 /**
  * Arslan Hands (0.1.53) — Mac apps through a helper that alone holds the
@@ -51,6 +51,8 @@ export default function HandsSection() {
   const [alwaysDraft, setAlwaysDraft] = useState('');
   const [alwaysError, setAlwaysError] = useState(false);
   const [shotsDraft, setShotsDraft] = useState('');
+  const [open, setOpen] = useState(false);
+  const searching = useContext(Searching);
 
   useEffect(() => {
     getHands().then(setState).catch(() => setState(null));
@@ -63,124 +65,82 @@ export default function HandsSection() {
   const screen = state.screen_recording === true ? 'screenGranted'
     : state.screen_recording === false ? 'screenNotGranted' : 'unknown';
   const merge = (next: Partial<HandsState>) => setState((p) => p && { ...p, ...next });
-  const chips = (testid: string, items: { key: string; label: string }[], remove: (key: string) => void) => (
-    <ul className="mt-1 flex flex-wrap gap-2" data-testid={testid}>
+  const list = (testid: string, items: { key: string; label: string }[], remove: (key: string) => void) => (
+    <ul data-testid={testid}>
       {items.map(({ key, label }) => (
-        <li key={key} className="text-[11px] font-sans border border-border rounded-full px-2 py-0.5 flex items-center gap-1">
-          {label}
-          <button type="button" aria-label={`${t('hands.settings.remove')} ${label}`} onClick={() => remove(key)}>×</button>
+        <li key={key} className="set-line">
+          <span className="min-w-0 break-words">{label}</span>
+          <button type="button" className="set-quiet shrink-0" aria-label={`${t('hands.settings.remove')} ${label}`} onClick={() => remove(key)}>
+            {t('hands.settings.remove')}</button>
         </li>
       ))}
     </ul>
   );
-  const adder = (testid: string, value: string, onValue: (v: string) => void, placeholder: string,
-    onAdd: (v: string) => void) => (
-    <form className="mt-2 flex gap-2" onSubmit={(e) => {
-      e.preventDefault();
-      if (value.trim()) onAdd(value.trim());
-    }}>
-      <input value={value} onChange={(e) => onValue(e.target.value)} maxLength={120}
-        placeholder={t(placeholder)} data-testid={`${testid}-input`}
-        className="text-[11px] font-sans bg-background border border-border rounded-md px-2 py-1 w-56" />
-      <button type="submit" className="runcmd-card__btn runcmd-card__btn--ghost" data-testid={`${testid}-add`}>
-        {t('hands.settings.add')}</button>
-    </form>
+  const adder = (testid: string, value: string, onValue: (v: string) => void, label: string, placeholder: string, onAdd: (v: string) => void) => (
+    <AddLine testId={testid} value={value} onValue={onValue} label={t(label)} placeholder={t(placeholder)} add={t('hands.settings.add')}
+      maxLength={120} onAdd={() => { if (value.trim()) onAdd(value.trim()); }} />
   );
   const permission = (label: string, testid: string, text: string, missing: boolean, kind: 'accessibility' | 'screen') => (
-    <div className="flex items-start justify-between gap-4">
-      <div>
-        <h4 className="text-[13px] font-medium text-foreground">{t(label)}</h4>
-        <p className="text-[11px] text-muted-foreground font-sans mt-0.5 max-w-xl" data-testid={testid}>
-          {t(`hands.settings.${text}`)}</p>
-      </div>
-      <div className="flex gap-2 shrink-0">
-        {kind === 'accessibility' &&
-          <button type="button" className="runcmd-card__btn runcmd-card__btn--ghost" data-testid="hands-check"
-            onClick={() => checkHands().then(merge)}>{t('hands.settings.check')}</button>}
-        {missing &&
-          <button type="button" className="runcmd-card__btn runcmd-card__btn--primary"
-            data-testid={kind === 'screen' ? 'hands-ask-screen' : 'hands-ask'}
-            onClick={() => askHandsPermission(kind).then(merge)}>{t('hands.settings.ask')}</button>}
-      </div>
-    </div>
+    <SettingRow inner name={t(label)} short={<span data-testid={testid}>{t(`hands.settings.${text}`)}</span>}>
+      {kind === 'accessibility' && <button type="button" className="set-value" data-testid="hands-check"
+        onClick={() => checkHands().then(merge)}>{t('hands.settings.check')}</button>}
+      {missing && <button type="button" className="set-value" data-testid={kind === 'screen' ? 'hands-ask-screen' : 'hands-ask'}
+        onClick={() => askHandsPermission(kind).then(merge)}>{t('hands.settings.ask')}</button>}
+    </SettingRow>
   );
   const toggle = (id: string, label: string, desc: string, checked: boolean, onChange: (v: boolean) => void) => (
-    <div className="flex items-start justify-between gap-4">
-      <div>
-        <h4 className="text-[13px] font-medium text-foreground">{t(label)}</h4>
-        <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t(desc)}</p>
-      </div>
-      <input id={id} data-testid={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)}
-        className="kit-switch mt-0.5" />
-    </div>
+    <SettingRow inner name={t(label)} full={t(desc)}><Switch id={id} testId={id} label={t(label)} checked={checked} onChange={onChange} /></SettingRow>
   );
-  const list = (label: string, items: string[]) => (
-    <div>
-      <h4 className="text-[11px] font-semibold text-foreground font-sans">{t(label)}</h4>
-      <p className="text-[11px] text-muted-foreground font-sans mt-0.5">{items.join(' · ')}</p>
-    </div>
+  const builtIn = (label: string, items: string[]) => <SettingRow inner name={t(label)} short={items.join(' · ')} />;
+  if (!state.available) return (
+    <SettingRow testId="settings-hands" name={t('hands.settings.enabled')} full={t('hands.settings.lede')}
+      short={<span data-testid="hands-unavailable">{t('hands.settings.unavailable')}</span>} />
   );
+  const shown = open || searching;
   return (
-    <div className="bg-surface border border-border rounded-2xl p-6" data-testid="settings-hands">
-      <div className="flex items-center gap-2 mb-1">
-        <Hand className="w-3.5 h-3.5 text-subtle-foreground" aria-hidden />
-        <h3 className="text-xs font-semibold font-mono uppercase tracking-widest text-foreground leading-none">
-          {t('hands.settings.title')}
-        </h3>
-      </div>
-      <p className="text-[11px] text-muted-foreground font-sans max-w-2xl mb-5">{t('hands.settings.lede')}</p>
-      {!state.available
-        ? <p className="text-[11px] text-muted-foreground font-sans" data-testid="hands-unavailable">{t('hands.settings.unavailable')}</p>
-        : <div className="space-y-5">
-          {toggle('hands-enabled-toggle', 'hands.settings.enabled', 'hands.settings.enabledDesc', state.enabled,
-            (v) => save({ enabled: v }))}
-          <div className="h-[1px] bg-border/40" />
-          {toggle('hands-cursor-toggle', 'hands.settings.cursor', 'hands.settings.cursorDesc', state.cursor,
-            (v) => save({ cursor: v }))}
-          <div className="h-[1px] bg-border/40" />
+    <SettingRow testId="settings-hands" name={t('hands.settings.enabled')}
+      short={t('settingsPage.apps', { always: state.always.length, never: state.built_in.never.length + state.never.length })}
+      full={<><p>{t('hands.settings.lede')}</p><p>{t('hands.settings.enabledDesc')}</p></>}
+      below={<>
+        <button type="button" className="set-quiet" data-testid="hands-more" aria-expanded={shown} onClick={() => setOpen((v) => !v)}>
+          {t(open ? 'settingsPage.collapse' : 'settingsPage.appsOpen')}</button>
+        <div hidden={!shown} className="set-list !max-h-[380px] pl-4 pr-1 pt-1">
           {permission('hands.settings.access', 'hands-access', access, state.accessibility === false, 'accessibility')}
           {permission('hands.settings.screen', 'hands-screen', screen, state.screen_recording === false, 'screen')}
-          <div className="h-[1px] bg-border/40" />
-          {toggle('hands-screenshots-toggle', 'hands.settings.screenshots', 'hands.settings.screenshotsDesc',
-            state.screenshots, (v) => save({ screenshots: v }))}
-          {toggle('hands-borrow-toggle', 'hands.settings.borrow', 'hands.settings.borrowDesc', state.borrow,
-            (v) => save({ borrow: v }))}
-          {toggle('hands-away-toggle', 'hands.settings.away', 'hands.settings.awayDesc', state.away,
-            (v) => save({ away: v }))}
-          <div className="h-[1px] bg-border/40" />
-          <div>
-            <h4 className="text-[11px] font-semibold text-foreground font-sans">{t('hands.settings.always')}</h4>
-            <p className="text-[11px] text-muted-foreground font-sans mt-0.5 max-w-xl">{t('hands.settings.alwaysDesc')}</p>
-            {chips('hands-always', state.always.map((a) => ({ key: a.bundle_id, label: a.name || a.bundle_id })),
+          <SettingRow inner name={t('hands.settings.always')} full={t('hands.settings.alwaysDesc')} below={<>
+            {list('hands-always', state.always.map((a) => ({ key: a.bundle_id, label: a.name || a.bundle_id })),
               (bundleId) => removeAlways(bundleId).then(merge))}
-            {adder('hands-always', alwaysDraft, (v) => { setAlwaysDraft(v); setAlwaysError(false); },
+            {adder('hands-always', alwaysDraft, (v) => { setAlwaysDraft(v); setAlwaysError(false); }, 'hands.settings.always',
               'hands.settings.alwaysPlaceholder', (app) => addAlways(app).then((r) => {
                 if (r.ok) { merge(r); setAlwaysDraft(''); } else setAlwaysError(true);
               }))}
-            {alwaysError &&
-              <p className="text-[11px] text-muted-foreground font-sans mt-1" data-testid="hands-always-error">
-                {t('hands.settings.alwaysNotRunning')}</p>}
-          </div>
-          <div>
-            <h4 className="text-[11px] font-semibold text-foreground font-sans">{t('hands.settings.noShots')}</h4>
-            <p className="text-[11px] text-muted-foreground font-sans mt-0.5">{t('hands.settings.noShotsDesc')}</p>
-            {chips('hands-no-shots', state.no_screenshots.map((n) => ({ key: n, label: n })),
-              (name) => save({ no_screenshots: state.no_screenshots.filter((n) => n !== name) }))}
-            {adder('hands-no-shots', shotsDraft, setShotsDraft, 'hands.settings.placeholder',
-              (name) => save({ no_screenshots: [...state.no_screenshots, name] }).then(() => setShotsDraft('')))}
-          </div>
-          <div className="h-[1px] bg-border/40" />
-          {list('hands.settings.never', state.built_in.never)}
-          {list('hands.settings.lookOnly', state.built_in.look_only)}
-          {list('hands.settings.clickOnly', state.built_in.click_only)}
-          <div>
-            <h4 className="text-[11px] font-semibold text-foreground font-sans">{t('hands.settings.mine')}</h4>
-            {chips('hands-never-mine', state.never.map((n) => ({ key: n, label: n })),
+            {alwaysError && <p className="pt-1 text-[12px] text-muted-foreground" data-testid="hands-always-error">
+              {t('hands.settings.alwaysNotRunning')}</p>}
+          </>} />
+          {builtIn('hands.settings.never', state.built_in.never)}
+          <SettingRow inner name={t('hands.settings.mine')} below={<>
+            {list('hands-never-mine', state.never.map((n) => ({ key: n, label: n })),
               (app) => save({ never: state.never.filter((n) => n !== app) }))}
-            {adder('hands-never', draft, setDraft, 'hands.settings.placeholder',
+            {adder('hands-never', draft, setDraft, 'hands.settings.mine', 'hands.settings.placeholder',
               (app) => save({ never: [...state.never, app] }).then(() => setDraft('')))}
-          </div>
-        </div>}
-    </div>
+          </>} />
+          {builtIn('hands.settings.lookOnly', state.built_in.look_only)}
+          {builtIn('hands.settings.clickOnly', state.built_in.click_only)}
+          {toggle('hands-screenshots-toggle', 'hands.settings.screenshots', 'hands.settings.screenshotsDesc',
+            state.screenshots, (v) => save({ screenshots: v }))}
+          <SettingRow inner name={t('hands.settings.noShots')} full={t('hands.settings.noShotsDesc')} below={<>
+            {list('hands-no-shots', state.no_screenshots.map((n) => ({ key: n, label: n })),
+              (name) => save({ no_screenshots: state.no_screenshots.filter((n) => n !== name) }))}
+            {adder('hands-no-shots', shotsDraft, setShotsDraft, 'hands.settings.noShots', 'hands.settings.placeholder',
+              (name) => save({ no_screenshots: [...state.no_screenshots, name] }).then(() => setShotsDraft('')))}
+          </>} />
+          {toggle('hands-borrow-toggle', 'hands.settings.borrow', 'hands.settings.borrowDesc', state.borrow, (v) => save({ borrow: v }))}
+          {toggle('hands-away-toggle', 'hands.settings.away', 'hands.settings.awayDesc', state.away, (v) => save({ away: v }))}
+          {toggle('hands-cursor-toggle', 'hands.settings.cursor', 'hands.settings.cursorDesc', state.cursor, (v) => save({ cursor: v }))}
+        </div>
+      </>}>
+      <Switch id="hands-enabled-toggle" testId="hands-enabled-toggle" label={t('hands.settings.enabled')} checked={state.enabled}
+        onChange={(v) => save({ enabled: v })} />
+    </SettingRow>
   );
 }

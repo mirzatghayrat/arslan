@@ -11,7 +11,6 @@
  */
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, Check, KeyRound, Trash2 } from "lucide-react";
 import { api } from "../../api/client";
 import { confirmSheet } from "../kit";
 
@@ -61,54 +60,51 @@ export default function SshIdentityPanel() {
   };
 
   return (
-    <div className="rounded-xl border border-border/60 bg-background/40 p-4 space-y-3"
+    <div className="space-y-2"
          data-testid="ssh-identity-panel">
       <div className="flex items-center gap-2">
-        <KeyRound className="w-3.5 h-3.5 text-primary-text" />
-        <h5 className="text-[11px] font-bold text-foreground font-sans">
+        <h5 className="text-[13px] text-foreground">
           {t("settings.sshKeyTitle")}
         </h5>
       </div>
       {publicKey ? (
         <>
-          <p className="text-[10.5px] text-subtle-foreground font-sans">
+          <p className="text-[12px] text-muted-foreground">
             {t("settings.sshKeyHowto")}
           </p>
           <code data-testid="ssh-public-key"
-                className="block break-all bg-surface border border-border rounded-lg px-3 py-2 text-[10.5px] text-foreground font-mono">
+                className="block break-all rounded-lg bg-fill px-3 py-2 font-mono text-[11px] text-foreground">
             {publicKey}
           </code>
           <div className="flex items-center gap-2">
             <button type="button" onClick={copy} disabled={busy}
                     data-testid="ssh-copy"
-                    className="inline-flex items-center gap-1.5 text-[11px] text-foreground border border-border rounded-lg px-2.5 py-1.5 hover:border-primary">
-              {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    className="set-value">
               {copied ? t("settings.sshKeyCopied") : t("settings.sshKeyCopy")}
             </button>
             <button type="button" onClick={forget} disabled={busy}
                     data-testid="ssh-forget"
-                    className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground border border-border rounded-lg px-2.5 py-1.5 hover:border-danger hover:text-danger">
-              <Trash2 className="w-3 h-3" />
+                    className="set-quiet shrink-0 text-[13px] hover:!text-danger">
               {t("settings.sshKeyForget")}
             </button>
           </div>
-          <p className="text-[10.5px] text-muted-foreground font-sans">
+          <p className="text-[12px] text-muted-foreground">
             {t("settings.sshKeyForgetHint")}
           </p>
         </>
       ) : (
         <>
-          <p className="text-[10.5px] text-subtle-foreground font-sans">
+          <p className="text-[12px] text-muted-foreground">
             {t("settings.sshKeyNone")}
           </p>
           <button type="button" onClick={create} disabled={busy}
                   data-testid="ssh-create"
-                  className="text-[11px] text-foreground border border-border rounded-lg px-2.5 py-1.5 hover:border-primary">
+                  className="set-value">
             {t("settings.sshKeyCreate")}
           </button>
         </>
       )}
-      {error ? <p className="text-[10.5px] text-danger font-sans">{error}</p> : null}
+      {error ? <p className="text-[12px] text-danger">{error}</p> : null}
     </div>
   );
 }

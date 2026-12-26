@@ -1,52 +1,24 @@
 /**
- * Settings section registry — the single source of truth for the Settings
- * side-nav, and (via `FIELD_HOMES`) the contract that no existing control is
- * lost when sections move.
- *
- * 0.1.55 §11: eleven sections in three groups became seven flat ones, named for
- * what a person is looking for (General, Models, What Arslan can do, Background,
- * Memory & privacy, Connections, About) rather than for how the code is split.
- *
- * The two placeholder sections (`scheduled`, `usage`) stay gone. They rendered a
- * "coming soon" card pointing at Diagnostics.
+ * The six sections of Settings, in the order of the page, and (via `FIELD_HOMES`) the contract that no existing control
+ * is lost when sections move. "About" is the page's last line (AboutSection), not a section.
  */
 
-export type SettingsSectionId =
-  | 'general' | 'models' | 'abilities' | 'background' | 'memory' | 'connections' | 'about';
+export type SettingsSectionId = 'general' | 'models' | 'abilities' | 'background' | 'memory' | 'connections';
 
-/** 0.1.55 §11: one flat list of seven. Kept as a type for callers that still pass a group. */
-export type SettingsGroupId = 'all';
-
-export interface SettingsGroupMeta {
-  id: SettingsGroupId;
-  labelKey: string;
-}
-
-export interface SettingsSectionMeta {
-  id: SettingsSectionId;
-  group: SettingsGroupId;
-  labelKey: string;
-  icon: string;          // lucide-react icon name
-  /** One sentence: what lives here (shown at the top of the section, and searched). */
-  hintKey?: string;
-}
-
-/** 0.1.55 §11: no group headings — seven entries are read at a glance. */
-export const SETTINGS_GROUPS: SettingsGroupMeta[] = [];
+export interface SettingsSectionMeta { id: SettingsSectionId; labelKey: string }
 
 export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
-  { id: 'general',     group: 'all', labelKey: 'settings.navGeneral',     icon: 'SlidersHorizontal', hintKey: 'settings.hintGeneral' },
-  { id: 'models',      group: 'all', labelKey: 'settings.navModels',      icon: 'Cpu',               hintKey: 'settings.hintModels' },
-  { id: 'abilities',   group: 'all', labelKey: 'settings.navAbilities',   icon: 'Hand',              hintKey: 'settings.hintAbilities' },
-  { id: 'background',  group: 'all', labelKey: 'settings.navBackground',  icon: 'BellRing',          hintKey: 'settings.hintBackground' },
-  { id: 'memory',      group: 'all', labelKey: 'settings.navMemoryPrivacy', icon: 'Database',        hintKey: 'settings.hintMemory' },
-  { id: 'connections', group: 'all', labelKey: 'settings.navConnections', icon: 'Globe',             hintKey: 'settings.hintConnections' },
-  { id: 'about',       group: 'all', labelKey: 'settings.navAbout',       icon: 'Info',              hintKey: 'settings.hintAbout' },
+  { id: 'general', labelKey: 'settings.navGeneral' },
+  { id: 'models', labelKey: 'settings.navModels' },
+  { id: 'abilities', labelKey: 'settings.navAbilities' },
+  { id: 'background', labelKey: 'settings.navBackground' },
+  { id: 'memory', labelKey: 'settings.navMemoryPrivacy' },
+  { id: 'connections', labelKey: 'settings.navConnections' },
 ];
 
 /**
  * S6: a part of a section a deep link opens at (`openSection('settings', 'remembered')`): its section, and the element
- * scrolled to the top and briefly highlighted there. Not a nav entry: the nav stays seven.
+ * brought to the top and briefly highlighted there. Not a tab.
  */
 export const SECTION_ANCHORS: Record<string, { section: SettingsSectionId; elementId: string }> = {
   remembered: { section: 'abilities', elementId: 'settings-remembered-answers' },
@@ -121,11 +93,4 @@ export const FIELD_HOMES: Record<string, SettingsSectionId> = {
   'memory.backup': 'memory',
   'memory.deletion_export': 'memory',
   'connections.github_token': 'connections',
-  'about.version': 'about',
-  'about.whats_new': 'about',
 };
-
-/** Sections in nav order (one flat group since 0.1.55). */
-export function sectionsByGroup(): { group: SettingsGroupMeta; sections: SettingsSectionMeta[] }[] {
-  return [{ group: { id: 'all', labelKey: 'settings.navRegion' }, sections: SETTINGS_SECTIONS }];
-}

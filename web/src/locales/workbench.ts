@@ -112,7 +112,7 @@ export const workbenchMessages = {
       "repoUncommitted": "未提交",
       "diff_lfs": "这个文件由 Git LFS 存储，没有可以对比的行。",
       "rulesOff": "文件夹规矩：已关",
-      "rulesSetting": "遵守文件夹规矩",
+      "rulesSetting": "照文件夹里写的规矩做",
       "rulesSettingDesc": "每轮读文件夹里的 AGENTS.md（没有就读 CLAUDE.md）并照做，和 Claude Code、Codex 一样。不信任的文件夹（比如克隆来的仓库）可以关掉。读到的内容算外部内容。",
       "made": "新建",
       "edited": "改了",

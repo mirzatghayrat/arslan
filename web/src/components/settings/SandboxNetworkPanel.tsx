@@ -4,6 +4,7 @@ import { ApiError, request } from '../../api/client';
 import { toast } from '../kit';
 import { isolate } from '../../lib/outsideText';
 import { SECTION_ANCHORS } from './sectionRegistry';
+import { AddLine, SettingRow, Switch, ValueButton } from './Row';
 
 type Device = { address: string; host?: string };
 /** One row of the list: a device added by name, with every address it was pinned to, or one IP. */
@@ -41,27 +42,22 @@ interface Props {
 }
 
 /**
- * SBX settings (the mock the user OK'd with A), inside "Run commands in a sandbox": the certificate switch and the
- * trusted local devices. The switch saves through the settings form like its neighbours; the list has its own routes,
- * where the server resolves and checks what is typed. Only the server decides what can be trusted.
+ * What a command in the sandbox may reach: the trusted local devices, the sites, and macOS's certificate checks. The
+ * switch saves through the settings form like its neighbours; each list has its own routes, where the server resolves and
+ * checks what is typed. Only the server decides what can be trusted.
  */
 export default function SandboxNetworkPanel({ systemCertificates, onSystemCertificatesChange }: Props) {
   const { t } = useTranslation();
   return (
     <>
-      {/* The certificate card's deep link (SECTION_ANCHORS.sandbox_certificates) scrolls this row to the top. */}
-      <div id={SECTION_ANCHORS.sandbox_certificates.elementId}
-        className="scroll-mt-4 flex items-start justify-between gap-4 pl-4 border-l-2 border-primary/20">
-        <div>
-          <h4 className="text-[13px] font-medium text-foreground">{t('sandboxNet.certificatesTitle')}</h4>
-          <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('sandboxNet.certificatesDesc')}</p>
-        </div>
-        <input data-testid="settings-sandbox-certificates-toggle" type="checkbox"
-          aria-label={t('sandboxNet.certificatesTitle')} checked={systemCertificates}
-          onChange={(e) => onSystemCertificatesChange?.(e.target.checked)} className="kit-switch mt-0.5" />
-      </div>
       <TrustedDevices />
       <AllowedSites />
+      {/* The certificate card's deep link (SECTION_ANCHORS.sandbox_certificates) brings this row to the top. */}
+      <SettingRow id={SECTION_ANCHORS.sandbox_certificates.elementId} name={t('sandboxNet.certificatesTitle')}
+        full={t('sandboxNet.certificatesDesc')} changed={systemCertificates}>
+        <Switch testId="settings-sandbox-certificates-toggle" label={t('sandboxNet.certificatesTitle')} checked={systemCertificates}
+          onChange={onSystemCertificatesChange} />
+      </SettingRow>
     </>
   );
 }
@@ -85,7 +81,7 @@ const KNOWN_FOR: Record<string, string> = {
 function KnownFor({ site }: { site: string }) {
   const { t } = useTranslation();
   const key = KNOWN_FOR[site.replace(/:\d+$/, '')];
-  return key ? <span data-testid="site-known-for" className="ml-1.5 text-subtle-foreground">{t(key)}</span> : null;
+  return key ? <span data-testid="site-known-for" className="ml-2 text-[12px] text-muted-foreground">{t(key)}</span> : null;
 }
 
 function AllowedSites() {
@@ -100,6 +96,7 @@ function AllowedSites() {
   /** #1103 review: the sites remembered from a site card ("Always", `network:<host>` rules), counted like these;
    * shown here, taken back in Remembered answers. */
   const [remembered, setRemembered] = useState<string[]>([]);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -139,57 +136,36 @@ function AllowedSites() {
   };
 
   if (sites == null) return null;
+  const count = sites.length + remembered.length;
   return (
-    <div className="pl-4 border-l-2 border-primary/20 space-y-2" data-testid="allowed-sites">
-      <div>
-        <h4 className="text-[13px] font-medium text-foreground">{t('sandboxNet.sitesTitle')}</h4>
-        <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('sandboxNet.sitesDesc')}</p>
-      </div>
-      {sites.length === 0 ? (
-        <p className="text-[12px] text-subtle-foreground">{t('sandboxNet.sitesEmpty')}</p>
-      ) : (
-        <ul className="space-y-1">
-          {sites.map((site) => (
-            <li key={site} data-testid="allowed-site"
-              className="flex min-w-0 items-center gap-2.5 rounded-lg border border-border px-2.5 py-1.5 text-[12px]">
-              <span className="min-w-0 truncate font-medium text-foreground">{site}</span>
-              <KnownFor site={site} />
-              <span className="flex-1" />
-              <button type="button" data-testid={`allowed-site-remove-${site}`} disabled={busy || !loaded}
-                onClick={() => void save(sites.filter((s) => s !== site), site)}
-                className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground">
-                {t('sandboxNet.remove')}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {remembered.length > 0 && (
-        <div data-testid="remembered-sites" className="space-y-1">
-          <p className="text-[12px] text-subtle-foreground">{t('sandboxNet.sitesRemembered')}</p>
-          <ul className="space-y-1">
-            {remembered.map((site) => (
-              <li key={site} data-testid="remembered-site" title={isolate(site)}
-                className="min-w-0 truncate rounded-lg border border-dashed border-border px-2.5 py-1.5 text-[12px] text-foreground">
-                {site}<KnownFor site={site} />
+    <SettingRow testId="allowed-sites" name={t('sandboxNet.sitesTitle')} short={t('settingsPage.sitesElse')} full={t('sandboxNet.sitesDesc')} changed={count > 0} belowOpen={open}
+      below={<>
+        {sites.length === 0 ? <p className="text-[12px] text-muted-foreground">{t('sandboxNet.sitesEmpty')}</p>
+          : <ul className="set-list">
+            {sites.map((site) => (
+              <li key={site} data-testid="allowed-site" className="set-line">
+                <span className="min-w-0 break-words">{site}<KnownFor site={site} /></span>
+                <button type="button" data-testid={`allowed-site-remove-${site}`} disabled={busy || !loaded}
+                  onClick={() => void save(sites.filter((s) => s !== site), site)} className="set-quiet shrink-0">
+                  {t('sandboxNet.remove')}</button>
               </li>
             ))}
+          </ul>}
+        {remembered.length > 0 && <div data-testid="remembered-sites" className="pt-2">
+          <p className="text-[12px] text-muted-foreground">{t('sandboxNet.sitesRemembered')}</p>
+          <ul className="set-list">
+            {remembered.map((site) => <li key={site} data-testid="remembered-site" title={isolate(site)} className="min-w-0 break-words py-[7px]">{site}<KnownFor site={site} /></li>)}
           </ul>
-        </div>
-      )}
-      <div className="flex flex-wrap gap-1.5">
-        <input data-testid="allowed-site-input" value={text} autoComplete="off"
-          aria-label={t('sandboxNet.sitesInputLabel')} placeholder={t('sandboxNet.sitesPlaceholder')}
-          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add(); }}
-          className="min-w-[180px] flex-1 rounded-lg border border-border-strong bg-surface px-2.5 py-1.5 text-[12px] text-foreground focus:border-primary focus:outline-none" />
-        <button type="button" data-testid="allowed-site-add" disabled={busy || !loaded} onClick={() => void add()}
-          className="shrink-0 rounded-lg border border-border-strong px-3 py-1.5 text-[12px] text-foreground hover:bg-foreground/5 disabled:opacity-50">
-          {t('sandboxNet.sitesAdd')}
-        </button>
-      </div>
-      {(error || unread) && <p role="alert" className="text-[12px] text-danger" data-testid="allowed-site-error">
-        {error || t('sandboxNet.failed')}</p>}
-    </div>
+        </div>}
+        <p className="pt-2 text-[12px] text-muted-foreground">{t('settingsPage.sitesPorts')}</p>
+        <AddLine testId="allowed-site" value={text} onValue={setText} onAdd={() => void add()} label={t('sandboxNet.sitesInputLabel')}
+          placeholder={t('sandboxNet.sitesPlaceholder')} add={t('sandboxNet.sitesAdd')} disabled={busy || !loaded} />
+        {(error || unread) && <p role="alert" className="pt-1 text-[12px] text-danger" data-testid="allowed-site-error">
+          {error || t('sandboxNet.failed')}</p>}
+      </>}>
+      <ValueButton open={open} onToggle={() => setOpen((v) => !v)} label={t('sandboxNet.sitesTitle')}>
+        {unread ? t('settingsPage.unread') : count ? t('settingsPage.count', { count }) : t('settingsPage.none')}</ValueButton>
+    </SettingRow>
   );
 }
 
@@ -199,6 +175,7 @@ function TrustedDevices() {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -241,40 +218,24 @@ function TrustedDevices() {
   if (devices == null) return null;
   const listed = rows(devices);
   return (
-    <div className="pl-4 border-l-2 border-primary/20 space-y-2" data-testid="trusted-devices">
-      <div>
-        <h4 className="text-[13px] font-medium text-foreground">{t('sandboxNet.devicesTitle')}</h4>
-        <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('sandboxNet.devicesDesc')}</p>
-      </div>
-      {listed.length === 0 ? (
-        <p className="text-[12px] text-subtle-foreground" data-testid="trusted-devices-empty">{t('sandboxNet.devicesEmpty')}</p>
-      ) : (
-        <ul className="space-y-1">
-          {listed.map((row) => (
-            <li key={row.key} data-testid="trusted-device"
-              className="flex min-w-0 items-center gap-2.5 rounded-lg border border-border px-2.5 py-1.5 text-[12px]">
-              <span className="min-w-0 truncate font-medium text-foreground">{row.host ?? row.addresses[0]}</span>
-              {row.host && <span className="font-mono text-[11.5px] text-muted-foreground">{row.addresses.join(', ')}</span>}
-              <span className="flex-1" />
-              <button type="button" data-testid={`trusted-device-remove-${row.key}`} onClick={() => void remove(row)}
-                className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground">
-                {t('sandboxNet.remove')}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="flex flex-wrap gap-1.5">
-        <input data-testid="trusted-device-input" value={text} autoComplete="off"
-          aria-label={t('sandboxNet.inputLabel')} placeholder={t('sandboxNet.placeholder')}
-          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add(); }}
-          className="min-w-[180px] flex-1 rounded-lg border border-border-strong bg-surface px-2.5 py-1.5 text-[12px] text-foreground focus:border-primary focus:outline-none" />
-        <button type="button" data-testid="trusted-device-add" disabled={busy} onClick={() => void add()}
-          className="shrink-0 rounded-lg border border-border-strong px-3 py-1.5 text-[12px] text-foreground hover:bg-foreground/5 disabled:opacity-50">
-          {t('sandboxNet.add')}
-        </button>
-      </div>
-      {error && <p role="alert" className="text-[12px] text-danger" data-testid="trusted-device-error">{error}</p>}
-    </div>
+    <SettingRow testId="trusted-devices" name={t('sandboxNet.devicesTitle')} full={t('sandboxNet.devicesDesc')} changed={listed.length > 0} belowOpen={open}
+      below={<>
+        {listed.length === 0 ? <p className="text-[12px] text-muted-foreground" data-testid="trusted-devices-empty">{t('sandboxNet.devicesEmpty')}</p>
+          : <ul className="set-list">
+            {listed.map((row) => (
+              <li key={row.key} data-testid="trusted-device" className="set-line">
+                <span className="min-w-0 truncate">{row.host ?? row.addresses[0]}{row.host && <small>{row.addresses.join(', ')}</small>}</span>
+                <button type="button" data-testid={`trusted-device-remove-${row.key}`} onClick={() => void remove(row)} className="set-quiet shrink-0">
+                  {t('sandboxNet.remove')}</button>
+              </li>
+            ))}
+          </ul>}
+        <AddLine testId="trusted-device" value={text} onValue={setText} onAdd={() => void add()} label={t('sandboxNet.inputLabel')}
+          placeholder={t('sandboxNet.placeholder')} add={t('sandboxNet.add')} disabled={busy} />
+        {error && <p role="alert" className="pt-1 text-[12px] text-danger" data-testid="trusted-device-error">{error}</p>}
+      </>}>
+      <ValueButton testId="trusted-toggle" open={open} onToggle={() => setOpen((v) => !v)} label={t('sandboxNet.devicesTitle')}>
+        {listed.length ? t('settingsPage.count', { count: listed.length }) : t('settingsPage.none')}</ValueButton>
+    </SettingRow>
   );
 }

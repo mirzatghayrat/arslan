@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AppWindow, CalendarClock, Folder, Globe, Info, KeyRound, Plug, Terminal, Zap, type LucideIcon } from 'lucide-react';
+import { AppWindow, CalendarClock, Folder, GitBranch, Globe, KeyRound, Plug, Terminal, Zap, type LucideIcon } from 'lucide-react';
 import { ApiError, request } from '../../api/client';
 import { formatUiTime, uiDate, uiLocale } from '../../lib/localeFormatting';
 import { Escaped, isolate } from '../../lib/outsideText';
+import { OpenedAt, Searching, SettingRow, ValueButton } from './Row';
+import { SECTION_ANCHORS } from './sectionRegistry';
 
 /** One row of GET /permissions/rules: an "Always" (only apps have one today). */
 export interface RememberedRule {
@@ -22,7 +24,7 @@ export interface RememberedGrant {
 }
 
 /** Each kind of grant: its icon, whether its name is shown as code (commands, sites, folders), its "only when…"
- *  note, and the amber edge of the two that let commands out of the sandbox. */
+ *  note, and the red edge of the two that let commands out of the sandbox. */
 const KINDS: Record<string, { icon: LucideIcon; mono?: boolean; note?: string; wide?: boolean }> = {
   outside: { icon: Terminal, wide: true },
   unsandboxed: { icon: Terminal, wide: true, note: 'unsandboxed' },
@@ -35,7 +37,7 @@ const KINDS: Record<string, { icon: LucideIcon; mono?: boolean; note?: string; w
   app: { icon: AppWindow },
   site: { icon: Globe, mono: true },
   shortcut: { icon: Zap },
-  git_config: { icon: Terminal, mono: true },     // git, or one other program by name
+  git_config: { icon: GitBranch, mono: true },     // git, or one other program by name
   other: { icon: KeyRound, mono: true },
 };
 /** How long a taken-back row takes to fade out before it leaves. */
@@ -69,7 +71,7 @@ function Sentence({ text, code, full }: { text: string; code?: string; full?: st
 }
 
 /**
- * S6 (v0.1.64): "Remembered answers", the last group of Settings › What Arslan may do. Every "Always" (apps) and every
+ * S6 (v0.1.64): "Remembered answers", a row of Settings › Permissions that unfolds. Every "Always" (apps) and every
  * "In this conversation" yes, by conversation, newest first, a sub-session's under its commander, each taken back with
  * one click and no confirm: the worst a take-back does is ask once more. It replaced the old terminal-rules list and the
  * outside-the-sandbox list. Nothing is added here. S4b's allowed folders add their own section below "In this
@@ -88,6 +90,9 @@ export default function RememberedAnswers({ titles = {}, onOpenConversation, onL
   const [grants, setGrants] = useState<Listed<RememberedGrant>>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const alive = useRef(true);
+  const elementId = SECTION_ANCHORS.remembered.elementId;
+  const [open, setOpen] = useState(useContext(OpenedAt) === elementId);
+  const searching = useContext(Searching);
 
   useEffect(() => {
     alive.current = true;
@@ -136,7 +141,7 @@ export default function RememberedAnswers({ titles = {}, onOpenConversation, onL
     return (
       <li key={key} data-testid="remembered-row" data-what={opts.what} data-state={state ?? 'shown'}
         className={`flex flex-col gap-1 border-l-2 py-2 pl-3 transition-opacity duration-200 sm:flex-row sm:items-start sm:gap-4 ${
-          opts.wide ? 'border-warning' : 'border-transparent'} ${state === 'leaving' ? 'opacity-0' : 'opacity-100'}`}>
+          opts.wide ? 'border-danger' : 'border-transparent'} ${state === 'leaving' ? 'opacity-0' : 'opacity-100'}`}>
         <div className="flex min-w-0 flex-1 items-start gap-2">
           <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
           <div className="min-w-0">
@@ -150,7 +155,7 @@ export default function RememberedAnswers({ titles = {}, onOpenConversation, onL
         </div>
         <button type="button" data-testid="remembered-revoke" disabled={state === 'busy' || state === 'leaving'}
           onClick={() => void revoke(opts.type, opts.id)}
-          className="ml-5 shrink-0 self-start rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-40 sm:ml-0">
+          className="set-quiet ml-5 shrink-0 self-start text-[13px] sm:ml-0">
           {t('remembered.revoke')}
         </button>
       </li>
@@ -217,39 +222,42 @@ export default function RememberedAnswers({ titles = {}, onOpenConversation, onL
   const nothing = Array.isArray(rules) && Array.isArray(grants) && rules.length === 0 && grants.length === 0;
   const neither = rules === 'failed' && grants === 'failed';
 
+  const count = (Array.isArray(rules) ? rules.length : 0) + (Array.isArray(grants) ? grants.length : 0);
   return (
-    <div data-testid="remembered-answers" className="flex flex-col gap-4">
-      <p className="text-[12px] leading-snug text-muted-foreground">{t('remembered.desc')}</p>
-      <p data-testid="remembered-never" className="flex items-start gap-2 rounded-lg bg-fill px-3 py-2 text-[12px] leading-snug text-muted-foreground">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />{t('remembered.never')}
-      </p>
-      {neither ? failed : nothing ? <p data-testid="remembered-empty" className="text-[12px] text-subtle-foreground">{t('remembered.empty')}</p> : <>
-        {rules !== null && section(t('remembered.always'), 'remembered-always', rules === 'failed' ? failed
-          : rules.length ? <ul className="flex flex-col">{rules.map(ruleRow)}</ul> : empty)}
-        {grants !== null && section(t('remembered.conversation'), 'remembered-conversation', grants === 'failed' ? failed
-          : blocks.length ? blocks.map((b) => (
-            <div key={b.id} data-testid="remembered-block" className="flex flex-col rounded-lg border border-border/60 px-3 py-2">
-              <div className="flex items-center gap-3">
-                <span data-testid="remembered-block-title" className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground"
-                  title={isolate(b.title || t('remembered.untitled'))}><Escaped text={b.title || t('remembered.untitled')} /></span>
-                {onOpenConversation && <button type="button" data-testid="remembered-open" onClick={() => onOpenConversation(b.id)}
-                  className="shrink-0 text-[12px] text-primary-text hover:underline">{t('remembered.open')}</button>}
-                <button type="button" data-testid="remembered-revoke-all"
-                  onClick={() => { for (const g of blockGrants(b)) void revoke('grant', g.id); }}
-                  className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground">{t('remembered.revokeAll')}</button>
-              </div>
-              {b.own.length > 0 && <ul className="flex flex-col">{b.own.map(grantRow)}</ul>}
-              {[...b.subs.entries()].map(([sub, list]) => (
-                <div key={sub} data-testid="remembered-sub" className="ml-4 mt-1 flex flex-col">
-                  <span className="truncate text-[12px] text-muted-foreground">
-                    {t('remembered.subSession', { title: titles[sub] || list[0].title || t('remembered.untitled') })}</span>
-                  <ul className="flex flex-col">{list.map(grantRow)}</ul>
+    <SettingRow id={elementId} testId="settings-remembered" name={t('remembered.title')} short={t('settingsPage.remembered')}
+      full={<><p>{t('remembered.desc')}</p><p data-testid="remembered-never">{t('remembered.never')}</p></>}
+      belowOpen={open || searching}
+      below={<div data-testid="remembered-answers" className="set-list !max-h-[380px] flex flex-col gap-3 pr-1">
+        {neither ? failed : nothing ? <p data-testid="remembered-empty" className="text-[12px] text-muted-foreground">{t('remembered.empty')}</p> : <>
+          {rules !== null && section(t('remembered.always'), 'remembered-always', rules === 'failed' ? failed
+            : rules.length ? <ul className="flex flex-col">{rules.map(ruleRow)}</ul> : empty)}
+          {grants !== null && section(t('remembered.conversation'), 'remembered-conversation', grants === 'failed' ? failed
+            : blocks.length ? blocks.map((b) => (
+              <div key={b.id} data-testid="remembered-block" className="flex flex-col pt-1">
+                <div className="flex items-center gap-3">
+                  <span data-testid="remembered-block-title" className="min-w-0 flex-1 truncate text-[13px] text-foreground"
+                    title={isolate(b.title || t('remembered.untitled'))}><Escaped text={b.title || t('remembered.untitled')} /></span>
+                  {onOpenConversation && <button type="button" data-testid="remembered-open" onClick={() => onOpenConversation(b.id)}
+                    className="set-quiet shrink-0 text-[12px]">{t('remembered.open')}</button>}
+                  <button type="button" data-testid="remembered-revoke-all"
+                    onClick={() => { for (const g of blockGrants(b)) void revoke('grant', g.id); }}
+                    className="set-quiet shrink-0 text-[12px]">{t('remembered.revokeAll')}</button>
                 </div>
-              ))}
-            </div>
-          )) : empty)}
-        {/* S4b: its allowed folders get their own section here, below "In this conversation". */}
-      </>}
-    </div>
+                {b.own.length > 0 && <ul className="flex flex-col">{b.own.map(grantRow)}</ul>}
+                {[...b.subs.entries()].map(([sub, list]) => (
+                  <div key={sub} data-testid="remembered-sub" className="ml-4 mt-1 flex flex-col">
+                    <span className="truncate text-[12px] text-muted-foreground">
+                      {t('remembered.subSession', { title: titles[sub] || list[0].title || t('remembered.untitled') })}</span>
+                    <ul className="flex flex-col">{list.map(grantRow)}</ul>
+                  </div>
+                ))}
+              </div>
+            )) : empty)}
+          {/* S4b: its allowed folders get their own section here, below "In this conversation". */}
+        </>}
+      </div>}>
+      {loaded && <ValueButton open={open} onToggle={() => setOpen((v) => !v)} testId="remembered-toggle" label={t('remembered.title')}>
+        {neither ? t('settingsPage.unread') : count ? t('settingsPage.answers', { count }) : t('settingsPage.none')}</ValueButton>}
+    </SettingRow>
   );
 }

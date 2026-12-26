@@ -62,7 +62,6 @@ describe("goal drafting chip", () => {
       expect(String(messages.goal.drafting ?? "").trim()).toBeTruthy();
       expect(String(messages.goal.cancelDraft ?? "").trim()).toBeTruthy();
     }
-    const zh = locales.find((m) => m.goal.setting === "目标模式")!;
-    expect(zh.goal.drafting).toBe("正在起草检查…");
+    expect(jobMessages.zh.goal.drafting).toBe("正在起草检查…");
   });
 });

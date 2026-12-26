@@ -12,7 +12,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, Eye, EyeOff, Copy, Check } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { api } from "../../api/client";
 
 export default function McpTokenControl() {
@@ -49,47 +49,20 @@ export default function McpTokenControl() {
   };
 
   return (
-    <div className="space-y-2">
-      <button
-        type="button"
-        data-testid="mcp-token-generate"
-        onClick={generate}
-        disabled={busy}
-        className="flex items-center gap-1.5 px-3 py-2 text-[11px] font-mono font-bold text-muted-foreground hover:text-primary-text border border-border hover:border-primary/50 rounded-lg transition-colors disabled:opacity-50"
-      >
-        <RefreshCw className={`w-3.5 h-3.5 ${busy ? "animate-spin" : ""}`} />
-        {busy ? t("settings.mcpToken.generating") : t("settings.mcpToken.generate")}
-      </button>
-      {token && (
-        <div className="relative">
-          <input
-            data-testid="mcp-token-value"
-            type={reveal ? "text" : "password"}
-            readOnly
-            value={token}
-            className="w-full bg-surface border border-border-strong rounded-xl px-4 py-3 text-xs text-foreground focus:outline-none pr-20 font-mono select-all"
-          />
-          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setReveal((r) => !r)}
-              className="p-1.5 text-subtle-foreground hover:text-foreground transition-colors"
-              title={reveal ? t("settings.accessToken.hide") : t("settings.accessToken.reveal")}
-            >
-              {reveal ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-            <button
-              type="button"
-              data-testid="mcp-token-copy"
-              onClick={copy}
-              className="flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold text-primary-text hover:bg-primary/10 rounded-md transition-colors"
-            >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            </button>
-          </div>
+    <div className="flex flex-col items-start gap-2">
+      <button type="button" data-testid="mcp-token-generate" onClick={generate} disabled={busy} className="set-value">
+        {busy ? t("settings.mcpToken.generating") : t("settings.mcpToken.generate")}</button>
+      {token && <div className="flex w-full gap-2">
+        <div className="relative min-w-0 flex-1">
+          <input data-testid="mcp-token-value" type={reveal ? "text" : "password"} readOnly value={token} className="set-value set-wide select-all !pr-9 font-mono" />
+          <button type="button" onClick={() => setReveal((r) => !r)} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            title={reveal ? t("settings.accessToken.hide") : t("settings.accessToken.reveal")}>
+            {reveal ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>
         </div>
-      )}
-      {error && <span className="text-[11px] text-danger">{t("settings.mcpToken.generateError")}</span>}
+        <button type="button" data-testid="mcp-token-copy" onClick={copy} className="set-value shrink-0">
+          {copied ? t("settings.accessToken.copied") : t("settings.accessToken.copy")}</button>
+      </div>}
+      {error && <span className="text-[12px] text-danger">{t("settings.mcpToken.generateError")}</span>}
     </div>
   );
 }

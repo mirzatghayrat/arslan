@@ -1,166 +1,160 @@
-import React, { useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  Cpu, Search, Palette, KeyRound, Database, Bot, Sliders, Monitor, Circle, ArrowLeft, BellRing, Smartphone,
-  SlidersHorizontal, Hand, Globe, Info,
-  type LucideIcon,
-} from 'lucide-react';
-import {
-  SETTINGS_SECTIONS,
-  sectionsByGroup,
-  type SettingsSectionId,
-  type SettingsSectionMeta,
-} from './sectionRegistry';
-
-/** Explicit icon map (avoids a heavy `import * as Icons` namespace import). */
-const ICONS: Record<string, LucideIcon> = {
-  Cpu, Search, Palette, KeyRound, Database, Bot, Sliders, Monitor, BellRing, Smartphone,
-  SlidersHorizontal, Hand, Globe, Info,
-};
+import { ArrowLeft } from 'lucide-react';
+import { SETTINGS_SECTIONS, type SettingsSectionId } from './sectionRegistry';
+import { OpenedAt, Searching } from './Row';
+import { OLD_NAMES } from './oldNames';
 
 interface SettingsShellProps {
+  /** The section on screen: a tab's click brings it to the top, scrolling the page tells which it is. */
   activeSection: SettingsSectionId;
   onSectionChange: (id: SettingsSectionId) => void;
   onBack?: () => void;
-  /** Section id → rendered card(s). */
-  children: Partial<Record<SettingsSectionId, React.ReactNode>>;
+  /** Section id → its rows. */
+  children: Partial<Record<SettingsSectionId, ReactNode>>;
+  /** Saving, saved, not saved. */
+  status?: ReactNode;
+  /** The page's last line. */
+  foot?: ReactNode;
 }
 
+/** What a row says, its folded explanation and the choices of a closed menu (`data-words`) with it. */
+const words = (row: HTMLElement) => [row.textContent, ...Array.from(row.querySelectorAll<HTMLElement>('[data-words]'), (e) => e.dataset.words)]
+  .join(' ').toLowerCase();
+const sectionId = (id: SettingsSectionId) => `settings-section-${id}`;
+
 /**
- * Settings shell: a grouped left side-nav beside the active section.
+ * Settings (the mock the owner agreed to on 2026-12-26): a search field, six tabs, and one page with every setting on it.
  *
- * Three changes from the flat eight-tab version, all the same idea — the
- * crowding was never the count, it was that everything sat at one level:
- *
- *  - GROUPS. Connection / Personal / System. Seven entries under three
- *    headings is read by heading; eight peers are read one by one.
- *  - SEARCH, over the registry rather than a second hand-kept index. A search
- *    list maintained apart from the nav goes stale the first time a section is
- *    added, and it goes stale silently.
- *  - NO PLACEHOLDERS. `scheduled` and `usage` rendered a "coming soon" card
- *    that pointed at Diagnostics. A nav entry whose only function is to say it
- *    does nothing is worse than not being there; the pointer now sits inside
- *    Automation, next to the settings it relates to.
- *
- * 0.1.46 layout: the shell FILLS the window and never scrolls as a whole. The
- * left nav is compact (small type, tight rows) so every entry fits on one
- * screen, and the right pane scrolls by itself. Before this the screen was one
- * scrolling column: the nav scrolled away with the content and the last System
- * entries sat below the fold.
- *
- * On narrow viewports the nav collapses to a horizontal scrollable chip row —
- * one responsive <nav> (flex-row → md:flex-col) so there is exactly one button
- * per section and no duplicated DOM.
+ * The search reads the rows that are in the page (`data-setting`: name, short line, whole explanation, choices), not a
+ * list of its own that could go stale. A row that does not match is only marked (`data-miss`), so what is typed in a
+ * field survives a search.
  */
-export default function SettingsShell({
-  activeSection,
-  onSectionChange,
-  onBack,
-  children,
-}: SettingsShellProps) {
+export default function SettingsShell({ activeSection, onSectionChange, onBack, children, status, foot }: SettingsShellProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
-
+  const [none, setNone] = useState(false);
+  const page = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
+  // The section kept at the top until the person scrolls: parts of the page above it draw themselves only once the
+  // server has answered, and would push it away.
+  const kept = useRef<SettingsSectionId | null>(activeSection);
   const q = query.trim().toLowerCase();
-  const matches = useMemo(() => {
-    if (!q) return null;
-    // Match the translated label, the hint, and the raw id — the id because a
-    // user who knows the app by its URLs or docs types "automation", and the
-    // translated label because everyone else does not.
-    return new Set(
-      SETTINGS_SECTIONS.filter((s) =>
-        s.id.includes(q) ||
-        t(s.labelKey).toLowerCase().includes(q) ||
-        (s.hintKey ? t(s.hintKey).toLowerCase().includes(q) : false),
-      ).map((s) => s.id),
-    );
+  // A link that opens at one row (OpenedAt) keeps that row in view, not the section's top.
+  const openedAt = useContext(OpenedAt);
+  if (openedAt) kept.current = null;
+
+  const bringUp = useCallback((id: SettingsSectionId, smooth: boolean) => {
+    const box = page.current;
+    const section = document.getElementById(sectionId(id));
+    if (!box || !section) return;
+    const top = id === SETTINGS_SECTIONS[0].id ? 0 : section.offsetTop;
+    if (smooth && box.scrollTo && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) box.scrollTo({ top, behavior: 'smooth' });
+    else box.scrollTop = top;
+  }, []);
+
+  useLayoutEffect(() => { bringUp(activeSection, false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!column.current || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => { if (kept.current) bringUp(kept.current, false); });
+    watch.observe(column.current);
+    return () => watch.disconnect();
+  }, [bringUp]);
+
+  // The search: marks what does not match, again whenever rows come or go while something is typed.
+  useLayoutEffect(() => {
+    const root = column.current;
+    if (!root) return;
+    const wasCalled = new Set(q ? Object.entries(OLD_NAMES).filter(([, was]) => t(`settingsPage.was_${was}`).toLowerCase().includes(q))
+      .map(([name]) => t(name)) : []);
+    const mark = () => {
+      let found = 0;
+      for (const section of root.querySelectorAll<HTMLElement>('[data-section]')) {
+        const name = section.querySelector('h2')?.textContent ?? '';
+        const whole = !q || name.toLowerCase().includes(q) || wasCalled.has(name);
+        let here = 0;
+        for (const row of section.querySelectorAll<HTMLElement>('[data-setting]')) {
+          const hit = whole || words(row).includes(q) || wasCalled.has(row.querySelector('h4')?.textContent ?? '');
+          row.toggleAttribute('data-miss', !hit);
+          if (hit) here += 1;
+        }
+        section.toggleAttribute('data-miss', !whole && here === 0);
+        found += here;
+      }
+      setNone(Boolean(q) && found === 0);
+    };
+    mark();
+    if (!q || typeof MutationObserver === 'undefined') return;
+    const watch = new MutationObserver(mark);
+    watch.observe(root, { childList: true, subtree: true });
+    return () => watch.disconnect();
   }, [q, t]);
 
-  const groups = sectionsByGroup()
-    .map((g) => ({ ...g, sections: g.sections.filter((s) => !matches || matches.has(s.id)) }))
-    .filter((g) => g.sections.length > 0);
-
-  const navButton = (s: SettingsSectionMeta) => {
-    const active = s.id === activeSection;
-    const Icon = ICONS[s.icon] ?? Circle;
-    return (
-      <button
-        key={s.id}
-        type="button"
-        data-testid={`settings-nav-${s.id}`}
-        aria-current={active ? 'page' : undefined}
-        onClick={() => onSectionChange(s.id)}
-        className={[
-          'relative flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left shrink-0',
-          'whitespace-nowrap md:whitespace-normal transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20',
-          // 0.1.55: the active entry is a raised neutral row, not the brand orange.
-          active
-            ? 'bg-surface text-foreground font-semibold border border-border shadow-sm'
-            : 'text-muted-foreground hover:text-foreground hover:bg-surface/60 border border-transparent',
-        ].join(' ')}
-      >
-        <Icon className="w-3.5 h-3.5 shrink-0" />
-        <span className="flex min-w-0 flex-col leading-tight md:break-words">
-          <span className="text-[13px] font-sans">{t(s.labelKey)}</span>
-        </span>
-      </button>
-    );
+  const release = () => { kept.current = null; };
+  const onScroll = () => {
+    const box = page.current;
+    if (!box || q || kept.current) return;
+    let here = SETTINGS_SECTIONS[0].id;
+    for (const s of SETTINGS_SECTIONS) {
+      const el = document.getElementById(sectionId(s.id));
+      if (el && el.offsetTop <= box.scrollTop + 60) here = s.id;
+    }
+    if (here !== activeSection) onSectionChange(here);
+  };
+  const open = (id: SettingsSectionId) => {
+    setQuery('');
+    kept.current = id;
+    onSectionChange(id);
+    // After a search the page is drawn whole again first.
+    if (q) requestAnimationFrame(() => bringUp(id, false)); else bringUp(id, true);
   };
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
-      <aside data-testid="settings-sidebar" className="w-full md:w-52 lg:w-56 md:shrink-0 md:overflow-y-auto overscroll-contain bg-sidebar/60 border-b md:border-b-0 md:border-r border-border px-2.5 py-3 flex flex-col">
-        <label className="sr-only" htmlFor="settings-search">{t('settings.searchPlaceholder')}</label>
-        <div className="flex items-center gap-2 bg-surface border border-border rounded-md px-2.5 py-1.5 mb-2 focus-within:border-primary/50">
-          <Search className="w-3.5 h-3.5 text-subtle-foreground shrink-0" aria-hidden />
-          <input
-            id="settings-search"
-            data-testid="settings-search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t('settings.searchPlaceholder')}
-            className="w-full min-w-0 bg-transparent text-xs font-sans text-foreground placeholder-subtle-foreground focus:outline-none"
-          />
-        </div>
-
-        <nav
-          aria-label={t('settings.navRegion')}
-          className="flex flex-row md:flex-col gap-1 overflow-x-auto md:overflow-visible pb-2 md:pb-0"
-        >
-          {groups.map(({ group, sections }) => (
-            <React.Fragment key={group.id}>
-              {/* Group headings are hidden while filtering: with two of seven
-                  entries left, three headings are more chrome than content. */}
-              {!matches && group.id !== 'all' && (
-                <div className="hidden md:block px-2.5 pt-3 pb-1 text-[9.5px] font-sans font-medium uppercase tracking-[0.1em] text-muted-foreground">
-                  {t(group.labelKey)}
-                </div>
-              )}
-              {sections.map(navButton)}
-            </React.Fragment>
-          ))}
-          {matches && groups.length === 0 && (
-            <p data-testid="settings-search-empty"
-               className="px-3 py-2 text-[11px] font-sans text-subtle-foreground">
-              {t('settings.searchNoHits')}
-            </p>
-          )}
-        </nav>
-        <div className="mt-3 md:mt-auto pt-3">
-          {onBack && <button type="button" data-testid="settings-back" onClick={onBack} className="mb-2 flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[12.5px] text-muted-foreground hover:text-foreground hover:bg-surface/60">
-            <ArrowLeft className="w-3.5 h-3.5" />{t('settings.backToWorkspace')}
+    <Searching.Provider value={Boolean(q)}>
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="mx-auto w-full max-w-[700px] shrink-0 px-[30px] pb-3 pt-7">
+          {onBack && <button type="button" data-testid="settings-back" onClick={onBack}
+            className="mb-3 flex items-center gap-2 text-[13px] text-muted-foreground hover:text-foreground min-[1080px]:absolute min-[1080px]:left-5 min-[1080px]:top-[33px] min-[1080px]:mb-0">
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden />{t('settings.backToWorkspace')}
           </button>}
-          {/* 0.1.55: the version card lives on About now, not twice on screen. */}
+          <input id="settings-search" data-testid="settings-search" value={query} autoComplete="off" spellCheck={false}
+            aria-label={t('settings.searchPlaceholder')} placeholder={t('settings.searchPlaceholder')}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery(''); } }}
+            className="block w-full bg-transparent pb-3 pt-0.5 text-[20px] font-semibold text-foreground placeholder:text-border-strong focus:outline-none" />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <nav aria-label={t('settings.navRegion')} className="-ml-[11px] flex flex-wrap gap-0.5">
+              {SETTINGS_SECTIONS.map((s) => {
+                const active = !q && s.id === activeSection;
+                return <button key={s.id} type="button" data-testid={`settings-nav-${s.id}`} aria-current={active ? 'page' : undefined}
+                  onClick={() => open(s.id)}
+                  className={`rounded-[9px] px-[11px] py-[5px] text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20 ${
+                    active ? 'bg-fill text-foreground [box-shadow:var(--set-in)]' : 'text-muted-foreground hover:text-foreground'}`}>
+                  {t(s.labelKey)}</button>;
+              })}
+            </nav>
+            <div className="ml-auto flex items-center gap-1.5 text-[12px] text-muted-foreground">{status}</div>
+          </div>
         </div>
-      </aside>
 
-      {/* The one scrolling region. `key` restarts the short slide-in when the
-          section changes, so switching reads as the pane changing, not the page. */}
-      <div data-testid="settings-content" className="min-h-0 w-full flex-1 min-w-0 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 lg:px-8">
-        <div key={activeSection} className="settings-pane-in mx-auto w-full max-w-3xl space-y-6">
-          {children[activeSection]}
+        {/* The one scrolling region. */}
+        <div ref={page} data-testid="settings-content" onScroll={onScroll} onWheel={release} onTouchMove={release} onPointerDown={release} onKeyDown={release}
+          className="relative min-h-0 w-full flex-1 overflow-y-auto overscroll-contain">
+          <div ref={column} className="set-page mx-auto w-full max-w-[700px] px-[30px]">
+            {SETTINGS_SECTIONS.map((s, i) => children[s.id] && (
+              <section key={s.id} id={sectionId(s.id)} data-section="" data-testid={`settings-${s.id}`} aria-labelledby={`${sectionId(s.id)}-name`}
+                className="set-section" style={i === 0 ? { paddingTop: 12 } : undefined}>
+                <h2 id={`${sectionId(s.id)}-name`}>{t(s.labelKey)}</h2>
+                {children[s.id]}
+              </section>
+            ))}
+            {none && <p role="status" data-testid="settings-search-empty" className="py-[30px] text-[13px] text-muted-foreground">{t('settings.searchNoHits')}</p>}
+            {!q && foot}
+          </div>
+          {/* Room under the last section, so its tab can bring it to the top too. */}
+          {!q && <div aria-hidden className="h-[46vh]" />}
         </div>
       </div>
-    </div>
+    </Searching.Provider>
   );
 }

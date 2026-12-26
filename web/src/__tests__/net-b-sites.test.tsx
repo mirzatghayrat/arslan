@@ -56,6 +56,16 @@ describe("Settings > Sandbox > Sites", () => {
       [expect.stringContaining("proxy.golang.org"), "sandboxNet.siteRelay"]]);
   });
 
+  it("says on the row that any other site asks once, and which ports count right above the field", async () => {
+    serve(["example.com"]);
+    render(<SandboxNetworkPanel systemCertificates={false} />);
+    const row = await screen.findByTestId("allowed-sites");
+    expect(screen.getByText("settingsPage.sitesElse").closest("[hidden]")).toBeNull();
+    const ports = screen.getByText("settingsPage.sitesPorts");
+    expect(row).toContainElement(ports);
+    expect(ports.nextElementSibling).toContainElement(screen.getByTestId("allowed-site-input"));
+  });
+
   it("shows no remembered sites when there are none or the rules can't be read", async () => {
     serve(["example.com"]);
     render(<SandboxNetworkPanel systemCertificates={false} />);

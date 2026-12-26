@@ -14,14 +14,15 @@
  * Degrades gracefully: any failed call just leaves the section quiet.
  */
 
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyRound, ShieldCheck, Copy, Check, RefreshCw, Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { api } from "../api/client";
 import { useAuthStore } from "../stores/authStore";
 import type { BackendStatus } from "../hooks/useBackendStatus";
 import McpTokenControl from './settings/McpTokenControl';
 import { confirmSheet } from "./kit";
+import { SettingRow, Switch } from "./settings/Row";
 
 interface AccessTokenSettingsProps {
   /** Inbound MCP server — moved here from Advanced. It belongs beside the
@@ -109,141 +110,43 @@ export default function AccessTokenSettings({
     setPasteValue("");
   };
 
-  const cardHeader = (
-    <div className="flex items-center gap-2 pb-4 border-b border-border/50 select-none">
-      <KeyRound className="w-4.5 h-4.5 text-primary-text" />
-      <h3 className="text-xs font-semibold font-mono uppercase tracking-widest text-foreground leading-none">
-        {t("settings.accessToken.section")}
-      </h3>
-    </div>
-  );
-
-  return (
-    <div className="bg-surface/60 border border-border rounded-2xl p-6 space-y-5" data-testid="access-token-section">
-      {cardHeader}
-
-      {!loaded ? (
-        <p className="text-[11px] text-subtle-foreground font-mono">{t("settings.accessToken.checking")}</p>
-      ) : !required ? (
-        // Dev + localhost: no token needed. A quiet reassurance, not a nag.
-        <div className="flex items-center gap-2.5 text-[11px] font-mono text-muted-foreground">
-          <ShieldCheck className="w-4 h-4 text-success shrink-0" />
-          <span>{t("settings.accessToken.notRequired")}</span>
+  const have = loaded && required && Boolean(shownToken);
+  return <>
+    <SettingRow name={t('settings.labelMcpServer')} short={t('settingsPage.inbound')} full={t('settings.mcpServerDesc')} changed={mcpServerEnabled}
+      below={/* The token guards THAT endpoint: offering to mint one while it is off asks about something that is not running. */
+        mcpServerEnabled && <McpTokenControl />}>
+      <Switch id="settings-mcp-server-toggle" label={t('settings.labelMcpServer')} checked={mcpServerEnabled} onChange={onMcpServerChange} />
+    </SettingRow>
+    <SettingRow testId="access-token-section" name={t("settings.accessToken.section")}
+      short={!loaded ? t("settings.accessToken.checking") : !required ? t("settings.accessToken.notRequired") : undefined}
+      full={have ? t("settings.accessToken.shownHint") : undefined}
+      needed={loaded && required && !shownToken}
+      below={have ? <div className="flex flex-col gap-2">
+        <div className="relative">
+          <input data-testid="access-token-value" type={reveal ? "text" : "password"} readOnly value={shownToken ?? ""}
+            aria-label={t("settings.accessToken.yourToken")} className="set-value set-wide select-all !pr-9 font-mono" />
+          <button type="button" onClick={() => setReveal((r) => !r)} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            title={reveal ? t("settings.accessToken.hide") : t("settings.accessToken.reveal")}>
+            {reveal ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>
         </div>
-      ) : shownToken ? (
-        // We have a token to show (localhost bootstrap or already stored).
-        <div className="space-y-3">
-          <label className="block text-[10.5px] font-mono font-medium text-muted-foreground uppercase tracking-wide">
-            {t("settings.accessToken.yourToken")}
-          </label>
-          <div className="relative">
-            <input
-              data-testid="access-token-value"
-              type={reveal ? "text" : "password"}
-              readOnly
-              value={shownToken}
-              className="w-full bg-surface border border-border-strong rounded-xl px-4 py-3 text-xs text-foreground focus:outline-none pr-20 font-mono select-all"
-            />
-            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setReveal((r) => !r)}
-                className="p-1.5 text-subtle-foreground hover:text-foreground transition-colors"
-                title={reveal ? t("settings.accessToken.hide") : t("settings.accessToken.reveal")}
-              >
-                {reveal ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-              <button
-                type="button"
-                data-testid="access-token-copy"
-                onClick={handleCopy}
-                className="flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold text-primary-text hover:bg-primary/10 rounded-md transition-colors"
-              >
-                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? t("settings.accessToken.copied") : t("settings.accessToken.copy")}
-              </button>
-            </div>
-          </div>
-          <p className="text-[10px] text-subtle-foreground font-sans leading-relaxed">
-            {t("settings.accessToken.shownHint")}
-          </p>
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              data-testid="access-token-reset"
-              onClick={handleReset}
-              disabled={resetting || offline}
-              className="flex items-center gap-1.5 px-3 py-2 text-[11px] font-mono font-bold text-muted-foreground hover:text-primary-text border border-border hover:border-primary/50 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${resetting ? "animate-spin" : ""}`} />
-              {resetting ? t("settings.accessToken.resetting") : t("settings.accessToken.reset")}
-            </button>
-            {resetError && (
-              <span className="text-[10px] font-mono text-danger">{t("settings.accessToken.resetError")}</span>
-            )}
-          </div>
+        {resetError && <p role="alert" className="text-[12px] text-danger">{t("settings.accessToken.resetError")}</p>}
+      </div> : loaded && required && <div className="flex flex-col gap-2">
+        {/* Required, and there is none: it has to be pasted. */}
+        <div className="flex gap-2">
+          <input id="access-token-paste" data-testid="access-token-paste" type="password" value={pasteValue} aria-label={t("settings.accessToken.pasteLabel")}
+            onChange={(e) => setPasteValue(e.target.value)} placeholder={t("settings.accessToken.placeholder")} className="set-value set-wide"
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSavePaste(); } }} />
+          <button type="button" data-testid="access-token-save" onClick={handleSavePaste} disabled={!pasteValue.trim()} className="set-value shrink-0">
+            {t("settings.accessToken.save")}</button>
         </div>
-      ) : (
-        // Required but we have nothing — prompt the operator to paste it.
-        <div className="space-y-3">
-          <label
-            htmlFor="access-token-paste"
-            className="block text-[10.5px] font-mono font-medium text-muted-foreground uppercase tracking-wide"
-          >
-            {t("settings.accessToken.pasteLabel")}
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              id="access-token-paste"
-              data-testid="access-token-paste"
-              type="password"
-              value={pasteValue}
-              onChange={(e) => setPasteValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  handleSavePaste();
-                }
-              }}
-              placeholder={t("settings.accessToken.placeholder")}
-              className="flex-1 bg-surface border border-border-strong focus:border-primary focus:ring-1 focus:ring-ring rounded-xl px-4 py-3 text-xs text-foreground placeholder-subtle-foreground focus:outline-none transition-all font-mono"
-            />
-            <button
-              type="button"
-              data-testid="access-token-save"
-              onClick={handleSavePaste}
-              disabled={!pasteValue.trim()}
-              className="shrink-0 px-4 py-3 bg-primary hover:bg-primary-hover text-primary-foreground text-xs font-bold font-sans uppercase rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-primary/10"
-            >
-              {t("settings.accessToken.save")}
-            </button>
-          </div>
-          <p className="text-[10px] text-subtle-foreground font-sans leading-relaxed">
-            {t("settings.accessToken.requiredHint")}
-          </p>
-        </div>
-      )}
-
-      {/* ── Inbound MCP server (relocated from Advanced) ─────────────────── */}
-      <div className="mt-6 pt-6 border-t border-border/40 flex items-center justify-between gap-4">
-        <div>
-          <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelMcpServer')}</h4>
-          <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
-            {t('settings.mcpServerDesc')}
-          </p>
-        </div>
-        <input
-          id="settings-mcp-server-toggle"
-          type="checkbox"
-          checked={mcpServerEnabled}
-          onChange={(e) => onMcpServerChange?.(e.target.checked)}
-          className="w-4 h-4 shrink-0 text-primary-text bg-background border-border rounded focus:ring-0 select-none cursor-pointer"
-        />
-      </div>
-      {/* Only when the inbound server is ON. The token exists to guard THAT
-          endpoint, so offering to mint one while the endpoint is off asks the
-          user to make a decision about something that is not running. */}
-      {mcpServerEnabled && <div className="mt-4"><McpTokenControl /></div>}
-    </div>
-  );
+        <p className="text-[12px] text-muted-foreground">{t("settings.accessToken.requiredHint")}</p>
+      </div>}>
+      {have && <>
+        <button type="button" data-testid="access-token-copy" onClick={handleCopy} className="set-value">
+          {copied ? t("settings.accessToken.copied") : t("settings.accessToken.copy")}</button>
+        <button type="button" data-testid="access-token-reset" onClick={handleReset} disabled={resetting || offline} className="set-value">
+          {resetting ? t("settings.accessToken.resetting") : t("settings.accessToken.reset")}</button>
+      </>}
+    </SettingRow>
+  </>;
 }
