@@ -490,7 +490,7 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
         except OSError as exc:      # #1190 (PR 2): a link or a file where its cache goes: refused, and it says so
             return {"ok": False, "exit_code": None, "stdout": "", "stderr": "", "cwd": str(cwd), "sandbox": "workspace",
                     "code": "cache_unusable", "error": f"not started: the commands cache isn't usable ({exc})"}
-        env.update(command_sandbox.tool_environment(cache))      # E16: uv's and pipx's tool folders
+        env.update(command_sandbox.tool_environment(cache))      # E16: uv's, pipx's and clang's folders
         env.update(command_sandbox.TELEMETRY_OFF)
         # SBX-6: online, the sandbox lets TCP out only to Arslan's local proxy, and the child is told to use
         # it (below, with its token); dev servers on loopback are reached directly. No proxy means the profile is offline.
@@ -588,6 +588,9 @@ async def _run(command: str, *, until_over: contextlib.ExitStack, cwd: Path, tim
         if run is not None and isinstance(result, dict):
             # beta.4 (item 7): the sites its proxy let it reach; none means its output came from this Mac alone
             result["net_reached"] = sorted(run.reached)
+            if not trust and (site := command_sandbox.maybe_certificate(
+                    result, run.reached - {host for host, _case in run.closed})):
+                result["note"] = f"{result.get('note') or ''} {command_sandbox.MAYBE_CERTIFICATE_NOTE.format(site=site)}".strip()
         return result
     finally:
         if pipe:

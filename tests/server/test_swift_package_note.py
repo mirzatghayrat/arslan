@@ -5,7 +5,8 @@ with the paths and the compiler's arguments shortened.
 """
 import pytest
 
-from server.orchestrator.recovery_hints import SANDBOX_SWIFT_PACKAGE_HINT, hint_for
+from server.orchestrator.recovery_hints import (SANDBOX_SWIFT_KEYCHAIN_HINT, SANDBOX_SWIFT_KEYCHAIN_OUTSIDE,
+                                                SANDBOX_SWIFT_PACKAGE_HINT, hint_for)
 
 CACHE = ("warning: /Users/x/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level "
          "cache features.\n")
@@ -76,3 +77,33 @@ def test_catting_a_file_that_holds_the_bare_line_gets_no_note():
     page = "error: permissionDenied\nSee the troubleshooting guide for details.\n"
     for result in (_ran(stdout=page, exit_code=0), _ran(page)):
         assert hint_for("run_command", result) != SANDBOX_SWIFT_PACKAGE_HINT
+
+
+# v0.1.69: the end of `swift package --disable-sandbox resolve` for a package with macros under the real sandbox (macOS
+# 27.2, Swift 6.4.4), shortened. With `--disable-keychain` such a package built there.
+KEYCHAIN = ("Fetched https://github.com/swiftlang/swift-syntax.git (0.15s)\n"
+            "Working copy of https://github.com/swiftlang/swift-syntax.git resolved at 601.0.1\n"
+            "error: Failed to find credentials for 'https://download.swift.org' in keychain: status -50\n")
+KEYCHAIN_NOTE = f"{SANDBOX_SWIFT_KEYCHAIN_HINT} {SANDBOX_SWIFT_KEYCHAIN_OUTSIDE}"
+
+
+def test_a_fetch_that_asked_the_keychain_gets_the_option_that_leaves_it_out():
+    for result in (_ran(KEYCHAIN), _ran(stdout=KEYCHAIN), _ran(stdout=KEYCHAIN, exit_code=0)):      # `2>&1 | tail`
+        assert hint_for("run_command", result) == KEYCHAIN_NOTE
+    assert "`--disable-keychain`" in SANDBOX_SWIFT_KEYCHAIN_HINT and "outside" not in SANDBOX_SWIFT_KEYCHAIN_HINT
+    assert SANDBOX_SWIFT_KEYCHAIN_OUTSIDE.startswith("Only if ")
+
+
+def test_a_build_stopped_by_both_is_told_both():
+    assert hint_for("run_command", _ran(KEYCHAIN + LINK)) == f"{SANDBOX_SWIFT_PACKAGE_HINT} {KEYCHAIN_NOTE}"
+    assert hint_for("run_command", _ran(KEYCHAIN, LINK)) == f"{SANDBOX_SWIFT_PACKAGE_HINT} {KEYCHAIN_NOTE}"
+
+
+@pytest.mark.parametrize("result", [
+    _ran(KEYCHAIN, sandbox="outside"), _ran(KEYCHAIN, sandbox="off"), {**_ran(KEYCHAIN), "read_only": True},
+    _ran("build.log:7:" + KEYCHAIN.splitlines()[-1] + "\n"),                     # a search that found the line
+    _ran("error: Failed to find credentials for 'https://packages.example' in netrc file\n"),
+    _ran("security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n"),
+    _ran(MANIFEST), _ran(LINK)])
+def test_nothing_else_gets_the_keychain_note(result):
+    assert SANDBOX_SWIFT_KEYCHAIN_HINT not in (hint_for("run_command", result) or "")

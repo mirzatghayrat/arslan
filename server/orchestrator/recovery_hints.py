@@ -124,6 +124,35 @@ _SANDBOX_SWIFT_PACKAGE = re.compile(
 SANDBOX_SWIFT_PACKAGE_HINT = (
     "Run it again here with `--disable-sandbox --build-system native` (also `swift test`, `swift run`). "
     "Outside this sandbox, leave out `--disable-sandbox`.")
+# v0.1.69: SwiftPM looks for a sign-in in the keychain before some downloads, also where none is needed (a package with
+# macros asks download.swift.org for a prebuilt swift-syntax), and the sandbox closes the keychain: SwiftPM then ends on
+# this line of its own. Its option for that is one of `swift build`, `test`, `run` and `package` alike (Swift 6.4.4's
+# help; of `package` itself, not of what follows it). As above: only that line, on either stream, at any exit code.
+_SANDBOX_SWIFT_KEYCHAIN = re.compile(r"^error: Failed to find credentials for '[^'\n]*' in keychain: status -?\d+$", re.M)
+SANDBOX_SWIFT_KEYCHAIN_HINT = (
+    "SwiftPM looked for a sign-in in the keychain, which the sandbox closes. Public packages need none: run it again "
+    "with `--disable-keychain` added right after `swift build`, `swift test`, `swift run` or `swift package`, and keep "
+    "its other options.")
+SANDBOX_SWIFT_KEYCHAIN_OUTSIDE = (
+    "Only if a private source needs a sign-in kept in the keychain, run it again with outside_sandbox: true and a short "
+    "why, which the user reads before deciding.")
+_SANDBOX_SWIFT = ((_SANDBOX_SWIFT_PACKAGE, SANDBOX_SWIFT_PACKAGE_HINT),
+                  (_SANDBOX_SWIFT_KEYCHAIN, f"{SANDBOX_SWIFT_KEYCHAIN_HINT} {SANDBOX_SWIFT_KEYCHAIN_OUTSIDE}"))
+
+
+# v0.1.69: asking macOS who the user is fails in the command sandbox (`sandbox_profile`: the account lookup is closed), in
+# words that name neither a refusal nor the sandbox: node's `os.userInfo()` and Python's `pwd.getpwuid()`, as printed
+# under the real sandbox on macOS 27.2. Only these lines, on either stream and at any exit code (`… 2>&1 | tail` exits
+# 0). Python's `getpwnam` isn't one: a name can really be missing.
+_SANDBOX_ACCOUNT_LOOKUP = re.compile(r"\buv_os_get_passwd returned ENOENT\b|^\s*syscall: 'uv_os_get_passwd'"
+                                     r"|^KeyError: ['\"]getpwuid\(\): uid not found: \d+['\"]", re.M)
+ACCOUNT_LOOKUP_HINT = (
+    "The sandbox closes macOS's account lookup, so asking it who the user is fails here (node's `os.userInfo()`, "
+    "Python's `pwd.getpwuid()`); the project isn't at fault. Stay in the sandbox if there is a way: HOME, USER and "
+    "LOGNAME are set, and many tools take the user or their own folder from a variable or an option. In your own code "
+    "use `os.homedir()` and `process.env.USER`, or `Path.home()` and `getpass.getuser()`.")
+ACCOUNT_LOOKUP_OUTSIDE = ("Only if the tool can't do without the lookup itself, run it again with outside_sandbox: true "
+                          "and a short why, which the user reads before deciding.")
 
 
 # An MCP result whose text says an image file was saved and that returned no picture (server/mcp/pictures.py), from a
@@ -144,12 +173,17 @@ MCP_OUTSIDE_ROOTS_HINT = (
 
 def hint_for(tool_key: str, result: dict) -> str | None:
     """A trusted recovery hint for a failed tool result (or an MCP result whose picture went to a file, or a Swift
-    package's build that a pipe hid the failure of), or None."""
+    package's build or fetch, or an account lookup, that a pipe hid the failure of), or None."""
     if tool_key.startswith("mcp_") and result.get("ok") and result.get("image_saved") is True:
         return MCP_IMAGE_SAVED_HINT
-    if result.get("sandbox") == "workspace" and not result.get("read_only") and any(
-            _SANDBOX_SWIFT_PACKAGE.search(str(result.get(stream) or "")) for stream in ("stderr", "stdout")):
-        return SANDBOX_SWIFT_PACKAGE_HINT
+    if result.get("sandbox") == "workspace" and not result.get("read_only"):
+        swift = [hint for pattern, hint in _SANDBOX_SWIFT
+                 if any(pattern.search(str(result.get(stream) or "")) for stream in ("stderr", "stdout"))]
+        if swift:
+            return " ".join(swift)
+    if result.get("sandbox") == "workspace" and any(
+            _SANDBOX_ACCOUNT_LOOKUP.search(str(result.get(stream) or "")) for stream in ("stderr", "stdout")):
+        return ACCOUNT_LOOKUP_HINT if result.get("read_only") else f"{ACCOUNT_LOOKUP_HINT} {ACCOUNT_LOOKUP_OUTSIDE}"
     if result.get("ok"):
         return None
     if tool_key.startswith("mcp_") and _MCP_OUTSIDE_ROOTS.search(str(result.get("error") or "")):

@@ -552,6 +552,11 @@ markers = 12
 cases = 15
 xfail = 0
 
+["server/test_everyday_install_hints_0169.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 ["server/test_extract_api.py"]
 markers = 1
 cases = 1

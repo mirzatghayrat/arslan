@@ -634,6 +634,31 @@ async def test_a_hosts_file_name_goes_through_the_proxy_and_is_framed_by_its_rec
     assert untrusted.from_the_web("run_command", {"command": "curl -s http://myapp.test/api"}, result) is True
 
 
+@pytest.mark.parametrize("why", ["nobody knows", "the setting is on", "the proxy closed it"])
+async def test_a_site_reached_and_then_not_connected_to_names_the_certificate_setting(execution_db, monkeypatch, tmp_path,
+                                                                                       origin, why):
+    """v0.1.69: as a possible cause, only while the user's setting is off and Arslan didn't close the connection itself."""
+    async def setting():
+        return why == "the setting is on"
+    monkeypatch.setattr(terminal_exec, "trust_service_allowed", setting)
+    if why == "the proxy closed it":
+        reached = net_policy.note_reached
+
+        def closed(run, host, *more):
+            reached(run, host, *more)
+            run.closed.append((host, next(iter(net_policy.UNREAD_CLOSED))))
+        monkeypatch.setattr(net_policy, "note_reached", closed)
+    (tmp_path / "build.py").write_text(
+        "import sys, urllib.request\n"
+        "urllib.request.urlopen('http://weather.example/', timeout=10)\n"
+        "sys.exit('There was an issue establishing a connection while requesting https://weather.example/css2')\n")
+    async with _online(monkeypatch, origin[0]), _turn():
+        result = await terminal_exec.run(f"'{sys.executable}' -I build.py", cwd=tmp_path, sandbox=True)
+    assert result["exit_code"] == 1 and result["net_reached"] == ["weather.example"], result
+    said = command_sandbox.MAYBE_CERTIFICATE_NOTE.format(site="weather.example")
+    assert (said in (result.get("note") or "")) is (why == "nobody knows"), result
+
+
 async def test_a_sandboxed_online_run_that_reached_nothing_records_none(execution_db, monkeypatch, tmp_path, origin):
     """It only read a local file: the proxy saw nothing, and its text names no way round the proxy, so it is tool
     output (#1299, choice B); one that names loopback is still web content."""
