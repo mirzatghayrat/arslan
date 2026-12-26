@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { SETTINGS_SECTIONS, type SettingsSectionId } from './sectionRegistry';
 import { OpenedAt, Searching } from './Row';
 import { OLD_NAMES } from './oldNames';
+import SectionGuard from './SectionGuard';
 
 interface SettingsShellProps {
   /** The section on screen: a tab's click brings it to the top, scrolling the page tells which it is. */
@@ -145,7 +146,7 @@ export default function SettingsShell({ activeSection, onSectionChange, onBack, 
               <section key={s.id} id={sectionId(s.id)} data-section="" data-testid={`settings-${s.id}`} aria-labelledby={`${sectionId(s.id)}-name`}
                 className="set-section" style={i === 0 ? { paddingTop: 12 } : undefined}>
                 <h2 id={`${sectionId(s.id)}-name`}>{t(s.labelKey)}</h2>
-                {children[s.id]}
+                <SectionGuard failed={t('settingsPage.sectionBroken')}>{children[s.id]}</SectionGuard>
               </section>
             ))}
             {none && <p role="status" data-testid="settings-search-empty" className="py-[30px] text-[13px] text-muted-foreground">{t('settings.searchNoHits')}</p>}

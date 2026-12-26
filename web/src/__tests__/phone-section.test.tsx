@@ -43,6 +43,13 @@ describe("Settings › iPhone", () => {
     await waitFor(() => expect(api.phoneStatus).toHaveBeenCalled());
   });
 
+  it("an answer without its lists is read as no phones, not as an error", async () => {
+    vi.spyOn(api, "phoneStatus").mockResolvedValue({} as PhoneStatus);
+    render(<PhoneSection pollMs={60_000} enabled />);
+    await waitFor(() => expect(api.phoneStatus).toHaveBeenCalled());
+    expect(await screen.findByTestId("phone-offline")).toBeInTheDocument();
+  });
+
   it("opens the App Store link in the default browser in the packaged app", async () => {
     vi.spyOn(api, "phoneStatus").mockResolvedValue(online());
     const invoke = vi.fn().mockResolvedValue(undefined);

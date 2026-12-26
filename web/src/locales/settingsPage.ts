@@ -2,6 +2,7 @@
 type Six = [en: string, zh: string, ja: string, es: string, de: string, fr: string];
 
 const TEXTS: Record<string, Six> = {
+  sectionBroken: ["This part could not be shown. Close Settings and open it again.", "这一部分没能显示出来。关掉设置再打开试试。", "この部分を表示できませんでした。設定を閉じて、もう一度開いてください。", "No se pudo mostrar esta parte. Cierra Ajustes y vuelve a abrirlo.", "Dieser Teil konnte nicht angezeigt werden. Schließe die Einstellungen und öffne sie erneut.", "Impossible d’afficher cette partie. Fermez les paramètres et rouvrez-les."],
   explain: ["Details", "说明", "説明", "Detalles", "Details", "Détails"],
   collapse: ["Hide", "收起", "閉じる", "Ocultar", "Ausblenden", "Masquer"],
   moreDefault_one: ["{{count}} more, at its default", "更多 {{count}} 项，是默认", "ほか {{count}} 件、既定のまま", "{{count}} más, sin cambios", "{{count}} weitere, Standard", "{{count}} de plus, par défaut"],

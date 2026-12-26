@@ -38,7 +38,7 @@ export default function PhoneSection({ pollMs = 3000, enabled = false, onEnabled
   const [accepted, setAccepted] = useState<{ request: PhoneRequest; at: number }[]>([]);
 
   const load = async () => {
-    try { setStatus(await api.phoneStatus()); } catch { setStatus(EMPTY); }
+    try { setStatus({ ...EMPTY, ...await api.phoneStatus() }); } catch { setStatus(EMPTY); }
   };
   useEffect(() => {
     void load();

@@ -66,6 +66,17 @@ describe("SettingsShell", () => {
     expect(screen.getByTestId("row-phone").compareDocumentPosition(screen.getByTestId("foot")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("a section that cannot be drawn says so in its place, and the other five stay usable", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const Broken = (): React.ReactNode => { throw new Error("made up"); };
+    render(<SettingsShell activeSection="general" onSectionChange={vi.fn()}>{{ ...CHILDREN, memory: <Broken /> }}</SettingsShell>);
+    expect(screen.getByRole("alert")).toHaveTextContent("settingsPage.sectionBroken");
+    expect(screen.getByTestId("settings-memory")).toContainElement(screen.getByRole("alert"));
+    expect(screen.getByRole("heading", { level: 2, name: "settings.navMemoryPrivacy" })).toBeInTheDocument();
+    for (const id of ["row-name", "row-provider", "row-read", "row-look", "row-phone"]) expect(shown(id)).toBe(true);
+    logged.mockRestore();
+  });
+
   it("marks the section on screen, and a tab's click asks for its section and brings it to the top", async () => {
     const onSectionChange = vi.fn();
     render(page({ onSectionChange }));
