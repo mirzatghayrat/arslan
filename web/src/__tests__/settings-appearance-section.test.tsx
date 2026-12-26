@@ -61,13 +61,10 @@ describe("AppearanceSection", () => {
     expect(props.onLanguageChange).toHaveBeenCalledWith("zh");
   });
 
-  it("renders the existing AppearanceSettings (palette + mode)", () => {
+  it("renders the existing AppearanceSettings (light, dark or as the Mac)", () => {
     setup();
-    // AppearanceSettings renders the palette label + a radiogroup of palettes.
-    expect(screen.getByText("settings.palette")).toBeInTheDocument();
-    // Two radiogroups now (palette + the three-way mode selector), so this
-    // must name the one it means.
-    expect(screen.getByRole("radiogroup", { name: "settings.palette" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "settings.mode" })).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: "settings.palette" })).toBeNull();
   });
 
   it("renders the display name input and persists edits to localStorage", () => {

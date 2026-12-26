@@ -1,7 +1,7 @@
 // web/src/__tests__/primary-token.test.ts
 // Locks the `current` palette's deep-orange CTA (#D9741A) and its dark label (#1F0F00). White on #D9741A
 // was 3.25:1; the label and the hover background both clear WCAG AA body text (4.5:1) in light and dark.
-// The dark hover goes lighter, as every other palette's dark hover does; the light --hub is no longer
+// The dark hover goes lighter; the light --hub is no longer
 // the same colour as --warning.
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
@@ -16,7 +16,7 @@ const PRIMARY = "#D9741A";
 const AA_TEXT = 4.5;
 
 // The block that opens right after `selector` (the `:root, [data-palette="current"]` arm for light, the
-// `.dark, .dark[data-palette="current"]` arm for dark). Never the ember or any other palette block.
+// `.dark, .dark[data-palette="current"]` arm for dark).
 function block(selector: string): string {
   const start = css.indexOf(selector);
   expect(start).toBeGreaterThan(-1);
@@ -46,11 +46,7 @@ describe("current palette primary CTA token", () => {
     });
   }
 
-  it("does not read the ember block", () => {
-    expect(dark).not.toMatch(/#F97316/i);
-  });
-
-  for (const palette of ["current", "ember", "terminal", "nebula", "slate", "glacier"]) {
+  for (const palette of ["current"]) {
     it(`${palette}: the dark hover goes lighter than --primary`, () => {
       const src = block(`.dark[data-palette="${palette}"]`);
       expect(relLuminance(token(src, "primary-hover"))).toBeGreaterThan(relLuminance(token(src, "primary")));

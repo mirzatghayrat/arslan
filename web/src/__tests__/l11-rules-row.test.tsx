@@ -124,7 +124,7 @@ describe("Settings → Advanced", () => {
   it("the switch shows the value and says when it changes", () => {
     const onChange = vi.fn();
     const props = {
-      telemetry: false, onTelemetryChange: vi.fn(), orchestratorShellEnabled: false, onOrchestratorShellChange: vi.fn(),
+      orchestratorShellEnabled: false, onOrchestratorShellChange: vi.fn(),
       defaultPermissionMode: "ask", onDefaultPermissionModeChange: vi.fn(), workspaceDir: "", onWorkspaceDirChange: vi.fn(),
       lanDiscoveryEnabled: false, onLanDiscoveryChange: vi.fn(), sshEnabled: false, onSshChange: vi.fn(),
       defaultReadEnabled: true, onDefaultReadChange: vi.fn(), voiceInputLocale: "", onVoiceInputLocaleChange: vi.fn(),

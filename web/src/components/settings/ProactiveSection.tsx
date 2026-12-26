@@ -66,7 +66,6 @@ export default function ProactiveSection({ only, bare = false }: { only?: Proact
             <input type="checkbox" data-testid={`proactive-source-${key}`} checked={Boolean(config[key])} onChange={(e) => void save({ [key]: e.target.checked } as Partial<ProactiveConfig>)}
               className="w-4 h-4 text-primary-text bg-background border-border rounded focus:ring-0" />{t(`proactive.settings.${label}`)}</label>)}
         </fieldset>
-        <p className="text-[11px] text-muted-foreground max-w-xl">{t('proactive.settings.diagnosisPointer')}</p>
     </>}
     {show('notify') && <div className="space-y-3 text-xs">
           {/* One unit that wraps as a whole: "Quiet hours  From [..]  To [..]" never splits mid-range. */}

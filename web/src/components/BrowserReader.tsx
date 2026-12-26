@@ -3,8 +3,14 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RefreshCw, Square } from "lu
 import { useTranslation } from "react-i18next";
 import { browserApi, type ReaderAction, type ReaderFrame, type ReaderSize } from "../api/browser";
 import { addressOrSearch } from "../lib/browserAddress";
+import DotMark from "./kit/DotMark";
 
 const button = "rounded-md border border-border p-2 hover:bg-surface disabled:opacity-40";
+/** What the server answers while its browser cannot start, and what the panel says then. */
+const CANNOT: Record<string, string> = { "browser.setup_required": "browser.setup_required", "browser.node_required": "browser.node_required",
+  "browser.macos_required": "browser.macos_required", "browser.stale_view": "dock.stale" };
+/** The two that the button under them puts right. */
+const MISSING = new Set(["browser.setup_required", "browser.setup_failed"]);
 /** What the server takes: the page's size, and how far one scroll goes. */
 const MIN = { width: 320, height: 240 }, LARGEST = 1600, FURTHEST = 3200;
 /** The panel has to rest this long at a new size before the page is drawn for it. */
@@ -37,6 +43,8 @@ export default function BrowserReader({ conversationId, taskId, onTitle, startUr
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const askedFor = useRef<ReaderAction | null>(null);      // the page asked for before the browser was there
   const session = useRef<string | null>(null);
   const generation = useRef(0);
   const alive = useRef(true);
@@ -133,7 +141,7 @@ export default function BrowserReader({ conversationId, taskId, onTitle, startUr
     // The remote page may have navigated before capture failed. Do not keep
     // presenting its previous screenshot/link controls as a current view.
     show(null); forget();
-    setError(code === "browser.setup_required" ? "dock.setupRequired" : code === "browser.stale_view" ? "dock.stale" : "dock.error");
+    setError(CANNOT[code ?? ""] ?? "dock.error");
     if (code === "browser.session_closed" || code === "browser.session_expired" || code === "browser.runtime_failed") session.current = null;
   }
 
@@ -155,8 +163,20 @@ export default function BrowserReader({ conversationId, taskId, onTitle, startUr
       }
     }
   }
+  /** The browser is downloaded once, by a click, and then the page that was asked for opens. */
+  async function install() {
+    if (installing) return;
+    setInstalling(true);
+    let ready = false;
+    try { ready = (await browserApi.setup()).ready; } catch { /* said below */ }
+    if (!alive.current) return;
+    setInstalling(false);
+    setError(ready ? null : "browser.setup_failed");
+    if (ready && askedFor.current) void act(askedFor.current);
+  }
   async function act(action: ReaderAction) {
     if (busy || loud.current) return;
+    if (action.action === "navigate") askedFor.current = action;
     loud.current = true;
     setBusy(true); setError(null);
     // A link belongs to the picture it was listed with. A scroll that ends first brings a new one: the same link is taken from there.
@@ -211,7 +231,13 @@ export default function BrowserReader({ conversationId, taskId, onTitle, startUr
       <button className={button} disabled={busy || !frame} onClick={() => void act({ action: "scroll", direction: 1 })} aria-label={t("dock.scrollDown")}><ArrowDown size={15} /></button>
       <button className={button} disabled={stopping || (!busy && !frame && !session.current)} onClick={() => void stop()} aria-label={t("dock.stop")}><Square size={15} /></button>
     </div>
-    {error && <p role="alert" className="px-3 pb-3 text-sm text-destructive">{t(error)}</p>}
+    {error && !MISSING.has(error) && <p role="alert" className="px-3 pb-3 text-sm text-destructive">{t(error)}</p>}
+    {error && MISSING.has(error) && <div className="space-y-2 px-3 pb-3 text-sm" data-testid="browser-install">
+      <p role="alert">{t(error)}</p>
+      <p className="text-muted-foreground">{t("browser.setup_notice")}</p>
+      <button type="button" className="flex items-center gap-2 rounded-md border border-border px-3 py-1.5 enabled:hover:bg-surface" disabled={installing}
+        onClick={() => void install()}>{installing && <DotMark mark="web" size={18} />}{t(installing ? "browser.installing" : "browser.setup")}</button>
+    </div>}
     <div ref={view} tabIndex={frame ? 0 : -1} onKeyDown={keys} data-testid="browser-view"
       className="relative min-h-0 flex-1 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
       {busy && <p role="status" className="absolute inset-x-0 top-0 z-10 bg-background/90 px-3 py-2 text-sm">{t("browser.loading")}</p>}

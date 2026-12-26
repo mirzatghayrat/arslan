@@ -37,10 +37,9 @@ describe("toUiSettings", () => {
     expect(ui.apiKeySearch).toBe("tvly-••••••••");
   });
 
-  it("does NOT include theme, telemetry, spawnMode (UI-only fields)", () => {
+  it("does NOT include theme, spawnMode (UI-only fields)", () => {
     const ui = toUiSettings(backendBase) as Record<string, unknown>;
     expect(ui.theme).toBeUndefined();
-    expect(ui.telemetry).toBeUndefined();
     expect(ui.spawnMode).toBeUndefined();
   });
 
@@ -72,7 +71,6 @@ describe("toBackendSettings", () => {
     githubToken: "",
     language: "en",
     theme: "dark",
-    telemetry: false,
     orchestratorShellEnabled: false,
     defaultPermissionMode: "ask", backgroundJobBudget: "standard", workspaceDir: "", heartbeatEnabled: false, heartbeatChecklist: "", lanDiscoveryEnabled: false, sshEnabled: false, defaultReadEnabled: true, voiceInputLocale: "", voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900,
     mcpServerEnabled: false,

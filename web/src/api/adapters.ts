@@ -58,9 +58,9 @@ export function clampEndpointSilenceMs(raw: string | number | undefined): number
  *
  * UI-only fields with no backend counterpart are kept at their current UI value
  * and therefore should NOT be overwritten on fetch; callers must merge:
- *   theme, telemetry
+ *   theme
  */
-export function toUiSettings(backend: BackendAppSettings): Omit<AppSettings, "theme" | "telemetry"> {
+export function toUiSettings(backend: BackendAppSettings): Omit<AppSettings, "theme"> {
   return {
     searchProvider: backend.search_provider ?? "",
   searchBaseUrl: backend.search_base_url ?? "",

@@ -64,7 +64,6 @@ const defaultSettings: AppSettings = {
   githubToken: "",
   language: "en",
   theme: "dark",
-  telemetry: false,
   orchestratorShellEnabled: false,
   defaultPermissionMode: "ask", backgroundJobBudget: "standard", workspaceDir: "", heartbeatEnabled: false, heartbeatChecklist: "", lanDiscoveryEnabled: false, sshEnabled: false, defaultReadEnabled: true, voiceInputLocale: "", voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900,
   mcpServerEnabled: false,
@@ -156,7 +155,7 @@ describe("SettingsScreen auto-save (Task 6)", () => {
   it("debounces a non-key toggle into a single PUT (no per-event PUT)", () => {
     renderSettings();
     fireEvent.click(screen.getByTestId("settings-nav-memory"));
-    const toggle = document.getElementById("settings-telemetry-toggle") as HTMLInputElement;
+    const toggle = document.getElementById("settings-learned-practices") as HTMLInputElement;
     fireEvent.click(toggle);
     // Nothing before the debounce elapses…
     expect(mockUpdateSettings).not.toHaveBeenCalled();
@@ -174,7 +173,7 @@ describe("SettingsScreen auto-save (Task 6)", () => {
     fireEvent.change(keyInput, { target: { value: "tvly-not-blurred" } });
     // Now toggle a non-key control and let its debounce fire.
     fireEvent.click(screen.getByTestId("settings-nav-memory"));
-    fireEvent.click(document.getElementById("settings-telemetry-toggle")!);
+    fireEvent.click(document.getElementById("settings-learned-practices")!);
     act(() => {
       vi.advanceTimersByTime(600);
     });
@@ -185,15 +184,15 @@ describe("SettingsScreen auto-save (Task 6)", () => {
   // ── FIX 2: a background save resolving mid-edit must not revert the typed key
   // to its mask (the sync effect skips key fields the user is editing) ──────────
   it("keeps a key the user is typing when a background non-key save resolves", async () => {
-    let resolveTelemetry!: (v: unknown) => void;
+    let resolveSave!: (v: unknown) => void;
     mockUpdateSettings.mockImplementationOnce(
-      () => new Promise((res) => { resolveTelemetry = res; }),
+      () => new Promise((res) => { resolveSave = res; }),
     );
     renderSettings({ apiKeySearch: "tv...bcde" }); // pre-filled masked echo
 
-    // Toggle telemetry (non-key) and let its debounced PUT fire and hang.
+    // Flip a non-key switch and let its debounced PUT fire and hang.
     fireEvent.click(screen.getByTestId("settings-nav-memory"));
-    fireEvent.click(document.getElementById("settings-telemetry-toggle")!);
+    fireEvent.click(document.getElementById("settings-learned-practices")!);
     act(() => {
       vi.advanceTimersByTime(600);
     });
@@ -205,7 +204,7 @@ describe("SettingsScreen auto-save (Task 6)", () => {
 
     // The background save resolves → onPersisted → parent settings sync fires.
     await act(async () => {
-      resolveTelemetry({});
+      resolveSave({});
       await Promise.resolve();
     });
 
@@ -216,7 +215,7 @@ describe("SettingsScreen auto-save (Task 6)", () => {
   it("does not PUT when the backend is offline (no crash)", () => {
     renderSettings({}, "offline");
     fireEvent.click(screen.getByTestId("settings-nav-memory"));
-    fireEvent.click(document.getElementById("settings-telemetry-toggle")!);
+    fireEvent.click(document.getElementById("settings-learned-practices")!);
     act(() => {
       vi.advanceTimersByTime(1000);
     });

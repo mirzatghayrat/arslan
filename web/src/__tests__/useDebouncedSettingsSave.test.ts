@@ -33,7 +33,6 @@ const base: AppSettings = {
   githubToken: "",
   language: "en",
   theme: "dark",
-  telemetry: false,
   orchestratorShellEnabled: false,
   defaultPermissionMode: "ask", backgroundJobBudget: "standard", workspaceDir: "", heartbeatEnabled: false, heartbeatChecklist: "", lanDiscoveryEnabled: false, sshEnabled: false, defaultReadEnabled: true, voiceInputLocale: "", voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900,
   runDebugRetentionDays: 30,
@@ -152,7 +151,7 @@ describe("useDebouncedSettingsSave", () => {
   it("flushField() PUTs immediately and cancels a pending debounce (key-field blur)", async () => {
     const { result } = setupHook();
     act(() => {
-      result.current.saveField({ telemetry: true }); // schedules a debounce
+      result.current.saveField({ keepAwakeEnabled: false }); // schedules a debounce
       result.current.editKeyField("apiKeySearch", "tvly-new"); // user edits the key
       result.current.flushField({ apiKeySearch: "tvly-new" }); // blur → immediate
     });
@@ -174,7 +173,7 @@ describe("useDebouncedSettingsSave", () => {
     // The user typed a real key into localSettings but has NOT blurred it.
     const { result } = setupHook({ apiKeySearch: "tvly-typed-but-not-blurred" });
     act(() => {
-      result.current.saveField({ telemetry: true });
+      result.current.saveField({ keepAwakeEnabled: false });
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(600);

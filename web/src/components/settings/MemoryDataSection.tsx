@@ -19,6 +19,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Database } from 'lucide-react';
 import DeletionManifestExport from './DeletionManifestExport';
+import DeletionRecordLine from './DeletionRecordLine';
 import CreateBackupButton from './CreateBackupButton';
 
 export interface MemoryDataSectionProps {
@@ -89,6 +90,7 @@ export default function MemoryDataSection({
       </div>
     </>)],
     ['data', (<>
+      <DeletionRecordLine />
       <DeletionManifestExport />
       <CreateBackupButton />
     </>)],

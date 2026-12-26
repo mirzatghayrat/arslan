@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowUpRight, Bot } from 'lucide-react';
+import { AlertTriangle, Bot } from 'lucide-react';
 import ProactiveDiagnosisCap from './ProactiveDiagnosisCap';
 
 /**
@@ -14,23 +14,17 @@ import ProactiveDiagnosisCap from './ProactiveDiagnosisCap';
  * once, for all of them, that these cost money and are off by default. Split
  * across sections, someone turns on the second one having never read the
  * first one's warning.
- *
- * Usage and every run are on the Activity page, and scheduled tasks on their
- * own page (INB3); the line at the bottom says so beside the related settings. (0.1.48: auto-evolution went with the
- * experts it evolved.)
  */
 export default function AutomationSection({
   heartbeatEnabled,
   onHeartbeatEnabledChange,
   heartbeatChecklist,
   onHeartbeatChecklistChange,
-  onOpenActivity,
 }: {
   heartbeatEnabled: boolean;
   onHeartbeatEnabledChange?: (v: boolean) => void;
   heartbeatChecklist: string;
   onHeartbeatChecklistChange?: (v: string) => void;
-  onOpenActivity?: () => void;
 }) {
   const { t } = useTranslation();
 
@@ -89,26 +83,6 @@ export default function AutomationSection({
 
         {/* ── proactivity's cause guesses (0.1.47): capped per day, off by default ─ */}
         <ProactiveDiagnosisCap />
-
-        <div className="h-[1px] bg-border/40" />
-
-        {/* ── what the deleted placeholders used to point at ──────────────── */}
-        <div className="flex items-center justify-between gap-4">
-          <p className="text-[11px] text-muted-foreground font-sans max-w-xl">
-            {t('settings.automationElsewhere')}
-          </p>
-          {onOpenActivity && (
-            <button
-              type="button"
-              data-testid="automation-open-activity"
-              onClick={onOpenActivity}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-mono text-muted-foreground hover:text-foreground hover:bg-foreground/[0.04] border border-border transition-colors whitespace-nowrap"
-            >
-              {t('settings.automationOpenActivity')}
-              <ArrowUpRight className="w-3 h-3" aria-hidden />
-            </button>
-          )}
-        </div>
       </div>
     </div>
   );

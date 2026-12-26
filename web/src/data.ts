@@ -22,7 +22,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   toolTimeoutS: 20,            // v0.1.66 (7): a tool that declares no limit of its own
   language: 'en',
   theme: 'dark',
-  telemetry: false,
   orchestratorShellEnabled: true,
   defaultPermissionMode: 'ask',   // strict until the server says what the default is
   backgroundJobBudget: 'standard',

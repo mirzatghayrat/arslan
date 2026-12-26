@@ -45,9 +45,8 @@ describe("the page is called Progress", () => {
     expect(onChangeSection).toHaveBeenCalledWith("progress");
   });
 
-  it("is what Settings and a reply's menu point at, in six languages", () => {
-    const keys = ["settings.automationElsewhere", "settings.automationOpenActivity", "settings.openActivity",
-      "settings.openActivityBtn", "process.openActivity"];
+  it("is what a reply's menu points at, in six languages", () => {
+    const keys = ["process.openActivity"];
     for (const language of SUPPORTED_LANGUAGES) {
       for (const key of keys) {
         const text = String(i18n.getResource(language, "translation", key));

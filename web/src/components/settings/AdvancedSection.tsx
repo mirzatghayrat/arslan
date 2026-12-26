@@ -2,7 +2,7 @@
  * AdvancedSection — the "Advanced" settings section.
  *
  * Self-contained card lifted verbatim out of SettingsScreen's `advanced` slot.
- * Per spec B1 this section groups: the diagnostic-telemetry toggle, the
+ * Per spec B1 this section groups: the
  * terminal toggle + the commands the user said never to ask about again, the
  * mode for new conversations (S5a), workspace, voice input, LAN/SSH reach, background-job budget.
  *
@@ -20,7 +20,6 @@ import McpTokenControl from './McpTokenControl';
 import SshIdentityPanel from './SshIdentityPanel';
 import SshNodesPanel from './SshNodesPanel';
 import SandboxNetworkPanel from './SandboxNetworkPanel';
-import BrowserPanel from '../BrowserPanel';
 import type { VoiceMode } from '../../types';
 import type { ChoosableMode, PermissionMode } from '../../api/permissionMode';
 import { MODES, modeInfo } from '../modes/modes';
@@ -35,9 +34,6 @@ export const JOB_TIER_NUMBERS: Record<BackgroundJobBudget, { requests: number; t
 };
 
 export interface AdvancedSectionProps {
-  /** Diagnostic-telemetry opt-in. */
-  telemetry: boolean;
-  onTelemetryChange: (value: boolean) => void;
   /** Whether Arslan may use the terminal (0.1.48: on by default). */
   orchestratorShellEnabled: boolean;
   onOrchestratorShellChange: (value: boolean) => void;
@@ -91,14 +87,12 @@ export interface AdvancedSectionProps {
   bare?: boolean;
 }
 
-export type AdvancedBlock = 'telemetry' | 'workspace' | 'defaultRead' | 'folderRules' | 'goalMode' | 'voice' | 'lan' | 'ssh' | 'terminal' | 'budget' | 'browser';
+export type AdvancedBlock = 'workspace' | 'defaultRead' | 'folderRules' | 'goalMode' | 'voice' | 'lan' | 'ssh' | 'terminal' | 'budget';
 
 // Moved out of here, deliberately, and the moves are the point of the redesign:
 //   mcpServerEnabled  → AccessTokenSettings (beside the token that guards it)
 
 export default function AdvancedSection({
-  telemetry,
-  onTelemetryChange,
   orchestratorShellEnabled,
   onOrchestratorShellChange,
   defaultPermissionMode,
@@ -139,28 +133,10 @@ export default function AdvancedSection({
   const defaultUnread = defaultPermissionModeUnread && defaultPermissionMode === 'ask';
 
   // 0.1.55 §11: the blocks of this card, so Settings can place each in its new home
-  // (voice → General, telemetry → Memory & privacy, budget → Background, the rest →
+  // (voice → General, budget → Background, the rest →
   // What Arslan may do). Without `only`, all of them, in the old order.
   const talks = voiceMode === 'conversation';
   const blocks: [AdvancedBlock, React.ReactNode][] = [
-    ['telemetry', (<>
-        {/* Toggle telemetry */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h4 className="text-[13px] font-medium text-foreground">{t('settings.labelTelemetry')}</h4>
-            <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">
-              {t('settings.telemetryDesc')}
-            </p>
-          </div>
-          <input
-            id="settings-telemetry-toggle"
-            type="checkbox"
-            checked={telemetry}
-            onChange={(e) => onTelemetryChange(e.target.checked)}
-            className="kit-switch"
-          />
-        </div>
-    </>)],
     ['workspace', (<>
         {/* Where Arslan saves its work. Empty = Arslan's own folder (~/Arslan). */}
         <div className="space-y-1.5">
@@ -475,11 +451,6 @@ export default function AdvancedSection({
         </div>
         </>}
     </>)],
-    ['browser', (<>
-        {/* 0.1.42: moved here from the work panel's footer — this is the one
-            place that sets up the browser runtime and runs a static preview. */}
-        <BrowserSetupRow />
-    </>)],
   ];
   const shown = blocks.filter(([k]) => !only || only.includes(k))
     .map(([k, node]) => <React.Fragment key={k}>{node}</React.Fragment>);
@@ -491,19 +462,6 @@ export default function AdvancedSection({
         <h3 className="text-xs font-semibold font-mono uppercase tracking-widest text-foreground leading-none">{t('settings.navAdvanced')}</h3>
       </div>
       <div className="space-y-4">{shown}</div>
-    </div>
-  );
-}
-
-function BrowserSetupRow() {
-  const { t } = useTranslation();
-  const [open, setOpen] = React.useState(false);
-  return (
-    <div className="flex items-center justify-between">
-      <h4 className="text-[13px] font-medium text-foreground">{t('dock.staticPreview')}</h4>
-      <button type="button" data-testid="settings-browser-setup" onClick={() => setOpen(true)}
-        className="rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-foreground/5">{t('ui.open')}</button>
-      <BrowserPanel open={open} onClose={() => setOpen(false)} />
     </div>
   );
 }

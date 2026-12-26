@@ -66,7 +66,6 @@ const defaultSettings: AppSettings = {
   githubToken: "",
   language: "en",
   theme: "dark",
-  telemetry: false,
   orchestratorShellEnabled: false,
   defaultPermissionMode: "ask", backgroundJobBudget: "standard", workspaceDir: "", heartbeatEnabled: false, heartbeatChecklist: "", lanDiscoveryEnabled: false, sshEnabled: false, defaultReadEnabled: true, voiceInputLocale: "", voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900,
   mcpServerEnabled: false,
@@ -193,9 +192,9 @@ describe("SettingsScreen", () => {
   it("auto-saves a non-key control change with a single PUT (debounced)", async () => {
     const user = userEvent.setup();
     renderSettings();
-    // Advanced section hosts the telemetry toggle (a non-key control).
+    // The learned-practices switch is a non-key control.
     await user.click(screen.getByTestId("settings-nav-memory"));
-    await user.click(document.getElementById("settings-telemetry-toggle")!);
+    await user.click(document.getElementById("settings-learned-practices")!);
     await waitFor(() => {
       expect(mockUpdateSettings).toHaveBeenCalledTimes(1);
     }, { timeout: 2000 });
@@ -217,7 +216,7 @@ describe("SettingsScreen", () => {
     renderSettings({ apiKeySearch: "" });
     // Trigger a non-key auto-save (search provider) — the empty key must stay out.
     await user.click(screen.getByTestId("settings-nav-memory"));
-    await user.click(document.getElementById("settings-telemetry-toggle")!);
+    await user.click(document.getElementById("settings-learned-practices")!);
     await waitFor(() => expect(mockUpdateSettings).toHaveBeenCalled(), { timeout: 2000 });
     const body = mockUpdateSettings.mock.calls[0][0];
     expect(body.search_api_key).toBeUndefined();

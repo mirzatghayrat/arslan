@@ -201,7 +201,6 @@ export interface AppSettings {
   githubToken: string;
   language: string;
   theme: 'dark' | 'light';
-  telemetry: boolean;
   /** Orchestrator (Arslan) may run whitelisted shell commands. Off by default. */
   orchestratorShellEnabled: boolean;
   /** S5a: the permission mode a new conversation starts in. */

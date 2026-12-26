@@ -67,8 +67,6 @@ describe("settings section registry", () => {
     const ids = SETTINGS_SECTIONS.map((s) => s.id) as string[];
     expect(ids).not.toContain("scheduled");
     expect(ids).not.toContain("usage");
-    // …and the pointer they existed to provide survives.
-    expect(FIELD_HOMES["automation.activity_link"]).toBe("background");
   });
 
   it("every nav label and group label resolves to a real string", () => {
@@ -125,7 +123,6 @@ describe("no control was lost in the redesign", () => {
     // in the file, not that a user can see it.
     render(
       <AdvancedSection
-        telemetry={false} onTelemetryChange={() => {}}
         orchestratorShellEnabled={false} onOrchestratorShellChange={() => {}}
         defaultPermissionMode="ask" onDefaultPermissionModeChange={() => {}}
         workspaceDir="" onWorkspaceDirChange={() => {}}
@@ -137,21 +134,10 @@ describe("no control was lost in the redesign", () => {
         sshEnabled={false} onSshChange={() => {}}
       />,
     );
-    for (const kept of ["settings.labelTelemetry", "settings.labelOrchestratorShell"]) {
+    for (const kept of ["settings.labelDefaultRead", "settings.labelOrchestratorShell"]) {
       expect(screen.getByRole("heading", { name: kept }),
              `Advanced no longer shows ${kept}`).toBeTruthy();
     }
-  });
-
-  it("the Activity link is actually WIRED, not just accepted as a prop", () => {
-    // Found by looking at the running app, not by any of the 1150 tests: the
-    // button is conditional on `onOpenDiagnostics`, App.tsx never passed it, so
-    // the replacement for the two deleted nav entries silently did not exist.
-    // A prop that nobody passes is indistinguishable from a feature nobody built.
-    const app = read("App.tsx");
-    expect(app).toMatch(/<SettingsScreen[\s\S]*?onOpenActivity=/);
-    expect(read("components/settings/AutomationSection.tsx"))
-      .toMatch(/automation-open-activity/);
   });
 
   it("the page subtitle does not name sections that no longer exist", () => {

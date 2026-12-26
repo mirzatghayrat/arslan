@@ -790,7 +790,6 @@ export default function App() {
             {activeSection === 'settings' && (
               <SettingsScreen
                 initialSection={settingsInitialSection}
-                onOpenActivity={() => setActiveSection('progress')}
                 settings={settings}
                 setSettings={setSettings}
                 llmProviders={llmProviders}
