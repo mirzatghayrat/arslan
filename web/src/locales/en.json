@@ -142,7 +142,6 @@
     "materials_search_hits": "{{count}} found",
     "materials_search_none": "No material or note matched.",
     "materials_search_word": "word match",
-    "materials_search_hybrid": "word + meaning match",
     "materials_search_truncated": "More matches exist than are shown."
   },
   "chat": {
@@ -409,17 +408,6 @@
       "save": "Save",
       "requiredHint": "This server requires a token for API and live connections. Paste the token issued for this instance."
     },
-    "embeddingError": "Failed: {{error}}",
-    "embeddingStatusNotDownloaded": "Not downloaded",
-    "embeddingStatusDownloading": "Downloading…",
-    "embeddingStatusReady": "Ready",
-    "sectionEmbedding": "Semantic retrieval (embeddings)",
-    "embeddingDisabled": "Not enabled — download the local model to turn on semantic retrieval (keyword search still works).",
-    "embeddingCounts": "Embedded {{embedded}} / pending {{pending}}",
-    "embeddingRebuilding": "Rebuilding {{done}}/{{total}}",
-    "embeddingReindex": "Rebuild index",
-    "embeddingLocalLabel": "Local model (offline, no key needed):",
-    "embeddingDownload": "Download (~120MB)",
     "ocrLanguagesLabel": "Text recognition languages",
     "ocrLanguagesFollowsUi": "Following your interface language, plus English. Pick languages to override.",
     "ocrLanguagesCapHint": "Up to {{max}}. Asking for more languages makes recognition worse, not better — Chinese and Japanese are lost first.",

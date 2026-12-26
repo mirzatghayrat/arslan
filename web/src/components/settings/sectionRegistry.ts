@@ -87,7 +87,6 @@ export const FIELD_HOMES: Record<string, SettingsSectionId> = {
   'memory.learned_practices': 'memory',
   'memory.retention_days': 'memory',
   'memory.run_debug_retention_days': 'memory',
-  'memory.embedding_model': 'models',
   'proactive.enabled': 'background',
   'proactive.sources': 'background',
   'proactive.quiet_hours': 'general',

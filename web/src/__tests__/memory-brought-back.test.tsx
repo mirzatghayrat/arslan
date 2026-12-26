@@ -36,7 +36,6 @@ beforeEach(() => {
   vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
   vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
   vi.spyOn(companionApi, "memoryStats").mockResolvedValue(null as never);
-  vi.spyOn(api, "embeddingStatus").mockResolvedValue({ embedded: 1, pending: 0, total: 1 } as never);
   vi.spyOn(lessonsApi, "list").mockResolvedValue([]);
   vi.spyOn(companionApi, "memories").mockImplementation(async () => [...stored]);
   vi.spyOn(companionApi, "broughtBack").mockImplementation(async () => back());

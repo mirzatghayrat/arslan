@@ -131,6 +131,7 @@ from .versions._0113_note_origin_and_reads import upgrade_sync as _m0113
 from .versions._0114_message_came_in import upgrade_sync as _m0114
 from .versions._0115_project_materials_permission import upgrade_sync as _m0115
 from .versions._0116_app_events import upgrade_sync as _m0116
+from .versions._0117_material_words import upgrade_sync as _m0117
 
 # VERBATIM order from the old main.py boot chain — do NOT reorder/add/drop.
 MIGRATIONS: list[tuple[str, Callable]] = [
@@ -240,6 +241,7 @@ MIGRATIONS: list[tuple[str, Callable]] = [
     ("0114", _m0114),
     ("0115", _m0115),
     ("0116", _m0116),
+    ("0117", _m0117),
 ]
 
 

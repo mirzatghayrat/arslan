@@ -10,10 +10,7 @@
 <tr><th>Context window</th><td>How much a model can see at once</td><td>All history, all memory and full long output cannot be stuffed in without limit</td></tr>
 <tr><th>Compaction</th><td>Compressing old context into a bounded summary</td><td>Controls request size while keeping recent content; it does not delete the original conversation</td></tr>
 <tr><th>RAG</th><td>Find relevant material first, then let the model answer</td><td>Retrieves passages from imported knowledge, with their sources</td></tr>
-<tr><th>FTS5</th><td>SQLite's full-text search</td><td>Good at word matches; material can be searched even without vectors</td></tr>
-<tr><th>Embedding</th><td>Turning the meaning of text into a numeric vector</td><td>Helps find content that is worded differently but means something similar</td></tr>
-<tr><th>Cosine similarity</th><td>Comparing whether vectors point the same way</td><td>One way of measuring similarity for semantic search</td></tr>
-<tr><th>RRF</th><td>Merging several retrieval results by rank</td><td>Fuses FTS and vector rankings without mixing scores in different units</td></tr>
+<tr><th>FTS5</th><td>SQLite's full-text search</td><td>Finds materials, memories and conversations by their words</td></tr>
 <tr><th>Skill</th><td>A reusable "how to do it" guide</td><td>SKILL.md with optional scripts and references; not another model</td></tr>
 <tr><th>MCP</th><td>A standard interface between an agent and external tools</td><td>Connects external capabilities over stdio or HTTP; the app still controls authorisation. Since 0.1.63 a tool its server marks read-only runs without a card, and the rest ask. Since 0.1.67 those that may delete or change things, or don't say, ask once per server in each conversation (up to 0.1.66 a destructive one asked every time)</td></tr>
 <tr><th>On-demand tools</th><td>Tools that are not sent with every request but looked up when needed</td><td>Since 0.1.63 rarely used tools and MCP tools are not in every request; the model finds them (<code>find_tools</code>) and calls them (<code>use_tool</code>) under their real names, with the same approvals</td></tr>

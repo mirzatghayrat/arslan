@@ -13,6 +13,7 @@ import pytest_asyncio
 from sqlalchemy import select, text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from server.db.migrations.versions import _0117_material_words as material_words
 import server.db.session as db_session
 from server.db.models import Base
 from server.services import personal_context as pc
@@ -25,7 +26,7 @@ async def memdb(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path/'hermetic.db'}")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.exec_driver_sql("CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(text)")
+        await conn.run_sync(material_words.upgrade_sync)
     m = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     monkeypatch.setattr(db_session, "AsyncSessionLocal", m)
     now = dt.datetime.utcnow()
@@ -34,9 +35,6 @@ async def memdb(tmp_path, monkeypatch):
         await db.execute(sa_text(
             "INSERT INTO knowledge_chunks (spawn_id, collection_id, source, chunk_index, text, created_at) "
             "VALUES (NULL, 1, 'policy.txt', 0, 'Refund policy is 30 days for all orders.', :ts)"), {"ts": now})
-        rid = (await db.execute(sa_text("SELECT id FROM knowledge_chunks WHERE source='policy.txt'"))).scalar_one()
-        await db.execute(sa_text("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:r, :t)"),
-                         {"r": rid, "t": "Refund policy is 30 days for all orders."})
         await hold(db, 1)
         await db.commit()
     return m

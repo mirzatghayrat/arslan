@@ -14,7 +14,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -578,8 +577,6 @@ class KnowledgeChunk(Base):
     source = Column(String(200), nullable=False)
     chunk_index = Column(Integer, nullable=False)
     text = Column(Text, nullable=False)
-    embedding = Column(LargeBinary, nullable=True)          # float32 LE bytes
-    embedding_model = Column(String(80), nullable=True)     # local_embedding.LOCAL_MODEL_ID (an API model's before #1378)
     created_at = Column(DateTime, default=datetime.utcnow)
     # 0103 (C7c-5c): the former expert's name on a chunk moved out of its private well; NULL otherwise.
     origin_label = Column(String(100), nullable=True)

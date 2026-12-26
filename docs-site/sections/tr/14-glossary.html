@@ -10,10 +10,7 @@
 <tr><th>Context window</th><td>Modelin tek seferde görebileceği bilgi kapsamı</td><td>Tüm geçmiş, tüm bellek ve uzun çıktıların tamamı sınırsızca eklenemez</td></tr>
 <tr><th>Compaction</th><td>Eski bağlamın boyutu sınırlı bir özete sıkıştırılması</td><td>İstek boyutunu sınırlar, yakın içeriği korur; asıl konuşmayı silmek değildir</td></tr>
 <tr><th>RAG</th><td>Önce ilgili kaynakları bulup sonra modelden yanıt istemek</td><td>İçe aktarılan bilgilerden ilgili parçaları kaynaklarıyla birlikte getirir</td></tr>
-<tr><th>FTS5</th><td>SQLite'ın tam metin araması</td><td>Sözcük eşleştirmede etkilidir; vektör olmadan da kaynak aranabilir</td></tr>
-<tr><th>Embedding</th><td>Metnin anlamını sayısal vektöre dönüştürmek</td><td>Farklı sözcüklerle anlatılan ancak anlamı yakın olan içeriği bulmaya yardımcı olur</td></tr>
-<tr><th>Cosine similarity</th><td>Vektörlerin yönlerinin ne kadar yakın olduğunu karşılaştırmak</td><td>Anlamsal aramada kullanılan benzerlik hesaplama yöntemlerinden biri</td></tr>
-<tr><th>RRF</th><td>Farklı arama sonuçlarını sıralarına göre birleştirmek</td><td>Farklı birimlerdeki puanları doğrudan karıştırmadan FTS ve vektör sıralamalarını birleştirir</td></tr>
+<tr><th>FTS5</th><td>SQLite'ın tam metin araması</td><td>Kaynakları, anıları ve konuşmaları sözcükleriyle bulur</td></tr>
 <tr><th>Skill</th><td>Yeniden kullanılabilen “nasıl yapılır” yönergeleri</td><td>SKILL.md, isteğe bağlı betikler ve başvuru kaynakları; ayrı bir model değildir</td></tr>
 <tr><th>MCP</th><td>Agent ile dış araçlar arasında standart arayüz</td><td>Dış yetenekleri stdio veya HTTP üzerinden bağlar; yetkilendirme uygulamanın kontrolünde kalır. 0.1.63'ten itibaren sunucusunun salt okunur diye işaretlediği bir araç kartsız çalışır, geri kalanlar sorar. 0.1.67'den itibaren bir şeyleri silebilecek ya da değiştirebilecek olanlar ve bunu belirtmeyenler, her konuşmada sunucu başına bir kez sorar (0.1.66'ya kadar yıkıcı olan her seferinde sorardı)</td></tr>
 <tr><th>İhtiyaç anında araçlar</th><td>Her istekle gönderilmeyen, gerektiğinde aranan araçlar</td><td>0.1.63'ten itibaren seyrek kullanılan araçlar ve MCP araçları her istekte yer almaz; model onları bulur (<code>find_tools</code>) ve aynı onaylarla gerçek adlarıyla çağırır (<code>use_tool</code>)</td></tr>

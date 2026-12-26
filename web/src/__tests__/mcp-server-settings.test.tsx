@@ -35,7 +35,6 @@ vi.mock("../api/client", () => ({
     updateSettings: (b: Record<string, unknown>) => mockUpdateSettings(b),
     generateMcpToken: () => mockGenerateMcpToken(),
     getSettings: async () => ({}),
-    embeddingStatus: vi.fn().mockResolvedValue(null),
     getAccessToken: vi.fn().mockResolvedValue({ token_required: false, token: null }),
     resetAccessToken: vi.fn().mockResolvedValue({ token: "new-token" }),
   },

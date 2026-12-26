@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from server.db import session as db_session
 from server.db.models import Base, Collection
-from server.db.migrations.versions._0009_knowledge import upgrade_sync
+from server.db.migrations.versions._0117_material_words import upgrade_sync
 from server.services import ingest, knowledge
 
 

@@ -225,7 +225,7 @@ graph LR
 
 ### Second brain (memory & knowledge)
 
-`distill_service` (session distillation, `distill_from_signals`, meta-knowledge upflow via `distill_meta_upflow`), `ingest` (PDF / docx / URL / OCR ingestion), `knowledge` (FTS5 task-scoped retrieval injected into runs), plus `curator` (retire dead skills), `titler`. The brain has **materials / learnings / a profile + `[[wiki-link]]` notes**, retrieved with hybrid FTS5 + embeddings and browsable as an Obsidian-style force-directed graph in the UI.
+`distill_service` (session distillation, `distill_from_signals`, meta-knowledge upflow via `distill_meta_upflow`), `ingest` (PDF / docx / URL / OCR ingestion), `knowledge` (FTS5 task-scoped retrieval injected into runs), plus `curator` (retire dead skills), `titler`. The brain has **materials / learnings / a profile + `[[wiki-link]]` notes**, retrieved by their words (FTS5) and browsable as an Obsidian-style force-directed graph in the UI.
 
 ### Evolution & evaluation
 

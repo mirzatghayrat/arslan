@@ -4,7 +4,7 @@ Before v0.1.66 these tests substituted `knowledge.retrieve_scoped` outright, and
 binds no task context, and retrieve_scoped returns [] without one (and never searched notes). These run the real
 route on a test database.
 
-The honesty constraints stay: `ranking` names what ran, no relevance score, a capped list says so, and browsing is
+The honesty constraints stay: no relevance score, a capped list says so, and browsing is
 not the agent using a material.
 
 🔴 SESSION NOTE: brain read endpoints open the PRODUCTION AsyncSessionLocal, so it is pointed at the test database
@@ -13,7 +13,6 @@ here; a test that forgets this writes to the developer's real database.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select, text
 
 from server.api import brain as brain_api
 from server.db.models import Collection, KnowledgeChunk, Note
@@ -33,11 +32,6 @@ async def seeded(client, monkeypatch):
         s.add(KnowledgeChunk(collection_id=3, source="handbook.pdf", chunk_index=1, text="crypto_salt again"))
         s.add(KnowledgeChunk(collection_id=3, source="recipes.md", chunk_index=0, text="bread and milk"))
         await s.flush()
-        # The index is written by ingest (ingest.py), not by a trigger: as it does.
-        await s.execute(text("CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(text)"))
-        for chunk in (await s.scalars(select(KnowledgeChunk))).all():
-            await s.execute(text("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:r, :t)"),
-                            {"r": chunk.id, "t": chunk.text})
         await s.commit()
     return client
 
@@ -51,9 +45,8 @@ async def test_it_finds_materials_and_notes_by_their_content_with_the_refs_mater
     assert not any(row["title"] in ("recipes.md", "Shopping") for row in body["results"])
 
 
-async def test_it_reports_the_pipeline_that_actually_ran_and_no_score(seeded):
+async def test_it_reports_no_score(seeded):
     body = await brain_api.brain_search(q="crypto_salt", limit=20)
-    assert body["ranking"] == "lexical"                                     # no local embedding model here
     for row in body["results"]:
         assert not any(key in row for key in ("score", "relevance", "similarity", "rank")), row
         assert len(row["snippet"]) <= 400                                   # a long body is capped
@@ -76,10 +69,6 @@ async def _chunks(client, source, count, text_of):
     async with client.db_maker() as s:
         rows = [KnowledgeChunk(collection_id=3, source=source, chunk_index=i, text=text_of(i)) for i in range(count)]
         s.add_all(rows)
-        await s.flush()
-        for row in rows:
-            await s.execute(text("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:r, :t)"),
-                            {"r": row.id, "t": row.text})
         await s.commit()
 
 

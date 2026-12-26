@@ -1,5 +1,5 @@
 """Ingest material into a spawn's knowledge base: extract text (files), strip
-<private> blocks, chunk, and store to knowledge_chunks + FTS5."""
+<private> blocks, chunk, and store to knowledge_chunks and its index."""
 from __future__ import annotations
 
 import io
@@ -7,12 +7,11 @@ import logging
 import re
 from dataclasses import dataclass
 
-from sqlalchemy import text as sa_text
 
 from arslan.core.chunking import chunk_text
 from server.db import session as db_session
 from server.db.models import KnowledgeChunk, Material, ProjectMaterial
-from server.services import ocr_fallback, ocr_vision
+from server.services import material_index, ocr_fallback, ocr_vision
 from server.services.input_formats import REGISTRY as INPUT_FORMATS
 from server.services.llm_factory import build_adapter
 from server.services.prompts.kb_compress import COMPRESS_SYSTEM
@@ -544,8 +543,8 @@ async def ingest_text(spawn_id: int | None, source: str, text: str, *,
                       collection_id: int | None = None, compress: bool = False,
                       project_id: str | None = None) -> int:
     """Strip private blocks, chunk, store into EXACTLY ONE of a spawn's private
-    well (spawn_id) or a shared collection (collection_id), then best-effort
-    embed the new chunks. Returns number of chunks stored.
+    well (spawn_id) or a shared collection (collection_id), then index its
+    words. Returns number of chunks stored.
 
     0115 (#1378): in a collection it is a material of its own, also under a name that is there already. With
     `project_id` it goes into that project too, in the same commit: after a crash it is in the project or nowhere."""
@@ -557,7 +556,6 @@ async def ingest_text(spawn_id: int | None, source: str, text: str, *,
     chunks = chunk_text(cleaned)
     if not chunks:
         return 0
-    ids_texts: list[tuple[int, str]] = []
     async with db_session.AsyncSessionLocal() as db:
         material = None
         if collection_id is not None:
@@ -567,52 +565,17 @@ async def ingest_text(spawn_id: int | None, source: str, text: str, *,
             if project_id is not None:
                 db.add(ProjectMaterial(project_id=project_id, material_id=material.id))
         for i, chunk in enumerate(chunks):
-            row = KnowledgeChunk(spawn_id=spawn_id, collection_id=collection_id,
-                                 material_id=material.id if material else None, source=source, chunk_index=i, text=chunk)
-            db.add(row)
-            await db.flush()  # populate row.id for the FTS rowid
-            # Defensive: clear any stale FTS row at this rowid first. knowledge_chunks
-            # ids restart from 1 when the table is emptied, so a leftover FTS orphan
-            # (from a crash / partial delete / migration edge) would otherwise collide
-            # and 500 every ingest. Delete-then-insert keeps the FTS mirror consistent.
-            await db.execute(
-                sa_text("DELETE FROM knowledge_chunks_fts WHERE rowid = :rid"),
-                {"rid": row.id},
-            )
-            await db.execute(
-                sa_text("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:rid, :t)"),
-                {"rid": row.id, "t": chunk},
-            )
-            ids_texts.append((row.id, chunk))
+            db.add(KnowledgeChunk(spawn_id=spawn_id, collection_id=collection_id,
+                                  material_id=material.id if material else None, source=source, chunk_index=i, text=chunk))
         await db.commit()
-    await _embed_new_chunks(ids_texts)
+    try:
+        await material_index.complete()
+    except Exception as exc:  # noqa: BLE001 — the passages are stored: a failure now would have them added twice
+        logger.warning("new passages are not in the index yet (the next search adds them): %s", exc)
     return len(chunks)
 
 
-async def _embed_new_chunks(ids_texts: list[tuple[int, str]]) -> None:
-    """Vectorize freshly stored chunks with the installed local model. Best-effort: any failure leaves the
-    embedding NULL and the chunks retrievable via FTS only. All chunks from one
-    ingest are sent as a single un-chunked provider batch, so an oversized
-    input can fail the whole batch at once; recovery relies on the
-    embed_missing() backfill picking up the resulting NULL rows later."""
-    if not ids_texts:
-        return
-    try:
-        from server.services import embedding_service, local_embedding
-        provider = local_embedding.provider_if_ready()
-        if provider is None:
-            return
-        vecs = await provider.embed([t for _, t in ids_texts])
-        async with db_session.AsyncSessionLocal() as db:
-            for (cid, _), vec in zip(ids_texts, vecs):
-                await db.execute(
-                    sa_text("UPDATE knowledge_chunks SET embedding = :b, embedding_model = :m "
-                            "WHERE id = :id"),
-                    {"b": embedding_service.vec_to_blob(vec), "m": provider.model_id, "id": cid},
-                )
-            await db.commit()
-    except Exception as exc:  # noqa: BLE001 — embedding is never fatal
-        logger.warning("chunk embedding failed (non-fatal, FTS-only): %s", exc)
+
 
 
 async def ingest_url(spawn_id: int | None, url: str, *,

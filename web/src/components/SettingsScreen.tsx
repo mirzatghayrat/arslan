@@ -17,7 +17,6 @@ import SettingsShell from './settings/SettingsShell';
 import SearchToolsSection from './settings/SearchToolsSection';
 import ModelRolesSection from './settings/ModelRolesSection';
 import AppearanceSection from './settings/AppearanceSection';
-import EmbeddingSettings from './EmbeddingSettings';
 import MemoryDataSection from './settings/MemoryDataSection';
 import AdvancedSection from './settings/AdvancedSection';
 import { SECTION_ANCHORS, SETTINGS_SECTIONS, resolveSection, type SettingsSectionId } from './settings/sectionRegistry';
@@ -280,7 +279,6 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         // names the problem and offers nothing to do about it.
         onGoToProviders={() => setActiveSection('models')}
       />
-        <EmbeddingSettings />
       </div>
     ),
     abilities: (

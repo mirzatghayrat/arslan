@@ -22,8 +22,7 @@ from server.db.models import (
 )
 from server.orchestrator import arslan, tool_loop, turn_replay, turn_tools, untrusted
 from server.services import (
-    background_jobs, embedding_service, judgment, knowledge, lessons, local_embedding, net_policy, personal_context, phone_ids,
-    sub_sessions, task_context, turn_facts,
+    background_jobs, judgment, knowledge, lessons, net_policy, personal_context, phone_ids, sub_sessions, task_context, turn_facts,
 )
 from server.services.memory_repository import repository
 from server.services.task_repository import TaskError
@@ -55,8 +54,6 @@ async def seed(maker) -> None:
             chunk = KnowledgeChunk(collection_id=collection.id, source=source, chunk_index=0, text=words)
             db.add(chunk)
             await db.flush()
-            await db.execute(sql("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:r, :t)"),
-                             {"r": chunk.id, "t": words})
         await hold(db, linked.id, project_id="heron")
         db.add(ConversationContext(id="inside", project_id="heron"))
         await db.commit()
@@ -182,8 +179,6 @@ async def test_a_cloud_model_gets_no_more_than_a_local_one(world):
             chunk = KnowledgeChunk(collection_id=collection, source=f"{n}.pdf", chunk_index=0, text=f"heron contract {n}")
             db.add(chunk)
             await db.flush()
-            await db.execute(sql("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:r, :t)"),
-                             {"r": chunk.id, "t": chunk.text})
         await db.execute(sql("DELETE FROM project_materials"))
         await hold(db, collection, project_id="heron")
         await db.commit()
@@ -532,19 +527,13 @@ async def test_a_sub_session_with_a_broken_chain_gets_none(world):
 # ── nobody but the model in use ────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("local", [True, False])
-async def test_the_question_never_goes_to_an_embeddings_provider(world, monkeypatch, local):
-    """With no local model, a vector an API made earlier is not searched with, and nothing goes out."""
+async def test_looking_for_a_passage_sends_nothing(world, monkeypatch, local):
     sent = []
 
     async def handle(self, request):
         sent.append(str(request.url))
         raise httpx.ConnectError("no network in this test")
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
-    monkeypatch.setattr(local_embedding, "provider_if_ready", lambda: None)
-    async with world() as db:
-        await db.execute(update(KnowledgeChunk).values(embedding=embedding_service.vec_to_blob([1.0, 0.0]),
-                                                       embedding_model="embedding-3"))
-        await db.commit()
     scope = replace(await task_context.load("inside", user_message=ASK), model_is_local=local, cloud_memory_default=True)
     with personal_context.bind(scope):
         assert await knowledge.retrieve_scoped(ASK, spawn_id=None) == [("heron.pdf", SECRET)]

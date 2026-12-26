@@ -133,21 +133,6 @@ function RailRow({ icon, title, sub, children }: { icon: ReactNode; title: React
   </div>;
 }
 
-function IndexLine() {
-  const { t } = useTranslation();
-  const [line, setLine] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    api.embeddingStatus().then(s => {
-      if (!alive) return;
-      setLine(!s ? t("memoryPage.indexUnknown") : s.total === 0 ? t("memoryPage.indexEmpty")
-        : (s.pending ?? 0) > 0 ? t("memoryPage.indexPending", { count: s.pending }) : t("memoryPage.indexOk"));
-    }).catch(() => { if (alive) setLine(t("memoryPage.indexUnknown")); });
-    return () => { alive = false; };
-  }, [t]);
-  return line ? <span data-testid="memory-index-line">{line}</span> : null;
-}
-
 /** 0.1.52 S5: what Arslan learned from your corrections and its own detours, with its record.
  *  v0.1.64 (INB1): by state, each with why. In use; not in effect (read outside content, conflicts with
  *  another, the setting was off, …); stopped (followed in three failed turns in a row); retired (folded).
@@ -542,7 +527,6 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           </Block>
           <p className="flex flex-col gap-0.5 px-1 text-[12px] text-subtle-foreground">
             <button className="self-start hover:text-foreground" onClick={() => openSection("settings", "memory")}>{t("memoryPage.whoFoot")} ›</button>
-            <IndexLine />
           </p>
         </div>
       </aside>

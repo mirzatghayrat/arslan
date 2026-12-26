@@ -89,9 +89,9 @@ export default function Materials({ mode = "browse" }: { mode?: "browse" | "feed
       {!loading && !leaves.length && !found && <p data-testid="materials-empty" className="p-8 text-center text-sm text-muted-foreground">{t("brain.materials_empty")}</p>}
       {found && !searching ? <section data-testid="materials-found" className="space-y-2">
         <p className="flex gap-2 text-xs text-muted-foreground">
-          {/* Which pipeline ran, in words: never a percentage (a word match is not understanding). */}
+          {/* How it was found, in words: never a percentage (a word match is not understanding). */}
           <span>{found.results.length ? t("brain.materials_search_hits", { count: found.results.length }) : t("brain.materials_search_none")}</span>
-          {found.results.length > 0 && <span>· {t(found.ranking === "hybrid" ? "brain.materials_search_hybrid" : "brain.materials_search_word")}</span>}
+          {found.results.length > 0 && <span>· {t("brain.materials_search_word")}</span>}
         </p>
         <ul className="space-y-2">{found.results.map(hit => <li key={hit.ref}>
           <button data-testid="materials-hit" className="w-full rounded-xl border border-border p-4 text-left hover:bg-foreground/5" onClick={() => openHit(hit)}>

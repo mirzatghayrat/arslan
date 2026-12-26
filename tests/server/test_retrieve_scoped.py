@@ -1,33 +1,20 @@
-"""retrieve_scoped: the ONLY retrieval gate. Memory v2 scope (the materials the turn's project holds) + RRF hybrid."""
+"""retrieve_scoped: the ONLY retrieval gate. Memory v2 scope (the materials the turn's project holds)."""
 import pytest_asyncio
-from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from server.db.migrations.versions import _0117_material_words as material_words
 import server.db.session as db_session
 from server.db.models import Base, Collection, KnowledgeChunk
-from server.services import embedding_service, local_embedding
 from server.services import personal_context as pc
 
 from .v2_retrieval import context, hold
 
 
-class FakeProvider:
-    """Deterministic 2-d embeddings: '猫' → [1,0]; '狗' → [0,1]; queries likewise."""
-    model_id = "fake-embed-3"
-    async def embed(self, texts):
-        return [[1.0, 0.0] if "猫" in t else [0.0, 1.0] for t in texts]
-
-
-async def _add_chunk(s, cid, *, spawn_id=None, collection_id=None, source, text, vec=None):
+async def _add_chunk(s, cid, *, spawn_id=None, collection_id=None, source, text):
     row = KnowledgeChunk(id=cid, spawn_id=spawn_id, collection_id=collection_id,
-                         source=source, chunk_index=0, text=text,
-                         embedding=embedding_service.vec_to_blob(vec) if vec else None,
-                         embedding_model="fake-embed-3" if vec else None)
+                         source=source, chunk_index=0, text=text)
     s.add(row)
     await s.flush()
-    await s.execute(sa_text(
-        "INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (:r, :t)"),
-        {"r": cid, "t": text})
 
 
 @pytest_asyncio.fixture
@@ -36,18 +23,17 @@ async def maker(tmp_path, monkeypatch):
     m = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.exec_driver_sql(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(text)")
+        await conn.run_sync(material_words.upgrade_sync)
     monkeypatch.setattr(db_session, "AsyncSessionLocal", m)
     async with m() as s:
         s.add(Collection(id=10, name="绑定库"))
         s.add(Collection(id=11, name="别人的库"))
         # spawn-1 well / collection-10 / collection-11 / spawn-2 well. The wells are rows an upgraded install
         # still has (spawn_id set, no Spawn model or foreign key since C7c-5b; C7c-5c moves them).
-        await _add_chunk(s, 100, spawn_id=1, source="well.txt", text="猫粮 深井资料", vec=[1, 0])
-        await _add_chunk(s, 101, collection_id=10, source="shared.pdf", text="猫粮 共享资料", vec=[1, 0])
-        await _add_chunk(s, 102, collection_id=11, source="other.pdf", text="猫粮 未绑定资料", vec=[1, 0])
-        await _add_chunk(s, 103, spawn_id=2, source="w2.txt", text="猫粮 别的分身深井", vec=[1, 0])
+        await _add_chunk(s, 100, spawn_id=1, source="well.txt", text="猫粮 深井资料")
+        await _add_chunk(s, 101, collection_id=10, source="shared.pdf", text="猫粮 共享资料")
+        await _add_chunk(s, 102, collection_id=11, source="other.pdf", text="猫粮 未绑定资料")
+        await _add_chunk(s, 103, spawn_id=2, source="w2.txt", text="猫粮 别的分身深井")
         await hold(s, 10)                             # the turn's project holds collection 10's only
         await s.commit()
     return m
@@ -76,44 +62,6 @@ async def test_no_context_no_project_or_another_expert_retrieves_nothing(maker):
     assert await _retrieve("猫粮", ctx=context(project_id=None)) == []                 # no project
     assert await _retrieve("猫粮", spawn_id=1) == []                                   # not this turn's expert
     assert await _retrieve("猫粮", ctx=context(no_memory=True)) == []
-
-
-async def test_vector_route_merges_semantic_hit(maker, monkeypatch):
-    """FTS 完全不命中(查询词不同)时,向量路仍召回语义近邻。"""
-    monkeypatch.setattr(local_embedding, "provider_if_ready", FakeProvider)
-    texts = _texts(await _retrieve("猫咪吃什么", k=5))
-    assert any("共享资料" in t for t in texts)
-
-
-async def test_fts_only_without_provider(maker):
-    assert _texts(await _retrieve("猫粮", k=5)) == ["猫粮 共享资料"]   # FTS alone, inside the scope
-
-
-async def test_empty_vector_scope_skips_query_embedding(maker, monkeypatch):
-    """Scope 内没有一条(当前模型的)向量 ⇒ 不得为查询白付一次 embedding 调用。"""
-    class CountingProvider(FakeProvider):
-        calls = 0
-        async def embed(self, texts):
-            CountingProvider.calls += 1
-            return await super().embed(texts)
-
-    monkeypatch.setattr(local_embedding, "provider_if_ready", CountingProvider)
-    async with maker() as s:
-        s.add(Collection(id=12, name="新库"))
-        await s.flush()
-        await _add_chunk(s, 200, collection_id=12, source="new.txt", text="猫粮 新库无向量")
-        await hold(s, 12, project_id="p-new")
-        await s.commit()
-    out = await _retrieve("猫粮", ctx=context(project_id="p-new"), k=5)
-    assert CountingProvider.calls == 0          # 没白付 embedding 网络调用
-    assert any("新库无向量" in t for t in _texts(out))   # FTS 路照常召回
-
-
-def test_rrf_merge_dedups_and_ranks():
-    from server.services.knowledge import rrf_merge
-    # id=7 在两路都第一 → 融合后必第一;id=8/9 各只在一路
-    assert rrf_merge([[7, 8], [7, 9]], k=3)[0] == 7
-    assert set(rrf_merge([[7, 8], [7, 9]], k=3)) == {7, 8, 9}
 
 
 def test_knowledge_block_carries_source():

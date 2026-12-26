@@ -126,6 +126,7 @@ async def _before_0103(db_path) -> dict:
         ("INSERT INTO collections (id, name) VALUES (9, 'Kept')", ()),
         ("INSERT INTO knowledge_chunks (id, spawn_id, collection_id, source, chunk_index, text, embedding, "
          "embedding_model) VALUES (41, 2, NULL, 'notes.md', 0, 'Synthetic speech model notes', X'0000803F', 'm')", ()),
+        ("CREATE VIRTUAL TABLE knowledge_chunks_fts USING fts5(text)", ()),       # the index of then (0117)
         ("INSERT INTO knowledge_chunks_fts (rowid, text) VALUES (41, 'Synthetic speech model notes')", ()),
         ("INSERT INTO runs (id, conversation_id, spawn_id, spawn_name, user_message, started_at, task_tokens, status, "
          "tokens_estimated) VALUES (11, 'c1', 2, 'Research Analyst', 'hi', ?, 0, 'done', 0)", (NOW,)),
@@ -344,9 +345,9 @@ async def test_private_knowledge_moves_to_one_unbound_collection(upgraded):
     db, _ = upgraded
     [(cid, name, description)] = _rows(db, "SELECT id, name, description FROM collections WHERE id != 9")
     assert (name, description) == (m0103.COLLECTION_NAME, m0103.COLLECTION_DESCRIPTION)
-    assert _rows(db, "SELECT spawn_id, collection_id, origin_label, embedding FROM knowledge_chunks WHERE id=41") == [
-        (None, cid, "Research Analyst", b"\x00\x00\x80?")]
-    assert _rows(db, "SELECT rowid FROM knowledge_chunks_fts WHERE knowledge_chunks_fts MATCH 'speech'") == [(41,)]
+    assert _rows(db, "SELECT spawn_id, collection_id, origin_label FROM knowledge_chunks WHERE id=41") == [
+        (None, cid, "Research Analyst")]
+    assert _rows(db, "SELECT text FROM knowledge_chunks WHERE id=41") == [("Synthetic speech model notes",)]
     assert _rows(db, "SELECT p.project_id FROM project_materials p JOIN materials m ON m.id = p.material_id "
                      f"WHERE m.collection_id = {cid}") == []
 

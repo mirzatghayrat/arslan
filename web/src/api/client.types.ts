@@ -1126,18 +1126,6 @@ export interface CollectionOut {
   spawn_ids: number[];
 }
 
-/** The local embedding model: how much of the materials it indexed, its reindex and its download. */
-export interface EmbeddingStatus {
-  model: string | null;
-  embedded: number;
-  /** What the local model would still index; 0 without one (the words of every material are searched as they are). */
-  pending: number;
-  /** real corpus size (COUNT of knowledge_chunks) */
-  total: number;
-  reindex: { running: boolean; done: number; total: number; error: string | null };
-  /** "unavailable": this build can't run it. */
-  local_model: { status: string; error: string | null };
-}
 export interface EvolveGate {
   passed: boolean;
   reason: string;

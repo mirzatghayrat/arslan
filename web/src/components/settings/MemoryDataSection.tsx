@@ -34,7 +34,6 @@ export interface MemoryDataSectionProps {
   /** 0.1.52 S5: "Learned practices take effect" (on by default). */
   learnedPracticesTakeEffect?: boolean;
   onLearnedPracticesChange?: (value: boolean) => void;
-  /** 0.1.55 §11: the embedding model moved to Models; the rest stays in Memory & privacy. */
   only?: MemoryBlock[];
   bare?: boolean;
 }
