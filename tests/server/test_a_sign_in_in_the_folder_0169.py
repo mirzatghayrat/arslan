@@ -473,14 +473,57 @@ def test_the_click_opens_the_site_of_the_step_that_asked_and_of_no_other(work, h
 
 
 @pytest.mark.parametrize(("command", "sites"), [
-    ("npm publish --registry https://npm.example && npm publish", set()), ("npm publish && cargo publish", set()),
-    ("npm publish && cargo publish --registry $R", set()), ("gh release create v1 && npm publish", set()),
+    ("npm publish --registry https://npm.example && npm publish", {"npm.example"}), ("npm publish && cargo publish", {NPM}),
+    ("cargo publish --registry $R && npm publish", set()), ("npm publish && gh release create v1", {NPM}),
+    ("gh release create v1 && npm publish", {NPM}),                                   # the sentence is about npm: gh has none
     ("npm exec --registry https://npm.example -- npm publish && npm publish", set()),
-    ("npm publish && npm publish ./lib", {NPM}), ("npm publish && cargo publish --dry-run", {NPM}),
-    ("npm publish && curl -T a.zip https://up.example/a", {NPM, "up.example"})])
-def test_a_line_that_publishes_to_two_places_opens_neither(work, command, sites):
-    """The card's sentence is about one of them. An address an upload names stands in the command it shows."""
+    ("gh secret set A -b x && npm publish", set()), ("npx wrangler secret put A && npm publish", set()),
+    ("fly deploy && npm publish", set()), ("npm publish && gh secret set A -b x", {NPM}),
+    ("npm publish && curl -T a.zip https://up.example/a", {NPM}), ("curl -T a.zip https://up.example/a && npm publish", {NPM}),
+    ("curl -T a.zip https://up.example/a && curl -T a.zip https://two.example/a", {"up.example"}),
+    ("aws s3 cp a.zip s3://a && curl -T a.zip https://up.example/a", set()),
+    ("uv run curl -T a.zip https://two.example/a && curl -T a.zip https://up.example/a", set()),
+    ("cat <<'E'\nheroku config:set A=b\nE\ncurl -T a.zip https://up.example/a", set()),      # a sentence by the text alone
+    ("yarn workspace a publish && yarn publish", set()), ("pnpm dlx npm publish", set()),     # another folder; not read
+    # what only starts another command is no step
+    ("time npm publish --access public", {NPM}), ("env A=b npm publish --access public", {NPM}),
+    ("nohup nice npm publish --access public", {NPM}), ("timeout 60 curl -T a.zip https://up.example/a", {"up.example"})])
+def test_the_click_opens_the_first_place_the_cards_sentence_can_be_about(work, command, sites):
     assert sent_to.sites(command, work) == sites
+
+
+@pytest.mark.parametrize(("command", "sites"), [
+    ("curl -T a.zip 'https://up.example/a?name=a.zip'", {"up.example"}), ("curl -T a.zip https://up.example/a?name=$A", {"up.example"}),
+    ("curl -T a.zip https://up.example/a https://up.example/b", {"up.example"}),
+    ("curl -T a.zip https://up.example/a https://two.example/a", set()),
+    ("curl -T a.zip https://up.example/a --next https://two.example/a", set()),
+    ("curl -T a.zip https://up.example/a -x https://two.example", set()),
+    ("curl -T a.zip https://up.example/https://two.example/a", set()),
+    ("curl -T a.zip https://up.example/a $B", set()), ("curl -T a.zip 'https://{up,two}.example/a'", set()),
+    ("curl -sS -w '%{http_code}' -T a.zip https://up.example/a", {"up.example"}),
+    ("wget --post-file a.zip https://up.example/a https://two.example/a", set())])
+def test_an_upload_opens_its_one_address_or_none(work, command, sites):
+    assert sent_to.sites(command, work) == sites
+
+
+#: What the card's sentence calls each registry, and the public hosts that are it.
+CALLED = {"npm": {NPM, YARN}, "crates.io": {CRATES}, "PyPI": {PYPI}, "RubyGems": {GEMS}}
+
+
+@pytest.mark.parametrize("front", ["", "time ", "env A=b ", "npx ", "npx -y ", "bash -c 'true'; ", "gh secret set A -b x; "])
+def test_no_line_opens_a_registry_its_cards_sentence_isnt_about(work, front):
+    from server.services import terminal_policy as policy
+    steps = [step for step in (*ASKS, *HARMLESS, "gh secret set A -b x", "fly deploy", "vercel deploy", "gh pr create")
+             if not step.startswith(("curl", "wget"))]
+    opened = 0
+    for one in steps:
+        for two in steps:
+            line = f"{front}{one} && {two}"
+            said, sites = policy.consequence(line), sent_to.sites(line, work)
+            about = CALLED.get(said[1].get("registry"), {said[1].get("host")}) if said else set()
+            assert len(sites) <= 1 and sites <= about, line
+            opened += len(sites)
+    assert opened or front.startswith("gh")
 
 
 @pytest.mark.parametrize("command", [
@@ -730,7 +773,7 @@ def test_the_kernel_closes_them_at_any_depth_and_under_any_new_name(tmp_path, cl
                 (work / "out").unlink(missing_ok=True)
                 (work / "link").unlink(missing_ok=True)
         assert run("cat netrc.txt").stdout == "open"
-        assert run("ls -la . && test -f .netrc").returncode == 0                       # still seen, as git needs
+        assert run("ls -a . && ls -l .netrc && test -f .netrc").returncode == 0        # still seen, as git needs
         assert run("mkdir made && printf x > made/.netrc").returncode == 0             # a clone that brings one
     finally:
         command_sandbox.remove_profile(command_sandbox.profile_path(prefix))

@@ -1,9 +1,9 @@
 """v0.1.69: the sites a command's own card is about, so that the user's click on it opens those, and no other, to that
 run (`net_policy.Run.sends`), whatever sign-in the work folder holds: the registry a publish goes to, the remote a push
 goes to, the address an upload names. A registry only a project's file names isn't one: the card doesn't show it.
-Only a step that the card came for counts, by the rule that brought it (`terminal_policy._own_rules`, which the card's
-sentence reads too): never another step of the line. The sentence names one publish, so a line that publishes to two
-places opens neither.
+Only the first place of the line that the card's sentence can be about: the sentence and this read it with one function
+(`terminal_policy.told_step`). A line without that sentence opens the address of its first upload. The site is then open
+to the whole run, as every site is; no other step's site opens with it.
 
 Read twice, by the words and by the project's files: as the card is shown and as it is clicked
 (`command_gate._command_card`). Only a site both readings give is opened, and the proxy holds the run to it by its exact
@@ -48,25 +48,13 @@ def sites(command: str, folder: Path) -> frozenset[str]:
     Reads files and asks git: off the event loop."""
     from server.services import git_read, net_policy, shell_grammar
     from server.services import terminal_policy as policy
-    reading, found, published = shell_grammar.read(command), set(), set()
+    reading, found = shell_grammar.read(command), set()
     if not reading.understood:
         return frozenset()
-    for (program, *words), folders, fixed in zip(reading.commands, reading.folders, reading.fixed):
-        args = tuple(words)
-        rules = policy._own_rules((program, *args))
-        if "publish" in rules:
-            told = (program in _TOOLS and policy._place(program, args, policy._REGISTRY_VERBS)
-                    and (fixed or all(map(_PLAIN.fullmatch, args))) and len(folders) == 1 and not folders[0].startswith("~"))
-            published.add(_registry(program, args, command, folder / folders[0]) if told else None)
-        elif any("publish" in policy._own_rules(started) and not _read_itself((program, *args), started, reading.commands)
-                 for started in policy._started((program, *args))):
-            published.add(None)
-        if "upload" in rules and program in ("curl", "wget"):
-            for option, value in policy._options(args, policy._OPTION_VALUES[program]):
-                if option in ("", "--url") and not policy._expands(value):
-                    found.update(net_policy.command_hosts(value))
-    if len(published) == 1:
-        found |= published
+    if step := policy.told_step(reading.commands, command):
+        found.add(_published(reading, command, folder, *step[:2]))
+    elif not policy.consequence(command):
+        found.add(_uploaded(reading.commands))
     if "git-push" in policy.ask_rules(command, cwd=folder):
         for url in git_read.push_destination(folder, command) or ():
             try:
@@ -76,12 +64,47 @@ def sites(command: str, folder: Path) -> frozenset[str]:
     return frozenset(filter(None, (net_policy.normalize(host) for host in found if host)))
 
 
-def _read_itself(runner: tuple[str, ...], started: tuple[str, ...], commands: tuple[tuple[str, ...], ...]) -> bool:
-    """What a package runner starts is a command of the line for the reader too (`npx npm publish`), so it is read there. Not
-    with an option in front of it: that may choose the registry for what it starts."""
-    front = runner[:-len(started)]
-    return started in commands and (*front, *started) == runner and not any(
-        word.startswith("-") and word not in ("-y", "--yes") for word in front)
+def _published(reading, command: str, folder: Path, i: int, step: tuple[str, ...]) -> str | None:
+    """The host the step the card tells of publishes to; None where it is no publish (a deploy, a secret), and where the
+    host can't be told."""
+    from server.services import terminal_policy as policy
+    if step != reading.commands[i]:         # what a package runner starts; the reader has it as the next command
+        # An option in front of it may choose the registry for what it starts.
+        front = reading.commands[i][:-len(step)]
+        if reading.commands[i + 1:i + 2] != (step,) or (*front, *step) != reading.commands[i] or any(
+                word.startswith("-") and word not in ("-y", "--yes") for word in front):
+            return None
+    (program, *words), folders = step, reading.folders[i]
+    args = tuple(words)
+    told = (program in _TOOLS and policy._place(program, args, policy._REGISTRY_VERBS)
+            and (reading.fixed[i] or all(map(_PLAIN.fullmatch, args))) and len(folders) == 1 and not folders[0].startswith("~"))
+    return _registry(program, args, command, folder / folders[0]) if told else None
+
+
+#: The rules of a step that sends something out.
+_SENDS = frozenset({"publish", "secret-write", "upload"})
+
+
+def _uploaded(commands: tuple[tuple[str, ...], ...]) -> str | None:
+    """The one host the line's first upload names; None where it names another as well, or can't be read."""
+    from server.services import net_policy
+    from server.services import terminal_policy as policy
+    for program, *words in commands:
+        args = tuple(words)
+        if program.lower() in policy._READ_THROUGH:         # what it starts is a command of its own
+            continue
+        if any(policy._own_rules(started) & _SENDS for started in policy._started((program, *args))):
+            return None
+        if not policy._own_rules((program, *args)) & _SENDS:
+            continue
+        hosts: set[str | None] = set()
+        if program in ("curl", "wget"):
+            for option, value in policy._options(args, policy._OPTION_VALUES[program]):
+                if option in ("", "--url"):
+                    address = value.partition("?")[0]
+                    hosts.update({None} if policy._expands(address) else net_policy.command_hosts(address))
+        return hosts.pop() if len(hosts) == 1 else None
+    return None
 
 
 def _registry(program: str, args: tuple[str, ...], command: str, folder: Path) -> str | None:

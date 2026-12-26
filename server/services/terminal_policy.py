@@ -3113,6 +3113,25 @@ _RULE_TEXT = {key: pattern for key, pattern, _ in _ASK_C if key in {"publish", "
 _SPAN_END = re.compile(r"[;&|\n]")
 
 
+def told_step(commands: tuple[tuple[str, ...], ...], text: str
+              ) -> tuple[int, tuple[str, ...], tuple[str, dict[str, str]]] | None:
+    """The step of `commands`, the words of `text`, that `consequence` tells of: the index of its command, its own words
+    (those of what a runner starts, where that is the step) and its line. What the click on the card opens goes by it too
+    (`sent_to`)."""
+    for i, command in enumerate(commands):
+        for words in (command, *_started(command)):
+            program = words[0].rsplit("/", 1)[-1].lower()
+            program = _PROGRAM_ALIASES.get(program, program)
+            runner = ()
+            if words is not command and program in ("npm", "pnpm", "yarn"):
+                runner = tuple(itertools.dropwhile(lambda word: word.lower() not in ("npx", "npm"), command))
+                runner = runner[1:runner.index("--") if "--" in runner else None]
+            found = _words_line(program, words[1:], _own_rules((program, *words[1:])), text, runner)
+            if found:
+                return i, words, found
+    return None
+
+
 def consequence(command: str) -> tuple[str, dict[str, str]] | None:
     """The first publish, deploy or secret write in `command` as a card line's key (card-purposes.json `fact`) and its
     values: `publishes` (package, registry), `publishesHost` (package, host) or `publishesSomewhere` (package) by the
@@ -3120,16 +3139,8 @@ def consequence(command: str) -> tuple[str, dict[str, str]] | None:
     `…To…`/`…A…` form when the words don't name it. A command the rule's text catches but the reader did not read gets
     its program's line (#897 review, item 4). None: no such step."""
     text = str(command or "")
-    for command, words in ((command, words) for command in _command_words(text) for words in (command, *_started(command))):
-        program = words[0].rsplit("/", 1)[-1].lower()
-        program = _PROGRAM_ALIASES.get(program, program)
-        runner = ()
-        if words is not command and program in ("npm", "pnpm", "yarn"):
-            runner = tuple(itertools.dropwhile(lambda word: word.lower() not in ("npx", "npm"), command))
-            runner = runner[1:runner.index("--") if "--" in runner else None]
-        found = _words_line(program, words[1:], _own_rules((program, *words[1:])), text, runner)
-        if found:
-            return found
+    if step := told_step(_command_words(text), text):
+        return step[2]
     for form in _detection_texts(text):
         for match in _COVERED_AT.finditer(form):
             # the rules on this command's own span only (#897 round 2): `gh secret list; heroku config:unset K` is Heroku's
