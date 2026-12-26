@@ -516,7 +516,7 @@ async def test_a_remote_command_whose_computer_could_not_be_asked_reads_as_faile
 NETWORK_AFTER_OUTSIDE = command_gate._network_after_outside_content
 #: The cards a gate asks itself, not through the turn's callbacks.
 OWN_CARDS = {
-    "git_config": lambda path: command_gate._git_config({"git_config": True, "why": "new repository"}, "c1"),
+    "git_config": lambda path: command_gate._git_config({"git_config": True, "why": "new repository"}, "c1", "git init"),
     "git_refused": lambda path: command_gate._git_refused_card("git add .", "c1"),
     "network": lambda path: NETWORK_AFTER_OUTSIDE("curl example.org", {}, sandbox_on=True, run_outside=True,
                                                   unwrapped=False, conversation_id="c1"),

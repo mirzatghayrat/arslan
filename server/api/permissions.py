@@ -38,7 +38,7 @@ router = APIRouter(dependencies=[Depends(require_auth)])
 #: S6: the grant kinds the page has words for, as `what`. A command grant is one of two (`_what`); any other kind
 #: is listed as "other", in the target's own words, so a standing yes is never hidden.
 _SHOWN = frozenset({"outside", "network", "workspace_write", "schedule", "mcp_tool", "destructive", "app", "site",
-                    "shortcut"})
+                    "shortcut", "git_config"})
 _MCP_KEY = re.compile(r"mcp_(\d+)__(.+)")
 _MCP_SERVER = re.compile(r"mcp_server:(\d+):.*")        # every destructive tool of one server (`mcp_server_key`)
 
@@ -198,6 +198,7 @@ async def _names(db: AsyncSession, grants: list[PermissionGrant]) -> dict[int, d
         name = (g.target[len("text:"):] if what == "command"
                 else PurePath(g.target).name or g.target if what == "workspace_write"
                 else apps.get(g.target) or g.target if what == "app"
+                else "git" if what == "git_config" and g.target == "*"      # another program's row has its name
                 else g.target[len("network:"):] if what == "network" and g.target != "network:*"   # NET-a: one site
                 else "" if what in ("outside", "unsandboxed", "network", "schedule") else g.target)
         out[g.id] = {"name": name, "server": "", "server_gone": False}

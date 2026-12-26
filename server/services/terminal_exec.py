@@ -984,8 +984,12 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
         from server.services import tool_outputs
         command_sandbox.GIT_REFUSED_IN.add(tool_outputs.conversation.get() or "")
     # HR-1b: refused on the repository's config only, in the sandbox, without the grant: the note offers it.
-    offer = (result.get("sandbox") == "workspace" and not git_config and not read_only
-             and command_sandbox.git_config_only(held, cwd))
+    # v0.1.69: to any command with something in it the card could be for (`git_config_lift.program`).
+    offer = result.get("sandbox") == "workspace" and not git_config and not read_only
+    if offer:
+        from server.services import git_config_lift
+        offer = command_sandbox.git_config_only(held or command_sandbox.git_refused_paths(
+            result, command=command, cwd=cwd, any_program=True), cwd) and git_config_lift.program(command, cwd) != ""
     # v0.1.69 (W7 6.3): leaving wouldn't help: what the gate would refuse to ask for (`_outside_card`) is never offered;
     # nor one whose output says so, unless a network or a macOS service is missing too
     stuck = command_sandbox.cant_work_outside(command) or (None if _went_offline(result) or _SERVICE_FAILED.search(
@@ -1052,6 +1056,8 @@ def explain(result: dict, *, cwd: Path, closed: list[Path], mode: str, timed_out
             from server.orchestrator import run_trace
             run_trace.note_denial("eperm")
         result["note"] = command_sandbox.git_note(git_config=offer)
+    elif offer:                             # v0.1.69: it doesn't name git, so whether git was refused isn't known
+        result["note"] = command_sandbox.GIT_CONFIG_HINT.strip()
     elif _network_off_showed(result):       # v0.1.69: before the floor's own note, which names files
         result["note"] = _network_off_note()
     elif mode == "outside" and stuck:

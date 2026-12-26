@@ -1386,6 +1386,7 @@
       "app": "In this conversation, Arslan may look at and act in “{{name}}”",
       "site": "In this conversation, Arslan may click and type on {{name}}",
       "shortcut": "In this conversation, Arslan may run the Shortcut “{{name}}”",
+      "git_config": "In this conversation, {{name}} may change the git settings of repositories in the working folder",
       "other": "Allowed in this conversation: {{name}}"
     },
     "note": {

@@ -568,6 +568,13 @@ markers = 1
 cases = 3
 xfail = 0
 
+# v0.1.69: under the git settings permission, a script that calls git is refused and told the way, and a command
+# without git can't write the settings. On seatbelt.
+["server/test_git_grant_only_for_git_0169.py"]
+markers = 2
+cases = 2
+xfail = 0
+
 # v0.1.66 #1266 row 12, #1267: under real seatbelt: the kernel still refuses a hook and .git/config, and a hook a
 # command writes in a bare repository stays where it is; under the git_config card a core.hooksPath stays set, the hooks
 # stay held and what a granted command leaves running is ended; no git is started around a command; `git worktree add`

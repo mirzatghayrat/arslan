@@ -1796,7 +1796,8 @@ def _held_for_git(token: str, folder: Path, root: Path, target: Path | None) -> 
                for base in (folder, *folder.parents))
 
 
-def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = False) -> list[str]:
+def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = False,
+                      any_program: bool = False) -> list[str]:
     """HR-1 (#813 reviews 4 and 5): the held paths a git command's refusal lines name, whatever the exit code. A line
     counts only when it carries the EPERM text (`_DENIED`) and names a file the kernel holds from git; on stdout as well
     as stderr (`2>&1`). checkout and switch exit 0 with a held tracked file left as it was; a tracking checkout, `push
@@ -1804,14 +1805,15 @@ def git_refused_paths(result: dict, *, command: str, cwd: Path, hold: bool = Fal
     LC_ALL) but not the path, and macOS doesn't translate strerror, so "Operation not permitted" ends the line in
     every language git speaks. Without that text a held path is only named (a hook printing its own path, a hint, a
     pathspec error, a diff), not refused. In the workspace sandbox, and under the outside floor when it holds them
-    (`hold`: let out under this conversation's grant with no click on its own card)."""
+    (`hold`: let out under this conversation's grant with no click on its own card). `any_program` (v0.1.69): also of a
+    command that doesn't name git, which a script or a build tool may have called."""
     where = result.get("sandbox")
     if not (where == "workspace" or (where == "outside" and hold)):
         return []
     lines = [line for stream in (result.get("stderr") or "", result.get("stdout") or "")
              for line in stream.splitlines() if _DENIED.search(line)]
     tokens = [t for line in lines for t in (run.rstrip(".") for run in _PATH_RUN.findall(line)) if t.strip(".")]
-    if not tokens or not _is_git(command):
+    if not tokens or not (any_program or _is_git(command)):
         return []
     folder = Path(os.path.abspath(cwd))
     try:
@@ -1843,18 +1845,38 @@ def git_setup_failed(result: dict, held: list[str]) -> bool:
         any(part.casefold() == ".git" for part in Path(token).parts) for token in held)
 
 
+def _hooks_of_a_new_repository(token: str, cwd: Path) -> bool:
+    """`token` is the `.git/hooks` folder itself, as git names it, by its whole path, when it can't copy its template
+    into a repository it is making. That comes before git writes HEAD, and what a failed clone made is removed, so
+    where a HEAD is, the repository isn't new."""
+    if not token.rstrip("/").casefold().endswith("/.git/hooks"):
+        return False
+    bases = {os.path.abspath(cwd), os.path.realpath(cwd)}
+    whole = [token] if os.path.isabs(token) else [      # or what is left of it after the last space in the work folder's
+        base + token[len(last):] for base in bases if (last := base.split()[-1]) != base and token.startswith(last + "/")]
+    return bool(whole) and not any(os.path.lexists(os.path.join(os.path.dirname(os.path.normpath(path)), "HEAD"))
+                                   for path in (*whole, *(os.path.join(base, token) for base in bases)))
+
+
 def git_config_only(held: list[str], cwd: Path) -> bool:
     """HR-1b: every held path git named is a repository config file (`run_later.GIT_CONFIG`), which this
-    conversation's git_config grant would let git update."""
-    folder = os.path.abspath(cwd)
-    return bool(held) and all(run_later.is_git_config(os.path.normpath(os.path.join(folder, token))) for token in held)
+    conversation's git_config grant would let git update. v0.1.69: or the hooks folder of a repository git was making,
+    the first thing a refused `init` or `clone` names; under the grant git makes none (`terminal_exec.GIT_CONFIG_ENV`).
+    Only in the work folder: the grant opens no other."""
+    root = os.path.realpath(cwd).rstrip("/") + "/"
+    paths = {token: os.path.normpath(os.path.join(os.path.abspath(cwd), token)) for token in held}
+    return bool(held) and all(os.path.realpath(path).startswith(root) and (
+        run_later.is_git_config(path) or _hooks_of_a_new_repository(token, cwd)) for token, path in paths.items())
 
 
 #: HR-1b: what a refusal on the repository's config only adds, in the sandbox without the grant.
 GIT_CONFIG_HINT = (" If git needed to update this repository's settings (.git/config: an upstream, a remote, "
                    "user.name), call run_command again with git_config: true and a short why: the user is asked once "
-                   "for this conversation. Under it a command can set any setting there, including ones that name "
-                   "programs git runs later (hooks, editors, filters, aliases), and nothing is put back.")
+                   "for this conversation, for git or for the one other program the command runs. A command that runs "
+                   "two of them, sets a variable, writes a file with > or holds inline code is asked for each time; "
+                   "`git push -u origin NAME` alone, the branch written out, isn't. "
+                   "Under it a command can set any setting there, including ones that name programs git runs later "
+                   "(hooks, editors, filters, aliases), and nothing is put back.")
 
 
 def git_note(*, git_config: bool = False) -> str:

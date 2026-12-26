@@ -67,6 +67,7 @@ describe("Remembered answers lists each kind in its own words", () => {
     grant("app", { target: "com.apple.Notes", name: "备忘录" }),
     grant("site", { target: "https://example.com", name: "https://example.com" }),
     grant("shortcut", { target: "每日记录", name: "每日记录" }),
+    grant("git_config", { target: "*", name: "git" }), grant("git_config", { target: "npx vite", name: "npx vite" }),
   ];
 
   it("says what each answer allows, with the note where it applies", async () => {
@@ -89,6 +90,8 @@ describe("Remembered answers lists each kind in its own words", () => {
       destructive: "这段对话里可以用「GitHub」所有可能删除或改动东西、或没说明会不会的工具，包括还没用过的，参数不限",
     };
     for (const [what, text] of Object.entries(words)) expect(sentence(rowOf(what)[0]), what).toBe(text);
+    expect(rowOf("git_config").map(sentence)).toEqual([
+      "在这个对话里，git 可以改工作文件夹中仓库的 git 设置", "在这个对话里，npx vite 可以改工作文件夹中仓库的 git 设置"]);
     expect(rowOf("mcp_tool").map(sentence)).toEqual([
       "这段对话里可以用「GitHub」的「create_issue」，参数不限", "这段对话里可以用「MCP」的「send」，参数不限"]);
     const [grantApp] = rowOf("app").filter((r) => !within(r).queryByText("所有对话"));
