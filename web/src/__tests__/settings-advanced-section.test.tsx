@@ -1,7 +1,7 @@
 /**
  * AdvancedSection — the "Advanced" settings section.
  *
- * Verifies the section is self-contained and hosts (per spec B1): the telemetry
+ * Verifies the section is self-contained and hosts (per spec B1): the
  * toggle, the orchestrator-shell toggle, the confirm-policy Select (shown only
  * when shell is enabled), and the spawn-mode Select. Also asserts the spawn-mode
  * desc + option labels now use the NEW i18n keys (the hardcoded English is gone)
@@ -18,10 +18,6 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock("../components/BrowserPanel", () => ({
-  default: ({ open }: { open: boolean }) => (open ? <div data-testid="browser-panel-open" /> : null),
-}));
-
 import AdvancedSection from "../components/settings/AdvancedSection";
 import { ConfirmHost } from "../components/kit";
 
@@ -29,8 +25,6 @@ type Props = React.ComponentProps<typeof AdvancedSection>;
 
 function setup(overrides: Partial<Props> = {}) {
   const props: Props = {
-    telemetry: false,
-    onTelemetryChange: vi.fn(),
     orchestratorShellEnabled: false,
     onOrchestratorShellChange: vi.fn(),
     workspaceDir: "",
@@ -56,9 +50,9 @@ describe("AdvancedSection", () => {
     vi.clearAllMocks();
   });
 
-  it("renders the telemetry and terminal toggles; spawn mode and read-aloud are gone (0.1.48)", () => {
+  it("renders the terminal toggle; telemetry, spawn mode and read-aloud are gone", () => {
     setup();
-    expect(document.getElementById("settings-telemetry-toggle")).not.toBeNull();
+    expect(document.getElementById("settings-telemetry-toggle")).toBeNull();
     expect(document.getElementById("settings-shell-toggle")).not.toBeNull();
     expect(document.getElementById("settings-spawn-mode")).toBeNull();
     expect(screen.queryByTestId("voice-output-toggle")).toBeNull();
@@ -70,12 +64,6 @@ describe("AdvancedSection", () => {
     expect(screen.getByText("settings.labelDefaultPermissionMode")).toBeInTheDocument();
     expect(screen.getByText("settings.defaultPermissionModeDesc")).toBeInTheDocument();
     expect(screen.queryByText("settings.labelShellConfirmPolicy")).toBeNull();
-  });
-
-  it("fires onTelemetryChange when the telemetry toggle is flipped", () => {
-    const props = setup({ telemetry: false });
-    fireEvent.click(document.getElementById("settings-telemetry-toggle") as HTMLInputElement);
-    expect(props.onTelemetryChange).toHaveBeenCalledWith(true);
   });
 
   it("fires onOrchestratorShellChange when the shell toggle is flipped", () => {
@@ -160,17 +148,6 @@ describe("AdvancedSection", () => {
     expect(props.onVoiceEndpointSilenceChange).toHaveBeenLastCalledWith(300);
     fireEvent.change(input, { target: { value: "1500" } });
     expect(props.onVoiceEndpointSilenceChange).toHaveBeenLastCalledWith(1500);
-  });
-});
-
-// 0.1.42: the work panel's footer link is gone; browser setup (the only
-// caller of POST /browser/setup) and static preview live here now.
-describe("AdvancedSection · browser setup home", () => {
-  it("opens the browser setup and static preview panel", () => {
-    setup();
-    expect(screen.queryByTestId("browser-panel-open")).toBeNull();
-    fireEvent.click(screen.getByTestId("settings-browser-setup"));
-    expect(screen.getByTestId("browser-panel-open")).toBeInTheDocument();
   });
 });
 

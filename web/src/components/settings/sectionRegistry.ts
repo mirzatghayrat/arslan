@@ -8,8 +8,7 @@
  * Memory & privacy, Connections, About) rather than for how the code is split.
  *
  * The two placeholder sections (`scheduled`, `usage`) stay gone. They rendered a
- * "coming soon" card pointing at Diagnostics; the pointer survives as a link in
- * `background` and on the About page.
+ * "coming soon" card pointing at Diagnostics.
  */
 
 export type SettingsSectionId =
@@ -96,14 +95,12 @@ export const FIELD_HOMES: Record<string, SettingsSectionId> = {
   'desktop.keep_awake': 'general',
   'desktop.notifications': 'general',
   'desktop.island': 'general',
-  'automation.activity_link': 'background',
   'phone.enabled': 'connections',
   'phone.pairing': 'connections',
   'phone.requests': 'connections',
   'phone.devices': 'connections',
   'access.api_token': 'connections',
   'access.mcp_server_enabled': 'connections',
-  'advanced.telemetry': 'memory',
   'advanced.orchestrator_shell': 'abilities',
   'abilities.default_permission_mode': 'abilities',
   'advanced.background_job_budget': 'background',
@@ -120,14 +117,12 @@ export const FIELD_HOMES: Record<string, SettingsSectionId> = {
   'abilities.lan_discovery': 'abilities',
   'abilities.ssh': 'abilities',
   'abilities.hands': 'abilities',
-  'abilities.browser_setup': 'abilities',
   'memory.index_health': 'memory',
   'memory.backup': 'memory',
   'memory.deletion_export': 'memory',
   'connections.github_token': 'connections',
   'about.version': 'about',
   'about.whats_new': 'about',
-  'about.activity_link': 'about',
 };
 
 /** Sections in nav order (one flat group since 0.1.55). */

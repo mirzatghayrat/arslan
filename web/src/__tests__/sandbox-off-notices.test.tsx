@@ -142,7 +142,7 @@ describe("the strip: Full access with the sandbox off", () => {
 
 describe("Settings: the note under the sandbox switch", () => {
   const base = {
-    telemetry: false, onTelemetryChange: vi.fn(), orchestratorShellEnabled: true, onOrchestratorShellChange: vi.fn(),
+    orchestratorShellEnabled: true, onOrchestratorShellChange: vi.fn(),
     workspaceDir: "", onWorkspaceDirChange: vi.fn(), lanDiscoveryEnabled: false, onLanDiscoveryChange: vi.fn(),
     sshEnabled: false, onSshChange: vi.fn(), defaultReadEnabled: true, onDefaultReadChange: vi.fn(),
     voiceInputLocale: "", onVoiceInputLocaleChange: vi.fn(), voiceMode: "push_to_talk" as const,

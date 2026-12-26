@@ -597,7 +597,7 @@ describe('colour tokens', () => {
     expect(Array.from(used).sort()).toEqual([...kinds].sort());
   });
 
-  it('every token colour holds 4.5:1 on the page and on the page tinted with --fill, in every palette', () => {
+  it('every token colour holds 4.5:1 on the page and on the page tinted with --fill, in light and dark', () => {
     const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
     const luminance = (c: number[]) => {
       const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
@@ -608,7 +608,7 @@ describe('colour tokens', () => {
       return (hi + 0.05) / (lo + 0.05);
     };
     const backgrounds = Array.from(css.matchAll(/--background:\s*(#[0-9a-fA-F]{6})/g), (m) => rgb(m[1]));
-    expect(backgrounds).toHaveLength(12);
+    expect(backgrounds).toHaveLength(2);
     for (const [selector, isMode] of [[':root', (l: number) => l > 0.5], ['.dark', (l: number) => l <= 0.5]] as const) {
       const rules = declared(selector);
       const fill = rules.match(/--fill: rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/)!;

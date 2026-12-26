@@ -3,14 +3,13 @@ import { useTranslation } from "react-i18next";
 import { request } from "../../api/client";
 import Markdown from "../Markdown";
 import AppIdentityCard from "./AppIdentityCard";
-import { Button } from "../kit";
 import { SettingsGroup } from "./SettingsGroup";
 
 interface About { version: string; releases: { version: string; notes: string }[] }
 
 /** 0.1.55 §11 About: the version, what changed in it (the notes shipped with the app — D2),
  *  and where to look when something is wrong. */
-export default function AboutSection({ onOpenActivity }: { onOpenActivity?: () => void }) {
+export default function AboutSection() {
   const { t } = useTranslation();
   const [about, setAbout] = useState<About | null>(null);
   useEffect(() => {
@@ -26,12 +25,6 @@ export default function AboutSection({ onOpenActivity }: { onOpenActivity?: () =
         {newest ? <div className="text-[13px]"><Markdown>{newest.notes}</Markdown></div>
           : <p className="text-[13px] text-muted-foreground">{t("settings.whatsNewEmpty")}</p>}
       </SettingsGroup>
-      {onOpenActivity && <SettingsGroup>
-        <div className="flex items-center justify-between gap-4">
-          <span className="text-[13px] text-muted-foreground">{t("settings.openActivity")}</span>
-          <Button size="sm" onClick={onOpenActivity}>{t("settings.openActivityBtn")}</Button>
-        </div>
-      </SettingsGroup>}
     </div>
   );
 }

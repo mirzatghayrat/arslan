@@ -312,3 +312,42 @@ describe("the page takes the panel's size and scrolls with the wheel", () => {
     expect(calls()).toEqual([{ action: "scroll", by: 720, width: 540, height: 800 }]);
   });
 });
+
+describe("the browser that is not installed yet", () => {
+  const missing = Object.assign(new Error("409"), { detail: { code: "browser.setup_required" } });
+  const open = () => {
+    render(<BrowserReader conversationId="conversation" taskId={null} onTitle={() => {}} />);
+    fireEvent.change(screen.getByLabelText("browser.url"), { target: { value: "https://example.com" } });
+    fireEvent.click(screen.getByLabelText("browser.open"));
+  };
+
+  it("is downloaded only by a click, and then the page that was asked for opens", async () => {
+    const setup = vi.spyOn(browserApi, "setup").mockResolvedValue({ ready: true, reason: null, version: "1" });
+    vi.mocked(browserApi.createReader).mockRejectedValueOnce(missing);
+    open();
+    const button = await screen.findByRole("button", { name: "browser.setup" });
+    expect(screen.getByText("browser.setup_notice")).toBeInTheDocument();
+    expect(setup).not.toHaveBeenCalled();
+    fireEvent.click(button); fireEvent.click(button);
+    await screen.findByAltText("browser.screenshot");
+    expect(setup).toHaveBeenCalledOnce();
+    expect(browserApi.readerAction).toHaveBeenCalledWith("session", expect.objectContaining({ action: "navigate", url: "https://example.com" }));
+    expect(screen.queryByTestId("browser-install")).toBeNull();
+  });
+
+  it("says when the download did not work, and can be tried again", async () => {
+    vi.spyOn(browserApi, "setup").mockRejectedValue(new Error("offline"));
+    vi.mocked(browserApi.createReader).mockRejectedValueOnce(missing);
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "browser.setup" }));
+    expect(await screen.findByText("browser.setup_failed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "browser.setup" })).toBeEnabled();
+  });
+
+  it("says what is missing when a download would not help", async () => {
+    vi.mocked(browserApi.createReader).mockRejectedValueOnce(Object.assign(new Error("409"), { detail: { code: "browser.node_required" } }));
+    open();
+    expect(await screen.findByText("browser.node_required")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "browser.setup" })).toBeNull();
+  });
+});

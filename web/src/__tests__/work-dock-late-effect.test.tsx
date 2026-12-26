@@ -23,7 +23,6 @@ import { saveDock } from "../lib/workDock";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../components/BrowserReader", () => ({ default: ({ conversationId }: { conversationId: string }) => <div>Reader: {conversationId}</div> }));
-vi.mock("../components/BrowserPanel", () => ({ default: () => null }));
 
 beforeEach(() => {
   localStorage.clear();

@@ -6,7 +6,6 @@ import { dockMessages } from "../locales/dock";
 import type { StoredArtifact } from "../api/client.types";
 
 vi.mock("../components/BrowserReader", () => ({ default: ({ conversationId }: { conversationId: string }) => <div>Reader: {conversationId}</div> }));
-vi.mock("../components/BrowserPanel", () => ({ default: () => null }));
 vi.mock("../components/ArtifactPreview", () => ({ default: ({ file }: { file: StoredArtifact }) => <div>File: {file.title}</div> }));
 const file: StoredArtifact = { kind: "file", run_id: 42, filename: "report.txt", title: "Saved report", bytes: 10,
   sha256: "a".repeat(64), media_type: "text/plain", url: "https://evil.test/do-not-use?secret=token" };
@@ -88,9 +87,4 @@ describe("work dock", () => {
     }
   });
 
-  it("has no footer link; browser setup lives in Settings → Advanced (0.1.42)", () => {
-    render(<WorkDock open onOpen={() => {}} onClose={() => {}} conversationId="conversation" taskId={null} temporary={false} />);
-    expect(screen.queryByText(dockMessages.en.staticPreview)).toBeNull();
-    expect(screen.queryByText("dock.staticPreview")).toBeNull();
-  });
 });

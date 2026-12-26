@@ -48,7 +48,6 @@ interface SettingsScreenProps {
   initialSection?: SettingsSectionId | string;
   /** Automation points at Diagnostics for scheduled tasks and usage — the two
    *  placeholder nav entries it replaced did the same, but as dead tabs. */
-  onOpenActivity?: () => void;
   onBack?: () => void;
   /** S6: the sidebar's titles by conversation id, and opening one ("Remembered answers"). */
   conversationTitles?: Record<string, string>;
@@ -58,7 +57,7 @@ interface SettingsScreenProps {
 /** S6: how long the group a deep link opened at stays highlighted. */
 const HIGHLIGHT_MS = 1600;
 
-export default function SettingsScreen({ settings, setSettings, llmProviders, searchProviders, backendStatus, providerConfigs = [], onProviderConfigsChange, initialSection, onOpenActivity, onBack, conversationTitles, onOpenConversation }: SettingsScreenProps) {
+export default function SettingsScreen({ settings, setSettings, llmProviders, searchProviders, backendStatus, providerConfigs = [], onProviderConfigsChange, initialSection, onBack, conversationTitles, onOpenConversation }: SettingsScreenProps) {
   const { t, i18n } = useTranslation();
   const [localSettings, setLocalSettings] = useState<AppSettings>({ ...settings });
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(resolveSection(initialSection) ?? 'general');
@@ -156,8 +155,6 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
     return <SectionIntro title={t(meta.labelKey)} hint={t(meta.hintKey ?? '')} />;
   };
   const advanced = (only: AdvancedBlock[]) => <AdvancedSection
-        telemetry={localSettings.telemetry}
-        onTelemetryChange={(v) => saveField({ telemetry: v })}
         orchestratorShellEnabled={localSettings.orchestratorShellEnabled ?? true}
         onOrchestratorShellChange={(v) => saveField({ orchestratorShellEnabled: v })}
         defaultPermissionMode={localSettings.defaultPermissionMode}
@@ -292,7 +289,6 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         </SettingsGroup>
         <SettingsGroup title={t('settings.grpApps')}>
           <HandsSection />
-          <div className="mt-5">{advanced(['browser'])}</div>
         </SettingsGroup>
         <SettingsGroup title={t('settings.grpOtherComputers')}>{advanced(['lan', 'ssh'])}</SettingsGroup>
         {/* S6: the last group (the mock the user approved on 2026-11-11), with its deep link (SECTION_ANCHORS). */}
@@ -319,7 +315,6 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         onHeartbeatEnabledChange={(v) => saveField({ heartbeatEnabled: v })}
         heartbeatChecklist={localSettings.heartbeatChecklist ?? ''}
         onHeartbeatChecklistChange={(v) => saveField({ heartbeatChecklist: v })}
-        onOpenActivity={onOpenActivity}
       />
         </SettingsGroup>
         <SettingsGroup title={t('settings.grpJobs')}>{advanced(['budget', 'goalMode'])}</SettingsGroup>
@@ -331,7 +326,6 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
         <SettingsGroup title={t('settings.grpRemember')}>{memoryData(['remember', 'practices'])}</SettingsGroup>
         <SettingsGroup title={t('settings.grpData')}>
           {memoryData(['data', 'retention'])}
-          <div className="mt-5">{advanced(['telemetry'])}</div>
         </SettingsGroup>
       </div>
     ),
@@ -371,7 +365,7 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
     about: (
       <div className="space-y-6">
         {intro('about')}
-        <AboutSection onOpenActivity={onOpenActivity} />
+        <AboutSection />
       </div>
     ),
   };

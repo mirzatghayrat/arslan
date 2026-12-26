@@ -25,7 +25,7 @@ describe("the tool time limit", () => {
     type Props = React.ComponentProps<typeof AdvancedSection>;
     const save = vi.fn();
     const props = {
-      telemetry: false, onTelemetryChange: vi.fn(), orchestratorShellEnabled: true, onOrchestratorShellChange: vi.fn(),
+      orchestratorShellEnabled: true, onOrchestratorShellChange: vi.fn(),
       defaultPermissionMode: "ask", onDefaultPermissionModeChange: vi.fn(), workspaceDir: "/w", onWorkspaceDirChange: vi.fn(),
       lanDiscoveryEnabled: false, onLanDiscoveryChange: vi.fn(), sshEnabled: false, onSshChange: vi.fn(),
       defaultReadEnabled: true, onDefaultReadChange: vi.fn(), voiceInputLocale: "", onVoiceInputLocaleChange: vi.fn(),

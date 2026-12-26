@@ -4,7 +4,6 @@ import WorkDock from '../components/WorkDock';
 import { browserApi, type ReaderFrame } from '../api/browser';
 import { restoreDock, saveDock } from '../lib/workDock';
 
-vi.mock('../components/BrowserPanel', () => ({ default: () => null }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const props = { open: true, onOpen: vi.fn(), onClose: vi.fn(), conversationId: 'private-soon', taskId: null };
 const frame: ReaderFrame = { session_id: 'owned-session', conversation_id: props.conversationId, task_id: null,
