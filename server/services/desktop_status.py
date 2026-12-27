@@ -129,6 +129,30 @@ def push(kind: str, *, conversation_id: str | None = None, outcome: str | None =
     return event
 
 
+_early: list[tuple[str, dict]] = []
+_polled = False
+
+
+def push_from_the_start(kind: str, **more) -> None:
+    """`push` for what a start finds. The shell takes everything it reads in its first poll for history (`fresh_events`,
+    resident.rs), so until that poll was answered it waits here."""
+    with _lock:
+        if not _polled:
+            _early.append((kind, more))
+            return
+    push(kind, **more)
+
+
+def polled() -> None:
+    """The shell's poll was read."""
+    global _polled
+    with _lock:
+        _polled, early = True, [*_early]
+        _early.clear()
+    for kind, more in early:
+        push(kind, **more)
+
+
 def forget_jobs(conversation_id: str | None) -> None:
     """A run here was erased: its jobs' titles, which can be a tool's text, and the notes that name them leave the island's list."""
     with _lock:

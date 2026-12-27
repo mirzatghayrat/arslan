@@ -340,8 +340,22 @@ export interface UsageBin {
   models?: { model: string; tokens: number }[];
 }
 
+/** When a task runs, as it is stored: on a task's row and on the card that asks for one (`lib/scheduleWords` words it). */
+export interface ScheduleParts {
+  schedule_kind: "interval" | "cron" | "once" | string;
+  interval_s: number | null;
+  cron: string | null;
+  /** A cron line that is one time of day on some days of the week: the days, Monday first, in cron's numbers (0 = Sunday; all
+   *  seven: every day), and "HH:MM" on this Mac's clock. Null: only the line itself says it. */
+  cron_days: number[] | null;
+  cron_time: string | null;
+  /** Once: its instant, UTC. */
+  run_at: string | null;
+  next_due_at: string | null;
+}
+
 /** One row of GET /scheduled-tasks (S3-M4). Mirrors ScheduledTaskOut. */
-export interface ScheduledTaskDto {
+export interface ScheduledTaskDto extends ScheduleParts {
   id: number;
   name: string;
   prompt: string;
@@ -349,12 +363,14 @@ export interface ScheduledTaskDto {
   /** Joined display name; null when the spawn was deleted. */
   spawn_name: string | null;
   conversation_id: string | null;
-  schedule_kind: "interval" | "cron" | string;
-  interval_s: number | null;
-  cron: string | null;
   enabled: boolean;
+  /** Once: where it stands; a finished one is no pause (resume refuses it, a new `run_at` makes it wait again). Null: it repeats. */
+  once_state: "waiting" | "running" | "finished" | "paused" | null;
+  /** Once, finished: since when. How it went is `last_outcome`. */
+  finished_at: string | null;
+  /** Once: its run began more than five minutes after its time (the Mac slept, or Arslan was closed). */
+  ran_late: boolean;
   last_fired_at: string | null;
-  next_due_at: string | null;
   consecutive_failures: number;
   /** Non-null ONLY on the 3-fail auto-pause (manual pause leaves it null). */
   paused_reason: string | null;
@@ -382,9 +398,11 @@ export interface ScheduledTaskCreateBody {
   prompt: string;
   /** 0.1.44: omitted = Arslan runs it. */
   spawn_id?: number | null;
-  schedule_kind: "interval" | "cron";
+  schedule_kind: "interval" | "cron" | "once";
   interval_s?: number | null;
   cron?: string | null;
+  /** Once: with a zone (`toISOString()`), or UTC without one. */
+  run_at?: string | null;
   /** null/empty = the task's own conversation: on create the server stores a new `scheduled-<uuid>`, and on save a task keeps
    *  its own (a row made before v0.1.64 writes into `scheduled-{id}`). */
   conversation_id?: string | null;
@@ -1024,7 +1042,9 @@ export type ArslanServerMessage =
   | ({ type: "propose_workspace_write"; call_id: string; workspace: string; action: string; path: string; background?: boolean;
       /** #1266: it replaces this file where undo can't put it back (the card says so). */
       no_undo?: boolean } & CardV2Fields)
-  | ({ type: "propose_schedule"; call_id: string; name: string; when: string; prompt?: string; background?: boolean } & CardV2Fields)
+  | ({ type: "propose_schedule"; call_id: string; name: string; when: string; prompt?: string; background?: boolean;
+      /** The values behind `when`, which is English; the window words these. Absent on an older frame. */
+      schedule?: ScheduleParts } & CardV2Fields)
   // 0.1.57 §3.1: add a capability and retry — answered only in this window (it may carry a key).
   | ({ type: "propose_capability"; call_id: string } & (CapabilityCard | AuthoredSkillCard | MemoryImportCard))
   | { type: "capability_result"; call_id: string | null; source_id: string | null; state: CapabilityResult["state"];
