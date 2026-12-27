@@ -224,7 +224,15 @@ describe("what it changed", () => {
     mount();
     const t12 = await screen.findByTestId("overview-turn-12");
     expect(within(t12).getByTestId("changes-group-certain")).toBeInTheDocument();
-    expect(within(t12).getByTestId("changes-group-changed")).toHaveTextContent("workbench.changedNote");
+    // Its heading says what the group is; what that means for an undo is one press away.
+    const note = within(t12).getByText("workbench.changedNote");
+    expect(within(t12).getByText("workbench.changedH")).toBeVisible();
+    expect(note).not.toBeVisible();
+    const about = within(t12).getByTestId("changes-about-changed");
+    expect(about).toHaveAttribute("aria-controls", note.id);
+    fireEvent.click(about);
+    expect(about).toHaveAttribute("aria-expanded", "true");
+    expect(note).toBeVisible();
     expect(within(t12).getByTitle(/sync\.log/).title).toContain("workbench.by_changed");
   });
 

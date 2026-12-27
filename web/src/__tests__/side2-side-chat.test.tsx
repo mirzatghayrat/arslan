@@ -383,15 +383,26 @@ describe("closing a side chat deletes it, with Undo (the user, 2026-12-24)", () 
   });
 });
 
-describe("the outside-content line (the user, 2026-11-11, B)", () => {
-  it("shows only in a side chat that started marked", async () => {
+describe("what a side chat may do, and the outside-content line (the user, 2026-11-11, B; one press away since 2026-12-27)", () => {
+  it("is told by a press on Read-only, the outside line only in a side chat that started marked", async () => {
     sides.list.mockResolvedValue([chat("side-clean"), chat("side-marked", { outside_at_start: true })]);
     mountBench();
     fireEvent.click(await screen.findByTestId("workbench-tab-side-clean"));
     expect(screen.getByTestId("side-chat-tab")).toBeInTheDocument();
     expect(screen.queryByTestId("side-outside")).toBeNull();
     fireEvent.click(screen.getByTestId("workbench-tab-side-marked"));
+    const press = screen.getByRole("button", { name: "panelHome.readOnly" });      // its word is always in view
+    expect(press).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("sideChat.scope")).not.toBeVisible();
+    expect(screen.getByTestId("side-outside")).not.toBeVisible();
+    fireEvent.click(press);
+    expect(press).toHaveAttribute("aria-expanded", "true");
+    expect(document.getElementById(press.getAttribute("aria-controls")!)).toBe(screen.getByTestId("side-limits"));
+    expect(screen.getByText("sideChat.scope")).toBeVisible();
+    expect(screen.getByTestId("side-outside")).toBeVisible();
     expect(screen.getByTestId("side-outside")).toHaveTextContent("sideChat.outside");
+    fireEvent.click(press);
+    expect(screen.getByText("sideChat.scope")).not.toBeVisible();
   });
 });
 

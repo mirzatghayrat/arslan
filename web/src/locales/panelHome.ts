@@ -1,6 +1,7 @@
 // The side panel's page for the conversation beside it (v0.1.69): what it made, what it changed, and its foot.
 export const panelHomeMessages = {
   "en": {
+    "readOnly": "Read-only",
     "made": "Made here", "changed": "Changed", "turns_one": "{{count}} turn", "turns_other": "{{count}} turns", "turn": "A turn", "all": "All",
     "files_one": "{{count}} file", "files_other": "{{count}} files", "empty": "What this chat makes will be here.",
     "branch": "The whole branch", "branchNote": "Changes from other chats count too", "since": "Compared with {{base}}",
@@ -13,6 +14,7 @@ export const panelHomeMessages = {
     "rulesNote": "Rules written in the folders. Every chat that works in these folders follows them.", "usage": "How much room this chat takes"
   },
   "zh": {
+    "readOnly": "只读",
     "made": "做出来的", "changed": "改过的", "turns_one": "{{count}} 轮", "turns_other": "{{count}} 轮", "turn": "一轮", "all": "全部",
     "files_one": "{{count}} 个文件", "files_other": "{{count}} 个文件", "empty": "这段对话做出来的东西会放在这里。",
     "branch": "整条分支", "branchNote": "别的对话改的也算在里面", "since": "跟 {{base}} 比",
@@ -25,6 +27,7 @@ export const panelHomeMessages = {
     "rulesNote": "写在文件夹里的规矩。在这些文件夹里干活的对话，都照着做。", "usage": "这段对话占了多少"
   },
   "ja": {
+    "readOnly": "読み取り専用",
     "made": "作ったもの", "changed": "変更", "turns_one": "{{count}} 回", "turns_other": "{{count}} 回", "turn": "1 回のやりとり", "all": "すべて",
     "files_one": "{{count}} ファイル", "files_other": "{{count}} ファイル", "empty": "この会話で作ったものはここに並びます。",
     "branch": "ブランチ全体", "branchNote": "ほかの会話での変更も含みます", "since": "{{base}} との比較",
@@ -37,6 +40,7 @@ export const panelHomeMessages = {
     "rulesNote": "フォルダに書かれたルールです。これらのフォルダで作業する会話はすべて従います。", "usage": "この会話が使っている量"
   },
   "es": {
+    "readOnly": "Solo lectura",
     "made": "Creado aquí", "changed": "Cambiado", "turns_one": "{{count}} turno", "turns_other": "{{count}} turnos", "turn": "Un turno", "all": "Todo",
     "files_one": "{{count}} archivo", "files_other": "{{count}} archivos", "empty": "Lo que cree este chat aparecerá aquí.",
     "branch": "Toda la rama", "branchNote": "Incluye cambios de otros chats", "since": "Comparado con {{base}}",
@@ -49,6 +53,7 @@ export const panelHomeMessages = {
     "rulesNote": "Reglas escritas en las carpetas. Todos los chats que trabajan en ellas las siguen.", "usage": "Cuánto espacio ocupa este chat"
   },
   "de": {
+    "readOnly": "Nur lesend",
     "made": "Hier erstellt", "changed": "Geändert", "turns_one": "{{count}} Runde", "turns_other": "{{count}} Runden", "turn": "Eine Runde", "all": "Alle",
     "files_one": "{{count}} Datei", "files_other": "{{count}} Dateien", "empty": "Was dieser Chat erstellt, erscheint hier.",
     "branch": "Der ganze Branch", "branchNote": "Änderungen anderer Chats zählen mit", "since": "Verglichen mit {{base}}",
@@ -61,6 +66,7 @@ export const panelHomeMessages = {
     "rulesNote": "Regeln, die in den Ordnern stehen. Jeder Chat, der dort arbeitet, hält sich daran.", "usage": "Wie viel Platz dieser Chat braucht"
   },
   "fr": {
+    "readOnly": "Lecture seule",
     "made": "Créé ici", "changed": "Modifié", "turns_one": "{{count}} tour", "turns_other": "{{count}} tours", "turn": "Un tour", "all": "Tout",
     "files_one": "{{count}} fichier", "files_other": "{{count}} fichiers", "empty": "Ce que ce chat crée apparaîtra ici.",
     "branch": "Toute la branche", "branchNote": "Les changements d’autres chats comptent aussi", "since": "Comparé à {{base}}",
