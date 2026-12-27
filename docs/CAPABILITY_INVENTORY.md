@@ -1,6 +1,6 @@
 # Generated capability inventory
 
-Desktop configuration version: `0.1.69-beta.2`.
+Desktop configuration version: `0.1.69-beta.3`.
 
 Generated in the release PR; between two releases it may not match the code.
 
@@ -122,10 +122,10 @@ trust decisions; see THIRD_PARTY_NOTICES.md and docs/RELIABILITY.md.
 | --- | --- |
 | `server/registry/executors.py` | `b863ffe12840441fcd53df587c0720d8dfd2a58b47a82e4e4b2656253126c130` |
 | `server/registry/file_tools.py` | `0103d41f52b8ea3a9ce0e61a65ec1f20333c448f0646d9f2f116bd6b6d4be2fa` |
-| `server/registry/hands_tools.py` | `9a2ce5a8e43252418beed27019a768ead69bc539845f0cf43e3920c7136f89b4` |
+| `server/registry/hands_tools.py` | `45e5c4d66aa964353e7381065c5a90fca63ccea6868fa49b541da9f14b53ade7` |
 | `server/registry/lan_tools.py` | `34778593e80f8276d545f4ab569803a208a290d5fe4e8d52402f7a876b6f63b1` |
 | `server/registry/memory_executors.py` | `28d7d62543e613f3c8b3bb3e298b8ebef0e4a1a58039ddc3a73cb3aaab96b737` |
-| `server/registry/schedule_tools.py` | `cfb8f9cf239682ad8e9da2c6963c81a59c7d02fe1566d2d53f2e17af86070736` |
+| `server/registry/schedule_tools.py` | `5632342feef3152c4009450bbed03a4ffeac3ab9914dc345ceaab1afd58e03e6` |
 | `server/registry/seed_catalog.py` | `7b5cc45a0bf1512ee90fdbb9882bea79d1f1f973096b888e9ade08955982d901` |
 | `server/registry/ssh_tools.py` | `a31f56ef47fb8559e0595ab7e0365a3582f3e5b417071bee9b4c072cebd9ce5a` |
 | `server/registry/task_tools.py` | `e9fd3bfa7b3a944e368e25aa2f288d7be7f0d90d88fddef63fbf05963fd60ef2` |
