@@ -20,7 +20,8 @@ export const scheduledConversation = (task: Pick<ScheduledTaskDto, "id" | "conve
   task.conversation_id || `scheduled-${task.id}`;
 
 export interface TaskAttention {
-  /** Its last run failed, or it was paused after failing three times in a row (a pause by hand is no problem). */
+  /** Its last run failed, or it was paused after failing three times in a row (a pause by hand is no problem). A one-time
+   *  task's failed run isn't here: no next run clears it, so the page asks the server's count, which a look clears. */
   failing: boolean;
   /** Its "scheduled_problem" reminders that keep a row (Q7, lib/proactive.hasRow): open ones first, then the ones set aside or handled. */
   problems: ProactiveItem[];
@@ -88,7 +89,7 @@ export function useScheduledAttention(waitingTasks: number[] = []): ScheduledAtt
       const changeRows = ofWatches(rows);
       const byTask: Record<number, TaskAttention> = {};
       tasks.forEach((task, i) => {
-        byTask[task.id] = { failing: task.paused_reason != null || task.last_outcome === "error", problems: problems[task.id] ?? [], away: away[i] };
+        byTask[task.id] = { failing: task.paused_reason != null || (task.last_outcome === "error" && task.schedule_kind !== "once"), problems: problems[task.id] ?? [], away: away[i] };
       });
       setState({ tasks: byTask, changes, changeRows });
     } catch { /* keep the last state */ }

@@ -947,7 +947,6 @@
     "new": "Neue Aufgabe",
     "empty": "Noch keine geplanten Aufgaben",
     "localTime": "Ortszeit",
-    "every": "alle {{v}}",
     "due_in": "in {{v}}",
     "due_now": "bald fällig",
     "running": "Läuft",
@@ -1015,7 +1014,7 @@
       "enabled_limit_reached": "Es sind bereits {{max_enabled}} geplante Aufgaben aktiv — pausiere oder lösche zuerst eine",
       "spawn_id_required": "Es muss ein Spawn gewählt werden"
     },
-    "empty_desc": "Eine geplante Aufgabe lässt Arslan selbstständig etwas tun, in einem Intervall oder nach einem Cron-Ausdruck – eine tägliche Übersicht, eine stündliche Prüfung."
+    "empty_desc": "Eine geplante Aufgabe lässt Arslan selbstständig etwas tun, einmal, in einem Intervall oder nach einem Cron-Ausdruck – eine tägliche Übersicht, eine stündliche Prüfung."
   },
   "replay": {
     "title": "Lauf-Wiedergabe",

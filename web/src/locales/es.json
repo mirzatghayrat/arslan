@@ -947,7 +947,6 @@
     "new": "Nueva tarea",
     "empty": "Aún no hay tareas programadas",
     "localTime": "hora local",
-    "every": "cada {{v}}",
     "due_in": "en {{v}}",
     "due_now": "en breve",
     "running": "En ejecución",
@@ -1015,7 +1014,7 @@
       "enabled_limit_reached": "Ya tienes {{max_enabled}} tareas programadas activas: pausa o elimina una primero",
       "spawn_id_required": "Debes elegir un spawn"
     },
-    "empty_desc": "Una tarea programada hace que Arslan haga algo por su cuenta, en un intervalo o con una expresión cron: un resumen diario, una comprobación cada hora."
+    "empty_desc": "Una tarea programada hace que Arslan haga algo por su cuenta, una sola vez, en un intervalo o con una expresión cron: un resumen diario, una comprobación cada hora."
   },
   "replay": {
     "title": "Repetición",

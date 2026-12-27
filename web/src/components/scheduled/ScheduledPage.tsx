@@ -44,7 +44,8 @@ export default function ScheduledPage({ attention, waitingTasks, onOpenConversat
     onOpenConversation={() => item.conversation_id && onOpenConversation(item.conversation_id, false)} />;
   const needsLook = (task: ScheduledTaskDto) => {
     if (attention.tasks[task.id]?.failing) return "failing";           // red, as the board drew a task that paused itself
-    return waitingTasks.includes(task.id) ? "look" : null;
+    if (!waitingTasks.includes(task.id)) return null;
+    return task.schedule_kind === "once" && task.last_outcome === "error" ? "failing" : "look";
   };
   // Opening a task's row is seeing it: the server stops counting what its runs could not ask you so far, and the badge reads again.
   const markSeen = (taskId: number) => {
