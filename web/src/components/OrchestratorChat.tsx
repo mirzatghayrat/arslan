@@ -884,11 +884,10 @@ export default function OrchestratorChat({
 
               return (
                 <div key={msg.id} data-reply data-reply-id={isArslan ? msg.id : undefined} className="group/reply text-[12px] space-y-2">
-                  {/* Sender Metadata Row */}
-                  <div className="flex items-center gap-2 select-none text-[11px]">
-                    {isArslan
-                      ? <BrandMark alt="Arslan" className="w-5 h-5 object-contain select-none" draggable={false} />
-                      : isUser
+                  {/* Who is speaking. Arslan's replies are the text on the left: the name is for a screen reader only, and is not
+                      copied with the text. */}
+                  {isArslan ? <span className="sr-only select-none">{msg.senderName}</span> : <div className="flex items-center gap-2 select-none text-[11px]">
+                    {isUser
                       ? <span className="text-subtle-foreground flex items-center justify-center"><SFSymbol nameOrEmoji={msg.senderAvatar} className="w-3.5 h-3.5" /></span>
                       : <SpawnAvatar seed={msg.senderName} size={18} />}
                     <span className="font-bold text-foreground">{msg.senderName}</span>
@@ -899,7 +898,7 @@ export default function OrchestratorChat({
                         {t('ui.expert')}
                       </span>
                     )}
-                  </div>
+                  </div>}
 
                   {/* Body Content */}
                   <EarlierDrafts drafts={msg.drafts} />
@@ -958,7 +957,6 @@ export default function OrchestratorChat({
           // 0.1.55: the kit's Notice — warn for a task status, error for a model failure.
           return (
           <div className="flex gap-3 items-start py-2 select-none" data-testid="chat-error" data-kind={taskKey ? 'task' : 'model'}>
-            <BrandMark alt="Arslan" className="w-7 h-7 object-contain select-none shrink-0 mt-0.5" draggable={false} />
             <Notice className="max-w-2xl flex-1" tone={taskKey ? 'warn' : 'error'} testId="chat-error-notice"
               title={t(taskKey ? 'ui.needsYourCheck' : 'ui.turnFailed')}
               action={<button onClick={clearLlmError} aria-label={t('errors.dismiss')}
@@ -994,7 +992,6 @@ export default function OrchestratorChat({
             it, so the dots show through the blank gap. */}
         {(thinking || liveStreaming) && (
           <div data-live className="flex gap-3 items-start py-2 select-none">
-            <BrandMark alt="Arslan" className="w-7 h-7 object-contain select-none shrink-0" draggable={false} />
             {/* LiveActivity carries its own motion (✳ pulse + per-step spinner) — the old
                 bouncing-dots trio beside it was redundant noise (user-flagged). */}
             {/* 0.1.58 §1: no box — the steps sit where the reply will be. */}
