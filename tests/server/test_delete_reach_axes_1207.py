@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from server.services import command_sandbox, delete_to_trash as dt
-from tests.server.conftest import computing
 
 SHAPES = ["cd {X}", "{{ cd {X}; }}", "( cd {X} )", "while false; do cd {X}; done", "while true; do cd {X}; break; done",
           "for d in a; do cd {X}; done", "if false; then cd {X}; fi", "if true; then cd {X}; fi",
@@ -77,12 +76,16 @@ def test_a_where_a_cd_leaves_the_folder_matches_bash(tree, tmp_path):
 @pytest.mark.parametrize("opening,closing", [('echo "$(echo ', ')"'), ("echo $(echo ", ")"), ("{ ", "; }"),
                                              ("( ", " )"), ("if true; then ", "; fi"), ("echo ${x:-", "}"),
                                              ("while false; do ", "; done")])
-def test_b_nesting_never_raises_and_stays_in_budget(tree, opening, closing):
+def test_b_nesting_never_raises_and_stays_in_budget(tree, monkeypatch, opening, closing):
+    """By a clock that moves a millisecond at each look, so no machine's speed is in it: one look at the start, one for
+    each millisecond of the budget, and the one that is past it."""
     _home, ws = tree
     for depth in (10, 600, 4000):
-        with computing() as took:
+        looks = itertools.count(1)
+        with monkeypatch.context() as ticking:
+            ticking.setattr(time, "monotonic", lambda: next(looks) / 1000)
             dt.reach(opening * depth + "rm -rf build" + closing * depth, ws)
-        assert took.seconds < dt._BUDGET_S + 1.0, depth
+        assert next(looks) - 1 <= dt._BUDGET_S * 1000 + 2, depth
 
 
 @pytest.mark.parametrize("cut", [1, 2, 700])
