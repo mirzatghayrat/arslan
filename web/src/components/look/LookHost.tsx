@@ -119,7 +119,7 @@ function Look({ list, at, from }: { list: LookSource[]; at: number; from: HTMLEl
   const fit = "max-h-[calc(100vh-112px)] max-w-[calc(100vw-144px)] rounded-[10px]";
   return createPortal(
     <div ref={panel} role="dialog" aria-modal="true" aria-label={name} data-testid="look" onKeyDown={keys} onClick={press} className="fixed inset-0 z-[210]">
-      <div ref={ground} className="absolute inset-0 bg-black/90" aria-hidden />
+      <div ref={ground} className="absolute inset-0 bg-black/[0.94]" aria-hidden />
       <div className="absolute inset-0 grid cursor-zoom-out overflow-auto">
         <div ref={shown} key={at} className="m-auto">
           {error ? <p role="alert" className="text-[13px] text-white/75">{t(error)}</p>
