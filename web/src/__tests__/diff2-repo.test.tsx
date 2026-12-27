@@ -1,7 +1,7 @@
 /**
  * DIFF2-2 (v0.1.64; the user's picks on the DIFF2-0 mock, 2026-10-31), as the page draws it since v0.1.69: a folder in a
  * git repo. The page has one line for the branch and up to three PRs; the list of all changes has the branch's files
- * against its base, committed or not, its commits and its PRs (one opens in the Browser tab). A text file opens DiffReader.
+ * against its base, committed or not, its commits and its PRs (one opens in the person's own browser). A text file opens DiffReader.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -96,7 +96,7 @@ describe("a repo folder on the page and in the list of all changes", () => {
     expect(screen.getByTestId("workbench")).toHaveStyle({ width: `${MAX_WIDTH}px` });
   });
 
-  it("PR rows show state and checks; a PR opens github.com's page for its number in the Browser tab, whatever link came with it", async () => {
+  it("PR rows show state and checks; a PR opens github.com's page for its number in the person's own browser, whatever link came with it", async () => {
     useWorkbench.getState().show("overview");
     mount();
     const prs = await screen.findAllByTestId("repo-pr");
@@ -104,10 +104,15 @@ describe("a repo folder on the page and in the list of all changes", () => {
     expect(prs[0]).toHaveTextContent("workbench.pr_open");
     expect(within(prs[0]).getByTestId("repo-pr-checks")).toHaveTextContent("panelHome.checks_passed");
     expect(within(prs[1]).getByTestId("repo-pr-open")).toBeInTheDocument();          // built from the slug, not gh's url
-    fireEvent.click(within(prs[0]).getByTestId("repo-pr-open"));
-    await waitFor(() => expect(useWorkbench.getState().tab).toBe("browser"));
-    expect((await screen.findByTestId("browser-reader")).dataset.start).toBe("https://github.com/someone/journal/pull/42");
-    expect(useWorkbench.getState().pendingUrl).toBeNull();                          // taken once
+    const link = within(prs[0]).getByTestId("repo-pr-open");
+    expect(link).toHaveAttribute("href", "https://github.com/someone/journal/pull/42");
+    const invoke = vi.fn(async () => {});
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke };
+    try {
+      expect(fireEvent.click(link)).toBe(false);                                     // the app's own window goes nowhere
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith("open_external", { url: "https://github.com/someone/journal/pull/42" }));
+    } finally { delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; }
+    expect(useWorkbench.getState()).toMatchObject({ tab: "overview", extras: [], pendingUrl: null });
     expect(localStorage.getItem(DOCK_KEY) ?? "").not.toContain("github.com");     // the address is never saved
   });
 

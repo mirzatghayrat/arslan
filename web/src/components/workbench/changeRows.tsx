@@ -6,6 +6,7 @@ import { api } from "../../api/client";
 import type { RunCheckpoint } from "../../api/client.types";
 import { baseName } from "../../lib/fileKinds";
 import { formatUiDateTime, formatUiTime } from "../../lib/localeFormatting";
+import { openExternal, shellAvailable } from "../../lib/shell";
 import { useWorkbench } from "../../stores/workbenchStore";
 import { isolate } from "../CapabilitySwitches";
 import { GroupHeading, groupOf, LegacyNote } from "../changes/ChangeTie";
@@ -134,10 +135,9 @@ const PR_MARKS: Record<string, [LucideIcon, string]> = {
   draft: [GitPullRequestDraft, "text-muted-foreground"],
 };
 const CHECKS = new Set<string>(["passed", "failing", "running"]);
-/** A PR of the branch: its page opens in the Browser tab. A state or a check GitHub is not known to send says nothing. */
+/** A PR of the branch: its page opens in the person's own browser, as a link in a reply does. A state or a check GitHub is not known to send says nothing. */
 export function PrLine({ pr, slug }: { pr: RepoPr; slug: string | null }) {
   const { t } = useTranslation();
-  const openUrl = useWorkbench((s) => s.openUrl);
   const url = prLink(slug, pr.number);
   const state = pr.draft && pr.state === "open" ? "draft" : pr.state;
   const known = Object.hasOwn(PR_MARKS, state);
@@ -148,6 +148,11 @@ export function PrLine({ pr, slug }: { pr: RepoPr; slug: string | null }) {
     {pr.checks && CHECKS.has(pr.checks) && <span data-testid="repo-pr-checks"
       className={`shrink-0 text-[12px] ${pr.checks === "failing" ? "text-danger" : "text-subtle-foreground"}`}>{t(`panelHome.checks_${pr.checks}`)}</span>}</>;
   return <li data-testid="repo-pr">{url
-    ? <button type="button" className={`${LINE} ${PRESS}`} onClick={() => openUrl(url)} data-testid="repo-pr-open">{parts}</button>
+    ? <a href={url} target="_blank" rel="noopener noreferrer" className={`${LINE} ${PRESS}`} data-testid="repo-pr-open"
+      onClick={async (e) => {
+        if (!shellAvailable()) return;
+        e.preventDefault();
+        if (!await openExternal(url)) toast(t("externalLink.failed"));
+      }}>{parts}</a>
     : <div className={LINE}>{parts}</div>}</li>;
 }

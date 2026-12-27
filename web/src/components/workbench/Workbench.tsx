@@ -216,6 +216,7 @@ export default function Workbench({ conversationId, taskId, temporary, configs =
           {shownTab === "changes" && <ChangesPage key={conversationId} conversationId={conversationId} changes={changes} folder={home.path ?? ""} at={changesAt} />}
           {shownTab === "files" && <FilesTab home={home.path} touched={touched} />}
           {shownTab === "progress" && <BackgroundPage key={conversationId} conversationId={conversationId} jobs={jobs} tasks={tasks} reload={loadJobs} />}
+          {/* DELETE-BY: v0.1.75, or with the real browser if that comes first. Nothing in the app opens this tab since 2026-12-27. */}
           {shownTab === "browser" && <WorkDock embedded open onOpen={() => {}} onClose={close} conversationId={conversationId} taskId={taskId} temporary={temporary} />}
           {sideChat && <SideChatTab key={sideChat.conversation_id} chat={sideChat} covered={!!reader} />}
         </div>

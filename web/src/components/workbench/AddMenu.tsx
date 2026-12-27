@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Folder, Globe, MessageCircle, Plus } from "lucide-react";
+import { Folder, MessageCircle, Plus } from "lucide-react";
 import { useDismissable } from "../../hooks/useDismissable";
 import { useWorkbench } from "../../stores/workbenchStore";
 
-/** "+": what can be opened beside the conversation. A side chat is not offered where none can be made (`onSide` missing). `folder` is what the working folder is called. */
+/** "+": what can be opened beside the conversation. A side chat is not offered where none can be made (`onSide` missing). `folder` is what the working folder is called.
+ *  No browser (the owner, 2026-12-27): the one of still pictures has no way in, until a real one takes its place. */
 export default function AddMenu({ folder, onSide, starting }: { folder: string; onSide?: () => void; starting: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -12,7 +13,6 @@ export default function AddMenu({ folder, onSide, starting }: { folder: string; 
   const show = useWorkbench((s) => s.show);
   const items = [
     ...(onSide ? [{ id: "side", Icon: MessageCircle, name: t("sideChat.new"), run: onSide, off: starting }] : []),
-    { id: "browser", Icon: Globe, name: t("workbench.browser"), run: () => show("browser") },
     { id: "files", Icon: Folder, name: folder, run: () => show("files") },
   ];
   return <span className="relative">
