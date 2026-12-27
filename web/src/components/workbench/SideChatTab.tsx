@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUp, CornerUpLeft, Info, Lock, X } from "lucide-react";
+import { ArrowUp, CornerUpLeft, Lock, X } from "lucide-react";
 import type { SideChat } from "../../api/sideChats";
 import { useSideChat, type SideLine } from "../../hooks/useSideChat";
 import { noteInput, takeCameIn } from "../../lib/cameIn";
@@ -73,6 +73,8 @@ export default function SideChatTab({ chat, covered = false }: { chat: SideChat;
   const [value, setText] = useState(() => composerDrafts.get(id) ?? "");
   const setValue = (text: string) => { setText(text); if (text) composerDrafts.set(id, text); else composerDrafts.delete(id); };
   const attach = useComposerAttach(() => {}, false, { allowUrlExtraction: false, draft: getAttachmentDraft(id) });
+  const [told, setTold] = useState(false);
+  const limits = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { input.current?.focus(); }, [id]);
@@ -98,11 +100,6 @@ export default function SideChatTab({ chat, covered = false }: { chat: SideChat;
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="side-chat-tab" ref={root}>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-5 pt-1">
-        <p className="flex items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
-          <Lock size={13} className="mt-[3px] shrink-0" aria-hidden />{t("sideChat.scope")}</p>
-        {/* The user, 2026-11-11 (B): one quiet line when the side chat started marked. */}
-        {chat.outside_at_start && <p data-testid="side-outside" className="flex items-start gap-2 text-[12px] leading-relaxed text-foreground">
-          <Info size={13} className="mt-[3px] shrink-0" aria-hidden />{t("sideChat.outside")}</p>}
         {lines.length === 0 && streaming == null
           && <p className="m-auto max-w-[260px] text-center text-[13px] leading-relaxed text-muted-foreground">{t("sideChat.empty")}</p>}
         {lines.map((line) => line.role === "user"
@@ -123,6 +120,11 @@ export default function SideChatTab({ chat, covered = false }: { chat: SideChat;
         <div ref={end} />
       </div>
       <div className="px-3 pb-3 pt-1">
+        {/* What "Read-only" by the input stands for, in full, and that it started marked (the owner, 2026-12-27: one press away). */}
+        <div id={limits} hidden={!told} data-testid="side-limits" className="unfold-in space-y-1.5 px-1 pb-2.5 text-[12px] leading-relaxed text-muted-foreground">
+          <p>{t("sideChat.scope")}</p>
+          {chat.outside_at_start && <p data-testid="side-outside">{t("sideChat.outside")}</p>}
+        </div>
         <div className={`composer-box flex flex-col gap-1.5 ${attach.dragActive ? "composer-box--drop" : ""}`} {...attach.dndHandlers}>
           {quote && <QuoteChip text={quote} onRemove={() => setSideQuote(id, null)} />}
           <AttachChips attachments={attach.attachments} onRemove={attach.removeAt} />
@@ -130,7 +132,12 @@ export default function SideChatTab({ chat, covered = false }: { chat: SideChat;
             data-testid="side-input" onPaste={attach.onPaste} onChange={(e) => { noteInput(id, value, e); setValue(e.target.value); }} onSend={(e) => { e.preventDefault(); submit(); }}
             className="block w-full resize-none bg-transparent px-1 py-1 text-[14px] leading-relaxed text-foreground placeholder-subtle-foreground focus:outline-none" />
           <div className="composer-row">
-            <AttachControl busy={attach.busy} onPickFiles={attach.addFiles} />
+            <span className="flex min-w-0 items-center gap-1">
+              <AttachControl busy={attach.busy} onPickFiles={attach.addFiles} />
+              <button type="button" aria-expanded={told} aria-controls={limits} data-testid="side-read-only" onClick={() => setTold((v) => !v)}
+                className="flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12px] text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground aria-expanded:bg-foreground/5 aria-expanded:text-foreground">
+                <Lock size={13} className="shrink-0" aria-hidden /><span className="truncate">{t("panelHome.readOnly")}</span></button>
+            </span>
             <button type="button" aria-label={t("sideChat.send")} title={t("sideChat.send")} data-testid="side-send" onClick={submit}
               disabled={busy || attach.busy || (!value.trim() && !quote)}
               className="grid h-7 w-7 place-items-center rounded-full bg-foreground text-background hover:opacity-85 disabled:bg-fill disabled:text-muted-foreground disabled:hover:opacity-100">

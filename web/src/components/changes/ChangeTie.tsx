@@ -1,4 +1,6 @@
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Info } from "lucide-react";
 
 /**
  * A turn's changes in the groups "Undo this turn" has (server: checkpoints._groups):
@@ -26,13 +28,19 @@ export function TieChip({ by }: { by?: ChangeBy }) {
     data-by={by}>{t(`workbench.by_${by}`)}</span>;
 }
 
-/** Above the first path of each group (none for a legacy run). */
+/** Above the first path of each group (none for a legacy run). What a group means is one press away; the box that undoes
+ *  says it again, in full, before anything goes back (UndoTurnSheet). */
 export function GroupHeading({ group }: { group: ChangeGroup }) {
   const { t } = useTranslation();
+  const [told, setTold] = useState(false);
+  const id = useId();
   const [title, note] = { certain: ["certainH", null], changed: ["changedH", "changedNote"], new: ["newH", "newNote"] }[group];
   return <li className="pt-1.5" data-testid={`changes-group-${group}`}>
-    <div className="text-[11.5px] font-medium text-muted-foreground">{t(`workbench.${title}`)}</div>
-    {note && <div className="text-[11px] text-subtle-foreground">{t(`workbench.${note}`)}</div>}
+    <div className="flex items-center gap-1 text-[12px] text-muted-foreground"><span className="min-w-0">{t(`workbench.${title}`)}</span>
+      {note && <button type="button" aria-expanded={told} aria-controls={id} aria-label={t("modes.aboutMode", { name: t(`workbench.${title}`) })}
+        data-testid={`changes-about-${group}`} onClick={() => setTold((v) => !v)}
+        className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-subtle-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"><Info size={13} aria-hidden /></button>}</div>
+    {note && <div id={id} hidden={!told} data-testid={`changes-note-${group}`} className="unfold-in pb-1.5 text-[12px] leading-relaxed text-muted-foreground">{t(`workbench.${note}`)}</div>}
   </li>;
 }
 
