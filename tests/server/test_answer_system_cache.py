@@ -153,3 +153,21 @@ def test_now_line_gives_this_macs_own_time_too(monkeypatch, zone, name, utc, her
     assert f"UTC): {utc:%Y-%m-%d %H}:00" in line                    # the UTC hour stays, first
     _freeze_utcnow(monkeypatch, utc.replace(minute=59, second=59))
     assert arslan._now_line() == line                               # it changes once an hour, no more
+
+
+@pytest.mark.parametrize("name,utc,here", [
+    ("Asia/Shanghai", datetime(2026, 7, 12, 23, 28, 41), "2026-07-13 07:28 (Monday), UTC+08:00."),
+    ("America/New_York", datetime(2026, 7, 13, 3, 59, 59), "2026-07-12 23:59 (Sunday), UTC-04:00."),
+    ("Asia/Kolkata", datetime(2026, 7, 13, 14, 37), "2026-07-13 20:07 (Monday), UTC+05:30."),
+])
+def test_now_line_gives_this_macs_own_time_to_the_minute(monkeypatch, zone, name, utc, here):
+    """"What time is it?" and "in three minutes" need the minute: with the hour alone the model said 23:00 at 23:28."""
+    zone(name)
+    _freeze_utcnow(monkeypatch, utc)
+    line = arslan._now_line()
+    assert f"the user's own time: {here}" in line
+    assert "when this turn started" in line and "to the minute" in line
+    assert line.index("UTC): ") < line.index("own time: ")          # the UTC hour stays, first, and says it is one
+    assert f"UTC): {utc:%Y-%m-%d %H}:00 ({utc:%A}), the hour only." in line
+    # another place's time is worked out from the time that has its minutes, half-hour zones included
+    assert "convert from the user's own time and its UTC offset" in line

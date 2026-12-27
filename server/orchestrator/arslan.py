@@ -121,37 +121,27 @@ async def _turn_language_line(text: str | None) -> str:
 
 
 def _now_line() -> str:
-    """Current server date + UTC HOUR injected into Arslan's prompt so date/'now' questions
-    need no search. HOUR-level, not minute-level (prompt-cache reorder, spec 2026-07-13):
-    the minute is a per-request cache poison — it changed every turn and, when it sat
-    mid-prompt, cache-missed the whole dynamic tail after it.
+    """The date and time in the turn's reference block, so "what time is it" and "in three minutes" need no search:
+    the UTC hour, then this Mac's own time to the minute, as the turn started.
 
-    Why hour and not date-only: the line RETAINS the "convert to the user's timezone (e.g.
-    Beijing = UTC+8)" guidance, and that conversion is impossible from a bare date near the
-    day boundary — at UTC 2026-07-12 23:30, Beijing (+8) is already 07-13, but a date-only
-    line ("07-12") gives the model no way to know that. Date-level was a real correctness
-    regression for boundary timezone questions (caught in L1 adversarial review; pinned by
-    test_now_line_boundary_tz). The UTC hour is sufficient to get every user's LOCAL date
-    right near midnight while still changing only once an hour (not once a request), and the
-    line lives at the END of the volatile suffix — so its granularity is irrelevant to the
-    Anthropic cache_control breakpoint (that's on the stable prefix, entirely upstream) and
-    costs DeepSeek/OpenAI only the trailing ~30 tokens, re-cached once per hour.
+    The minute costs no prompt cache. `_turn_context` calls this once per turn, never per model call, and the block
+    sits at the start of the turn's own request (K3): what comes before it (tools, system, earlier turns) is the same
+    bytes whatever the time, and what comes after it is new in every turn anyway. A later turn sends an earlier one's
+    request as it was stored (turn_replay.py), its time included, or as text without the block; neither is built again.
 
-    Known limit (accepted per the L1 decision): hour precision is exact for whole-hour zones.
-    Half-hour / 45-min zones (India +5:30, Nepal +5:45, Newfoundland -3:30) can be a day off
-    within the ~30-45 min around their local midnight — a rare edge traded for cache stability;
-    minute precision would fix it but re-poison the trailing cache every request.
-
-    This Mac's own time is written out beside it, from the same hour: with UTC alone the model sometimes gave the UTC
-    hour as the user's."""
-    now = datetime.utcnow().replace(minute=0, second=0, microsecond=0)
+    The UTC hour alone was given at first (a bare date is wrong for a user near midnight), then this Mac's time from the
+    same floored hour: asked at 23:28, the model said it was 23:00. Another place's time is worked out from the user's
+    own time and its offset, which has the minutes and is right for half-hour zones too."""
+    now = datetime.utcnow()
     here = now.replace(tzinfo=timezone.utc).astimezone()
     offset = here.strftime("%z")
     return (
-        f"\n\nCurrent date & time (server clock, UTC): {now:%Y-%m-%d %H}:00 ({now:%A}), to the hour. "
-        f"The same hour on this Mac, the user's own time: {here:%Y-%m-%d %H:%M} ({here:%A}), UTC{offset[:3]}:{offset[3:5]}. "
+        f"\n\nCurrent date & time (server clock, UTC): {now:%Y-%m-%d %H}:00 ({now:%A}), the hour only. "
+        "This Mac's clock when this turn started, to the minute, the user's own time: "
+        f"{here:%Y-%m-%d %H:%M} ({here:%A}), UTC{offset[:3]}:{offset[3:5]}. "
         "Use the user's own time for 'today' / 'now' / the current date and in what you say to them; for a place in "
-        "another timezone convert from the UTC hour. Do NOT search the web for the current date/time."
+        "another timezone convert from the user's own time and its UTC offset. Do NOT search the web for the current "
+        "date/time."
     )
 
 
@@ -178,8 +168,7 @@ def _turn_context(*, addendum: str = "", facts: str, summary: str, kb_block: str
     """This turn's reference block (server/orchestrator/turn_context.py: built once per turn, never
     saved), in the order the system prompt carried it before K3: a resumed
     task's notes → facts → summary → knowledge → the MCP status line → (K5) the environment snapshot →
-    (K10-1) the folder's rules → the reply language → the time (floored to the UTC hour, still enough for timezone
-    conversion)."""
+    (K10-1) the folder's rules → the reply language → the time (`_now_line`)."""
     body = (f"\n\n{addendum}" if addendum else "") + (f"\n\n{facts}" if facts else "")
     if summary:
         body += f"\n\nConversation summary so far:\n{summary}"
