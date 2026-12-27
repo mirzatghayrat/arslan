@@ -117,12 +117,12 @@ describe("Remembered answers lists each kind in its own words", () => {
     expect(within(rowOf("schedule")[0]).queryByTestId("remembered-code")).toBeNull();
   });
 
-  it("marks only the two answers that let commands out of the sandbox with an amber edge", async () => {
+  it("marks only the two answers that let commands out of the sandbox with a red edge", async () => {
     serve([], all());
     page();
     await screen.findByTestId("remembered-block");
-    const amber = screen.getAllByTestId("remembered-row").filter((r) => r.className.includes("border-warning"));
-    expect(amber.map((r) => r.dataset.what).sort()).toEqual(["outside", "unsandboxed"]);
+    const wide = screen.getAllByTestId("remembered-row").filter((r) => r.className.includes("border-danger"));
+    expect(wide.map((r) => r.dataset.what).sort()).toEqual(["outside", "unsandboxed"]);
   });
 
   it("an app never used says so", async () => {

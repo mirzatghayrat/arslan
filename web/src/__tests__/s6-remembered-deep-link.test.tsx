@@ -1,7 +1,6 @@
 /**
- * S6: "Remembered answers" is the last group of Settings › What Arslan may do, not an eighth nav entry. A deep link
- * (`openSection('settings', 'remembered')`) opens that page, scrolls the group to the top and highlights it briefly;
- * the Terminal group's pointer does the same. The two old lists it replaced are gone from the page.
+ * S6: "Remembered answers" is a row of Settings › Permissions, not a tab. A deep link (`openSection('settings',
+ * 'remembered')`) brings it to the top, unfolded, and highlights it briefly. The two old lists it replaced are gone.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -42,13 +41,13 @@ const screenAt = (initialSection?: string) => render(<SettingsScreen settings={s
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("the deep link to Remembered answers", () => {
-  it("is a part of What Arslan may do, not a nav entry", () => {
+  it("is a part of Permissions, not a tab", () => {
     expect(resolveSection("remembered")).toBe("abilities");
     expect(SETTINGS_SECTIONS.map((s) => s.id)).not.toContain("remembered");
     expect(readOpenSection({ section: "settings", sub: "remembered" })).toEqual({ section: "settings", sub: "remembered" });
   });
 
-  it("opens the page, scrolls the group to the top and highlights it for a moment", async () => {
+  it("brings the row to the top, unfolded and highlights it for a moment", async () => {
     vi.useFakeTimers();
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this); });
@@ -58,6 +57,7 @@ describe("the deep link to Remembered answers", () => {
     expect(group.id).toBe(SECTION_ANCHORS.remembered.elementId);
     expect(scrolled).toEqual([group]);
     expect(group.dataset.highlighted).toBe("true");
+    expect(screen.getByTestId("remembered-answers")).toBeVisible();
     // Its lists load after the page opens (the page may have been too short): it scrolls there once more.
     await act(async () => {});
     expect(scrolled).toEqual([group, group]);
@@ -65,17 +65,16 @@ describe("the deep link to Remembered answers", () => {
     expect(group.dataset.highlighted).toBeUndefined();
   });
 
-  it("is the page's last group, and the Terminal group points at it", () => {
-    vi.useFakeTimers();
+  it("without a link it is folded, scrolls nowhere, and its own button opens it", async () => {
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this); });
     screenAt("abilities");
-    const page = screen.getByTestId("settings-abilities");
-    expect(page.lastElementChild).toBe(screen.getByTestId("settings-remembered"));
-    expect(scrolled).toEqual([]);                                    // opening the page itself scrolls nowhere
-    fireEvent.click(screen.getByTestId("settings-remembered-pointer"));
-    expect(scrolled).toEqual([screen.getByTestId("settings-remembered")]);
-    expect(screen.getByTestId("settings-remembered").dataset.highlighted).toBe("true");
+    await act(async () => {});
+    expect(screen.getByTestId("settings-abilities").contains(screen.getByTestId("settings-remembered"))).toBe(true);
+    expect(screen.getByTestId("remembered-answers")).not.toBeVisible();
+    expect(scrolled).toEqual([]);
+    fireEvent.click(screen.getByTestId("remembered-toggle"));
+    expect(screen.getByTestId("remembered-answers")).toBeVisible();
   });
 
   it("the old lists are gone: only the new page asks for the rules and grants", async () => {

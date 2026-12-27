@@ -326,7 +326,7 @@ PRESSURE, PRESSURE_AGAIN = "Blood pressure is 140/90 most mornings", "Blood pres
 
 @pytest.mark.parametrize("refused", [False, True], ids=["waiting", "refused"])
 async def test_a_sensitive_fact_reworded_makes_one_card(active_memory, judge, refused):  # noqa: F811
-    """"Use sensitive entries" is off, so the judge may not be asked whether it is the same."""
+    """"Use private things too" is off, so the judge may not be asked whether it is the same."""
     sensitive = [{"content": PRESSURE, "sensitive": True}], [{"content": PRESSURE_AGAIN, "sensitive": True}]
     with pc.bind(NOTICED):
         [first] = await save_facts(sensitive[0])

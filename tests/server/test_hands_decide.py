@@ -207,7 +207,7 @@ async def test_a_plain_one_app_script_is_classed_app_yet_never_offers_or_keeps_a
     '',                                                                       # a plain script too
 ])
 async def test_no_grant_or_rule_for_an_app_stands_for_a_script(in_job, monkeypatch, past_the_app):
-    """Release gate 0.1.61: an app's "Always" (what 0.1.60's Settings → Hands list becomes) and its "for
+    """Release gate 0.1.61: an app's "Always" (what 0.1.60's Hands list in Settings becomes) and its "for
     this task" grant are Hands' — a script naming that app still needs its own card. With no card surface
     bound, needing one means it is not run."""
     ran = []

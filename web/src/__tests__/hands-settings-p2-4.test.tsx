@@ -70,6 +70,7 @@ describe("Hands settings (P2-4)", () => {
     fireEvent.click(screen.getByTestId("hands-always-add"));
     await waitFor(() => expect(screen.getByTestId("hands-always")).toHaveTextContent("TextEdit"));
     expect(screen.getByTestId("hands-always-input")).toHaveValue("");
+    fireEvent.click(screen.getByTestId("hands-more"));
     fireEvent.click(screen.getByRole("button", { name: "hands.settings.remove Notes" }));
     await waitFor(() => expect(calls("DELETE").map(([p]) => p)).toEqual(["/hands/always/com.example.notes"]));
     await waitFor(() => expect(screen.getByTestId("hands-always")).not.toHaveTextContent("Notes"));
@@ -84,6 +85,7 @@ describe("Hands settings (P2-4)", () => {
     fireEvent.change(screen.getByTestId("hands-no-shots-input"), { target: { value: "Messages" } });
     fireEvent.click(screen.getByTestId("hands-no-shots-add"));
     await waitFor(() => expect(JSON.parse(calls("PUT").at(-1)![1].body)).toEqual({ no_screenshots: ["Mail", "Messages"] }));
+    fireEvent.click(screen.getByTestId("hands-more"));
     fireEvent.click(screen.getByRole("button", { name: "hands.settings.remove Mail" }));
     await waitFor(() => expect(JSON.parse(calls("PUT").at(-1)![1].body)).toEqual({ no_screenshots: ["Messages"] }));
   });

@@ -1,25 +1,21 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle } from 'lucide-react';
 import { proactiveApi } from '../../api/proactive';
 import { proactiveErrorText } from '../../lib/proactive';
+import { SettingRow } from './Row';
 
 /** Daily limits offered, in US$. 0 = off. A stored value outside this list (set through the
  * API) is shown as itself rather than silently replaced. */
 export const DIAGNOSIS_LIMITS = [0, 0.25, 0.5, 1, 2, 5];
 
-/**
- * The one proactivity control that spends money, so it lives in Automation beside the other
- * spenders and their warnings (the contract in sectionRegistry). Everything else about
- * proactivity is free and lives in its own section.
- */
+/** Guessing why something went wrong: the one part of looking out that spends money, limited by the day. */
 export default function ProactiveDiagnosisCap() {
   const { t } = useTranslation();
   const [limit, setLimit] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    proactiveApi.config().then((config) => { if (alive) setLimit(config.diagnosis_daily_usd); })
+    proactiveApi.config().then((config) => { if (alive) setLimit(config?.diagnosis_daily_usd ?? null); })
       .catch((cause) => { if (alive) setError(proactiveErrorText(t, 'settings', cause)); });
     return () => { alive = false; };
   }, [t]);
@@ -31,23 +27,15 @@ export default function ProactiveDiagnosisCap() {
   }
   const options = limit !== null && !DIAGNOSIS_LIMITS.includes(limit) ? [...DIAGNOSIS_LIMITS, limit].sort((a, b) => a - b) : DIAGNOSIS_LIMITS;
   return (
-    <div className="flex items-start justify-between gap-4" data-testid="settings-proactive-diagnosis">
-      <div>
-        <h4 className="text-[13px] font-medium text-foreground">{t('proactive.settings.diagnosisTitle')}</h4>
-        <p className="text-[12px] leading-snug text-muted-foreground mt-0.5 max-w-xl">{t('proactive.settings.diagnosisDesc')}</p>
-        <p className="mt-1 flex items-start gap-1.5 text-[11px] text-warning font-sans max-w-xl" data-testid="proactive-diagnosis-spend-note">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-[1px]" aria-hidden />
-          <span>{t('proactive.settings.diagnosisHonest')}</span>
-        </p>
-        {error && <p role="alert" className="mt-1 text-[11px] text-destructive">{error}</p>}
-      </div>
-      <label className="flex shrink-0 flex-col items-end gap-1 text-[11px] text-muted-foreground">
-        {t('proactive.settings.diagnosisLimit')}
-        <select data-testid="proactive-diagnosis-limit" disabled={limit === null} value={limit ?? 0} onChange={(e) => void choose(Number(e.target.value))}
-          className="rounded-lg border border-border bg-background px-2 py-1 text-xs text-foreground">
-          {options.map((value) => <option key={value} value={value}>{value === 0 ? t('proactive.settings.diagnosisOff') : `$${value.toFixed(2)}`}</option>)}
-        </select>
-      </label>
-    </div>
+    <SettingRow testId="settings-proactive-diagnosis" name={t('proactive.settings.diagnosisTitle')} short={t('settingsPage.guess')}
+      full={<><p>{t('proactive.settings.diagnosisDesc')}</p>
+        <p data-testid="proactive-diagnosis-spend-note">{t('proactive.settings.diagnosisHonest')}</p></>}
+      below={error && <p role="alert" className="text-[12px] text-danger">{error}</p>}>
+      <select data-testid="proactive-diagnosis-limit" aria-label={t('proactive.settings.diagnosisLimit')} disabled={limit === null}
+        value={limit ?? 0} onChange={(e) => void choose(Number(e.target.value))} className="set-value">
+        {options.map((value) => <option key={value} value={value}>
+          {value === 0 ? t('proactive.settings.diagnosisOff') : t('settingsPage.perDay', { usd: `$${value.toFixed(2)}` })}</option>)}
+      </select>
+    </SettingRow>
   );
 }

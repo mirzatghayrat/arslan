@@ -20,6 +20,6 @@ export default function DeletionRecordLine() {
     return () => { gone = true; };
   }, []);
   if (!wrong) return null;
-  return <p role="status" className="text-xs text-danger">
+  return <p role="status" className="py-2 text-[12px] text-danger">
     {t(wrong === "ahead" ? "companion.deletionRecordAhead" : "companion.deletionRecordAttention")}</p>;
 }

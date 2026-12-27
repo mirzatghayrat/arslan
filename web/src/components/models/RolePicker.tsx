@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown } from "lucide-react";
 import type { ProviderConfig } from "../../api/client.types";
 import { useDismissable } from "../../hooks/useDismissable";
 import ModelPicker, { type ModelChoice, type ModelNeed } from "./ModelPicker";
@@ -23,10 +22,7 @@ export default function RolePicker({ id, configs, current, need, onPick, onUnset
   return (
     <span className="relative inline-block">
       <button ref={anchorRef} type="button" id={id} data-testid={id} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="flex max-w-sm items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-left text-[12px] hover:border-primary/40">
-        <span className="truncate">{cfg && current ? `${label(cfg)} · ${current.model}` : unsetLabel ?? t("models.pick")}</span>
-        <ChevronDown size={12} className="shrink-0 opacity-60" />
-      </button>
+        className="set-value block">{cfg && current ? `${label(cfg)} · ${current.model}` : unsetLabel ?? t("models.pick")}</button>
       {open && <div ref={floatingRef} role="dialog" data-placement={place.openBelow ? "below" : "above"} style={{ left: place.shiftX }}
         className={`absolute ${place.openBelow ? "top-full mt-1" : "bottom-full mb-1"} z-50 max-w-[calc(100vw-24px)] rounded-xl border border-border bg-background p-2 shadow-lg`}>
         {onUnset && <button type="button" onClick={() => { setOpen(false); onUnset(); }} data-testid={`${id}-unset`}

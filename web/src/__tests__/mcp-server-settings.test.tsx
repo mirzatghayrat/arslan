@@ -39,6 +39,7 @@ vi.mock("../api/client", () => ({
     resetAccessToken: vi.fn().mockResolvedValue({ token: "new-token" }),
   },
   API_BASE: "",
+  request: vi.fn(() => new Promise(() => {})),   // the whole page is up: other rows ask for their own state
   addProviderConfig: vi.fn().mockResolvedValue({}),
   updateProviderConfig: vi.fn().mockResolvedValue({}),
   setPrimaryProviderConfig: vi.fn().mockResolvedValue({ ok: true }),

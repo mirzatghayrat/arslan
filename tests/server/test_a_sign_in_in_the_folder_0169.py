@@ -618,12 +618,12 @@ async def test_with_nobody_to_ask_it_is_refused_with_both_ways_out(execution_db,
         assert not await net_policy.admits(run, NPM)
         note = net_policy.refusal_note(run.refused)
         await net_policy.offer(run.refused, run.command, CONV)
-    assert "Settings › What Arslan may do › Sites" in note and "move the sign-in" in note
+    assert "Settings › Permissions › Sites commands may always reach" in note and "move the sign-in" in note
     assert "in a message" not in note                                   # naming the site isn't a way here
     async with execution_db() as db:
         [row] = await permission_store.recent(db)
     assert row.detail == (f"{NPM} was refused: the work folder holds a sign-in for it. Move the sign-in to where commands "
-                          "can't read it, or add the site in Settings › What Arslan may do › Sites, which opens it for every folder. "
+                          "can't read it, or add the site in Settings › Permissions › Sites commands may always reach, which opens it for every folder. "
                           "`npm run release`")
     assert row.kind == "network" and net_policy.listed_sites(row.kind, row.target) == [f"{NPM} in {work}"]
 

@@ -108,7 +108,7 @@ Errors: `pairing_invalid` (bad window), `pairing_expired`, `wrong_container`, `u
 
 Found on a real iPhone (TestFlight 1.0 (11)): every pairing gives the phone a new device id, and
 unpairing on the phone does not tell the Mac. The same phone scanning again became another row in
-Settings › iPhone (four "iPhone"s), the Mac kept writing to the old ids, and none of those records was
+Settings › Connections › Use on iPhone (four "iPhone"s), the Mac kept writing to the old ids, and none of those records was
 ever acknowledged: 1,602 stayed in the user's iCloud, and a freshly paired phone paged through them
 all looking for its `pair.accept` and timed out.
 
@@ -650,7 +650,7 @@ the existing `confirm_*` / `cancel_*` frames. Its private keys live in its own K
 
 ### 6.1 Mac-side wiring (proposed; built in the next steps)
 
-- The Bridge has no window (LSUIElement). Pairing prompts and the Settings › iPhone page live in Arslan's
+- The Bridge has no window (LSUIElement). Pairing prompts and the Settings › Connections › Use on iPhone page live in Arslan's
   own window, so the user sees them where everything else is.
 - Control channel: the Bridge opens `/ws/bridge?token=…` (same origin, same token rules as `/ws/arslan`).
   The backend relays: "new pairing code" → QR shown in Settings; a pending `pair.request` → a card
