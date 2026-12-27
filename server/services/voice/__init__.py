@@ -154,6 +154,14 @@ def beginning(run_id: int | None) -> Sentence | None:
     return next((s for s in reversed(_said.values()) if run_id in s.began), None)
 
 
+def said_in(message_id: int | None, run_id: int | None = None) -> int | None:
+    """This message if it was said on a call, or else the message of a sentence that is part of this run."""
+    said = [s for s in _said.values() if s.messages and not s.unsaid]
+    if any(message_id in s.messages for s in said):
+        return message_id
+    return next((s.messages[-1] for s in said if run_id in s.runs), None)
+
+
 async def misheard(number: int) -> Sentence:
     """He takes this sentence back. It then has the runs it became part of, or none when it only waited or has not even
     come, and then it never becomes part of one. When that is just happening and takes longer than the click waits, it is

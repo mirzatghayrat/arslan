@@ -50,6 +50,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("about you", () => {
+  it("says of a note that it comes from a call, and when", async () => {
+    vi.spyOn(companionApi, "memories").mockResolvedValue([entry({ id: "said", from_call: "2026-12-28T12:00:00Z" }),
+      entry({ id: "typed", from_call: null })]);
+    render(<MemoryList />);
+    expect(await screen.findByTestId("memory-said")).toHaveTextContent("memoryPage.fromCall");
+    expect(screen.getByTestId("memory-typed")).not.toHaveTextContent("memoryPage.fromCall");
+    for (const texts of Object.values(memoryPageMessages)) expect(texts.fromCall).toContain("{{date}}");
+  });
+
   it("orders by most recent use, then newest edit for the never-used", () => {
     const rows = [
       entry({ id: "never-old", updated_at: "2026-09-01T00:00:00Z" }),

@@ -28,7 +28,7 @@ from server.db.models import (
     ArslanMessage, ArslanSummary, ConversationEvent, Judgment, MemoryDeletion, MemoryEntry, MemoryProposal,
     MemoryRevision, MemorySource, MemoryStoreState, MemorySuppression, Project, Run,
 )
-from server.services import fact_dedup, whose_words
+from server.services import fact_dedup, voice, whose_words
 
 
 # B7: tools whose answer is other conversations' words (a search snippet, another conversation's brief): no
@@ -262,6 +262,7 @@ class MemoryRepository:
             "expert_id": actor.expert_id, "message_id": actor.source_message_id,
             "run_id": actor.source_run_id, "explicit_save_ref": actor.explicit_save_ref,
             "conversation_id": actor.conversation_id, "tool": actor.tool, "let_in": actor.let_in,
+            "call": await self._on_a_call(actor) if merged is None else None,
         }.items() if value is not None}
         if merged is not None:
             ref["merged"] = merged or True                    # MEM1: seen again, and what that changed (history)
@@ -276,6 +277,27 @@ class MemoryRepository:
             source_ref=ref, author="user" if source_kind in {"manual", "user_message"} else actor.origin,
             observed_at=datetime.utcnow(),
         ))
+
+    async def _on_a_call(self, actor: MemoryActor) -> str | None:
+        """When the user said what this write comes from, if that was on a call: the ear may have written down another voice in
+        the room. What is noticed goes by the message its words stand in, or its turn's where no place is known; what a tool
+        writes, also by a sentence that joined its turn. None for others' words, which have a label of their own."""
+        if actor.origin == "user" or actor.words_from in OUTSIDE:
+            return None
+        message = voice.said_in(actor.let_in[0]) if actor.let_in else voice.said_in(
+            actor.source_message_id, None if actor.origin == "extractor" else actor.source_run_id)
+        return None if message is None else _iso(await self.db.scalar(
+            select(ArslanMessage.timestamp).where(ArslanMessage.id == message)))
+
+    async def _from_a_call(self, sources, revision) -> str | None:
+        """When that was, as long as the note still says what was written then: through a pause, the user's yes and an Undo,
+        not past a change of its words."""
+        for source in sources:
+            if said := (source.source_ref or {}).get("call"):
+                then = await self.db.get(MemoryRevision, source.revision_id)
+                if then is not None and revision is not None and same_but_punctuation(then.content or "", revision.content or ""):
+                    return said
+        return None
 
     async def _said_at(self, write: MemoryWrite, actor: MemoryActor) -> datetime | None:
         """When the user said what this write holds, for the two that go by it: what is noticed in the user's words, and
@@ -1270,7 +1292,7 @@ class MemoryRepository:
             "valid_from": _iso(entry.valid_from), "review_at": _iso(entry.review_at),
             "expires_at": _iso(entry.expires_at), "created_at": _iso(entry.created_at),
             "updated_at": _iso(entry.updated_at), "brought_back": self._brought_back(entry),
-            "against": await self._told_against(entry),
+            "against": await self._told_against(entry), "from_call": await self._from_a_call(sources, revision),
             "sources": [{"id": row.id, "revision_id": row.revision_id, "kind": row.source_kind, "reference": row.source_ref,
                          "author": row.author, "observed_at": _iso(row.observed_at)} for row in sources],
             **extra,
