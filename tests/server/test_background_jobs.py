@@ -642,7 +642,7 @@ async def test_a_job_that_will_not_wrap_up_is_stopped_by_the_hard_limit_and_says
     await _wait(lambda: any(f.get("type") == "message" for f in frames))
     message = next(f for f in frames if f.get("type") == "message")
     assert message["outcome"] == "out_of_budget" and message["job_id"] == job.job_id
-    assert "model requests (6/6)" in message["content"] and "Settings → Advanced" in message["content"]
+    assert "model requests (6/6)" in message["content"] and "Settings › Background › How far one job may go" in message["content"]
     async with execution_db() as db:
         row = (await db.scalars(select(ArslanMessage))).one()
     assert row.job_outcome == "out_of_budget"
@@ -669,7 +669,7 @@ async def test_a_job_that_keeps_researching_after_wrap_up_is_made_to_answer(exec
     await _wait(lambda: any(f.get("type") == "message" for f in frames))
     message = next(f for f in frames if f.get("type") == "message")
     assert message["outcome"] == "blocked" and "Some checks did not pass" in message["content"]
-    assert "Settings → Advanced" not in message["content"]
+    assert "Settings › Background › How far one job may go" not in message["content"]
 
 
 async def test_a_job_the_hard_limit_ends_says_what_was_done_blocked_and_left(execution_db, active, frames,
@@ -697,7 +697,7 @@ async def test_a_job_the_hard_limit_ends_says_what_was_done_blocked_and_left(exe
     await _wait(lambda: any(f.get("type") == "message" for f in frames))
     content = next(f for f in frames if f.get("type") == "message")["content"]
     note, closing = content.split("\n\nFrom this run's own records:\n")
-    assert "model requests (6/6)" in note and "Settings → Advanced" in note
+    assert "model requests (6/6)" in note and "Settings › Background › How far one job may go" in note
     assert "Done: " in closing and "recall ×" in closing
     assert "Blocked:\n- nobody answered the card: recall `notes 1`" in closing
     # The job's goal as the user gave it, never the instruction its turn was sent with (the host's context).

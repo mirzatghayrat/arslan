@@ -393,7 +393,8 @@ async def sweep_orphans() -> int:
 async def record_outcome(task_id: int, ok: bool, *, row_id: int,
                          run_id: int | None = None,
                          reason: str | None = None,
-                         count_failure: bool = True) -> None:
+                         count_failure: bool = True,
+                         due_at: datetime | None = None, late: bool = False) -> None:
     """Finalize the EXPLICIT in-flight run row `row_id` and update the task's state.
 
     S6: the caller passes the row id its own insert returned — never "the latest
@@ -410,7 +411,9 @@ async def record_outcome(task_id: int, ok: bool, *, row_id: int,
     task failure — the cancel path passes False so the row still finalizes as
     error/'cancelled by user' but never advances the 3-fail auto-pause counter.
 
-    once: its times are `_use_up`'s and stay as they are; a failure is told, not counted."""
+    once: its times are `_use_up`'s and stay as they are; a failure is told, not counted. `due_at`, `late`: the time its
+    own due run had when it began (the row may have been moved since), for the Mac's notification. Not for an extra run:
+    "Scheduled for 15:30" would sound as if that were still to come."""
     from server.services import run_redact
     if run_redact.was_erased(run_id):
         reason = run_redact.ERASED
@@ -457,12 +460,19 @@ async def record_outcome(task_id: int, ok: bool, *, row_id: int,
         await db.commit()
     from server.services import desktop_status
     desktop_status.push("scheduled_finished", conversation_id=desktop_cid, task_id=task_id,
-                        outcome="ok" if ok else ("error" if count_failure else "cancelled"), work="scheduled")
+                        outcome="ok" if ok else ("error" if count_failure else "cancelled"), work="scheduled",
+                        due=_due_words(due_at, now) if due_at else None, late=late)
     if notify is not None:
         desktop_status.push("scheduled_paused", conversation_id=desktop_cid, task_id=task_id)
         await _notify_pause(notify[0], notify[1], reason or "", task_id=task_id)
     if once_failed:
         await _notify_once_failed(desktop_cid, name, task_id=task_id)
+
+
+def _due_words(due_at: datetime, now: datetime) -> str:
+    """"15:30" on this Mac's clock, with the day before it when that isn't today."""
+    at = _to_local(due_at)
+    return f"{at:%H:%M}" if at.date() == _to_local(now).date() else f"{at:%Y-%m-%d %H:%M}"
 
 
 async def _notify_pause(conversation_id: str, name: str, reason: str, *,
@@ -735,6 +745,8 @@ async def _fire_body(task: ScheduledTask, due: bool) -> None:
                 _pause_no_future(db_task, exc)
         await db.commit()
 
+    due_at = task.run_at if task.schedule_kind == ONCE and due else None
+    late = due_at is not None and now - due_at > LATE_AFTER
     made_run = lambda: None  # noqa: E731 — replaced below; the exits that follow may run before it exists
     try:
         from server.services.task_service import current as current_task
@@ -752,7 +764,7 @@ async def _fire_body(task: ScheduledTask, due: bool) -> None:
         try:
             from server.services import heartbeat
             own = {"asked": await heartbeat.checklist()} if name == heartbeat.TASK_NAME else {}
-            if task.schedule_kind == ONCE and due and now - task.run_at > LATE_AFTER:
+            if late:
                 own["note"] = _late_note(task, now)
             await run_arslan_turn(cid, prompt, **own)
         except Exception as exc:  # noqa: BLE001 — a failed fire is an error outcome, not a crash
@@ -768,7 +780,7 @@ async def _fire_body(task: ScheduledTask, due: bool) -> None:
                 count_failure=not runtime.cancelled)
             return
         run_id = made_run()
-        await record_outcome(task_id, True, row_id=row_id, run_id=run_id)
+        await record_outcome(task_id, True, row_id=row_id, run_id=run_id, due_at=due_at, late=late)
         # Best-effort timeline entry (log_event never raises) — the recap shows the fire
         # even when nobody was online to see the stream.
         await recap_service.log_event(

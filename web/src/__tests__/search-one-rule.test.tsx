@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 
 import en from "../locales/en.json";
 import { uiMessages } from "../locales/ui";
+import { settingsPageMessages } from "../locales/settingsPage";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -16,7 +17,7 @@ vi.mock("react-i18next", () => ({
       const hit = key.split(".").reduce<unknown>(
         (node, part) =>
           node && typeof node === "object" ? (node as Record<string, unknown>)[part] : undefined,
-        { ...en, ui: uiMessages.en } as unknown,
+        { ...en, ui: uiMessages.en, settingsPage: settingsPageMessages.en } as unknown,
       );
       if (typeof hit !== "string" || !hit.trim()) throw new Error(`missing locale string: ${key}`);
       return hit;

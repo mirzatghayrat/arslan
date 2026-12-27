@@ -1,7 +1,7 @@
 """The Arslan Bridge as Arslan's window sees it (docs/specs/mobile-bridge-protocol.md §6.1).
 
 The Bridge (the iPhone companion helper) has no window. It connects to `/ws/bridge` and this
-hub relays between it and Settings › iPhone: a new pairing code (shown as a QR), a pending
+hub relays between it and Settings › Connections › Use on iPhone: a new pairing code (shown as a QR), a pending
 "iPhone 'x' wants to connect" request, the device list, revocation. Accepting a phone is a
 click in Arslan's window only — this API is behind the same token as every other setting,
 and nothing on the phone or in a conversation (voice included) can reach it.

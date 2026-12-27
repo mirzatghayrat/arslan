@@ -39,7 +39,7 @@ describe("default-read setting", () => {
 
   test("its description names the three folders it covers", () => {
     render(<AdvancedSection {...props()} />);
-    const desc = screen.getByText(/Desktop/);
+    const desc = screen.getByText(/Desktop.*Documents/, { selector: "p, span, div" });
     expect(desc).toHaveTextContent(/Documents/);
     expect(desc).toHaveTextContent(/Downloads/);
   });

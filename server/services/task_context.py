@@ -61,7 +61,7 @@ async def load(conversation_id: str, *, user_message="") -> pc.TaskMemoryContext
         from server.services import settings_service
         from server.services.llm_factory import memory_models_are_local
         model_is_local = await memory_models_are_local(db)
-        # 0.1.52 (D1): "Remember me and use it in conversations", default on.
+        # 0.1.52 (D1): "Remember what I say and use it in chats", default on.
         remember = await settings_service.memory_in_conversations(db)
         sensitive = await settings_service.sensitive_memory_allowed(db)
         if not model_is_local and not (settings and settings.temporary):

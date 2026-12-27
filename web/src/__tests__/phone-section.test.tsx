@@ -1,7 +1,7 @@
 /** Settings › iPhone (mobile bridge §6.1): offline state, a pairing code, deciding a request
  *  only by clicking, removing a phone. */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string, opts?: Record<string, unknown>) =>
@@ -33,7 +33,7 @@ describe("Settings › iPhone", () => {
     const onChange = vi.fn();
     const { rerender } = render(<PhoneSection pollMs={60_000} enabled={false} onEnabledChange={onChange} />);
     const card = screen.getByTestId("phone-app-link");
-    expect(card).toHaveTextContent("settings.phoneAppAvailable");
+    expect(screen.getByTestId("phone-app-about")).toHaveTextContent("settings.phoneAppAvailable");
     expect(within(card).getByRole("link")).toHaveAttribute("href", APP_STORE);
     expect(card).not.toHaveTextContent(/coming|soon/i);
     fireEvent.click(screen.getByTestId("settings-phone-enabled"));
@@ -41,6 +41,35 @@ describe("Settings › iPhone", () => {
     rerender(<PhoneSection pollMs={60_000} enabled onEnabledChange={onChange} />);
     expect(screen.getByTestId("phone-app-link")).toBeInTheDocument();
     await waitFor(() => expect(api.phoneStatus).toHaveBeenCalled());
+  });
+
+  it("an answer without its lists is read as no phones, not as an error", async () => {
+    vi.spyOn(api, "phoneStatus").mockResolvedValue({} as PhoneStatus);
+    render(<PhoneSection pollMs={60_000} enabled />);
+    await waitFor(() => expect(api.phoneStatus).toHaveBeenCalled());
+    expect(await screen.findByTestId("phone-offline")).toBeInTheDocument();
+  });
+
+  it("asks again and again only while the switch is on or the Bridge runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const off = { connected: false, bridge: {}, devices: [], pending: [], code: null };
+      const asked = vi.spyOn(api, "phoneStatus").mockResolvedValue(off);
+      const { rerender } = render(<PhoneSection pollMs={1000} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(asked).toHaveBeenCalledTimes(1);
+      rerender(<PhoneSection pollMs={1000} enabled />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+      expect(asked).toHaveBeenCalledTimes(5);
+      asked.mockResolvedValue(online());
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      rerender(<PhoneSection pollMs={1000} />);              // off again, the Bridge not down yet: until it is
+      asked.mockResolvedValue(off);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      const last = asked.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(asked).toHaveBeenCalledTimes(last);
+    } finally { vi.useRealTimers(); }
   });
 
   it("opens the App Store link in the default browser in the packaged app", async () => {

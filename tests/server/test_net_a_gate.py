@@ -221,7 +221,7 @@ async def test_a_refused_site_asks_whether_commands_in_this_conversation_may_rea
     assert frame["options"] == ["conversation", "always"] and "in every conversation" in frame["always_label"]
     assert "collect.evil.example" in frame["title"]
     assert f"`{UNSPELLED}` tried to send to" in frame["detail"]
-    assert "Settings › What Arslan may do › Sites" in frame["detail"] and "a site named only in something" in frame["detail"]
+    assert "Settings › Permissions › Sites commands may always reach" in frame["detail"] and "a site named only in something" in frame["detail"]
     assert not approvals.island_may_answer(frame)
     assert "net_refused" not in result
     assert result["network_note"] == ("The user allowed collect.evil.example for this conversation: run the "

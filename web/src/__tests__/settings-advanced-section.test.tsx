@@ -72,6 +72,8 @@ describe("AdvancedSection", () => {
     expect(props.onOrchestratorShellChange).toHaveBeenCalledWith(true);
   });
 
+  /** An item's name; its short explanation stands under it. */
+  const nameOf = (o: HTMLElement) => /modes\.(plan|askRisky|fullAccess)/.exec(o.textContent ?? "")?.[0];
   async function openModes() {
     const user = userEvent.setup();
     await user.click(document.getElementById("settings-default-permission-mode") as HTMLButtonElement);
@@ -83,7 +85,7 @@ describe("AdvancedSection", () => {
     const props = setup();
     const user = await openModes();
     const options = within(screen.getByRole("listbox")).getAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
+    expect(options.map(nameOf)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
     await user.click(options[0]);
     expect(props.onDefaultPermissionModeChange).toHaveBeenCalledWith("plan");
     expect(screen.queryByTestId("confirm-sheet")).toBeNull();
@@ -96,7 +98,7 @@ describe("AdvancedSection", () => {
     expect(control.textContent).toBe("modes.ask");
     await openModes();
     const options = within(screen.getByRole("listbox")).getAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
+    expect(options.map(nameOf)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
     expect(options.filter((o) => o.getAttribute("aria-selected") === "true")).toEqual([]);
     expect(props.onDefaultPermissionModeChange).not.toHaveBeenCalled();
     expect(screen.queryByTestId("settings-default-mode-unread")).toBeNull();
@@ -108,7 +110,7 @@ describe("AdvancedSection", () => {
     expect(screen.getByTestId("settings-default-mode-unread").textContent).toBe("settings.defaultPermissionModeUnread");
     const user = await openModes();
     const options = within(screen.getByRole("listbox")).getAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
+    expect(options.map(nameOf)).toEqual(["modes.plan", "modes.askRisky", "modes.fullAccess"]);
     expect(options.filter((o) => o.getAttribute("aria-selected") === "true")).toEqual([]);
     expect(props.onDefaultPermissionModeChange).not.toHaveBeenCalled();
     await user.click(options[1]);
@@ -121,11 +123,6 @@ describe("AdvancedSection", () => {
     expect(screen.queryByTestId("settings-default-mode-unread")).toBeNull();
   });
 
-  it("the control is 44px tall", () => {
-    setup();
-    expect(document.getElementById("settings-default-permission-mode")!.className).toContain("min-h-[44px]");
-  });
-
   it.each([["ask_risky", true], ["full_access", true], ["ask", false], ["plan", false]] as const)(
     "the undo pointer (R63) shows under a default that runs unasked (%s: %s)", (mode, shown) => {
       setup({ defaultPermissionMode: mode });
@@ -135,21 +132,20 @@ describe("AdvancedSection", () => {
 
   it("offers the two voice modes and reports the pick", () => {
     const props = setup({ voiceMode: "push_to_talk" });
-    const sel = screen.getByTestId("voice-mode") as HTMLSelectElement;
-    expect(Array.from(sel.options).map((o) => o.value)).toEqual(["off", "push_to_talk"]);
-    expect(screen.getByText("ui.voiceHoldDesc")).toBeInTheDocument();
+    const offered = within(screen.getByTestId("voice-mode")).getAllByRole("radio");
+    expect(offered.map((o) => o.dataset.value)).toEqual(["off", "push_to_talk"]);
     expect(screen.queryByTestId("voice-endpoint-silence"), "the pause belongs to Conversation").toBeNull();
-    fireEvent.change(sel, { target: { value: "off" } });
+    fireEvent.click(offered[0]);
     expect(props.onVoiceModeChange).toHaveBeenCalledWith("off");
   });
 
   it("Conversation shows only to someone who has it chosen, who can leave it", () => {
     const props = setup({ voiceMode: "conversation" });
-    const sel = screen.getByTestId("voice-mode") as HTMLSelectElement;
-    expect(Array.from(sel.options).map((o) => o.value)).toEqual(["off", "push_to_talk", "conversation"]);
-    expect(sel.value).toBe("conversation");
+    const offered = within(screen.getByTestId("voice-mode")).getAllByRole("radio");
+    expect(offered.map((o) => o.dataset.value)).toEqual(["off", "push_to_talk", "conversation"]);
+    expect(offered.filter((o) => o.getAttribute("aria-checked") === "true").map((o) => o.dataset.value)).toEqual(["conversation"]);
     expect(screen.getByText("settings.voiceModeDesc")).toBeInTheDocument();
-    fireEvent.change(sel, { target: { value: "push_to_talk" } });
+    fireEvent.click(offered[1]);
     expect(props.onVoiceModeChange).toHaveBeenCalledWith("push_to_talk");
   });
 

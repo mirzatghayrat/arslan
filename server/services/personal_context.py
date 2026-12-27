@@ -47,7 +47,7 @@ class TaskMemoryContext:
     # v0.1.67: the one switch in Settings › Memory, as read when the turn began (settings_service.
     # sensitive_memory_allowed). It covers cloud models too, as its text says.
     allow_sensitive: bool = False
-    # 0.1.52 (D1): "Remember me and use it in conversations" — a cloud model may see NORMAL memory entries in this task.
+    # 0.1.52 (D1): "Remember what I say and use it in chats" — a cloud model may see NORMAL memory entries in this task.
     # Sensitive ones need allow_sensitive as well. A project's materials don't ask it (#1378, knowledge.usable_materials).
     cloud_memory_default: bool = False
     # 0.1.52 (D1): normal noticed facts take effect at once (see MemoryActor).

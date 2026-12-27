@@ -166,7 +166,7 @@ async def test_a_fire_runs_a_harmless_command_in_the_sandbox_under_ask_risky_and
         assert ran == [] and out["ok"] is False and "nobody to ask" in out["error"]
         assert out["note"] == command_gate.FIRE_ASK_ALL_NOTE
         # S5a-2: it names the new default-mode control and its mode, not v0.1.63's "When to ask".
-        assert "Mode for new conversations › “Ask only when risky”" in out["note"] and "When to ask" not in out["note"]
+        assert "New chats start in › “Ask only when risky”" in out["note"] and "When to ask" not in out["note"]
         # v0.1.67: "Ask every step" can't be chosen, so it isn't told as the user's choice, nor as one to pick.
         assert "The user chose" not in out["note"] and "no longer offers “Ask every step”" in out["note"]
         [row] = await _rows()                                          # listed, once, as the card would have read

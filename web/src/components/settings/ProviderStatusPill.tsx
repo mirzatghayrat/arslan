@@ -14,10 +14,10 @@ import { Loader2 } from 'lucide-react';
 import type { ProviderStatus } from '../../lib/providerStatus';
 
 const STYLES: Record<ProviderStatus, string> = {
-  ok: 'bg-success/10 text-success border-success/30',
-  failed: 'bg-danger/10 text-danger border-danger/30',
-  untested: 'bg-surface-raised text-subtle-foreground border-border',
-  testing: 'bg-surface-raised text-muted-foreground border-border',
+  ok: 'text-muted-foreground',
+  failed: 'text-danger',
+  untested: 'text-muted-foreground',
+  testing: 'text-muted-foreground',
 };
 
 const LABEL_KEYS: Record<ProviderStatus, string> = {
@@ -39,13 +39,9 @@ export default function ProviderStatusPill({
     <span
       data-testid={testId}
       data-status={status}
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-sans font-medium whitespace-nowrap ${STYLES[status]}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] ${STYLES[status]}`}
     >
-      {status === 'testing' ? (
-        <Loader2 className="w-2.5 h-2.5 animate-spin" />
-      ) : (
-        <span aria-hidden="true">{status === 'untested' ? '○' : '●'}</span>
-      )}
+      {status === 'testing' && <Loader2 aria-hidden className="h-3 w-3 animate-spin" />}
       {t(LABEL_KEYS[status])}
     </span>
   );

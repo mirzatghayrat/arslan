@@ -4,6 +4,15 @@ import { announceProactiveChange } from "../api/proactive";
 import type { ServerConversation } from "../lib/sessionPersistence";
 import { metaFrom, type ConversationMeta } from "../lib/conversationMeta";
 
+const LISTED_EVENT = "arslan-conversations-listed";
+
+/** The conversations the server has now, asked for outside the regular polling; the window's list takes them in at once. */
+export async function refreshConversations(): Promise<ServerConversation[]> {
+  const rows = await api.listConversations();
+  window.dispatchEvent(new CustomEvent(LISTED_EVENT, { detail: rows }));
+  return rows;
+}
+
 /** The server's conversation list, kept fresh while the window is visible: each conversation's
  *  kind and state for the sidebar's glyphs, and conversations started elsewhere (a task handed over
  *  from the iPhone) so they appear without a restart. Failures keep the last good list. */
@@ -16,21 +25,27 @@ export function useConversationIndex(intervalMs = 8000, section: string | null =
   const [polls, setPolls] = useState(0);
   useEffect(() => {
     let cancelled = false;
+    const take = (next: ServerConversation[]) => { setRows(next); setMeta(metaFrom(next)); setPolls((n) => n + 1); };
     let busy = false;      // this run's own: React's strict mode runs the effect twice, and the first run's request is dropped
     const load = async () => {
       if (busy || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
       busy = true;
       try {
         const next = await api.listConversations();
-        if (!cancelled && Array.isArray(next)) { setRows(next); setMeta(metaFrom(next)); setPolls((n) => n + 1); }
+        if (!cancelled && Array.isArray(next)) take(next);
       } catch { /* offline or booting: keep the last good list */ }
       finally { busy = false; }
     };
     void load();
     const timer = setInterval(load, intervalMs);
     const onVisible = () => { setVisible(document.visibilityState !== "hidden"); if (document.visibilityState === "visible") void load(); };
+    const onListed = (event: Event) => take((event as CustomEvent<ServerConversation[]>).detail);
     document.addEventListener("visibilitychange", onVisible);
-    return () => { cancelled = true; clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+    window.addEventListener(LISTED_EVENT, onListed);
+    return () => {
+      cancelled = true; clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible); window.removeEventListener(LISTED_EVENT, onListed);
+    };
   }, [intervalMs]);
   // INB4/INB5: the conversation the window shows is seen. The server marks its newest message each time it opens, whatever it
   // reads (a stopped job or a failed turn stops waiting on you too, #590 review F1), when the window shows again, and when it starts
