@@ -443,26 +443,6 @@ class CollectionOut(BaseModel):
     spawn_ids: list[int] = []
 
 
-class RunListItemOut(BaseModel):
-    id: int
-    spawn_name: str | None
-    status: str
-    total_ms: int | None
-    user_message: str
-    created_at: str | None = None
-    # 0.1.58 §7: where the work came from (chat | job | scheduled | phone | browser),
-    # which model did it and how many tokens — Activity's icons and filters.
-    origin: str = "chat"
-    model: str | None = None
-    tokens: int | None = None
-    # INB7-b: still running and its conversation has a card open, so it waits on you (Progress draws its bar amber).
-    waiting: bool = False
-    # INB7-b: when it ended (naive UTC, like created_at). A run the boot sweep interrupted has this and no total_ms.
-    ended_at: str | None = None
-    # INB7-c4c: it used Mac apps (Hands), by the 「应用」 chip's rule, so the axis can dim what the chip leaves out.
-    used_apps: bool = False
-
-
 class VitalsBucketOut(BaseModel):
     """One time bucket of the diagnosis vitals header (GET /runs/vitals)."""
 
@@ -587,63 +567,6 @@ class ConversationUsageOut(BaseModel):
     usd_partial: bool                # some tokens lacked a price or were estimated
     estimated_any: bool
     by_scope: list[ScopeUsageOut] = []
-
-
-class UsageSummaryRowOut(BaseModel):
-    provider: str | None = None
-    model: str | None = None
-    scope: str
-    tokens_total: int
-    usd: float | None = None
-    estimated_any: bool = False
-
-
-class UsageDailyPointOut(BaseModel):
-    date: str                     # UTC "YYYY-MM-DD"
-    tokens_total: int
-
-
-class UsageRunsOut(BaseModel):
-    """What Arslan's work did in the range (answers, background jobs, scheduled runs)."""
-    total: int = 0
-    done: int = 0
-    failed: int = 0
-    stopped: int = 0
-    running: int = 0
-    p50_ms: int | None = None
-    p95_ms: int | None = None
-
-
-class UsageBinOut(BaseModel):
-    """One time slice of the range: work started in it, how it ended, how long it took."""
-    start_ts: int                 # epoch seconds (UTC), slice start
-    runs: int = 0
-    failed: int = 0
-    tokens_total: int = 0
-    durations: list[int] = []     # finished runs per DURATION_BANDS entry
-    # 0.1.58 §7: what the hover card says about this slice.
-    p50_ms: int | None = None     # median of the slice's finished runs
-    max_ms: int | None = None     # its longest finished run
-    usd: float | None = None      # priced items only; None = unknown, never $0
-    models: list[dict] = []       # top 3 by tokens: {"model": str, "tokens": int}
-
-
-class UsageSummaryOut(BaseModel):
-    range: str
-    rows: list[UsageSummaryRowOut] = []
-    daily: list[UsageDailyPointOut] = []
-    # Call sites that do NOT feed the ledger yet (spec §S3-D 未计入清单) — the
-    # summary never pretends to be complete.
-    not_covered: list[str] = []
-    # 0.1.50 Activity dashboard. Totals follow the same honesty rules as rows:
-    # usd_total is None when nothing in the range could be priced.
-    tokens_total: int = 0
-    usd_total: float | None = None
-    estimated_any: bool = False
-    runs: UsageRunsOut = UsageRunsOut()
-    bin_seconds: int = 0
-    duration_bands: list[str] = []
-    bins: list[UsageBinOut] = []
 
 
 # --- S3-M4 scheduled tasks (Task 3) -----------------------------------------

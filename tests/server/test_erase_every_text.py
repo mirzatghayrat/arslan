@@ -108,8 +108,8 @@ async def _read(client, run_id, conversation="c") -> dict[str, str]:
     from server.services import capability_list, phone_details, self_status
     from server.ws.arslan import _history
     out = {}
-    for path in (f"/runs/{run_id}", f"/runs/{run_id}/process", f"/runs/{run_id}/checkpoint", f"/runs/{run_id}/changes",
-                 f"/runs/{run_id}/artifacts", "/runs", "/runs?chip=failed", "/runs/vitals", "/runs/counts", "/usage/summary",
+    for path in (f"/runs/{run_id}", f"/runs/{run_id}/process", f"/runs/{run_id}/checkpoint",
+                 f"/runs/{run_id}/artifacts", "/runs/vitals", "/progress/runs", f"/progress/runs/{run_id}",
                  f"/conversations/{conversation}/recap", f"/conversations/{conversation}/changes", "/conversations",
                  "/approvals/refused", "/approvals/pending", "/permissions/rules", "/permissions/grants", "/hands/trace",
                  f"/background-tasks?conversation_id={conversation}", "/phone/conversations", "/phone/status", "/phone/live",

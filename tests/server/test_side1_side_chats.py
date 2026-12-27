@@ -711,7 +711,7 @@ async def test_a_side_chat_is_in_no_list_and_not_on_the_phone(client):
     assert (await client.get(f"/api/v1/phone/conversations/{side}/history")).status_code == 404
     assert (await client.get(f"/api/v1/phone/runs/{run}/files")).status_code == 404
     assert (await client.post(f"/api/v1/phone/conversations/{side}/update", json={"kind": "chat"})).status_code == 404
-    assert [r["id"] for r in (await client.get("/api/v1/runs")).json()] == [parent_run]       # the whole app's runs
+    assert [r["run_id"] for r in (await client.get("/api/v1/progress/runs")).json()["rows"]] == [parent_run]  # the whole app's
     # What the parent's conversation_search tool reads: never a side chat, by its kind alone (its memory switch is on).
     from server.services import conversation_search
     assert (await _row(client.db_maker, side)).no_memory is False
@@ -816,7 +816,7 @@ async def test_a_deleted_side_chat_stays_off_the_phone_and_out_of_the_whole_apps
         if restarted:
             sub_sessions._deleted.clear()            # a restart forgets this process's mark; the rows stay
         assert {path: (await client.get(path)).status_code for path in phone} == dict.fromkeys(phone, 404), restarted
-        assert [r["id"] for r in (await client.get("/api/v1/runs")).json()] == [parent_run]
+        assert [r["run_id"] for r in (await client.get("/api/v1/progress/runs")).json()["rows"]] == [parent_run]
         assert [t["state"]["task_id"] for t in (await client.get("/api/v1/tasks")).json()] == ["t-parent"]
         assert side not in [c["conversation_id"] for c in (await client.get("/api/v1/conversations")).json()]
         assert (await client.get("/api/v1/conversations/search", params={"q": "side needle"})).json() == []

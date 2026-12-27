@@ -28,6 +28,7 @@ from server.services import (
     execution_context,
     move_to_trash,
     permissions,
+    progress_page,
     run_redact,
     settings_service,
     sub_sessions,
@@ -98,9 +99,15 @@ async def _checkpoint(run_id) -> dict:
         return await runs_api.run_checkpoint(run_id, False, db)
 
 
-async def _changes(run_id) -> dict:
+async def _state(run_id) -> tuple[str, dict]:
     async with db_session.AsyncSessionLocal() as db:
-        return await runs_api.run_changes(run_id, db)
+        run = await db.get(Run, run_id)
+    return checkpoints.state(run_id, checkpoints.not_before(run))
+
+
+async def _task(run_id) -> dict:
+    async with db_session.AsyncSessionLocal() as db:
+        return await progress_page.detail(db, run_id)
 
 
 async def _undo(run_id) -> dict:
@@ -367,7 +374,7 @@ async def test_a_crash_right_after_the_move_leaves_a_row_that_says_where_it_is(t
     assert not (top / "notes.md").exists()
     (row,) = await _rows(run_id)
     assert (row.confirmed, row.trash_path) == (False, str(home / ".Trash" / "notes 2.md"))
-    (shown,) = (await _changes(run_id))["to_trash"]
+    (shown,) = (await _checkpoint(run_id))["to_trash"]
     assert (shown["trash"], shown["in_trash"]) == (row.trash_path, "there")
 
 
@@ -379,7 +386,7 @@ async def test_a_crash_right_before_the_move_shows_nothing_as_moved(top, home, m
     with pytest.raises(_Crash):
         await _call(run_id, "notes.md")
     assert (top / "notes.md").exists() and len(await _rows(run_id)) == 1
-    assert (await _changes(run_id))["to_trash"] == []
+    assert (await _checkpoint(run_id))["to_trash"] == []
 
 
 async def test_a_place_taken_just_before_the_move_is_planned_again(top, home, monkeypatch):
@@ -412,7 +419,7 @@ async def test_what_moved_is_answered_even_when_nothing_after_it_can_be_written(
     monkeypatch.setattr(checkpoints, "note_trashed", full)
     run_id = await _run()
     assert (await _call(run_id, "notes.md"))["items"][0]["trash"] == "~/.Trash/notes.md"
-    assert (await _changes(run_id))["to_trash"][0]["in_trash"] == "there"
+    assert (await _checkpoint(run_id))["to_trash"][0]["in_trash"] == "there"
 
 
 async def test_a_move_erased_while_it_runs_writes_no_row_again(top, home, monkeypatch):
@@ -443,12 +450,12 @@ async def test_the_row_and_whether_it_is_still_in_the_trash(top, home):
         str(top.resolve() / "notes.md"), str(moved), str(os.lstat(moved).st_ino))
     assert (first.is_folder, first.confirmed, first.copy, second.is_folder) == (False, True, "whole", True)
     assert abs(datetime.utcnow() - first.moved_at) < timedelta(minutes=1)
-    assert [r["in_trash"] for r in (await _changes(run_id))["to_trash"]] == ["there", "there"]      # while it runs too
+    assert [r["in_trash"] for r in (await _checkpoint(run_id))["to_trash"]] == ["there", "there"]      # while it runs too
     await _ended(run_id)
     (home / "another").write_text("another item under its name")                 # made first: an inode is used again
     os.replace(home / "another", moved)
     os.rename(home / ".Trash" / "sub", home / "sub")                             # dragged back out
-    assert [r["in_trash"] for r in (await _changes(run_id))["to_trash"]] == ["gone", "gone"]
+    assert [r["in_trash"] for r in (await _checkpoint(run_id))["to_trash"]] == ["gone", "gone"]
 
 
 async def test_a_trash_on_a_disk_that_isnt_connected_is_unknown(top, home):
@@ -480,13 +487,14 @@ async def test_undo_brings_a_file_and_a_folder_back_without_a_tick(top, home):
 async def test_a_run_that_only_deleted_and_has_no_copy_left_is_expired_not_empty(top):
     run_id = await _run()
     async with db_session.AsyncSessionLocal() as db:
-        db.add(RunStep(run_id=run_id, seq=0, kind="tool_call", ref={"tool": "move_to_trash", "ok": True}, detail={}))
+        db.add(RunStep(run_id=run_id, seq=0, kind="tool_call", ref={"tool": "move_to_trash", "ok": True}, detail={},
+                       started_at=datetime.utcnow()))
         await db.commit()
     await _call(run_id, "notes.md")
     await _ended(run_id)
-    assert (await _changes(run_id))["state"] == "kept"
+    assert (await _state(run_id))[0] == "kept"
     shutil.rmtree(checkpoints.root_dir() / str(run_id))
-    assert (await _changes(run_id))["state"] == "expired"
+    assert (await _task(run_id))["undo"][0]["state"] == "expired"
 
 
 async def test_the_undo_box_shows_a_later_turns_items_too_since_that_one_is_undone_first(top, home):
@@ -590,8 +598,8 @@ async def test_what_has_no_copy_at_all(top, home):
     out = await _call(run_id, "node_modules", "made.txt")
     assert ["can't bring it back" in item["undo"] for item in out["items"]] == [True, True]
     await _ended(run_id)
-    assert (await _changes(run_id))["state"] == "none"                  # nothing undo could take back
-    assert [row["undo"] for row in (await _changes(run_id))["to_trash"]] == ["none", "none"]
+    assert (await _state(run_id))[0] == "none"                          # nothing undo could take back
+    assert [row["undo"] for row in (await _checkpoint(run_id))["to_trash"]] == ["none", "none"]
     assert (home / ".Trash" / "node_modules" / "dep.js").exists()
 
 
@@ -601,18 +609,17 @@ async def test_where_the_folder_couldnt_be_saved_the_rows_say_undo_has_nothing(t
     out = await _call(run_id, "notes.md")
     assert out["ok"] and "can't bring it back" in out["items"][0]["undo"]
     await _ended(run_id)
-    assert (await _changes(run_id))["state"] == "not_saved" and (await _changes(run_id))["to_trash"][0]["undo"] == "none"
+    assert (await _state(run_id))[0] == "not_saved" and (await _checkpoint(run_id))["to_trash"][0]["undo"] == "none"
 
 
 async def test_once_the_saved_copy_is_gone_the_rows_say_undo_has_nothing(top, home):
     run_id = await _run()
     await _call(run_id, "notes.md")
     await _ended(run_id)
-    assert (await _changes(run_id))["to_trash"][0]["undo"] == "whole"
+    assert (await _checkpoint(run_id))["to_trash"][0]["undo"] == "whole"
     checkpoints.shutil.rmtree(checkpoints._run_dir(run_id))
-    (row,) = (await _changes(run_id))["to_trash"]
+    (row,) = (await _checkpoint(run_id))["to_trash"]
     assert (row["undo"], row["in_trash"]) == ("none", "there")
-    assert (await _checkpoint(run_id))["to_trash"] == [row]
 
 
 async def test_a_deleted_file_made_again_isnt_called_the_tools(top, home):
@@ -620,7 +627,7 @@ async def test_a_deleted_file_made_again_isnt_called_the_tools(top, home):
     await _call(run_id, "notes.md")
     (top / "notes.md").write_text("written by someone else")
     await _ended(run_id)
-    assert [row["by"] for row in (await _changes(run_id))["paths"]] == ["changed"]
+    assert [row["by"] for row in (await _state(run_id))[1]["paths"]] == ["changed"]
 
 
 # ── erased with the run's details ────────────────────────────────────────────────────────────────────────────────────
@@ -645,7 +652,7 @@ async def test_erasing_one_runs_details_takes_its_rows_and_only_them(top):
     old, other, mine = await _three_runs()
     await run_redact.redact_run(mine)
     assert await _runs_with_rows() == {old, other}
-    assert (await _checkpoint(mine))["to_trash"] == [] and (await _changes(mine))["to_trash"] == []
+    assert (await _checkpoint(mine))["to_trash"] == []
 
 
 async def test_erasing_every_runs_details_takes_every_row(top):

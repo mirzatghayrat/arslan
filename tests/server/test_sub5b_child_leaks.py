@@ -400,9 +400,6 @@ async def test_the_whole_apps_runs_and_tasks_leave_a_sub_session_out_and_its_own
             "acceptance": [{"id": "review", "description": "Review result", "evaluator": "human"}]})
         async with repository() as repo:
             await repo.create(spec, cid)
-    assert [r["id"] for r in (await api.get("/api/v1/runs")).json()] == [3, 1]
-    assert [r["id"] for r in (await api.get("/api/v1/runs", params={"conversation_id": KID})).json()] == [2]
-    assert (await api.get("/api/v1/runs/counts")).json()["failed"] == 2
     assert [t["state"]["task_id"] for t in (await api.get("/api/v1/tasks")).json()] == [f"t-{ROOT}"]
     assert [t["state"]["task_id"] for t in (await api.get("/api/v1/tasks", params={"conversation_id": KID})).json()
             ] == [f"t-{KID}"]

@@ -589,7 +589,7 @@ async def _worked(run_id, work, *, made="plan.md"):
     await checkpoints.finish(run_id)
 
 
-async def test_the_files_by_kind_and_whether_undo_holds_a_deleted_one(world, work, client):
+async def test_the_files_by_kind_and_whether_undo_holds_a_deleted_one(world, work):
     now = datetime.utcnow()
     root = await world.run(at=now - timedelta(minutes=1))
     await _worked(root, work)
@@ -601,8 +601,7 @@ async def test_the_files_by_kind_and_whether_undo_holds_a_deleted_one(world, wor
         "created": (1, [("plan.md", None)]), "edited": (1, [("notes.md", None)]),
         "deleted": (2, [("lost.md", False), ("old.md", True)]), "no_copy": (0, []), "trashed": (0, [])}
     assert changed["complete"] is True
-    same = (await client.get(f"/api/v1/runs/{root}/changes")).json()
-    assert found["undo"] == [{"run_id": root, "sub_session_id": None, "state": same["state"], "undone": False,
+    assert found["undo"] == [{"run_id": root, "sub_session_id": None, "state": "kept", "undone": False,
                               "kept_until": found["undo"][0]["kept_until"], "expired_since": None, "excluded": [],
                               "skipped": []}]
     kept = datetime.fromisoformat(found["undo"][0]["kept_until"].removesuffix("Z")) - now

@@ -890,7 +890,7 @@ def _changed(task: Task, files: dict[int, dict], steps: dict[int, list[Step]]) -
     for part in task.parts:
         one = files[part.id]
         saved = [step.started_at for step in steps[part.id] if step.tool in checkpoints.SAVING_TOOLS and step.ok and step.started_at]
-        if one["state"] == "missing":        # as GET /runs/{id}/changes: only a call that ran saves the folder
+        if one["state"] == "missing":        # only a call that ran saves the folder: a failed or refused one never does
             one["state"] = "interrupted" if part.status == "interrupted" else "expired" if saved else "none"
         summary = one["summary"]
         complete = complete and one["state"] in ("kept", "none") and one["sure"] and not summary.get("skipped")
