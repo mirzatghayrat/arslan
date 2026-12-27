@@ -265,6 +265,7 @@ async def test_a_turn_stopped_during_the_wait_stops_it(check, monkeypatch):
     call.cancel()
     with pytest.raises(asyncio.CancelledError):
         await call
+    await _until(lambda: _group_gone(task.group))              # a slow machine clears a killed program away a moment later
     assert _group_gone(task.group) and _copies() == [] and background_tasks._tasks == {}
 
 

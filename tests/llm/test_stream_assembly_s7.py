@@ -127,10 +127,21 @@ async def test_keepalives_alone_are_a_stall(monkeypatch):
 
 
 async def test_steady_real_deltas_are_not_a_stall(monkeypatch):
-    monkeypatch.setattr(stream_assembly, "IDLE_S", 0.3)
-    chunks = [(0.1, ("data: " + json.dumps(delta(reasoning_content="x")) + "\n\n").encode())] * 8
-    chunks += [(0.0, ("data: " + json.dumps(finish("stop")) + "\n\ndata: [DONE]\n\n").encode())]
-    resp = await provider(lambda r: trickle(chunks)).chat([{"role": "user", "content": "t"}], stream=True)
+    # A clock of the test's own, half a minute on with each piece: four minutes in all, never 90 seconds without one.
+    # With real time a busy machine's own pause was the stall.
+    clock = [0.0]
+    monkeypatch.setattr(stream_assembly, "monotonic", lambda: clock[0])
+
+    class Steady(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(8):
+                clock[0] += 30.0
+                yield ("data: " + json.dumps(delta(reasoning_content="x")) + "\n\n").encode()
+            yield ("data: " + json.dumps(finish("stop")) + "\n\ndata: [DONE]\n\n").encode()
+
+    def reply(_request):
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Steady())
+    resp = await provider(reply).chat([{"role": "user", "content": "t"}], stream=True)
     assert resp.finish_reason == "stop" and resp.continuation["fields"]["reasoning_content"] == "x" * 8
 
 

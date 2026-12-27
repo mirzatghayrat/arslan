@@ -609,7 +609,7 @@ async def test_half_a_character_is_dropped_and_holds_up_nothing(chat, monkeypatc
 
 async def test_a_second_call_that_hangs_is_cut_and_counted_and_the_job_goes_on(chat, monkeypatch):  # noqa: F811
     monkeypatch.setattr(turn_facts, "PIECE_SECONDS", 0.05, raising=False)
-    monkeypatch.setattr(arslan, "AFTER_TURN_SECONDS", 1.5)
+    monkeypatch.setattr(arslan, "AFTER_TURN_SECONDS", 30)      # far above the piece's own: that one must do the cutting
     compacted = []
 
     async def compact(conversation_id, **_):
