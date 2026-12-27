@@ -24,7 +24,8 @@ class FakeSocket {
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
-  constructor(readonly url: string) { sockets.push(this); queueMicrotask(() => this.onopen?.()); }
+  // As the server does it: the conversation's history is the first thing a connection brings.
+  constructor(readonly url: string) { sockets.push(this); queueMicrotask(() => { this.onopen?.(); this.onmessage?.({ data: '{"type":"history","messages":[]}' }); }); }
   send(data: string) { sent.push(JSON.parse(data)); }
   close() {}
 }
@@ -140,6 +141,22 @@ describe('a sent message', () => {
     expect(new Set(ids).size).toBe(2);
     frame({ type: 'error', code: 'LLM_ERROR', message: 'no', answers: ids[0] });
     expect(useArslanStore.getState().errorMessage?.text).toBe('one');
+  });
+
+  it('stays on screen when it was sent without a connection, and goes out with the next one', async () => {
+    const chat = () => sockets.filter((s) => s.url.includes('/ws/arslan/'));
+    const before = chat().length;
+    chat().at(-1)!.readyState = 3;
+    act(() => { (chat().at(-1)!.onclose as unknown as (e: { code: number }) => void)({ code: 1006 }); });
+    const box = document.querySelector('textarea')!;
+    fireEvent.change(box, { target: { value: 'written offline' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await screen.findByText('written offline');
+    expect(sent.filter((f) => f.type === 'user_message')).toHaveLength(0);
+    await waitFor(() => expect(chat().length).toBe(before + 1));
+    await waitFor(() => expect(sent.filter((f) => f.type === 'user_message')).toHaveLength(1));
+    await settled();
+    expect(screen.getByText('written offline')).toBeInTheDocument();
   });
 
   it('says how it came in when the composer knows, and has no such field otherwise', async () => {

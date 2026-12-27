@@ -15,6 +15,8 @@ export interface SideLine {
   id: number; role: "user" | "arslan"; text: string; cancelled?: boolean; failed?: TurnFailure;
   /** What was attached to a message sent from here (this window's own previews); a stored one's names and saved pictures. */
   attachments?: MessageAttachment[]; attached?: AttachedEarlier[]; pasted?: PastedPicture[];
+  /** Sent before the conversation's history came: not in it, so it is kept when it arrives. */
+  ahead?: boolean;
 }
 
 type Frame = { type?: string; messages?: { message_id: number; role: string; content: string; turn_failed?: TurnFailure; attached?: AttachedEarlier[]; pasted?: PastedPicture[] }[];
@@ -51,6 +53,8 @@ export function useSideChat(id: string) {
     setCards((prev) => prev.filter((p) => p.callId !== callId));
   }, []);
   const live = useRef<string | null>(null);
+  /** Whether one of `lines` waits for the history that comes with the connection. */
+  const aheadOfHistory = useRef(false);
 
   const onFrame = useCallback((raw: unknown) => {
     const f = raw as Frame;
@@ -65,15 +69,17 @@ export function useSideChat(id: string) {
       case "history":
         live.current = null;
         setStreaming(null);
-        setBusy(false);
+        setBusy(aheadOfHistory.current);
+        aheadOfHistory.current = false;
         setCards([]);      // those that still wait come right after
         endKnown.current = false;
         setHeard(true);
-        setLines((f.messages ?? []).filter((m) => m.role === "user" || m.role === "arslan")
+        setLines((prev) => [...(f.messages ?? []).filter((m) => m.role === "user" || m.role === "arslan")
           .map((m) => ({ id: m.message_id, role: m.role as SideLine["role"], text: m.content,
             ...(m.turn_failed ? { failed: m.turn_failed } : {}),
             ...(m.role === "user" && m.attached?.length ? { attached: m.attached } : {}),
-            ...(m.role === "user" && m.pasted?.length ? { pasted: m.pasted } : {}) })));
+            ...(m.role === "user" && m.pasted?.length ? { pasted: m.pasted } : {}) })),
+          ...prev.filter((l) => l.ahead).map(({ ahead: _, failed: __, ...l }) => l)]);
         break;
       case "message":
         if ((f.role === "user" || f.role === "arslan") && f.content && f.message_id != null)
@@ -127,14 +133,19 @@ export function useSideChat(id: string) {
   const { send: wsSend, reconnecting } = useWebSocket(`/ws/arslan/${id}`, onFrame);
   const send = useCallback((content: string, cameIn?: CameIn, attached?: SentAttachments) => {
     if (!content.trim()) return;
-    setLines((prev) => [...prev, { id: clientSeq--, role: "user", text: content,
+    const line = clientSeq--;
+    setLines((prev) => [...prev, { id: line, role: "user", text: content,
       ...(attached?.display?.length ? { attachments: attached.display } : {}) }]);
     setBusy(true);
     setEnded(null);
     // The main chat's fields (App's `user_message`), each left out when there is nothing for it.
-    wsSend({ type: "user_message", content, ...(attached?.context ? { attached_context: attached.context } : {}),
+    const sent = wsSend({ type: "user_message", content, ...(attached?.context ? { attached_context: attached.context } : {}),
       ...(attached?.display?.length ? { attached: attached.display.map((a) => ({ name: a.name, ...(a.extractionStatus ? { status: a.extractionStatus } : {}) })) } : {}),
       ...(attached?.images?.length ? { images: attached.images } : {}), ...cameIn });
+    if (sent === false) {
+      aheadOfHistory.current = true;
+      setLines((prev) => prev.map((l) => (l.id === line ? { ...l, ahead: true } : l)));
+    }
   }, [wsSend, setEnded]);
 
   /** The person's answer to one of `cards`, which leaves with it. */

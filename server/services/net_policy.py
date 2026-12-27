@@ -1708,6 +1708,17 @@ def _in_sub_session() -> bool:
     return isinstance(permissions.current_asker(), approvals.SubSessionAsker) or settings_service.run_sub_folder() != ()
 
 
+def signin_words(key: str) -> str:
+    """What a card says of a site the work folder holds a sign-in for (`key`: `in_folder`), and of a yes to it: on the
+    site's own card (`request`), and on a push's that asks for the site too (`asked_with_a_push`)."""
+    (host, folder), place = split_folder(key), _places.get(key)
+    return (f"The work folder {folder} {_holds(key)} a sign-in for that site"
+            + (f" ({place})" if place else "") + ". Your yes lets commands in this conversation do there "
+            "what that sign-in allows, publishing and pushing included, while they work in this folder. "
+            "Or keep the sign-in where commands can't read it: under your home folder, where the tool looks for "
+            f"it, or in the keychain. Settings › Permissions › Sites commands may always reach opens {host} for every folder.")
+
+
 def request(host: str, command: str, *, before: bool = False, lang: str = "en", unread: bool = False,
             sub: bool = False, mark_only: bool | None = None, port: bool = False, outside: bool = False, pasted: bool = False):
     """The card for one site (`offer` after a refused run, `preflight` before one: `before`), and what a grant's use
@@ -1721,7 +1732,6 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en", 
     key, (host, folder) = host, split_folder(host)
     ran = f"`{command[:300]}`" if command else "A command"
     if folder is not None:
-        place = _places.get(key)
         return permissions.Request(
             kind="network", target=f"network:{key}", conversation_only=True, mark_only=mark_only,
             title=card_purpose.heading("netConnect", lang, host=host),
@@ -1729,12 +1739,7 @@ def request(host: str, command: str, *, before: bool = False, lang: str = "en", 
             detail=f"{ran} tried to connect to {host}. "
                    + (f"{card_purpose._say(lang, 'card', 'netPasted', {})} " if pasted else
                       "Only something this conversation read named that site (a page, a file or a tool's output), not you. "
-                      if outside else "") +
-                   f"The work folder {folder} {_holds(key)} a sign-in for that site"
-                   + (f" ({place})" if place else "") + ". Your yes lets commands in this conversation do there "
-                   "what that sign-in allows, publishing and pushing included, while they work in this folder. "
-                   "Or keep the sign-in where commands can't read it: under your home folder, where the tool looks for "
-                   f"it, or in the keychain. Settings › Permissions › Sites commands may always reach opens {host} for every folder.",
+                      if outside else "") + signin_words(key),
             unseen_detail=f"{host} was refused: the work folder {_holds(key)} a sign-in for it"
                           + (", and only text you pasted or brought back names it, not your own words" if pasted else
                              ", and only a page, a file or a tool's output named it, not you" if outside else "") + ". Move the sign-in to where "
@@ -1846,12 +1851,12 @@ _CONNECTS, _GIT_CONNECTS = frozenset({"curl", "wget"}), frozenset({"clone", "fet
 
 
 def _connects_to(command: str) -> set[str]:
-    """The sites a line Arslan reads will connect to, by its plain words, as `command_hosts` names them. Any other
-    command that holds an address may only mention it (a commit message, a file it writes): its card follows the run."""
+    """The sites a line will connect to by its plain words, as `command_hosts` names them: one Arslan reads, and one it
+    would read but for a program's full path, which counts as the program's name here and nowhere else. Any other command
+    that holds an address may only mention it (a commit message, a file it writes): its card follows the run."""
     from server.services import shell_grammar
-    reading = shell_grammar.read(command)
-    return {host for program, *args in reading.commands if reading.understood
-            and (program in _CONNECTS or program == "git" and args and args[0] in _GIT_CONNECTS)
+    return {host for program, *args in shell_grammar.commands_by_name(command)
+            if (program in _CONNECTS or program == "git" and args and args[0] in _GIT_CONNECTS)
             for word in args for host in command_hosts(word)}
 
 
@@ -1922,31 +1927,39 @@ def _no_stands(sites) -> str:
 
 
 async def preflight(command: str, conversation_id: str | None, *, clicked: frozenset[str] = frozenset(),
-                    folder: Path | None = None) -> dict:
+                    folder: Path | None = None, unread: bool = False) -> dict:
     """NET-b: before a sandboxed command runs (command_gate), NET-a's card up front for each host its text names
     (`command_hosts`, with its port where that isn't a web port) that is `outside_only` here, and for one nobody
     approved that it will connect to (`_connects_to`; v0.1.69), where it isn't already allowed for this conversation, so
     a plain `curl https://evil.example` asks before it runs instead of failing at the proxy; not for one no yes would
-    open (`_none_can_open`), and not for one the work `folder` holds a sign-in for (or may, None: not known): the card
-    for that follows the run and is the only one. `clicked`: the sites the user's click on the command's own card
+    open (`_none_can_open`), and not for one the work `folder` holds a sign-in for (or may, None: not known).
+    When that question comes, one rule: before the run where the line holds a push, on the push's own card, since the line
+    will go there and that card is in front of the user anyway (`asked_with_a_push`); after it otherwise, since most lines
+    never go there, and a card for each would be one for nothing. Either way it is asked once. `clicked`: the sites the user's click on the command's own card
     opened. The proxy stays the enforcement: this only asks earlier.
     {} when every such host is allowed. Else (a no, or with nobody to ask: a scheduled fire, where no grant counts, S1,
     and the card is refused by policy and listed, as `offer`'s is) the command still runs, without the grant (#949
     review 1: a command that only mentions the URL, an `echo` or a commit message, must run; a connection to the host is
     refused at the proxy): {"hosts": the hosts refused, "note": what the model is told}. The tool loop doesn't ask again
-    after the run for those hosts (`offer`)."""
+    after the run for those hosts (`offer`).
+
+    At most three sites, those only outside content named first: their card says so. `unread`: the proxy holds this line
+    to fewer sites (`_judged`), so a site it will connect to is judged that way here too."""
     from server.orchestrator import untrusted
     from server.services import background_jobs, folder_signins, permissions
     asks, seen = permissions.current_asker() is not None, untrusted.external_seen()
     held_in = folder_signins.for_turn(folder)
-    connects, due, pasted = _connects_to(command) - clicked, [], set()
+    connects, due, pasted, read = _connects_to(command) - clicked, [], set(), set()
     for site in sorted(command_hosts(command) - clicked):
         host, port = split_port(site)
-        verdict, *_, his_paste = await _judged(host, conversation_id, turn_seen=seen, asks=asks, port=port)
+        verdict, *_, his_paste = await _judged(host, conversation_id, turn_seen=seen, asks=asks, port=port,
+                                               unread=unread and site in connects)
         if (verdict == "outside_only" or verdict == "unknown" and site in connects and not _refused_anyway(host)) \
                 and not (asks and await _grant(conversation_id, site) is not None) \
                 and (port is not None or await held_in.place(host) is None):
             due.append(site)
+            if verdict == "outside_only":
+                read.add(site)
             if his_paste:
                 pasted.add(site)
     if not due:
@@ -1958,7 +1971,7 @@ async def preflight(command: str, conversation_id: str | None, *, clicked: froze
         return {}
     if not due:
         return {"hosts": stands, "note": f"{refusal_note(stands, asks=asks, pasted=pasted)} {_no_stands(stands)}"}
-    due = _each_once(due)[:3]
+    due = [*_each_once(site for site in due if site in read), *_each_once(site for site in due if site not in read)][:3]
     decisions = await _card(due, command, permissions.Context(conversation_id,
                                                               job_id=background_jobs._inside_job.get()), before=True,
                             mentioned=frozenset(due) - connects)
@@ -1970,6 +1983,25 @@ async def preflight(command: str, conversation_id: str | None, *, clicked: froze
     names, due = ", ".join(due), [*due, *stands]
     note = " ".join(filter(None, (f"{refusal_note(due, asks=asks, pasted=pasted)}{said}", _no_stands(stands))))
     return {"hosts": due, "note": f"{note} The command ran without it: any connection it makes to {names} is refused."}
+
+
+async def asked_with_a_push(host: str, urls: list[str], conversation_id: str | None, folder: Path) -> str | None:
+    """v0.1.69: the name (`in_folder`) under which the card of a push that isn't alone in its line asks for `host` too,
+    where the site's own card would follow the run and say no more than `signin_words`: the work `folder` holds a sign-in
+    for it, it isn't open yet, no no stands, it isn't something read or pasted alone that named it, and a yes could open
+    one of the push's addresses there, `urls` (`_none_can_open`). None: that card says nothing of the site, and the site
+    is asked about as for any command. So with nobody to ask, and in a sub-session."""
+    from server.services import folder_signins, permissions
+    if permissions.current_asker() is None or _in_sub_session():
+        return None
+    run = Run("", conversation_id, None, "", lambda: False, True, True, folder=folder_signins.for_turn(folder))
+    key = await _signs_in(run, host)
+    if key is None or (await _his_to_open(run, host))[0] or await _grant(conversation_id, key) is not None:
+        return None
+    verdict, *_ = await _judged(host, conversation_id, unread=True)
+    if verdict == "outside_only" or (await _still_to_ask([key], conversation_id))[1]:     # a pasted site too
+        return None
+    return None if await _none_can_open(" ".join(urls), [host]) else key
 
 
 async def offer(hosts, command: str, conversation_id: str | None, *, unread: bool = False) -> str:

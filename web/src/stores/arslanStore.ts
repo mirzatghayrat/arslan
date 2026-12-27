@@ -5,7 +5,7 @@ import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
 import { createSpeaker } from "../lib/speech";
 import { soleRunningStepKey, stepAtKey, turnsIn, useCardRecords, type CardOutcome } from "./cardRecords";
-import type { ActionKind, ArslanServerMessage, BackgroundEnd, UnfinishedCommand, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
+import type { ActionKind, ArslanServerMessage, BackgroundEnd, UnfinishedCommand, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, ScheduleParts, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
 import type { AttachedFile, MessageAttachment } from "../types";
 
 let _cardSeq = 0;
@@ -25,7 +25,7 @@ export type PendingEnrollNode = { callId: string; name: string; host: string; us
 export type PendingWorkspaceWrite = { callId: string; workspace: string; action: string; path: string; background?: boolean;
   /** #1266: it replaces this file where undo can't put it back. */
   noUndo?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
-export type PendingSchedule = { callId: string; name: string; when: string; prompt?: string; background?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
+export type PendingSchedule = { callId: string; name: string; when: string; schedule?: ScheduleParts; prompt?: string; background?: boolean; receivedAt?: number; firstAt?: number; seq?: number } & CardV2;
 export type PendingCapability = { callId: string; receivedAt?: number; firstAt?: number; seq?: number }
   & (import("../api/client.types").CapabilityCard | import("../api/client.types").AuthoredSkillCard
      | import("../api/client.types").MemoryImportCard);
@@ -133,6 +133,7 @@ interface ArslanState {
 
   setThinking: (v: boolean) => void;
   addUserMessage: (content: string, attachments?: MessageAttachment[], clientId?: string) => void;
+  lastSentAheadOfHistory: () => void;
   handleFrame: (frame: ArslanServerMessage) => void;
   // PA-3: flip a clarify card to its answered (disabled) state once the user picked
   // an option — a stale re-click can never send a second user_message.
@@ -452,6 +453,13 @@ function makeActions(set: SetState, get: GetState) {
         stalled: false,
       }),
 
+    /** The message just added waits for a connection and its history (`ReconnectingSocket.send` said false). */
+    lastSentAheadOfHistory: () => {
+      const items = get().items;
+      const at = items.map((it) => it.kind === "message" && it.role === "user").lastIndexOf(true);
+      set({ items: items.map((it, i) => (i === at ? { ...it, aheadOfHistory: true } : it)) });
+    },
+
     markClarifyAnswered: (itemId: number) =>
       set({
         items: get().items.map((it) =>
@@ -614,6 +622,10 @@ function makeActions(set: SetState, get: GetState) {
           const lastId = items.reduce((max, it) => (it.id > max ? it.id : max), 0);
           // A reconnect replays history; the live job cards are not in it.
           items.push(...state.items.filter((it) => it.kind === "job"));
+          // Nor is what was sent while there was no connection: it goes out now. When its turn, or one that still runs, began: its frames say.
+          const ahead = state.items.filter((it) => it.aheadOfHistory).map(({ aheadOfHistory: _, ...it }) => it);
+          items.push(...ahead);
+          const waits = ahead.length > 0;
           // 0.1.59: history is the truth; a run still in flight is rebuilt by the replay that
           // follows it (run_in_progress + its journal). A live stream left over from before the
           // socket dropped — a replay cut by a second drop — used to survive here as a frozen
@@ -621,8 +633,8 @@ function makeActions(set: SetState, get: GetState) {
           if (state.streaming) _voiceStop();
           set({
             items, lastMessageId: lastId, activitySteps: [], activeRunId: null, goalDrafting: null, unfinishedCommands: {},
-            streaming: false, streamingText: "", streamingDrafts: [], thinking: false, workStartedAt: null, lastStepAt: null,
-            queued: false, inserted: false, streamSource: null,
+            streaming: false, streamingText: "", streamingDrafts: [], thinking: waits, workStartedAt: null,
+            lastStepAt: null, queued: false, inserted: false, streamSource: null,
           });
           _beginReplay(get, set);
           break;
@@ -1007,7 +1019,7 @@ function makeActions(set: SetState, get: GetState) {
           break;
         case "propose_schedule":
           set({ pendingSchedules: _added(state.pendingSchedules, { callId: frame.call_id, name: frame.name,
-                                   when: frame.when, prompt: frame.prompt, background: frame.background === true, ..._cardV2(frame),
+                                   when: frame.when, schedule: frame.schedule, prompt: frame.prompt, background: frame.background === true, ..._cardV2(frame),
                                    ..._arrived(at) }),
                ...(frame.background ? _approvalNotice(state) : {}) });
           _place(state, frame.call_id, frame);

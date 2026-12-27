@@ -287,7 +287,7 @@ export default function App() {
     useArslanStore.getState().addUserMessage(text, attached?.display, clientId);
     useArslanStore.getState().setThinking(true);
     useRecency.getState().touch(activeThreadIdRef.current);      // SB1: a sent message moves it to the top
-    wsSend({
+    const sent = wsSend({
       type: 'user_message',
       content: text,
       client_id: clientId,
@@ -305,6 +305,7 @@ export default function App() {
       ...sideChatField(opts),
       ...opts?.cameIn,
     });
+    if (sent === false) useArslanStore.getState().lastSentAheadOfHistory();
   }, [wsSend]);
 
   // Best-effort: flush a session_ended for the active thread if the page is closed/hidden

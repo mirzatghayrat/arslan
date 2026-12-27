@@ -172,7 +172,7 @@ function AskCards({ send }: { send: (frame: Record<string, unknown>) => void }) 
         onConfirm={(scope) => { yes('confirm_action', a.callId, a, scope); clearPendingAction(a.callId); }}
         onCancel={(note) => { no('cancel_action', a.callId, note); clearPendingAction(a.callId); }} />) })),
     ...pendingSchedules.map((s) => ({ seq: s.seq ?? 0, key: `sched:${s.callId}`, callId: s.callId, background: s.background, render: (queue: undefined) => (
-      <ScheduleGrantCard callId={s.callId} name={s.name} when={s.when} prompt={s.prompt}
+      <ScheduleGrantCard callId={s.callId} name={s.name} when={s.when} schedule={s.schedule} prompt={s.prompt}
         background={s.background} options={s.options} alwaysLabel={s.alwaysLabel} subSession={s.subSession}
         expiresAt={expires(s)} queue={queue}
         onConfirm={(callId, scope) => { yes('confirm_schedule', callId, s, scope); clearPendingSchedule(s.callId); }}

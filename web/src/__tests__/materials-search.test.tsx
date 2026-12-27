@@ -33,6 +33,19 @@ it("says where he adds a file what of it goes to the model", () => {
   expect(screen.getByTestId("materials-pictures")).toHaveTextContent("feed.image_goes_to_model");
 });
 
+it("a scan stands under its own name, listed and found; the stored name is the hover text", async () => {
+  const SCAN = leaf("material", "material:coll:3:[OCR:scan.pdf]", "[OCR:scan.pdf]");
+  vi.spyOn(api, "getBrainTree").mockResolvedValue({ branches: [{ kind: "material", label: "m", children: [SCAN] }] } as never);
+  vi.spyOn(api, "searchMaterials").mockResolvedValue({ query: "salt", truncated: false,
+    results: [{ kind: "material", ref: SCAN.ref, title: SCAN.label, snippet: "" }] });
+  render(<Materials />);
+  expect(await screen.findByText("scan.pdf")).toHaveAttribute("title", "[OCR:scan.pdf]");
+  fireEvent.change(screen.getByTestId("materials-search"), { target: { value: "salt" } });
+  fireEvent.keyDown(screen.getByTestId("materials-search"), { key: "Enter" });
+  await screen.findByTestId("materials-found");
+  expect(screen.getByText("scan.pdf")).toHaveAttribute("title", "[OCR:scan.pdf]");
+});
+
 describe("Materials' content search", () => {
   it("typing filters by name; Enter searches the text, says so, and opens a hit", async () => {
     const search = vi.spyOn(api, "searchMaterials").mockResolvedValue({ query: "salt", truncated: true,

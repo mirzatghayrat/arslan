@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from arslan import execution_budget
 from arslan.execution_budget import Budget, Limits
 from server.db import session as db_session
 from server.db.models import Base, ScheduledTask, ScheduledTaskRun
@@ -62,10 +63,21 @@ async def _task(Session, task_id):
         return await db.get(ScheduledTask, task_id)
 
 
+def _ends_in(seconds: float) -> None:
+    """The run's own wall clocks end this soon from now. Called in the turn: a limit that short from the start could
+    end on a busy machine before the fire has begun, when there is nothing to finish or to count."""
+    clocks = execution_budget._clocks.get()
+    assert clocks
+    for clock in clocks:
+        clock.timeout.reschedule(asyncio.get_running_loop().time() + seconds)
+
+
 def _hang(monkeypatch, started: asyncio.Event | None = None):
     async def hang(conversation_id, user_message, emit, **kwargs):
         if started is not None:
             started.set()
+        else:
+            _ends_in(0.05)
         await asyncio.Event().wait()
     monkeypatch.setattr(arslan, "_handle_answer", hang)
 
@@ -76,7 +88,7 @@ async def _fire_once(Session, task_id):
 
 async def test_time_limit_finishes_the_row_and_the_next_fire_runs(memdb, monkeypatch):
     task_id = await _seed(memdb)
-    _limit(monkeypatch, 0.3)
+    _limit(monkeypatch, 30)
     _hang(monkeypatch)
     with pytest.raises(TimeoutError):
         await _fire_once(memdb, task_id)
@@ -105,7 +117,7 @@ async def test_time_limit_finishes_the_row_and_the_next_fire_runs(memdb, monkeyp
 
 async def test_three_time_limits_pause_the_task_once_each(memdb, monkeypatch):
     task_id = await _seed(memdb)
-    _limit(monkeypatch, 0.2)
+    _limit(monkeypatch, 30)
     _hang(monkeypatch)
     for _ in range(3):
         with pytest.raises(TimeoutError):
@@ -135,10 +147,11 @@ async def test_a_stop_of_the_fire_finishes_the_row_uncounted_and_propagates(memd
 
 async def test_a_fire_ending_normally_as_the_limit_is_reached_finishes_once(memdb, monkeypatch):
     task_id = await _seed(memdb)
-    _limit(monkeypatch, 0.3)
+    _limit(monkeypatch, 30)
 
     async def just_in_time(conversation_id, user_message, emit, **kwargs):
-        await asyncio.sleep(0.25)
+        _ends_in(0.05)
+        await asyncio.sleep(0.045)
         return "done"
     monkeypatch.setattr(arslan, "_handle_answer", just_in_time)
     try:

@@ -66,7 +66,9 @@ def mark_restored_sync(connection) -> dict:
         columns = _columns(connection, "scheduled_tasks")
         if "enabled" in columns:
             reason = ",paused_reason='backup_restore_review_required'" if "paused_reason" in columns else ""
-            connection.exec_driver_sql(f"UPDATE scheduled_tasks SET enabled=0{reason}")
+            # A one-time task that is over (or paused by hand) has nothing to look at: only a waiting one does.
+            waiting = " WHERE schedule_kind<>'once' OR enabled" if "schedule_kind" in columns else ""
+            connection.exec_driver_sql(f"UPDATE scheduled_tasks SET enabled=0{reason}{waiting}")
     if "arslan_summaries" in tables:
         connection.exec_driver_sql("DELETE FROM arslan_summaries")
     if "arslan_messages" in tables and {"native_turn", "native_receipt", "tool_results"} <= set(

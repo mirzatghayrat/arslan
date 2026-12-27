@@ -20,6 +20,7 @@ MESSAGES = {
         "limit_artifact_bytes": "file size",
         "budget_wrap_up": "Reached the work budget ({reason}); finishing with what it has.",
         "turn_long": "This turn has been working for {minutes} minutes; if what is left is long, Arslan may continue it in the background.",  # K4b
+        "scheduled_once_failed": "The scheduled task “{name}” did not finish, and this run isn't tried again. The Scheduled page says why, and you can run it again there.",
         "basic_mode": "{provider} refused requests carrying newer options ({options}; HTTP 403) and answered without them, so Arslan is using its basic mode with this model: old tool results aren't cleared on {provider}'s side, so the standard limits apply. The cause can be the account or the network route.",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} refused this request for {model} (403). The usual causes are the account's or workspace's policy, the network's region, or an identity verification that isn't done yet.",  # v0.1.66: a 403 that persists without them
         "model_access": "The provider refused this request (403). The usual causes are the account's or workspace's policy, the network's region, or an identity verification that isn't done yet.",
@@ -150,6 +151,7 @@ MESSAGES = {
         "limit_artifact_bytes": "文件大小",
         "budget_wrap_up": "已达到工作预算（{reason}），正用现有的内容收尾。",
         "turn_long": "这一轮已经做了 {minutes} 分钟；剩下的如果很长，Arslan 可能转到后台继续。",  # K4b
+        "scheduled_once_failed": "定时任务“{name}”没有完成，这一次不会自动重试。「定时任务」页写了原因，你也可以在那里再运行一次。",
         "basic_mode": "{provider} 拒绝了带有较新选项（{options}；HTTP 403）的请求，去掉这些选项后正常应答，所以 Arslan 对这个模型改用基础模式：旧的工具结果不再由 {provider} 一侧清理，因此按标准上限处理。原因可能在账号，也可能在网络线路。",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} 拒绝了对 {model} 的这次请求（403）。常见原因是账号或工作区的策略、网络所在地区，或尚未完成的身份验证。",  # v0.1.66: a 403 that persists without them
         "model_access": "服务商拒绝了这次请求（403）。常见原因是账号或工作区的策略、网络所在地区，或尚未完成的身份验证。",
@@ -274,6 +276,7 @@ MESSAGES = {
         "limit_artifact_bytes": "ファイルサイズ",
         "budget_wrap_up": "作業の予算に達しました（{reason}）。今ある内容で仕上げます。",
         "turn_long": "このターンは {minutes} 分続いています。残りが長ければ、Arslan はバックグラウンドで続けることがあります。",  # K4b
+        "scheduled_once_failed": "スケジュールタスク「{name}」は完了しませんでした。この実行が自動でやり直されることはありません。理由は「定期タスク」ページにあり、そこからもう一度実行できます。",
         "basic_mode": "{provider} は新しいオプション（{options}、HTTP 403）を含むリクエストを拒否し、それらを外すと応答しました。そのため Arslan はこのモデルで基本モードを使っています。古いツール結果は {provider} 側で消去されないため、標準の上限が適用されます。原因はアカウントかネットワーク経路の可能性があります。",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} が {model} へのこのリクエストを拒否しました（403）。よくある原因は、アカウントやワークスペースのポリシー、ネットワークの地域、または未完了の本人確認です。",  # v0.1.66: a 403 that persists without them
         "model_access": "プロバイダーがこのリクエストを拒否しました（403）。よくある原因は、アカウントやワークスペースのポリシー、ネットワークの地域、または未完了の本人確認です。",
@@ -398,6 +401,7 @@ MESSAGES = {
         "limit_artifact_bytes": "tamaño de archivo",
         "budget_wrap_up": "Se alcanzó el presupuesto de trabajo ({reason}); Arslan termina con lo que ya tiene.",
         "turn_long": "Este turno lleva {minutes} minutos trabajando; si lo que queda es largo, Arslan puede continuarlo en segundo plano.",  # K4b
+        "scheduled_once_failed": "La tarea programada «{name}» no terminó y esta ejecución no se repetirá sola. La página Programadas dice por qué, y desde ahí puedes ejecutarla otra vez.",
         "basic_mode": "{provider} rechazó las solicitudes con opciones más nuevas ({options}; HTTP 403) y respondió sin ellas, así que Arslan usa su modo básico con este modelo: los resultados antiguos de herramientas no se borran del lado de {provider}, así que se aplican los límites estándar. La causa puede ser la cuenta o la ruta de red.",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} rechazó esta solicitud para {model} (403). Las causas habituales son la política de la cuenta o del espacio de trabajo, la región de la red o una verificación de identidad pendiente.",  # v0.1.66: a 403 that persists without them
         "model_access": "El proveedor rechazó esta solicitud (403). Las causas habituales son la política de la cuenta o del espacio de trabajo, la región de la red o una verificación de identidad pendiente.",
@@ -522,6 +526,7 @@ MESSAGES = {
         "limit_artifact_bytes": "Dateigröße",
         "budget_wrap_up": "Arbeitsbudget erreicht ({reason}); Arslan schließt mit dem ab, was schon da ist.",
         "turn_long": "Dieser Durchgang läuft seit {minutes} Minuten; wenn noch viel übrig ist, kann Arslan im Hintergrund weitermachen.",  # K4b
+        "scheduled_once_failed": "Die geplante Aufgabe „{name}“ wurde nicht fertig, und dieser Lauf wird nicht von selbst wiederholt. Auf der Seite „Geplant“ steht, warum, und dort kannst du sie noch einmal ausführen.",
         "basic_mode": "{provider} hat Anfragen mit neueren Optionen abgelehnt ({options}; HTTP 403) und ohne sie geantwortet, daher nutzt Arslan mit diesem Modell den Basismodus: Alte Werkzeugergebnisse werden nicht auf der Seite von {provider} gelöscht, daher gelten die Standardgrenzen. Die Ursache kann das Konto oder der Netzwerkweg sein.",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} hat diese Anfrage für {model} abgelehnt (403). Übliche Ursachen sind die Richtlinie des Kontos oder Workspaces, die Region des Netzwerks oder eine noch nicht abgeschlossene Identitätsprüfung.",  # v0.1.66: a 403 that persists without them
         "model_access": "Der Anbieter hat diese Anfrage abgelehnt (403). Übliche Ursachen sind die Richtlinie des Kontos oder Workspaces, die Region des Netzwerks oder eine noch nicht abgeschlossene Identitätsprüfung.",
@@ -646,6 +651,7 @@ MESSAGES = {
         "limit_artifact_bytes": "taille de fichier",
         "budget_wrap_up": "Budget de travail atteint ({reason}) ; Arslan termine avec ce qu'il a déjà.",
         "turn_long": "Ce tour travaille depuis {minutes} minutes ; s'il reste beaucoup à faire, Arslan peut continuer en arrière-plan.",  # K4b
+        "scheduled_once_failed": "La tâche planifiée « {name} » n’a pas abouti, et cette exécution ne sera pas relancée d’elle-même. La page Planifiées dit pourquoi, et vous pouvez l’y relancer.",
         "basic_mode": "{provider} a refusé les requêtes portant des options récentes ({options} ; HTTP 403) et a répondu sans elles ; Arslan utilise donc son mode de base avec ce modèle : les anciens résultats d'outils ne sont pas effacés côté {provider}, donc les limites standard s'appliquent. La cause peut être le compte ou l'itinéraire réseau.",  # v0.1.66: a 403 on newer request options
         "model_access_named": "{provider} a refusé cette requête pour {model} (403). Les causes habituelles sont la politique du compte ou de l'espace de travail, la région du réseau, ou une vérification d'identité pas encore faite.",  # v0.1.66: a 403 that persists without them
         "model_access": "Le fournisseur a refusé cette requête (403). Les causes habituelles sont la politique du compte ou de l'espace de travail, la région du réseau, ou une vérification d'identité pas encore faite.",

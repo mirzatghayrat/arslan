@@ -17,6 +17,8 @@ the guard never ran. The exemptions are now SPLIT: spawn-specific promises are e
 only when the turn actually delegated (dispatch/propose_invite); generic promises keep
 the tool_trace exemption. 验收③ replays all five real corpus sentences verbatim.
 """
+import time
+
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
@@ -60,6 +62,33 @@ def test_find_promise_returns_snippet_and_union():
     assert promise_guard.find_promise("这事我让 Writer 跟进吧") is None
     assert promise_guard.find_promise("平平无奇的回答") is None
     assert promise_guard.find_promise("") is None
+
+
+@pytest.mark.parametrize("text", [
+    "Whatever you're working on can wait.", "What are you working on?", "Tell me what you’re currently working on.",
+    "You are still working on the draft, so take your time.", "You've been working on this for hours.",
+    "you have been working on it since noon", "If you started working on it today, rest first.",
+    "`random` is the module for generating random numbers.", "Generating a key pair takes one command.",
+    "When working on a large repository, commit often.", "Tips for working on a team", "It is a work in progress."])
+def test_no_claim_of_running_work_no_correction(text):
+    assert promise_guard.find_promise(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "I'm working on it.", "I’m still working on your report", "I am now generating the slides", "We're working on that",
+    "The writer is already working on the draft", "It's generating", "I've started working on it", "Deck Master will be generating it",
+    "Sure. Working on it!", "Working on it, one moment", "Generating your report now", "Okay — generating the slides…",
+    "You asked for a deck, and I'm working on it", "Your deck is in progress"])
+def test_a_claim_of_running_work_is_still_found(text):
+    assert promise_guard.find_promise(text) is not None
+
+
+@pytest.mark.parametrize("piece", ["\n", "\n \t", " ", "is now ", "is ", ", generating a ", ". - "])
+def test_a_long_answer_is_read_in_a_moment(piece):
+    text = piece * (60_000 // len(piece))
+    began = time.thread_time()
+    promise_guard.find_promise(text)
+    assert time.thread_time() - began < 2          # a run of line breaks took 100 s where each was tried against the rest
 
 
 # ---------------------------------------------------------------------------

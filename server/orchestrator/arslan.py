@@ -8,7 +8,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 
@@ -140,13 +140,18 @@ def _now_line() -> str:
     Known limit (accepted per the L1 decision): hour precision is exact for whole-hour zones.
     Half-hour / 45-min zones (India +5:30, Nepal +5:45, Newfoundland -3:30) can be a day off
     within the ~30-45 min around their local midnight — a rare edge traded for cache stability;
-    minute precision would fix it but re-poison the trailing cache every request."""
-    now = datetime.utcnow()
+    minute precision would fix it but re-poison the trailing cache every request.
+
+    This Mac's own time is written out beside it, from the same hour: with UTC alone the model sometimes gave the UTC
+    hour as the user's."""
+    now = datetime.utcnow().replace(minute=0, second=0, microsecond=0)
+    here = now.replace(tzinfo=timezone.utc).astimezone()
+    offset = here.strftime("%z")
     return (
         f"\n\nCurrent date & time (server clock, UTC): {now:%Y-%m-%d %H}:00 ({now:%A}), to the hour. "
-        "Use this directly for 'today' / 'now' / the current date; the UTC hour is enough to convert "
-        "to the user's timezone when asked (e.g. Beijing = UTC+8) and get their LOCAL date right even "
-        "near midnight. Do NOT search the web for the current date/time."
+        f"The same hour on this Mac, the user's own time: {here:%Y-%m-%d %H:%M} ({here:%A}), UTC{offset[:3]}:{offset[3:5]}. "
+        "Use the user's own time for 'today' / 'now' / the current date and in what you say to them; for a place in "
+        "another timezone convert from the UTC hour. Do NOT search the web for the current date/time."
     )
 
 

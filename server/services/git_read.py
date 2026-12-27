@@ -256,7 +256,81 @@ def push_destination(folder: Path, command: str) -> list[str] | None:
     pairs = [(k, v) for k, v in pairs if not k.startswith("remote./")]      # git ignores a remote named from "/"
     remotes = {key[7:].rpartition(".")[0] for key, _ in pairs if key.startswith("remote.")} - {""}
     name = name or (min(remotes) if len(remotes) == 1 else "origin")
+    return _urls(pairs, name) or None
+
+
+def _urls(pairs: list[tuple[str, str]], name: str) -> list[str]:
+    """Where a push to `name` goes by a repository's settings: that remote's pushurl values, else its url values, else
+    `name` as a url or a path."""
     urls = [v for k, v in pairs if k == f"remote.{name}.pushurl"] or [v for k, v in pairs if k == f"remote.{name}.url"]
     if not urls and ("/" in name or name in (".", "..")):
         urls = [name]                                 # not a remote's name: git takes it as a url or a path
-    return [without_credentials(url) for url in urls if url] or None
+    return [without_credentials(url) for url in urls if url]
+
+
+#: Settings that write an address over, that stand in another file than the repository's own, or that git itself passes
+#: over (a remote named from "/").
+_ELSEWHERE = re.compile(r"(?:include|includeif|url)\..*|remote\./.*|extensions\.worktreeconfig", re.S)
+#: Settings that name the remote of a push with none on its line.
+_PUSH_REMOTE = re.compile(r"remote\.pushdefault|branch\..*\.(?:push)?remote", re.S)
+#: How many pushes of a line are read: git is asked about each while the user waits for the card.
+_PUSHES_READ = 5
+
+
+#: git's verbs that take a command to run, or push by themselves.
+_GIT_HANDS_ON = frozenset({"bisect", "lfs", "rebase", "submodule", "subtree"})
+
+
+def _may_push(step: tuple[str, ...]) -> bool:
+    """Whether a step that isn't a plain `git push` may push all the same, or change where one goes: git behind another
+    program or its own options, `git-push`, `git subtree push`, a command handed to git (`git submodule foreach '…'`,
+    `git rebase -x '…'`), a word of git's that can't be told, `git remote` and `git config`."""
+    from server.services import terminal_policy as policy
+    words = tuple(word.casefold() for word in step)
+    if "git" not in words:
+        return "git-push" in words
+    after = words[words.index("git") + 1:]
+    [verb, *more] = policy._verb(after, policy._GIT_GLOBAL_VALUES) or [""]
+    return (verb in ("push", "remote", "config") or not re.fullmatch("[a-z-]*", verb)
+            or verb in _GIT_HANDS_ON and re.search(r"\bpush\b", " ".join(more)) is not None
+            or any("alias." in word for word in after[:len(after) - len(more)]))
+
+
+def push_urls(folder: Path, command: str) -> list[str] | None:
+    """v0.1.69: every address the pushes of `command`, run in `folder`, may go to as things stand now, where the line has
+    other steps too (one with none: `push_destination`). A push with no remote on its line counts every remote there is,
+    since an earlier step can change the branch. None: not known, for one push of the line or for all.
+
+    A reading from before the earlier steps, which can go stale. So none where the line itself changes what git reads:
+    its `GIT_` and `XDG_` variables, and any step that may push or change that (`_may_push`); and only from a `.git`
+    folder at the top of a folder the line writes out, with no included file, no address written over, no settings of a
+    worktree and none of git's old files for remotes. What stays open: a program of the line, or an alias in the
+    repository's settings, that pushes itself; a program that puts another repository there; and the user's own git
+    settings (`_env` drops them). There the push meets the card of the site it goes to; one to another repository on
+    the site this card named meets none (SECURITY.md)."""
+    from server.services import shell_grammar
+    reading, found = shell_grammar.read(command), []
+    pushes = [i for i, step in enumerate(reading.commands) if step[:2] == ("git", "push")]
+    others = [step for i, step in enumerate(reading.commands) if i not in pushes]
+    if (len(reading.commands) < 2 or len(pushes) > _PUSHES_READ or any(map(_may_push, others))
+            or re.search("GIT_|XDG_", re.sub(r"[\"'\\]", "", command))):
+        return None
+    for i in pushes:
+        words, spots = reading.commands[i][2:], reading.folders[i]
+        if (not reading.fixed[i] or len(spots) != 1 or spots[0].startswith("~")
+                or any(word.startswith("-") and not _PUSH_FLAGS.fullmatch(word) for word in words)):
+            return None
+        entry = folder / spots[0] / ".git"
+        repository = _own_repository(entry.parent) if entry.is_dir() and not entry.is_symlink() else None
+        pairs = _pairs(repository[1]) if repository is not None else None
+        if (pairs is None or any(_ELSEWHERE.fullmatch(key) for key, _ in pairs)
+                or any(any((entry / old).glob("*")) for old in ("remotes", "branches"))):
+            return None
+        named = [word for word in words if not word.startswith("-")][:1]
+        remotes = {key[7:].rpartition(".")[0] for key, _ in pairs if key.startswith("remote.")} - {""}
+        every = [_urls(pairs, name) for name in
+                 named or sorted(remotes | {value for key, value in pairs if _PUSH_REMOTE.fullmatch(key)})]
+        if not all(every):
+            return None
+        found += [url for urls in every for url in urls]
+    return found or None
