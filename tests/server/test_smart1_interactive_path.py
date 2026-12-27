@@ -345,9 +345,8 @@ async def test_starting_a_browser_never_waits_on_the_loop(slow_path):
     ready = asyncio.get_running_loop().create_future()
     off, outcome = await _lookups_off_the_loop(slow_path, agent_browser._Worker()._run(ready))
     assert off and isinstance(ready.exception(), agent_browser.BrowserUnavailable), outcome
-    for coro in (managed_browser.setup(), managed_browser._preview("https://example.com")):
-        off, outcome = await _lookups_off_the_loop(slow_path, coro)
-        assert off and isinstance(outcome, ValueError) and "node_required" in str(outcome), outcome
+    off, outcome = await _lookups_off_the_loop(slow_path, managed_browser.setup())
+    assert off and isinstance(outcome, ValueError) and "node_required" in str(outcome), outcome
 
 
 def _blocking_calls_in_async_code(root: Path) -> list[str]:

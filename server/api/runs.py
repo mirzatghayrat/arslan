@@ -72,7 +72,7 @@ def _p95(values: list[int]) -> int | None:
     return int(xs[idx])
 
 
-#: Browser previews run through host_run under this name (server/api/browser.py).
+#: Browser previews ran through host_run under this name until v0.1.69; old runs keep it.
 _BROWSER_RUN_NAME = "Browser preview"
 
 

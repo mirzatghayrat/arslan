@@ -110,7 +110,7 @@ provider, or live credentials. Streaming-with-tools is a separate interface.
 
 ## Versioned external components
 
-The optional static browser preview is pinned by
+The optional browser runtime is pinned by
 `server/resources/browser_runtime/package-lock.json` (npm integrity hashes).
 Python dependencies are pinned by `uv.lock`; desktop dependencies by Cargo
 and npm lockfiles. User-connected MCP servers and imported skills are separate
