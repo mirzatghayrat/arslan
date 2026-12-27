@@ -42,6 +42,7 @@ beforeEach(() => {
     app_binding: null, status: "active", version: 1, updated_at: "" }]);
   vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
   vi.spyOn(companionApi, "broughtBack").mockResolvedValue([]);
+  vi.spyOn(companionApi, "inView").mockRejectedValue(new Error("not asked here"));      // the card then reads the loaded rows
   vi.spyOn(companionApi, "noticedEarlier").mockResolvedValue({ count: 0 });
   vi.spyOn(companionApi, "memoryStats").mockResolvedValue(stats());
   vi.spyOn(lessonsApi, "list").mockResolvedValue([]);
@@ -312,6 +313,75 @@ describe("what is always in view", () => {
     await waitFor(() => expect(card).toHaveTextContent("memoryPage.inViewChars:412/1500"));
     expect(card).toHaveTextContent("memoryPage.inViewLeftOut:2");
     expect(screen.getByTestId("in-view-notes")).toHaveTextContent("memoryPage.inViewEmpty");
+  });
+});
+
+describe("what is always in view, whatever its age", () => {
+  // The server's store, newest first: the page loads 100 rows of it at a time, and the card asks for those in view.
+  let stored: MemoryEntry[];
+  const card = (key: string) => within(screen.getByTestId(`in-view-${key}`));
+  const lines = (key: string) => card(key).queryAllByRole("listitem").map(line => line.textContent);
+  const idle = () => waitFor(() => expect(screen.getAllByText("companion.edit")[0]).toBeEnabled());
+  beforeEach(() => {
+    stored = Array.from({ length: 119 }, (_, i) => entry({ id: `n${i}`, content: `Note ${i}` }));
+    stored[3] = entry({ id: "new", content: "Short replies", core: "about_you", in_view: "about_you" });
+    stored.push(entry({ id: "old", content: "The build machine is upstairs", kind: "experience", core: "notes", in_view: "notes" }));
+    vi.spyOn(companionApi, "memories").mockImplementation(async (offset = 0) => stored.slice(offset, offset + 100));
+    vi.spyOn(companionApi, "inView").mockImplementation(async () => stored.filter(row => row.in_view && row.status === "active"));
+    const put = (id: string, over: Partial<MemoryEntry>) => { stored = stored.map(row => row.id === id ? { ...row, ...over } : row); return {} as never; };
+    vi.spyOn(companionApi, "editMemory").mockImplementation(async (row, write) => put(row.id, { core: write.core, in_view: write.core }));
+    vi.spyOn(companionApi, "setMemoryStatus").mockImplementation(async (row, status) => put(row.id, { status }));
+    vi.spyOn(companionApi, "deleteMemory").mockImplementation(async row => { stored = stored.filter(one => one.id !== row.id); });
+  });
+
+  it("lists one older than the loaded rows, and takes it out of view there; the list keeps its own rows", async () => {
+    render(<MemoryList />);
+    await screen.findByText("The build machine is upstairs");
+    expect([lines("about_you"), lines("notes")]).toEqual([["Short replies"], ["The build machine is upstairs"]]);
+    expect(screen.queryByTestId("memory-old")).toBeNull();
+    expect(screen.getByText(/memoryPage.showAll:100/)).toBeInTheDocument();
+    await idle();
+    fireEvent.click(card("notes").getByLabelText("companion.takeOutOfView"));
+    await waitFor(() => expect(lines("notes")).toEqual([]));
+    expect(screen.getByTestId("in-view-notes")).toHaveTextContent("memoryPage.inViewEmpty");
+    expect(lines("about_you")).toEqual(["Short replies"]);
+  });
+
+  it("lists it once when more of the list is loaded, and no longer once it is paused or deleted", async () => {
+    render(<><MemoryList /><ConfirmHost /></>);
+    await screen.findByText("The build machine is upstairs");
+    await idle();
+    fireEvent.click(screen.getByText(/memoryPage.showAll:100/));
+    fireEvent.click(screen.getByText("companion.loadMore"));
+    await screen.findByTestId("memory-old");                                  // now in both
+    expect(lines("notes")).toEqual(["The build machine is upstairs"]);
+    await idle();
+    fireEvent.click(within(screen.getByTestId("memory-new")).getByText("companion.pause"));
+    await waitFor(() => expect(lines("about_you")).toEqual([]));
+    expect(lines("notes")).toEqual(["The build machine is upstairs"]);
+    await idle();
+    fireEvent.click(screen.getByText("companion.loadMore"));
+    const old = await screen.findByTestId("memory-old");
+    await idle();
+    fireEvent.click(within(old).getByText("companion.remove"));
+    fireEvent.click(await screen.findByTestId("confirm-action"));
+    await waitFor(() => expect(lines("notes")).toEqual([]));
+  });
+
+  it("takes every copy of a row out of view, as the list does", async () => {
+    const copies = [entry({ id: "k1", version: 2, core: "about_you" }), entry({ id: "k2", version: 5, core: "about_you" })];
+    stored = [entry({ ...copies[0], copies: 2, in_view: "about_you", in_view_copies: copies })];
+    render(<MemoryList />);
+    await waitFor(() => expect(lines("about_you")).toHaveLength(1));
+    await idle();
+    fireEvent.click(card("about_you").getByLabelText("companion.takeOutOfView"));
+    await waitFor(() => expect(vi.mocked(companionApi.editMemory).mock.calls.map(([row]) => row.id)).toEqual(["k1", "k2"]));
+  });
+
+  it("reads the loaded rows when the server can't say", async () => {
+    vi.mocked(companionApi.inView).mockRejectedValue(new Error("offline"));
+    render(<MemoryList />);
+    await waitFor(() => expect(lines("about_you")).toEqual(["Short replies"]));
   });
 });
 

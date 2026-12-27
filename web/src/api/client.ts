@@ -351,7 +351,7 @@ export const api = {
     request<ScheduledTaskDto>(`/scheduled-tasks/${id}/resume`, { method: "POST" }),
   /** 202 accepted; 409 when a run is already in flight (single-flight). */
   fireScheduledTaskNow: (id: number) =>
-    request<{ status: string; task_id: number }>(`/scheduled-tasks/${id}/fire-now`, { method: "POST" }),
+    request<{ status: string; task_id: number; after_run: number }>(`/scheduled-tasks/${id}/fire-now`, { method: "POST" }),
   /** Execution history, newest first; run_id links to RunReplay. */
   getScheduledTaskRuns: (id: number) =>
     request<ScheduledTaskRunDto[]>(`/scheduled-tasks/${id}/runs`),

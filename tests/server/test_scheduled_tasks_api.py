@@ -389,6 +389,25 @@ async def test_fire_now_dispatches_supervised_fire(client, monkeypatch):
     assert fired == [tid]
 
 
+async def test_fire_now_names_the_newest_run_before_this_one(client, monkeypatch):
+    """What the page tells its run by, in the task's runs: a newer one. Another task's runs don't count."""
+    other, tid = await _seed_task(), await _seed_task()
+
+    async def fake_fire(task):
+        await _seed_run(task.id, outcome="ok")
+
+    monkeypatch.setattr(scheduler, "_fire", fake_fire)
+    await _seed_run(other, outcome="ok")
+    url = f"/api/v1/scheduled-tasks/{tid}"
+    assert (await client.post(f"{url}/fire-now", headers=AUTH)).json()["after_run"] == 0       # it never ran
+    while scheduler._tasks:
+        await asyncio.gather(*scheduler._tasks)
+    [first] = (await client.get(f"{url}/runs", headers=AUTH)).json()
+    assert (await client.post(f"{url}/fire-now", headers=AUTH)).json()["after_run"] == first["id"]
+    while scheduler._tasks:
+        await asyncio.gather(*scheduler._tasks)
+
+
 async def test_fire_now_single_flight_409(client, monkeypatch):
     tid = await _seed_task()
     await _seed_run(tid)                      # in-flight: outcome IS NULL

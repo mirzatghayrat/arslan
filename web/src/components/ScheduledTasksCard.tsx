@@ -150,6 +150,14 @@ function OutcomeBadge({ task }: { task: ScheduledTaskDto }) {
   return <span className="sched-badge sched-badge--muted" data-testid="sched-badge">—</span>;
 }
 
+/** How long until the runs of a task that "Run now" started are asked for again. */
+const ASK_AGAIN_MS = 3_000;
+
+/** Whether the run that "Run now" started has ended, by the task's runs: a newer one than `after` is there and none is in
+ *  flight. */
+const hasEnded = (runs: ScheduledTaskRunDto[], after: number) =>
+  runs.every((r) => r.outcome != null) && runs.some((r) => r.id > after);
+
 type Kind = "interval" | "cron" | "once";
 
 // ── create / edit form (inline panel) ──────────────────────────────────────────
@@ -376,9 +384,9 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [runs, setRuns] = useState<Record<number, ScheduledTaskRunDto[]>>({});
-  // fire-now bookkeeping: "firing" while the request is pending, "running" after
-  // a 202 OR a 409 (already running) — both mean a run is in flight right now.
-  const [busy, setBusy] = useState<Record<number, "firing" | "running">>({});
+  // fire-now bookkeeping: "firing" while the request is pending, then the newest run before the one in flight, after
+  // a 202 (its `after_run`) OR a 409 (already running: any run that is over by then was that one, so 0).
+  const [busy, setBusy] = useState<Record<number, "firing" | { after: number }>>({});
   const [form, setForm] = useState<{ editing: ScheduledTaskDto | null; again?: boolean } | null>(null);
 
   useEffect(() => {
@@ -395,15 +403,35 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
       : task.once_state === "waiting" && task.next_due_at ? [Math.max(uiDate(task.next_due_at).getTime() - Date.now(), 0) + 5_000] : []);
     if (waits.length === 0) return;
     let gone = false;
-    const again = () => { void api.listScheduledTasks().then((ts) => {
-      if (gone) return;
-      setTasks(ts);
-      setBusy((b) => Object.fromEntries(Object.entries(b).filter(([id]) => ts.find((x) => x.id === Number(id))?.once_state !== "finished")));
-    },
+    const again = () => { void api.listScheduledTasks().then((ts) => { if (!gone) setTasks(ts); },
       () => { if (!gone) setTasks((ts) => [...ts]); }); };   // the service restarts: ask again in as long
     const timer = setTimeout(again, Math.min(...waits, 3_600_000));
     return () => { gone = true; clearTimeout(timer); };
   }, [tasks]);
+
+  // A run started here is followed until the server's runs say that it ended; then the row and an open history show how it
+  // went. A read that failed is asked for again; a task that is gone (404) has nothing in flight.
+  useEffect(() => {
+    const started = Object.entries(busy).flatMap(([id, state]) => state === "firing" ? [] : [{ id: Number(id), after: state.after }]);
+    if (started.length === 0) return;
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async () => {
+      const read = await Promise.all(started.map(({ id, after }) => api.getScheduledTaskRuns(id).then(
+        (rs) => ({ id, rs, over: hasEnded(rs, after) }),
+        (e: unknown) => ({ id, rs: null, over: e instanceof ApiError && e.status === 404 }))));
+      const over = read.filter((r) => r.over).map((r) => r.id);
+      const ts = over.length > 0 ? await api.listScheduledTasks().catch(() => null) : null;
+      if (gone) return;
+      setRuns((prev) => ({ ...prev, ...Object.fromEntries(read.flatMap(({ id, rs }) => rs ? [[id, rs]] : [])) }));
+      if (ts) {
+        setTasks(ts);
+        setBusy((b) => Object.fromEntries(Object.entries(b).filter(([id]) => !over.includes(Number(id)))));
+      } else timer = setTimeout(ask, ASK_AGAIN_MS);
+    };
+    timer = setTimeout(ask, ASK_AGAIN_MS);
+    return () => { gone = true; clearTimeout(timer); };
+  }, [busy]);
 
   const replaceTask = (updated: ScheduledTaskDto) =>
     setTasks((ts) => ts.map((x) => (x.id === updated.id ? updated : x)));
@@ -456,11 +484,11 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
     setError(null);
     setBusy((b) => ({ ...b, [task.id]: "firing" }));
     try {
-      await api.fireScheduledTaskNow(task.id); // 202 — the run is in flight now
-      setBusy((b) => ({ ...b, [task.id]: "running" }));
+      const { after_run } = await api.fireScheduledTaskNow(task.id); // 202 — the run is in flight now
+      setBusy((b) => ({ ...b, [task.id]: { after: after_run } }));
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
-        setBusy((b) => ({ ...b, [task.id]: "running" })); // already running
+        setBusy((b) => ({ ...b, [task.id]: { after: 0 } })); // already running
       } else {
         setBusy((b) => { const n = { ...b }; delete n[task.id]; return n; });
         setError(errorText(e, t));
@@ -574,7 +602,7 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
                           disabled={busy[task.id] != null || task.once_state === "running"}
                           onClick={() => doFire(task)}
                         >
-                          {busy[task.id] === "running" || task.once_state === "running" ? t("scheduled.running")
+                          {task.once_state === "running" || typeof busy[task.id] === "object" ? t("scheduled.running")
                             : busy[task.id] === "firing" ? "…"
                             : t("scheduled.action.fire")}
                         </button>

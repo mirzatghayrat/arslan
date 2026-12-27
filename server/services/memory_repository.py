@@ -1292,8 +1292,10 @@ class MemoryRepository:
         return {"kept": result.rowcount}
 
     async def list_entries(self, *, owner_id="local", scope: MemoryScope | None = None,
-                           include_deleted=False, limit=200, offset=0, brought_back=False) -> list[dict]:
-        """`brought_back`: only the rows that carry 0112's mark, however old (the page loads the list in parts)."""
+                           include_deleted=False, limit=200, offset=0, brought_back=False,
+                           in_view=False) -> list[dict]:
+        """`brought_back`: only the rows that carry 0112's mark, `in_view`: only those with an active copy that is
+        always in view; both however old (the page loads the list in parts)."""
         query = select(MemoryEntry).where(MemoryEntry.owner_id == owner_id)
         if not include_deleted:
             query = query.where(MemoryEntry.status != "deleted")
@@ -1312,6 +1314,12 @@ class MemoryRepository:
             groups.setdefault(key, []).append(entry)
         if brought_back:
             groups = {key: rows for key, rows in groups.items() if any(map(self._brought_back, rows))}
+        if in_view:
+            placed = set(await self.db.scalars(select(MemoryEntry.id).join(
+                MemoryRevision, MemoryRevision.id == MemoryEntry.current_revision_id).where(
+                MemoryEntry.owner_id == owner_id, MemoryEntry.status == "active",
+                MemoryRevision.structured_value["core"].as_string().is_not(None))))
+            groups = {key: rows for key, rows in groups.items() if any(row.id in placed for row in rows)}
         start = max(offset, 0)
         page = list(groups.values())[start:start + min(max(limit, 1), 500)]
         # 0.1.55 §13: "used N times this week", counted from the turn receipts.

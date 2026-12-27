@@ -253,6 +253,8 @@ export interface MemoryListProps {
 export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMaterials }: MemoryListProps) {
   const { t, i18n } = useTranslation();
   const [entries, setEntries] = useState<MemoryEntry[]>([]);
+  // The entries always in view, however old: `entries` holds the newest ones only. Null: the server couldn't say.
+  const [placed, setPlaced] = useState<MemoryEntry[] | null>(null);
   // v0.1.68: the user's notes the upgrade put back in use, apart until he deletes or keeps them. `taken`: deleted as far
   // as the page shows (BroughtBack).
   const [back, setBack] = useState<MemoryEntry[]>([]);
@@ -278,13 +280,13 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
     const request = ++generation.current;
     setLoading(true); setError(null);
     try {
-      const [memories, returned, projectRows, waiting, earlier, learned, numbers] = await Promise.all([companionApi.memories(),
-        companionApi.broughtBack().catch(() => [] as MemoryEntry[]), companionApi.projects(),
+      const [memories, inView, returned, projectRows, waiting, earlier, learned, numbers] = await Promise.all([companionApi.memories(),
+        companionApi.inView().catch(() => null), companionApi.broughtBack().catch(() => [] as MemoryEntry[]), companionApi.projects(),
         loadPendingMemory().catch(() => [] as PendingMemoryItem[]), companionApi.noticedEarlier().catch(() => ({ count: 0 })),
         lessonsApi.list().catch(() => [] as Lesson[]), companionApi.memoryStats().catch(() => null)]);
       if (request === generation.current) {
         setNoticed(earlier.count); setPractices(learned); setStats(numbers);
-        setEntries(memories); setBack(returned); setProjects(projectRows); setPending(waiting);
+        setEntries(memories); setPlaced(inView); setBack(returned); setProjects(projectRows); setPending(waiting);
         setMoreEntries(memories.length === 100);
         offset.current = memories.length;
       }
@@ -396,7 +398,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
     </div>;
   };
 
-  const coreRows = (key: "about_you" | "notes") => entries.filter(entry => inViewOf(entry) === key && entry.status === "active"
+  const coreRows = (key: "about_you" | "notes") => (placed ?? entries).filter(entry => inViewOf(entry) === key && entry.status === "active"
     && !(taken && apart.has(entry.id)));
   const coreCard = (set: (typeof CORE_SETS)[number]) => {
     const rows = coreRows(set.key);
@@ -410,7 +412,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
       {rows.length ? <ul className="flex flex-col gap-1">{rows.map(entry => <li key={entry.id} className="group flex items-start gap-2 text-[12px] text-muted-foreground">
         <span className="min-w-0 flex-1 line-clamp-2 break-words">{entry.content}</span>
         <button className="shrink-0 text-subtle-foreground hover:text-foreground" aria-label={t("companion.takeOutOfView")} title={t("companion.takeOutOfView")} disabled={busy || loading}
-          onClick={() => void change(() => companionApi.editMemory(entry, withCore(entry, null), false))}><PinOff size={13} /></button>
+          onClick={() => void change(() => takeOutOfView(entry))}><PinOff size={13} /></button>
       </li>)}</ul> : <span className="text-[12px] text-subtle-foreground">{t("memoryPage.inViewEmpty")}</span>}
       {(budget?.left_out ?? 0) > 0 && <span className="text-[11px] text-ask">{t("memoryPage.inViewLeftOut", { count: budget!.left_out })}</span>}
     </div>;
@@ -482,7 +484,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
           onKeep={() => void change(() => companionApi.keepBroughtBack())}
           onDeleted={async deleted => {
             const stays = (entry: MemoryEntry) => !deleted.includes(entry.id);
-            setBack(rows => rows.filter(stays)); setEntries(rows => rows.filter(stays));
+            setBack(rows => rows.filter(stays)); setEntries(rows => rows.filter(stays)); setPlaced(rows => rows && rows.filter(stays));
             await reload();
           }} />
 

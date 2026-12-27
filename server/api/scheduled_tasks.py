@@ -297,13 +297,15 @@ async def mark_scheduled_task_seen(task_id: int) -> dict:
 async def fire_scheduled_task_now(task_id: int) -> dict:
     """Fire immediately, bypassing next_due — the same supervised _fire the loop
     uses (in-flight row first, S6 outcome bookkeeping, 3-fail auto-pause all apply).
-    Single-flight is respected: an in-flight run → 409."""
+    Single-flight is respected: an in-flight run → 409. `after_run`: the task's newest run before this one (0: none), so
+    the page knows this one in GET .../runs, which may not have it yet, or have it finished already."""
     async with db_session.AsyncSessionLocal() as db:
         task = await _load_task(db, task_id)
+        latest = await _latest_run(db, task_id)
     if await scheduler.has_inflight(task_id):
         raise HTTPException(status_code=409, detail="already running")
     scheduler._supervise(scheduler._fire(task))
-    return {"status": "accepted", "task_id": task_id}
+    return {"status": "accepted", "task_id": task_id, "after_run": latest.id if latest else 0}
 
 
 # ── history ──────────────────────────────────────────────────────────────────────────
