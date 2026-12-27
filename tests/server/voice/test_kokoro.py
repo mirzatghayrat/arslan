@@ -285,3 +285,26 @@ def test_its_sandbox_lets_it_read_the_voice_and_nothing_else(tmp_path):
                              capture_output=True, text=True)
     assert ran.stdout.split("\n")[:-1] == ["pack 1", "connect 0", "system log 0", "trustd 0", "others 0", "read 0", "write 0",
                                            "write in pack 0", "fork 0", "start 0"], ran.stderr
+
+
+async def test_the_window_asks_for_it_and_nothing_is_fetched_before_his_press(client, monkeypatch, tmp_path):
+    import httpx
+
+    from server.services.voice import pinned
+    asked = []
+
+    def host(request):
+        asked.append(str(request.url))
+        return httpx.Response(404)
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(pinned, "_transport", httpx.MockTransport(host))
+    monkeypatch.setattr(pinned, "_WAITS_S", ())
+    monkeypatch.setattr(kokoro.MODEL, "fits", lambda: True)
+    monkeypatch.setattr(kokoro.MODEL, "task", None)
+    monkeypatch.setattr(kokoro.MODEL, "why", None)
+    said = (await client.get("/api/v1/voice/mouth")).json()
+    assert said == {"state": "absent", "done": 0, "total": 387_432_337, "why": None} and asked == []
+    assert (await client.post("/api/v1/voice/mouth")).json()["state"] == "downloading"
+    await asyncio.wait_for(asyncio.wait({kokoro.MODEL.task}), 10)
+    assert asked == [kokoro.MODEL.base + "tokens.txt"]
+    assert (await client.delete("/api/v1/voice/mouth")).json() == said

@@ -118,6 +118,7 @@ function useNote(call: Call, mode: Mode): string {
   if (call.deaf) return t('call.noteDeaf');
   if (mode === 'unclear') return t('call.noteUnclear');
   if (call.wrong) return t({ over: 'call.noteOver', failed: 'call.noteWrong' }[call.wrong]);
+  if (call.note === 'voice') return t('call.noteVoice');
   if (mode === 'say') return t(call.note === 'google' ? 'call.noteGoogle' : 'call.noteStop');
   if (call.note === 'google') return t('call.noteGoogle');
   return call.note === 'unspoken' ? t('call.noteUnspoken') : '';

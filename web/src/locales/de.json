@@ -465,7 +465,7 @@
     "labelCallVoice": "Arslans Stimme im Gespräch",
     "callVoiceDesc": "Die Stimme dieses Macs sendet nichts. Mit Googles Stimme wird jeder Satz, den Arslan spricht, mit deinem eigenen Gemini-Schlüssel an Google gesendet. Die Sätze können Inhalte aus dem Gespräch, aus deinen Dateien und aus den Materialien eines Projekts enthalten, auch wenn die Antwort von einem Modell auf diesem Mac kommt. Passwörter und Schlüssel, die Arslan erkennt, werden ausgelassen. Deine eigene Stimme wird nicht an Google gesendet.",
     "callVoiceTerms": "Ist für das Projekt des Schlüssels die Abrechnung eingerichtet, verwendet Google den Text nach eigener Angabe nicht zur Verbesserung seiner Produkte und bewahrt ihn 55 Tage auf, um Missbrauch zu prüfen. Bei einem kostenlosen Schlüssel darf Google den Text verwenden, und Menschen können ihn lesen. Arslan kann nicht erkennen, welche Art dein Schlüssel ist. Arslan bittet Google, die Anfragen nicht zu speichern; ein neues Projekt führt außerdem ein Protokoll, bis du es auf der Seite „Logs“ in Google AI Studio abschaltest.",
-    "callVoiceMac": "Die Stimme dieses Macs",
+    "callVoiceMac": "Eine Stimme auf diesem Mac",
     "callVoiceGoogle": "Googles Stimme ({{label}})",
     "callVoiceUnknown": "Gerade nicht feststellbar",
     "callVoiceNoKey": "Um Googles Stimme zu nutzen, füge zuerst unter „Modelle“ deinen eigenen Gemini-Schlüssel hinzu.",
@@ -1151,6 +1151,7 @@
     "noteDeaf": "Schließ Kopfhörer an oder wähle ein anderes Mikrofon, dann geht es von selbst weiter.",
     "noteUnclear": "Neuer Versuch, das Mikrofon ist an.",
     "noteGoogle": "Googles Stimme ist nicht erreichbar, vorerst spricht die Systemstimme.",
+    "noteVoice": "Die Stimme ist ausgefallen. Bis zum Ende dieses Anrufs spricht die Stimme des Mac.",
     "noteUnspoken": "Dieser Teil wurde nicht vorgelesen. Er steht im Gespräch.",
     "noteOver": "Diese Arbeit ist schon beendet.",
     "noteWrong": "Das hat nicht geklappt.",
@@ -1170,6 +1171,13 @@
       "unheard": "Arslan konnte dich eine Weile nicht hören, der Anruf ist beendet.",
       "moved": "Du hast ein anderes Gespräch geöffnet, der Anruf ist beendet."
     }
+  },
+  "mouth": {
+    "title": "Arslans Stimme auf diesem Mac (Kokoro)",
+    "about": "{{size}} GB. Sie spricht auf diesem Mac, ohne Netz, auf Chinesisch und Englisch.",
+    "has": "Sie belegt {{size}} GB. Sie spricht auf diesem Mac, ohne Netz, auf Chinesisch und Englisch.",
+    "why": "Ohne sie hat ein Anruf die eigene Stimme des Macs. Ist sie da, spricht der nächste Anruf mit ihr, außer du hast Googles Stimme gewählt.",
+    "unfit": "Sie braucht einen Mac mit Apple-Chip, 8 GB Arbeitsspeicher und einem neueren macOS."
   },
   "ear": {
     "title": "Genauer hören (Transcribe 2)",

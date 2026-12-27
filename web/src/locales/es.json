@@ -465,7 +465,7 @@
     "labelCallVoice": "La voz de Arslan en una llamada",
     "callVoiceDesc": "La voz de este Mac no envía nada a ninguna parte. Con la voz de Google, cada frase que dice Arslan se envía a Google con tu propia clave de Gemini. Esas frases pueden contener cosas de la conversación, de tus archivos y de los materiales de un proyecto, también cuando la respuesta viene de un modelo en este Mac. Las contraseñas y claves que Arslan reconoce no se envían. Tu propia voz no se envía a Google.",
     "callVoiceTerms": "Si el proyecto de la clave tiene la facturación activada, Google dice que no usa este texto para mejorar sus productos y que lo guarda 55 días para detectar abusos. Con una clave gratuita puede usar el texto, y puede leerlo alguien. Arslan no puede saber de qué tipo es tu clave. Arslan pide a Google que no guarde las solicitudes; un proyecto nuevo también guarda un registro hasta que lo desactives en la página Logs de Google AI Studio.",
-    "callVoiceMac": "La voz de este Mac",
+    "callVoiceMac": "Una voz de este Mac",
     "callVoiceGoogle": "La voz de Google ({{label}})",
     "callVoiceUnknown": "No se puede saber ahora",
     "callVoiceNoKey": "Para usar la voz de Google, añade antes tu propia clave de Gemini en Modelos.",
@@ -1151,6 +1151,7 @@
     "noteDeaf": "Conecta unos auriculares o elige otro micrófono; la llamada sigue sola.",
     "noteUnclear": "Lo intento de nuevo; el micrófono está abierto.",
     "noteGoogle": "La voz de Google no responde; por ahora habla la voz del sistema.",
+    "noteVoice": "La voz dejó de funcionar. Hasta el final de esta llamada habla la voz del Mac.",
     "noteUnspoken": "Esa parte no se leyó. Está en la conversación.",
     "noteOver": "Ese trabajo ya ha terminado.",
     "noteWrong": "No ha funcionado.",
@@ -1170,6 +1171,13 @@
       "unheard": "Arslan no te oyó durante un rato y la llamada terminó.",
       "moved": "Abriste otra conversación y la llamada terminó."
     }
+  },
+  "mouth": {
+    "title": "La voz de Arslan en este Mac (Kokoro)",
+    "about": "{{size}} GB. Habla en este Mac, sin red, en chino y en inglés.",
+    "has": "Ocupa {{size}} GB. Habla en este Mac, sin red, en chino y en inglés.",
+    "why": "Sin ella, las llamadas usan la voz propia del Mac. Cuando esté aquí, la próxima llamada hablará con ella, salvo que hayas elegido la voz de Google.",
+    "unfit": "Necesita un Mac con Apple silicon, 8 GB de memoria y un macOS reciente."
   },
   "ear": {
     "title": "Oír mejor (Transcribe 2)",

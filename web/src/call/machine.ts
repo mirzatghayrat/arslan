@@ -26,7 +26,7 @@ export interface Call {
   said: { n: number; text: string[] };               // the sentences of the speech he hears or last heard
   onScreen: 'code' | 'held' | null;                  // one of them says that something is only on the screen: code, or a line held back
   words: Record<string, { text: string; screen: Call['onScreen'] }>;
-  note: 'google' | 'unspoken' | null;
+  note: 'google' | 'voice' | 'unspoken' | null;
   wrong: 'over' | 'failed' | null;                   // his last "Misheard, stop": the work was over, or it did not go through
   failures: number;                                  // of the recogniser, in a row
   quietAt: number;                                   // since when nobody spoke
@@ -91,7 +91,7 @@ export function onLine(call: Call, line: Line, now: number): Step {
         // Without the device what he was saying goes no further.
         ...(line.hearing === undefined ? {} : { deaf: !line.hearing, failures: 0, ...(line.hearing ? {} : { partial: '' }) }) } };
     case 'notice':
-      return { call: { ...call, note: 'google' } };
+      return { call: { ...call, note: line.code === 'voice_gone' ? 'voice' : 'google' } };
     case 'hangup':
       if (line.why === 'him') return { end: null };                // from the strip over other apps
       return { end: line.why === 'window' || line.why === 'locked' || line.why === 'page' ? line.why : 'dropped' };

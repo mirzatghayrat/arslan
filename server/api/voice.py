@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from server.auth import require_auth
 from server.db.session import get_session
 from server.services.voice import call as calls
-from server.services.voice import ear_model, google
+from server.services.voice import ear_model, google, kokoro
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
@@ -78,3 +78,22 @@ async def ear_offered(db: AsyncSession = Depends(get_session)):
     """He saw the offer in a call, so no later one makes it."""
     await ear_model.set_offered(db)
     return await _ear(db)
+
+
+@router.get("/voice/mouth")
+async def mouth():
+    """The voice that is made on this Mac: whether it is here, and how far its download is."""
+    return kokoro.MODEL.status()
+
+
+@router.post("/voice/mouth")
+async def download_mouth():
+    """His press in Settings, as with the second ear."""
+    kokoro.MODEL.start()
+    return kokoro.MODEL.status()
+
+
+@router.delete("/voice/mouth")
+async def remove_mouth():
+    await kokoro.MODEL.remove()
+    return kokoro.MODEL.status()

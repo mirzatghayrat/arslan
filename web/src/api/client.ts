@@ -25,6 +25,7 @@ import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   ScheduledTaskUpdateBody,
   SshAuditEntry,
   SshNode,
+  CallModel,
   EarModel,
   VoiceOptions,
 } from "./client.types";
@@ -200,6 +201,9 @@ export const api = {
   getEarModel: () => request<EarModel>("/voice/ear"),
   downloadEarModel: () => request<EarModel>("/voice/ear", { method: "POST" }),
   removeEarModel: () => request<EarModel>("/voice/ear", { method: "DELETE" }),
+  getVoiceModel: () => request<CallModel>("/voice/mouth"),
+  downloadVoiceModel: () => request<CallModel>("/voice/mouth", { method: "POST" }),
+  removeVoiceModel: () => request<CallModel>("/voice/mouth", { method: "DELETE" }),
   earModelOffered: () => request<EarModel>("/voice/ear/offered", { method: "POST" }),
   /** Arslan's SSH public key. Unlike the MCP token this is NOT show-once — a
    * public key exists to be read again every time another machine is set up. */

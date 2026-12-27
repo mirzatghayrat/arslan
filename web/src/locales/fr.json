@@ -465,7 +465,7 @@
     "labelCallVoice": "La voix d’Arslan pendant un appel",
     "callVoiceDesc": "La voix de ce Mac n’envoie rien nulle part. Avec la voix de Google, chaque phrase prononcée par Arslan est envoyée à Google avec votre propre clé Gemini. Ces phrases peuvent contenir des éléments de la conversation, de vos fichiers et des documents d’un projet, même quand la réponse vient d’un modèle sur ce Mac. Les mots de passe et les clés qu’Arslan reconnaît ne sont pas envoyés. Votre propre voix n’est pas envoyée à Google.",
     "callVoiceTerms": "Si la facturation est activée pour le projet de la clé, Google indique ne pas utiliser ce texte pour améliorer ses produits et le conserver 55 jours pour détecter les abus. Avec une clé gratuite, Google peut l’utiliser et des personnes peuvent le lire. Arslan ne peut pas savoir de quel type est votre clé. Arslan demande à Google de ne pas enregistrer les requêtes ; un nouveau projet tient aussi un journal, jusqu’à ce que vous le désactiviez sur la page Logs de Google AI Studio.",
-    "callVoiceMac": "La voix de ce Mac",
+    "callVoiceMac": "Une voix de ce Mac",
     "callVoiceGoogle": "La voix de Google ({{label}})",
     "callVoiceUnknown": "Impossible à dire pour l’instant",
     "callVoiceNoKey": "Pour utiliser la voix de Google, ajoutez d’abord votre propre clé Gemini dans Modèles.",
@@ -1151,6 +1151,7 @@
     "noteDeaf": "Branche un casque ou choisis un autre micro, l’appel reprend tout seul.",
     "noteUnclear": "Nouvel essai, le micro est ouvert.",
     "noteGoogle": "La voix de Google est injoignable, la voix du système prend le relais.",
+    "noteVoice": "La voix ne marche plus. Celle du Mac parle jusqu’à la fin de cet appel.",
     "noteUnspoken": "Ce passage n’a pas été lu. Il est dans la conversation.",
     "noteOver": "Ce travail est déjà terminé.",
     "noteWrong": "Cela n'a pas marché.",
@@ -1170,6 +1171,13 @@
       "unheard": "Arslan ne t’entendait plus depuis un moment, l’appel est terminé.",
       "moved": "Tu as ouvert une autre conversation, l’appel est terminé."
     }
+  },
+  "mouth": {
+    "title": "La voix d’Arslan sur ce Mac (Kokoro)",
+    "about": "{{size}} Go. Elle parle sur ce Mac, sans réseau, en chinois et en anglais.",
+    "has": "Elle occupe {{size}} Go. Elle parle sur ce Mac, sans réseau, en chinois et en anglais.",
+    "why": "Sans elle, un appel utilise la voix propre du Mac. Une fois là, elle parle dès le prochain appel, sauf si vous avez choisi la voix de Google.",
+    "unfit": "Il faut un Mac avec une puce Apple, 8 Go de mémoire et un macOS récent."
   },
   "ear": {
     "title": "Mieux entendre (Transcribe 2)",

@@ -463,9 +463,9 @@
     "labelVoiceEndpointSilence": "一句话的结束(毫秒)",
     "voiceEndpointSilenceDesc": "停顿多久之后把你说的话发出去。900 毫秒约等于正常换气;更短会打断你,更长会显得迟钝。",
     "labelCallVoice": "通话时 Arslan 的声音",
-    "callVoiceDesc": "这台 Mac 自带的声音什么都不会往外发。用 Google 的声音，Arslan 念出来的每句话都会用你自己的 Gemini key 发给 Google，里面可能有对话、文件和项目资料里的内容，就算回答来自这台 Mac 上的模型也一样。Arslan 认得出的密码和 key 不会发。你自己的声音不会发给 Google。",
+    "callVoiceDesc": "这台 Mac 上的声音什么都不会往外发。用 Google 的声音，Arslan 念出来的每句话都会用你自己的 Gemini key 发给 Google，里面可能有对话、文件和项目资料里的内容，就算回答来自这台 Mac 上的模型也一样。Arslan 认得出的密码和 key 不会发。你自己的声音不会发给 Google。",
     "callVoiceTerms": "key 所在的项目开通了付费，Google 说不会拿这些文字改进产品，只留 55 天用来查滥用。免费的 key，Google 可能会使用这些文字，也可能有人看到。Arslan 分不出你的 key 是哪一种。Arslan 会要求 Google 不保存请求；新项目另外还会记日志，要你在 Google AI Studio 的 Logs 页面关掉。",
-    "callVoiceMac": "这台 Mac 自带的声音",
+    "callVoiceMac": "这台 Mac 上的声音",
     "callVoiceGoogle": "Google 的声音（{{label}}）",
     "callVoiceUnknown": "现在查不到用的是哪个",
     "callVoiceNoKey": "想用 Google 的声音，先在“模型”里加一个你自己的 Gemini key。",
@@ -1151,6 +1151,7 @@
     "noteDeaf": "接上耳机，或者换一个麦克风，会自己接着聊。",
     "noteUnclear": "麦克风开着，正在重试。",
     "noteGoogle": "Google 的声音没接上，先用系统的声音说。",
+    "noteVoice": "声音出了问题。这通电话接下来用系统的声音。",
     "noteUnspoken": "刚才那段没念出来，在对话里。",
     "noteOver": "那项工作已经结束了。",
     "noteWrong": "没有成功。",
@@ -1170,6 +1171,13 @@
       "unheard": "好一会儿听不到你说话，电话已经挂断。",
       "moved": "换到了别的对话，电话已经挂断。"
     }
+  },
+  "mouth": {
+    "title": "Arslan 在本机的声音（Kokoro）",
+    "about": "{{size}} GB。在这台 Mac 上说话，不联网，会说中文和英文。",
+    "has": "占 {{size}} GB。在这台 Mac 上说话，不联网，会说中文和英文。",
+    "why": "没下载时，通话用 Mac 自带的声音。下载后，下一通电话就用它说，除非你选了 Google 的声音。",
+    "unfit": "需要 Apple 芯片、8 GB 内存和较新的 macOS。"
   },
   "ear": {
     "title": "听得更准（Transcribe 2）",

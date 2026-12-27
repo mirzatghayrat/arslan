@@ -16,8 +16,8 @@ import type { EarModel as Ear } from "../api/client.types";
 import { CallStrip, CallWindow } from "../call/CallWindow";
 import { begun } from "../call/machine";
 import { useCall } from "../call/store";
-import EarModel from "../components/settings/EarModel";
-import { gigabytes, useEarModel } from "../lib/earModel";
+import CallModelRow from "../components/settings/CallModelRow";
+import { gigabytes, useEarModel } from "../lib/callModels";
 
 const TOTAL = 2_352_361_856;
 /** What the server would say; the calls below change it. */
@@ -38,7 +38,7 @@ beforeEach(() => {
   api.downloadEarModel.mockImplementation(async () => { says({ state: "downloading", why: null }); return server; });
   api.removeEarModel.mockImplementation(async () => { says({ state: "absent", done: 0, why: null }); return server; });
   api.earModelOffered.mockImplementation(async () => { says({ offered: true }); return server; });
-  useEarModel.setState({ ear: null, offeredIn: null, takenIn: null });
+  useEarModel.setState({ model: null, offeredIn: null, takenIn: null });
   useCall.setState({ call: null, ended: null, place: "window" });
 });
 afterEach(() => { cleanup(); useCall.setState({ call: null }); vi.useRealTimers(); vi.restoreAllMocks(); for (const f of Object.values(api)) f.mockReset(); });
@@ -130,7 +130,7 @@ describe("the offer in a call", () => {
   });
 
   it("is not made a second time when he cancels what he took, in the same call", async () => {
-    render(<><CallWindow /><EarModel /></>);
+    render(<><CallWindow /><CallModelRow kind="ear" /></>);
     await call(1);
     fireEvent.click(screen.getByTestId("call-offer-get"));
     await tick();
@@ -169,7 +169,7 @@ describe("Settings", () => {
   const row = () => screen.getByTestId("ear-model");
   /** What the row can do, beside "Details". */
   const does = () => [...row().querySelectorAll(".set-control button")].map((b) => b.textContent);
-  const show = async (o: Partial<Ear>) => { says(o); render(<EarModel />); await tick(); };
+  const show = async (o: Partial<Ear>) => { says(o); render(<CallModelRow kind="ear" />); await tick(); };
 
   it("always has it: the same sentence, the size, and the same download", async () => {
     await show({ offered: true });
