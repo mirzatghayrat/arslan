@@ -67,18 +67,16 @@ describe("the row", () => {
     expect(await screen.findByTestId("background-page")).toBeInTheDocument();
   });
 
-  it("the folder and the browser open from \"+\", each with a tab that closes", async () => {
+  it("the folder opens from \"+\", with a tab that closes; the browser of still pictures is not there", async () => {
     useWorkbench.getState().show();
     mount();
-    for (const id of ["files", "browser"]) {
-      fireEvent.click(screen.getByTestId("workbench-add"));
-      fireEvent.click(screen.getByTestId(`workbench-add-${id}`));
-      expect(screen.queryByRole("menu")).toBeNull();
-      expect(screen.getByTestId(`workbench-tab-${id}`)).toHaveAttribute("aria-selected", "true");
-    }
-    fireEvent.click(screen.getByTestId("workbench-close-browser"));
-    expect(screen.queryByTestId("workbench-tab-browser")).toBeNull();
-    expect(screen.getByTestId("workbench-tab-files")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("workbench-add"));
+    expect(screen.queryByTestId("workbench-add-browser")).toBeNull();
+    fireEvent.click(screen.getByTestId("workbench-add-files"));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByTestId("workbench-tab-files")).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByTestId("workbench-close-files"));
+    expect(screen.queryByTestId("workbench-tab-files")).toBeNull();
     expect(screen.getByTestId("workbench-tab-overview")).toHaveAttribute("aria-selected", "true");
   });
 

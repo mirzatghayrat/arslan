@@ -310,7 +310,8 @@ describe('"+"', () => {
   it("is not offered in a temporary conversation", () => {
     mountBench(true);
     fireEvent.click(screen.getByTestId("workbench-add"));
-    expect(screen.getByTestId("workbench-add-browser")).toBeInTheDocument();
+    expect(screen.getByTestId("workbench-add-files")).toBeInTheDocument();
+    expect(screen.queryByTestId("workbench-add-browser")).toBeNull();
     expect(screen.queryByTestId("workbench-add-side")).toBeNull();
   });
 });
