@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { filesApi, type PathStat } from "../api/files";
 import { useWorkbench } from "../stores/workbenchStore";
+import { openFile } from "./look/look";
 
 /** A local path as a reply writes it: ~/… or /… (not a //host URL), one line, not too long. */
 const LOCAL_PATH = /^(~\/|\/(?!\/))[^\n\0]{1,400}$/;
@@ -36,7 +37,6 @@ export function _resetPathCache() { cache.clear(); queue = []; if (timer) clearT
 export default function PathChip({ path, children, fallback }: { path: string; children?: ReactNode; fallback?: ReactNode }) {
   const { t } = useTranslation();
   const [stat, setStat] = useState<PathStat | null>(null);
-  const openReader = useWorkbench((s) => s.openReader);
   const browse = useWorkbench((s) => s.browse);
   useEffect(() => {
     let alive = true;
@@ -45,13 +45,13 @@ export default function PathChip({ path, children, fallback }: { path: string; c
   }, [path]);
   const label = children ?? path;
   if (!stat?.exists) return <>{fallback ?? <code data-testid="path-plain">{label}</code>}</>;
-  const open = () => {
+  const open = (from: HTMLElement) => {
     if (!stat.readable) void filesApi.reveal(path.trim());
     else if (stat.is_dir) browse(path.trim());
-    else openReader({ kind: "path", path: path.trim() });
+    else openFile({ kind: "path", path: path.trim() }, [], from);
   };
   return (
-    <button type="button" onClick={open} data-testid="path-chip" data-readable={stat.readable || undefined}
+    <button type="button" onClick={(e) => open(e.currentTarget)} data-testid="path-chip" data-readable={stat.readable || undefined}
       title={stat.readable ? t("workbench.read") : t("workbench.reveal")}
       className="inline rounded border border-info/30 bg-info/10 px-1 font-mono text-[0.84em] text-info hover:bg-info/15">
       {label}

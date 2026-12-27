@@ -5,17 +5,16 @@ import { api } from "../../api/client";
 import type { StoredArtifact } from "../../api/client.types";
 import { useDismissable } from "../../hooks/useDismissable";
 import { baseName, dirName } from "../../lib/fileKinds";
-import { useWorkbench } from "../../stores/workbenchStore";
+import { openFile, within } from "../look/look";
 import FileIcon from "../workbench/FileIcon";
 
 /**
  * A file the turn produced, as a card under the answer (0.1.58 §2): what it is, where, how big.
- * A click opens it in the reader; ⋯ downloads it or copies its path. (Its snapshot is what is
+ * A click opens it in the reader, a picture or a video large; ⋯ downloads it or copies its path. (Its snapshot is what is
  * shown — the file as delivered, checked by size and checksum by the download route.)
  */
-export default function FileCard({ file }: { file: StoredArtifact }) {
+export default function FileCard({ file, among = [] }: { file: StoredArtifact; /** The turn's files. */ among?: StoredArtifact[] }) {
   const { t } = useTranslation();
-  const openReader = useWorkbench((s) => s.openReader);
   const [menu, setMenu] = useState(false);
   const { anchorRef, floatingRef } = useDismissable<HTMLButtonElement, HTMLDivElement>(menu, () => setMenu(false));
   const name = baseName(file.title);
@@ -29,7 +28,7 @@ export default function FileCard({ file }: { file: StoredArtifact }) {
   const item = "block w-full rounded px-2 py-1.5 text-left text-[12px] hover:bg-foreground/5";
   return (
     <div className="-ml-2 flex max-w-full items-center gap-1 rounded-xl py-2 pl-2 pr-1.5 hover:bg-foreground/[0.04]" data-testid="file-card">
-      <button type="button" onClick={() => openReader({ kind: "artifact", file })} className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+      <button type="button" onClick={(e) => openFile(...within(file, among), e.currentTarget)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
         data-testid={`file-card-open-${name}`}>
         <FileIcon name={name} size={26} />
         <span className="min-w-0 flex-1">

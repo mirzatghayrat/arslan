@@ -11,6 +11,7 @@ import { MAX_WIDTH, MIN_WIDTH, READER_WIDTH, isSideTab, readerKey, useWorkbench,
 import { deleteWithUndo, toast } from "../kit";
 import { isolate } from "../../lib/outsideText";
 import { discardComposerDraft } from "../../lib/composerDrafts";
+import { openFile } from "../look/look";
 import SideChatTab from "./SideChatTab";
 import AddMenu from "./AddMenu";
 import WorkbenchTabs, { useTabs } from "./WorkbenchTabs";
@@ -107,10 +108,10 @@ export default function Workbench({ conversationId, taskId, temporary, configs =
 
   // A file card or ArtifactDownloads "preview" opens the delivered file in the reader.
   useEffect(() => {
-    const onOpen = (e: Event) => { const file = (e as CustomEvent).detail; if (validArtifact(file)) openReader({ kind: "artifact", file }); };
+    const onOpen = (e: Event) => { const file = (e as CustomEvent).detail; if (validArtifact(file)) openFile({ kind: "artifact", file }); };
     window.addEventListener(OPEN_ARTIFACT, onOpen);
     return () => window.removeEventListener(OPEN_ARTIFACT, onOpen);
-  }, [openReader]);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
