@@ -1851,12 +1851,12 @@ _CONNECTS, _GIT_CONNECTS = frozenset({"curl", "wget"}), frozenset({"clone", "fet
 
 
 def _connects_to(command: str) -> set[str]:
-    """The sites a line Arslan reads will connect to, by its plain words, as `command_hosts` names them. Any other
-    command that holds an address may only mention it (a commit message, a file it writes): its card follows the run."""
+    """The sites a line will connect to by its plain words, as `command_hosts` names them: one Arslan reads, and one it
+    would read but for a program's full path, which counts as the program's name here and nowhere else. Any other command
+    that holds an address may only mention it (a commit message, a file it writes): its card follows the run."""
     from server.services import shell_grammar
-    reading = shell_grammar.read(command)
-    return {host for program, *args in reading.commands if reading.understood
-            and (program in _CONNECTS or program == "git" and args and args[0] in _GIT_CONNECTS)
+    return {host for program, *args in shell_grammar.commands_by_name(command)
+            if (program in _CONNECTS or program == "git" and args and args[0] in _GIT_CONNECTS)
             for word in args for host in command_hosts(word)}
 
 
@@ -1927,7 +1927,7 @@ def _no_stands(sites) -> str:
 
 
 async def preflight(command: str, conversation_id: str | None, *, clicked: frozenset[str] = frozenset(),
-                    folder: Path | None = None) -> dict:
+                    folder: Path | None = None, unread: bool = False) -> dict:
     """NET-b: before a sandboxed command runs (command_gate), NET-a's card up front for each host its text names
     (`command_hosts`, with its port where that isn't a web port) that is `outside_only` here, and for one nobody
     approved that it will connect to (`_connects_to`; v0.1.69), where it isn't already allowed for this conversation, so
@@ -1941,19 +1941,25 @@ async def preflight(command: str, conversation_id: str | None, *, clicked: froze
     and the card is refused by policy and listed, as `offer`'s is) the command still runs, without the grant (#949
     review 1: a command that only mentions the URL, an `echo` or a commit message, must run; a connection to the host is
     refused at the proxy): {"hosts": the hosts refused, "note": what the model is told}. The tool loop doesn't ask again
-    after the run for those hosts (`offer`)."""
+    after the run for those hosts (`offer`).
+
+    At most three sites, those only outside content named first: their card says so. `unread`: the proxy holds this line
+    to fewer sites (`_judged`), so a site it will connect to is judged that way here too."""
     from server.orchestrator import untrusted
     from server.services import background_jobs, folder_signins, permissions
     asks, seen = permissions.current_asker() is not None, untrusted.external_seen()
     held_in = folder_signins.for_turn(folder)
-    connects, due, pasted = _connects_to(command) - clicked, [], set()
+    connects, due, pasted, read = _connects_to(command) - clicked, [], set(), set()
     for site in sorted(command_hosts(command) - clicked):
         host, port = split_port(site)
-        verdict, *_, his_paste = await _judged(host, conversation_id, turn_seen=seen, asks=asks, port=port)
+        verdict, *_, his_paste = await _judged(host, conversation_id, turn_seen=seen, asks=asks, port=port,
+                                               unread=unread and site in connects)
         if (verdict == "outside_only" or verdict == "unknown" and site in connects and not _refused_anyway(host)) \
                 and not (asks and await _grant(conversation_id, site) is not None) \
                 and (port is not None or await held_in.place(host) is None):
             due.append(site)
+            if verdict == "outside_only":
+                read.add(site)
             if his_paste:
                 pasted.add(site)
     if not due:
@@ -1965,7 +1971,7 @@ async def preflight(command: str, conversation_id: str | None, *, clicked: froze
         return {}
     if not due:
         return {"hosts": stands, "note": f"{refusal_note(stands, asks=asks, pasted=pasted)} {_no_stands(stands)}"}
-    due = _each_once(due)[:3]
+    due = [*_each_once(site for site in due if site in read), *_each_once(site for site in due if site not in read)][:3]
     decisions = await _card(due, command, permissions.Context(conversation_id,
                                                               job_id=background_jobs._inside_job.get()), before=True,
                             mentioned=frozenset(due) - connects)
