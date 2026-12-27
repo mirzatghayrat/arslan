@@ -156,6 +156,8 @@ export const companionApi = {
     { method: "DELETE" }),
   /** The notes the v0.1.68 upgrade put back in use, however old, until they are kept, deleted or changed. */
   broughtBack: () => request<MemoryEntry[]>("/memory/entries?limit=500&brought_back=true"),
+  /** The entries always in view, however old. */
+  inView: () => request<MemoryEntry[]>("/memory/entries?limit=500&in_view=true"),
   keepBroughtBack: () => request<{ kept: number }>("/memory/brought-back/keep", { method: "POST" }),
   /** Several rows at once, each as `deleteMemory` takes one. `left`: the ids changed since the page showed them. */
   deleteMemories: (entries: MemoryEntry[]) => request<{ deleted: string[]; left: string[] }>("/memory/entries/delete",

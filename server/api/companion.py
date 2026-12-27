@@ -296,15 +296,16 @@ async def update_conversation_context(conversation_id: str, body: ConversationSe
 
 @router.get("/memory/entries")
 async def list_memory(scope_kind: str | None = None, scope_id: str | None = None,
-                      include_deleted: bool = False, brought_back: bool = False, limit: int = Query(200, ge=1, le=500),
-                      offset: int = Query(0, ge=0), repo=Depends(_repository, scope="function")):
-    """`brought_back`: only the notes the v0.1.68 upgrade put back in use (0112) and nothing has changed since."""
+                      include_deleted: bool = False, brought_back: bool = False, in_view: bool = False,
+                      limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0), repo=Depends(_repository, scope="function")):
+    """`brought_back`: only the notes the v0.1.68 upgrade put back in use (0112) and nothing has changed since.
+    `in_view`: only those always in view."""
     try:
         scope = MemoryScope(kind=scope_kind, id=scope_id) if scope_kind else None
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "invalid_memory_scope"}) from exc
     return await repo.list_entries(scope=scope, include_deleted=include_deleted, limit=limit, offset=offset,
-                                   brought_back=brought_back)
+                                   brought_back=brought_back, in_view=in_view)
 
 
 @router.post("/memory/brought-back/keep")
