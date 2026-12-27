@@ -75,7 +75,8 @@ export default function ScheduledPage({ attention, waitingTasks, onOpenConversat
       {notice && <Notice tone={notice.kind === "error" ? "error" : "info"}
         action={notice.needsModel && onOpenModelSettings ? <button className="text-[13px] underline" onClick={onOpenModelSettings}>{t("proactive.item.errors.openModels")}</button> : undefined}>
         {notice.text}</Notice>}
-      <ScheduledTasksCard onOpenRun={openRun} attention={needsLook} onOpen={markSeen} focus={focus} details={(task) => <div className="mt-3 space-y-3">
+      <ScheduledTasksCard onOpenRun={openRun} onOpenConversation={(task) => onOpenConversation(scheduledConversation(task), false)}
+        attention={needsLook} onOpen={markSeen} focus={focus} details={(task) => <div className="mt-3 space-y-3">
         {(attention.tasks[task.id]?.problems ?? []).map(reminder)}
         <NotDoneList conversationId={scheduledConversation(task)} hours={AWAY_HOURS} unattended title={t("scheduledPage.awayTitle")} />
         <p className="text-[11px] text-muted-foreground">{t("scheduledPage.seenNote")}</p>
