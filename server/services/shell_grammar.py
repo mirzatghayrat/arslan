@@ -19,10 +19,10 @@ It reads:
   - bash or sh -c or -lc with its script written out, read again as a command;
   - Python -m MODULE, and find without -exec and its relatives. Every word that decides this is written out.
 
-Everything else is not understood: other quoting forms, backquotes, arithmetic, brace expansion, ${…} with operators,
-process substitution, function definitions, [[ … ]], other builtins, a program named by an expansion or a pattern,
-any / in a program word (`commands_by_name` reads one plain form of it), a shell or interpreter running a file, any
-wrapper option, xargs, awk and other launchers.
+Everything else is not understood: other quoting forms, backquotes, arithmetic, brace expansion (bash 3.2 does it in the
+quotes in a "$( … )" too: `_braces_expand`), ${…} with operators, process substitution, function definitions, [[ … ]],
+other builtins, a program named by an expansion or a pattern, any / in a program word (`commands_by_name` reads one plain
+form of it), a shell or interpreter running a file, any wrapper option, xargs, awk and other launchers.
 
 `commands` lists, when understood, every simple command in the text, on every branch whether or not a condition skips
 it, and each wrapper's command after the wrapper. It goes by name, and in any case, because the default macOS disk
@@ -70,6 +70,9 @@ _BODY_RUNS = re.compile(r"`|\$[(\[]|\$\{(?!(?:" + _PARAMETER_TEXT + r")\})|\\$")
 _PROGRAM = re.compile(r"\[|~/[A-Za-z0-9_.+/~@:,-]*|[A-Za-z0-9_./@:][A-Za-z0-9_.+/~@:,-]*")
 # `commands_by_name`: where the system and Homebrew keep programs, as they are written, in this case.
 _PROGRAM_FOLDERS = frozenset({"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"})
+# What bash 3.2 expands between two braces with no comma: two whole numbers or two letters.
+_SEQUENCE = re.compile(r"\{(?:\s*[-+]?[0-9]+\s*\.\.\s*[-+]?[0-9]+\s*|[^\W\d_]\.\.[^\W\d_])\}")
+_BLANKS = (" ", "\t", "\n", "")
 _DURATION = re.compile(r"[0-9.]+[smhd]?")
 
 _THEN = frozenset({"then"})
@@ -140,7 +143,8 @@ class Reading:
 
 class _Out:
     __slots__ = ("commands", "folders", "writes", "fold_partial", "fold_guard", "effects", "effect_scopes", "backgrounds",
-                 "track_folders", "folders_known", "owners", "carriers", "named_unreadable", "fixed", "programs", "by_name")
+                 "track_folders", "folders_known", "owners", "carriers", "named_unreadable", "fixed", "programs", "by_name",
+                 "braces_expand")
 
     def __init__(self, fold_partial: bool = True, fold_guard=None, *, track_folders=False, programs=False, by_name=False):
         self.by_name = by_name                                          # `commands_by_name`
@@ -154,6 +158,7 @@ class _Out:
         self.backgrounds = []
         self.commands: list[tuple[str, ...]] = []
         self.fixed: list[bool] = []
+        self.braces_expand = False           # `_braces_expand`, of a word that isn't a setting before a command
         self.named_unreadable = ""
         self.folders: list[tuple[str, ...]] = []
         self.writes: list[tuple[str, tuple[str, ...]]] = []
@@ -166,14 +171,16 @@ class PrefixReading:
     """Commands parsed before a refusal, for additive policy checks only.
 
     This is never evidence that the whole input is understood. In particular,
-    nothing after the first grammar refusal is scanned or treated as a command.
+    nothing after the first grammar refusal is scanned or treated as a command
+    (`_braces_expand` refuses the text at its end, so there every command is kept).
     An unreadable operation can still retain later argv for the forbid floor;
     named_unreadable records why named ask rules cannot describe the whole input.
 
     For the card's steps (card_purpose, LOOP1 d2b), read only when not `refused`: `writes` is each file a redirection
     writes, with the index in `commands` of the simple command it is on (-1: on a compound command, or with no
     command), and `carriers` the indexes of entries that only start the entries after them (a wrapper read through to
-    its command, or bash -c with its script). Neither changes what is read or refused.
+    its command, or bash -c with its script). Neither changes what is read or refused. A text refused for
+    `_braces_expand` keeps its `carriers` too, for `terminal_policy.run_later_targets`.
     """
     commands: tuple[tuple[str, ...], ...] = ()
     refused: bool = False
@@ -192,7 +199,7 @@ class _NotUnderstood(Exception):
 
 
 class _Word:
-    __slots__ = ("chars", "assigns", "expanded", "globbed", "tilde", "quoted")
+    __slots__ = ("chars", "assigns", "expanded", "globbed", "tilde", "quoted", "braces_expand")
 
     def __init__(self):
         self.chars: list[str] = []
@@ -201,6 +208,7 @@ class _Word:
         self.globbed = False             # holds an unquoted * ? or [
         self.tilde = False               # holds an unquoted ~
         self.quoted = False              # any part was quoted or escaped
+        self.braces_expand = False       # bash 3.2 expands braces in a "$( … )" of it
 
     @property
     def text(self) -> str:
@@ -219,8 +227,9 @@ class _Word:
 
 class _Reader:
     def __init__(self, text: str, depth: int, out: _Out, in_substitution: bool = False,
-                 here: frozenset[str] = frozenset({""})):
+                 here: frozenset[str] = frozenset({""}), closed: dict[int, int] | None = None):
         self.s = text
+        self.closed = {} if closed is None else closed      # where each $( … ) read so far starts and ends
         self.i = 0
         self.depth = depth
         self._check_depth()
@@ -267,9 +276,12 @@ class _Reader:
             self.peeked = self._token()
         return self.peeked
 
-    def take(self):
+    def take(self, setting: bool = False):
+        """`setting`: it is one before a command, the one place where bash leaves a word's braces alone for sure."""
         token = self.peek()
         self.peeked = None
+        if token[0] == "word" and token[1].braces_expand and not setting:
+            self.out.braces_expand = True
         return token
 
     def _skip_newlines(self) -> None:
@@ -366,7 +378,48 @@ class _Reader:
                 self.i += 1
         if w.chars == ["["]:
             w.globbed = False                        # the test builtin's name
+        w.braces_expand = w.braces_expand and self._braces_expand(start)
         return w
+
+    def _braces_expand(self, start: int) -> bool:
+        """Whether bash 3.2 expands braces in the word from `start`, which has a "$( … )". It does that before it looks at
+        what a quoted $( … ) holds: a quote in there ends the outer one to it, so in `"$(echo "{a,b}")"` the braces stand
+        in no quotes and the whole word runs twice. As bash's own scan of the word's text (braces.c)."""
+        s, i, end, quote = self.s, start, self.i, ""
+        first = s.find("{", start, end)
+        if first < 0:
+            return False
+        comma = s.find(",", first, end)
+        # For each level of braces still open, innermost last: -1 no brace there that counts, 0 one, 1 one and a comma or two
+        # dots after it. Two dots do when any comma stands before the closing brace, also one in quotes or in a $( … ).
+        opened = [-1]
+        while i < end:
+            c = s[i]
+            if quote != "'" and (c == "\\" or s.startswith("${", i)):
+                i += 2
+                continue
+            if quote:
+                quote = "" if c == quote else quote
+            elif c in "\"'`":
+                quote = c
+            elif s.startswith("$(", i):
+                if i not in self.closed:             # text to the shell that runs it, but not to this scan: unsure
+                    return True
+                i = self.closed[i]
+                continue
+            elif c == "{":
+                if _SEQUENCE.match(s, i, end):
+                    return True
+                opened.append(-1 if s[i - 1] in _BLANKS and s[i + 1:i + 2] in (*_BLANKS, "}") else 0)
+            elif (c == "," or s.startswith("..", i)) and opened[-1] >= 0:
+                opened[-1] = 1
+            elif c == "}":
+                if opened[-1] == 1 and 0 <= comma < i:
+                    return True
+                if len(opened) > 1:                  # the brace itself still waits for its comma
+                    opened[-2:] = [max(opened[-2:])]
+            i += 1
+        return False
 
     def _double_quoted(self, w: _Word) -> None:
         s, n = self.s, len(self.s)
@@ -390,6 +443,7 @@ class _Reader:
                     w.chars.append("\\")
                     self.i += 1
             elif c == "$":
+                w.braces_expand = w.braces_expand or s.startswith("$(", self.i)      # `_word` looks closer
                 self._dollar(w)
             elif c == "`":
                 raise _NotUnderstood("it uses backquotes")
@@ -409,11 +463,11 @@ class _Reader:
         if nxt == "[" or s.startswith("((", i + 1):
             raise _NotUnderstood("it uses shell arithmetic")
         if nxt == "(":
-            inner = _Reader(s, self.depth + 1, self.out, in_substitution=True, here=self.here)
+            inner = _Reader(s, self.depth + 1, self.out, in_substitution=True, here=self.here, closed=self.closed)
             inner.i = i + 2
             inner.list_until(closing=True, may_be_empty=True)
             inner.take()
-            end = inner.i
+            end = self.closed[i] = inner.i
         elif nxt == "{":
             m = _BRACED_PARAMETER.match(s, i + 1)
             if not m:
@@ -688,8 +742,9 @@ class _Reader:
                 continue
             if token[0] != "word":
                 break
-            word = self.take()[1]
-            if not words and word.assigns is not None:
+            setting = not words and token[1].assigns is not None
+            word = self.take(setting)[1]
+            if setting:
                 _check_assigned(word.assigns)
                 self._no_setting()
                 self.out.effects.append(None)
@@ -968,7 +1023,7 @@ def _unseen(c: str) -> bool:
     return c not in " \t\n" and unicodedata.category(c)[0] in "CZ"
 
 
-def _read_commands(text: str, out: _Out) -> PrefixReading:
+def _read_commands(text: str, out: _Out, past_braces: bool = False) -> PrefixReading:
     """Read once into shared observations, retaining commands on refusal only for additive rules."""
     if not isinstance(text, str):
         return PrefixReading(refused=True, why="it is not text")
@@ -985,6 +1040,9 @@ def _read_commands(text: str, out: _Out) -> PrefixReading:
         return PrefixReading(commands=tuple(out.commands), refused=True,
                              why="it nests commands deeper than Arslan reads", capped=True,
                              named_unreadable=out.named_unreadable)
+    if out.braces_expand and not past_braces:    # only now, so the rules still see every command of the text
+        return PrefixReading(commands=tuple(out.commands), refused=True, why="it uses brace expansion",
+                             carriers=frozenset(out.carriers), named_unreadable=out.named_unreadable)
     return PrefixReading(commands=tuple(out.commands), writes=tuple(zip((f for f, _ in out.writes), out.owners)),
                          carriers=frozenset(out.carriers), named_unreadable=out.named_unreadable)
 
@@ -1023,8 +1081,12 @@ def commands_by_name(text: str) -> tuple[tuple[str, ...], ...]:
 
 
 def read(text: str, *, fold_partial: bool = True,
-         fold_guard: Callable[[str, int], bool] | None = None) -> Reading:
+         fold_guard: Callable[[str, int], bool] | None = None, past_braces: bool = False) -> Reading:
     """Read commands and folders; a refusal never exposes partial observations.
+
+    past_braces: a text refused only for `_braces_expand` is read as if its braces stood as written. For what may only
+    add a rule or a name to the refusal (`terminal_policy._after_moves`, `run_later_targets`), never for what allows or
+    opens something: the words those braces make aren't known.
 
     With fold_partial=False, retain work-relative partial cancellations as written.
     Policy can supply fold_guard(prefix, effect_position) on a second reading to select
@@ -1032,7 +1094,7 @@ def read(text: str, *, fold_partial: bool = True,
     optional policy callback; the default reader remains filesystem-free.
     """
     out = _Out(fold_partial, fold_guard, track_folders=True)
-    prefix = _read_commands(text, out)
+    prefix = _read_commands(text, out, past_braces)
     if prefix.refused:
         return Reading(understood=False, why=prefix.why, capped=prefix.capped)
     # A background part can still be running when any later part of this text starts.

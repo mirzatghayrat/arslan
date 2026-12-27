@@ -1070,7 +1070,8 @@ def phrase(shell: str, why: str = "", *, lang: str = "en",
 
 def _run_later_fact(lang: str, shell: str, targets) -> list[str]:
     """HR-3 part 1: the card's one line for a write into a file that runs later: the file, else the git setting, else
-    (a line the reader understood) that it may; none for a line it doesn't understand, whose card says so already.
+    (a line the reader understood) that it may; for a line it doesn't understand only what that line names, since
+    its card says already that Arslan can't read it.
     The file or setting is named through `shown`, before it is cut to fit."""
     file = terminal_policy.run_later_file(targets)
     if file:

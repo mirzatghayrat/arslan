@@ -155,3 +155,17 @@ async def test_a_line_that_goes_there_asks_before_the_run_only_where_the_folder_
     assert len(asker.frames) == (0 if holds else 1)
     assert await _script(work, asker, site=UNDER) is not holds and await _script(work, asker, site=UNDER)
     assert len(asker.frames) == 1
+
+
+@pytest.mark.parametrize("holds", [True, False], ids=["a sign-in", "none"])
+async def test_a_sign_in_of_the_repository_git_is_sent_to_counts(execution_db, home, work, holds):  # noqa: F811
+    """The run's look goes through the folders below the work folder, so it finds the settings git reads there."""
+    if holds:
+        _write(work, "sub/.git/config", f'[remote "origin"]\n\turl = https://me:{PLAIN}@github.com/a/b\n')
+    asker = _Answers(YES)
+    async with _turn(CONV, asker=asker):
+        await net_policy.preflight("git -C sub fetch https://github.com/a/b.git", CONV, folder=work)
+    assert asker.frames == []                                               # it says where: after the run, as for any line
+    assert await _script(work, asker, site="github.com") is not holds
+    assert [("sub/.git/config" in card["detail"], card["target"]) for card in asker.frames] == (
+        [(True, f"network:github.com in {work}")] if holds else [])

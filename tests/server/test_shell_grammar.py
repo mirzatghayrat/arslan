@@ -244,6 +244,85 @@ def test_what_bash_32_reads_the_same_after_a_dollar_stays_understood(command):
 
 
 @pytest.mark.parametrize("command", [
+    pytest.param('touch "$(echo "{a,b}")"', id="a list"),
+    pytest.param('touch "$(echo "{1..3}")"', id="numbers"),
+    pytest.param('touch "$(echo "{a..c}")"', id="letters"),
+    pytest.param('touch "$(echo "{ -1 .. +3 }")"', id="numbers with signs and blanks"),
+    pytest.param('touch "$(echo x\'\'"{a,b}")"', id="after an empty quoted text"),
+    pytest.param('touch "$(echo "{a" c ",b}")"', id="in two quoted texts with a word between"),
+    pytest.param('touch "$(echo "{" "a," "}")"', id="in three quoted texts"),
+    pytest.param('touch "$(echo "{\\"a\\": 1, \\"b\\": 2}")"', id="JSON"),
+    pytest.param('touch "$(echo "{a} {b,c}")"', id="after a brace with no comma"),
+    pytest.param('touch "$(echo "{a}, b}")"', id="a comma after a first closing brace"),
+    pytest.param('touch "$(echo "{a,{b}}")"', id="a brace in a brace"),
+    pytest.param('touch "$(echo "{${x},b}")"', id="a parameter in it"),
+    pytest.param('touch "$(echo "$(ls) {a,b}")"', id="after a substitution of its own"),
+    pytest.param('touch "$(echo "{$(ls),b}")"', id="around a substitution of its own"),
+    pytest.param('touch "$(echo "{x..$(ls a,b)}")"', id="two dots, and a comma in a substitution of its own"),
+    pytest.param('touch "$(echo "{x..y" "," "z}")"', id="two dots, and a comma in a quoted text"),
+    pytest.param('touch "$(echo "it\'s \\\' {a,b}")"', id="after two apostrophes, one with a backslash"),
+    pytest.param('touch "$(echo "$(echo "{a,b}")")"', id="two levels down"),
+    pytest.param('touch "$(echo $(echo "{a,b}"))"', id="in an unquoted substitution in a quoted one"),
+    pytest.param('x="$(echo "$(echo "{a,b}")")"', id="two levels down in an assignment"),
+    pytest.param('touch x="$(echo "{a,b}")"', id="in an argument that looks like an assignment"),
+    pytest.param('export x="$(echo "{a,b}")"', id="in an export"),
+    pytest.param("touch \"$(echo '\"{a,b}\"')\"", id="in double quotes in single quotes"),
+    pytest.param('touch a"$(echo "{a,b}")"b', id="with text around the quotes"),
+    pytest.param('touch "$(ls)$(echo "{a,b}")"', id="in the second substitution"),
+    pytest.param('for i in "$(echo "{a,b}")"; do ls; done', id="in a for list"),
+    pytest.param('for i in x="$(echo "{a,b}")"; do ls; done', id="in a for list, like an assignment"),
+    pytest.param('ls > a "$(echo "{a,b}")"', id="after a redirection"),
+    pytest.param("bash -c 'touch \"$(echo \"{a,b}\")\"'", id="in a shell script"),
+    pytest.param("touch \"$(echo '\"$(' \"{a,b}\")\"", id="after a $( that is only text"),
+])
+def test_a_brace_bash_32_expands_inside_a_quoted_substitution_is_not_understood(command):
+    """bash 3.2 reads a quote inside a double-quoted $( … ) as the end of the outer one, so what stands in those is open to it."""
+    reading = shell_grammar.read(command)
+    assert not reading.understood and "brace expansion" in reading.why
+
+
+@pytest.mark.parametrize("command, last", [
+    pytest.param('curl -d "{\\"a\\": 1, \\"b\\": 2}" https://a.test', '{"a": 1, "b": 2}', id="JSON in no substitution"),
+    pytest.param('touch "$(ls)" "{a,b}"', "{a,b}", id="in a word of its own beside one"),
+    pytest.param('touch $(echo "{a,b}")', "{a,b}", id="in an unquoted substitution"),
+    pytest.param('touch ""$(echo "{a,b}")""', "{a,b}", id="in an unquoted substitution between quotes"),
+    pytest.param("touch \"$(echo '{a,b}')\"", "{a,b}", id="in single quotes"),
+    pytest.param("touch \"$(echo '{\"a\": 1, \"b\": 2}')\"", '{"a": 1, "b": 2}', id="JSON in single quotes"),
+    pytest.param("touch \"$(echo '{print $1\",\"$2}')\"", '{print $1","$2}', id="an awk program"),
+    pytest.param('x="$(echo "{a,b}")"', "{a,b}", id="in an assignment"),
+    pytest.param('x="$(echo "{a,b}")" ls', "{a,b}", id="in an assignment before a command"),
+    pytest.param('touch "$(echo "{a}")"', "{a}", id="with no comma"),
+    pytest.param('touch "$(echo "[{\\"a\\": 1}, {\\"b\\": 2}]")"', '[{"a": 1}, {"b": 2}]', id="a JSON list of short objects"),
+    pytest.param('touch "$(echo "stash@{0} HEAD@{1}..HEAD@{2}")"', "stash@{0} HEAD@{1}..HEAD@{2}", id="names of git's"),
+    pytest.param('touch "$(echo "\\{a,b}")"', "\\{a,b}", id="an escaped brace"),
+    pytest.param('touch "$(echo "{a\\,b}")"', "{a\\,b}", id="an escaped comma"),
+    pytest.param('touch "$(echo "{a,b\\}")"', "{a,b\\}", id="an escaped closing brace"),
+    pytest.param('touch "$(echo "${x},${y}")"', "${x},${y}", id="parameters"),
+    pytest.param('touch "$(echo "${x},}")"', "${x},}", id="a parameter, a comma and a closing brace"),
+    pytest.param('touch "$(echo "{$(printf a,b)}")"', "{$(printf a,b)}", id="a comma in a substitution of its own"),
+    pytest.param('touch "$(echo "it\'s {a,b}")"', "it's {a,b}", id="after an apostrophe"),
+    pytest.param('touch "$(echo "x { a, b }")"', "x { a, b }", id="a brace between blanks"),
+    pytest.param('touch "$(echo "{aa..b}")"', "{aa..b}", id="two dots between words"),
+    pytest.param('touch "$(echo "{aa..b},")"', "{aa..b},", id="two dots between words and a comma after it"),
+    pytest.param("touch \"$(echo '\"`{a,b}`\"')\"", '"`{a,b}`"', id="between backquotes in single quotes"),
+])
+def test_a_brace_bash_32_leaves_alone_stays_understood(command, last):
+    reading = shell_grammar.read(command)
+    assert reading.understood, reading.why
+    assert last in [words[-1] for words in reading.commands] + [words[1] for words in reading.commands if words[1:]] + [
+        words[2] for words in reading.commands if words[2:]]
+
+
+@pytest.mark.parametrize("command", [
+    'touch "$(echo "{a,b}")"; git push', 'git push "$(echo "{a,b}")"', 'echo "$(echo "{a,b}")" && \'rm\' -rf /'])
+def test_commands_beside_such_a_brace_are_still_shown_to_the_rules(command):
+    """The rules see every command of the line as before; only the reading as a whole is refused."""
+    prefix = shell_grammar.read_prefix(command)
+    assert prefix.refused and ("echo", "{a,b}") in prefix.commands
+    assert any(words[:2] in (("git", "push"), ("rm", "-rf")) for words in prefix.commands)
+
+
+@pytest.mark.parametrize("command", [
     pytest.param("touch ~+", id="at a word's start"), pytest.param("touch ~+/a", id="before a slash"),
     pytest.param("touch ~-", id="with a minus"), pytest.param("touch ~0", id="with a number"),
     pytest.param("touch ~-1", id="with a minus and a number"), pytest.param("touch a=~+", id="after an equals sign"),
@@ -968,6 +1047,9 @@ HOSTILE = {
     "wrappers": lambda size: "env " * (size // 4) + "ls",
     "words under wrappers": lambda size: "env " * shell_grammar.MAX_DEPTH + "ls " + "a " * (size // 2),
     "words": lambda size: "ls " + "a " * (size // 2),
+    "braces in a quoted substitution": lambda size: 'ls "$(ls "' + "{a}" * (size // 3) + '")"',
+    "braces that open in quoted substitutions": lambda size: 'ls "$(ls ' * 6 + '"' + "{" * (size // 2) + '"' + ')"' * 6,
+    "substitutions in a quoted one": lambda size: 'ls "$(ls "' + "$(x){" * (size // 5) + '")"',
     "one long word": lambda size: "a" * size,
     "one long argument": lambda size: "ls " + "a" * size,
     "quoted pieces in a word": lambda size: "ls " + "''" * (size // 2),

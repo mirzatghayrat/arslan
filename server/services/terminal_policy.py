@@ -1880,7 +1880,8 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
         return False, False
     # Parse without partial work-relative folds, then choose each candidate at assessment time.
     # No filesystem verdict is cached across assessments.
-    reading = shell_grammar.read(text, fold_partial=False)
+    # Past quoted braces too: the line is refused for them, and what is found here only adds to that.
+    reading = shell_grammar.read(text, fold_partial=False, past_braces=True)
     checked: dict[str, bool] = {}
     anchor_checked = False
     anchor = None
@@ -1911,7 +1912,7 @@ def _after_moves(text: str, cwd: str | os.PathLike[str] | None = None, *, outsid
         return real[0]
 
     if reading.understood:
-        reading = shell_grammar.read(text, fold_partial=False, fold_guard=guard)
+        reading = shell_grammar.read(text, fold_partial=False, fold_guard=guard, past_braces=True)
         if not reading.understood:
             # Vetoed complete returns can grow the folder union past its cap.
             # Losing that extent must not discard all path evidence toward run.
@@ -2710,7 +2711,7 @@ def run_later_targets(command: str) -> list[str]:
         return []
     if len(text) > MAX_COMMAND_CHARS:
         return [RUN_LATER_UNKNOWN]
-    reading = shell_grammar.read(text)
+    reading = shell_grammar.read(text, past_braces=True)    # what it names there is named, and the line is unknown still
     carriers = _parsed(text).carriers                       # the same pass: its commands are read's, in order
     if not reading.understood or len(_parsed(text).commands) != len(reading.commands):
         return [RUN_LATER_UNKNOWN]
@@ -2720,6 +2721,8 @@ def run_later_targets(command: str) -> list[str]:
     for index, (words, folders) in enumerate(zip(reading.commands, reading.folders)):
         if index not in carriers:                           # a wrapper's words are its command's, read there
             found += _command_targets(words, folders)
+    if _parsed(text).refused:                               # for its quoted braces: the words they make aren't known
+        found.append(RUN_LATER_UNKNOWN)
     return list(dict.fromkeys(found))
 
 
