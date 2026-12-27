@@ -713,6 +713,8 @@ class ScheduledTaskOut(BaseModel):
     consecutive_failures: int = 0
     paused_reason: str | None = None  # non-null ONLY on auto-pause (manual pause: None)
     created_at: datetime | None = None
+    # the list only: the conversation its runs wrote into was deleted, so there is nothing to open
+    conversation_deleted: bool = False
     # outcome of the latest scheduled_task_run; None = no runs yet OR in flight
     last_outcome: str | None = None
 

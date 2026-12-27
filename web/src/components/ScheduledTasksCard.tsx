@@ -118,10 +118,10 @@ function reasonText(reason: string | null, t: (key: string) => string): string |
 /** A task that writes into a conversation of its own (scheduler.own_conversation): the form leaves the field empty. */
 const ownConversation = (id: string | null | undefined) => !id || id.startsWith("scheduled-");
 
-/** A run has ended, so its conversation has something to read; a run that was skipped wrote nothing. The conversation of a
- *  task that paused because it was deleted is gone. */
+/** A run has ended, so its conversation has something to read; a run that was skipped wrote nothing. A deleted conversation
+ *  is gone, also where a task paused for that reason. */
 const hasAnswer = (task: ScheduledTaskDto) =>
-  (task.last_outcome === "ok" || task.last_outcome === "error") && task.paused_reason !== "conversation_deleted";
+  (task.last_outcome === "ok" || task.last_outcome === "error") && task.paused_reason !== "conversation_deleted" && !task.conversation_deleted;
 
 // ── outcome badge ──────────────────────────────────────────────────────────────
 function OutcomeBadge({ task }: { task: ScheduledTaskDto }) {

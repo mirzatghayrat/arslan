@@ -52,6 +52,13 @@ export default function ScheduledPage({ attention, waitingTasks, onOpenConversat
     api.markScheduledTaskSeen(taskId).then(announceProactiveChange, () => { /* the next open tries again */ });
   };
 
+  // Its conversation says how the run went, but not what it could not do or its reminders: those are only under the row.
+  const openConversation = (task: ScheduledTaskDto) => {
+    const { away = 0, problems = [] } = attention.tasks[task.id] ?? {};
+    if (!away && !problems.length) markSeen(task.id);
+    onOpenConversation(scheduledConversation(task), false);
+  };
+
   async function checkNow() {
     setChecking(true); setNotice(null);
     try {
@@ -75,7 +82,7 @@ export default function ScheduledPage({ attention, waitingTasks, onOpenConversat
       {notice && <Notice tone={notice.kind === "error" ? "error" : "info"}
         action={notice.needsModel && onOpenModelSettings ? <button className="text-[13px] underline" onClick={onOpenModelSettings}>{t("proactive.item.errors.openModels")}</button> : undefined}>
         {notice.text}</Notice>}
-      <ScheduledTasksCard onOpenRun={openRun} onOpenConversation={(task) => onOpenConversation(scheduledConversation(task), false)}
+      <ScheduledTasksCard onOpenRun={openRun} onOpenConversation={openConversation}
         attention={needsLook} onOpen={markSeen} focus={focus} details={(task) => <div className="mt-3 space-y-3">
         {(attention.tasks[task.id]?.problems ?? []).map(reminder)}
         <NotDoneList conversationId={scheduledConversation(task)} hours={AWAY_HOURS} unattended title={t("scheduledPage.awayTitle")} />

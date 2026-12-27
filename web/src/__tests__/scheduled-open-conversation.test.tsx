@@ -17,6 +17,7 @@ vi.mock("../api/proactive", () => ({
 import { api } from "../api/client";
 import type { ScheduledTaskDto } from "../api/client.types";
 import ScheduledPage from "../components/scheduled/ScheduledPage";
+import type { ScheduledAttention } from "../hooks/useScheduledAttention";
 
 const task = (id: number, more: Partial<ScheduledTaskDto> = {}): ScheduledTaskDto => ({
   id, name: `task ${id}`, prompt: "p", spawn_id: null, spawn_name: null, conversation_id: `scheduled-${id}a`,
@@ -26,10 +27,10 @@ const task = (id: number, more: Partial<ScheduledTaskDto> = {}): ScheduledTaskDt
 const once = { schedule_kind: "once", interval_s: null, enabled: false, once_state: "finished", run_at: "2031-03-04T09:30:00" } as const;
 const none = { tasks: {}, changes: {}, changeRows: {}, any: false, reload: async () => {} };
 
-async function page(tasks: ScheduledTaskDto[]) {
+async function page(tasks: ScheduledTaskDto[], attention: ScheduledAttention = none) {
   vi.mocked(api.listScheduledTasks).mockResolvedValue(tasks);
   const open = vi.fn();
-  render(<ScheduledPage attention={none} waitingTasks={[]} onOpenConversation={open} />);
+  render(<ScheduledPage attention={attention} waitingTasks={[]} onOpenConversation={open} />);
   await act(async () => {});
   return open;
 }
@@ -49,7 +50,18 @@ it("a task that has run opens the conversation it wrote into, in one press: fini
 
 it("nothing to open: not run yet, running, only skipped, or its conversation was deleted", async () => {
   await page([task(1), task(2, { ...once, once_state: "running" }), task(3, { last_outcome: "skipped_overlap" }),
-    task(4, { enabled: false, last_outcome: "error", paused_reason: "conversation_deleted" })]);
-  expect(screen.getAllByTestId("sched-row")).toHaveLength(4);
+    task(4, { enabled: false, last_outcome: "error", paused_reason: "conversation_deleted" }),
+    task(5, { ...once, last_outcome: "ok", conversation_deleted: true })]);
+  expect(screen.getAllByTestId("sched-row")).toHaveLength(5);
   expect(document.querySelector("[data-testid^=sched-conversation]")).toBeNull();
+});
+
+it("opening the conversation is seeing the task, unless its row still holds what the conversation doesn't say", async () => {
+  vi.mocked(api.markScheduledTaskSeen).mockClear();
+  const held = { failing: false, problems: [], away: 1 };
+  await page([task(1, { ...once, last_outcome: "error" }), task(2, { ...once, last_outcome: "error" })], { ...none, tasks: { 2: held } });
+  fireEvent.click(screen.getByTestId("sched-conversation-2"));
+  expect(api.markScheduledTaskSeen).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId("sched-conversation-1"));
+  expect(vi.mocked(api.markScheduledTaskSeen).mock.calls).toEqual([[1]]);
 });

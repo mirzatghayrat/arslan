@@ -375,6 +375,8 @@ export interface ScheduledTaskDto extends ScheduleParts {
   /** Non-null ONLY on the 3-fail auto-pause (manual pause leaves it null). */
   paused_reason: string | null;
   created_at: string | null;
+  /** The list only: the conversation its runs wrote into was deleted, so there is nothing to open. */
+  conversation_deleted?: boolean;
   /** Latest run outcome ("ok"|"error"|"skipped_overlap"); null = no runs yet OR in flight. */
   last_outcome: string | null;
 }

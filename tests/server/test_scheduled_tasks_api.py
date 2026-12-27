@@ -481,3 +481,14 @@ async def test_runs_history_newest_first_limit_50(client):
     assert newest["outcome"] == "ok"
     assert newest["started_at"] is not None
     assert newest["finished_at"] is not None
+
+
+async def test_the_list_says_when_a_tasks_conversation_was_deleted(client):
+    """The Scheduled page offers no way into a conversation that is gone; a new task that never ran has none yet."""
+    from server.services import sub_sessions
+    kept, gone, old, new = [await _seed_task(conversation_id=cid) for cid in ("scheduled-k", "scheduled-g", None, "scheduled-n")]
+    async with db_session.AsyncSessionLocal() as db:
+        await sub_sessions.tombstone(db, ["scheduled-g", f"scheduled-{old}", "another"])
+        await db.commit()
+    rows = (await client.get("/api/v1/scheduled-tasks", headers=AUTH)).json()
+    assert {row["id"]: row["conversation_deleted"] for row in rows} == {kept: False, gone: True, old: True, new: False}
