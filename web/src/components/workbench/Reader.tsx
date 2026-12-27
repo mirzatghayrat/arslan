@@ -21,7 +21,7 @@ type Loaded =
   | { kind: "html"; html: string }
   | { kind: "none" };
 
-function errorKey(cause: unknown): string {
+export function errorKey(cause: unknown): string {
   const code = (cause as { detail?: { code?: string } })?.detail?.code;
   return code === "outside" ? "workbench.outside" : code === "hidden" ? "workbench.hidden"
     : code === "missing" ? "workbench.missing" : code === "too_big" ? "workbench.tooBig" : "workbench.failed";

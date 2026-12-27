@@ -36,7 +36,7 @@ export default function HomePage({ conversationId, files, ready, changes, home, 
         <DotMark mark="wait" size={54} className="text-foreground" />{t("panelHome.empty")}</div>}
       {made.length > 0 && <section data-testid="overview-deliverables">
         <Heading title={t("panelHome.made")} note={made.length}>{made.length > FILES_SHOWN && all(onAllFiles, "home-all-files")}</Heading>
-        <FileGrid files={made.slice(0, FILES_SHOWN)} testId="conv-files" /></section>}
+        <FileGrid files={made.slice(0, FILES_SHOWN)} among={made} testId="conv-files" /></section>}
       {turns.length > 0 && <section data-testid="overview-changes" className={made.length > 0 ? "mt-6" : ""}>
         <Heading title={t("panelHome.changed")} note={t("panelHome.turns", { count: turns.length })}>
           {(turns.length > TURNS_SHOWN || branch) && all(() => onAllChanges({ part: "mine" }), "home-all-changes")}</Heading>

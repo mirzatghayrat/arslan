@@ -8,9 +8,9 @@ import { useProgressList, useProgressRun, type ProgressListView } from "../hooks
 import type { WaitingView } from "../hooks/useWaiting";
 import { openSection } from "../lib/sections";
 import { useActivityStore } from "../stores/activityStore";
-import { useWorkbench } from "../stores/workbenchStore";
 import HandsTraceCard from "./HandsTraceCard";
 import JudgmentsCard from "./JudgmentsCard";
+import { isLook, openFile as openAnyFile } from "./look/look";
 import ProgressList, { type Only } from "./progress/ProgressList";
 import ProgressRun from "./progress/ProgressRun";
 import { Waits } from "./progress/parts";
@@ -42,8 +42,9 @@ export default function ActivityView(props: Props) {
   const run = useProgressRun(picked);
   const openConversation = useCallback((id: string) => onOpenConversation?.(id), [onOpenConversation]);
   const openFile = (conversationId: string, file: StoredArtifact) => {
-    useWorkbench.getState().openReader({ kind: "artifact", file });
-    openConversation(conversationId);
+    const source = { kind: "artifact" as const, file };
+    openAnyFile(source);
+    if (!isLook(source)) openConversation(conversationId);      // a picture is shown here, over the page
   };
   // The list comes back where it was left, with the keyboard on the task that was open; a task opens at its top.
   const last = useRef<number | null>(null);

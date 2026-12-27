@@ -1,6 +1,6 @@
 /** The pictures the user pasted show in their own message: a thumbnail for each picture line Arslan saved (its id comes
  *  only with the history row's `pasted`, never from the text), the name as before for one it did not save, and a click opens the
- *  picture in the reader. The text the server stores and the model reads is not touched here. Synthetic pictures. */
+ *  picture large, over the window. The text the server stores and the model reads is not touched here. Synthetic pictures. */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,6 +16,7 @@ import i18n from "../i18n";
 import { toUiMessages } from "../api/adapters";
 import OrchestratorChat from "../components/OrchestratorChat";
 import { pastedPictures } from "../components/PastedPictures";
+import { useLook } from "../components/look/look";
 import Reader from "../components/workbench/Reader";
 import { initialArslanState, useArslanStore } from "../stores/arslanStore";
 import { useWorkbench } from "../stores/workbenchStore";
@@ -59,11 +60,11 @@ describe("pictures the user pasted, in their message", () => {
     expect(screen.queryByText(/\[图片:shot\.png\]/)).toBeNull();
   });
 
-  it("opens the picture in the reader on a click", async () => {
+  it("opens the picture large on a click, not in the panel", async () => {
     bubble([row("[图片:shot.png]", [{ name: "shot.png", id: ID }])]);
     fireEvent.click(await screen.findByTestId("pasted-picture"));
-    expect(useWorkbench.getState().reader).toEqual({ kind: "pasted", id: ID, name: "shot.png" });
-    expect(useWorkbench.getState().open).toBe(true);
+    expect(useLook.getState()).toMatchObject({ list: [{ kind: "pasted", id: ID, name: "shot.png" }], at: 0 });
+    expect(useWorkbench.getState()).toMatchObject({ open: false, reader: null });
     cleanup();
     render(<Reader source={{ kind: "pasted", id: ID, name: "shot.png" }} />);
     await waitFor(() => expect(screen.getByTestId("reader")).toHaveAttribute("data-kind", "image"));

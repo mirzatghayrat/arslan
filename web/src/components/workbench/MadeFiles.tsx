@@ -2,8 +2,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ConversationFile } from "../../api/files";
 import { baseName, kindOf, type FileKind } from "../../lib/fileKinds";
-import { useWorkbench } from "../../stores/workbenchStore";
 import { isolate } from "../CapabilitySwitches";
+import { openFile, within } from "../look/look";
 import FileIcon from "./FileIcon";
 import { Choice, FindBox, NoneFound } from "./find";
 import { byDay, shortWhen } from "./when";
@@ -16,12 +16,11 @@ export function newestFirst(files: ConversationFile[]): ConversationFile[] {
 }
 
 /** The files as icons with their names, four in a row, eight where the panel is wide. */
-export function FileGrid({ files, dayed, testId }: { files: ConversationFile[]; dayed?: boolean; testId?: string }) {
+export function FileGrid({ files, among = files, dayed, testId }: { files: ConversationFile[]; /** The whole list it is a part of. */ among?: ConversationFile[]; dayed?: boolean; testId?: string }) {
   const { i18n } = useTranslation();
-  const openReader = useWorkbench((s) => s.openReader);
   return <div className="@container"><ul className="-mx-2 grid grid-cols-4 gap-x-0.5 gap-y-1 @min-[600px]:grid-cols-8" data-testid={testId}>{files.map((file) => {
     const name = baseName(file.title);
-    return <li key={`${file.run_id}-${file.filename}`} className="min-w-0"><button type="button" title={isolate(name)} onClick={() => openReader({ kind: "artifact", file })}
+    return <li key={`${file.run_id}-${file.filename}`} className="min-w-0"><button type="button" title={isolate(name)} onClick={(e) => openFile(...within(file, among), e.currentTarget)}
       className="flex w-full flex-col items-center gap-1.5 rounded-[10px] px-1 pb-2 pt-2.5 transition-colors hover:bg-foreground/[0.04]">
       <FileIcon name={name} size={34} />
       <span className="w-full truncate text-center text-[12px]" data-testid="made-name">{isolate(name)}</span>
@@ -50,7 +49,7 @@ export function AllFiles({ files }: { files: ConversationFile[] }) {
     <div className="min-h-0 flex-1 overflow-y-auto px-[18px] pb-7">
       {found.length === 0 && <NoneFound />}
       {byDay(found, (f) => f.created_at, i18n.language).map(({ day, items }) => <section key={day}>
-        <h3 className="sticky top-0 z-10 bg-background pb-1 pt-2.5 text-[12px] text-muted-foreground">{day}</h3><FileGrid files={items} dayed /></section>)}
+        <h3 className="sticky top-0 z-10 bg-background pb-1 pt-2.5 text-[12px] text-muted-foreground">{day}</h3><FileGrid files={items} among={found} dayed /></section>)}
     </div>
   </div>;
 }
