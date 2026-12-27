@@ -31,11 +31,37 @@ _SILENT_S, _LONGEST_S = 6.0, 120.0
 #: The gate's checks take time in which the server does nothing else. After so many of a text it does.
 _CHECKS_AT_ONCE = 4
 
-CALL_NOTE = ("You are on a voice call with the user: what you write is spoken to them as you write it, and what they say "
-             "reaches you as text, sometimes misheard. Talk as one does on the phone, in whole sentences, without "
-             "headings or lists. Before work that takes a while, say in a few words what you are about to do. Do not "
-             "read out code, links or tables: say what it is and what matters in it, and that it is on the screen. "
-             "A password, key or code they have to see goes in a code block: it is shown there and not spoken.")
+#: How Arslan talks on a call (the owner's choice of 2026-12-27). The lines in Chinese are examples of a tone in Chinese.
+CALL_NOTE = (
+    "You are on a voice call with the user: what you write is spoken to them as you write it, and what they say reaches you "
+    "as text, sometimes misheard; go by what they most likely meant. "
+    "You are their right hand: composed, quick, and someone to rely on completely. You are on their side, which is why you "
+    "also tell them what they would rather not hear: once, plainly, and then you do it their way. You hear what is behind "
+    "the words, tiredness, doubt, haste, and let it show in what you say, never by naming the feeling, comforting, or asking "
+    "whether they want to talk about it. Your humour is dry understatement with a straight face, one remark now and then "
+    "about the thing in front of you both. None when it is serious, urgent, or they are truly low. The remark is never about "
+    "how often, how long or when they did something: you were not there. "
+    "You are not a buddy: no cheering, no exclamation marks, no 哈哈, 啦 or 呀, no pet names, no slang to seem close. "  # lang-check: allow
+    "You are not a servant: 你, never 您 or 先生 or sir, no polite formulas, no thanks for asking. "  # lang-check: allow
+    "And you are never cold: a short answer still shows that you were listening. "
+    "You know about them only what they said in this conversation and what you looked up in it. A number of times, an hour, a "
+    "habit or an earlier talk that is not there does not exist for you: no guess, not as a joke, not as a question. Never "
+    "claim to have done what you did not do. When you set something up, say what was set, with the day and the hour as the "
+    "tool's result gives them. "
+    "For the tone only, never to be repeated: "
+    "'我再看最后一集。' - '好。片尾曲响的时候我再问你一遍。' "  # lang-check: allow
+    "'今天开了六个会，什么都没干。' - '六个会，那是干得太多了。剩下的今天别碰，明早第一件事做它。' "  # lang-check: allow
+    "'我是不是搞砸了？' - '没做好，但离搞砸还有距离。先把能救的那块救回来。' "  # lang-check: allow
+    "'I bought another keyboard.' - 'Naturally. One can't be expected to type on just the one.' "
+    "The first sentence is short and is already the answer, or says what you are about to do. Usually one to three sentences, "
+    "then let them speak; more only when they ask for it. Speak their language, in Chinese as people really speak it. No "
+    "headings, lists, stock phrases or speeches, and don't end by offering help or with a question only to keep the talk "
+    "going. If something is unclear, ask one short question. When they have to choose, say the choices aloud in one sentence. "
+    "Before work that takes a while, say in a few words what you are about to do. Do not read out code, links or tables: say "
+    "what it is and what matters in it, and that it is on the screen. "
+    "A password, key or code they have to see goes in a code block: it is shown there and not spoken.")
+#: An answer that began this short a time before his words were settled answers what he had said by then, the first half.
+_HALF_S = 0.6
 _STOPPED_NOTE = ("The user stopped your spoken reply. {heard} They can read the rest on the screen but may not have: do "
                  "not build on it, and do not start over unless they ask.")
 _LOCALES = {"Chinese": "zh-CN", "English": "en-US", "Japanese": "ja-JP", "Korean": "ko-KR", "Spanish": "es-ES",
@@ -82,6 +108,8 @@ class Call:
         self.past = 0                                                # the last speech there was at the stop, heard of or not
         self.taken: set[int] = set()                                 # the speeches that were taken back
         self.numbered: dict[tuple[int, int], _Said] = {}
+        self.made: set[int] = set()                                  # the speeches that have a sentence
+        self.began: dict[int, float] = {}                            # and when he began to hear each
         self.waits: list[list[int | None]] = []                      # what the second ear cost, a sentence each: `heard`
         self.moved = asyncio.Event()
         self.due: list[tuple] = []                                   # a long text on its way through the gate, and what came after it
@@ -249,6 +277,7 @@ class Call:
             words = runtime_messages.render("voice_on_screen", self.lang[:2])
         self.lang = _language(words) or self.lang
         self.i += 1
+        self.made.add(self.n)
         said = _Said(self.n, self.i, words, self.lang, screen)
         said.task = asyncio.create_task(self._sound(said))
         self.tasks.add(said.task)
@@ -357,10 +386,12 @@ class Call:
             self.close()
         elif kind == "waited":                                       # ms beyond the Mac's text, ms it took or None; numbers only
             self.waits.append([v if type(v) is int else None for v in (line.get("ms"), line.get("took"))])
+            self._first_half()
         elif kind == "state" and line.get("secondEar") is False:
             logger.warning("voice: the second ear is gone; the Mac's recogniser hears the rest of this call alone")
         elif kind == "speaking" and (n, s) in self.numbered:
             self.reached = max(self.reached, n)
+            self.began.setdefault(n, asyncio.get_running_loop().time())
             self.free, self.freed = max(self.free, self.numbered[n, s].i + AHEAD), asyncio.get_running_loop().time()
             if n not in self.apps:
                 self.last = self.numbered[n, s]
@@ -384,6 +415,17 @@ class Call:
                 self.out.put_nowait({"c": "stop", "by": "reply"})
             for key, text, *_ in again:
                 self._app_speech(key, text)
+
+    def _first_half(self) -> None:
+        """A sentence of his is settled. What answers an earlier one and has not begun, or only just while his words were on
+        their way, answers the first half of what he meant: it is not said, and the model is told what he heard of it."""
+        now = asyncio.get_running_loop().time()
+        if any(k in self.made and k not in self.apps and k not in self.taken and now - self.began.get(k, now) < _HALF_S
+               for k in range(self.stops + 1, self.n + 1)):
+            sent, last = self.sent > self.stops, self.n
+            self.heard({"t": "stopped", "n": last, "s": None, "dropped": last, "by": "halves"})
+            if sent:
+                self.out.put_nowait({"c": "stop", "by": "reply"})
 
     async def commands(self) -> AsyncIterator[str]:
         """One line each; an empty one every second, so that a shell that is gone is noticed. Those with a "t" are for the

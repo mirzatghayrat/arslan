@@ -110,6 +110,25 @@ NAME_LEFT_OUT = "name_left_out"
 NOTE_CAP = 4000
 
 
+def arguments_of(fn: dict) -> dict:
+    """A call's arguments as far as they can be read; {} for what cannot."""
+    raw = fn.get("arguments")
+    try:
+        args = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+async def fold(state: TurnState) -> str:
+    """This step's text that went out is working text (`_TurnText.fold_step`): what was shown of it."""
+    from server.orchestrator.turn_stream import _label_locale
+    from server.services import runtime_messages
+    shown = state.turn_text.step_text.strip()
+    locale = (_label_locale(shown) if shown else None) or await runtime_messages.selected_locale()
+    return state.turn_text.fold_step(runtime_messages.render("stream_working_notes", locale))
+
+
 async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: StepMode, reply: StepReply,
                     wrap_up: bool) -> dict | None:
     """The step's tool calls, each through its stages, then what follows the batch. Returns what the turn ends with
@@ -149,11 +168,7 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
     narration = agent_status.strip_echo((resp.content or "").strip())
     cap = NOTE_CAP
     if stream is not None and stream.released:
-        from server.orchestrator.turn_stream import _label_locale
-        from server.services import runtime_messages
-        shown = state.turn_text.step_text.strip()
-        locale = (_label_locale(shown) if shown else None) or await runtime_messages.selected_locale()
-        narration = state.turn_text.fold_step(runtime_messages.render("stream_working_notes", locale))
+        narration = await fold(state)
         cap = None      # #1128 review: whole, as main kept it in the reply (a 5,429-char answer kept only 4,000)
     elif steerable and request.steer_key is None:
         voice.before_work(conversation_id, narration)      # in a call it is spoken; what went out live already was
@@ -482,6 +497,8 @@ async def _choice_card(request: TurnRequest, state: TurnState, call: Call,
     name, args = call.name, call.args
     if name == "ask_user_choice" and "ask_user_choice" in state.wired_keys:
         clarify, err = _parse_clarify_args(args)
+        if request.steerable and request.steer_key is None and voice.on(request.conversation_id):   # the call began meanwhile
+            err = "The user is on a voice call and would not hear this card. Ask in one sentence, with the choices in it."
         if err is not None:
             result = _record_tool_result(
                 name, await _unrun_args(name, args), {"ok": False, "external": False, "error": err},

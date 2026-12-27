@@ -1337,3 +1337,24 @@ async def test_what_the_second_ear_cost_is_kept_with_the_conversation_as_numbers
 async def test_a_call_without_a_second_ear_keeps_nothing(phone, wdb):
     phone.call.heard({"t": "ended"})
     assert await _kept(wdb) == []
+
+
+@pytest.mark.parametrize("begun_ago, dropped", [(None, True), (0.2, True), (5.0, False)])
+async def test_an_answer_to_the_first_half_of_what_he_said_is_not_spoken(phone, begun_ago, dropped):
+    phone.turn()
+    phone.text("That is the answer to the first half.")
+    await phone.got()
+    if begun_ago is not None:
+        phone.call.heard({"t": "speaking", "n": 1, "s": 1})
+        phone.call.began[1] -= begun_ago
+    phone.call.heard({"t": "waited", "ms": 300, "took": 200})
+    assert (await phone.got() == ["stop"]) is dropped
+    assert ("stopped your spoken reply" in "".join(phone.call.step(1))) is dropped
+
+
+async def test_a_settled_sentence_of_his_stops_nothing_when_nothing_was_to_be_said(phone):
+    phone.turn()
+    phone.call.heard({"t": "waited", "ms": 300, "took": 200})
+    phone.text("This is the answer to all of it.")
+    phone.frame("stream_end")
+    assert [text for *_, text in await phone.got()][:1] == ["This is the answer to all of it."]

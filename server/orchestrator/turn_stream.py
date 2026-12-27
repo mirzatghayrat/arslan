@@ -14,6 +14,12 @@ from server.orchestrator.answer_guards import _DEFERRAL_MAX, _PROTOCOL_PATTERNS,
 # the simulated typing (_reveal_streamed) that used to pace it out. A step's text is held until it passes
 # _DEFERRAL_MAX (a short answer is judged whole, exactly as before), then shown as it arrives, except:
 _STREAM_HOLD = 64      # the tail kept back: longer than any text _PROTOCOL_PATTERNS need to decide
+#: On a call he waits to hear the first sentence: the window and the tail there. What is spoken passes the voice's own gate
+#: (server/services/voice/gate.py) after this, which decides a sentence only when it is whole.
+SPOKEN = (16, 12)
+#: What every text begins with that _PROTOCOL_PATTERNS and ECHO_TAGS look for: from one of these on, _STREAM_HOLD is kept back
+#: whatever the tail is, so a shorter one shows no part of a tool call either.
+_OPENS = re.compile(r"[<{|｜]")
 _JSON_HOLD = 1500      # a JSON object kept back until it closes (at most this long): its keys decide
 _JSON_START = re.compile(r'\{\s*"')
 #: Model names whose steps are shown only when complete (the guards bounce instead of correcting), as
@@ -194,8 +200,8 @@ class _StepStream:
     arrives, except a tool call written as text (_PROTOCOL_PATTERNS: never shown, and this step's stream
     stops there) and host bookkeeping (agent_status.ECHO_BLOCK: dropped)."""
 
-    def __init__(self, turn: _TurnText, window: int = _DEFERRAL_MAX):
-        self.turn, self.window = turn, window
+    def __init__(self, turn: _TurnText, window: int = _DEFERRAL_MAX, tail: int = _STREAM_HOLD):
+        self.turn, self.window, self.tail = turn, window, tail
         turn.begin_step()
         self.held = self.pending = ""
         self.released = self.stopped = False
@@ -254,7 +260,9 @@ class _StepStream:
             self.pending, self.stopped = "", True
             return
         if not final:
-            cut = min(cut, max(0, len(text) - _STREAM_HOLD))
+            cut = min(cut, max(0, len(text) - self.tail))
+            if opens := _OPENS.search(text, max(0, len(text) - _STREAM_HOLD)):
+                cut = min(cut, opens.start())
         self._show(text[:cut])
         self.pending = "" if final else text[cut:]
 

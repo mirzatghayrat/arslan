@@ -28,6 +28,10 @@ def _with_call(conversation_id: str | None, act: Callable):
         return None
 
 
+def on(conversation_id: str | None) -> bool:
+    return _of(conversation_id) is not None
+
+
 def turn_lines(conversation_id: str | None, run_id: int | None = None) -> list[str]:
     """For the conversation's own turn, as a request of it is put together: that this is a call, and what he stopped."""
     from server.services import execution_context

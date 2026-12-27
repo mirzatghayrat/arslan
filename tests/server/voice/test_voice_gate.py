@@ -634,3 +634,14 @@ def test_a_stretch_without_an_end_stays_on_the_screen_and_what_follows_is_spoken
         assert [said for at in range(0, len(text), size) for said in gate.feed(text[at:at + size])] == [ON_SCREEN]
         assert gate.feed("It is done.\n") == ["It is done."]
     assert Gate().feed("The build is ready. " * 290 + "\n") == ["The build is ready."] * 290       # long, and sentences
+
+
+@pytest.mark.parametrize("text, first", [
+    ("It is set for 03:30. The report is open.", "It is set for 03:30."),
+    ("It went up by 12%. The rest did not.", "It went up by 12%."),
+    ("Take No. 5 of them. The rest can wait.", "Take No. 5 of them."),
+    ("It is version 2. 5 of them are left.", "It is version 2. 5 of them are left."),
+])
+def test_a_sentence_can_end_in_a_figure(text, first):
+    gate = Gate()
+    assert (gate.feed(text) + gate.finish())[0] == first
