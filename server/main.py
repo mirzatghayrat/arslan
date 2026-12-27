@@ -772,8 +772,6 @@ def create_app() -> FastAPI:
 
     app.include_router(files_api.router, prefix="/api/v1")
 
-
-
     from server.api import scheduled_tasks as scheduled_tasks_api
 
     app.include_router(scheduled_tasks_api.router, prefix="/api/v1")

@@ -8,7 +8,7 @@
 - The tunnel judges a literal it chains by name with `net_pin`'s check, as `pinned_request` does (#1148).
 - A command Arslan reads that fell offline (Arslan's ports or the Mac's proxies unknown, or no proxy) is told so, as an
   unread one is; the flag that says so never reaches the model.
-- The browsers' TMPDIR are in their private launch folder; Playwright's socket folder stays
+- The browsers' TMPDIR is in their private launch folder; Playwright's socket folder stays
   short, in /tmp (Unix socket paths).
 """
 from __future__ import annotations
@@ -387,6 +387,7 @@ async def test_the_agent_browsers_settings_are_created_in_its_launch_folder(monk
     """#1154 review P3-7 (claim 2): never written through a name in its profile's folder."""
     from server.services import agent_browser, managed_browser
     launched, _, json = _stdio_fakes(monkeypatch, agent_browser)
+    monkeypatch.setenv("ARSLAN_SECRET_KEY", "made-up-for-this-test")
     monkeypatch.setattr(managed_browser, "status", lambda: {"ready": True})
     monkeypatch.setattr(managed_browser, "runtime_root", lambda: tmp_path)
     (tmp_path / ".ready.json").write_text(json.dumps({"browser": "/fake/pinned-browser"}))
@@ -402,6 +403,7 @@ async def test_the_agent_browsers_settings_are_created_in_its_launch_folder(monk
         settings = Path(args[args.index("--config") + 1])
         assert written == [settings] and settings.parent == Path(args[2]).parent
         assert "--sandbox" in args and "--no-sandbox" not in args      # Chromium's own sandbox stays on
+        assert "made-up-for-this-test" not in str(launched[0].env)      # nothing of the server's own environment
         assert json.loads(settings.read_text())["browser"]["contextOptions"]["acceptDownloads"] is False
     finally:
         await worker.close()
