@@ -29,22 +29,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.auth import require_auth
 from server.db import session as db_session
-from server.db.models import ScheduledTask, ScheduledTaskRun
+from server.db.models import ConversationContext, ScheduledTask, ScheduledTaskRun
 from server.schemas import (
     ScheduledTaskCreateIn,
     ScheduledTaskOut,
     ScheduledTaskRunOut,
     ScheduledTaskUpdateIn,
 )
-from server.services import scheduler
+from server.services import scheduler, sub_sessions
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
 RUNS_LIMIT = 50
 
 
-def _task_out(task: ScheduledTask, latest: ScheduledTaskRun | None) -> ScheduledTaskOut:
-    """`latest`: its newest run."""
+def _task_out(task: ScheduledTask, latest: ScheduledTaskRun | None, *, gone: bool = False) -> ScheduledTaskOut:
+    """`latest`: its newest run. `gone`: its conversation was deleted."""
     outcome = latest.outcome if latest else None
     days, at = (task.cron and scheduler.simple_cron(task.cron)) or (None, None)
     state = scheduler.once_state(task, outcome)
@@ -59,7 +59,7 @@ def _task_out(task: ScheduledTask, latest: ScheduledTaskRun | None) -> Scheduled
         next_due_at=task.next_due_at,
         consecutive_failures=task.consecutive_failures or 0,
         paused_reason=task.paused_reason, created_at=task.created_at,
-        last_outcome=outcome,
+        conversation_deleted=gone, last_outcome=outcome,
     )
 
 
@@ -155,7 +155,10 @@ async def list_scheduled_tasks() -> list[ScheduledTaskOut]:
     async with db_session.AsyncSessionLocal() as db:
         tasks = (await db.scalars(select(ScheduledTask).order_by(ScheduledTask.id))).all()
         latest = await scheduler.latest_runs(db)
-    return [_task_out(task, latest.get(task.id)) for task in tasks]
+        ids = {task.id: task.conversation_id or f"scheduled-{task.id}" for task in tasks}
+        gone = set(await db.scalars(sub_sessions.tombstones().where(ConversationContext.id.in_(ids.values()))))
+    return [_task_out(task, latest.get(task.id), gone=ids[task.id] in gone or sub_sessions.deleted(ids[task.id]))
+            for task in tasks]
 
 
 # ── create / update / delete ─────────────────────────────────────────────────────────

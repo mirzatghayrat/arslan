@@ -2298,6 +2298,7 @@ input:focus-visible + .scope-pick { outline: 2px solid var(--foreground); outlin
 .sched-table__actions {
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
   gap: 10px;
 }
 .sched-table__confirm {

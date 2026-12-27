@@ -118,6 +118,11 @@ function reasonText(reason: string | null, t: (key: string) => string): string |
 /** A task that writes into a conversation of its own (scheduler.own_conversation): the form leaves the field empty. */
 const ownConversation = (id: string | null | undefined) => !id || id.startsWith("scheduled-");
 
+/** A run has ended, so its conversation has something to read; a run that was skipped wrote nothing. A deleted conversation
+ *  is gone, also where a task paused for that reason. */
+const hasAnswer = (task: ScheduledTaskDto) =>
+  (task.last_outcome === "ok" || task.last_outcome === "error") && task.paused_reason !== "conversation_deleted" && !task.conversation_deleted;
+
 // ── outcome badge ──────────────────────────────────────────────────────────────
 function OutcomeBadge({ task }: { task: ScheduledTaskDto }) {
   const { t } = useTranslation();
@@ -370,6 +375,8 @@ interface Props {
   attention?: (task: ScheduledTaskDto) => "failing" | "look" | null;
   /** INB3: shown under the task's runs when its row is open: its problem and what it could not do while you were away. */
   details?: (task: ScheduledTaskDto) => ReactNode;
+  /** Open the conversation the task's runs write into: beside how the last run went, once there is one to read. */
+  onOpenConversation?: (task: ScheduledTaskDto) => void;
   /** INB5b-3: a task's row was opened (not closed). */
   onOpen?: (taskId: number) => void;
   /** SUB5a: open this task's row and bring it into view, once per `n` (a clicked notification). A task the list doesn't
@@ -377,7 +384,7 @@ interface Props {
   focus?: { taskId: number; n: number } | null;
 }
 
-export default function ScheduledTasksCard({ onOpenRun, attention, details, onOpen, focus }: Props) {
+export default function ScheduledTasksCard({ onOpenRun, onOpenConversation, attention, details, onOpen, focus }: Props) {
   const { t, i18n } = useTranslation();
   const [tasks, setTasks] = useState<ScheduledTaskDto[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -590,7 +597,17 @@ export default function ScheduledTasksCard({ onOpenRun, attention, details, onOp
                     {task.ran_late && <span className="sched-late" data-testid={`sched-late-${task.id}`}>
                       {t("scheduledOnce.late", { when: fmtWhen(task.last_fired_at, i18n?.resolvedLanguage) })}</span>}
                   </td>
-                  <td><OutcomeBadge task={task} /></td>
+                  <td>
+                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 [&>*]:whitespace-nowrap">
+                      <OutcomeBadge task={task} />
+                      {onOpenConversation && hasAnswer(task) && (
+                        <button type="button" className="text-[12px] text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground transition-colors"
+                          data-testid={`sched-conversation-${task.id}`} onClick={() => onOpenConversation(task)}>
+                          {t("remembered.open")}
+                        </button>
+                      )}
+                    </span>
+                  </td>
                   <td className="usage-card__num">{fmtNextDue(task)}</td>
                   <td>
                     {(
