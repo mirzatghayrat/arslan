@@ -142,6 +142,10 @@ export default function RunCommandCard({ callId, pretty, remoteHost, fingerprint
     ...(background && !step ? [{ icon: lineIcon(Terminal), text: <span data-testid="runcmd-background">{t("jobs.askingBadge")}</span> }] : []),
     ...(sandbox ? [{ icon: lineIcon(ShieldAlert), text: <span data-testid="runcmd-sandbox-note">
       {t("runcmd.sandboxOutsideNote")}</span> }] : []),
+    // What the server says of the command and the command itself doesn't show: where a push goes and which CI files it changes, what a
+    // click opens, which secret is set. On a card that can't be taken back they are in its lists.
+    ...(step && !irreversible ? rest.filter((line) => /\s/.test(line) || !pretty.includes(line)).map((line) => ({ icon: lineIcon(Globe2),
+      text: <span data-testid="runcmd-says" className="[overflow-wrap:anywhere]"><Escaped text={line} /></span> })) : []),
     ...(isRemote && !step ? [{ icon: lineIcon(Globe2), text: <span data-testid="runcmd-remote-note">{t("runcmd.remoteWarning")}</span> }] : []),
   ];
   return (
