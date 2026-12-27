@@ -102,6 +102,38 @@ describe("the picture, large", () => {
     expect(yes).not.toHaveBeenCalled();
   });
 
+  it("a card that comes while it is open waits behind it, is answered by no key, and is there when it closes", async () => {
+    const no = vi.fn(), yes = vi.fn();
+    const card = <AskCard who="Arslan" title="Delete 2 files?" onAllow={yes} onDecline={no} />;
+    const view = render(<LookHost />);
+    act(() => openFile(path("~/x/a.png")));
+    await screen.findByTestId("look-image");
+    view.rerender(<><LookHost />{card}</>);
+    for (const key of ["Enter", " ", "ArrowRight"]) fireEvent.keyDown(screen.getByTestId("look-close"), { key, metaKey: key === "Enter" });
+    fireEvent.keyDown(screen.getByTestId("look-close"), { key: "Escape" });
+    fireEvent.keyDown(window, { key: "Escape" });                                    // a quick second one was meant for the picture
+    await waitFor(() => expect(screen.queryByTestId("look")).toBeNull());
+    expect(no).not.toHaveBeenCalled();
+    expect(yes).not.toHaveBeenCalled();
+    expect(screen.getByText("Delete 2 files?")).toBeVisible();
+  });
+
+  it("a video stops when it is closed, and when the next one is shown", async () => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    try {
+      render(<LookHost />);
+      act(() => openFile(...within(FILES[2], FILES)));
+      await screen.findByTestId("look-video");
+      fireEvent.click(screen.getByTestId("look-next"));
+      expect(pause).toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId("look-previous"));
+      await screen.findByTestId("look-video");
+      pause.mockClear();
+      fireEvent.click(screen.getByTestId("look-close"));
+      expect(pause).toHaveBeenCalled();
+    } finally { pause.mockRestore(); }
+  });
+
   it("keeps what the reader offered for a file on disk, behind one button", async () => {
     render(<LookHost />);
     act(() => openFile(path("~/x/a.png")));

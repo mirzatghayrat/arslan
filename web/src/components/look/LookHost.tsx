@@ -81,6 +81,8 @@ function Look({ list, at, from }: { list: LookSource[]; at: number; from: HTMLEl
     return () => { alive = false; if (url) URL.revokeObjectURL(url); };
   }, [source]);
 
+  // One that is gone on from, or taken away with the page, stops too: out of the page it could play on unseen.
+  useLayoutEffect(() => { const video = shown.current?.querySelector("video"); return () => video?.pause(); }, [loaded]);
   useLayoutEffect(() => { if (!still()) ground.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: MS, easing: "ease-out" }); }, []);
   useEffect(() => {
     shut.current?.focus();
@@ -96,6 +98,7 @@ function Look({ list, at, from }: { list: LookSource[]; at: number; from: HTMLEl
   const close = () => {
     if (leaving.current) return;
     leaving.current = true;
+    panel.current?.querySelector("video")?.pause();                  // silent at once, not when the fade is over
     const fade = still() ? undefined : ground.current?.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: MS - 60, easing: "ease-in", fill: "forwards" });
     if (!fade) { closeLook(); return; }
     const el = shown.current, home = source === first.current && from?.isConnected ? from : null;

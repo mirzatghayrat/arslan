@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { OPEN_SECTION_EVENT, readOpenSection, type Section } from "./lib/sections";
 import { ConfirmHost, ToastHost, toast as showToast } from "./components/kit";
+import LookHost from "./components/look/LookHost";
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_SETTINGS } from './data';
 import { AttachedFile, Message, MessageAttachment, AppSettings } from './types';
@@ -837,6 +838,7 @@ export default function App() {
 
       {/* 0.1.55 surface kit: the one toast stack and the one confirm sheet. */}
       <ToastHost />
+      <LookHost />
       <ConfirmHost />
       <UndoResultHost />
       <SubDeleteDialog target={subDelete} onClose={() => setSubDelete(null)} onDeleted={(id, choice) => {
