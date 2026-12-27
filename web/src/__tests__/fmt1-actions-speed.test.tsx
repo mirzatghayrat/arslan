@@ -24,10 +24,6 @@ vi.mock('react-markdown', async (orig) => {
   return { ...real, default: (props: Parameters<typeof real.default>[0]) => { parsed.push(String(props.children)); return real.default(props); } };
 });
 
-// BrandMark isn't memoized, so it renders whenever the chat does.
-const chatRenders = vi.hoisted(() => ({ count: 0 }));
-vi.mock('../components/BrandMark', () => ({ default: () => { chatRenders.count++; return null; } }));
-
 import { toUiMessages } from '../api/adapters';
 import MessageBody from '../components/MessageBody';
 import OrchestratorChat from '../components/OrchestratorChat';
@@ -340,12 +336,18 @@ describe('the chat while a reply streams', () => {
   it('does not render again for a frame with no new step of its own: the timestamp every frame moves is not its business', () => {
     let now = 1_000_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
-    render(<OrchestratorChat {...props} chatHistory={history} />);
+    // The chat goes through its messages each time it renders.
+    let renders = 0;
+    const counted = [...history];
+    counted.map = ((...args: Parameters<typeof history.map>) => { renders++; return [...history].map(...args); }) as typeof counted.map;
+    render(<OrchestratorChat {...props} chatHistory={counted} />);
     act(() => { frame({ type: 'stream_start', source: 'arslan' }); chunk('first'); });
-    chatRenders.count = 0;
+    renders = 0;
     for (const word of [' one', ' two', ' three']) { now += 20; act(() => chunk(word)); }
     expect(store().lastStepAt).toBe(now);
-    expect(chatRenders.count).toBe(0);
+    expect(renders).toBe(0);
+    act(() => frame({ type: 'tool_call', tool: 'web_search', args_summary: 'x' }));      // a new step does: the count is a live one
+    expect(renders).toBeGreaterThan(0);
   });
 
   it('still tells a long quiet from a live turn: a frame clears "still working"', () => {
