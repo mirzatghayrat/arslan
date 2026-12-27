@@ -140,7 +140,9 @@ async def test_the_card_gets_the_simple_days_and_time_and_a_cron_lines_next_time
     ("in: 99999999999999999", ["366 days"]),
     ("at: 2026-02-30 09:00", ["2026-02-30 09:00", "YYYY-MM-DD HH:MM"]),
     ("at: 2026-12-31 25:00", ["YYYY-MM-DD HH:MM"]),
-    ("at: Thursday 15:30", ["YYYY-MM-DD HH:MM"]),
+    ("at: 2026-02-30T09:00:00", ["not a date and time that exists"]),
+    ("at: Thursday 15:30", ["write it as 'at: YYYY-MM-DD HH:MM'"]), ("at: 2026-12-31T15:30Z", ["write it as"]),
+    ("at: 2026-12-31", ["write it as"]), ("at: 2026-12-31 15:30:30", ["seconds", "full minute", "write it as"]),
     ("in: 59", ["60"]), ("in: -5", ["60"]), ("in: soon", ["number of seconds"]),
     ("every: 60", ["900"]), ("every: 31622401", ["366 days"]), ("every: 99999999999999999999", ["366 days"]),
     ("cron: not a cron", ["cron"]), ("cron: 0 0 31 2 *", ["never"]), ("tomorrow", ["at: ", "in: ", "every: ", "cron: "]),
@@ -177,6 +179,18 @@ async def test_the_time_counts_from_the_call_and_is_looked_at_again_after_the_an
     assert (out["ok"], times) == (made, [datetime(2026, 12, 27, 2, 33)] if made else [])
     if not made:
         assert "passed" in out["error"] and "at 10:37" in out["error"]
+
+
+@pytest.mark.parametrize("at", ["2026-12-31 15:30", "2026-12-31T15:30", "2026-12-31 15:30:00", "2026-12-31T15:30:00"])
+def test_the_ways_a_date_and_time_may_be_written(at):
+    assert _utc(f"at: {at}", NOW) == THURSDAY
+
+
+@pytest.mark.parametrize("when", ["at: Thursday 15:30", "at: 2026-12-31T15:30Z", "at: 2026-12-31T15:30:30"])
+def test_another_way_to_write_it_is_not_called_a_date_that_doesnt_exist(when):
+    with pytest.raises(ValueError) as refused:
+        schedule_tools.parse_when(when, NOW)
+    assert "exists" not in str(refused.value)
 
 
 def _utc(when: str, now: datetime) -> datetime:
@@ -685,3 +699,112 @@ async def test_a_restored_backup_holds_a_waiting_one_back_and_leaves_a_finished_
     held, finished = await _get(execution_db, waiting), await _get(execution_db, done)
     assert (held.enabled, held.paused_reason) == (False, "backup_restore_review_required")
     assert (finished.paused_reason, scheduler.once_state(finished, "ok")) == (None, "finished")
+
+
+async def _finished(db, after) -> list[tuple]:
+    """What the shell reads of runs that ended since `after` (desktop/src-tauri/src/resident.rs, `notification`)."""
+    async with db() as session:
+        read = await desktop.get_desktop_status(after, session)
+    return [(e["outcome"], e.get("due"), e.get("late")) for e in read["events"] if e["kind"] == "scheduled_finished"]
+
+
+MIDNIGHT = datetime(2026, 12, 31, 16)                # in Shanghai
+
+
+@pytest.mark.parametrize("due, starts, ends, says", [
+    (THURSDAY, THURSDAY + timedelta(minutes=4), None, ("15:30", False)),
+    (THURSDAY, THURSDAY + timedelta(hours=8), None, ("15:30", True)),
+    (MIDNIGHT - timedelta(minutes=10), MIDNIGHT - timedelta(seconds=1), None, ("23:50", True)),
+    (MIDNIGHT - timedelta(minutes=10), MIDNIGHT, None, ("2026-12-31 23:50", True)),
+    (MIDNIGHT - timedelta(minutes=2), MIDNIGHT, None, ("2026-12-31 23:58", False)),
+    (MIDNIGHT - timedelta(minutes=2), MIDNIGHT - timedelta(minutes=1), MIDNIGHT, ("2026-12-31 23:58", False)),
+], ids=["on time", "late", "late, before midnight", "late, after midnight", "over midnight", "ends after midnight"])
+async def test_the_macs_notification_gets_its_time_and_whether_it_ran_late(execution_db, turn, clock, due, starts, ends, says):
+    async def work(kw):
+        clock.now = ends or starts
+    turn.does = work
+    after = desktop_status.snapshot()["cursor"]
+    await _once(execution_db, run_at=due, next_due_at=due)
+    clock.now = starts
+    await scheduler.tick()
+    await _drain()
+    assert await _finished(execution_db, after) == [("ok", *says)]
+
+
+async def test_a_run_by_hand_a_failed_one_and_a_repeating_task_keep_the_usual_words(execution_db, turn, clock):
+    after = desktop_status.snapshot()["cursor"]
+    task_id = await _once(execution_db, run_at=THURSDAY, next_due_at=THURSDAY)
+    await scheduler._fire(await _get(execution_db, task_id))            # "run now" on a waiting one
+    clock.now = THURSDAY
+    await scheduler.tick()
+    await _drain()
+    await scheduler._fire(await _get(execution_db, task_id))            # and on the finished one
+    assert await _finished(execution_db, after) == [("ok", None, None), ("ok", "15:30", False), ("ok", None, None)]
+
+    after = desktop_status.snapshot()["cursor"]
+    await _once(execution_db, schedule_kind="interval", interval_s=3600, run_at=None, next_due_at=THURSDAY)
+    await scheduler.tick()
+    await _drain()
+
+    async def fail(kw):
+        raise RuntimeError("no")
+    turn.does = fail
+    await _once(execution_db, run_at=THURSDAY, next_due_at=THURSDAY)
+    await scheduler.tick()
+    await _drain()
+    assert await _finished(execution_db, after) == [("ok", None, None), ("error", None, None)]
+
+
+async def test_a_time_changed_while_it_runs_is_not_the_one_the_run_was_due_at(execution_db, turn, clock):
+    task_id = await _once(execution_db, run_at=THURSDAY, next_due_at=THURSDAY)
+    moved = THURSDAY + timedelta(hours=3)
+
+    async def move(kw):                                                 # what PUT does with a new time
+        async with execution_db() as db:
+            task = await db.get(ScheduledTask, task_id)
+            task.run_at = task.next_due_at = moved
+            task.enabled, task.last_fired_at = True, None
+            await db.commit()
+    turn.does = move
+    after = desktop_status.snapshot()["cursor"]
+    clock.now = THURSDAY + timedelta(minutes=20)
+    await scheduler.tick()
+    await _drain()
+    assert await _finished(execution_db, after) == [("ok", "15:30", True)]
+    task = await _get(execution_db, task_id)
+    assert (task.enabled, task.next_due_at, scheduler.once_state(task, "ok")) == (True, moved, "waiting")      # and it still comes
+
+
+async def test_arslans_list_leaves_out_the_long_finished_ones_and_counts_them(execution_db):
+    now = datetime.utcnow()
+
+    async def add(name, ran=None, outcome="ok", **more):
+        done = {"enabled": False, "next_due_at": None, "last_fired_at": ran} if ran else {}
+        task_id = await _once(execution_db, due=timedelta(hours=1), name=name, **done | more)
+        if ran:
+            async with execution_db() as db:
+                db.add(ScheduledTaskRun(task_id=task_id, started_at=ran, outcome=outcome, finished_at=outcome and ran))
+                await db.commit()
+        return task_id
+    long_ago = now - timedelta(days=8)
+    await add("waiting")
+    await add("paused", enabled=False, next_due_at=None)
+    await add("running", long_ago, outcome=None)
+    await add("lately", now - timedelta(days=6))
+    old = await add("old", long_ago)
+    await add("old, failed", long_ago, outcome="error")
+    await add("repeats", long_ago, schedule_kind="interval", interval_s=3600)
+    out = await schedule_tools.ListTasksExecutor().execute({})
+    assert [task["name"] for task in out["tasks"]] == ["waiting", "paused", "running", "lately", "repeats"]
+    assert out["finished_over_7_days_ago"] == 2
+    async with execution_db() as db:
+        assert len((await db.scalars(select(ScheduledTask))).all()) == 7                            # nothing is deleted
+        db.add(ScheduledTaskRun(task_id=old, started_at=now, outcome="ok", finished_at=now))        # "run now": lately again
+        await db.commit()
+    out = await schedule_tools.ListTasksExecutor().execute({})
+    assert "old" in [task["name"] for task in out["tasks"]] and out["finished_over_7_days_ago"] == 1
+
+
+async def test_without_long_finished_ones_the_list_is_as_before(execution_db):
+    await _once(execution_db, due=timedelta(hours=1))
+    assert (await schedule_tools.ListTasksExecutor().execute({})).keys() == {"ok", "tasks"}
