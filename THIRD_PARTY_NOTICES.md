@@ -157,6 +157,24 @@ SOFTWARE.
   <https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf>, whose page names the same licence; the revision and the
   SHA-256 are pinned in `server/services/voice/ear_model.py`.
 
+## The voice of a call that is made on this Mac — `Arslan.app/Contents/Resources/listen/mouth/`
+
+### microsoft/onnxruntime — MIT License (verified 2026-12-28)
+- <https://github.com/microsoft/onnxruntime>, release v1.32.0, the archive pinned by its SHA-256 in `packaging/build_mouth.sh`.
+  Its library ships unchanged but for the app's signature. Its licence and the notices of what it contains ship beside it, in
+  `listen/mouth/licenses/`.
+- The voice, Kokoro v1.1-zh (hexgrad, Apache-2.0), with its word lists, is not part of the app. Arslan fetches five files, when
+  its user presses for them, from <https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_1>; the revision and the SHA-256 of
+  each are pinned in `server/services/voice/kokoro.py`. Whose word the licence is (read 2026-12-28): hexgrad's model card
+  states Apache-2.0 for the model. The repository the files come from has a `LICENSE` file, Apache-2.0, that names no holder,
+  and no licence field; it says nothing of the two word lists by name.
+  - `lexicon-us-en.txt`: by the publisher's script (`scripts/kokoro/v1.0/generate_lexicon_en.py` in k2-fsa/sherpa-onnx) made
+    from `us_gold.json` and `us_silver.json` of hexgrad/misaki (Apache-2.0) and two entries of its own, without espeak-ng.
+  - `lexicon-zh.txt`: by `scripts/kokoro/v1.1-zh/generate_lexicon_zh.py` there, made with hexgrad/misaki (Apache-2.0) from the
+    characters and phrases of mozillazg/python-pinyin (MIT).
+  - The scripts were read, not run again: that the two files are their output is the publisher's word.
+- Not used, and not to be added: sherpa-onnx's own library, which contains espeak-ng (GPL-3.0), and `espeak-ng-data`.
+
 ## The Public Suffix List — inside the sidecar, as `tld/res/effective_tld_names.dat.txt` (0.1.64+)
 
 ### publicsuffix/list — Mozilla Public License 2.0 (verified at the source 2026-11-14)

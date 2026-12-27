@@ -1,0 +1,12 @@
+(version 1)
+; What arslan-mouth may do: read the voice and its own program folder. All else is refused, so a fault in the library or in a
+; model file reaches no network, no file of his, no other program and no microphone. The sound goes out through its output.
+; MOUTH: the folder of the program and its library. PACK: the folder of the voice. Both without symbolic links.
+(deny default)
+(import "system.sb")
+(allow process-exec (literal (string-append (param "MOUTH") "/arslan-mouth")))
+(allow file-read* (subpath (param "MOUTH")) (subpath (param "PACK")))
+; After the import, so that nothing in it opens these.
+(deny network*)
+(deny file-write*)
+(deny process-fork)

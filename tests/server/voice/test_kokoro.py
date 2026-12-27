@@ -1,0 +1,198 @@
+"""The voice that is made on this Mac: the server's side against a stand-in for the program, and the sandbox it runs in."""
+import asyncio
+import base64
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from server.services.voice import kokoro
+
+ROOT = Path(__file__).resolve().parents[3]
+MOUTH = ROOT / "packaging" / "listen" / "mouth"
+macos_only = pytest.mark.skipif(sys.platform != "darwin", reason="the macOS sandbox is macOS only")
+
+#: Speaks the program's protocol: one sample for each sound. The first sound says what goes wrong, by the pack below.
+STAND_IN = """#!{python}
+import struct, sys, time, os
+log = open({log!r}, "a"); log.write("start " + " ".join(sys.argv[1:]) + "\\n"); log.flush()
+while head := sys.stdin.buffer.read(12):
+    number, count, speed = struct.unpack("<IIf", head)
+    ids = struct.unpack("<%di" % count, sys.stdin.buffer.read(4 * count))
+    log.write("said %d\\n" % count); log.flush()
+    if 1 in ids: os._exit(3)
+    if 2 in ids: time.sleep(60)
+    if 3 in ids: ids = ()
+    if 4 in ids: time.sleep(0.3)
+    if 5 in ids: sys.stdout.buffer.write(struct.pack("<II", number, 2**32 - 1)); sys.stdout.buffer.flush(); time.sleep(60)
+    if 6 in ids: sys.stdout.buffer.write(struct.pack("<IIh", number + 7, 1, 0))
+    sys.stdout.buffer.write(struct.pack("<II%dh" % len(ids), number, len(ids), *ids)); sys.stdout.buffer.flush()
+"""
+
+
+@pytest.fixture
+async def mouth(monkeypatch, tmp_path):
+    """Its pack knows some words by one sound each: 1 falls, 2 hangs, 3 cannot be made, 4 is slow, 5 says that more is to come
+    than speech can be, 6 answers something else first."""
+    pack, program = tmp_path / "voice", tmp_path / "program"
+    pack.mkdir()
+    program.mkdir()
+    signs = ["x", "y", "z", "w", "u", "v", "a", "b", ".", " "]
+    (pack / "tokens.txt").write_text("".join(f"{c} {i}\n" for i, c in enumerate(signs, 1)))
+    (pack / "lexicon-us-en.txt").write_text("falls x\nhangs y\nfails z\nslow w\nfloods u\nstrays v\ngood a\nword b\n")
+    (pack / "lexicon-zh.txt").write_text("\u597d a\n")
+    file = program / "arslan-mouth"
+    file.write_text(STAND_IN.format(python=sys.executable, log=str(tmp_path / "log")))
+    file.chmod(0o755)
+    (program / "mouth.sb").write_text("(version 1)(allow default)")
+    monkeypatch.setenv("ARSLAN_MOUTH", str(program))
+    monkeypatch.setattr(type(kokoro.MODEL), "folder", property(lambda _self: pack))
+    monkeypatch.setattr(kokoro.MODEL, "files", ())
+    if sys.platform != "darwin":
+        pytest.skip("sandbox-exec is macOS only")
+    made = kokoro.Mouth()
+    made.log = lambda: (tmp_path / "log").read_text().splitlines() if (tmp_path / "log").exists() else []
+    yield made
+    made.close()
+    if made.reader:
+        await asyncio.wait({made.reader}, timeout=5)
+
+
+async def heard(mouth, text: str) -> tuple:
+    sound = b"".join([base64.b64decode(piece) async for piece in mouth.speak(text)])
+    return struct.unpack(f"<{len(sound) // 2}h", sound)
+
+
+async def test_a_sentence_comes_back_as_sound_and_the_program_stays(mouth):
+    assert await heard(mouth, "Good word.") == (7, 10, 8, 9)
+    assert await heard(mouth, "\u597d\u3002") == (7, 9)
+    assert [line.split()[0] for line in mouth.log()] == ["start", "said", "said"]
+    assert mouth.log()[0].split()[-1] == str(kokoro.SPEAKER)
+
+
+async def test_no_word_of_it_reaches_the_program(mouth):
+    await heard(mouth, "Good word.")
+    assert "ood" not in " ".join(mouth.log())
+
+
+@pytest.mark.parametrize("text", ["It falls", "Zorblax"])
+async def test_a_word_without_a_sound_is_never_passed_on(mouth, text):
+    assert not mouth.can_say(text) and mouth.can_say("Good word.")
+    with pytest.raises(kokoro.Failed):
+        await heard(mouth, text)
+    assert mouth.log() == []
+
+
+@pytest.mark.parametrize("bad", ["falls", "hangs", "fails", "floods", "strays"])
+async def test_after_a_fault_the_next_sentence_is_spoken_all_the_same(mouth, monkeypatch, bad):
+    monkeypatch.setattr(kokoro, "_SENTENCE_S", 1.0)
+    monkeypatch.setattr(kokoro, "_START_S", 1.0)
+    with pytest.raises(kokoro.Failed) as failed:
+        await heard(mouth, bad)
+    assert failed.value.slow == (bad == "hangs")                     # only then he has waited its time already
+    assert await heard(mouth, "good") == (7,)
+    assert sum(line.startswith("start") for line in mouth.log()) == (1 if bad == "fails" else 2)
+
+
+async def test_one_he_stopped_while_it_was_made_leaves_nothing_in_the_next(mouth):
+    await heard(mouth, "good")
+    stopped = asyncio.create_task(heard(mouth, "slow slow slow"))
+    await asyncio.sleep(0.1)
+    stopped.cancel()
+    assert await heard(mouth, "good word") == (7, 10, 8)
+
+
+async def test_the_program_goes_with_the_call(mouth):
+    await mouth.warm()
+    process = mouth.process
+    mouth.close()
+    assert await asyncio.wait_for(process.wait(), 5) != 0
+    with pytest.raises(kokoro.Failed):
+        await heard(mouth, "good")
+
+
+def test_it_is_used_only_when_it_is_here_and_for_its_languages(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
+    fits = [True]
+    monkeypatch.setattr(kokoro.MODEL, "fits", lambda: fits[0])
+    assert not kokoro.usable("en-US")                                # nothing downloaded
+    monkeypatch.setattr(kokoro.MODEL, "files", ())
+    assert kokoro.usable("en-US") and kokoro.usable("zh-CN") and not kokoro.usable("ja-JP")
+    fits[0] = False                                                  # his data came from another Mac
+    assert not kokoro.usable("en-US")
+
+
+@pytest.mark.parametrize(("needs", "fits"), [("11.0", True), ("14.0", True), ("14.4", True), ("14.10", False), ("15.0", False),
+                                             (None, False)])
+def test_no_mac_below_what_its_library_needs_is_offered_it(monkeypatch, tmp_path, needs, fits):
+    from server.services.voice import pinned
+    monkeypatch.setattr(pinned.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(pinned.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(pinned.platform, "mac_ver", lambda: ("14.4.1", ("", "", ""), "arm64"))
+    monkeypatch.setattr(pinned.os, "sysconf", lambda name: 1 << 20)
+    monkeypatch.setenv("ARSLAN_MOUTH", str(tmp_path))
+    (tmp_path / "arslan-mouth").touch(0o755)
+    if needs:
+        (tmp_path / "macos").write_text(needs + "\n")
+    assert kokoro.MODEL.fits() is fits
+    (tmp_path / "arslan-mouth").unlink()
+    assert not kokoro.MODEL.fits()                                   # nor one without the program
+
+
+def test_every_file_is_pinned_at_one_revision():
+    assert re.search(r"/resolve/[0-9a-f]{40}/$", kokoro.MODEL.base) and kokoro.MODEL.base.startswith("https://")
+    assert all(re.fullmatch(r"[0-9a-f]{64}", file.sha256) and file.bytes for file in kokoro.MODEL.files)
+    assert not any("espeak" in file.name for file in kokoro.MODEL.files)
+
+
+PROBE = r"""
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <unistd.h>
+int main(int c, char **v) {
+    struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(atoi(v[1])), .sin_addr.s_addr = htonl(0x7f000001)};
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    printf("pack %d\n", open(v[2], O_RDONLY) >= 0);
+    printf("connect %d\n", s >= 0 && !connect(s, (void *)&to, sizeof to));
+    printf("read %d\n", open(v[3], O_RDONLY) >= 0);
+    printf("write %d\n", open(v[4], O_WRONLY | O_CREAT, 0600) >= 0);
+    printf("write in pack %d\n", open(v[2], O_WRONLY) >= 0);
+    fflush(stdout);
+    pid_t p = fork();
+    if (p == 0) _exit(0);
+    printf("fork %d\n", p > 0);
+    fflush(stdout);
+    execl("/bin/echo", "echo", "start 1", (char *)0);
+    printf("start 0\n");
+    return c * 0;
+}
+"""
+
+
+@macos_only
+@pytest.mark.macos
+def test_its_sandbox_lets_it_read_the_voice_and_nothing_else(tmp_path):
+    tmp_path = Path(os.path.realpath(tmp_path))
+    program, pack = tmp_path / "program", tmp_path / "voice"
+    program.mkdir()
+    pack.mkdir()
+    (pack / "model.onnx").write_text("m")
+    (tmp_path / "secret").write_text("his")
+    (tmp_path / "probe.c").write_text(PROBE)
+    subprocess.run(["clang", "-o", program / "arslan-mouth", tmp_path / "probe.c"], check=True)
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        args = [program / "arslan-mouth", str(server.getsockname()[1]), pack / "model.onnx", tmp_path / "secret", tmp_path / "written"]
+        free = subprocess.run(args, capture_output=True, text=True).stdout.split("\n")
+        assert {"connect 1", "read 1", "write 1", "fork 1", "start 1"} <= set(free)       # the probe itself can
+        (tmp_path / "written").unlink()
+        ran = subprocess.run(["/usr/bin/sandbox-exec", "-D", f"MOUTH={program}", "-D", f"PACK={pack}", "-f", MOUTH / "mouth.sb", *args],
+                             capture_output=True, text=True)
+    assert ran.stdout.split("\n")[:-1] == ["pack 1", "connect 0", "read 0", "write 0", "write in pack 0", "fork 0", "start 0"], ran.stderr

@@ -983,6 +983,13 @@ markers = 1
 cases = 1
 xfail = 0
 
+# Voice: the sandbox of the program that makes Arslan's own voice, the real one of macOS, with a probe in the program's place.
+# Counted on a Mac; the macOS job has not run it yet.
+["server/voice/test_kokoro.py"]
+markers = 1
+cases = 1
+xfail = 0
+
 # Voice: the second ear, the real program in the real macOS sandbox with a stand-in for its library, and the call's side of it
 # compiled with its checks. One test has two cases.
 ["server/voice/test_second_ear.py"]
