@@ -82,8 +82,8 @@ describe("ScheduledTasksCard — list", () => {
     const rows = screen.getAllByTestId("sched-row");
     expect(rows).toHaveLength(3);
 
-    // interval task → humanized "every 30m"; ok badge; relative next-due.
-    expect(rows[0].textContent).toContain("scheduled.every:30m");
+    // interval task → "every 30 minutes"; ok badge; relative next-due.
+    expect(rows[0].textContent).toContain("schedgrant.every_n_minutes");
     expect(rows[0].textContent).toContain("scheduled.due_in");
     // cron task → raw string + local-time hint (I5).
     expect(rows[1].textContent).toContain("0 8 * * *");
