@@ -8,7 +8,11 @@ from server.registry.tool import Tool, Traits
 # to see and undo what was created.
 SCHEDULE = (
     Tool("schedule_task",
-         "Schedule a task YOU will run later, once or repeatedly. The user is asked for permission: for this "
+         # The first sentence is all find_tools shows, and only its first 240 characters: it says what this is for, and where
+         # a plain reminder goes (the owner, 2026-12-27). A task that ends while Arslan is in front shows nothing.
+         'Schedule a task YOU will do later, once or repeatedly ("at three, check X and tell me"), its result on the '
+         "Scheduled page; NOT to remind the user: a plain reminder or alarm goes in the Reminders app (mac_applescript). "
+         "Asked by name for a task of yours, use this. The user is asked for permission: for this "
          # S1 (U14 d); ASK1-b (v0.1.64): commands that need no OK, in the sandbox.
          "task, or any task for the rest of the conversation. A run is "
          "unattended: it writes files only in Arslan's own folder, runs only "
@@ -20,7 +24,7 @@ SCHEDULE = (
              "type": "object",
              "properties": {
                  "name": {"type": "string", "minLength": 1, "maxLength": 80, "description": (
-                     "Says by itself what it is about: 'Call the dentist'. Shows on a locked screen: no password, code "
+                     "Says by itself what it is about: 'Check the ticket price'. Shows on a locked screen: no password, code "
                      "or account number.")},
                  "prompt": {"type": "string", "minLength": 1, "description": "What to do when it runs."},
                  "when": {"type": "string", "minLength": 1, "description": (
