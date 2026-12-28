@@ -27,6 +27,8 @@ SPEAKER, _SPEED = 60, 1.08
 _START_S, _SENTENCE_S, _SOUND_S = 8.0, 4.0, 0.04
 #: The longest sound it may hand over, in samples: 90 s, three times what the longest text makes. Its word is not taken for more.
 _MOST = 90 * 24_000
+#: So many sounds of sentences he stopped may still be in the making: 2 s of work on an M4 Pro. A new program speaks after 0.8 s.
+_OWED = 200
 _PIECE = 48000                           # bytes of sound handed over at once: a second
 
 
@@ -122,6 +124,9 @@ class Mouth:
             if process.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
                     process.kill()
+            with contextlib.suppress(OSError):
+                while await process.stdout.read(1 << 16):            # what it still said: unread, it would never count as ended
+                    pass
             await process.wait()
 
     async def warm(self) -> None:
@@ -141,6 +146,8 @@ class Mouth:
                     yield base64.b64encode(sound[at:at + _PIECE]).decode()
 
     async def _made(self, ids: list[int]) -> bytes:
+        if sum(self.asked.values()) > _OWED:                         # a new program is there sooner, and this one may hang
+            self._kill()
         new = self.process is None or self.process.returncode is not None
         try:
             process = await self._started()

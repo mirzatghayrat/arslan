@@ -41,12 +41,14 @@ static bool say(OrtSession *session, OrtMemoryInfo *memory, uint32_t id, int64_t
     OrtTensorTypeAndShapeInfo *info = NULL;
     float *sound = NULL;
     size_t size = 0;
+    ONNXTensorElementDataType type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
     ids[0] = ids[count + 1] = 0;
     bool good = !failed(ort->CreateTensorWithDataAsOrtValue(memory, ids, (count + 2) * sizeof *ids, shape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &in[0]))
         && !failed(ort->CreateTensorWithDataAsOrtValue(memory, styles[count], sizeof styles[0], style, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in[1]))
         && !failed(ort->CreateTensorWithDataAsOrtValue(memory, &speed, sizeof speed, one, 1, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in[2]))
         && !failed(ort->Run(session, NULL, names, (const OrtValue *const *)in, 3, made, 1, &out))
         && !failed(ort->GetTensorTypeAndShape(out, &info)) && !failed(ort->GetTensorShapeElementCount(info, &size))
+        && !failed(ort->GetTensorElementType(info, &type)) && type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
         && !failed(ort->GetTensorMutableData(out, (void **)&sound));
     if (aloud) {
         uint32_t head[] = {id, good ? (uint32_t)size : 0};

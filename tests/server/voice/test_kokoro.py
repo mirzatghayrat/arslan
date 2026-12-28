@@ -31,6 +31,7 @@ while head := sys.stdin.buffer.read(12):
     if 4 in ids: time.sleep(0.3)
     if 5 in ids: sys.stdout.buffer.write(struct.pack("<II", number, 2**32 - 1)); sys.stdout.buffer.flush(); time.sleep(60)
     if 6 in ids: sys.stdout.buffer.write(struct.pack("<IIh", number + 7, 1, 0))
+    if 11 in ids: sys.stdout.buffer.write(struct.pack("<II", number + 7, 1) + bytes(4000000))
     sys.stdout.buffer.write(struct.pack("<II%dh" % len(ids), number, len(ids), *ids)); sys.stdout.buffer.flush()
 """
 
@@ -38,13 +39,13 @@ while head := sys.stdin.buffer.read(12):
 @pytest.fixture
 async def mouth(monkeypatch, tmp_path):
     """Its pack knows some words by one sound each: 1 falls, 2 hangs, 3 cannot be made, 4 is slow, 5 says that more is to come
-    than speech can be, 6 answers something else first."""
+    than speech can be, 6 answers something else first, 11 the same and goes on without end."""
     pack, program = tmp_path / "voice", tmp_path / "program"
     pack.mkdir()
     program.mkdir()
-    signs = ["x", "y", "z", "w", "u", "v", "a", "b", ".", " "]
+    signs = ["x", "y", "z", "w", "u", "v", "a", "b", ".", " ", "c"]
     (pack / "tokens.txt").write_text("".join(f"{c} {i}\n" for i, c in enumerate(signs, 1)))
-    (pack / "lexicon-us-en.txt").write_text("falls x\nhangs y\nfails z\nslow w\nfloods u\nstrays v\ngood a\nword b\n")
+    (pack / "lexicon-us-en.txt").write_text("falls x\nhangs y\nfails z\nslow w\nfloods u\nstrays v\npours c\ngood a\nword b\n")
     file = program / "arslan-mouth"
     file.write_text(STAND_IN.format(python=sys.executable, log=str(tmp_path / "log")))
     file.chmod(0o755)
@@ -88,7 +89,7 @@ async def test_a_word_without_a_sound_is_never_passed_on(mouth, text):
     assert mouth.log() == []
 
 
-@pytest.mark.parametrize("bad", ["falls", "hangs", "fails", "floods", "strays"])
+@pytest.mark.parametrize("bad", ["falls", "hangs", "fails", "floods", "strays", "pours"])
 async def test_after_a_fault_the_next_sentence_is_spoken_all_the_same(mouth, monkeypatch, bad):
     monkeypatch.setattr(kokoro, "_SENTENCE_S", 1.0)
     monkeypatch.setattr(kokoro, "_START_S", 1.0)
@@ -97,6 +98,27 @@ async def test_after_a_fault_the_next_sentence_is_spoken_all_the_same(mouth, mon
     assert failed.value.slow == (bad == "hangs")                     # only then he has waited its time already
     assert await heard(mouth, "good") == (7,)
     assert sum(line.startswith("start") for line in mouth.log()) == (1 if bad == "fails" else 2)
+
+
+@pytest.mark.parametrize("bad", ["falls", "strays", "pours"])
+async def test_a_program_that_fell_leaves_nothing_behind(mouth, bad):
+    """Neither its reader nor the open end of its output, whatever it still had to say."""
+    await mouth.warm()
+    fallen, reader = mouth.process, mouth.reader
+    with pytest.raises(kokoro.Failed):
+        await heard(mouth, bad)
+    done, _ = await asyncio.wait({reader}, timeout=5)
+    assert done and fallen.returncode is not None and fallen.stdout.at_eof()
+
+
+async def test_a_long_sentence_he_stopped_does_not_make_him_wait_for_a_program_that_hangs(mouth, monkeypatch):
+    monkeypatch.setattr(kokoro, "_OWED", 3)
+    await heard(mouth, "good")
+    stopped = asyncio.create_task(heard(mouth, "hangs word word"))
+    await asyncio.sleep(0.1)
+    stopped.cancel()
+    assert await asyncio.wait_for(heard(mouth, "good"), 3) == (7,)
+    assert sum(line.startswith("start") for line in mouth.log()) == 2
 
 
 async def test_one_he_stopped_while_it_was_made_leaves_nothing_in_the_next(mouth):
@@ -207,7 +229,7 @@ int main(int c, char **v) {
     int s = socket(AF_INET, SOCK_STREAM, 0);
     printf("pack %d\n", open(v[2], O_RDONLY) >= 0);
     printf("connect %d\n", s >= 0 && !connect(s, (void *)&to, sizeof to));
-    struct sockaddr_un log = {.sun_family = AF_UNIX, .sun_path = "/var/run/syslog"};
+    struct sockaddr_un log = {.sun_family = AF_UNIX, .sun_path = "/private/var/run/syslog"};
     mach_port_t service = 0;
     printf("system log %d\n", !connect(socket(AF_UNIX, SOCK_DGRAM, 0), (void *)&log, sizeof log));
     printf("trustd %d\n", !bootstrap_look_up(bootstrap_port, "com.apple.trustd.agent", &service));
@@ -227,6 +249,20 @@ int main(int c, char **v) {
     return c * 0;
 }
 """
+
+
+def test_the_rules_of_its_sandbox_are_these():
+    """The tries below cannot find every way to widen them, so a change of a rule is made here as well, on purpose."""
+    rules = " ".join(line for line in (MOUTH / "mouth.sb").read_text().splitlines() if not line.startswith(";"))
+    assert rules.split() == """
+        (version 1) (deny default)
+        (allow process-exec (literal (string-append (param "MOUTH") "/arslan-mouth")))
+        (allow file-read* file-map-executable (subpath (param "MOUTH")) (subpath "/System/Library") (subpath "/usr/lib")
+          (subpath "/System/Volumes/Preboot/Cryptexes/OS"))
+        (allow file-read* (subpath (param "PACK")) (literal "/") (literal "/dev/null") (literal "/dev/urandom"))
+        (deny process-info*) (allow process-info* (target self))
+        (allow sysctl-read) (deny sysctl-read (sysctl-name-prefix "kern.proc"))
+    """.split()
 
 
 @macos_only
