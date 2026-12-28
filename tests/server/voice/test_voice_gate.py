@@ -517,6 +517,33 @@ def test_a_line_of_more_than_is_looked_at_is_decided_when_it_has_all_come(line):
     assert [said for said in out if isinstance(said, str)] == ["Look.", "It is done."]
 
 
+LONG = "tiger " * 2000                                    # more than the gate looks at with a piece
+
+
+@pytest.mark.parametrize("size", [None, 50])
+@pytest.mark.parametrize("text,out", [
+    # A line that opens code: nothing after it before the code is really closed, and never if it is not.
+    (f"```{LONG}\nLion.\nZebra.\n\nOwl is here.\n```\n\nIt is done.", ["It is done."]),
+    (f"````{LONG}\nLion.\n```\nOwl is here.\n````\nIt is done.", ["It is done."]),
+    (f"```{LONG}\nLion.\n\nOwl is here.\n\nIt is done.", []),
+    # A line in code closes it as a short one does: by marks at its start, not by marks at its end.
+    (f"```\nx\n{LONG}```\nOwl is here.\n```\nIt is done.", ["It is done."]),
+    (f"```\nx\n``` {LONG}\nIt is done.", ["It is done."]),
+    # Prose without an end: what follows in its paragraph stays on the screen with it.
+    (f"{LONG}on. Zebra is here. Lion too.\nOwl is here.\n\nIt is done.", [ON_SCREEN, "It is done."]),
+    (f"Zebra is here. {LONG}on. Owl is here.\n\nIt is done.", ["Zebra is here.", ON_SCREEN, "It is done."]),
+])
+def test_what_stands_behind_a_line_of_more_than_is_looked_at(text, out, size):
+    assert spoken(f"Look.\n\n{text}", size) == ["Look.", *out]
+
+
+@pytest.mark.parametrize("size", [None, 50])
+@pytest.mark.parametrize("end", ["The other password:\n\nzebra", "The other password:" + " " * 5000 + "\n\nzebra", "I changed the password\n\nzebra",
+                                 "The PIN is with it. " + "One more thing. " * 2500 + "It is 4821."])
+def test_a_paragraph_that_is_held_and_taken_at_once_still_holds_what_it_names(end, size):
+    assert spoken(f"{KEY}. {'One more thing. ' * 2500}{end}\n\nIt is done.", size) == [ON_SCREEN, "It is done."]
+
+
 @pytest.mark.parametrize("size", [8, 10**9])
 def test_a_stretch_without_an_end_stays_on_the_screen_and_what_follows_is_spoken(size):
     for end in ("\n\n", ". One more.\n\n"):
