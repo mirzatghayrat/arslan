@@ -11,11 +11,13 @@ vi.mock("../stores/authStore", () => ({ useAuthStore: { getState: () => ({ token
 
 const testLlm = vi.fn();
 const testProviderConfig = vi.fn();
+const tryProviderAddress = vi.fn();
 const updateProviderConfig = vi.fn();
 const addProviderConfig = vi.fn();
 vi.mock("../api/client", () => ({
   testLlm: (...a: unknown[]) => testLlm(...a),
   testProviderConfig: (...a: unknown[]) => testProviderConfig(...a),
+  tryProviderAddress: (...a: unknown[]) => tryProviderAddress(...a),
   updateProviderConfig: (...a: unknown[]) => updateProviderConfig(...a),
   addProviderConfig: (...a: unknown[]) => addProviderConfig(...a),
   setPrimaryProviderConfig: vi.fn(),
@@ -52,6 +54,7 @@ const failed = async () => { await waitFor(async () => expect(await trial()).toH
 beforeEach(() => {
   testLlm.mockReset().mockResolvedValue({ ok: true, latency_ms: 1800 });
   testProviderConfig.mockReset().mockResolvedValue({ ok: true, latency_ms: 900 });
+  tryProviderAddress.mockReset().mockResolvedValue({ ok: true, latency_ms: 1800 });
   updateProviderConfig.mockReset().mockResolvedValue({});
   addProviderConfig.mockReset();
 });
@@ -196,7 +199,7 @@ describe("a new address", () => {
     for (const half of ["https://o", "https://oth", NEW]) type(half);
     leave();
     await settle();
-    expect(testLlm).not.toHaveBeenCalled();
+    for (const ask of [testLlm, tryProviderAddress]) expect(ask).not.toHaveBeenCalled();
     expect(testProviderConfig).not.toHaveBeenCalled();
     expect(updateProviderConfig).not.toHaveBeenCalled();
     expect(line()).toHaveTextContent("modelKeys.addressChanged");
@@ -211,7 +214,8 @@ describe("a new address", () => {
     expect(line()).toHaveAttribute("data-state", "checking");
     expect(updateProviderConfig).not.toHaveBeenCalled();
     await waitFor(() => expect(line()).toHaveTextContent("modelKeys.addressWorks"));
-    expect(testLlm).toHaveBeenCalledWith({ provider: "deepseek", model: "deepseek-chat", base_url: NEW, saved_key_of: 1 });
+    expect(tryProviderAddress.mock.calls).toEqual([[1, { base_url: NEW, model: "deepseek-chat" }]]);
+    expect(testLlm).not.toHaveBeenCalled();
     expect(updateProviderConfig.mock.calls).toEqual([[1, { base_url: NEW }]]);
     expect(testProviderConfig).toHaveBeenCalledTimes(1);                      // stores the verdict
     expect(field().value).toBe(NEW);
@@ -219,7 +223,7 @@ describe("a new address", () => {
   });
 
   it("that did not pass is not saved, and the old one stays in use", async () => {
-    testLlm.mockResolvedValue({ ok: false, error: "No such host.", code: "transport" });
+    tryProviderAddress.mockResolvedValue({ ok: false, error: "No such host.", code: "transport" });
     render(<Page />);
     type(NEW);
     press("check");
@@ -233,12 +237,27 @@ describe("a new address", () => {
   });
 
   it("says that it does not accept the key, in red, only when the server says so", async () => {
-    testLlm.mockResolvedValue({ ok: false, error: "no", code: "auth" });
+    tryProviderAddress.mockResolvedValue({ ok: false, error: "no", code: "auth" });
     render(<Page />);
     type(NEW);
     press("check");
     await waitFor(() => expect(line().querySelector("b.text-danger")).toHaveTextContent("modelKeys.addressRefused"));
     expect(document.querySelector(".key-field")).toHaveAttribute("data-look", "rest");
+  });
+
+  it("is not blamed when the saved key could not be sent at all", async () => {
+    tryProviderAddress.mockResolvedValue({ ok: false, error: "The saved key can't be read.", code: "key_unusable" });
+    render(<Page />);
+    type(NEW);
+    press("check");
+    await waitFor(() => expect(line().querySelector("b")).toHaveTextContent("modelKeys.refused"));
+    expect(line()).toHaveTextContent("The saved key can't be read.");
+  });
+
+  it("of a provider this version doesn't know can't be emptied by a press", () => {
+    render(<Page config={{ ...saved, provider: "unheard-of" }} />);
+    type("");
+    for (const what of ["check", "save"]) expect(screen.queryByTestId(`provider-config-baseurl-0-trial-${what}`)).toBeNull();
   });
 
   it("is saved without a check by its own press, and then says so", async () => {
@@ -248,13 +267,13 @@ describe("a new address", () => {
     await waitFor(() => expect(line()).toHaveTextContent("modelKeys.addressUnchecked"));
     await settle();
     expect(updateProviderConfig.mock.calls).toEqual([[1, { base_url: NEW }]]);
-    expect(testLlm).not.toHaveBeenCalled();
+    for (const ask of [testLlm, tryProviderAddress]) expect(ask).not.toHaveBeenCalled();
     expect(testProviderConfig).not.toHaveBeenCalled();
     expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "untested");
   });
 
   it("offers no save when Arslan's own server does not answer, or could not save", async () => {
-    testLlm.mockRejectedValueOnce(new Error("Failed to fetch"));
+    tryProviderAddress.mockRejectedValueOnce(new Error("Failed to fetch"));
     updateProviderConfig.mockRejectedValueOnce(new Error("500"));
     render(<Page />);
     type(NEW);
@@ -269,14 +288,14 @@ describe("a new address", () => {
   });
 
   it("typed on during its check: the answer is dropped and saves nothing", async () => {
-    const answer = later(testLlm);
+    const answer = later(tryProviderAddress);
     render(<Page />);
     type("https://first-made-up.example/v1");
     press("check");
     type(NEW);
     await answer({ ok: true, latency_ms: 5 });
     await settle();
-    expect(testLlm).toHaveBeenCalledTimes(1);
+    expect(tryProviderAddress).toHaveBeenCalledTimes(1);
     expect(updateProviderConfig).not.toHaveBeenCalled();
     expect(line()).toHaveAttribute("data-state", "changed");
   });
@@ -300,17 +319,17 @@ describe("a new address", () => {
     pickModel();
     await waitFor(() => expect(testProviderConfig).toHaveBeenCalledTimes(1));
     expect(updateProviderConfig.mock.calls).toEqual([[1, { model: "deepseek-reasoner" }]]);
-    expect(testLlm).not.toHaveBeenCalled();
+    for (const ask of [testLlm, tryProviderAddress]) expect(ask).not.toHaveBeenCalled();
   });
 
   it("is asked again when the model was changed during its check", async () => {
-    const answer = later(testLlm);
+    const answer = later(tryProviderAddress);
     render(<Page />);
     type(NEW);
     press("check");
     pickModel();
     await answer({ ok: false, error: "about the old model" });
-    await waitFor(() => expect(testLlm).toHaveBeenLastCalledWith(expect.objectContaining({ model: "deepseek-reasoner", base_url: NEW })));
+    await waitFor(() => expect(tryProviderAddress).toHaveBeenLastCalledWith(1, expect.objectContaining({ model: "deepseek-reasoner", base_url: NEW })));
     await waitFor(() => expect(updateProviderConfig).toHaveBeenCalledWith(1, { base_url: NEW }));
   });
 

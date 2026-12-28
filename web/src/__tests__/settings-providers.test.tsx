@@ -50,6 +50,7 @@ vi.mock("../api/client", () => ({
   fetchProviderModels: (...args: unknown[]) => mockFetchProviderModels(...args),
   testLlm: vi.fn().mockResolvedValue({ ok: true }),
   testProviderConfig: (...args: unknown[]) => mockTestProviderConfig(...args),
+  tryProviderAddress: vi.fn().mockResolvedValue({ ok: true }),
 }));
 
 vi.mock("../stores/authStore", () => ({

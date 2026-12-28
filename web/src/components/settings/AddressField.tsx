@@ -10,14 +10,15 @@ import type { KeyFault } from './KeyField';
 
 /** An address that was changed on the page. `saved`: it is the one in use now, and the line still says how it went. */
 export type AddressTrial =
-  | { state: 'changed' | 'checking'; value: string }
-  | { state: 'failed'; value: string; fault: KeyFault; message: string | null }
-  | { state: 'saved'; value: string; how: 'works' | 'both' | 'unchecked' };
+  | { state: 'changed' | 'checking' | 'saving'; value: string }
+  /** `unusable`: the key could not be sent at all, so nothing was learned about the address. */
+  | { state: 'failed'; value: string; fault: KeyFault; message: string | null; unusable?: boolean }
+  | { state: 'saved'; value: string; how: 'works' | 'both' | 'unchecked' | 'anyway' };
 
 const TITLE: Record<KeyFault, string> = {
   key: 'addressRefused', unreached: 'addressUnreached', other: 'notPassed', server: 'addressNoCheck', unsaved: 'addressNotSaved',
 };
-const SAVED = { works: 'addressWorks', both: 'bothWork', unchecked: 'addressUnchecked' };
+const SAVED = { works: 'addressWorks', both: 'bothWork', unchecked: 'addressUnchecked', anyway: 'addressSaved' };
 
 export default function AddressField({ id, value, trial, inUse, required, withKey, placeholder, label, className, inputRef,
   onChange, onCheck, onSave, onBack }: {
@@ -52,14 +53,14 @@ export default function AddressField({ id, value, trial, inUse, required, withKe
       <input id={id} type="text" ref={inputRef} data-testid={id} value={trial?.value ?? value} placeholder={placeholder}
         aria-label={label} aria-describedby={trial ? line : undefined} spellCheck={false}
         className={`${className}${trial?.state === 'checking' ? ' address-checking' : ''}`} onChange={(e) => onChange(e.target.value)} />
-      {trial?.state === 'checking' || trial?.state === 'saved' ? (
+      {trial?.state === 'checking' || trial?.state === 'saving' || trial?.state === 'saved' ? (
         <div id={line} className="key-line" role="status" data-testid={line} data-state={trial.state}>
-          <b>{t(`modelKeys.${trial.state === 'saved' ? SAVED[trial.how] : 'checkingAddress'}`)}</b>
+          <b>{t(`modelKeys.${trial.state === 'saved' ? SAVED[trial.how] : trial.state === 'saving' ? 'saving' : 'checkingAddress'}`)}</b>
         </div>
       ) : trial && (
         <div id={line} className="key-line" role={failed ? 'alert' : 'status'} data-testid={line} data-state={trial.state}
           data-fault={failed ? trial.fault : undefined}>
-          <b className={failed && trial.fault === 'key' ? 'text-danger' : ''}>{t(`modelKeys.${failed ? TITLE[trial.fault] : 'addressChanged'}`)}</b>
+          <b className={failed && trial.fault === 'key' ? 'text-danger' : ''}>{t(`modelKeys.${!failed ? 'addressChanged' : trial.unusable ? 'refused' : TITLE[trial.fault]}`)}</b>
           {usable && <button type="button" data-testid={`${line}-check`} onClick={onCheck}>
             {t(failed ? 'modelKeys.checkAgain' : withKey ? 'modelKeys.checkBoth' : 'modelKeys.checkNow')}</button>}
           {usable && canSave && <button type="button" data-testid={`${line}-save`} onClick={onSave}>

@@ -146,7 +146,8 @@ export default function AddModelForm({ draft, trial, busy, providerLabel, provid
           className="rounded-[9px] bg-foreground px-3 py-[5px] text-[13px] text-background transition-opacity hover:opacity-90 disabled:opacity-30">
           {t(failed ? 'modelKeys.addAnyway' : 'settings.btnAddConfirm')}
         </button>
-        <button type="button" onClick={onCancel} className="set-value">{t('common.cancel')}</button>
+        {/* Once Add is on its way it can't be taken back. */}
+        <button type="button" onClick={onCancel} disabled={busy} className="set-value disabled:opacity-40">{t('common.cancel')}</button>
       </div>
 
       {/* A rejected addProviderConfig must surface here (never silent) so the draft stays open with an actionable reason. */}

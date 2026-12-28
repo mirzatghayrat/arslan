@@ -64,6 +64,8 @@ export interface ProviderDetailPaneProps {
   /** API-derived capabilities of the selected model (tools/vision/reasoning). */
   modelCapabilities: string[];
   customExtras: React.ReactNode;
+  /** No preset address stands behind an empty field: a custom entry, or a provider this version does not know. */
+  needsAddress: boolean;
 }
 
 export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
@@ -73,15 +75,15 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
   // Open from the start for a custom entry and for an address that waits for a press; after that it is the owner's.
   const details = useRef<HTMLDetailsElement>(null);
   const [startsOpen] = useState(config.provider === 'custom' || newAddress);
-  // A key that waits for the new address points at the press under it, so that has to be in view.
-  const keyWaits = newAddress && trial?.state === 'waiting';
+  // A key that waits goes out by a press, and the address it goes to has to be in view for that.
+  const keyWaits = trial?.state === 'waiting';
   useEffect(() => { if (keyWaits && details.current) details.current.open = true; }, [keyWaits]);
   const keyId = `provider-config-key-${index}`;
   const saved = hasKey(config);
   // A model that answers without a key needs none; the field comes when it is asked for.
   const keyless = !saved && config.key_status !== 'undecryptable' && status.status === 'ok' && typedKey === null && !trial;
   // The server falls back to a preset address; a custom entry has none, and the key must not go anywhere else.
-  const noAddress = config.provider === 'custom' && !config.base_url.trim();
+  const noAddress = props.needsAddress && !config.base_url.trim();
   const shown = trial ? trial.key : typedKey === null && saved ? config.api_key : null;
   const look = trial ? (trial.state === 'checking' ? 'checking' : trial.state === 'failed' && trial.fault === 'key' ? 'refused' : 'rest')
     : status.status === 'testing' ? 'checking' : props.justSaved ? 'works' : 'rest';
@@ -170,7 +172,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
                   value={config.base_url}
                   trial={address}
                   inUse={config.base_url || props.baseUrlPlaceholder}
-                  required={config.provider === 'custom'}
+                  required={props.needsAddress}
                   withKey={!!trial}
                   placeholder={props.baseUrlPlaceholder || t('settings.labelBaseUrl')}
                   label={t('settings.labelBaseUrl')}

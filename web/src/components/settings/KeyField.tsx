@@ -27,6 +27,18 @@ export function faultOf(code: string | null | undefined): KeyFault {
   return 'other';
 }
 
+/** A key as it is sent: without the line breaks a copy often brings. A blank inside stays: a server on this Mac may take
+ *  "lm studio" for one. */
+export const cleanKey = (typed: string): string => typed.replace(/\s*[\r\n]\s*/g, '').trim();
+
+/** An error sentence can repeat the key that was sent, whole or up to a character no request can carry. */
+export function withoutKey(message: string | null | undefined, key: string): string | null {
+  if (!message) return null;
+  if (key.length < 4) return message;                   // a placeholder for a local server, not a secret
+  const parts = key.split(/[^\x21-\x7e]+/).filter((part) => part.length >= 12);
+  return [key, ...parts].filter(Boolean).reduce((text, part) => text.split(part).join('…'), message);
+}
+
 /** The last characters of a masked key; nothing for one too short to show any of. */
 export const keyTail = (key: string): string => maskSecretForDisplay(key).replace(/^[•\s]+/, '');
 
@@ -101,7 +113,7 @@ export default function KeyField(p: KeyFieldProps) {
         placeholder={p.placeholder}
         onChange={(e) => p.onType(e.target.value)}
         onPaste={(e) => {
-          const text = e.clipboardData.getData('text').trim();
+          const text = cleanKey(e.clipboardData.getData('text'));
           if (p.typed || !text) return;                 // into something half typed: an ordinary paste
           e.preventDefault();
           commit(text);

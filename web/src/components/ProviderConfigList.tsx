@@ -7,17 +7,19 @@ import {
   setPrimaryProviderConfig,
   deleteProviderConfig,
   fetchProviderModels,
+  listProviderConfigs,
   previewProviderModels,
   testLlm,
   testProviderConfig,
+  tryProviderAddress,
 } from '../api/client';
-import type { TestLlmBody, TestLlmResult } from '../api/client';
+import type { TestLlmResult } from '../api/client';
 import type { SelectOption } from './Select';
 import ProviderCard from './settings/ProviderCard';
 import ProviderDetailPane from './settings/ProviderDetailPane';
 import AddModelForm, { type DraftConfig } from './settings/AddModelForm';
 import { type AddressTrial } from './settings/AddressField';
-import { faultOf, type KeyFault, type KeyTrial } from './settings/KeyField';
+import { cleanKey, faultOf, withoutKey, type KeyFault, type KeyTrial } from './settings/KeyField';
 import { purgeCapabilityOverrides } from './settings/CapabilityBadges';
 import { formatRelativeTime } from './settings/relativeTime';
 import { providerStatus, type LiveTest } from '../lib/providerStatus';
@@ -47,13 +49,11 @@ const CUSTOM_BASE_URL_TEMPLATES: { label?: string; labelKey?: string; url: strin
   { labelKey: 'settings.customChipOllamaRemote', url: 'http://<host>:11434/v1' },
 ];
 
-/** The check of a SAVED key made in this session, per config id. `fresh`: the key was replaced by the one it checked. */
-type TestStatusMap = Record<number, LiveTest & { latency?: number; fresh?: boolean }>;
+/** The check of a SAVED key made in this session, per config id. `fresh`: the key was replaced by the one it checked.
+ *  `about`: what was asked (aboutOf). Another model picked elsewhere, under Model roles for one, is not vouched for. */
+type TestStatusMap = Record<number, LiveTest & { latency?: number; fresh?: boolean; about?: string }>;
+const aboutOf = (c: ProviderConfig) => [c.provider, c.model, c.base_url || ''].join('\n');
 
-/** What a check found. `code` says what kind of failure it is; a server that sends none leaves it open. */
-type CheckResult = TestLlmResult & { code?: string | null };
-/** `saved_key_of`: the server uses the stored key of this config; the page never has it. */
-type CheckBody = TestLlmBody & { saved_key_of?: number };
 /** Now, in the form the server uses for the time of a check (UTC, no zone). */
 const nowUtc = () => new Date().toISOString().replace('Z', '');
 
@@ -75,19 +75,52 @@ export default function ProviderConfigList({
   // still being checked then keeps its answer for the next look at the row.
   const [typedKeys, setTypedKeys] = useState<Record<number, string>>({});
   const [trials, setTrials] = useState<Record<number, KeyTrial>>({});
-  const trialsRef = useRef(trials);
-  trialsRef.current = trials;
+  const trialsRef = useRef(trials);                      // written at once, by putTrial: a blur and a click can share a tick
   const trialSeq = useRef<Record<number, number>>({});
   // A changed address, per saved config id. It is a trial until a press confirms it: the list (`base_url`) always holds
   // the address the server uses, so a saved key only ever goes to one that was pressed for.
   const [addresses, setAddresses] = useState<Record<number, AddressTrial>>({});
-  const addressesRef = useRef(addresses);
-  addressesRef.current = addresses;
+  const addressesRef = useRef(addresses);                // written at once, by putAddress
   const addressSeq = useRef<Record<number, number>>({});
   const testSeq = useRef<Record<number, number>>({});
   /** The list as it is now, for what comes back after a wait. */
   const configsRef = useRef(providerConfigs);
   configsRef.current = providerConfigs;
+  const alive = useRef(true);
+  // Leaving Settings gives up every check on its way: what it would save is not on screen any more, and the row may be
+  // another one by then.
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      for (const { current } of [trialSeq, addressSeq, testSeq]) for (const id of Object.keys(current)) current[Number(id)] += 1;
+    };
+  }, []);
+  /** Changes the list as it is now, never a copy from before a wait. After Settings was left (a save was on its way) this
+   *  component's list is old: the server's is read instead. */
+  const changeList = (change: (now: ProviderConfig[]) => ProviderConfig[]) => {
+    if (!alive.current) {
+      listProviderConfigs().then(onConfigsChange, () => {});
+      return;
+    }
+    configsRef.current = change(configsRef.current);
+    onConfigsChange(configsRef.current);
+  };
+  const changeRow = (id: number, change: (row: ProviderConfig) => ProviderConfig) =>
+    changeList((now) => now.map((c) => (c.id === id ? change(c) : c)));
+  const rowNow = (id: number) => configsRef.current.find((c) => c.id === id);
+
+  /** One write at a time for a row: two on their way can land in either order. */
+  const writes = useRef<Record<number, Promise<unknown>>>({});
+  const write = (id: number, patch: Parameters<typeof updateProviderConfig>[1]): Promise<unknown> => {
+    const before = writes.current[id];
+    const send = () => updateProviderConfig(id, patch);
+    const mine = Promise.resolve(before ? before.then(send, send) : send());
+    writes.current[id] = mine;
+    const done = () => { if (writes.current[id] === mine) delete writes.current[id]; };
+    mine.then(done, done);
+    return mine;
+  };
   // Master-detail selection: which saved config's detail pane is shown. Default
   // to the primary config, else the first, else null (draft-only / empty).
   const [selectedId, setSelectedId] = useState<number | null>(() => {
@@ -128,6 +161,10 @@ export default function ProviderConfigList({
 
   const baseUrlFor = (providerKey: string): string =>
     llmProviders.find((p) => p.key === providerKey)?.base_url ?? '';
+
+  /** The server refuses such a row without an address: there is no preset to fall back on. */
+  const needsAddress = (providerKey: string): boolean =>
+    providerKey === 'custom' || !llmProviders.some((p) => p.key === providerKey);
 
   const isNative = (providerKey: string): boolean =>
     llmProviders.find((p) => p.key === providerKey)?.native ?? false;
@@ -199,8 +236,11 @@ export default function ProviderConfigList({
   /** Merge the persisted verdict with any test running in THIS session. The
    *  container owns this so every surface — card, pill, composer chip — reads
    *  the same answer from the same place. */
-  const statusFor = (config: ProviderConfig) =>
-    providerStatus(config, testStatus[config.id]);
+  const liveFor = (config: ProviderConfig) => {
+    const live = testStatus[config.id];
+    return live?.about !== undefined && live.about !== aboutOf(config) ? undefined : live;
+  };
+  const statusFor = (config: ProviderConfig) => providerStatus(config, liveFor(config));
 
   // --- mutations ---
 
@@ -208,12 +248,30 @@ export default function ProviderConfigList({
     setBusy(id);
     try {
       await setPrimaryProviderConfig(id);
-      const updated = providerConfigs.map((c) => ({ ...c, is_primary: c.id === id }));
-      onConfigsChange(updated);
+      changeList((now) => now.map((c) => ({ ...c, is_primary: c.id === id })));
     } finally {
       setBusy(null);
     }
   };
+
+  /** SQLite reuses INTEGER PRIMARY KEY values (no AUTOINCREMENT): everything kept per row goes with it, so that a later
+   *  config with this id starts clean. (The CapabilityBadges overrides in localStorage are purged by handleDelete.) */
+  const forgetRow = (id: number) => {
+    forgetKey(id);
+    forgetAddress(id);
+    take(testSeq, id);
+    baseUrlInputRefs.current.delete(id);
+    modelsFetchedRef.current.delete(id);
+    setRowModels((prev) => without(prev, id));
+    setTestStatus((prev) => without(prev, id));
+  };
+  // A row can also go from outside: the list is read again after a change under Model roles.
+  useEffect(() => {
+    const kept = [typedKeys, trialsRef.current, addressesRef.current, testStatus].flatMap((map) => Object.keys(map).map(Number));
+    for (const id of new Set(kept)) if (!providerConfigs.some((c) => c.id === id)) forgetRow(id);
+    // Only a changed list can drop a row.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [providerConfigs]);
 
   const handleDelete = async (id: number) => {
     // 0.1.55: it deleted at once (with its saved key); now it asks first.
@@ -224,8 +282,8 @@ export default function ProviderConfigList({
     setBusy(id);
     try {
       await deleteProviderConfig(id);
-      const remaining = providerConfigs.filter((c) => c.id !== id);
-      onConfigsChange(remaining);
+      const remaining = configsRef.current.filter((c) => c.id !== id);
+      changeList((now) => now.filter((c) => c.id !== id));
       // Re-anchor the master-detail selection in the SAME batched update as the
       // list change so the detail pane never flashes its empty state before
       // landing on a survivor. The sync effect stays as a backstop for external
@@ -234,27 +292,8 @@ export default function ProviderConfigList({
         const primary = remaining.find((c) => c.is_primary);
         setSelectedId(primary?.id ?? remaining[0]?.id ?? null);
       }
-      baseUrlInputRefs.current.delete(id);
-      forgetKey(id);
-      forgetAddress(id);
-      // SQLite reuses INTEGER PRIMARY KEY values (no AUTOINCREMENT) — purge every
-      // per-row cache so a future config reusing this id starts clean instead of
-      // inheriting stale models / a changed address / fetch epoch. This includes the
-      // persisted CapabilityBadges overrides (localStorage), which would
-      // otherwise leak onto a new config reclaiming this id + model string.
       purgeCapabilityOverrides(id);
-      modelsFetchedRef.current.delete(id);
-      setRowModels((prev) => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      // Clear test status for deleted row
-      setTestStatus((prev) => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
+      forgetRow(id);
     } finally {
       setBusy(null);
     }
@@ -266,26 +305,27 @@ export default function ProviderConfigList({
 
   /** Forgets what is known about a row, and any answer still on its way about what it was before. */
   const dropVerdict = (id: number) => {
-    testSeq.current[id] = (testSeq.current[id] ?? 0) + 1;
+    take(testSeq, id);
     setTestStatus((prev) => ({ ...prev, [id]: { state: 'idle' } }));
   };
 
-  const handleModelChange = async (config: ProviderConfig, model: string) => {
-    onConfigsChange(providerConfigs.map((c) => (c.id === config.id ? { ...c, model, ...NO_VERDICT } : c)));
-    dropVerdict(config.id);
+  const handleModelChange = async (id: number, model: string) => {
+    const before = rowNow(id);
+    if (!before) return;
+    changeRow(id, (c) => ({ ...c, model, ...NO_VERDICT }));
+    dropVerdict(id);
     try {
-      await updateProviderConfig(config.id, { model });
+      await write(id, { model });
     } catch {
-      onConfigsChange(providerConfigs);
+      const { model: old, last_health, last_health_at, last_health_detail } = before;
+      changeRow(id, (c) => (c.model === model ? { ...c, model: old, last_health, last_health_at, last_health_detail } : c));
       return;
     }
-    if (config.provider !== 'custom' || config.base_url.trim()) void handleTestSaved(config.id);
+    const now = rowNow(id);
+    if (now && (!needsAddress(now.provider) || now.base_url.trim())) void handleTestSaved(id);
   };
 
   // --- replacing a key: checked first, saved when it works ---
-
-  /** Is a changed address waiting for a press, or being checked? */
-  const onTrial = (id: number) => { const a = addressesRef.current[id]; return !!a && a.state !== 'saved'; };
 
   const without = <T,>(map: Record<number, T>, id: number): Record<number, T> => {
     if (!(id in map)) return map;
@@ -294,101 +334,127 @@ export default function ProviderConfigList({
     return next;
   };
 
-  /** Drops a typed or unsaved key, and any answer still on its way for it. The saved key is not touched. */
-  const forgetKey = (id: number) => {
-    trialSeq.current[id] = (trialSeq.current[id] ?? 0) + 1;
-    setTypedKeys((prev) => without(prev, id));
-    setTrials((prev) => without(prev, id));
+  const putTrial = (id: number, trial: KeyTrial | null) => {
+    trialsRef.current = trial ? { ...trialsRef.current, [id]: trial } : without(trialsRef.current, id);
+    setTrials(trialsRef.current);
+  };
+  const putAddress = (id: number, address: AddressTrial | null) => {
+    addressesRef.current = address ? { ...addressesRef.current, [id]: address } : without(addressesRef.current, id);
+    setAddresses(addressesRef.current);
+  };
+  /** A new number for a row; `current` is false once a later press, a change or a way back took the next one. */
+  const take = (seqs: React.RefObject<Record<number, number>>, id: number) => {
+    const seq = (seqs.current[id] ?? 0) + 1;
+    seqs.current[id] = seq;
+    return () => seqs.current[id] === seq;
   };
 
-  const setTrial = (id: number, trial: KeyTrial) => setTrials((prev) => ({ ...prev, [id]: trial }));
+  /** Drops a typed or unsaved key, and any answer still on its way for it. The saved key is not touched. */
+  const forgetKey = (id: number) => {
+    take(trialSeq, id);
+    setTypedKeys((prev) => without(prev, id));
+    putTrial(id, null);
+  };
 
   /** Saves a key, an address, or both by one request, and shows them as the row's own. */
   const saveRow = async (id: number, patch: { api_key?: string; base_url?: string }): Promise<boolean> => {
     try {
-      await updateProviderConfig(id, patch);
+      await write(id, patch);
     } catch {
       return false;
     }
     const { api_key: key, base_url } = patch;
     // The request needs the real key; the config list, which everything on the page reads, never gets it.
-    onConfigsChange(configsRef.current.map((c) => (c.id === id ? {
+    changeRow(id, (c) => ({
       ...c, ...(base_url !== undefined && { base_url }),
-      ...(key && { api_key: maskSecretForDisplay(key), key_status: 'set' as const }), ...NO_VERDICT } : c)));
+      ...(key && { api_key: maskSecretForDisplay(key), key_status: 'set' as const }), ...NO_VERDICT }));
     dropVerdict(id);
     if (key && trialsRef.current[id]?.key === key) forgetKey(id);
     return true;
   };
 
   /** What was just checked and saved works. Saving cleared the stored verdict; the second check stores the new one. It
-   *  answers in the background: the page knows already. */
-  const showWorks = (id: number, latency: number | undefined, fresh: boolean) => {
-    setTestStatus((prev) => ({ ...prev, [id]: { state: 'ok', latency, at: nowUtc(), fresh } }));
-    void handleTestSaved(id, true);
+   *  answers in the background: the page knows already. False when the row has another model by now: that one is checked
+   *  in view, and nothing is said about it before. */
+  const showWorks = (id: number, about: string, latency: number | undefined, fresh: boolean): boolean => {
+    const row = rowNow(id);
+    if (!row) return false;
+    const same = aboutOf(row) === about;
+    if (same) setTestStatus((prev) => ({ ...prev, [id]: { state: 'ok', latency, at: nowUtc(), fresh, about } }));
+    void handleTestSaved(id, same);
+    return same;
   };
 
-  /** Asks with the row's model, and again when another one was picked meanwhile. Null once `current` says the answer is
-   *  not wanted any more; 'server' when Arslan's own server did not answer. */
-  const ask = async (id: number, body: Pick<CheckBody, 'base_url' | 'api_key' | 'saved_key_of'>, current: () => boolean) => {
+  /** Asks about the row, and again when another model was picked meanwhile. Null once the answer is not wanted any more;
+   *  'server' when Arslan's own server did not answer; 'moved' when the row became another provider's. */
+  const ask = async (id: number, check: (row: ProviderConfig) => Promise<TestLlmResult>, current: () => boolean) => {
     for (;;) {
-      const row = configsRef.current.find((c) => c.id === id);
+      const row = rowNow(id);
       if (!row) return null;
-      const asked: CheckBody = { provider: row.provider, model: row.model, ...body };
-      let result: CheckResult | 'server';
-      try { result = await testLlm(asked); } catch { result = 'server'; }
-      if (!current()) return null;
-      if (configsRef.current.find((c) => c.id === id)?.model === row.model) return result;
+      let result: TestLlmResult | null;
+      try { result = await check(row); } catch { result = null; }
+      const now = rowNow(id);
+      if (!current() || !now) return null;
+      if (now.provider !== row.provider) return 'moved';
+      if (now.model !== row.model) continue;
+      return result ? { ...result, model: row.model } : 'server';
     }
   };
 
   /** Checks a new key at the row's address and saves it only when it works: a bad paste replaces nothing. While a changed
    *  address is on trial the key joins that trial instead: nothing is sent until the press there. */
   const tryKey = async (id: number, typed: string) => {
-    const key = typed.trim();
-    if (!key) return;
-    const seq = (trialSeq.current[id] ?? 0) + 1;
-    trialSeq.current[id] = seq;
+    const key = cleanKey(typed);
+    const row = rowNow(id);
+    if (!key || !row) return;
+    const current = take(trialSeq, id);
     setTypedKeys((prev) => without(prev, id));
-    if (onTrial(id)) return setTrial(id, { state: 'waiting', key });
-    setTrial(id, { state: 'checking', key });
-    const current = () => trialSeq.current[id] === seq;
-    const fail = (fault: KeyFault, message: string | null = null) => { if (current()) setTrial(id, { state: 'failed', key, fault, message }); };
-    const address = configsRef.current.find((c) => c.id === id)?.base_url;
-    const result = await ask(id, { base_url: address || undefined, api_key: key }, current);
+    if (onTrial(id)) return putTrial(id, { state: 'waiting', key });
+    putTrial(id, { state: 'checking', key });
+    const fail = (fault: KeyFault, message: string | null = null) => { if (current()) putTrial(id, { state: 'failed', key, fault, message }); };
+    const address = row.base_url;
+    const result = await ask(id, ({ provider, model }) => testLlm({ provider, model, base_url: address || undefined, api_key: key }), current);
     if (!result) return;
+    // The list was read again with another address: what was found says nothing about that one.
+    if (result === 'moved' || rowNow(id)?.base_url !== address) return putTrial(id, { state: 'waiting', key });
     if (result === 'server') return fail('server');
-    if (!result.ok) return fail(faultOf(result.code), result.error ?? null);
-    if (await saveRow(id, { api_key: key })) showWorks(id, result.latency_ms, true);
+    if (!result.ok) return fail(faultOf(result.code), withoutKey(result.error, key));
+    const about = aboutOf({ ...row, model: result.model });
+    if (await saveRow(id, { api_key: key })) showWorks(id, about, result.latency_ms, true);
     else fail('unsaved');                                // kept as a trial, so nothing has to be pasted twice
   };
 
   const handleKeySaveAnyway = async (id: number) => {
-    const trial = trials[id];
-    if (!trial || onTrial(id)) return;
-    const seq = trialSeq.current[id];
-    if (await saveRow(id, { api_key: trial.key })) void handleTestSaved(id);
-    else if (trialSeq.current[id] === seq) setTrial(id, { state: 'failed', key: trial.key, fault: 'unsaved', message: null });
+    const trial = trialsRef.current[id];
+    if (!trial || trial.state === 'checking' || onTrial(id)) return;
+    const current = take(trialSeq, id);
+    // On its way it can't be taken back: no "Keep the old key" meanwhile.
+    putTrial(id, { state: 'checking', key: trial.key });
+    // A key nobody could check is saved as it is; one that did not pass is asked about again, which stores the reason.
+    if (await saveRow(id, { api_key: trial.key })) {
+      if (trial.state === 'failed' && trial.fault !== 'unreached') void handleTestSaved(id);
+    } else if (current()) putTrial(id, { state: 'failed', key: trial.key, fault: 'unsaved', message: null });
   };
 
   // --- changing an address: the old one stays in use until a press confirms the new one ---
 
-  const setAddress = (id: number, address: AddressTrial) => setAddresses((prev) => ({ ...prev, [id]: address }));
+  /** Is a changed address waiting for a press, or being checked or saved? */
+  const onTrial = (id: number) => { const a = addressesRef.current[id]; return !!a && a.state !== 'saved'; };
 
   /** Drops a changed address, and any answer still on its way for it. The one in use is not touched. */
   const forgetAddress = (id: number) => {
-    addressSeq.current[id] = (addressSeq.current[id] ?? 0) + 1;
-    setAddresses((prev) => without(prev, id));
+    take(addressSeq, id);
+    putAddress(id, null);
   };
 
   const handleAddressChange = (id: number, value: string) => {
-    const inUse = configsRef.current.find((c) => c.id === id)?.base_url ?? '';
     forgetAddress(id);
-    if (value.trim() !== inUse) setAddress(id, { state: 'changed', value });
+    if (value.trim() !== (rowNow(id)?.base_url ?? '')) putAddress(id, { state: 'changed', value });
     // A new key that is being checked, or did not pass, was for the address before this one: it waits for the press too.
     const trial = trialsRef.current[id];
     if (!trial || trial.state === 'waiting') return;
-    trialSeq.current[id] = (trialSeq.current[id] ?? 0) + 1;
-    setTrial(id, { state: 'waiting', key: trial.key });
+    take(trialSeq, id);
+    putTrial(id, { state: 'waiting', key: trial.key });
   };
 
   /** "Back to the old address": the whole trial goes, a new key that waited with it included. */
@@ -397,47 +463,60 @@ export default function ProviderConfigList({
     if (trialsRef.current[id]) forgetKey(id);
   };
 
-  /** The two presses under a changed address. `check`: with the new key that waits, else with the saved one; it is saved
-   *  when it works. Otherwise it is saved unchecked. Address and key go in one request: both are saved, or neither. */
+  /** The two presses under a changed address. `check`: with the new key that waits, else with the saved one, which only
+   *  the server has; it is saved when it works. Otherwise it is saved unchecked. Address and key go in one request: both
+   *  are saved, or neither. */
   const handleAddressPress = async (id: number, check: boolean) => {
     const address = addressesRef.current[id];
-    const provider = configsRef.current.find((c) => c.id === id)?.provider;
-    if (!address || !onTrial(id) || (provider === 'custom' && !address.value.trim())) return;
+    const row = rowNow(id);
+    if (!address || !row || (address.state !== 'changed' && address.state !== 'failed')) return;
     const value = address.value.trim();
+    if (needsAddress(row.provider) && !value) return;
     const key = trialsRef.current[id]?.key;
-    const seq = (addressSeq.current[id] ?? 0) + 1;
-    addressSeq.current[id] = seq;
-    const keySeq = trialSeq.current[id];
     // Typing on makes it another address: the press was not for that one.
-    const current = () => addressSeq.current[id] === seq;
-    const keyWaits = (state: 'waiting' | 'checking') => { if (key && trialSeq.current[id] === keySeq) setTrial(id, { state, key }); };
-    const fail = (fault: KeyFault, message: string | null = null) => {
-      if (current()) setAddress(id, { state: 'failed', value: address.value, fault, message });
-      keyWaits('waiting');
+    const current = take(addressSeq, id);
+    const sameKey = () => !!key && trialsRef.current[id]?.key === key;
+    const show = (state: 'changed' | 'checking' | 'saving') => {
+      putAddress(id, { state, value: address.value });
+      if (key && sameKey()) putTrial(id, { state: state === 'changed' ? 'waiting' : 'checking', key });
     };
-    let result: CheckResult | undefined;
+    const fail = (fault: KeyFault, message: string | null = null, unusable = false) => {
+      if (!current()) return;
+      show('changed');
+      putAddress(id, { state: 'failed', value: address.value, fault, message, unusable });
+    };
+    let found: (TestLlmResult & { model: string }) | undefined;
     if (check) {
-      setAddress(id, { state: 'checking', value: address.value });
-      keyWaits('checking');
-      const found = await ask(id, { base_url: value || undefined, ...(key ? { api_key: key } : { saved_key_of: id }) }, current);
-      if (!found) return;
-      if (found === 'server') return fail('server');
-      if (!found.ok) return fail(faultOf(found.code), found.error ?? null);
-      result = found;
+      show('checking');
+      const result = await ask(id, ({ provider, model }) => (key
+        ? testLlm({ provider, model, base_url: value || undefined, api_key: key })
+        : tryProviderAddress(id, { base_url: value, model })), current);
+      if (!result) return;
+      if (result === 'moved') return show('changed');
+      if (result === 'server') return fail('server');
+      if (!result.ok) return fail(faultOf(result.code), key ? withoutKey(result.error, key) : result.error ?? null, result.code === 'key_unusable');
+      found = result;
     }
+    show('saving');
     if (!await saveRow(id, { base_url: value, ...(key && { api_key: key }) })) return fail('unsaved');
-    if (result) showWorks(id, result.latency_ms, false);
-    if (current()) setAddress(id, { state: 'saved', value, how: !result ? 'unchecked' : key ? 'both' : 'works' });
-    // Typed back to what is now in use while the save was on its way: nothing left to confirm.
-    else if (addressesRef.current[id]?.value.trim() === value) forgetAddress(id);
+    const works = !!found && showWorks(id, aboutOf({ ...row, base_url: value, model: found.model }), found.latency_ms, false);
+    if (!found && address.state === 'failed' && address.fault !== 'unreached') void handleTestSaved(id);
+    if (current()) {
+      putAddress(id, { state: 'saved', value, how: works ? (key ? 'both' : 'works') : found || address.state === 'failed' ? 'anyway' : 'unchecked' });
+      return;
+    }
+    // Typed on while the save was on its way. What is on screen is compared with the address in use now.
+    const typed = addressesRef.current[id]?.value;
+    if (typed?.trim() === value) forgetAddress(id);
+    else if (typed === undefined && rowNow(id)) putAddress(id, { state: 'changed', value: row.base_url });
   };
 
   /** One row is open at a time; a key that was not saved does not outlive its row. One being checked finishes. A changed
    *  address is no secret and stays as it was left: not in use, and shown so when the row is opened again. */
   const closeRow = () => {
     if (selectedId === null) return;
-    if (trials[selectedId]?.state !== 'checking') forgetKey(selectedId);
-    if (addresses[selectedId]?.state === 'saved') forgetAddress(selectedId);
+    if (trialsRef.current[selectedId]?.state !== 'checking') forgetKey(selectedId);
+    if (addressesRef.current[selectedId]?.state === 'saved') forgetAddress(selectedId);
     setTestStatus((prev) => (prev[selectedId]?.fresh ? { ...prev, [selectedId]: { ...prev[selectedId], fresh: false } } : prev));
   };
   const select = (id: number) => {
@@ -448,12 +527,14 @@ export default function ProviderConfigList({
   /** Checks a saved model and stores what was found. `quiet`: the page already says it works; only a failure changes that. */
   const handleTestSaved = async (id: number, quiet = false) => {
     // Only the latest check of a row may write: one of the old key can answer after the new key was saved.
-    const seq = (testSeq.current[id] ?? 0) + 1;
-    testSeq.current[id] = seq;
-    if (!quiet) setTestStatus((prev) => ({ ...prev, [id]: { state: 'testing' } }));
+    const current = take(testSeq, id);
+    const row = rowNow(id);
+    const about = row && aboutOf(row);
+    if (!quiet) setTestStatus((prev) => ({ ...prev, [id]: { state: 'testing', about } }));
     let found: TestStatusMap[number];
     try {
       const result: TestLlmResult = await testProviderConfig(id);
+      if (!alive.current) return changeList((now) => now);         // the server has the verdict; the list is read again
       if (result.ok && quiet) return;
       found = result.ok ? { state: 'ok', latency: result.latency_ms, at: nowUtc() }
         : { state: 'failed', error: result.error ?? 'Test failed', at: nowUtc() };
@@ -461,7 +542,7 @@ export default function ProviderConfigList({
       if (quiet) return;                               // our own server: nothing learned about the key
       found = { state: 'failed', error: err instanceof Error ? err.message : 'Test failed', at: nowUtc() };
     }
-    if (testSeq.current[id] === seq) setTestStatus((prev) => ({ ...prev, [id]: found }));
+    if (current()) setTestStatus((prev) => ({ ...prev, [id]: { ...found, about } }));
   };
 
   // --- Draft (add-new) flow ---
@@ -481,7 +562,7 @@ export default function ProviderConfigList({
   const previewSeq = useRef(0);
   const draftProvider = draft?.provider;
   const draftBaseUrl = draft?.committed_base_url ?? '';
-  const draftKey = draft?.api_key ?? '';
+  const draftKey = cleanKey(draft?.api_key ?? '');
   const draftMoved = !!draft && draft.base_url !== draft.committed_base_url;
   useEffect(() => {
     const seq = ++previewSeq.current;
@@ -495,12 +576,12 @@ export default function ProviderConfigList({
         .then((r) => {
           if (seq !== previewSeq.current) return;
           setDraft((prev) => (prev ? { ...prev, preview: {
-            state: r.source === 'api' ? 'live' : 'built-in', models: r.models, error: r.error } } : prev));
+            state: r.source === 'api' ? 'live' : 'built-in', models: r.models, error: withoutKey(r.error, draftKey) } } : prev));
         })
         .catch((e: unknown) => {
           if (seq !== previewSeq.current) return;
           setDraft((prev) => (prev ? { ...prev, preview: {
-            state: 'built-in', models: [], error: e instanceof Error ? e.message : String(e) } } : prev));
+            state: 'built-in', models: [], error: withoutKey(e instanceof Error ? e.message : String(e), draftKey) } } : prev));
         });
     }, PREVIEW_DEBOUNCE_MS);
     return () => clearTimeout(timer);
@@ -533,7 +614,7 @@ export default function ProviderConfigList({
   const draftModel = draft?.model ?? '';
   useEffect(() => {
     const seq = ++draftTrialSeq.current;
-    const key = draftKey.trim();
+    const key = draftKey;
     if (!draftKeyIn || !key || draftMoved || !draftProvider || !draftModel || (draftProvider === 'custom' && !draftBaseUrl.trim())) {
       setDraftTrial(undefined);
       return;
@@ -541,9 +622,9 @@ export default function ProviderConfigList({
     setDraftTrial({ state: 'checking', key });
     const check = async (): Promise<KeyTrial> => {
       try {
-        const r: CheckResult = await testLlm({ provider: draftProvider, model: draftModel, base_url: draftBaseUrl || undefined, api_key: key });
+        const r: TestLlmResult = await testLlm({ provider: draftProvider, model: draftModel, base_url: draftBaseUrl || undefined, api_key: key });
         return r.ok ? { state: 'ok', key, latency: r.latency_ms, at: nowUtc() }
-          : { state: 'failed', key, fault: faultOf(r.code), message: r.error ?? null };
+          : { state: 'failed', key, fault: faultOf(r.code), message: withoutKey(r.error, key) };
       } catch {
         return { state: 'failed', key, fault: 'server', message: null };
       }
@@ -567,9 +648,9 @@ export default function ProviderConfigList({
         provider: draft.provider,
         model: draft.model,
         base_url: draft.base_url,
-        api_key: draft.api_key,
+        api_key: draftKey,
       });
-      onConfigsChange([...providerConfigs, newConfig]);
+      changeList((now) => [...now, newConfig]);
       setDraft(null);
       // Land the master-detail selection on the freshly added config.
       setSelectedId(newConfig.id);
@@ -579,8 +660,9 @@ export default function ProviderConfigList({
       // The launch-time sweep already ran; a config added mid-session would
       // otherwise sit at "not tested" until someone pressed Test. Test it now,
       // which is also the fastest way to tell the user they typed a bad key.
-      if (draftTrial?.state === 'ok') setTestStatus((prev) => ({ ...prev, [newConfig.id]: { state: 'ok', latency: draftTrial.latency, at: draftTrial.at } }));
-      void handleTestSaved(newConfig.id, draftTrial?.state === 'ok');
+      const works = !draftMoved && draftTrial?.state === 'ok' ? draftTrial : null;
+      if (works) setTestStatus((prev) => ({ ...prev, [newConfig.id]: { state: 'ok', latency: works.latency, at: works.at, about: aboutOf(newConfig) } }));
+      void handleTestSaved(newConfig.id, !!works);
     } catch (err) {
       // A rejected add MUST surface (never silent) — a validation 422 / network
       // failure otherwise looked like a dead "Add" button. Show the reason on
@@ -589,7 +671,7 @@ export default function ProviderConfigList({
         prev
           ? {
               ...prev,
-              error: err instanceof Error ? err.message : 'Add failed',
+              error: withoutKey(err instanceof Error ? err.message : null, draftKey) ?? 'Add failed',
             }
           : prev,
       );
@@ -706,9 +788,10 @@ export default function ProviderConfigList({
               providerLabel={llmProviders.find((p) => p.key === config.provider)?.label ?? config.label}
               native={isNative(config.provider)}
               baseUrlPlaceholder={baseUrlFor(config.provider)}
+              needsAddress={needsAddress(config.provider)}
               status={statusFor(config)}
-              latency={testStatus[config.id]?.latency}
-              justSaved={testStatus[config.id]?.fresh ?? false}
+              latency={liveFor(config)?.latency}
+              justSaved={liveFor(config)?.fresh ?? false}
               typedKey={typedKeys[config.id] ?? null}
               trial={trials[config.id]}
               onKeyType={(v) => setTypedKeys((prev) => ({ ...prev, [config.id]: v }))}
@@ -728,7 +811,7 @@ export default function ProviderConfigList({
               modelOptions={optionsForRow(config)}
               modelStaleHint={staleHintFor(config)}
               onModelFocus={() => ensureModelsLoaded(config.id)}
-              onModelChange={(v) => void handleModelChange(config, v)}
+              onModelChange={(v) => void handleModelChange(config.id, v)}
               onModelRefresh={() => void loadModels(config.id, true)}
               showOllamaHint={showOllamaHint(config)}
               modelCapabilities={optionsForRow(config).find((m) => m.id === config.model)?.capabilities ?? []}
@@ -765,7 +848,7 @@ export default function ProviderConfigList({
               onBaseUrlBlur={() => setDraft((prev) => (prev ? withAddress(prev) : prev))}
               onAddressCheck={() => setDraft((prev) => (prev ? { ...prev, committed_base_url: prev.base_url } : prev))}
               onKeyType={(v) => setDraft((prev) => (prev ? withAddress({ ...prev, api_key: v, error: undefined }) : prev))}
-              onKeyCommit={(v) => patchDraft({ api_key: v.trim(), key_in: true })}
+              onKeyCommit={(v) => patchDraft({ api_key: cleanKey(v), key_in: true })}
               onKeyReplace={() => setDraft((prev) => (prev ? withAddress({ ...prev, api_key: '', key_in: false, error: undefined }) : prev))}
               onKeyRetry={() => setDraftRetry((n) => n + 1)}
               onRetryPreview={() => setPreviewRetry((n) => n + 1)}
