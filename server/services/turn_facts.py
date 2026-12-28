@@ -804,8 +804,13 @@ async def save_facts(facts: list[dict], result: list[SimpleNamespace] | None = N
     scope = MemoryScope(kind="project", id=ctx.project_id) if ctx.project_id else MemoryScope(kind="global")
     known = {fact_dedup.norm(text) for text in await _live_contents(scope, [f.get("content") or "" for f in facts])}
     result = [] if result is None else result           # the caller's, for what was saved before one that fails
+
+    async def still() -> None:                          # the judge's calls take seconds too
+        if (recheck := _recheck.get()) is not None and await recheck() is None:
+            raise RuntimeError("nothing may be saved any more: read again after the next turn")
     for fact in facts:
         if "take_out" in fact:
+            await still()
             async with repository() as repo:
                 gone = await repo.take_out(fact["take_out"], ctx.actor("extractor"), {
                     one.entry_id for one in result if not one.replaced and one.status == "active"})
@@ -831,6 +836,7 @@ async def save_facts(facts: list[dict], result: list[SimpleNamespace] | None = N
         # (memory_tools_v2.from_off_the_list): after a failed call it is a later turn that saves it.
         actor = dataclasses.replace(ctx.actor("extractor"), let_in=fact.get("let_in"), **(
             {"words_from": "kept", "asked": True, "source_run_id": fact.get("run")} if fact.get("kept") else {}))
+        await still()
         try:
             async with repository() as repo:
                 write = MemoryWrite(content=content, scope=scope,

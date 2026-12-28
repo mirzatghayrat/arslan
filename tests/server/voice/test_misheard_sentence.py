@@ -142,7 +142,7 @@ def test_the_wrong_one_still_waits_and_is_dropped_and_the_work_goes_on(app_clien
 def test_one_that_waits_for_other_work_never_begins(app_client, monkeypatch, on_a_call, said):  # noqa: F811
     """A turn that takes nothing in holds the conversation, a sub-session's summary say."""
     model = Answers()
-    _wire(monkeypatch, model).release.set()
+    tool = _wire(monkeypatch, model)
     monkeypatch.setattr(ws_arslan, "_turn_locks", {})               # another test's belongs to that test's event loop
     lock = ws_arslan._turn_lock(CHAT)
     app_client.portal.call(lock.acquire)
@@ -157,8 +157,10 @@ def test_one_that_waits_for_other_work_never_begins(app_client, monkeypatch, on_
         if said == "the only one":                                  # told that it begins, the window would wait for an answer
             time.sleep(0.1)
         _say(ws, "thank you")
+        told = _collect_until(ws, "queued") if said == "after another" else []      # that work goes on until this has come
+        tool.release.set()
         _until(lambda: any("thank you" in given for given in model.given))
-        told = [f["type"] for f in _collect_until(ws, "stream_end")]
+        told = [f["type"] for f in told + _collect_until(ws, "stream_end")]
     assert told.count("dequeued") == (2 if said == "after another" else 0)
     assert WRONG not in "".join(model.given) and WRONG not in str(_his(app_client))
 

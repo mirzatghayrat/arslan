@@ -463,7 +463,9 @@ async def capture(candidates: list[Candidate], *, conversation_id: str | None = 
 async def _capture(candidates, *, conversation_id, external_seen, emit) -> list[dict]:
     from arslan.companion.content_policy import contains_credential
     from server.db.models import Lesson
+    from server.orchestrator.memory import times_unsaid
     from server.services import memory_history, personal_context, settings_service
+    unsaid = times_unsaid(conversation_id)
     async with db_session.AsyncSessionLocal() as db:
         take_effect = await settings_service.learned_practices_take_effect(db)
         here = await _corrected_in(db, conversation_id)
@@ -521,9 +523,9 @@ async def _capture(candidates, *, conversation_id, external_seen, emit) -> list[
                 break
         now = datetime.utcnow()
         async with db_session.AsyncSessionLocal() as db:
-            if cand.source == "user_correction":        # a memory may have been deleted while the judge answered
-                await memory_history.hold_deletes(db)
-                if not await memory_history.turn_teaches(db):
+            if cand.source == "user_correction":        # a memory may have been deleted, or a sentence of a call taken back,
+                await memory_history.hold_deletes(db)   # while the judge answered
+                if not await memory_history.turn_teaches(db) or times_unsaid(conversation_id) != unsaid:
                     continue
             if merged is not None:
                 row = await db.get(Lesson, merged.id)

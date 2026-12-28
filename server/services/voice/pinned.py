@@ -25,6 +25,10 @@ _WAITS_S = (2.0, 5.0, 15.0)
 _transport: httpx.AsyncBaseTransport | None = None                   # the tests' stand-in
 
 
+def _no_link(path: str, flags: int) -> int:
+    return os.open(path, flags | os.O_NOFOLLOW, 0o600)
+
+
 class _Failed(Exception):
     pass
 
@@ -159,7 +163,7 @@ class Model:
     async def _whole(self, file: File) -> None:
         part = self.part(file)
         part.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if _size(part) > file.bytes:
+        if part.is_symlink() or _size(part) > file.bytes:
             part.unlink()
         tries, most = 0, _size(part)                                 # the most that was ever there
         while (have := _size(part)) < file.bytes:
@@ -191,7 +195,7 @@ class Model:
                 raise httpx.RemoteProtocolError("not this file, or another part than the one asked for")
             size = have if goes_on else 0
             self.done = before + size
-            with part.open("ab" if goes_on else "wb") as out:
+            with open(part, "ab" if goes_on else "wb", opener=_no_link) as out:
                 async for piece in answer.aiter_raw():
                     size += len(piece)
                     self.done = before + size

@@ -5,17 +5,19 @@ row, and from his click on until that is written, which a busy database can hold
 The walk goes over the server's source as tests/server/test_one_function_says_whose_words.py does, whose spellings it
 shares, and fails on a place that could read his messages and does not ask."""
 import ast
+from datetime import timedelta
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from arslan.companion.memory import MemoryActor
 from server.db.models import ArslanMessage
 from server.orchestrator import memory
-from server.services import memory_import, project_evidence, whose_words
+from server.services import judgment, memory_import, project_evidence, whose_words
 from server.services.memory_repository import repository
-from tests.server.test_learning_after_delete import CID, chat  # noqa: F401  (the fixture)
+from tests.server.test_learning_after_delete import CID, NOW, _asked, _stores, _suppress, chat  # noqa: F401  (the fixture)
 from tests.server.test_one_function_says_whose_words import SERVER, _names, places
+from tests.server.test_project_evidence import _active, _Judge, api  # noqa: F401
 from tests.server.test_tools_whose_words import BREW, TEA, _notes, mac_note, remember, turn  # noqa: F401
 
 SPOKEN = ("spoken", None)
@@ -80,6 +82,31 @@ async def test_it_says_nothing_of_a_project(turn, take_back, monkeypatch):  # no
         assert len(asked) == expected
         if expected == 2:
             await take_back()
+
+
+async def test_nor_when_he_takes_it_back_while_that_is_judged(api, execution_db, monkeypatch):  # noqa: F811
+    project, _ = await _active(api)
+    its = await memory.add_message(CID, "user", "The fun test is done", came_in=SPOKEN)
+
+    class Judge(_Judge):
+        async def __call__(self, *args, **more):
+            memory.no_longer_his(CID, [its])
+            return await super().__call__(*args, **more)
+    monkeypatch.setattr(judgment, "judge", judge := Judge(items=["Fun test"]))
+    assert (await project_evidence.check_said(project, CID, its))["ticked"] == [] and judge.asked
+
+
+@pytest.mark.parametrize("his", [True, False])
+async def test_it_brings_nothing_back_that_he_deleted(execution_db, his):
+    """What he asks to remember after a delete is saved, that text too."""
+    its = await memory.add_message(CID, "user", "Remember that I rent an allotment", came_in=SPOKEN)
+    async with execution_db() as db:
+        await db.execute(update(ArslanMessage).where(ArslanMessage.id == its).values(timestamp=NOW + timedelta(minutes=1)))
+        await db.commit()
+    await _suppress(execution_db, "conversation_id", CID)
+    if not his:
+        memory.no_longer_his(CID, [its])
+    assert await _stores(_asked(its)) is his
 
 
 async def _last(turn) -> int:  # noqa: F811

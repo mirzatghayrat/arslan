@@ -97,6 +97,38 @@ async def test_a_click_while_the_facts_are_picked_out_saves_none(chat):  # noqa:
     assert await _live(chat.client.db_maker) == ["Plays the cello"]
 
 
+@pytest.mark.parametrize("found", ["a note", "a practice"])
+async def test_nor_a_click_while_what_was_found_is_judged(chat, monkeypatch, found):  # noqa: F811
+    """A model is asked about each once more: whether a note says the same, whether a practice is worth keeping."""
+    from sqlalchemy import func, select
+
+    from server.db.models import Lesson, Run
+    from server.services import judgment, memory_merge
+    codes = []
+
+    async def click():
+        async with chat.client.db_maker() as db:
+            codes.append(await _misheard(chat.client, await db.scalar(select(func.max(Run.id)))))
+
+    async def same(*_a, **_k):
+        await click()
+
+    async def judge(point, *_a, **_k):
+        if point == "memory.worth":
+            await click()
+        return judgment.Verdict(point == "memory.worth", 0.99, 1)
+    if found == "a note":
+        monkeypatch.setattr(memory_merge, "same_meaning", same)
+    else:
+        chat.practices.append({"situation": "answering", "advice": "answer in one sentence", "kind": "standing", "message": 1})
+    monkeypatch.setattr(judgment, "judge", judge)
+    await chat(RENT if found == "a note" else "From now on always answer in one sentence")
+    await asyncio.sleep(0.2)
+    async with chat.client.db_maker() as db:
+        kept = (await db.scalars(select(Lesson.advice))).all()
+    assert codes == [409] and kept == [] and await _live(chat.client.db_maker) == []
+
+
 async def test_the_ordinary_stop_leaves_it_to_be_read_as_before(chat, monkeypatch):  # noqa: F811
     """He did say that one, and only wanted the work to end."""
     works = tool_loop._get_adapter

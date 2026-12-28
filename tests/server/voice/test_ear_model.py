@@ -140,6 +140,32 @@ async def test_only_the_pinned_file_gets_the_name(host):
     assert await _over() == {"state": "stopped", "done": 0, "total": len(FILE), "why": "failed"} and _there(host) == []
 
 
+async def test_it_has_its_name_only_after_the_check(host, monkeypatch):
+    """The shell starts the ear by the name and the size: a wrong one with it for a moment could be opened."""
+    right, seen = pinned._right, []
+    monkeypatch.setattr(pinned, "_right", lambda *file: seen.append(_there(host)) or right(*file))
+    MODEL.start()
+    assert (await _over())["state"] == "ready" and seen == [[NAME + ".part"]]
+
+
+async def test_a_link_in_the_place_of_the_part_is_not_written_through(host, monkeypatch):
+    other = host.folder.parent / "his notes"
+    other.write_bytes(b"his")
+    host.folder.mkdir()
+    (host.folder / (NAME + ".part")).symlink_to(other)
+    MODEL.start()
+    assert (await _over())["state"] == "ready" and other.read_bytes() == b"his" and not (host.folder / NAME).is_symlink()
+    await MODEL.remove()
+    fetch = MODEL._fetch
+
+    async def put_there_later(*args):
+        (host.folder / (NAME + ".part")).symlink_to(other)
+        await fetch(*args)
+    monkeypatch.setattr(MODEL, "_fetch", put_there_later)
+    MODEL.start()
+    assert (await _over())["why"] == "failed" and other.read_bytes() == b"his"
+
+
 async def test_one_that_is_longer_than_it_says_does_not_fill_his_disk(host):
     host.file, host.says = FILE * 50, {"content-length": str(len(FILE))}
     MODEL.start()

@@ -244,6 +244,8 @@ async def check_said(project_id: str, conversation_id: str, message_id: int | No
     if not done_ids and not condition_met:
         return out
     async with db_session.AsyncSessionLocal() as db:
+        if await db.scalar(select(ArslanMessage.id).where(ArslanMessage.id == message_id, not_taken_back())) is None:
+            return out       # a call misheard it, and he took it back while the judge was thinking
         project = await db.get(Project, project_id)
         current = await _current_level(db, project)
         if current is None or current["id"] != level["id"]:
