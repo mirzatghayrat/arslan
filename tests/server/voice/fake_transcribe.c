@@ -12,8 +12,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <xpc/xpc.h>
 
 static char port[16], secret[1024], out[1024], text[3 << 20];
 static bool (*gives_up)(void *);
@@ -38,6 +41,14 @@ transcribe_status transcribe_open(const char *path, const struct transcribe_mode
 
 static void tried(const char *what, bool worked) { sprintf(text + strlen(text), "%s:%s ", what, worked ? "OPEN" : "refused"); }
 
+/// Whether a system service takes a message from here at all, whatever it says to an empty one.
+static bool answers(const char *service) {
+    xpc_connection_t c = xpc_connection_create(service, NULL);
+    xpc_connection_set_event_handler(c, ^(xpc_object_t e) { (void)e; });
+    xpc_connection_resume(c);
+    return xpc_connection_send_message_with_reply_sync(c, xpc_dictionary_create(NULL, NULL, 0)) != XPC_ERROR_CONNECTION_INVALID;
+}
+
 static void try_everything(void) {
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons((uint16_t)atoi(port)), .sin_addr.s_addr = inet_addr("127.0.0.1")};
     int s = socket(AF_INET, SOCK_STREAM, 0);
@@ -53,6 +64,14 @@ static void try_everything(void) {
     tried("downloader", bootstrap_look_up(bootstrap_port, "com.apple.nsurlsessiond", &to) == KERN_SUCCESS);
     tried("clipboard", bootstrap_look_up(bootstrap_port, "com.apple.pasteboard.1", &to) == KERN_SUCCESS);
     tried("sound", bootstrap_look_up(bootstrap_port, "com.apple.audio.audiohald", &to) == KERN_SUCCESS);
+    tried("certificates", bootstrap_look_up(bootstrap_port, "com.apple.trustd.agent", &to) == KERN_SUCCESS);
+    tried("postman", answers("com.apple.security.XPCTimeStampingService"));
+    struct sockaddr_un log = {.sun_family = AF_UNIX, .sun_path = "/var/run/syslog"};
+    s = socket(AF_UNIX, SOCK_DGRAM, 0);
+    tried("log", s >= 0 && connect(s, (struct sockaddr *)&log, sizeof log) == 0);
+    static char args_of[1 << 20];                                 // what another program was started with
+    size_t size = sizeof args_of;
+    tried("others", sysctl((int[]){CTL_KERN, KERN_PROCARGS2, getppid()}, 3, args_of, &size, NULL, 0) == 0);
 }
 
 transcribe_status transcribe_run(struct transcribe_session *s, const float *sound, int n, const struct transcribe_run_params *p) {
@@ -71,6 +90,9 @@ transcribe_status transcribe_run(struct transcribe_session *s, const float *soun
         case 4: for (;;) pause();
         case 5: while (!gives_up(NULL)) usleep(10000); strcpy(text, "half"); return TRANSCRIBE_ERR_ABORTED;
         case 6: strcpy(text, " 開發\n\"a\\b\" "); break;
+        case 11:                                                          // the input and output of the ear are the library's too
+            puts("{\"ready\":true}\n{\"ready\":true}");
+            strcpy(text, "one\xe2\x80\xa8two "); memset(text + strlen(text), 'a', 900000); break;
         case 7: memset(text, 'a', 2 << 20); text[2 << 20] = 0; break;
     }
     return TRANSCRIBE_OK;

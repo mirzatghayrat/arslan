@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 VOICE, EAR = ROOT / "packaging" / "listen" / "voice", ROOT / "packaging" / "listen" / "ear"
 HERE = Path(__file__).parent
 macos_only = pytest.mark.skipif(sys.platform != "darwin", reason="swiftc and the macOS sandbox are macOS only")
-TRIES = ["connect", "read", "write", "fork", "start", "downloader", "clipboard", "sound"]
+TRIES = ["connect", "read", "write", "fork", "start", "downloader", "clipboard", "sound", "certificates", "postman", "log", "others"]
 
 
 def _run(*args, timeout=300, **more):
@@ -45,6 +45,7 @@ def folder(tmp_path_factory):
     out = tmp_path_factory.mktemp("ear")
     target = re.search(r"-target (\S+) -o \"\$OUT/arslan-ear\"", (ROOT / "packaging" / "build_ear.sh").read_text()).group(1)
     _built("clang", "-dynamiclib", "-Wno-deprecated-declarations", f"-I{EAR}", "-install_name", "@rpath/libtranscribe.dylib",
+           "-framework", "Security",             # one of the tries is a service that comes with it
            "-o", out / "libtranscribe.dylib", HERE / "fake_transcribe.c")
     _built("clang", "-Wall", "-Wextra", "-Werror", "-target", target, "-o", out / "arslan-ear", EAR / "ear.c",
            f"-L{out}", "-ltranscribe", "-Wl,-rpath,@loader_path")
@@ -104,7 +105,7 @@ def bare(folder, model):
 def test_without_the_sandbox_the_same_tries_get_out(bare, model):
     """Else the test above would prove nothing."""
     tried = dict(t.split(":") for t in _ask(bare, 1, 2)["text"].split())
-    assert [tried[t] for t in ("connect", "read", "write", "fork", "start")] == ["OPEN"] * 5
+    assert [tried[t] for t in TRIES if t not in ("downloader", "clipboard", "sound")] == ["OPEN"] * 9
     assert (model.parent / "written").exists()
     bare.stdin.write(struct.pack("<II1f", 2, 1, 9))
     bare.stdin.flush()

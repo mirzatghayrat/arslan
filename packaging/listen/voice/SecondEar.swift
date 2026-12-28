@@ -65,9 +65,11 @@ final class SecondEar {
     }
 
     private func took(_ line: [String: Any]) {
-        if line["ready"] as? Bool == true { ready = true; return state(true) }
+        if line["ready"] as? Bool == true { if !ready { ready = true; state(true) }; return }
         guard let id = line["id"] as? Int, open.remove(id) != nil else { return }
-        var text = (line["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Cleaned on this side of the pipe too: on one line, and no longer than two minutes of speech can be.
+        var text = String((line["text"] as? String ?? "").components(separatedBy: .newlines).joined(separator: " ").prefix(8000))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         if text.contains("\u{FFFD}") { text = "" }                               // half a character: something went wrong in it
         answered(id, script.flatMap { text.applyingTransform($0, reverse: false) } ?? text)
     }

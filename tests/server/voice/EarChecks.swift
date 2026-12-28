@@ -144,6 +144,9 @@ func live(_ folder: String, _ model: String) {
     expect(queue.sync { answers[3] } == "开发 \"a\\b\"", "his script, and every sign survives")
     for id in 20...22 { _ = ask(id, 10); wait() }
     expect(queue.sync { (20...22).allSatisfy { answers[$0] == "" } }, "half a character is no answer, and the next sentence is asked about again")
+    _ = ask(12, 11); wait()
+    expect(queue.sync { states == [true] && answers[12]?.count == 8000 && answers[12]!.hasPrefix("one two aaa") },
+           "it can say once that it is ready, and a text is one line of a length that can be")
     _ = ask(4, 2); wait(); print("tried \(queue.sync { answers[4] } ?? "")")
     if CommandLine.arguments.contains("--leave") { _ = ask(5, 4); usleep(300_000); print("leaving"); fflush(stdout); _exit(0) }
     _ = ask(5, 9); wait(); expect(queue.sync { answers[5] } == "still the ear", "it cannot become another program")
