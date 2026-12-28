@@ -58,8 +58,8 @@ async def test_model_connection_test_matches_saved_language(execution_db, monkey
         raise httpx.HTTPStatusError("401 Unauthorized", request=response.request, response=response)
     monkeypatch.setattr(llm_test.LLMAdapter, "chat", fail)
     result = await llm_test.test_connection("openai", "fixture", "https://fixture.invalid", key)
-    assert result == {"ok": False, "latency_ms": None, "error": errors.render(
-        "auth" if key else "key_required", locale, status=401)}
+    code = "auth" if key else "key_required"
+    assert result == {"ok": False, "latency_ms": None, "code": code, "error": errors.render(code, locale, status=401)}
 
 
 def test_transport_explanation_does_not_claim_non_delivery_or_key_certainty():
@@ -79,7 +79,7 @@ async def test_unknown_connection_diagnostic_is_not_translated_or_reclassified(e
         raise RuntimeError(diagnostic)
     monkeypatch.setattr(llm_test.LLMAdapter, "chat", fail)
     assert await llm_test.test_connection("openai", "fixture", "https://fixture.invalid", "synthetic-key") == {
-        "ok": False, "latency_ms": None, "error": diagnostic}
+        "ok": False, "latency_ms": None, "code": None, "error": diagnostic}
 
 
 def test_generic_key_limit_does_not_invent_a_provider_or_require_spending():

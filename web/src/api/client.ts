@@ -463,6 +463,9 @@ export interface TestLlmBody {
 export interface TestLlmResult {
   ok: boolean;
   error?: string;
+  /** Which failure `error` tells; null on success and for one without words of its own. Only "auth" and "key_unusable" say
+   *  that the key is wrong. Treat a code this page doesn't know like null. */
+  code?: string | null;
   latency_ms?: number;
 }
 
@@ -477,6 +480,13 @@ export const testLlm = (body: TestLlmBody) =>
 export const testProviderConfig = (id: number) =>
   request<TestLlmResult>(`/settings/provider-configs/${id}/test`, {
     method: "POST",
+  });
+
+/** Test a saved config's own key at an address and model that aren't saved. Saves nothing: the old ones stay in force. */
+export const tryProviderAddress = (id: number, body: { base_url: string; model?: string }) =>
+  request<TestLlmResult>(`/settings/provider-configs/${id}/try`, {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 
 // ── Self-hosted SearXNG connection test ───────────────────────────────────────

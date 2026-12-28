@@ -14,7 +14,7 @@ import logging
 from server.auth import require_auth
 from server.db.session import get_session
 from server.registry.search_providers import list_providers as list_search_providers
-from server.schemas import AccessTokenOut, McpTokenOut, ModelListOut, ModelPreviewIn, SearchProbeIn, SearchProbeOut, ProviderConfigIn, ProviderConfigOut, ProviderConfigUpdateIn, ProviderOption, SettingsIn, SettingsOut, TestLLMIn, TestLLMOut
+from server.schemas import AccessTokenOut, McpTokenOut, ModelListOut, ModelPreviewIn, SearchProbeIn, SearchProbeOut, ProviderConfigIn, ProviderConfigOut, ProviderConfigUpdateIn, ProviderOption, SettingsIn, SettingsOut, TestLLMIn, TestLLMOut, TryAddressIn
 # model_catalog + provider_health are Settings-only: this module is their ONLY
 # allowed import site outside their own tests (Provider-round iron rule —
 # never from the chat path).
@@ -391,7 +391,7 @@ async def test_llm_raw(body: TestLLMIn) -> TestLLMOut:
         provider=body.provider,
         model=body.model,
         base_url=body.base_url,
-        api_key=body.api_key,
+        api_key=body.api_key.strip(),
     )
     return TestLLMOut(**result)
 
@@ -473,6 +473,7 @@ async def test_saved_provider_config(
     row = await session.get(ProviderConfig, config_id)
     if row is None:
         raise HTTPException(status_code=404, detail="provider config not found")
+    asked = provider_config_service.what_a_verdict_is_about(row)
     api_key = provider_config_service._safe(row.api_key)
     result = await test_connection(
         provider=row.provider,
@@ -481,10 +482,48 @@ async def test_saved_provider_config(
         api_key=api_key,
     )
     # Persist it: this one call is what the dot shows, so the answer has to outlive the request that produced it.
-    provider_config_service.record_test_verdict(
-        row, ok=bool(result["ok"]), detail=result.get("error"))
-    await session.commit()
+    # Unless the row was changed or deleted while the provider took its time: then it answers for something else.
+    await provider_config_service.record_test_verdict(
+        session, config_id, asked, ok=bool(result["ok"]), detail=result.get("error"))
     return TestLLMOut(**result)
+
+
+@router.post("/settings/provider-configs/{config_id}/try", response_model=TestLLMOut)
+async def try_saved_key_at_address(
+    config_id: int, body: TryAddressIn, session: AsyncSession = Depends(get_session)
+) -> TestLLMOut:
+    """Test a saved config's own key at an address (and model) that isn't saved: the old one stays in force meanwhile.
+
+    Saves nothing and records no verdict. The key goes with the provider it was saved for, never with one from the body.
+    404 if the id doesn't exist, 422 for a custom provider without an address.
+    """
+    from server.db.models import ProviderConfig
+    row = await session.get(ProviderConfig, config_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="provider config not found")
+    provider, model, stored = row.provider, row.model or "", row.api_key
+    base_url = body.base_url.strip()
+    try:
+        provider_config_service._require_custom_base_url(provider, base_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    if not base_url and provider not in {option["key"] for option in provider_options()}:
+        # A name Arslan doesn't know has no address of its own: the client would fall back on OpenAI's.
+        raise HTTPException(status_code=422, detail="base_url is required")
+    await session.rollback()     # nothing of the row is held while the provider takes its time
+    if provider_config_service._key_status(stored) == "undecryptable":
+        from server.services import provider_error_messages, runtime_messages
+        locale = await runtime_messages.selected_locale()
+        return TestLLMOut(ok=False, error=provider_error_messages.render("key_unreadable", locale), code="key_unusable")
+    # A saved key leaves for an address that stands nowhere else: the host is noted, and only the host.
+    logger.info("provider config %s: its key is tried at %s", config_id,
+                provider_config_service.host_of(provider, base_url) if base_url else "its provider's own address")
+    return TestLLMOut(**await test_connection(
+        provider=provider,
+        model=model if body.model is None else body.model.strip(),
+        base_url=base_url,
+        api_key=provider_config_service._safe(stored),
+    ))
 
 
 # ── SBX settings: trusted local devices, and the card that offers one ─────────
