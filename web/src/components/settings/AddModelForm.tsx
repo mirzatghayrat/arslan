@@ -1,6 +1,7 @@
 /**
  * Add model: provider, key, model. A key is checked as soon as it is in (pasted, or the field left), with the model
- * chosen below it; the provider's own model list comes with it (MODEL1, v0.1.64). Nothing is saved until Add.
+ * chosen below it; the provider's own model list comes with it (MODEL1, v0.1.64). Nothing is saved until Add. An address
+ * changed after the key gets that key only by a press.
  *
  * Owns no state: the container (ProviderConfigList) does.
  */
@@ -19,7 +20,7 @@ export interface DraftConfig {
   provider: string;
   model: string;
   base_url: string;
-  /** MODEL1: the address once its field was left; the only one a typed key may go to. */
+  /** The only address a key may go to: the one on screen when the key came, or the one "Check now" was pressed for. */
   committed_base_url: string;
   api_key: string;
   /** The key is in (pasted, Enter, or the field left): it is shown as dots and checked. */
@@ -31,7 +32,7 @@ export interface DraftConfig {
 }
 
 export default function AddModelForm({ draft, trial, busy, providerLabel, providerOptions, native, baseUrlPlaceholder, builtInModels,
-  customExtras, onProvider, onModel, onBaseUrl, onBaseUrlBlur, onKeyType, onKeyCommit, onKeyReplace, onKeyRetry, onRetryPreview,
+  customExtras, onProvider, onModel, onBaseUrl, onBaseUrlBlur, onAddressCheck, onKeyType, onKeyCommit, onKeyReplace, onKeyRetry, onRetryPreview,
   onConfirm, onCancel }: {
   draft: DraftConfig;
   trial?: KeyTrial;
@@ -46,6 +47,7 @@ export default function AddModelForm({ draft, trial, busy, providerLabel, provid
   onModel: (v: string) => void;
   onBaseUrl: (v: string) => void;
   onBaseUrlBlur: () => void;
+  onAddressCheck: () => void;
   onKeyType: (v: string) => void;
   onKeyCommit: (v: string) => void;
   onKeyReplace: () => void;
@@ -78,6 +80,12 @@ export default function AddModelForm({ draft, trial, busy, providerLabel, provid
           <input type="text" data-testid="provider-draft-baseurl" value={draft.base_url} onChange={(e) => onBaseUrl(e.target.value)}
             onBlur={onBaseUrlBlur} placeholder={baseUrlPlaceholder || t('settings.labelBaseUrl')} aria-label={t('settings.labelBaseUrl')}
             className={INPUT_CLS} />
+          {draft.base_url !== draft.committed_base_url && draft.api_key.trim() && (draft.base_url.trim() || draft.provider !== 'custom') && (
+            <div className="key-line" role="status" data-testid="provider-draft-address-line">
+              <b>{t('modelKeys.keyNotSent')}</b>
+              <button type="button" data-testid="provider-draft-address-check" onClick={onAddressCheck}>{t('modelKeys.checkNow')}</button>
+            </div>
+          )}
         </div>
       )}
 

@@ -2,10 +2,10 @@
  * The fields of one saved model, opened under its row: the key first, then the model, then what is rarely needed.
  *
  * Owns no state: what is checked, saved and kept is decided in the container (ProviderConfigList). The provider of a
- * saved model is fixed: another provider needs another key, so it is another entry (Add model). base_url saves on BLUR.
+ * saved model is fixed: another provider needs another key, so it is another entry (Add model).
  */
 
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight } from 'lucide-react';
 import type { ModelInfo, ProviderConfig } from '../../api/client.types';
@@ -14,6 +14,7 @@ import ModelCombobox from '../ModelCombobox';
 import CapabilityBadges from './CapabilityBadges';
 import UnpricedNote from '../models/UnpricedNote';
 import ToolTransportWarning from './ToolTransportWarning';
+import AddressField, { type AddressTrial } from './AddressField';
 import KeyField, { TrialLine, type KeyTrial } from './KeyField';
 import { hasKey } from './ProviderCard';
 import { formatRelativeTime } from './relativeTime';
@@ -44,8 +45,12 @@ export interface ProviderDetailPaneProps {
   onKeySaveAnyway: () => void;
   onCheck: () => void;
 
-  onBaseUrlChange: (value: string) => void;
-  onBaseUrlBlur: (value: string) => void;
+  /** A changed address, until it is in use. */
+  address?: AddressTrial;
+  onAddressChange: (value: string) => void;
+  onAddressCheck: () => void;
+  onAddressSave: () => void;
+  onAddressBack: () => void;
   registerBaseUrlRef: (el: HTMLInputElement | null) => void;
   onSetPrimary: () => void;
   onDelete: () => void;
@@ -63,7 +68,14 @@ export interface ProviderDetailPaneProps {
 
 export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
   const { t } = useTranslation();
-  const { config, index, status, trial, typedKey } = props;
+  const { config, index, status, trial, typedKey, address } = props;
+  const newAddress = !!address && address.state !== 'saved';
+  // Open from the start for a custom entry and for an address that waits for a press; after that it is the owner's.
+  const details = useRef<HTMLDetailsElement>(null);
+  const [startsOpen] = useState(config.provider === 'custom' || newAddress);
+  // A key that waits for the new address points at the press under it, so that has to be in view.
+  const keyWaits = newAddress && trial?.state === 'waiting';
+  useEffect(() => { if (keyWaits && details.current) details.current.open = true; }, [keyWaits]);
   const keyId = `provider-config-key-${index}`;
   const saved = hasKey(config);
   // A model that answers without a key needs none; the field comes when it is asked for.
@@ -92,14 +104,14 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
             onCommit={props.onKeyCommit}
             onCancel={typedKey !== null && (saved || status.status === 'ok') ? props.onKeyCancel : undefined}
             onReplace={props.onKeyReplace}
-            replaceLabel={t(trial ? 'modelKeys.pasteAnother' : 'modelKeys.replace')}
+            replaceLabel={t(trial?.state === 'failed' ? 'modelKeys.pasteAnother' : 'modelKeys.replace')}
           />
         </>}
         {trial ? (
-          <TrialLine trial={trial} isNew={saved} provider={props.providerLabel} testId={`provider-config-trial-${index}`}
+          <TrialLine trial={trial} isNew={saved} withAddress={newAddress} provider={props.providerLabel} testId={`provider-config-trial-${index}`}
             onRetry={() => props.onKeyCommit(trial.key)} onKeep={saved ? props.onKeyCancel : undefined} onSave={props.onKeySaveAnyway} />
         ) : typedKey !== null && saved ? (
-          <div className="key-line"><span>{t('modelKeys.oldStays')}</span></div>
+          <div className="key-line"><span>{t(newAddress ? 'modelKeys.pasteWaits' : 'modelKeys.oldStays')}</span></div>
         ) : noAddress ? (
           <div className="key-line"><span>{t('modelKeys.addressFirst')}</span></div>
         ) : (
@@ -140,8 +152,8 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
       {/* The rare things on one line: the address and abilities unfold, the two actions stand at its right end. */}
       <div className="relative">
         <details
-          key={config.id}
-          open={config.provider === 'custom' ? true : undefined}
+          ref={details}
+          open={startsOpen || undefined}
           data-testid={`provider-config-advanced-${index}`}
           className="group/connection"
         >
@@ -153,17 +165,21 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
             {!props.native && (
               <div className="min-w-0">
                 <label htmlFor={`provider-config-baseurl-${index}`} className={LABEL_CLS}>{t('settings.labelBaseUrl')}</label>
-                <input
+                <AddressField
                   id={`provider-config-baseurl-${index}`}
-                  type="text"
-                  ref={props.registerBaseUrlRef}
-                  data-testid={`provider-config-baseurl-${index}`}
                   value={config.base_url}
-                  onChange={(e) => props.onBaseUrlChange(e.target.value)}
-                  onBlur={(e) => props.onBaseUrlBlur(e.target.value)}
+                  trial={address}
+                  inUse={config.base_url || props.baseUrlPlaceholder}
+                  required={config.provider === 'custom'}
+                  withKey={!!trial}
                   placeholder={props.baseUrlPlaceholder || t('settings.labelBaseUrl')}
-                  aria-label={t('settings.labelBaseUrl')}
+                  label={t('settings.labelBaseUrl')}
                   className={INPUT_CLS}
+                  inputRef={props.registerBaseUrlRef}
+                  onChange={props.onAddressChange}
+                  onCheck={props.onAddressCheck}
+                  onSave={props.onAddressSave}
+                  onBack={props.onAddressBack}
                 />
               </div>
             )}

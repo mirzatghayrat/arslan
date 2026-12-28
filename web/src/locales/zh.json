@@ -335,7 +335,7 @@
     "modelStaticFallback": "无法获取在线模型列表 — 显示内置列表",
     "ollamaNotDetected": "未检测到本地 Ollama",
     "ollamaDownload": "下载 Ollama",
-    "labelBaseUrl": "Base URL",
+    "labelBaseUrl": "接口地址",
     "customBaseUrlRequired": "自定义 provider 必须填写 Base URL",
     "customQuickFill": "快速填入:",
     "customChipOllamaRemote": "Ollama(远程)",

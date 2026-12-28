@@ -1,0 +1,75 @@
+/**
+ * The address of a saved model. A changed one is a trial: the old one stays in use, and no key goes to the new one, until
+ * a press under the field confirms it. Leaving the field saves nothing.
+ *
+ * Presentational: the container (ProviderConfigList) decides what is checked, saved and kept.
+ */
+import React from 'react';
+import { useTranslation } from 'react-i18next';
+import type { KeyFault } from './KeyField';
+
+/** An address that was changed on the page. `saved`: it is the one in use now, and the line still says how it went. */
+export type AddressTrial =
+  | { state: 'changed' | 'checking'; value: string }
+  | { state: 'failed'; value: string; fault: KeyFault; message: string | null }
+  | { state: 'saved'; value: string; how: 'works' | 'both' | 'unchecked' };
+
+const TITLE: Record<KeyFault, string> = {
+  key: 'addressRefused', unreached: 'addressUnreached', other: 'notPassed', server: 'addressNoCheck', unsaved: 'addressNotSaved',
+};
+const SAVED = { works: 'addressWorks', both: 'bothWork', unchecked: 'addressUnchecked' };
+
+export default function AddressField({ id, value, trial, inUse, required, withKey, placeholder, label, className, inputRef,
+  onChange, onCheck, onSave, onBack }: {
+  /** Also the test id. */
+  id: string;
+  /** The address the server uses. */
+  value: string;
+  trial?: AddressTrial;
+  /** How the one in use is named; empty when there is none to go back to. */
+  inUse: string;
+  /** There is no preset address behind an empty field. */
+  required: boolean;
+  /** A new key waits to be checked with it. */
+  withKey: boolean;
+  placeholder: string;
+  label: string;
+  className: string;
+  inputRef: (el: HTMLInputElement | null) => void;
+  onChange: (value: string) => void;
+  onCheck: () => void;
+  onSave: () => void;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation();
+  const line = `${id}-trial`;
+  const failed = trial?.state === 'failed';
+  const usable = !required || !!trial?.value.trim();
+  // Arslan's own server did not answer: saving would not work either.
+  const canSave = !failed || (trial.fault !== 'server' && trial.fault !== 'unsaved');
+  return (
+    <>
+      <input id={id} type="text" ref={inputRef} data-testid={id} value={trial?.value ?? value} placeholder={placeholder}
+        aria-label={label} aria-describedby={trial ? line : undefined} spellCheck={false}
+        className={`${className}${trial?.state === 'checking' ? ' address-checking' : ''}`} onChange={(e) => onChange(e.target.value)} />
+      {trial?.state === 'checking' || trial?.state === 'saved' ? (
+        <div id={line} className="key-line" role="status" data-testid={line} data-state={trial.state}>
+          <b>{t(`modelKeys.${trial.state === 'saved' ? SAVED[trial.how] : 'checkingAddress'}`)}</b>
+        </div>
+      ) : trial && (
+        <div id={line} className="key-line" role={failed ? 'alert' : 'status'} data-testid={line} data-state={trial.state}
+          data-fault={failed ? trial.fault : undefined}>
+          <b className={failed && trial.fault === 'key' ? 'text-danger' : ''}>{t(`modelKeys.${failed ? TITLE[trial.fault] : 'addressChanged'}`)}</b>
+          {usable && <button type="button" data-testid={`${line}-check`} onClick={onCheck}>
+            {t(failed ? 'modelKeys.checkAgain' : withKey ? 'modelKeys.checkBoth' : 'modelKeys.checkNow')}</button>}
+          {usable && canSave && <button type="button" data-testid={`${line}-save`} onClick={onSave}>
+            {t(failed ? 'modelKeys.saveAnyway' : 'modelKeys.saveUnchecked')}</button>}
+          {inUse && <button type="button" data-testid={`${line}-back`} onClick={onBack}>{t('modelKeys.addressBack')}</button>}
+          {inUse && <p>{t('modelKeys.stillUsing', { address: inUse.replace(/^https:\/\//, '') })}</p>}
+          {failed && <p>{trial.fault === 'server' || trial.fault === 'unsaved' ? t('modelKeys.noAnswer')
+            : trial.fault === 'unreached' ? t('modelKeys.addressHint') : trial.message}</p>}
+        </div>
+      )}
+    </>
+  );
+}

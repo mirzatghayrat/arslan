@@ -201,7 +201,7 @@ describe("a saved model keeps its provider", () => {
 // ── Provider P2: dynamic model list + base_url blur-save + ollama hint ────────
 
 describe("dynamic model list integration (Provider P2)", () => {
-  it("base_url input saves on blur only, never per keystroke", async () => {
+  it("base_url input saves by a press only, never per keystroke nor on leaving the field", async () => {
     mockUpdateProviderConfig.mockClear();
     render(
       <ProviderConfigList
@@ -213,19 +213,16 @@ describe("dynamic model list integration (Provider P2)", () => {
     // deepseek is non-native → base_url input rendered for row 0
     const baseUrl0 = screen.getByTestId("provider-config-baseurl-0") as HTMLInputElement;
     fireEvent.change(baseUrl0, { target: { value: "https://my-proxy.example/v1" } });
-    // No network write while typing
+    fireEvent.blur(baseUrl0);
+    await new Promise((r) => setTimeout(r, 0));
     expect(mockUpdateProviderConfig).not.toHaveBeenCalled();
-    fireEvent.blur(baseUrl0, { target: { value: "https://my-proxy.example/v1" } });
+    fireEvent.click(screen.getByTestId("provider-config-baseurl-0-trial-save"));
     await waitFor(() => {
       expect(mockUpdateProviderConfig).toHaveBeenCalledWith(1, {
         base_url: "https://my-proxy.example/v1",
       });
     });
-    // Blur without an edit must not fire another save
-    mockUpdateProviderConfig.mockClear();
-    fireEvent.blur(baseUrl0, { target: { value: "https://my-proxy.example/v1" } });
-    await new Promise((r) => setTimeout(r, 0));
-    expect(mockUpdateProviderConfig).not.toHaveBeenCalled();
+    expect(mockUpdateProviderConfig).toHaveBeenCalledTimes(1);
   });
 
   it("refresh button re-fetches the row's dynamic model list", async () => {
@@ -382,7 +379,7 @@ describe("dynamic model list integration (Provider P2)", () => {
     ).toBe("http://localhost:8000/v1");
   });
 
-  it("quick-pick chip on a saved row fills + focuses WITHOUT persisting; natural blur persists (FIX 3)", async () => {
+  it("quick-pick chip on a saved row fills + focuses WITHOUT persisting; a press persists (FIX 3)", async () => {
     const user = userEvent.setup();
     mockUpdateProviderConfig.mockClear();
     const customProviders: ProviderOption[] = [
@@ -404,11 +401,13 @@ describe("dynamic model list integration (Provider P2)", () => {
     await user.click(screen.getByRole("button", { name: "llama.cpp" }));
     const baseUrl0 = screen.getByTestId("provider-config-baseurl-0") as HTMLInputElement;
     // Chip fills the input and focuses it for review — persistence must wait
-    // for a NATURAL blur (the Ollama chip is a placeholder the user must edit).
+    // for a press (the Ollama chip is a placeholder the user must edit).
     expect(baseUrl0.value).toBe("http://localhost:8080/v1");
     expect(document.activeElement).toBe(baseUrl0);
     expect(mockUpdateProviderConfig).not.toHaveBeenCalled();
-    fireEvent.blur(baseUrl0, { target: { value: "http://localhost:8080/v1" } });
+    fireEvent.blur(baseUrl0);
+    expect(mockUpdateProviderConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("provider-config-baseurl-0-trial-save"));
     await waitFor(() => {
       expect(mockUpdateProviderConfig).toHaveBeenCalledWith(5, {
         base_url: "http://localhost:8080/v1",
@@ -586,7 +585,7 @@ describe("dynamic model list integration (Provider P2)", () => {
     await waitFor(() => expect(mockTestProviderConfig).toHaveBeenCalledWith(3));
   });
 
-  it("failed base_url blur-save retries on the next blur (FIX D)", async () => {
+  it("a base_url that could not be saved is saved by the next press (FIX D)", async () => {
     mockUpdateProviderConfig.mockClear();
     mockUpdateProviderConfig.mockRejectedValueOnce(new Error("boom"));
     render(
@@ -596,12 +595,11 @@ describe("dynamic model list integration (Provider P2)", () => {
         onConfigsChange={vi.fn()}
       />
     );
-    const baseUrl0 = screen.getByTestId("provider-config-baseurl-0") as HTMLInputElement;
-    fireEvent.change(baseUrl0, { target: { value: "https://retry.example/v1" } });
-    fireEvent.blur(baseUrl0, { target: { value: "https://retry.example/v1" } });
-    await waitFor(() => expect(mockUpdateProviderConfig).toHaveBeenCalledTimes(1));
-    // The write failed — the next blur must retry instead of silently dropping it
-    fireEvent.blur(baseUrl0, { target: { value: "https://retry.example/v1" } });
+    fireEvent.change(screen.getByTestId("provider-config-baseurl-0"), { target: { value: "https://retry.example/v1" } });
+    fireEvent.click(screen.getByTestId("provider-config-baseurl-0-trial-save"));
+    // The write failed: the page says so and keeps what was typed, instead of silently dropping it
+    await waitFor(() => expect(screen.getByTestId("provider-config-baseurl-0-trial")).toHaveAttribute("data-fault", "unsaved"));
+    fireEvent.click(screen.getByTestId("provider-config-baseurl-0-trial-check"));
     await waitFor(() => expect(mockUpdateProviderConfig).toHaveBeenCalledTimes(2));
     expect(mockUpdateProviderConfig).toHaveBeenLastCalledWith(1, {
       base_url: "https://retry.example/v1",

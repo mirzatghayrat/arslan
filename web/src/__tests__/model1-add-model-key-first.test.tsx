@@ -116,7 +116,7 @@ describe("a key goes only to the provider the user picked (max review, finding 1
 describe("a base URL is used once it is finished (max review, finding 2)", () => {
   const url = () => screen.getByTestId("provider-draft-baseurl") as HTMLInputElement;
 
-  it("sends nothing to a host still being typed, and fetches once when the field is left", async () => {
+  it("sends nothing to a host still being typed, nor when it is left, and fetches once by a press", async () => {
     openDraft("OpenAI-compatible");
     fireEvent.change(keyInput(), { target: { value: KEY } });
     await new Promise((r) => setTimeout(r, 700));
@@ -127,11 +127,14 @@ describe("a base URL is used once it is finished (max review, finding 2)", () =>
     await new Promise((r) => setTimeout(r, 700));
     expect(preview).not.toHaveBeenCalled();
     fireEvent.blur(url());
+    await new Promise((r) => setTimeout(r, 700));
+    expect(preview).not.toHaveBeenCalled();                  // the key was there before this address
+    fireEvent.click(screen.getByTestId("provider-draft-address-check"));
     await waitFor(() => expect(preview).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(preview).toHaveBeenCalledWith({ provider: "custom", base_url: "http://192.168.1.20:1234/v1", api_key: KEY });
   });
 
-  it("a chip does not commit what was typed: the key goes to the chip's address, once the field is left", async () => {
+  it("a chip does not commit what was typed: the key goes to the chip's address, by a press", async () => {
     const user = userEvent.setup();
     openDraft("OpenAI-compatible");
     fireEvent.change(keyInput(), { target: { value: KEY } });
@@ -143,6 +146,9 @@ describe("a base URL is used once it is finished (max review, finding 2)", () =>
     await new Promise((r) => setTimeout(r, 700));
     expect(preview).not.toHaveBeenCalled();
     fireEvent.blur(url());
+    await new Promise((r) => setTimeout(r, 700));
+    expect(preview).not.toHaveBeenCalled();                  // the key was there before this address
+    fireEvent.click(screen.getByTestId("provider-draft-address-check"));
     await waitFor(() => expect(preview).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(preview).toHaveBeenCalledWith({ provider: "custom", base_url: "http://localhost:1234/v1", api_key: KEY });
   });
@@ -157,6 +163,9 @@ describe("a base URL is used once it is finished (max review, finding 2)", () =>
     await new Promise((r) => setTimeout(r, 700));
     expect(preview).not.toHaveBeenCalled();
     fireEvent.blur(url());
+    await new Promise((r) => setTimeout(r, 700));
+    expect(preview).not.toHaveBeenCalled();                  // the key was there before this address
+    fireEvent.click(screen.getByTestId("provider-draft-address-check"));
     await waitFor(() => expect(preview).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(preview).toHaveBeenCalledWith({ provider: "custom", base_url: "http://localhost:8000/v1", api_key: KEY });
   });

@@ -2508,7 +2508,9 @@ select.set-value { field-sizing: content; text-align-last: right; }
 .key-line button { color: var(--foreground); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
 .key-line button:hover { text-decoration-color: currentColor; }
 .key-line p { flex: 1 1 100%; max-width: 600px; line-height: 1.6; overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: reduce) { .key-dots i { animation: none !important; } .model-chevron { transition: none; } }
+.address-checking { animation: address-check 1.5s ease-in-out infinite; }
+@keyframes address-check { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .key-dots i, .address-checking { animation: none !important; } .model-chevron { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .set-row, .set-explain, .set-more svg, .kit-switch, .kit-switch::before { transition: none; } }
 
 /* 0.1.55 §13: memory rows read as text; their actions appear on hover or keyboard focus,
