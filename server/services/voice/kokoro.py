@@ -18,8 +18,8 @@ from server.services.voice.sounds import Sounds
 
 logger = logging.getLogger(__name__)
 
-#: The languages the word lists are for. A call in another one has the Mac's own voice.
-LANGUAGES = ("zh", "en")
+#: The languages it speaks. A call in another one has the Mac's own voice.
+LANGUAGES = ("en",)
 #: `zm_011`, and how fast it speaks at an even pace. No person chose it: it is the one of eight that was understood best.
 SPEAKER, _SPEED = 60, 1.08
 #: How long the program may take: to start, for any sentence, and for each of its sounds. On an M4 Pro at work: under 1 s to

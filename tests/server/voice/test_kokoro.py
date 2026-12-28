@@ -45,7 +45,6 @@ async def mouth(monkeypatch, tmp_path):
     signs = ["x", "y", "z", "w", "u", "v", "a", "b", ".", " "]
     (pack / "tokens.txt").write_text("".join(f"{c} {i}\n" for i, c in enumerate(signs, 1)))
     (pack / "lexicon-us-en.txt").write_text("falls x\nhangs y\nfails z\nslow w\nfloods u\nstrays v\ngood a\nword b\n")
-    (pack / "lexicon-zh.txt").write_text("\u597d a\n")
     file = program / "arslan-mouth"
     file.write_text(STAND_IN.format(python=sys.executable, log=str(tmp_path / "log")))
     file.chmod(0o755)
@@ -70,7 +69,8 @@ async def heard(mouth, text: str) -> tuple:
 
 async def test_a_sentence_comes_back_as_sound_and_the_program_stays(mouth):
     assert await heard(mouth, "Good word.") == (7, 10, 8, 9)
-    assert await heard(mouth, "\u597d\u3002") == (7, 9)
+    assert not mouth.can_say("\u597d\u3002")                         # another language is on the screen
+    assert await heard(mouth, "Word.") == (8, 9)
     assert [line.split()[0] for line in mouth.log()] == ["start", "said", "said"]
     assert mouth.log()[0].split()[-1] == str(kokoro.SPEAKER)
 
@@ -158,13 +158,13 @@ async def test_the_time_for_a_sentence_counts_what_is_still_made_of_the_one_he_s
     assert await heard(mouth, "good") == (7,) and sum(line.startswith("start") for line in mouth.log()) == 1
 
 
-def test_it_is_used_only_when_it_is_here_and_for_its_languages(monkeypatch, tmp_path):
+def test_it_is_used_only_when_it_is_here_and_for_its_language(monkeypatch, tmp_path):
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     fits = [True]
     monkeypatch.setattr(kokoro.MODEL, "fits", lambda: fits[0])
     assert not kokoro.usable("en-US")                                # nothing downloaded
     monkeypatch.setattr(kokoro.MODEL, "files", ())
-    assert kokoro.usable("en-US") and kokoro.usable("zh-CN") and not kokoro.usable("ja-JP")
+    assert kokoro.usable("en-US") and kokoro.usable("en-GB") and not kokoro.usable("zh-CN")
     fits[0] = False                                                  # his data came from another Mac
     assert not kokoro.usable("en-US")
 
