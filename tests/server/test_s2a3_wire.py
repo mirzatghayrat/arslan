@@ -35,10 +35,10 @@ def unread(monkeypatch):
     """The reader does not understand the placeholder; anything else reads as it does on main."""
     real, real_prefix = shell_grammar.read, shell_grammar.read_prefix
 
-    def read(text, *, fold_partial=True, fold_guard=None):
+    def read(text, *, fold_partial=True, fold_guard=None, past_braces=False):
         if isinstance(text, str) and text.startswith(STAND_IN):
             return shell_grammar.Reading(understood=False, why=WHY)
-        return real(text, fold_partial=fold_partial, fold_guard=fold_guard)
+        return real(text, fold_partial=fold_partial, fold_guard=fold_guard, past_braces=past_braces)
 
     def read_prefix(text):
         """The policy's one pass since LOOP1 d2: refused the same way, with the commands it read before."""

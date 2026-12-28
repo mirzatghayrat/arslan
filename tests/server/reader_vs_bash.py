@@ -203,7 +203,8 @@ def differences(reading, ran, files, top, globs=False):
 #: One line for each form whose reading was corrected; every mode starts with them.
 SEEDS = ["echo $\u00ea a; mark 1", "echo a$\u00e9b; mark 1", 'echo "$$(mark 1)"', 'echo "$${x:-$(mark 1)}"', 'echo "$$[$(mark 1)]"', "echo $(echo $$'\\'a'); mark 1 #')",
          "cd s; echo ~+", "cd ~; cd ~-; mark 1", "bash -c x=~+/' b'", "cd ~ && echo a > ~+/x", "cd s && echo a > ~-/x", "echo <&-'' a", 'echo 2>&-"" a', "echo a >&'$(mark 1)x'", 'echo a >&"\\$(mark 1)x"', "x=y; echo a >&'$x'",
-         "for i in 1 2; do mark 1; cd s; done", "while mark 1; do cd s || break; done", "for i in 1 2; do bash -c 'echo a > f'; cd ~; done"]
+         "for i in 1 2; do mark 1; cd s; done", "while mark 1; do cd s || break; done", "for i in 1 2; do bash -c 'echo a > f'; cd ~; done",
+         'echo "$(mark "{a,b}")"', 'echo "$(mark "{1..3}")"', 'echo "$(mark "{a" c ",b}")"', 'echo "$(mark "{x..$(a b,c)}")"', "echo \"$(mark '\"{a,b}\"')\"", 'export x="$(mark "{a,b}")"']
 
 QUOTES = ["'", "'", '"', '"', "\\", "\\\\", "\\'", '\\"', "$'", '$"', "`", "\\`", "''", '""', "\\\n"]
 DOLLARS = ["$", "$$", "$x", "${x}", "$(", "$((", "$[", "${", "$1", "$#", "$!", "$-", "$?", "$*", "$@", "$_", "$0", "\\$", "$\\", "${x", "${#x}", "${x:-", "${x#", "${!x}", "$$$", "$#$", "$!$", "$?$", "$-$", "$x$", "$\u00e9", "$\u00ea"]
@@ -252,7 +253,7 @@ class Texts:
         r = self.r
 
         def body(bad):
-            parts = (r.choice([self.mark(), self.mark(), "a", " ", ";", "#", "\n", "$", "$$", "{", "(", "}", ")", "'", '"', "`", "\\", "E", "$x", "${x}", "$(", "$(mark 9)", "[", "]", "\u00ea", "<<E", "case a in a)"]) for _ in range(r.randint(1, 5)))
+            parts = (r.choice([self.mark(), self.mark(), "a", " ", ";", "#", "\n", "$", "$$", "{", "(", "}", ")", "'", '"', "`", "\\", "E", "$x", "${x}", "$(", "$(mark 9)", "[", "]", "\u00ea", "<<E", "case a in a)", "{a,b}", ",b}"]) for _ in range(r.randint(1, 5)))
             return "".join(p for p in parts if not any(c in p for c in bad))
         k = r.random()
         if k < .4:
@@ -389,8 +390,8 @@ class Texts:
         """One command with random words, for `fixed`: run with globbing on, in a folder full of odd names."""
         r = self.r
         special = ["*", "?", "[", "[a]", "[!a]", "~", "~/", "~root", "=~", ":~", "a=~", "x=~/", "*p", "p*", "?p", "s,a*,b,"]
-        quotable = list("apsw*?[]~$ ;{}|&<>()!#`/,=:+") + ["$x", "w MADE", "\n", "\u00e9", "$(", "~/", "$$", "$\u00ea"]
-        forms = ["%s"] * 6 + ["a && %s", "( %s )", "for i in 1 2; do %s; done", "echo $(%s)", 'echo "$(%s)"', "bash -c %q", "case x in x) %s;; esac"]
+        quotable = list("apsw*?[]~$ ;{}|&<>()!#`/,=:+") + ["$x", "w MADE", "\n", "\u00e9", "$(", "~/", "$$", "$\u00ea", "{a,b}", "{1..3}", "{p", ",p}"]
+        forms = ["%s"] * 6 + ["a && %s", "( %s )", "for i in 1 2; do %s; done", "echo $(%s)", 'echo "$(%s)"', 'echo "$(%s)"', "bash -c %q", "case x in x) %s;; esac"]
         while True:
             words = []
             for _ in range(r.randint(1, 5)):

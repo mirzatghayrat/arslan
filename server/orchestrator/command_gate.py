@@ -758,7 +758,7 @@ class _Draft:
     outside: bool = False              # S2a-3 step 5: it runs outside the sandbox, so `outside-reach` asks
     out_kw: dict = field(default_factory=dict)
     later: tuple = ()                  # HR-3 part 1: what `run_later_targets` found (a hit, or unknown)
-    later_line: tuple = ()             # what the card names: `later`, except for text the reader refused (a rules card)
+    later_line: tuple = ()             # what the card names: `later`, except for a refused text that names nothing (a rules card)
     lift: bool = False                 # HR-3 part 1: a hit where it runs outside; only its own card's click lets it run
     net_due: bool = False
     net_kw: dict = field(default_factory=dict)
@@ -941,7 +941,8 @@ async def _where_it_runs(d: _Draft, args: dict, conversation_id: str | None) -> 
     # file (`run_later`, the confirm callback's), and so is the outside card when the model asks to leave.
     # Text the reader doesn't understand is unknown there, so a hit too, all the way to the lift (⓪Plan's review,
     # blocker 2): only the user's click on its own card lets it run, never a yes recorded as a grant. Its card is a
-    # rules card already (`unreadable` or a named layer ② rule), once-only, so the card itself takes no file line.
+    # rules card already (`unreadable` or a named layer ② rule), once-only, so the card itself takes a file line only where the
+    # text names a file all the same.
     d.later = tuple(terminal_policy.run_later_targets(command))
     unread = d.later == (terminal_policy.RUN_LATER_UNKNOWN,) and terminal_policy.reading(command).refused
     d.later_line = () if unread else d.later

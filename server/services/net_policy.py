@@ -1850,14 +1850,27 @@ def command_hosts(command: str) -> set[str]:
 _CONNECTS, _GIT_CONNECTS = frozenset({"curl", "wget"}), frozenset({"clone", "fetch", "pull", "push", "ls-remote"})
 
 
+def _connecting(program: str, args: list[str]) -> list[str]:
+    """The words by which a command says what it connects to: all of `_CONNECTS`'s, and git's from its verb on, behind
+    options of its own (`git -C sub clone …`). An option of git's that the policy doesn't know leaves its verb unknown.
+    A program's name counts in any case, as the Mac's disk finds it."""
+    program = program.lower()
+    if program == "git":
+        from server.services import terminal_policy as policy
+        verb = policy._verb(args, policy._GIT_GLOBAL_VALUES)
+        before = args[:len(args) - len(verb)]
+        known = policy.RUN_LATER_UNKNOWN not in policy._git_targets(before, ())
+        return verb if known and verb and verb[0] in _GIT_CONNECTS else []
+    return args if program in _CONNECTS else []
+
+
 def _connects_to(command: str) -> set[str]:
     """The sites a line will connect to by its plain words, as `command_hosts` names them: one Arslan reads, and one it
     would read but for a program's full path, which counts as the program's name here and nowhere else. Any other command
     that holds an address may only mention it (a commit message, a file it writes): its card follows the run."""
     from server.services import shell_grammar
     return {host for program, *args in shell_grammar.commands_by_name(command)
-            if (program in _CONNECTS or program == "git" and args and args[0] in _GIT_CONNECTS)
-            for word in args for host in command_hosts(word)}
+            for word in _connecting(program, args) for host in command_hosts(word)}
 
 
 #: How long `only_https` waits for this Mac's DNS.
