@@ -1,30 +1,28 @@
 /**
- * One provider's status, said in words rather than implied by a colour.
+ * One provider's status, said in words with a mark in front, so that a column of them can be read at a glance.
  *
- * There used to be a bare coloured dot whose green meant "the model-list
- * endpoint answered" — a fact that is true of a public model list with no key
- * at all. A dot cannot carry that caveat, so it read as "this works" and was
- * wrong exactly when it mattered. The pill says what it knows, and "not tested"
- * is a state it is allowed to be in rather than something dressed as working.
+ * It says what is known: "not checked" is a state it is allowed to be in rather than something dressed as working. Only
+ * a model that does not work has a colour.
  */
 
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2 } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import type { ProviderStatus } from '../../lib/providerStatus';
+import { KeyDots } from './KeyField';
 
 const STYLES: Record<ProviderStatus, string> = {
-  ok: 'text-muted-foreground',
+  ok: 'text-foreground',
   failed: 'text-danger',
   untested: 'text-muted-foreground',
   testing: 'text-muted-foreground',
 };
 
 const LABEL_KEYS: Record<ProviderStatus, string> = {
-  ok: 'settings.statusOk',
-  failed: 'settings.statusFailed',
-  untested: 'settings.statusUntested',
-  testing: 'settings.statusTesting',
+  ok: 'modelKeys.works',
+  failed: 'modelKeys.notWorking',
+  untested: 'modelKeys.unchecked',
+  testing: 'modelKeys.checking',
 };
 
 export default function ProviderStatusPill({
@@ -36,12 +34,11 @@ export default function ProviderStatusPill({
 }) {
   const { t } = useTranslation();
   return (
-    <span
-      data-testid={testId}
-      data-status={status}
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] ${STYLES[status]}`}
-    >
-      {status === 'testing' && <Loader2 aria-hidden className="h-3 w-3 animate-spin" />}
+    <span data-testid={testId} data-status={status} data-look={status === 'testing' ? 'checking' : undefined}
+      className={`model-state ${STYLES[status]}`}>
+      {status === 'ok' && <Check aria-hidden className="h-[15px] w-[15px]" strokeWidth={2.4} />}
+      {status === 'failed' && <X aria-hidden className="h-[15px] w-[15px]" strokeWidth={2.4} />}
+      {status === 'testing' && <KeyDots count={3} />}
       {t(LABEL_KEYS[status])}
     </span>
   );

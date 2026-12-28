@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server import crypto
@@ -39,6 +39,18 @@ def _require_custom_base_url(provider: str, base_url: str) -> None:
         raise ValueError("custom provider 必须填写 base_url")
 
 
+def _refuse_masked_key(api_key: str, own: str = "") -> None:
+    """Refuse a masked key ("sk-...WXYZ") copied from a provider's own list: it is no key. Skipped in silence, it would
+    leave the old key in use, beside a new address sent with it, while the page shows the new ending. Only the mask of the
+    row's own key (`own`) may come back, from a client that sends the row as it read it.
+
+    Raises ValueError; the API layer maps it to HTTP 422.
+    """
+    key = (api_key or "").strip()
+    if _looks_masked(key) and key != mask_secret(own):
+        raise ValueError("enter the real API key, not a masked one")
+
+
 def _to_public(row: ProviderConfig) -> dict:
     return {
         "id": row.id, "label": row.label, "provider": row.provider, "model": row.model,
@@ -67,18 +79,43 @@ async def list_configs(session: AsyncSession) -> list[dict]:
     return [_to_public(r) for r in rows]
 
 
-def record_test_verdict(row, *, ok: bool, detail: str | None) -> None:
-    """Persist one chat-test verdict on a config row. The ONLY writer of
+def what_a_verdict_is_about(row) -> tuple:
+    """The part of a row a verdict answers for: change any of it, and an older answer says nothing about the row."""
+    return row.provider, row.model or "", row.base_url or "", row.api_key
+
+
+async def record_test_verdict(session: AsyncSession, config_id: int, asked: tuple, *, ok: bool,
+                              detail: str | None) -> None:
+    """Persist one chat-test verdict on a config row, if the row is still what was `asked`. The ONLY writer of
     last_health / last_health_at / last_health_detail.
+
+    A provider can take seconds, and by then the row may have a new address, model or key, or be another model's under
+    the same id. One UPDATE with its condition, so that nothing changes between the look and the write.
 
     ``detail`` is the human-readable reason from llm_errors (or None on success);
     it is stored rather than kept in frontend memory so that the reason a model
     is unusable survives a remount — "failed" with no reason is only marginally
     better than a green dot that lies.
     """
-    row.last_health = "ok" if ok else "failed"
-    row.last_health_at = datetime.utcnow()
-    row.last_health_detail = detail
+    provider, model, base_url, api_key = asked
+    await session.rollback()
+    await session.execute(update(ProviderConfig).where(
+        ProviderConfig.id == config_id, ProviderConfig.provider == provider,
+        func.coalesce(ProviderConfig.model, "") == model, func.coalesce(ProviderConfig.base_url, "") == base_url,
+        ProviderConfig.api_key == api_key,
+    ).values(last_health="ok" if ok else "failed", last_health_at=datetime.utcnow(), last_health_detail=detail))
+    await session.commit()
+
+
+def host_of(provider: str, base_url: str) -> str:
+    """The host a config's requests go to, for the log: never the rest of the address, which can carry a sign-in."""
+    from urllib.parse import urlsplit
+
+    from arslan.llm.presets import expand_preset
+    try:
+        return urlsplit(expand_preset(provider or "", "", base_url or "")[2] or "").hostname or "(no host)"
+    except ValueError:
+        return "(no host)"
 
 
 def note_endpoint(provider: str, base_url: str | None) -> None:
@@ -114,6 +151,7 @@ async def note_every_endpoint(session: AsyncSession) -> None:
 async def add_config(session: AsyncSession, *, label: str, provider: str, model: str,
                      base_url: str, api_key: str) -> dict:
     _require_custom_base_url(provider, base_url)
+    _refuse_masked_key(api_key)
     note_endpoint(provider, base_url)
     first = (await session.execute(select(ProviderConfig).limit(1))).scalar_one_or_none() is None
     row = ProviderConfig(label=label, provider=provider, model=model, base_url=base_url or None,
@@ -135,6 +173,7 @@ async def update_config(session: AsyncSession, config_id: int, *, label: str | N
     effective_provider = provider if provider is not None else row.provider
     effective_base_url = base_url if base_url is not None else (row.base_url or "")
     _require_custom_base_url(effective_provider, effective_base_url)
+    _refuse_masked_key(api_key or "", own=_safe(row.api_key))
     note_endpoint(effective_provider, effective_base_url)
     if label is not None:
         row.label = label
