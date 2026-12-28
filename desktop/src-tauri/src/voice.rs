@@ -1,4 +1,4 @@
-//! Conversation mode: a long-lived ear, and the one decision the shell makes.
+//! The call: a long-lived ear and mouth, and the one decision the shell makes.
 //!
 //! The helper (`arslan-voice`) reports partials, finals and a level meter.
 //! This module feeds those into `endpoint::Endpointer` and, when it says the
@@ -8,19 +8,35 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex, Weak};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::call::Line;
 use crate::endpoint::Endpointer;
 
 pub const EVENT: &str = "voice://conv";
+/// Why a call is refused behind a closed window; the page knows it by these words (`call/store.ts`).
+const CLOSED: &str = "the window is closed";
 
 #[derive(Default)]
 pub struct Conversation {
     child: Mutex<Option<Child>>,
     stdin: Mutex<Option<Arc<Mutex<ChildStdin>>>>,
+    muted: AtomicBool,
+    /// The number the page gave the newest call.
+    number: AtomicU64,
+}
+
+/// A line as the windows get it: with the number of its call, so that what a helper that ends slowly still says is not
+/// taken for the next call's.
+fn of_call(number: u64, line: &str) -> String {
+    match line.strip_prefix('{') {
+        Some(rest) => format!("{{\"call\":{number},{rest}"),
+        None => line.to_string(),
+    }
 }
 
 pub enum HelperLine {
@@ -111,6 +127,17 @@ fn helper_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|e| format!("cannot locate the voice helper: {e}"))
 }
 
+/// Transcribe 2, if he has downloaded it: the one pinned file, in Arslan's data folder (`crate::read_api_token` says why that is
+/// fixed). It has this name only after its hash was checked; the size is looked at again because it costs nothing.
+fn hearing_model(home: &std::path::Path) -> Option<std::path::PathBuf> {
+    let path = home.join("Library/Application Support/Arslan").join(MODEL);
+    let file = std::fs::symlink_metadata(&path).ok()?;
+    (file.is_file() && file.len() == MODEL_BYTES).then_some(path)
+}
+
+const MODEL: &str = "hearing/cohere-transcribe-2.0-Q8_0.gguf";
+const MODEL_BYTES: u64 = 2_352_361_856;
+
 fn write_cmd<W: Write>(stdin: &Mutex<W>, cmd: &str) -> Result<(), String> {
     let mut s = stdin.lock().unwrap();
     writeln!(s, "{{\"c\":\"{cmd}\"}}")
@@ -156,16 +183,25 @@ pub fn pump<R: Read, W: Write + Send + 'static>(
     emit(r#"{"t":"ended"}"#.to_string());
 }
 
+/// A call in `conversation`: Arslan's side of it comes from the server, straight to the helper. `call` is the page's
+/// number for it. Runs on the main thread, as the closing of the window does: none can come between the look and the start.
 #[tauri::command]
 pub fn voice_conversation_start(
     app: AppHandle,
     locale: String,
     silence_ms: u64,
+    conversation: String,
+    call: u64,
 ) -> Result<(), String> {
     let gate = app.state::<crate::maintenance::Gate>();
     let _interactive = gate.interactive().ok_or_else(crate::maintenance_refusal)?;
     let state = app.state::<Conversation>();
     stop_inner(&app);
+    // He closed it between his click and now: the page behind it is alive, and nobody would see the open microphone.
+    let main = app
+        .get_webview_window(crate::MAIN_LABEL)
+        .filter(|main| main.is_visible().unwrap_or(false))
+        .ok_or(CLOSED)?;
 
     let exe = helper_path(&app)?;
     if !exe.exists() {
@@ -174,8 +210,10 @@ pub fn voice_conversation_start(
             exe.display()
         ));
     }
+    let model = std::env::var_os("HOME").and_then(|home| hearing_model(home.as_ref()));
     let mut child = Command::new(&exe)
         .arg(&locale)
+        .args(model)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -196,33 +234,188 @@ pub fn voice_conversation_start(
     // Weak, not a clone: the reader must hold no strong reference to stdin,
     // or dropping the state's Arc in `stop_inner` would not close the fd.
     let weak_stdin: Weak<Mutex<ChildStdin>> = Arc::downgrade(&stdin);
-    std::thread::spawn(move || {
-        pump(stdout, weak_stdin, silence_ms, |line| {
-            let _ = handle.emit(EVENT, line);
-        });
-    });
-
+    // In its place before the line to the server is tried: a line that fails at once has to find it there to end it.
     *state.child.lock().unwrap() = Some(child);
     *state.stdin.lock().unwrap() = Some(stdin);
+    state.muted.store(false, Ordering::SeqCst);
+    state.number.store(call, Ordering::SeqCst);
+    show_in_menu_bar(app.clone(), weak_stdin.clone());
+    // The island shows the call only while another app is in front, and may have been opened after the window was.
+    crate::island::main_focus(&app, main.is_focused().unwrap_or(true));
+    let server = server_line(&app, &conversation, call, weak_stdin.clone());
+    std::thread::spawn(move || {
+        pump(stdout, weak_stdin, silence_ms, |line| {
+            if crate::call::goes_up(&line) {
+                let _ = server.send(line.clone());
+            }
+            let _ = handle.emit(EVENT, of_call(call, &line));
+        });
+    });
     Ok(())
 }
 
+/// The call's line to the server: starts carrying its commands to the helper, and returns where the helper's own lines
+/// go. If the server goes in the middle of a call, the page is told and the call ends: he must not talk into nothing.
+fn server_line(
+    app: &AppHandle,
+    conversation: &str,
+    number: u64,
+    helper: Weak<Mutex<ChildStdin>>,
+) -> mpsc::Sender<String> {
+    let call = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let port = crate::resident::backend_port();
+    let line = Arc::new(Line::new(port, crate::read_api_token(), conversation, call));
+    let (up, lines) = mpsc::channel();
+    let (down, handle) = (line.clone(), app.clone());
+    std::thread::spawn(move || {
+        let show = |line: String| {
+            let _ = handle.emit(EVENT, of_call(number, &line));
+        };
+        if !down.listen(helper.clone(), show) {
+            let gone =
+                r#"{"t":"error","code":"no-server","msg":"the call lost its line to the server"}"#;
+            let _ = handle.emit(EVENT, of_call(number, gone));
+            let state = handle.state::<Conversation>();
+            if let_go(&state.stdin, &helper) {
+                reap(&state);
+            }
+        }
+    });
+    std::thread::spawn(move || line.report(lines));
+    up
+}
+
 #[tauri::command]
-pub fn voice_conversation_stop(app: AppHandle) -> Result<(), String> {
-    stop_inner(&app);
+pub fn voice_conversation_stop(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() == crate::island::LABEL {
+        hang_up(&app, "him"); // the app's window did not end it itself, so it is told
+    } else {
+        stop_inner(&app);
+    }
     Ok(())
+}
+
+/// For the shell itself, before a repair or an update.
+pub fn stop(app: &AppHandle) {
+    stop_inner(app);
+}
+
+/// The window was closed or its page loads again: the microphone goes with it, in a call or for a held speech button.
+/// The page, if it is still there, is told why.
+pub fn hang_up(app: &AppHandle, why: &str) {
+    crate::listen::let_go(app);
+    let state = app.state::<Conversation>();
+    if hung_up(&state.stdin, why, |line| {
+        let number = state.number.load(Ordering::SeqCst);
+        let _ = app.emit(EVENT, of_call(number, &line));
+    }) {
+        reap(&state);
+    }
+}
+
+fn hung_up<W>(
+    held: &Mutex<Option<Arc<Mutex<W>>>>,
+    why: &str,
+    mut tell: impl FnMut(String),
+) -> bool {
+    let helper = held.lock().unwrap().take();
+    if helper.is_some() {
+        tell(format!(r#"{{"t":"hangup","why":"{why}"}}"#));
+    }
+    helper.is_some()
+}
+
+/// The microphone is open for as long as the helper's input is; the menu bar says so, and for how long.
+fn show_in_menu_bar<W: Send + 'static>(app: AppHandle, helper: Weak<Mutex<W>>) {
+    let began = Instant::now();
+    std::thread::spawn(move || {
+        let Some(tray) = app.tray_by_id(crate::resident::TRAY_ID) else {
+            return;
+        };
+        let state = app.state::<Conversation>();
+        let mut shown = None;
+        while helper.strong_count() > 0 {
+            let muted = state.muted.load(Ordering::SeqCst);
+            if shown != Some(muted) {
+                shown = Some(muted);
+                crate::resident::tray_icon(&tray, if muted { MIC_OFF } else { MIC });
+            }
+            let time = clock(began.elapsed().as_secs());
+            let _ = tray.set_title(Some(if muted {
+                let muted =
+                    crate::native_locale::text(crate::native_locale::selected(), "tray_muted");
+                format!("{muted} {time}")
+            } else {
+                time
+            }));
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        if state.stdin.lock().unwrap().is_none() {
+            let _ = tray.set_title(None::<&str>);
+            crate::resident::tray_icon(&tray, crate::resident::TRAY_ICON);
+        }
+    });
+}
+
+const MIC: &[u8] = include_bytes!("../icons/tray-mic-template@2x.png");
+const MIC_OFF: &[u8] = include_bytes!("../icons/tray-mic-off-template@2x.png");
+
+fn clock(secs: u64) -> String {
+    format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 #[tauri::command]
 pub fn voice_mute(app: AppHandle) -> Result<(), String> {
-    with_stdin(&app, "mute")
+    with_stdin(&app, "mute")?;
+    app.state::<Conversation>()
+        .muted
+        .store(true, Ordering::SeqCst);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn voice_unmute(app: AppHandle) -> Result<(), String> {
     let gate = app.state::<crate::maintenance::Gate>();
     let _interactive = gate.interactive().ok_or_else(crate::maintenance_refusal)?;
-    with_stdin(&app, "unmute")
+    with_stdin(&app, "unmute")?;
+    app.state::<Conversation>()
+        .muted
+        .store(false, Ordering::SeqCst);
+    Ok(())
+}
+
+/// The click that ends what Arslan is saying. The helper drops the rest by itself and answers with a `stopped` line.
+#[tauri::command]
+pub fn voice_stop_speaking(app: AppHandle) -> Result<(), String> {
+    with_stdin(&app, "stop")
+}
+
+/// The page of System Settings that a call that did not start needs. Only these three, by name.
+#[tauri::command]
+pub fn voice_open_settings(app: AppHandle, pane: String) -> Result<(), String> {
+    let gate = app.state::<crate::maintenance::Gate>();
+    let _interactive = gate.interactive().ok_or_else(crate::maintenance_refusal)?;
+    let url = settings_pane(&pane).ok_or("no such page of System Settings")?;
+    Command::new("/usr/bin/open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("System Settings did not open: {e}"))
+}
+
+fn settings_pane(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "microphone" => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        }
+        "speech" => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
+        }
+        "dictation" => "x-apple.systempreferences:com.apple.Keyboard-Settings.extension",
+        _ => return None,
+    })
 }
 
 fn with_stdin(app: &AppHandle, cmd: &str) -> Result<(), String> {
@@ -230,7 +423,7 @@ fn with_stdin(app: &AppHandle, cmd: &str) -> Result<(), String> {
     let guard = state.stdin.lock().unwrap();
     match guard.as_ref() {
         Some(s) => write_cmd(s, cmd),
-        None => Err("conversation mode is not running".to_string()),
+        None => Err("there is no call".to_string()),
     }
 }
 
@@ -239,6 +432,22 @@ fn with_stdin(app: &AppHandle, cmd: &str) -> Result<(), String> {
 fn stop_inner(app: &AppHandle) {
     let state = app.state::<Conversation>();
     state.stdin.lock().unwrap().take();
+    reap(&state);
+}
+
+/// Lets go of `helper`'s input, which ends it, unless another one has taken its place meanwhile.
+fn let_go<W>(held: &Mutex<Option<Arc<Mutex<W>>>>, helper: &Weak<Mutex<W>>) -> bool {
+    let mut held = held.lock().unwrap();
+    let same = held
+        .as_ref()
+        .is_some_and(|h| Weak::ptr_eq(&Arc::downgrade(h), helper));
+    if same {
+        held.take();
+    }
+    same
+}
+
+fn reap(state: &Conversation) {
     let child = state.child.lock().unwrap().take();
     if let Some(mut c) = child {
         std::thread::spawn(move || {
@@ -282,6 +491,24 @@ mod tests {
             parse_helper_line(r#"{"t":"state","phase":"authorizing"}"#),
             HelperLine::Other
         ));
+        // What the helper says of Arslan's own speech decides nothing here, and a level without his part (muted) is
+        // not a silence of his.
+        for line in [
+            r#"{"t":"speaking","n":7,"s":2}"#,
+            r#"{"t":"quiet"}"#,
+            r#"{"t":"stopped","n":7,"s":2,"by":"voice"}"#,
+            r#"{"t":"state","hearing":false}"#,
+            r#"{"t":"level","out":0.3}"#,
+        ] {
+            assert!(
+                matches!(parse_helper_line(line), HelperLine::Other),
+                "{line}"
+            );
+        }
+        assert!(
+            matches!(parse_helper_line(r#"{"t":"level","peak":0.25,"out":0.9}"#), HelperLine::Level(p) if (p - 0.25).abs() < 1e-6),
+            "how loud Arslan is must not count as his voice"
+        );
         assert!(matches!(parse_helper_line("not json"), HelperLine::Other));
         assert!(
             matches!(parse_helper_line(r#"{"t":"partial"}"#), HelperLine::Other),
@@ -309,6 +536,19 @@ mod tests {
         assert!(!drive(&mut ep, &HelperLine::Level(0.01), 3_000));
     }
 
+    #[test]
+    fn a_lost_line_ends_its_own_helper_and_no_later_one() {
+        let first = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let line = Arc::downgrade(&first);
+        let held = Mutex::new(Some(first));
+        assert!(let_go(&held, &line));
+        assert!(line.upgrade().is_none(), "its input is closed");
+        assert!(!let_go(&held, &line));
+        *held.lock().unwrap() = Some(Arc::new(Mutex::new(Vec::new())));
+        assert!(!let_go(&held, &line), "a new call goes on");
+        assert!(held.lock().unwrap().is_some());
+    }
+
     /// A mute must throw away the half-heard fragment that was in flight.
     ///
     /// The mic goes quiet exactly when the reply starts playing. Without this,
@@ -327,6 +567,54 @@ mod tests {
             !drive(&mut ep, &HelperLine::Level(0.01), 5_300),
             "the fragment captured before the mute must not end an utterance five seconds later"
         );
+    }
+
+    #[test]
+    fn hanging_up_closes_the_helpers_input_and_says_why_once() {
+        let helper = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let weak = Arc::downgrade(&helper);
+        let held = Mutex::new(Some(helper));
+        let mut said = Vec::new();
+        assert!(hung_up(&held, "window", |line| said.push(line)));
+        assert!(weak.upgrade().is_none(), "the microphone goes with it");
+        assert!(!hung_up(&held, "window", |line| said.push(line)));
+        assert_eq!(said, [r#"{"t":"hangup","why":"window"}"#]);
+    }
+
+    #[test]
+    fn every_line_names_its_call() {
+        for line in [r#"{"t":"ended"}"#, r#"{"t": "words", "text": "a {b}"}"#] {
+            let sent: serde_json::Value = serde_json::from_str(&of_call(7, line)).unwrap();
+            let mut said: serde_json::Value = serde_json::from_str(line).unwrap();
+            said["call"] = 7.into();
+            assert_eq!(sent, said);
+        }
+        assert_eq!(of_call(7, "a stray word"), "a stray word");
+    }
+
+    #[test]
+    fn the_menu_bar_shows_how_long_the_microphone_is_open() {
+        assert_eq!(clock(0), "0:00");
+        assert_eq!(clock(65), "1:05");
+        assert_eq!(clock(3_661), "61:01");
+    }
+
+    #[test]
+    fn the_second_ear_gets_only_the_whole_pinned_file() {
+        let home = std::env::temp_dir().join(format!("arslan-hearing-{}", std::process::id()));
+        let path = home.join("Library/Application Support/Arslan").join(MODEL);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert_eq!(hearing_model(&home), None, "nothing downloaded");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(MODEL_BYTES - 1).unwrap();
+        assert_eq!(hearing_model(&home), None, "cut short");
+        file.set_len(MODEL_BYTES).unwrap(); // a hole: it takes no room on the disk
+        assert_eq!(hearing_model(&home), Some(path.clone()));
+        let elsewhere = home.join("elsewhere");
+        std::fs::rename(&path, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert_eq!(hearing_model(&home), None, "a link");
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

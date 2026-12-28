@@ -94,6 +94,11 @@ pub fn voice_stop(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The window it is held in goes: see `voice::hang_up`.
+pub fn let_go(app: &AppHandle) {
+    stop_inner(app);
+}
+
 fn stop_inner(app: &AppHandle) -> bool {
     let state = app.state::<Listener>();
     let had = state.stdin.lock().unwrap().take().is_some_and(|mut s| {

@@ -243,6 +243,12 @@
           "markdownDescription": "Enables the voice_mute command without any pre-configured scope."
         },
         {
+          "description": "Enables the voice_open_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-voice-open-settings",
+          "markdownDescription": "Enables the voice_open_settings command without any pre-configured scope."
+        },
+        {
           "description": "Enables the voice_start command without any pre-configured scope.",
           "type": "string",
           "const": "allow-voice-start",
@@ -253,6 +259,12 @@
           "type": "string",
           "const": "allow-voice-stop",
           "markdownDescription": "Enables the voice_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the voice_stop_speaking command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-voice-stop-speaking",
+          "markdownDescription": "Enables the voice_stop_speaking command without any pre-configured scope."
         },
         {
           "description": "Enables the voice_unmute command without any pre-configured scope.",
@@ -327,6 +339,12 @@
           "markdownDescription": "Denies the voice_mute command without any pre-configured scope."
         },
         {
+          "description": "Denies the voice_open_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-voice-open-settings",
+          "markdownDescription": "Denies the voice_open_settings command without any pre-configured scope."
+        },
+        {
           "description": "Denies the voice_start command without any pre-configured scope.",
           "type": "string",
           "const": "deny-voice-start",
@@ -337,6 +355,12 @@
           "type": "string",
           "const": "deny-voice-stop",
           "markdownDescription": "Denies the voice_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the voice_stop_speaking command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-voice-stop-speaking",
+          "markdownDescription": "Denies the voice_stop_speaking command without any pre-configured scope."
         },
         {
           "description": "Denies the voice_unmute command without any pre-configured scope.",

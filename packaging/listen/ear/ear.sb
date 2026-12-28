@@ -1,0 +1,14 @@
+(version 1)
+; What arslan-ear may do: read the model and its own program folder, and use the graphics chip. All else is refused, so a fault in the
+; library or in a model file reaches no network, no file of his, no other program and no microphone. The sound comes in
+; through its input. EAR: the folder of the program and its libraries. MODEL: the model file. Both without symbolic links.
+(deny default)
+(import "system.sb")
+(allow process-exec (literal (string-append (param "EAR") "/arslan-ear")))
+(allow file-read* (subpath (param "EAR")) (literal (param "MODEL")))
+(allow iokit-open (iokit-connection "IOAccelerator") (iokit-user-client-class "IOSurfaceRootUserClient"))
+(allow mach-lookup (global-name "com.apple.MTLCompilerService"))
+; After the import, so that nothing in it opens these.
+(deny network*)
+(deny file-write*)
+(deny process-fork)
