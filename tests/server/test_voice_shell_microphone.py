@@ -20,6 +20,8 @@ def _body(source: str, name: str) -> str:
 def test_a_call_behind_a_closed_window_opens_no_microphone():
     start = _body(VOICE, "voice_conversation_start")
     assert start.index("main.is_visible()") < start.index(".ok_or(CLOSED)?") < start.index("Command::new(")
+    closed = re.search(r'const CLOSED: &str = "([^"]+)"', VOICE).group(1)
+    assert f"const CLOSED = '{closed}';" in (ROOT / "web/src/call/store.ts").read_text()
 
 
 def test_the_window_that_leaves_full_screen_hangs_up_when_it_goes():

@@ -62,10 +62,10 @@ export interface AdvancedSectionProps {
   onGoalModeChange?: (value: boolean) => void;
   voiceInputLocale: string;
   onVoiceInputLocaleChange: (value: string) => void;
-  /** How the microphone is used: not at all, held, or always listening. */
+  /** The sound button at the message box: none, or one that calls on a click and dictates while held. */
   voiceMode: VoiceMode;
   onVoiceModeChange: (value: VoiceMode) => void;
-  /** Conversation mode: silence (ms) after speech that ends a sentence. */
+  /** A call: silence (ms) after speech that ends a sentence. */
   voiceEndpointSilenceMs: number;
   onVoiceEndpointSilenceChange: (value: number) => void;
   /** v0.1.66 (7): seconds a tool may run when it declares no limit of its own. */
@@ -120,7 +120,6 @@ export default function AdvancedSection({
   // Gone as soon as a mode is picked, before the server answers.
   const defaultUnread = defaultPermissionModeUnread && defaultPermissionMode === 'ask';
 
-  const talks = voiceMode === 'conversation';
   const onOff = (name: string, full: ReactNode, id: string, testId: string, checked: boolean, onChange: ((v: boolean) => void) | undefined,
     byDefault: boolean, short?: string) => (
     <SettingRow name={t(name)} short={short && t(short)} full={full} changed={checked !== byDefault}>
@@ -194,33 +193,28 @@ export default function AdvancedSection({
         options={(['lean', 'standard', 'ample'] as const).map((value) => ({ value, label: t(`jobs.budgetTier.${value}`) }))} />
     </SettingRow>],
     ['goalMode', onOff('jobs.goal.setting', t('jobs.goal.settingDesc'), 'settings-goal-mode', 'goal-mode-toggle', goalMode, onGoalModeChange, false)],
-    // How the microphone is used. Conversation is not offered until voice calls exist (the user, 2026-12-26): only someone
-    // who has it chosen sees it, with the pause that ends a sentence, so they can leave it. DELETE-BY: the release that has
-    // voice calls, with `talks`.
-    ['voice', <>
-      <SettingRow name={t('settings.labelVoiceMode')} full={talks ? t('settings.voiceModeDesc') : undefined}>
-        <Segments testId="voice-mode" label={t('settings.labelVoiceMode')} value={voiceMode} onChange={onVoiceModeChange} options={[
-          { value: 'off', label: t('settings.voiceModeOff') }, { value: 'push_to_talk', label: t('settings.voiceModePushToTalk') },
-          ...(talks ? [{ value: 'conversation' as const, label: t('settings.voiceModeConversation') }] : [])]} />
-      </SettingRow>
-      {/* Clamped: below 300 ms every breath ends a sentence, above 3 s the app feels deaf (spec §3.1). */}
-      {talks && <SettingRow name={t('settings.labelVoiceEndpointSilence')} full={t('settings.voiceEndpointSilenceDesc')}>
-        <input data-testid="voice-endpoint-silence" type="number" min={300} max={3000} step={100} value={voiceEndpointSilenceMs}
-          aria-label={t('settings.labelVoiceEndpointSilence')} onChange={(e) => {
-            const n = Number.parseInt(e.target.value, 10);
-            onVoiceEndpointSilenceChange(Math.min(3000, Math.max(300, Number.isNaN(n) ? 900 : n)));
-          }} className="set-value" />
-      </SettingRow>}
-    </>],
+    // The sound button at the message box: a click calls, holding dictates.
+    ['voice', <SettingRow name={t('settings.labelVoiceMode')} full={t('settings.voiceModeDesc')}>
+      <Segments testId="voice-mode" label={t('settings.labelVoiceMode')} value={voiceMode === 'off' ? 'off' : 'push_to_talk'} onChange={onVoiceModeChange} options={[
+        { value: 'off', label: t('settings.voiceModeOff') }, { value: 'push_to_talk', label: t('settings.voiceModePushToTalk') }]} />
+    </SettingRow>],
     // The language you SPEAK, apart from the interface language on purpose: reading an English interface while speaking
     // Chinese is the ordinary case, not the edge one.
-    ['voiceLocale', <SettingRow name={t('settings.labelVoiceInputLocale')} full={t('settings.voiceInputLocaleDesc')} changed={voiceInputLocale !== ''}>
+    ['voiceLocale', <><SettingRow name={t('settings.labelVoiceInputLocale')} full={t('settings.voiceInputLocaleDesc')} changed={voiceInputLocale !== ''}>
       <select data-testid="voice-input-locale" aria-label={t('settings.labelVoiceInputLocale')} value={voiceInputLocale}
         onChange={(e) => onVoiceInputLocaleChange(e.target.value)} className="set-value">
         <option value="">{t('settingsPage.sameAsInterface')}</option>
         {LANGUAGE_OPTIONS.map((o) => <option key={o.code} value={VOICE_LOCALE_BY_CODE[o.code] ?? o.code}>{o.label}</option>)}
       </select>
-    </SettingRow>],
+    </SettingRow>
+      {/* A call's. Clamped: below 300 ms every breath ends a sentence, above 3 s the app feels deaf (spec §3.1). */}
+      <SettingRow name={t('settings.labelVoiceEndpointSilence')} full={t('settings.voiceEndpointSilenceDesc')} changed={voiceEndpointSilenceMs !== 900}>
+        <input data-testid="voice-endpoint-silence" type="number" min={300} max={3000} step={100} value={voiceEndpointSilenceMs}
+          aria-label={t('settings.labelVoiceEndpointSilence')} onChange={(e) => {
+            const n = Number.parseInt(e.target.value, 10);
+            onVoiceEndpointSilenceChange(Math.min(3000, Math.max(300, Number.isNaN(n) ? 900 : n)));
+          }} className="set-value" />
+      </SettingRow></>],
   ];
   return <>{blocks.filter(([k]) => !only || only.includes(k)).map(([k, node]) => <SectionGuard key={k}>{node}</SectionGuard>)}</>;
 }

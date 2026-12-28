@@ -15,7 +15,7 @@ vi.mock("react-i18next", () => ({
 }));
 const { conv, talk, ws } = vi.hoisted(() => ({
   conv: { get: vi.fn(), set: vi.fn(), clear: vi.fn() },
-  talk: { partial: undefined as undefined | ((text: string) => void), settled: undefined as undefined | ((text: string) => void), final: undefined as undefined | ((text: string) => void) },
+  talk: { partial: undefined as undefined | ((text: string) => void), settled: undefined as undefined | ((text: string) => void) },
   ws: { sent: [] as unknown[] },
 }));
 vi.mock("../api/conversationModel", () => ({ conversationModelApi: conv }));
@@ -30,9 +30,6 @@ vi.mock("../components/PushToTalk", () => ({
     talk.settled = p.onFinal;
     return null;
   },
-}));
-vi.mock("../hooks/useConversationMode", () => ({
-  useConversationMode: (o: { onFinal: (text: string) => void }) => { talk.final = o.onFinal; return { phase: "idle", partial: "" }; },
 }));
 vi.mock("../hooks/useWebSocket", () => ({
   useWebSocket: () => ({ send: (frame: unknown) => ws.sent.push(frame), reconnecting: false, setLastMessageId: () => {} }),
@@ -448,14 +445,6 @@ describe("the main conversation's composer", () => {
     mount();
     await u.type(box(), " now{Enter}");
     expect([onSendMessage.mock.calls.at(-1)?.[0], cameIn()]).toEqual(["Start the project now", { came_in: "mixed", pasted_at: [[0, 17]] }]);
-  });
-
-  it("a spoken turn of a voice conversation says so, whatever the box holds", async () => {
-    const u = userEvent.setup();
-    mount();
-    await u.type(box(), "half");
-    act(() => talk.final!("what I said"));
-    expect(onSendMessage).toHaveBeenLastCalledWith("what I said", undefined, { cameIn: { came_in: "spoken" } });
   });
 
   it("a message put back to be sent again after a reload is pasted, and what he adds is his; a draft keeps its own marks", async () => {

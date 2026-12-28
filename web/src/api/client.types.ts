@@ -442,8 +442,10 @@ export interface AppSettings {
   sandbox_system_certificates?: string; // SBX settings: "true" | "false" (default off)
   sandbox_allowed_sites?: string; // NET-b: a JSON list of host strings ("" = none); the server refuses a public suffix
   voice_input_locale?: string;   // BCP-47, "" = follow the UI language
-  voice_mode?: string;            // "off" | "push_to_talk" | "conversation" (default push_to_talk)
+  voice_mode?: string;            // "off" hides the sound button; anything else shows it
   voice_endpoint_silence_ms?: string; // integer ms as a string (default "900")
+  voice_google_config_id?: string; // the Gemini key Google's voice uses in a call; "" = this Mac's own voice
+  voice_google_voice?: string;
   tool_timeout_s?: string; // v0.1.66 (7): seconds a tool may run when it declares no limit (default "20"; 10-120)
   router_model?: string;
   vision_model?: string;
@@ -1089,6 +1091,8 @@ export interface RunDto {
    * replay) runs whose conversation is unreachable from the sidebar; null for
    * plain live runs. */
   final_output: string | null;
+  /** The number of the call's sentence that began it. */
+  sentence?: number | null;
 }
 
 export interface RunDetailDto {
@@ -1269,3 +1273,20 @@ export interface CardV2Fields {
 
 /** SMART-3 (v0.1.64): which model call failed: the chat's own model ("chat") or a helper ("vision" and the like). */
 export interface ModelCall { role: string; provider: string; model: string }
+
+/** What Settings offers for the voice of a call: the Gemini keys that talk to Google itself, by name, and Google's voices;
+ *  and `chosen`, the key that is in use now, null for the Mac's own voice. */
+/** The second ear's model on the server's Mac: `why` it stopped, or null when the app went away meanwhile. */
+export interface EarModel {
+  state: "absent" | "downloading" | "stopped" | "ready" | "unfit";
+  done: number;
+  total: number;
+  why: "network" | "space" | "failed" | null;
+  offered: boolean;
+}
+
+export interface VoiceOptions {
+  keys: { id: number; label: string }[];
+  voices: string[];
+  chosen: number | null;
+}

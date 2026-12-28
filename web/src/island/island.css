@@ -124,3 +124,22 @@ button { font-family: inherit; }
 /* One gesture answers one card: both buttons look held for 500 ms after the card shown changes. Not natively disabled, so the focus stays. */
 .btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
 .btn[aria-disabled="true"]:active { transform: none; }
+
+/* A call while another app is in front (call.tsx): one row in the notch's height and a little more, a second for what was not read out. */
+.island[data-mode="call"] .slot-left, .island[data-mode="call"] .slot-right { display: none; }
+.call-strip { position: absolute; inset: 0; overflow: hidden; }
+.call-row, .call-more { height: 44px; padding: 0 12px 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.call-left { display: flex; align-items: center; gap: 9px; min-width: 0; border: 0; padding: 0; background: none; color: #cfd3da; font-size: 12.5px; cursor: pointer; }
+.call-word { max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.island.flat .call-word { max-width: 190px; }
+.call-controls { display: flex; align-items: center; gap: 8px; }
+.ihead .call-controls { margin-left: auto; margin-right: 6px; }
+.call-mic { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 7px; border: 0; border-radius: 14px; background: none; color: #f2f3f6; font-size: 12px; cursor: pointer; }
+.call-mic:hover { background: rgba(255,255,255,.1); }
+.call-bars { display: flex; align-items: center; gap: 2px; height: 14px; }
+.call-bars i { width: 2.5px; height: 3px; border-radius: 2px; background: currentColor; transition: height .1s linear; }
+.call-time { font-variant-numeric: tabular-nums; }
+.call-end { width: 28px; height: 28px; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.16); color: #fff; cursor: pointer; }
+.call-end:hover { background: rgba(255,255,255,.28); }
+.call-more { font-size: 12.5px; color: #cfd3da; }
+.call-mic:focus-visible, .call-end:focus-visible, .call-left:focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }

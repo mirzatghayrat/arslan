@@ -59,13 +59,10 @@ describe("store", () => {
       [true, "done"], [true, "interrupted"], [false, null]]);
   });
 
-  it("raises a notice when a job finishes and when a job's card asks", () => {
+  it("marks a card that a job asked for", () => {
     useArslanStore.getState().handleFrame(update());
     useArslanStore.getState().handleFrame({ type: "propose_schedule", call_id: "k", name: "n", when: "w", background: true });
-    expect(useArslanStore.getState().jobNotice).toMatchObject({ kind: "needs_approval", jobId: "job-1", seq: 1 });
     expect(useArslanStore.getState().pendingSchedules[0]?.background).toBe(true);
-    useArslanStore.getState().handleFrame({ type: "job_spoken", job_id: "job-1", outcome: "done", goal: "Tidy my notes" });
-    expect(useArslanStore.getState().jobNotice).toMatchObject({ kind: "finished", outcome: "done", seq: 2 });
   });
 
   it("drops a successful job-tool step from the trail but keeps a failed one", () => {
@@ -85,14 +82,12 @@ describe("store", () => {
     ["propose_schedule", { name: "n", when: "w" }, "pendingSchedules"],
     ["propose_run_command", { pretty: "ls" }, "pendingCommands"],
     ["propose_workspace_write", { workspace: "/w", action: "write", path: "a" }, "pendingWorkspaceWrites"],
-  ] as const)("%s: only a background card raises a job notice", (type, fields, slot) => {
+  ] as const)("%s: only a job's card is marked as one", (type, fields, slot) => {
     const h = useArslanStore.getState().handleFrame;
     h({ type, call_id: "fg", ...fields } as never);
-    expect(useArslanStore.getState().jobNotice).toBeNull();
     const card = (id: string) => (useArslanStore.getState()[slot] as { callId: string; background?: boolean }[]).find((c) => c.callId === id);
     expect(card("fg")?.background).toBe(false);
     h({ type, call_id: "bg", background: true, ...fields } as never);
-    expect(useArslanStore.getState().jobNotice).toMatchObject({ kind: "needs_approval" });
     expect(card("bg")?.background).toBe(true);
     expect(card("fg")?.background).toBe(false);                      // the job's card did not replace the window's
   });
@@ -168,57 +163,6 @@ describe("sidebar", () => {
     fireEvent.click(await screen.findByTitle("Tidy my notes"));
     expect(open).toHaveBeenCalledWith("other");
     expect(screen.getByLabelText("jobs.inProgress")).toHaveTextContent("1");
-  });
-});
-
-// The spoken line: only while voice conversation is on, one per notice, and
-// the confirmation line never approves anything by itself.
-vi.mock("../hooks/useConversationMode", () => ({
-  useConversationMode: () => ({ phase: "listening", partial: "" }),
-}));
-vi.mock("../api/client", async (orig) => ({
-  ...(await orig<typeof import("../api/client")>()),
-  api: { extractAttachmentUrl: vi.fn(), extractAttachmentFile: vi.fn() },
-}));
-
-describe("spoken notices", () => {
-  async function chat(voiceMode: "conversation" | "push_to_talk") {
-    const { useSettingsStore } = await import("../stores/settingsStore");
-    useSettingsStore.setState({ settings: { voice_mode: voiceMode, language: "en" } as never });
-    const OrchestratorChat = (await import("../components/OrchestratorChat")).default;
-    window.HTMLElement.prototype.scrollIntoView = vi.fn();
-    const speak = vi.fn();
-    useArslanStore.setState({ speakLine: speak });
-    render(<OrchestratorChat chatHistory={[]} setChatHistory={vi.fn()} onSendMessage={vi.fn()} spawns={[]}
-      currentStyle="linear" setCurrentStyle={vi.fn()} activeThread={null} />);
-    return speak;
-  }
-
-  it("says one line when a job finishes while voice conversation is on", async () => {
-    const speak = await chat("conversation");
-    fireEvent.click(screen.getByTestId("conversation-toggle"));
-    act(() => useArslanStore.getState().handleFrame({ type: "job_spoken", job_id: "j", outcome: "done", goal: "Tidy" }));
-    expect(speak).toHaveBeenCalledTimes(1);
-    expect(speak.mock.calls[0][0]).toBe("jobs.spokenFinished:Tidy|jobs.outcome.done");
-    act(() => useArslanStore.getState().handleFrame({ type: "propose_schedule", call_id: "k", name: "n", when: "w", background: true }));
-    expect(speak).toHaveBeenCalledTimes(2);
-    expect(speak.mock.calls[1][0]).toBe("jobs.spokenApproval");
-    expect(useArslanStore.getState().pendingSchedules).toHaveLength(1);   // still waiting on a click
-  });
-
-  it("says each notice once, even when the conversation toggle changes afterwards", async () => {
-    const speak = await chat("conversation");
-    fireEvent.click(screen.getByTestId("conversation-toggle"));
-    act(() => useArslanStore.getState().handleFrame({ type: "job_spoken", job_id: "j", outcome: "done", goal: "Tidy" }));
-    fireEvent.click(screen.getByTestId("conversation-toggle"));   // off
-    fireEvent.click(screen.getByTestId("conversation-toggle"));   // on again
-    expect(speak).toHaveBeenCalledTimes(1);
-  });
-
-  it("stays silent when voice conversation is off", async () => {
-    const speak = await chat("conversation");   // available but not switched on
-    act(() => useArslanStore.getState().handleFrame({ type: "job_spoken", job_id: "j", outcome: "done", goal: "Tidy" }));
-    expect(speak).not.toHaveBeenCalled();
   });
 });
 

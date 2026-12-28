@@ -134,8 +134,10 @@ describe("every settings field the UI can edit is mappable", () => {
       folder_rules_enabled: { folderRulesEnabled: true },
       goal_mode: { goalMode: true },
       voice_input_locale: { voiceInputLocale: "zh-CN" },
-      voice_mode: { voiceMode: "conversation" },
+      voice_mode: { voiceMode: "off" },
       voice_endpoint_silence_ms: { voiceEndpointSilenceMs: 1200 },
+      voice_google_config_id: { voiceGoogleConfigId: "3" },
+      voice_google_voice: { voiceGoogleVoice: "Kore" },
       tool_timeout_s: { toolTimeoutS: 45 },
     };
 

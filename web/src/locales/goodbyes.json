@@ -1,0 +1,5 @@
+{
+  "before": ["挂了", "挂了啊", "挂了哈", "好了", "好的", "好", "嗯", "行", "那", "先", "就", "这样", "吧", "我", "谢谢", "没事了", "ok", "okay", "well", "thanks", "thank you", "alright", "all right", "that s all", "that s it", "please", "you can", "gut", "danke", "bien", "vale", "gracias", "merci", "bon", "はい", "じゃあ", "では"],
+  "bye": ["我挂了", "先挂了", "挂断", "挂电话", "挂了吧", "挂了挂了", "晚安", "下次再聊", "明天见", "拜拜", "拜", "再见", "回头聊", "回头见", "下次聊", "bye", "bye bye", "goodbye", "good bye", "hang up", "talk later", "talk to you later", "see you", "see you later", "see you tomorrow", "good night", "bye for now", "end the call", "tschüss", "tschau", "ciao", "bis später", "bis bald", "gute nacht", "auf wiederhören", "auf wiedersehen", "leg auf", "adiós", "adios", "hasta luego", "hasta pronto", "chao", "nos vemos", "cuelga", "au revoir", "à plus tard", "à plus", "à bientôt", "à demain", "bonne nuit", "bonne soirée", "raccroche", "またね", "じゃあね", "また明日", "おやすみ", "さようなら", "バイバイ", "切るね", "切ります"],
+  "after": ["吧", "啊", "了", "啦", "哈", "呀", "哦", "now", "then", "arslan"]
+}

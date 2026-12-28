@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import PushToTalk from '../components/PushToTalk';
+import PushToTalk, { HOLD_MS } from '../components/PushToTalk';
 
 vi.mock('react-i18next', async (real) => ({ ...(await real<object>()), useTranslation: () => ({ t: (k: string) => k }) }));
 
@@ -15,6 +15,7 @@ let answers: Record<string, () => Promise<unknown>>;
 
 const line = (o: object) => act(async () => { handler?.({ payload: JSON.stringify(o) }); });
 const settle = () => act(async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); });
+const hold = async () => { fireEvent.mouseDown(button()); await act(async () => { await new Promise((r) => setTimeout(r, HOLD_MS + 20)); }); await settle(); };
 const button = () => screen.getByTestId('push-to-talk');
 const spins = () => button().querySelector('.animate-spin') !== null;
 const calls = { onPartial: vi.fn(), onFinal: vi.fn(), onError: vi.fn() };
@@ -41,7 +42,7 @@ describe('hold to talk reaches the shell', () => {
   test('held, heard and let go', async () => {
     await shown();
     expect(sent).toEqual(['plugin:event|listen voice://line']);
-    fireEvent.mouseDown(button()); await settle();
+    await hold();
     expect(voice()).toEqual(['voice_start zh-CN']);
     expect(spins()).toBe(true);
     await line({ t: 'ready' });
@@ -65,7 +66,7 @@ describe('hold to talk reaches the shell', () => {
     let started = () => {};
     answers.voice_start = () => new Promise((r) => { started = () => r(1); });
     await shown();
-    fireEvent.mouseDown(button()); await settle();
+    await hold();
     fireEvent.mouseUp(button()); await settle();
     expect(spins()).toBe(false);
     expect(voice()).toEqual(['voice_start zh-CN']);
@@ -82,7 +83,7 @@ describe('hold to talk reaches the shell', () => {
   ])('%s while it is held: the microphone closes', async (_, away) => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     await shown();
-    fireEvent.mouseDown(button()); await settle();
+    await hold();
     await line({ t: 'ready' });
     away(); await settle();
     expect(voice()).toEqual(['voice_start zh-CN', 'voice_stop']);
@@ -92,7 +93,7 @@ describe('hold to talk reaches the shell', () => {
 
   test('the button goes while it is held: the microphone closes', async () => {
     const { unmount } = await shown();
-    fireEvent.mouseDown(button()); await settle();
+    await hold();
     unmount(); await settle();
     expect(voice()).toEqual(['voice_start zh-CN', 'voice_stop']);
     expect(handler).toBeNull();
@@ -100,7 +101,7 @@ describe('hold to talk reaches the shell', () => {
 
   test('a new drawing of the chat between two lines loses none', async () => {
     const { rerender } = await shown();
-    fireEvent.mouseDown(button()); await settle();
+    await hold();
     const onFinal = vi.fn();
     rerender(<PushToTalk locale="zh-CN" onPartial={() => {}} onFinal={onFinal} onError={() => {}} />);
     await line({ t: 'final', text: 'all of it' });
@@ -110,7 +111,7 @@ describe('hold to talk reaches the shell', () => {
 
   test('an error line ends the hold in the shell too, whichever hold it is from', async () => {
     await shown();
-    fireEvent.mouseDown(button()); await settle();
+    await hold();
     await line({ t: 'error', code: 'recognition-failed', msg: 'no speech' }); await settle();
     expect(calls.onError.mock.calls).toEqual([['no speech']]);
     expect(voice()).toEqual(['voice_start zh-CN', 'voice_stop']);
@@ -120,7 +121,7 @@ describe('hold to talk reaches the shell', () => {
   test.each(['voice_start', 'plugin:event|listen'])('%s refused: he is told, and nothing goes on turning', async (what) => {
     answers[what] = () => Promise.reject('refused');
     await shown();
-    fireEvent.mouseDown(button()); await settle();
+    await hold();
     expect(calls.onError.mock.calls).toEqual([['refused']]);
     expect(spins()).toBe(false);
     expect(button().dataset.held).toBe('false');

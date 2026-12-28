@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { CallStrip } from './call/CallWindow';
+import { useCallSends } from './call/useCallSends';
 import { OPEN_SECTION_EVENT, readOpenSection, type Section } from "./lib/sections";
 import { ConfirmHost, ToastHost, toast as showToast } from "./components/kit";
 import LookHost from "./components/look/LookHost";
@@ -308,6 +310,8 @@ export default function App() {
     });
     if (sent === false) useArslanStore.getState().lastSentAheadOfHistory();
   }, [wsSend]);
+
+  useCallSends(activeThreadId, sendOrchestratorMessage);
 
   // Best-effort: flush a session_ended for the active thread if the page is closed/hidden
   // without an explicit thread switch, so the server can let go of it (a temporary
@@ -768,6 +772,7 @@ export default function App() {
               </ConversationStage>
             )}
 
+            {activeSection !== 'arslan' && <CallStrip floating />}
             {activeSection === 'capabilities' && (
               // The primary config is the one that answers; falling back to the
               // first is for the window before a primary is assigned, not a

@@ -43,6 +43,8 @@ export interface IslandState {
   shownAt: number;
   away: boolean;
   mainFocused: boolean;
+  /** A call is on: he hears the answers, so no panel comes up for one. */
+  inCall: boolean;
   hovering: boolean;
   hoverSince: number;
   leftAt: number;
@@ -76,7 +78,7 @@ export function initialState(): IslandState {
   return {
     enabled: true, mode: 'hidden', view: 'empty', cursor: null, active: [], steps: {},
     awaiting: 0, awaitingConversations: [], needsYouSeen: 0, queue: [], current: null, shownAt: 0,
-    away: false, mainFocused: false, hovering: false, hoverSince: 0, leftAt: -Infinity,
+    away: false, mainFocused: false, inCall: false, hovering: false, hoverSince: 0, leftAt: -Infinity,
     lastInteract: 0, focusId: null, learned: 0, fullscreen: false, hands: null, handsSeen: '',
   };
 }
@@ -128,7 +130,7 @@ function enqueue(queue: Alert[], alert: Alert): Alert[] {
 
 export function applyFeed(s: IslandState, feed: Feed, now: number): IslandState {
   if (!feed.enabled) {
-    return { ...initialState(), enabled: false, cursor: feed.cursor, away: s.away, mainFocused: s.mainFocused };
+    return { ...initialState(), enabled: false, cursor: feed.cursor, away: s.away, mainFocused: s.mainFocused, inCall: s.inCall };
   }
   let queue = s.queue;
   let current = s.current;
@@ -137,7 +139,7 @@ export function applyFeed(s: IslandState, feed: Feed, now: number): IslandState 
     for (const e of feed.events) {
       if (e.id <= s.cursor) continue;
       if (e.kind === 'lesson_learned') { learned += 1; continue; }   // quiet: counted, never a card
-      const alert = alertFor(e, s.active, s.mainFocused);
+      const alert = alertFor(e, s.active, s.mainFocused || s.inCall);
       if (!alert) continue;
       if (alert.reason === 'paused' && current && current.taskId === alert.taskId && current.kind === 'stopped') {
         current = { ...current, reason: 'paused' };
@@ -253,6 +255,10 @@ export function setMainFocused(s: IslandState, focused: boolean): IslandState {
   return s.mainFocused === focused ? s : { ...s, mainFocused: focused };
 }
 
+export function setInCall(s: IslandState, on: boolean): IslandState {
+  return s.inCall === on ? s : { ...s, inCall: on };
+}
+
 export function setFocus(s: IslandState, id: number, now: number): IslandState {
   return s.active.some((a) => a.id === id) ? { ...s, focusId: id, lastInteract: now } : s;
 }
@@ -350,9 +356,9 @@ export function shape(s: IslandState, g: ScreenGeometry): Shape {
 }
 
 /** The rectangle (window points) that takes the pointer; everything else clicks through. */
-export function hitRect(s: IslandState, g: ScreenGeometry, windowWidth: number) {
+export function hitRect(s: IslandState, g: ScreenGeometry, windowWidth: number, drawn: Shape = shape(s, g)) {
   if (!s.enabled) return { x: 0, y: 0, w: 0, h: 0 };
-  const { w, h } = shape(s, g);
+  const { w, h } = drawn;
   const ear = g.notch ? EAR : 0;
   return { x: Math.round((windowWidth - w) / 2 - ear), y: 0, w: Math.round(w + 2 * ear), h: Math.round(h) };
 }

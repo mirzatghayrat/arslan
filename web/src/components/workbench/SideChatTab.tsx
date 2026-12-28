@@ -16,7 +16,7 @@ import PastedPictures, { pastedPictures } from "../PastedPictures";
 import TurnFailed from "../reply/TurnFailed";
 import { toast } from "../kit";
 import SideCards from "./SideCards";
-import { expires } from "../AskSlot";
+import { expires } from "../../lib/cardExpiry";
 
 const act = "inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[12px] text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
 const REPLY = "text-[14px] leading-[1.7] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0";

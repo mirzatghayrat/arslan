@@ -130,27 +130,17 @@ describe("AdvancedSection", () => {
         .toBe(shown ? "settings.shellPolicyUndoPointer" : null);
     });
 
-  it("offers the two voice modes and reports the pick", () => {
-    const props = setup({ voiceMode: "push_to_talk" });
+  it("shows or hides the sound button and reports the pick; what was stored for conversation mode shows it", () => {
+    const props = setup({ voiceMode: "conversation" as never });
     const offered = within(screen.getByTestId("voice-mode")).getAllByRole("radio");
     expect(offered.map((o) => o.dataset.value)).toEqual(["off", "push_to_talk"]);
-    expect(screen.queryByTestId("voice-endpoint-silence"), "the pause belongs to Conversation").toBeNull();
+    expect(offered.filter((o) => o.getAttribute("aria-checked") === "true").map((o) => o.dataset.value)).toEqual(["push_to_talk"]);
     fireEvent.click(offered[0]);
     expect(props.onVoiceModeChange).toHaveBeenCalledWith("off");
   });
 
-  it("Conversation shows only to someone who has it chosen, who can leave it", () => {
-    const props = setup({ voiceMode: "conversation" });
-    const offered = within(screen.getByTestId("voice-mode")).getAllByRole("radio");
-    expect(offered.map((o) => o.dataset.value)).toEqual(["off", "push_to_talk", "conversation"]);
-    expect(offered.filter((o) => o.getAttribute("aria-checked") === "true").map((o) => o.dataset.value)).toEqual(["conversation"]);
-    expect(screen.getByText("settings.voiceModeDesc")).toBeInTheDocument();
-    fireEvent.click(offered[1]);
-    expect(props.onVoiceModeChange).toHaveBeenCalledWith("push_to_talk");
-  });
-
   it("the endpoint silence is a number in milliseconds, clamped to 300–3000", () => {
-    const props = setup({ voiceMode: "conversation", voiceEndpointSilenceMs: 900 });
+    const props = setup({ voiceMode: "push_to_talk", voiceEndpointSilenceMs: 900 });
     const input = screen.getByTestId("voice-endpoint-silence") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "50" } });
     expect(props.onVoiceEndpointSilenceChange).toHaveBeenLastCalledWith(300);

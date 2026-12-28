@@ -81,6 +81,7 @@ export const FIELD_HOMES: Record<string, SettingsSectionId> = {
   'general.voice_mode': 'general',
   'general.voice_input_locale': 'general',
   'general.voice_silence': 'general',
+  'general.call_voice': 'general',
   'abilities.default_read': 'abilities',
   'abilities.workspace_dir': 'abilities',
   'abilities.sandbox': 'abilities',

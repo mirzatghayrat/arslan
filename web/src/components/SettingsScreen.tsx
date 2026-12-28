@@ -25,6 +25,8 @@ import type { AdvancedBlock } from './settings/AdvancedSection';
 import type { MemoryBlock } from './settings/MemoryDataSection';
 import { useDebouncedSettingsSave } from '../hooks/useDebouncedSettingsSave';
 import AutomationSection from './settings/AutomationSection';
+import CallVoice from './settings/CallVoice';
+import EarModel from './settings/EarModel';
 import DesktopSection from './settings/DesktopSection';
 import HandsSection from './settings/HandsSection';
 import PhoneSection from './settings/PhoneSection';
@@ -220,6 +222,9 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
       <SectionGuard><ProactiveSection only={['notify']} /></SectionGuard>
       {desktop(['island', 'keepAwake'])}
       {advanced(['voice'])}
+      <SectionGuard><CallVoice configs={providerConfigs.map((c) => c.id).join()} configId={localSettings.voiceGoogleConfigId ?? ''}
+        voice={localSettings.voiceGoogleVoice ?? ''} onChange={saveField} /></SectionGuard>
+      <SectionGuard><EarModel /></SectionGuard>
       <MoreSettings testId="settings-general-more">
         {advanced(['voiceLocale'])}
         <SectionGuard><OcrLanguagePicker value={localSettings.ocrLanguages ?? ''} onChange={(next) => saveField({ ocrLanguages: next })} /></SectionGuard>
