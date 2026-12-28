@@ -32,9 +32,11 @@ _MONEY = {"$": ("dollar", "美元"), "€": ("euro", "欧元"), "£": ("pound", 
 _DATE = re.compile(r"(?<![\d-])(\d{4})-(\d\d?)-(\d\d?)(?![\d-])")
 _CLOCK = re.compile(r"(?<![\d:.])(\d\d?):([0-5]\d)(?![\d:])(\s*[AaPp]\.?[Mm]\b)?")
 #: Not a figure beside a colon that made no time ("16:9"): it stays as it is, and so has no sound.
-_FIGURE = re.compile(r"(?<!\d:)(?<!\d:\d)(?P<minus>(?<![\w.])-)?(?P<money>[$€£¥])?(?P<whole>\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?P<rest>(?:\.\d+)*)"
+_FIGURE = re.compile(r"(?<!\d:)(?<!\d:\d)(?P<minus>(?<![\w.])-)?(?P<money>[$€£¥])?(?P<whole>\d{1,3}(?:,\d{3})+(?!\d)|\d++)(?P<rest>(?:\.\d++)*)"
                      r"(?P<tail>(?:st|nd|rd|th)\b|\s*%|\s*°[CF]?)?(?!\d*:\d)")
 _RANGE = re.compile(r"(?<![\d.,-])([1-9]\d{0,3})\s*[-–]\s*([1-9]\d{0,3})(?![\d.,-])")
+#: So many figures one after the other are read out; more are on the screen.
+_READ_OUT = 40
 #: After a two that counts something, Chinese has another word; not after these, which name or measure a place in a row.
 _NAMED = "年月日号十百千万亿楼点"
 
@@ -103,6 +105,8 @@ def _clock(m: re.Match, zh: bool) -> str:
 
 def _figure(m: re.Match, zh: bool) -> str:
     whole, rest, tail = m["whole"], m["rest"], (m["tail"] or "").strip()
+    if len(whole) + len(rest) > _READ_OUT:
+        return m[0]
     digits, n, after = whole.replace(",", ""), int(whole.replace(",", "")), m.string[m.end():]
     alone = not (rest or tail or m["money"] or m["minus"])
     one_by_one = len(digits) > 1 and digits[0] == "0" or "," not in whole and len(digits) > 6 or n >= 10**12

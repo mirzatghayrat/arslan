@@ -2,6 +2,7 @@
 made up for the tests stands in for them, in the same form."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -134,6 +135,14 @@ def test_a_very_long_sentence_is_made_in_parts_and_none_is_too_long(said):
     whole = ", ".join(["ðə fˈOTOz tˈAk tˈɛn mˈɪnəts"] * 40) + "."
     assert said(text).replace("|", "") == whole
     assert said("ten " * 400) and max(map(len, said.pack.ids("ten " * 400))) <= sounds.LONGEST      # and without a comma
+
+
+@pytest.mark.parametrize("text", ["Take " + "1" * 3900 + ":1.", "Take " + "9" * 3900 + ".", "Take 1" + ".1" * 1900 + ":1.", "\u2473" * 2200,
+                                  "\u0661" * 1900 + ":\u0661", "Take " + "1" * 3900 + "th."], ids=["ratio", "long", "points", "circled", "arabic", "nth"])
+def test_a_figure_nobody_would_read_out_is_on_the_screen_and_takes_no_time(said, text):
+    """The gate looks at up to 4,000 characters at once, on the loop that everything of Arslan runs on."""
+    began = time.perf_counter()
+    assert said(text) is None and time.perf_counter() - began < 1
 
 
 def test_every_id_is_one_the_voice_has(said):
