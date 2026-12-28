@@ -34,13 +34,13 @@ async def test_connection(
     This function MUST NOT raise — all exceptions are caught and returned as
     ``{ok: False, error: "…", code: …, latency_ms: None}``. `code` says which failure it is, None when unknown.
     """
-    from server.services import model_catalog, provider_error_messages, runtime_messages
+    from server.services import key_text, provider_error_messages, runtime_messages
 
     def failed(error: str, code: str | None) -> dict:
         return {"ok": False, "error": error, "code": code, "latency_ms": None}
 
     # No header can carry it, and the library that refuses it quotes the header, key and all.
-    if not model_catalog._sendable(api_key):
+    if not key_text.sendable(api_key):
         return failed(provider_error_messages.render("key_unusable", await runtime_messages.selected_locale()), "key_unusable")
 
     # Expand a preset name (e.g. "deepseek") into concrete provider/model/base_url.
@@ -80,7 +80,7 @@ async def test_connection(
         # is heavy and this module is pulled in eagerly by the settings API.
         from server.orchestrator import llm_errors
 
-        raw = model_catalog._without_key(str(exc), api_key)
+        raw = key_text.without_key(str(exc), api_key)
         category = llm_errors.classify(raw)
         if category is None and isinstance(exc, TimeoutError | httpx.TransportError):
             category = "transport"   # these often have no text of their own

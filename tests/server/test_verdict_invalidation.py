@@ -29,9 +29,10 @@ async def db(monkeypatch):
 async def _tested_row(db) -> ProviderConfig:
     row = ProviderConfig(label="A", provider="deepseek", model="deepseek-chat",
                          base_url="", api_key="", is_primary=True)
-    svc.record_test_verdict(row, ok=True, detail=None)
     db.add(row)
     await db.commit()
+    await svc.record_test_verdict(db, row.id, svc.what_a_verdict_is_about(row), ok=True, detail=None)
+    await db.refresh(row)
     assert row.last_health == "ok"      # precondition, not the assertion
     return row
 
@@ -53,9 +54,10 @@ async def test_editing_what_the_test_exercised_clears_the_verdict(db, patch):
 
 async def test_a_failed_verdicts_reason_is_cleared_too(db):
     row = ProviderConfig(label="A", provider="deepseek", model="m", api_key="", is_primary=True)
-    svc.record_test_verdict(row, ok=False, detail="额度上限已触顶")
     db.add(row)
     await db.commit()
+    await svc.record_test_verdict(db, row.id, svc.what_a_verdict_is_about(row), ok=False, detail="额度上限已触顶")
+    await db.refresh(row)
 
     await svc.update_config(db, row.id, api_key="sk-a-different-key-1234")
     await db.refresh(row)

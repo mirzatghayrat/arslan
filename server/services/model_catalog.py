@@ -32,6 +32,7 @@ from arslan.llm.locality import loopback_endpoint
 from arslan.llm.presets import expand_preset
 from server.db.models import ModelCatalogCache, ProviderConfig
 from server.services import provider_config_service
+from server.services.key_text import sendable, without_key
 from arslan.aio import within
 
 TTL_FRESH_S = 300          # <5min: serve cache, no network
@@ -261,21 +262,6 @@ def _static_fallback(provider: str, error: str) -> dict:
     }
 
 
-def _without_key(text: str, api_key: str) -> str:
-    """`text` with the key taken out, as written and as Python's repr of a str or bytes writes it (h11's refusal of an
-    illegal header value escapes what it quotes). A key no header can carry never gets this far: _sendable."""
-    if api_key:
-        for form in (repr(api_key.encode("utf-8", "replace"))[2:-1], repr(api_key)[1:-1], api_key):
-            text = text.replace(form, "[redacted]")
-    return text
-
-
-def _sendable(api_key: str) -> bool:
-    """Whether a header can carry this key. Real keys are printable ASCII with no spaces; anything else is a bad paste,
-    and sending it would only earn an error that quotes it."""
-    return all(33 <= ord(c) < 127 for c in api_key)
-
-
 async def _preview_message(key: str) -> str:
     from server.services import provider_error_messages, runtime_messages
     return provider_error_messages.render(key, await runtime_messages.selected_locale())
@@ -283,7 +269,7 @@ async def _preview_message(key: str) -> str:
 
 async def _preview_error(exc: BaseException, api_key: str) -> str:
     """A failed preview's reason, in the provider test's words, with the typed key taken out of it."""
-    raw = _without_key(str(exc) or type(exc).__name__, api_key)   # str(TimeoutError()) is ""
+    raw = without_key(str(exc) or type(exc).__name__, api_key)   # str(TimeoutError()) is ""
     from server.orchestrator import llm_errors          # heavy package init: imported where it is used
     from server.services import runtime_messages
     return llm_errors.explain(raw, locale=await runtime_messages.selected_locale()) or raw
@@ -299,7 +285,7 @@ async def preview_models(provider: str, base_url: str, api_key: str, *,
     (``fetch_models`` puts it in a header, never the URL). A failure, or an empty list, answers with the built-in
     list (source="static") and the reason, with the key taken out of it. A key no header can carry isn't sent.
     """
-    if not _sendable(api_key):
+    if not sendable(api_key):
         return _static_fallback(provider, await _preview_message("key_unusable"))
     _, _, real_base = expand_preset(provider, "", base_url or "")
     try:

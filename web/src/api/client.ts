@@ -482,6 +482,13 @@ export const testProviderConfig = (id: number) =>
     method: "POST",
   });
 
+/** Test a saved config's own key at an address and model that aren't saved. Saves nothing: the old ones stay in force. */
+export const tryProviderAddress = (id: number, body: { base_url: string; model?: string }) =>
+  request<TestLlmResult>(`/settings/provider-configs/${id}/try`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
 // ── Self-hosted SearXNG connection test ───────────────────────────────────────
 
 /** One of four verdicts, never a bare boolean.

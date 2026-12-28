@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server import crypto
@@ -67,18 +67,43 @@ async def list_configs(session: AsyncSession) -> list[dict]:
     return [_to_public(r) for r in rows]
 
 
-def record_test_verdict(row, *, ok: bool, detail: str | None) -> None:
-    """Persist one chat-test verdict on a config row. The ONLY writer of
+def what_a_verdict_is_about(row) -> tuple:
+    """The part of a row a verdict answers for: change any of it, and an older answer says nothing about the row."""
+    return row.provider, row.model or "", row.base_url or "", row.api_key
+
+
+async def record_test_verdict(session: AsyncSession, config_id: int, asked: tuple, *, ok: bool,
+                              detail: str | None) -> None:
+    """Persist one chat-test verdict on a config row, if the row is still what was `asked`. The ONLY writer of
     last_health / last_health_at / last_health_detail.
+
+    A provider can take seconds, and by then the row may have a new address, model or key, or be another model's under
+    the same id. One UPDATE with its condition, so that nothing changes between the look and the write.
 
     ``detail`` is the human-readable reason from llm_errors (or None on success);
     it is stored rather than kept in frontend memory so that the reason a model
     is unusable survives a remount — "failed" with no reason is only marginally
     better than a green dot that lies.
     """
-    row.last_health = "ok" if ok else "failed"
-    row.last_health_at = datetime.utcnow()
-    row.last_health_detail = detail
+    provider, model, base_url, api_key = asked
+    await session.rollback()
+    await session.execute(update(ProviderConfig).where(
+        ProviderConfig.id == config_id, ProviderConfig.provider == provider,
+        func.coalesce(ProviderConfig.model, "") == model, func.coalesce(ProviderConfig.base_url, "") == base_url,
+        ProviderConfig.api_key == api_key,
+    ).values(last_health="ok" if ok else "failed", last_health_at=datetime.utcnow(), last_health_detail=detail))
+    await session.commit()
+
+
+def host_of(provider: str, base_url: str) -> str:
+    """The host a config's requests go to, for the log: never the rest of the address, which can carry a sign-in."""
+    from urllib.parse import urlsplit
+
+    from arslan.llm.presets import expand_preset
+    try:
+        return urlsplit(expand_preset(provider or "", "", base_url or "")[2] or "").hostname or "(no host)"
+    except ValueError:
+        return "(no host)"
 
 
 def note_endpoint(provider: str, base_url: str | None) -> None:

@@ -289,6 +289,14 @@ class TestLLMIn(BaseModel):
     api_key: str = ""
 
 
+class TryAddressIn(BaseModel):
+    """Body for POST /settings/provider-configs/{id}/try: what the open row shows and hasn't saved. No provider and no
+    key: both are the saved row's own."""
+
+    base_url: str = Field(default="", max_length=2048)
+    model: str | None = Field(default=None, max_length=255)      # None: the saved one
+
+
 class ModelPreviewIn(BaseModel):
     """Body for POST /settings/provider-models/preview (MODEL1): the Add model form's fields before Add.
     The key travels in this body only, never in a URL, and is not stored."""
