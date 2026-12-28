@@ -221,6 +221,70 @@ describe("a new address", () => {
     await waitFor(() => expect(testLlm).toHaveBeenLastCalledWith(expect.objectContaining({ base_url: NEW, api_key: SECRET })));
   });
 
+  it("no request of any kind carries an address that was never saved", async () => {
+    let answer!: (v: unknown) => void;
+    testLlm.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    render(<Page />);
+    replaceWith(SECRET);
+    for (const half of ["https://o", "https://oth", "https://other-ma"]) type(half);
+    await act(async () => { answer({ ok: false, error: "x" }); });
+    await settle();
+    expect(testLlm.mock.calls.map(([asked]) => asked.base_url)).toEqual([saved.base_url]);
+    expect(testProviderConfig).not.toHaveBeenCalled();
+  });
+
+  it("that could not be saved gets no key, and the key is not saved beside the old address", async () => {
+    updateProviderConfig.mockRejectedValue(new Error("500"));
+    testLlm.mockResolvedValue({ ok: false, error: "No balance.", code: "payment" });
+    render(<Page />);
+    replaceWith(SECRET);
+    await failed();
+    type(NEW);
+    leave();
+    await settle();
+    fireEvent.click(screen.getByTestId("provider-config-trial-0-save"));
+    await waitFor(async () => expect(await trial()).toHaveAttribute("data-fault", "unsaved"));
+    fireEvent.click(screen.getByTestId("provider-config-trial-0-retry"));
+    await waitFor(async () => expect(await trial()).toHaveAttribute("data-fault", "server"));
+    expect(testLlm).toHaveBeenCalledTimes(1);
+    expect(updateProviderConfig.mock.calls.every(([, patch]) => !("api_key" in patch))).toBe(true);
+
+    updateProviderConfig.mockResolvedValue({});           // the server is back: the same press saves the address first
+    testLlm.mockResolvedValue({ ok: true, latency_ms: 5 });
+    fireEvent.click(screen.getByTestId("provider-config-trial-0-retry"));
+    await waitFor(() => expect(updateProviderConfig).toHaveBeenLastCalledWith(1, { api_key: SECRET }));
+    expect(updateProviderConfig.mock.calls.at(-2)).toEqual([1, { base_url: NEW }]);
+    expect(testLlm).toHaveBeenLastCalledWith(expect.objectContaining({ base_url: NEW }));
+  });
+
+  it("changed again while the press waits for its save, gets nothing", async () => {
+    let done!: () => void;
+    updateProviderConfig.mockReturnValueOnce(new Promise<void>((r) => { done = r; }));
+    render(<Page />);
+    type("https://first-made-up.example/v1");
+    leave();
+    fireEvent.click(screen.getByTestId("provider-config-test-0"));
+    type(NEW);
+    leave();
+    await act(async () => { done(); });
+    await settle();
+    expect(testProviderConfig).not.toHaveBeenCalled();
+    expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "untested");
+  });
+
+  it("Check now waits until the server has it", async () => {
+    let done!: () => void;
+    updateProviderConfig.mockReturnValueOnce(new Promise<void>((r) => { done = r; }));
+    render(<Page />);
+    type(NEW);
+    leave();
+    fireEvent.click(screen.getByTestId("provider-config-test-0"));
+    await settle();
+    expect(testProviderConfig).not.toHaveBeenCalled();
+    await act(async () => { done(); });
+    await waitFor(() => expect(testProviderConfig).toHaveBeenCalledTimes(1));
+  });
+
   it("drops an answer about the old one that comes late", async () => {
     let answer!: (v: unknown) => void;
     testProviderConfig.mockReturnValueOnce(new Promise((r) => { answer = r; }));

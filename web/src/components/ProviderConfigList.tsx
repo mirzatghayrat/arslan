@@ -16,7 +16,7 @@ import type { SelectOption } from './Select';
 import ProviderCard from './settings/ProviderCard';
 import ProviderDetailPane from './settings/ProviderDetailPane';
 import AddModelForm, { type DraftConfig } from './settings/AddModelForm';
-import { faultOf, type KeyTrial } from './settings/KeyField';
+import { faultOf, type KeyFault, type KeyTrial } from './settings/KeyField';
 import { purgeCapabilityOverrides } from './settings/CapabilityBadges';
 import { formatRelativeTime } from './settings/relativeTime';
 import { providerStatus, type LiveTest } from '../lib/providerStatus';
@@ -68,7 +68,8 @@ export default function ProviderConfigList({
   const [testStatus, setTestStatus] = useState<TestStatusMap>({});
   const [draft, setDraft] = useState<DraftConfig | null>(null);
   // What is typed for a new key, and a new key that is being checked or was not accepted, per saved config id. Both hold
-  // the real key, so they live here only: never in the config list, never on screen, and gone when the row closes.
+  // the real key, so they live here only: never in the config list, never on screen. They go when the row closes; a key
+  // still being checked then keeps its answer for the next look at the row.
   const [typedKeys, setTypedKeys] = useState<Record<number, string>>({});
   const [trials, setTrials] = useState<Record<number, KeyTrial>>({});
   const trialSeq = useRef<Record<number, number>>({});
@@ -288,21 +289,42 @@ export default function ProviderConfigList({
 
   /** Persist base_url on blur only (never per-keystroke). Saved, not checked: leaving a field is not a decision, and a
    *  check would send the saved key to whatever stands in it. It goes to a new address by a press ("Check now"). */
-  const handleBaseUrlBlur = async (config: ProviderConfig, value: string) => {
+  const handleBaseUrlBlur = (config: ProviderConfig, value: string) => {
     if (!baseUrlDirtyRef.current.has(config.id)) return;
     // A custom row with a still-blank base_url would 422: the required hint stays, and a later blur tries again.
     if (config.provider === 'custom' && !value.trim()) return;
-    baseUrlDirtyRef.current.delete(config.id);
-    dropVerdict(config.id);
-    onConfigsChange(configsRef.current.map((c) => (c.id === config.id ? { ...c, base_url: value, ...NO_VERDICT } : c)));
-    try {
-      await updateProviderConfig(config.id, { base_url: value });
-    } catch {
+    void saveAddress(config.id, value);
+  };
+
+  /** The save of a row's address that is on its way, if one is: true once the server has it. */
+  const addressSaves = useRef<Record<number, Promise<boolean>>>({});
+  const saveAddress = (id: number, value: string): Promise<boolean> => {
+    baseUrlDirtyRef.current.delete(id);
+    dropVerdict(id);
+    onConfigsChange(configsRef.current.map((c) => (c.id === id ? { ...c, base_url: value, ...NO_VERDICT } : c)));
+    const save = updateProviderConfig(id, { base_url: value }).then(() => true, () => {
       // The write failed — mark the row dirty again so the next blur retries
       // instead of silently showing a base_url the server never received.
-      baseUrlDirtyRef.current.add(config.id);
-    }
+      baseUrlDirtyRef.current.add(id);
+      return false;
+    }).finally(() => { if (addressSaves.current[id] === save) delete addressSaves.current[id]; });
+    addressSaves.current[id] = save;
+    return save;
   };
+
+  /** For a press that sends or saves a key: does the server have the address that is on screen now? True at once when
+   *  nothing is pending. The key and the address are saved by two requests, and a key must not end up beside an address
+   *  it was not meant for. Looks at the moment of the press, never later: what is typed after it was not pressed for. */
+  const addressSettled = (id: number): true | Promise<boolean> => {
+    if (!baseUrlDirtyRef.current.has(id)) return addressSaves.current[id] ?? true;
+    const config = configsRef.current.find((c) => c.id === id);
+    if (!config || (config.provider === 'custom' && !config.base_url.trim())) return Promise.resolve(false);
+    return saveAddress(id, config.base_url);
+  };
+
+  const addressOf = (id: number) => configsRef.current.find((c) => c.id === id)?.base_url;
+  /** Is the address still the one a press was made with? Not while it is being typed, nor once it is another. */
+  const stillAt = (id: number, pressed: string | undefined) => !baseUrlDirtyRef.current.has(id) && addressOf(id) === pressed;
 
   // --- replacing a key: checked first, saved when it works ---
 
@@ -344,6 +366,15 @@ export default function ProviderConfigList({
     trialSeq.current[id] = seq;
     setTypedKeys((prev) => without(prev, id));
     setTrials((prev) => ({ ...prev, [id]: { state: 'checking', key } }));
+    const fail = (fault: KeyFault, message: string | null = null) => {
+      if (trialSeq.current[id] === seq) setTrials((prev) => ({ ...prev, [id]: { state: 'failed', key, fault, message } }));
+    };
+    const pressed = addressOf(id);
+    const settled = addressSettled(id);
+    if (settled !== true && !await settled) return fail('server');
+    if (trialSeq.current[id] !== seq) return;
+    // The key goes to the address it was pasted for. To one typed since then, only by another press.
+    if (!stillAt(id, pressed)) return fail('moved');
     for (;;) {
       const asked = configsRef.current.find((c) => c.id === id);
       if (!asked) return;
@@ -351,22 +382,13 @@ export default function ProviderConfigList({
       try {
         result = await testLlm({ provider: asked.provider, model: asked.model, base_url: asked.base_url || undefined, api_key: key });
       } catch {
-        if (trialSeq.current[id] === seq) setTrials((prev) => ({ ...prev, [id]: { state: 'failed', key, fault: 'server', message: null } }));
-        return;
+        return fail('server');
       }
       if (trialSeq.current[id] !== seq) return;
-      const now = configsRef.current.find((c) => c.id === id);
-      // The address was changed meanwhile, or is being typed right now: this key goes there only by a press.
-      if (now && now.base_url !== asked.base_url) {
-        setTrials((prev) => ({ ...prev, [id]: { state: 'failed', key, fault: 'moved', message: null } }));
-        return;
-      }
-      if (now && now.model !== asked.model) continue;   // same address, another model: ask about that
-      if (!result.ok) {
-        setTrials((prev) => ({ ...prev, [id]: { state: 'failed', key, fault: faultOf(result.code), message: result.error ?? null } }));
-        return;
-      }
-      if (await saveKey(id, key) && configsRef.current.find((c) => c.id === id)?.base_url === asked.base_url) {
+      if (!stillAt(id, pressed)) return fail('moved');
+      if (configsRef.current.find((c) => c.id === id)?.model !== asked.model) continue;   // another model: ask about that
+      if (!result.ok) return fail(faultOf(result.code), result.error ?? null);
+      if (await saveKey(id, key) && stillAt(id, pressed)) {
         setTestStatus((prev) => ({ ...prev, [id]: { state: 'ok', latency: result.latency_ms, at: nowUtc(), fresh: true } }));
         // Saving cleared the stored verdict; this stores the new one. It answers in the background: the page knows already.
         void handleTestSaved(id, true);
@@ -377,7 +399,14 @@ export default function ProviderConfigList({
 
   const handleKeySaveAnyway = async (id: number) => {
     const trial = trials[id];
-    if (trial && await saveKey(id, trial.key)) void handleTestSaved(id);
+    if (!trial) return;
+    const fail = (fault: KeyFault) =>
+      setTrials((prev) => (prev[id] === trial ? { ...prev, [id]: { state: 'failed', key: trial.key, fault, message: null } } : prev));
+    const pressed = addressOf(id);
+    const settled = addressSettled(id);
+    if (settled !== true && !await settled) return fail('unsaved');
+    if (!stillAt(id, pressed)) return fail('moved');
+    if (await saveKey(id, trial.key) && stillAt(id, pressed)) void handleTestSaved(id);
   };
 
   /** One row is open at a time; a key that was not saved does not outlive its row. One being checked finishes. */
@@ -408,6 +437,19 @@ export default function ProviderConfigList({
       found = { state: 'failed', error: err instanceof Error ? err.message : 'Test failed', at: nowUtc() };
     }
     if (testSeq.current[id] === seq) setTestStatus((prev) => ({ ...prev, [id]: found }));
+  };
+
+  /** "Check now" and "Check again". */
+  const handleCheck = async (id: number) => {
+    const pressed = addressOf(id);
+    const settled = addressSettled(id);
+    if (settled !== true) {
+      setTestStatus((prev) => ({ ...prev, [id]: { state: 'testing' } }));
+      const saved = await settled;
+      if (!saved) return setTestStatus((prev) => ({ ...prev, [id]: { state: 'failed', error: t('modelKeys.noAnswer'), at: nowUtc() } }));
+      if (!stillAt(id, pressed)) return dropVerdict(id);
+    }
+    void handleTestSaved(id);
   };
 
   // --- Draft (add-new) flow ---
@@ -661,9 +703,9 @@ export default function ProviderConfigList({
               onKeyReplace={() => { forgetKey(config.id); setTypedKeys((prev) => ({ ...prev, [config.id]: '' })); }}
               onKeyCancel={() => forgetKey(config.id)}
               onKeySaveAnyway={() => void handleKeySaveAnyway(config.id)}
-              onCheck={() => void handleTestSaved(config.id)}
+              onCheck={() => void handleCheck(config.id)}
               onBaseUrlChange={(value) => handleLocalFieldChange(config, 'base_url', value)}
-              onBaseUrlBlur={(value) => void handleBaseUrlBlur(config, value)}
+              onBaseUrlBlur={(value) => handleBaseUrlBlur(config, value)}
               registerBaseUrlRef={(el) => { baseUrlInputRefs.current.set(config.id, el); }}
               onSetPrimary={() => void handleSetPrimary(config.id)}
               onDelete={() => void handleDelete(config.id)}
