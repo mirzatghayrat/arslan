@@ -320,6 +320,66 @@ def test_what_changes_something_is_asked_again_at_the_usual_effort_and_runs_once
     assert model.asked == asked and tool.ran == ran
 
 
+@pytest.mark.parametrize("look", ["read", RuntimeError("the database is busy")])
+def test_one_call_that_may_change_something_is_enough_to_ask_again(app_client, monkeypatch, look):
+    """A read in front of it makes no difference, and a call that cannot be judged counts as a change."""
+    from server.services import task_service
+    first = ["look", "change"] if look == "read" else ["look"]
+
+    class Several(Thinker):
+        async def chat(self, *args, effort=None, **kwargs):
+            self.asked.append(effort)
+            tags = (first, ["right"], [])[min(len(self.asked), 3) - 1]
+            return LLMResponse(content="" if tags else "Here is the answer. ", usage={},
+                               tool_calls=[_call("fixture_wait", {"tag": tag}, tag) for tag in tags])
+
+    async def effect_of(name, args):
+        if args.get("tag") != "look":
+            return "external_write"
+        if look != "read":
+            raise look
+        return look
+    model = Several()
+    tool = _wire(monkeypatch, model)
+    tool.release.set()
+    monkeypatch.setattr(task_service, "effect_of", effect_of)
+    call = app_client.portal.call(calls.begin, CHAT, "call-1")
+    with app_client.websocket_connect(f"/ws/arslan/{CHAT}") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "two waits"})
+        _collect_until(ws, "stream_end")
+    app_client.portal.call(call.close)
+    assert model.asked == ["minimal", None, "minimal"] and tool.ran == ["right"]
+
+
+def test_what_he_heard_before_the_second_asking_stays_in_the_window(app_client, monkeypatch):
+    from server.services import task_service
+    heard = "I am clearing the old folder now, it takes a moment. "
+
+    class Streams(Thinker):
+        def native_trajectory(self):
+            return True
+
+        async def chat_trajectory(self, system, messages, on_text=None, effort=None, **_):
+            self.asked.append(effort)
+            text = heard if len(self.asked) == 1 else "Better not. "
+            for at in range(0, len(text), 9):
+                on_text(text[at:at + 9])
+            return LLMResponse(content=text, usage={},
+                               tool_calls=[_call("fixture_wait", {"tag": "first"}, "c1")] if text == heard else [])
+    model = Streams()
+    tool = _wire(monkeypatch, model)
+    tool.release.set()
+    monkeypatch.setattr(task_service, "effect_of", _graded("external_write"))
+    call = app_client.portal.call(calls.begin, CHAT, "call-1")
+    with app_client.websocket_connect(f"/ws/arslan/{CHAT}") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "two waits"})
+        frames = _collect_until(ws, "stream_end")
+    app_client.portal.call(call.close)
+    assert [f["text"] for f in frames if f["type"] == "note"] == [heard.strip()] and tool.ran == []
+
+
 @pytest.mark.parametrize("second", ["another", "none", "fails"])
 def test_the_first_call_never_runs_whatever_the_second_asking_gives(app_client, monkeypatch, second):
     """Only what the second one asks for can run: here another tool, nothing at all, or no answer."""

@@ -1663,7 +1663,6 @@ async def _again(request: TurnRequest, state: TurnState, reply: StepReply) -> bo
     left where it is and the step is asked once more at the usual effort: only what this one asks for runs. What he already
     heard of the first stays with the steps, as the text of a tool step does."""
     from server.orchestrator import tool_batch
-    from server.services import task_service
     if not reply.least:
         return False
     for call in reply.tool_calls:
@@ -1671,7 +1670,7 @@ async def _again(request: TurnRequest, state: TurnState, reply: StepReply) -> bo
         name = str(fn.get("name") or "")
         if name in ("update_plan", "find_tools"):
             continue
-        if await task_service.effect_of(name, tool_batch.arguments_of(fn)) != "read":
+        if await _can_change(name, tool_batch.arguments_of(fn)):
             break
     else:
         return False
