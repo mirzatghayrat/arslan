@@ -5,6 +5,7 @@ import logging
 import pytest
 
 from server import crypto
+from server.services import provider_error_messages
 
 KEY = "synthetic-key-0000"
 OLD, NEW = "https://old.example/v1", "https://user:hidden@new.example/v1?token=hidden"
@@ -59,6 +60,9 @@ async def test_the_body_names_no_other_provider_and_no_other_key(client, asked):
 
 async def test_what_cannot_be_tried_sends_nothing(client, asked, monkeypatch):
     assert (await client.post(f"{ROWS}/99999/try", json={"base_url": NEW})).status_code == 404
+    # A name Arslan doesn't know, without an address, would fall back on OpenAI's.
+    unknown = await _row(client, provider="nobody-knows", base_url="")
+    assert (await client.post(f"{ROWS}/{unknown}/try", json={"base_url": ""})).status_code == 422
     cid = await _row(client)
     assert (await client.post(f"{ROWS}/{cid}/try", json={"base_url": "  "})).status_code == 422
     assert (await client.post(f"{ROWS}/{cid}/try", json={"base_url": "https://" + "a" * 2050})).status_code == 422
@@ -66,7 +70,8 @@ async def test_what_cannot_be_tried_sends_nothing(client, asked, monkeypatch):
     cid = await _row(client)
     assert (await _saved(client, cid))["key_status"] == "undecryptable"
     answer = (await client.post(f"{ROWS}/{cid}/try", json={"base_url": NEW})).json()
-    assert (answer["ok"], answer["code"]) == (False, "key_unusable") and answer["error"]
+    assert (answer["ok"], answer["code"]) == (False, "key_unusable")
+    assert answer["error"] == provider_error_messages.render("key_unreadable", "en")
     assert asked == []
 
 
@@ -105,3 +110,17 @@ async def test_a_late_verdict_does_not_land_on_a_new_model_with_the_old_id(clien
     go.set()
     await test
     assert (await _saved(client, cid))["last_health"] is None
+
+
+async def test_a_failed_write_does_not_quote_what_it_wrote(tmp_path):
+    from sqlalchemy import text
+
+    from server.db.session import build_engine
+    engine = build_engine(f"sqlite+aiosqlite:///{tmp_path}/fixture.db")
+    try:
+        async with engine.connect() as db:
+            with pytest.raises(Exception, match="no such table") as failed:
+                await db.execute(text("insert into nowhere values (:address)"), {"address": NEW})
+    finally:
+        await engine.dispose()
+    assert "hidden@" not in str(failed.value)

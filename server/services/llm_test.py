@@ -40,16 +40,15 @@ async def test_connection(
         return {"ok": False, "error": error, "code": code, "latency_ms": None}
 
     # No header can carry it, and the library that refuses it quotes the header, key and all.
-    if not key_text.sendable(api_key):
+    if not key_text.fits_a_header(api_key):
         return failed(provider_error_messages.render("key_unusable", await runtime_messages.selected_locale()), "key_unusable")
 
     # Expand a preset name (e.g. "deepseek") into concrete provider/model/base_url.
     real_provider, real_model, real_base_url = expand_preset(provider, model, base_url)
 
-    adapter = LLMAdapter(real_provider, real_model, api_key=api_key, base_url=real_base_url)
-
     t0 = time.perf_counter()
     try:
+        adapter = LLMAdapter(real_provider, real_model, api_key=api_key, base_url=real_base_url)
         await within(
             adapter.chat(_PING_SYSTEM, _PING_USER),
             timeout=_TIMEOUT_S,
@@ -81,12 +80,13 @@ async def test_connection(
         from server.orchestrator import llm_errors
 
         raw = key_text.without_key(str(exc), api_key)
-        category = llm_errors.classify(raw)
-        if category is None and isinstance(exc, TimeoutError | httpx.TransportError):
+        category = llm_errors.classify(str(exc))
+        cut_off = isinstance(exc, TimeoutError | httpx.TransportError) and not isinstance(exc, httpx.UnsupportedProtocol)
+        if category is None and cut_off:
             category = "transport"   # these often have no text of their own
         # "The key is wrong" needs the provider's own status: a proxy's page or a server's fault can say "unauthorized".
-        if category == "auth" and isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (401, 403):
-            category = None
+        if category == "auth" and not (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403)):
+            category = "transport" if cut_off else None
         if category:
-            return failed(llm_errors.explain(raw, locale=locale) or provider_error_messages.render(category, locale), category)
+            return failed(llm_errors.in_words(category, locale, raw), category)
         return failed(raw or provider_error_messages.render("connection_failed", locale), None)

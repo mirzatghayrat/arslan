@@ -507,13 +507,17 @@ async def try_saved_key_at_address(
         provider_config_service._require_custom_base_url(provider, base_url)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    if not base_url and provider not in {option["key"] for option in provider_options()}:
+        # A name Arslan doesn't know has no address of its own: the client would fall back on OpenAI's.
+        raise HTTPException(status_code=422, detail="base_url is required")
     await session.rollback()     # nothing of the row is held while the provider takes its time
     if provider_config_service._key_status(stored) == "undecryptable":
         from server.services import provider_error_messages, runtime_messages
         locale = await runtime_messages.selected_locale()
-        return TestLLMOut(ok=False, error=provider_error_messages.render("key_unusable", locale), code="key_unusable")
+        return TestLLMOut(ok=False, error=provider_error_messages.render("key_unreadable", locale), code="key_unusable")
     # A saved key leaves for an address that stands nowhere else: the host is noted, and only the host.
-    logger.info("provider config %s: its key is tried at %s", config_id, provider_config_service.host_of(provider, base_url))
+    logger.info("provider config %s: its key is tried at %s", config_id,
+                provider_config_service.host_of(provider, base_url) if base_url else "its provider's own address")
     return TestLLMOut(**await test_connection(
         provider=provider,
         model=model if body.model is None else body.model.strip(),

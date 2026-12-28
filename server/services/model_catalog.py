@@ -269,10 +269,14 @@ async def _preview_message(key: str) -> str:
 
 async def _preview_error(exc: BaseException, api_key: str) -> str:
     """A failed preview's reason, in the provider test's words, with the typed key taken out of it."""
-    raw = without_key(str(exc) or type(exc).__name__, api_key)   # str(TimeoutError()) is ""
+    said = str(exc) or type(exc).__name__   # str(TimeoutError()) is ""
     from server.orchestrator import llm_errors          # heavy package init: imported where it is used
-    from server.services import runtime_messages
-    return llm_errors.explain(raw, locale=await runtime_messages.selected_locale()) or raw
+    from server.services import provider_error_messages, runtime_messages
+    raw, locale = without_key(said, api_key), await runtime_messages.selected_locale()
+    category = llm_errors.classify(said)
+    if category:
+        return llm_errors.in_words(category, locale, raw)
+    return raw or provider_error_messages.render("connection_failed", locale)
 
 
 async def preview_models(provider: str, base_url: str, api_key: str, *,

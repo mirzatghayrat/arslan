@@ -26,7 +26,7 @@ def build_engine(db_url: str, *, poolclass=None) -> AsyncEngine:
     the way the app does: WAL, where a reader left behind by a cancelled statement does not
     block the next writer's COMMIT, and with foreign keys enforced. `poolclass` is for them.
     """
-    engine = create_async_engine(db_url, echo=False,
+    engine = create_async_engine(db_url, echo=False, hide_parameters=True,
                                  **({"poolclass": poolclass} if poolclass is not None else {}))
 
     @event.listens_for(engine.sync_engine, "connect")

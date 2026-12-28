@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from server.orchestrator import llm_errors, model_call
-from server.services import llm_test, provider_error_messages as words
+from server.services import key_text, llm_test, provider_error_messages as words
 
 LIMIT = ("You have reached your specified workspace API usage limits. You will regain access on 2027-02-01 at 00:00 UTC.")
 
@@ -43,6 +43,11 @@ async def _test(monkeypatch, exc, key="synthetic-key"):
     (httpx.ReadTimeout(""), "transport"),
     (TimeoutError(), "transport"),
     (RuntimeError("Novel provider diagnostic"), None),
+    (_answers(400, _error("messages.402.content: too long, tools.401.custom")), None),
+    # The proxy refused, not the provider: the key was never looked at.
+    (httpx.ProxyError("407 Proxy Authentication Required"), "transport"),
+    (RuntimeError("authentication failed somewhere"), None),
+    (httpx.UnsupportedProtocol("Request URL is missing an 'http://' or 'https://' protocol."), None),
 ])
 async def test_the_code_names_the_failure(execution_db, monkeypatch, exc, code):
     answer = await _test(monkeypatch, exc)
@@ -59,15 +64,41 @@ async def test_a_key_no_header_can_carry_is_not_sent_and_not_quoted(execution_db
     async def chat(*args, **kwargs):
         sent.append(1)
     monkeypatch.setattr(llm_test.LLMAdapter, "chat", chat)
-    for key in ("synthetic key", "synthetic-key\n", "synthetic\u2013key"):
+    for key in (" synthetic-key", "synthetic-key\n", "synthetic\n-key", "synthetic\u2013key"):
         answer = await llm_test.test_connection("anthropic", "fixture", "https://fixture.invalid", key)
         assert answer["code"] == "key_unusable" and "synthetic" not in answer["error"]
     assert not sent
+    # A server on this Mac takes any word for a key, one with a blank inside too.
+    assert (await llm_test.test_connection("custom", "fixture", "http://fixture.invalid", "lm studio"))["ok"] and sent
 
 
 async def test_a_diagnostic_that_quotes_the_key_loses_it(execution_db, monkeypatch):
     answer = await _test(monkeypatch, RuntimeError("header b'synthetic-key' refused"))
     assert "synthetic-key" not in answer["error"] and "[redacted]" in answer["error"]
+
+
+KEY = "synthetic/key+0123456789&abcdefghij"
+
+
+@pytest.mark.parametrize("echo", [
+    KEY, KEY.replace("/", "\\/"), KEY.replace("/", "\\u002f").replace("0", "\\u0030"), KEY.replace("0", "\u200b0"),
+    KEY.replace("/", "%2F").replace("+", "%2B").replace("&", "%26"), KEY.replace("&", "&amp;"), KEY[:20], KEY[9:]])
+@pytest.mark.parametrize(("said", "code"), [("Bad request for key %s", None), (LIMIT + " Key: %s", "spend_limit")])
+async def test_a_key_that_comes_back_cut_or_escaped_is_not_shown(execution_db, monkeypatch, echo, said, code):
+    answer = await _test(monkeypatch, _answers(400, _error(said % echo)), key=KEY)
+    assert answer["code"] == code and answer["error"]
+    shown = key_text._undone(answer["error"])
+    assert not any(KEY[i:i + 12] in shown for i in range(len(KEY) - 11))
+
+
+async def test_a_provider_that_shows_the_start_of_a_key_keeps_its_words(execution_db, monkeypatch):
+    answer = await _test(monkeypatch, RuntimeError("Unknown key syntheti****"), key=KEY)
+    assert answer["error"] == "Unknown key syntheti****"
+
+
+async def test_an_address_nobody_can_read_is_an_answer_too(execution_db):
+    answer = await llm_test.test_connection("anthropic", "claude-opus-5-6", "http://host.invalid:99999/v1", "synthetic-key")
+    assert answer["ok"] is False and answer["error"]
 
 
 @pytest.mark.parametrize("locale", list(words.MESSAGES))

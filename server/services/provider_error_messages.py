@@ -16,6 +16,7 @@ MESSAGES = {
         "connection_failed": "The model connection test failed without a detailed error. Check the connection settings and try again.",
         "models_none": "The provider listed no models.",
         "key_unusable": "This API key contains spaces or characters a key can't have, so it wasn't sent. Check what you pasted.",
+        "key_unreadable": "The saved API key can't be read any more, so nothing was sent. Enter it again.",
     },
     "zh": {
         "not_configured": "尚未配置模型连接。请先在连接设置中选择服务商和模型，再发送消息。",
@@ -31,6 +32,7 @@ MESSAGES = {
         "connection_failed": "模型连接测试失败，未返回详细原因。请检查连接设置后重试。",
         "models_none": "服务商没有列出任何模型。",
         "key_unusable": "这个 API 密钥里有空格或密钥不该有的字符，所以没有发送。请检查粘贴的内容。",
+        "key_unreadable": "已保存的 API 密钥读不出来了，所以没有发送。请重新输入。",
     },
     "ja": {
         "not_configured": "モデル接続が設定されていません。送信前に接続設定でプロバイダーとモデルを選択してください。",
@@ -46,6 +48,7 @@ MESSAGES = {
         "connection_failed": "モデルの接続テストに失敗しましたが、詳細な原因は返されませんでした。接続設定を確認して再試行してください。",
         "models_none": "プロバイダはモデルを返しませんでした。",
         "key_unusable": "この API キーには空白やキーに使えない文字が含まれているため、送信しませんでした。貼り付けた内容を確認してください。",
+        "key_unreadable": "保存した API キーを読み取れなくなったため、送信しませんでした。もう一度入力してください。",
     },
     "es": {
         "not_configured": "No hay ninguna conexión de modelo configurada. Elige un proveedor y un modelo en los ajustes de conexión antes de enviar.",
@@ -61,6 +64,7 @@ MESSAGES = {
         "connection_failed": "La prueba de conexión del modelo falló sin indicar un error detallado. Revisa los ajustes de conexión y vuelve a intentarlo.",
         "models_none": "El proveedor no indicó ningún modelo.",
         "key_unusable": "Esta clave de API contiene espacios o caracteres que una clave no puede tener, así que no se envió. Revisa lo que pegaste.",
+        "key_unreadable": "Ya no se puede leer la clave API guardada, así que no se envió nada. Vuelve a introducirla.",
     },
     "de": {
         "not_configured": "Es ist keine Modellverbindung eingerichtet. Wähle vor dem Senden in den Verbindungseinstellungen einen Anbieter und ein Modell.",
@@ -76,6 +80,7 @@ MESSAGES = {
         "connection_failed": "Der Modell-Verbindungstest ist ohne detaillierte Fehlermeldung fehlgeschlagen. Prüfe die Verbindungseinstellungen und versuche es erneut.",
         "models_none": "Der Anbieter hat keine Modelle aufgelistet.",
         "key_unusable": "Dieser API-Schlüssel enthält Leerzeichen oder Zeichen, die ein Schlüssel nicht haben kann, und wurde nicht gesendet. Prüfe, was du eingefügt hast.",
+        "key_unreadable": "Der gespeicherte API-Schlüssel lässt sich nicht mehr lesen, daher wurde nichts gesendet. Gib ihn erneut ein.",
     },
     "fr": {
         "not_configured": "Aucune connexion à un modèle n’est configurée. Choisis un fournisseur et un modèle dans les paramètres de connexion avant l’envoi.",
@@ -91,6 +96,7 @@ MESSAGES = {
         "connection_failed": "Le test de connexion au modèle a échoué sans erreur détaillée. Vérifie les paramètres de connexion et réessaie.",
         "models_none": "Le fournisseur n'a indiqué aucun modèle.",
         "key_unusable": "Cette clé d'API contient des espaces ou des caractères qu'une clé ne peut pas avoir ; elle n'a donc pas été envoyée. Vérifiez ce que vous avez collé.",
+        "key_unreadable": "La clé API enregistrée n'est plus lisible, rien n'a donc été envoyé. Saisissez-la à nouveau.",
     },
 }
 
