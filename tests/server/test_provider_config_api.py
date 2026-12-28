@@ -147,3 +147,18 @@ async def test_update_provider_to_custom_without_base_url_is_422(client):
     listed = (await client.get("/api/v1/settings/provider-configs")).json()
     row = next(c for c in listed if c["id"] == cid)
     assert row["provider"] == "deepseek"
+
+
+@pytest.mark.asyncio
+async def test_a_masked_key_copied_from_elsewhere_is_answered_with_422(client):
+    body = {"label": "A", "provider": "deepseek", "model": "deepseek-chat", "base_url": "", "api_key": "sk-aaaa1111bbbb"}
+    row = (await client.post("/api/v1/settings/provider-configs", json=body)).json()
+    url = f"/api/v1/settings/provider-configs/{row['id']}"
+
+    refused = await client.put(url, json={"base_url": "https://new.example/v1", "api_key": "sk-...WXYZ"})
+    assert refused.status_code == 422
+    assert (await client.get("/api/v1/settings/provider-configs")).json() == [row]
+    assert (await client.post("/api/v1/settings/provider-configs", json={**body, "api_key": "sk-...WXYZ"})).status_code == 422
+
+    own = await client.put(url, json={"label": "B", "api_key": row["api_key"]})
+    assert own.status_code == 200 and own.json()["api_key"] == row["api_key"]

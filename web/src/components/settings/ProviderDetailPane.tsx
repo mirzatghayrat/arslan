@@ -171,6 +171,7 @@ export default function ProviderDetailPane(props: ProviderDetailPaneProps) {
                   id={`provider-config-baseurl-${index}`}
                   value={config.base_url}
                   trial={address}
+                  status={status.status}
                   inUse={config.base_url || props.baseUrlPlaceholder}
                   required={props.needsAddress}
                   withKey={!!trial}

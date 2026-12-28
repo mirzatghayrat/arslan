@@ -14,7 +14,7 @@
 
 import React, { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 // ── i18n mock (t returns the key verbatim) ──────────────────────────────────────
@@ -95,7 +95,8 @@ describe("saved-config API-key field", () => {
   });
   it("never publishes a newly entered secret into config state or visible text, even while saving", async () => {
     const secret = "synthetic-only-new-secret-9876";
-    mockUpdateProviderConfig.mockReturnValue(new Promise(() => {}));
+    let saved = () => {};
+    mockUpdateProviderConfig.mockReturnValue(new Promise<void>((resolve) => { saved = resolve; }));
     const observed = vi.fn();
     function Harness() {
       const [configs, setConfigs] = useState<ProviderConfig[]>([
@@ -113,6 +114,7 @@ describe("saved-config API-key field", () => {
     expect(JSON.stringify(observed.mock.calls)).not.toContain(secret);
     expect(document.body.textContent).not.toContain(secret);
     expect(screen.getByTestId("provider-config-key-0-masked")).toHaveTextContent("9876");
+    await act(async () => { saved(); });                 // a list opened later waits for a save that is still on its way
   });
 
   it("defensively masks an unexpected plaintext value from outside the component", () => {

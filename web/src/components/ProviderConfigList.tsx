@@ -60,6 +60,11 @@ const nowUtc = () => new Date().toISOString().replace('Z', '');
 /** Dynamic model list state per saved config id (lazy, fetched on first focus). */
 type RowModelsMap = Record<number, { loading: boolean; result: ModelListResult | null }>;
 
+/** Saves on their way, also from a page that was left meanwhile: what they change is not in the list yet. A page opened
+ *  now waits for them (this long at most) before it shows a row, or a key could join an address nobody sees. */
+const savesOnTheirWay = new Set<Promise<unknown>>();
+const WAIT_FOR_SAVES_MS = 6000;
+
 export default function ProviderConfigList({
   llmProviders,
   providerConfigs,
@@ -87,6 +92,23 @@ export default function ProviderConfigList({
   const configsRef = useRef(providerConfigs);
   configsRef.current = providerConfigs;
   const alive = useRef(true);
+  const [waiting, setWaiting] = useState(() => savesOnTheirWay.size > 0);
+  useEffect(() => {
+    if (!waiting) return;
+    let here = true;
+    const enough = new Promise((resolve) => setTimeout(resolve, WAIT_FOR_SAVES_MS));
+    const readList = async () => {
+      await Promise.race([Promise.allSettled([...savesOnTheirWay]), enough]);
+      const list = await listProviderConfigs().catch(() => null);
+      if (!here) return;
+      if (list) onConfigsChange(list);
+      setWaiting(false);
+    };
+    void readList();
+    return () => { here = false; };
+    // Once, when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Leaving Settings gives up every check on its way: what it would save is not on screen any more, and the row may be
   // another one by then.
   useEffect(() => {
@@ -112,12 +134,22 @@ export default function ProviderConfigList({
 
   /** One write at a time for a row: two on their way can land in either order. */
   const writes = useRef<Record<number, Promise<unknown>>>({});
+  const goneSeq = useRef<Record<number, number>>({});    // goes up when a row goes: its id can be another model's next
+  const modelSeq = useRef<Record<number, number>>({});
   const write = (id: number, patch: Parameters<typeof updateProviderConfig>[1]): Promise<unknown> => {
     const before = writes.current[id];
-    const send = () => updateProviderConfig(id, patch);
+    const row = goneSeq.current[id];
+    const send = () => {
+      if (goneSeq.current[id] !== row) throw new Error('The model was deleted');
+      return updateProviderConfig(id, patch);
+    };
     const mine = Promise.resolve(before ? before.then(send, send) : send());
     writes.current[id] = mine;
-    const done = () => { if (writes.current[id] === mine) delete writes.current[id]; };
+    savesOnTheirWay.add(mine);
+    const done = () => {
+      savesOnTheirWay.delete(mine);
+      if (writes.current[id] === mine) delete writes.current[id];
+    };
     mine.then(done, done);
     return mine;
   };
@@ -257,9 +289,12 @@ export default function ProviderConfigList({
   /** SQLite reuses INTEGER PRIMARY KEY values (no AUTOINCREMENT): everything kept per row goes with it, so that a later
    *  config with this id starts clean. (The CapabilityBadges overrides in localStorage are purged by handleDelete.) */
   const forgetRow = (id: number) => {
+    take(goneSeq, id);                                   // a save that still waits its turn is not sent
+    delete writes.current[id];
     forgetKey(id);
     forgetAddress(id);
     take(testSeq, id);
+    take(modelSeq, id);
     baseUrlInputRefs.current.delete(id);
     modelsFetchedRef.current.delete(id);
     setRowModels((prev) => without(prev, id));
@@ -312,15 +347,23 @@ export default function ProviderConfigList({
   const handleModelChange = async (id: number, model: string) => {
     const before = rowNow(id);
     if (!before) return;
+    const latest = take(modelSeq, id);
     changeRow(id, (c) => ({ ...c, model, ...NO_VERDICT }));
     dropVerdict(id);
     try {
       await write(id, { model });
     } catch {
       const { model: old, last_health, last_health_at, last_health_detail } = before;
-      changeRow(id, (c) => (c.model === model ? { ...c, model: old, last_health, last_health_at, last_health_detail } : c));
+      changeRow(id, (c) => {
+        if (c.model !== model) return c;
+        // The old verdict was about the old address and key as well: it comes back only with both.
+        const asBefore = c.base_url === before.base_url && c.api_key === before.api_key;
+        return { ...c, model: old, ...(asBefore && { last_health, last_health_at, last_health_detail }) };
+      });
       return;
     }
+    // The list was read again while this was being saved, with the old model still in it.
+    if (latest()) changeRow(id, (c) => (c.model === model ? c : { ...c, model, ...NO_VERDICT }));
     const now = rowNow(id);
     if (now && (!needsAddress(now.provider) || now.base_url.trim())) void handleTestSaved(id);
   };
@@ -524,7 +567,8 @@ export default function ProviderConfigList({
     setSelectedId(id);
   };
 
-  /** Checks a saved model and stores what was found. `quiet`: the page already says it works; only a failure changes that. */
+  /** Checks a saved model; the server stores what was found, and the list gets it too, so that it is still there after
+   *  Settings was left. `quiet`: the page already says it works; only a failure changes that. */
   const handleTestSaved = async (id: number, quiet = false) => {
     // Only the latest check of a row may write: one of the old key can answer after the new key was saved.
     const current = take(testSeq, id);
@@ -532,17 +576,21 @@ export default function ProviderConfigList({
     const about = row && aboutOf(row);
     if (!quiet) setTestStatus((prev) => ({ ...prev, [id]: { state: 'testing', about } }));
     let found: TestStatusMap[number];
+    let stored = false;
     try {
       const result: TestLlmResult = await testProviderConfig(id);
+      stored = true;
       if (!alive.current) return changeList((now) => now);         // the server has the verdict; the list is read again
-      if (result.ok && quiet) return;
       found = result.ok ? { state: 'ok', latency: result.latency_ms, at: nowUtc() }
         : { state: 'failed', error: result.error ?? 'Test failed', at: nowUtc() };
     } catch (err) {
       if (quiet) return;                               // our own server: nothing learned about the key
       found = { state: 'failed', error: err instanceof Error ? err.message : 'Test failed', at: nowUtc() };
     }
-    if (current()) setTestStatus((prev) => ({ ...prev, [id]: { ...found, about } }));
+    if (!current()) return;
+    if (!quiet || found.state === 'failed') setTestStatus((prev) => ({ ...prev, [id]: { ...found, about } }));
+    if (stored) changeRow(id, (c) => (aboutOf(c) !== about ? c : {
+      ...c, last_health: found.state, last_health_at: found.at ?? null, last_health_detail: found.error ?? null }));
   };
 
   // --- Draft (add-new) flow ---
@@ -757,6 +805,9 @@ export default function ProviderConfigList({
   const primaryConfig = providerConfigs.find((config) => config.is_primary);
   const primaryFailed = primaryConfig && statusFor(primaryConfig).status === 'failed';
 
+  if (waiting) {
+    return <p role="status" data-testid="provider-waits" className="key-line address-checking">{t('modelKeys.saving')}</p>;
+  }
   return (
     <div>
       {primaryFailed && (

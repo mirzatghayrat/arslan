@@ -123,7 +123,11 @@ export default function KeyField(p: KeyFieldProps) {
           if (e.key === 'Enter' && p.typed.trim()) { e.preventDefault(); commit(p.typed); }
           if (e.key === 'Escape' && p.onCancel) { e.preventDefault(); e.stopPropagation(); cancel(); }
         }}
-        onBlur={() => { if (p.typed.trim()) commit(p.typed); else cancel(); }}
+        onBlur={(e) => {
+          // Only the window was left, to copy the key somewhere: some browsers say so here too. The field stays as it is.
+          if (!document.hasFocus() && document.activeElement === e.currentTarget) return;
+          if (p.typed.trim()) commit(p.typed); else cancel();
+        }}
       />
       {p.onCancel && (
         // Keeps the focus in the field: leaving it would check what was typed.

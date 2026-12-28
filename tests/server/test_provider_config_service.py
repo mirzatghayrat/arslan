@@ -72,6 +72,45 @@ async def test_update_skips_masked_key_echo(db):
     assert await svc.get_decrypted_key(db, a["id"]) == "sk-aaaa1111bbbb"
 
 
+@pytest.mark.parametrize("sent", ["sk-...WXYZ", " sk-...WXYZ\n", "***"])
+async def test_a_masked_key_that_is_not_the_rows_own_changes_nothing(db, sent):
+    """Copied from a provider's own list. Skipped in silence, the old key would stand beside the address sent with it."""
+    a = await svc.add_config(db, label="A", provider="deepseek", model="deepseek-chat",
+                             base_url="https://old.example/v1", api_key="sk-aaaa1111bbbb")
+    before = (await svc.list_configs(db))[0]
+    with pytest.raises(ValueError):
+        await svc.update_config(db, a["id"], label="B", model="other", base_url="https://new.example/v1", api_key=sent)
+    db.expire_all()
+    assert (await svc.list_configs(db))[0] == before
+    assert await svc.get_decrypted_key(db, a["id"]) == "sk-aaaa1111bbbb"
+
+
+async def test_a_masked_key_is_refused_for_a_row_without_a_key_and_for_a_new_model(db):
+    a = await svc.add_config(db, label="A", provider="ollama", model="llama3.3", base_url="", api_key="")
+    with pytest.raises(ValueError):
+        await svc.update_config(db, a["id"], api_key="sk-...WXYZ")
+    with pytest.raises(ValueError):
+        await svc.add_config(db, label="B", provider="deepseek", model="deepseek-chat", base_url="", api_key="sk-...WXYZ")
+    assert [r["key_status"] for r in await svc.list_configs(db)] == ["unset"]
+
+
+async def test_a_key_that_can_no_longer_be_read_stays_as_it_is(db):
+    """Encrypted under another secret. The page is given no mask for it, sends that back, and saves the rest; a mask from
+    anywhere else is not a new key, and changes nothing."""
+    from server.db.models import ProviderConfig
+    row = ProviderConfig(label="C", provider="deepseek", model="m", api_key="gAAAAAB-not-valid-under-this-secret", is_primary=True)
+    db.add(row)
+    await db.commit()
+    shown = (await svc.list_configs(db))[0]
+    after = await svc.update_config(db, row.id, label="D", model="other", api_key=shown["api_key"])
+    assert (after["label"], after["model"], after["key_status"]) == ("D", "other", "undecryptable")
+    for mask in ("sk-...WXYZ", "***"):
+        with pytest.raises(ValueError):
+            await svc.update_config(db, row.id, model="third", api_key=mask)
+    await db.refresh(row)
+    assert (row.model, row.api_key) == ("other", "gAAAAAB-not-valid-under-this-secret")
+
+
 @pytest.mark.parametrize("sent", [" {masked}", "{masked} ", "   ", "\t\n"])
 async def test_update_strips_before_it_decides_the_key_changed(db, sent):
     """A masked value with stray space must not store the mask, and a blank one must not wipe the key."""
