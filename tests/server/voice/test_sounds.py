@@ -16,17 +16,13 @@ EN = {
     "move": "mˈuv", "handle": "hˈændᵊl", "phone": "fˈOn", "storage": "stˈɔɹɪʤ", "is": "ɪz", "ready": "ɹˈɛdi", "to": "tu",
     "three": "θɹˈi", "thirty": "θˈɜɹTi", "fifteen": "fˌɪftˈin", "p": "pˈi", "r": "ˈɑɹ", "follow": "fˈɑlO", "up": "ˈʌp",
     "example": "ɪɡzˈæmpᵊl", "dot": "dˈɑt", "com": "kˈɑm", "hour": "ˈWəɹ", "percent": "pəɹsˈɛnt", "five": "fˈIv"}
-ZH = {
-    "会": "ㄏㄨㄟ4", "会议": "ㄏㄨㄟ4ㄧ4", "改": "ㄍㄞ3", "到": "ㄉㄠ4", "下": "ㄒㄧㄚ4", "午": "ㄨ3", "阿": "ㄚ1", "斯": "ㄙㄭ1",
-    "兰": "ㄌㄢ2", "好": "ㄏㄠ3", "三": "ㄙㄢ1", "十": "ㄕ十2", "点": "ㄉ言3", "分": "ㄈㄣ1", "五": "ㄨ3", "了": "ㄌㄜ5", "坏": "❓"}
 
 
 @pytest.fixture
 def said(tmp_path: Path):
-    signs = sorted({c for entry in [*EN.values(), *ZH.values()] for c in entry if c != "❓"} | set(" ,.!?;:—…\"()sztdᵻɪŋɾləðɐˈɹɑn"))
+    signs = sorted({c for entry in EN.values() for c in entry} | set(" ,.!?;:—…\"()sztdᵻɪŋɾləðɐˈɹɑn"))
     (tmp_path / "tokens.txt").write_text("".join(f"{c} {i}\n" for i, c in enumerate(signs, 1)), encoding="utf-8")
-    for name, table in (("lexicon-us-en.txt", EN), ("lexicon-zh.txt", ZH)):
-        (tmp_path / name).write_text("".join(f"{w} {' '.join(p)}\n" for w, p in table.items()), encoding="utf-8")
+    (tmp_path / "lexicon-us-en.txt").write_text("".join(f"{w} {' '.join(p)}\n" for w, p in EN.items()), encoding="utf-8")
     pack, back = Sounds(tmp_path), dict(enumerate(signs, 1))
 
     def say(text: str) -> str | None:
@@ -53,34 +49,13 @@ def said(tmp_path: Path):
     ("It is 5°C, or -2°.", "It is five degrees, or minus two degrees."),
     ("At 25:99 it breaks.", "At 25:99 it breaks."),
 ])
-def test_figures_are_written_out_in_english(text, should):
-    assert words(text) == should
-
-
-@pytest.mark.parametrize("text, should", [
-    ("会议改到3:30。", "会议改到三点三十分."),
-    ("会议改到03:30。", "会议改到三点三十分."),
-    ("会议改到15:30。", "会议改到十五点三十分."),
-    ("会议改到 9:05，不是 9:00。", "会议改到 九点零五分,不是 九点."),
-    ("定在2026-12-27。", "定在二零二六年十二月二十七日."),
-    ("2026年2月2日，第2次。", "二零二六年二月二日,第二次."),
-    ("还有2个，2点前弄完，共12个。", "还有两个,两点前弄完,共十二个."),
-    ("一共 10,250 元，$5.99 一个。", "一共 一万零二百五十 元,五点九九美元 一个."),
-    ("快了3.5%。", "快了百分之三点五."),
-    ("等3-5天。", "等三到五天."),
-    ("版本0.1.69。", "版本零点一点六九."),
-    ("电话是5550142077。", "电话是五五五零一四二零七七."),
-    ("现在零下，-2°C。", "现在零下,零下二度."),
-    ("二〇二六年。", "二零二六年."),
-    ("有100005个。", "有十万零五个."),
-])
-def test_figures_are_written_out_in_chinese(text, should):
+def test_figures_are_written_out(text, should):
     assert words(text) == should
 
 
 def test_no_figure_is_left_in_what_is_said():
-    for text in ("At 7:45 on 2026-01-03, 12 of 1,000,000 cost $3 or 4.25%.", "7:45，12个，1,000,000，$3，4.25%，2026-01-03。"):
-        assert not any(c.isdigit() for c in words(text)), words(text)
+    text = "At 7:45 on 2026-01-03, 12 of 1,000,000 cost $3 or 4.25%."
+    assert not any(c.isdigit() for c in words(text)), words(text)
 
 
 def test_an_ending_takes_the_sound_the_word_before_it_asks_for(said):
@@ -100,8 +75,13 @@ def test_the_small_words_are_said_as_in_a_sentence_and_not_as_letters(said):
 
 def test_a_word_with_no_sound_leaves_the_whole_sentence_unsaid(said):
     """The engine would skip it, and he would hear a sentence with a hole."""
-    for text in ("The photos take Zorblax minutes", "ten kilophotos", "会议改到Zorblax", "会议改到ф", "take 25:99", "take 16:9", "坏了",
+    for text in ("The photos take Zorblax minutes", "ten kilophotos", "take ф", "take 25:99", "take 16:9",
                  "take 1/2", "ten = ten", "photo@example", "take #five"):
+        assert said(text) is None, text
+
+
+def test_a_sentence_in_another_language_is_on_the_screen(said):
+    for text in ("会议改到三点。", "改email到会", "The photo is 好。", "写真は三枚です。", "사진", "Фото"):
         assert said(text) is None, text
 
 
@@ -111,20 +91,13 @@ def test_letters_and_parts_that_are_written_apart_are_said_apart(said):
     assert said("pr is ready") is None                              # small letters: nobody knows that they are letters
 
 
-def test_his_name_is_said_in_both_languages(said):
+def test_his_name_is_said(said):
     assert said("Arslan is ready.") == "ˈɑɹslɑn ɪz ɹˈɛdi."
     assert said("Arslan’s photo") == "ˈɑɹslɑnz fˈOTO"
-    assert said("Arslan好了。") == said("阿斯兰好了。") == "ㄚ1ㄙㄭ1ㄌㄢ2ㄏㄠ3ㄌㄜ5."
-
-
-def test_chinese_takes_the_longest_entry_and_english_stands_in_it_by_itself(said):
-    assert said("会议改到 03:30。") == "ㄏㄨㄟ4ㄧ4ㄍㄞ3ㄉㄠ4ㄙㄢ1ㄉ言3ㄙㄢ1ㄕ十2ㄈㄣ1."
-    assert said("改email到会") == "ㄍㄞ3 ˈimˌAl ㄉㄠ4ㄏㄨㄟ4"
 
 
 def test_marks_without_a_sound_cost_nothing(said):
-    assert said("《会议》“改”到【下午】！") == 'ㄏㄨㄟ4ㄧ4"ㄍㄞ3"ㄉㄠ4ㄒㄧㄚ4ㄨ3!'
-    assert said("photos、ten") == "fˈOTOz, tˈɛn"
+    assert said("[The photos] take {ten}!") == "ðə fˈOTOz tˈAk tˈɛn!"
     assert said("…") is None                                        # nothing in it to say
 
 
@@ -147,5 +120,4 @@ def test_a_figure_nobody_would_read_out_is_on_the_screen_and_takes_no_time(said,
 
 def test_every_id_is_one_the_voice_has(said):
     known = set(said.pack.signs.values())
-    for text in ("The photos take ten minutes, 3:30!", "会议改到 03:30。"):
-        assert {i for part in said.pack.ids(text) for i in part} <= known
+    assert {i for part in said.pack.ids("The photos take ten minutes, 3:30!") for i in part} <= known

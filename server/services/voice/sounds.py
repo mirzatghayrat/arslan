@@ -1,5 +1,5 @@
-"""From a sentence to the sounds that the voice on this Mac is given: the one place where figures, times and dates become
-words, and words become sounds.
+"""From an English sentence to the sounds that the voice on this Mac is given: the one place where figures, times and dates
+become words, and words become sounds.
 
 The sounds of a word are the publisher's own, from the lists that come with the voice. What has no entry there is written
 out, by rule only: an ending on a word that has one, capitals as letters, words joined by a hyphen or a dot apart. For
@@ -15,8 +15,8 @@ from pathlib import Path
 
 #: As many as the voice takes in one go.
 LONGEST = 500
-#: The name, which no list has. In a Chinese sentence it is said as its three characters, since that is how it is understood.
-_NAME, _NAME_ZH = tuple("ˈɑɹslɑn"), "阿斯兰"
+#: The name, which no list has.
+_NAME = tuple("ˈɑɹslɑn")
 
 # ── figures ──────────────────────────────────────────────────────────────────
 
@@ -26,8 +26,7 @@ _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 _NTH = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth", "nine": "ninth",
         "twelve": "twelfth"}
 _MONTHS = "January February March April May June July August September October November December".split()
-_ZH = "零一二三四五六七八九"              # lang-check: allow (the figures as they are said)
-_MONEY = {"$": ("dollar", "美元"), "€": ("euro", "欧元"), "£": ("pound", "英镑"), "¥": ("yuan", "元")}
+_MONEY = {"$": "dollar", "€": "euro", "£": "pound", "¥": "yuan"}
 
 _DATE = re.compile(r"(?<![\d-])(\d{4})-(\d\d?)-(\d\d?)(?![\d-])")
 _CLOCK = re.compile(r"(?<![\d:.])(\d\d?):([0-5]\d)(?![\d:])(\s*[AaPp]\.?[Mm]\b)?")
@@ -37,8 +36,6 @@ _FIGURE = re.compile(r"(?<!\d:)(?<!\d:\d)(?P<minus>(?<![\w.])-)?(?P<money>[$€�
 _RANGE = re.compile(r"(?<![\d.,-])([1-9]\d{0,3})\s*[-–]\s*([1-9]\d{0,3})(?![\d.,-])")
 #: So many figures one after the other are read out; more are on the screen.
 _READ_OUT = 40
-#: After a two that counts something, Chinese has another word; not after these, which name or measure a place in a row.
-_NAMED = "年月日号十百千万亿楼点"
 
 
 def _number(n: int) -> str:
@@ -59,42 +56,21 @@ def _year(n: int) -> str:
     return f"{_number(n // 100)} " + ("hundred" if not n % 100 else ("oh " if n % 100 < 10 else "") + _number(n % 100))
 
 
-def _number_zh(n: int) -> str:
-    for size, name in ((10**8, "亿"), (10**4, "万")):
-        if n >= size:
-            rest = n % size
-            return _number_zh(n // size) + name + (("零" if rest < size // 10 else "") + _number_zh(rest) if rest else "")
-    out, gap = "", False
-    for size, name in ((1000, "千"), (100, "百"), (10, "十"), (1, "")):
-        digit = n // size % 10
-        if digit:
-            out, gap = out + ("零" if gap else "") + ("" if n < 20 and size == 10 else _ZH[digit]) + name, False
-        else:
-            gap = bool(out)
-    return out or "零"
+def _one_by_one(digits: str) -> str:
+    return " ".join(_LOW[int(c)] for c in digits)
 
 
-def _one_by_one(digits: str, zh: bool) -> str:
-    return "".join(_ZH[int(c)] for c in digits) if zh else " ".join(_LOW[int(c)] for c in digits)
-
-
-def _date(m: re.Match, zh: bool) -> str:
+def _date(m: re.Match) -> str:
     year, month, day = m[1], int(m[2]), int(m[3])
     if not (1 <= month <= 12 and 1 <= day <= 31):
         return m[0]
-    if zh:
-        return f"{_one_by_one(year, True)}年{_number_zh(month)}月{_number_zh(day)}日"
     return f"{_MONTHS[month - 1]} {_nth(day)}, {_year(int(year))}"
 
 
-def _clock(m: re.Match, zh: bool) -> str:
+def _clock(m: re.Match) -> str:
     hour, minute, half = int(m[1]), int(m[2]), (m[3] or "").strip().replace(".", "").upper()
     if hour > 23:
         return m[0]
-    if zh:
-        said = "两点" if hour == 2 else _number_zh(hour) + "点"
-        return {"AM": "上午", "PM": "下午"}.get(half, "") + said + (
-            ("零" if minute < 10 else "") + _number_zh(minute) + "分" if minute else "")
     said = _number(hour)
     if minute:
         said += (" oh " if minute < 10 else " ") + _number(minute)
@@ -103,59 +79,47 @@ def _clock(m: re.Match, zh: bool) -> str:
     return f"{said} {half}".strip()
 
 
-def _figure(m: re.Match, zh: bool) -> str:
+def _figure(m: re.Match) -> str:
     whole, rest, tail = m["whole"], m["rest"], (m["tail"] or "").strip()
     if len(whole) + len(rest) > _READ_OUT:
         return m[0]
-    digits, n, after = whole.replace(",", ""), int(whole.replace(",", "")), m.string[m.end():]
+    digits, n = whole.replace(",", ""), int(whole.replace(",", ""))
     alone = not (rest or tail or m["money"] or m["minus"])
     one_by_one = len(digits) > 1 and digits[0] == "0" or "," not in whole and len(digits) > 6 or n >= 10**12
-    if zh:
-        said = _one_by_one(digits, True) if one_by_one or len(digits) == 4 and alone and after.lstrip()[:1] == "年" else _number_zh(n)
-        if n == 2 and alone and "\u3400" <= after.lstrip()[:1] <= "\u9fff" and m.string[:m.start()].rstrip()[-1:] != "第" and (
-                after.lstrip()[0] not in _NAMED or after.lstrip()[0] == "点"):
-            said = "两"
-    else:
-        if tail in ("st", "nd", "rd", "th"):
-            return _nth(n)
-        said = _one_by_one(digits, False) if one_by_one else _year(n) if alone and len(digits) == 4 and "," not in whole else _number(n)
+    if tail in ("st", "nd", "rd", "th"):
+        return _nth(n)
+    said = _one_by_one(digits) if one_by_one else _year(n) if alone and len(digits) == 4 and "," not in whole else _number(n)
     unit = _MONEY.get(m["money"] or "")
-    if unit and not zh and re.fullmatch(r"\.\d\d", rest):            # with cents, as one says a price
-        said, cents = f"{said} {unit[0]}" + ("" if n == 1 or m['money'] == "¥" else "s"), int(rest[1:])
+    if unit and re.fullmatch(r"\.\d\d", rest):            # with cents, as one says a price
+        said, cents = f"{said} {unit}" + ("" if n == 1 or m['money'] == "¥" else "s"), int(rest[1:])
         said += f" and {_number(cents)} " + ("fen" if m["money"] == "¥" else "pence" if m["money"] == "£" else "cents") if cents else ""
     else:
         for part in re.findall(r"\.(\d+)", rest):
-            said += ("点" if zh else " point ") + _one_by_one(part, zh)
+            said += " point " + _one_by_one(part)
         if unit:
-            said += unit[1] if zh else f" {unit[0]}" + ("" if n == 1 and not rest or m["money"] == "¥" else "s")
+            said += f" {unit}" + ("" if n == 1 and not rest or m["money"] == "¥" else "s")
     if tail == "%":
-        said = "百分之" + said if zh else said + " percent"
+        said += " percent"
     elif tail:
-        said += "度" if zh else " degree" + ("" if n == 1 and not rest else "s")
-    minus = ("零下" if tail.startswith("°") else "负") if zh else "minus "
-    return (minus if m["minus"] else "") + said
+        said += " degree" + ("" if n == 1 and not rest else "s")
+    return ("minus " if m["minus"] else "") + said
 
 
 def words(text: str) -> str:
-    """The sentence with its figures in words, in its own language, and with one kind of each mark."""
-    zh = _chinese(text)
-    text = unicodedata.normalize("NFKC", text.replace("…", "\0")).replace("\0", "…").replace("’", "'").replace("。", ".").replace("〇", "零")
-    text = _DATE.sub(lambda m: _apart(m, _date(m, zh), zh), text)
-    text = _CLOCK.sub(lambda m: _apart(m, _clock(m, zh), zh), text)
-    text = _RANGE.sub(lambda m: f"{m[1]}到{m[2]}" if zh else f"{m[1]} to {m[2]}", text)
-    return _FIGURE.sub(lambda m: _apart(m, _figure(m, zh), zh), text)
+    """The sentence with its figures in words, and with one kind of each mark."""
+    text = unicodedata.normalize("NFKC", text.replace("…", "\0")).replace("\0", "…").replace("’", "'")
+    text = _DATE.sub(lambda m: _apart(m, _date(m)), text)
+    text = _CLOCK.sub(lambda m: _apart(m, _clock(m)), text)
+    text = _RANGE.sub(lambda m: f"{m[1]} to {m[2]}", text)
+    return _FIGURE.sub(lambda m: _apart(m, _figure(m)), text)
 
 
-def _apart(m: re.Match, said: str, zh: bool) -> str:
+def _apart(m: re.Match, said: str) -> str:
     """No figure grows together with the letters beside it: "8GB", "v2"."""
-    if said == m[0] or zh:
+    if said == m[0]:
         return said
     before, after = m.string[m.start() - 1:m.start()], m.string[m.end():m.end() + 1]
     return (" " if before.isalnum() else "") + said + (" " if after.isalnum() else "")
-
-
-def _chinese(text: str) -> bool:
-    return any("\u3400" <= c <= "\u9fff" for c in text)
 
 
 # ── the sounds of an English word that has no entry ──────────────────────────
@@ -214,26 +178,21 @@ def _stems(w: str) -> Iterator[tuple[str, Callable[[_Sounds], _Sounds]]]:
 
 # ── a sentence ───────────────────────────────────────────────────────────────
 
-_PIECE = re.compile(r"(?P<zh>[\u3400-\u9fff]+)|(?P<en>[A-Za-zÀ-ɏ]+(?:['-][A-Za-zÀ-ɏ]+)*(?:(?<=s)')?)|(?P<dot>(?<=[A-Za-z])\.(?=[A-Za-z]))"
+_PIECE = re.compile(r"(?P<en>[A-Za-zÀ-ɏ]+(?:['-][A-Za-zÀ-ɏ]+)*(?:(?<=s)')?)|(?P<dot>(?<=[A-Za-z])\.(?=[A-Za-z]))"
                     r"|(?P<space>\s+)|(?P<mark>.)", re.DOTALL)
-_MARKS = {"、": ",", "–": "—", "“": '"', "”": '"', "「": '"', "」": '"'}
+_MARKS = {"–": "—", "“": '"', "”": '"'}
 _STOPS = frozenset(",;:.!?…—")
 #: These say something, but not to the voice: without a word for them the sentence is on the screen.
 _MEANT = frozenset("/%#@&*\\")
 
 
 class Sounds:
-    """The lists of one pack. The English one is searched as it lies there: as a table it would take many times the memory."""
+    """The list of one pack. It is searched as it lies there: as a table it would take many times the memory."""
 
     def __init__(self, folder: Path):
         rows = (folder / "tokens.txt").read_text(encoding="utf-8").splitlines()
         self.signs = {row.rsplit(" ", 1)[0] or " ": int(row.rsplit(" ", 1)[1]) for row in rows if row.strip()}
         self._en = b"\n" + (folder / "lexicon-us-en.txt").read_bytes()
-        self._zh: dict[str, str] = {}
-        for row in (folder / "lexicon-zh.txt").read_text(encoding="utf-8").splitlines():
-            word, _, sounds = row.partition(" ")
-            self._zh.setdefault(word, sounds)
-        self._most = max(map(len, self._zh), default=1)
         self._entry = lru_cache(4096)(self._find)
 
     def _find(self, word: str) -> _Sounds | None:
@@ -262,33 +221,12 @@ class Sounds:
             return None if None in letters else letters
         return None
 
-    def _han(self, run: str) -> list[str] | None:
-        out, at = [], 0
-        while at < len(run):
-            size = next((n for n in range(min(self._most, len(run) - at), 0, -1) if run[at:at + n] in self._zh), 0)
-            if not size:
-                return None
-            out += self._zh[run[at:at + size]].split()
-            at += size
-        return out
-
     def _signs(self, text: str) -> list[str] | None:
         """Its sounds and marks in their order; None: something in it has no sound."""
-        zh = _chinese(text)
-        if zh:
-            text = re.sub(r"(?<![A-Za-z])arslan(?![A-Za-z'])", _NAME_ZH, text, flags=re.IGNORECASE)
-        said: list[tuple[str, list[_Sounds] | list[str]]] = []       # the kind of each piece, and its sounds
+        said: list[tuple[str, _Sounds | list[str]]] = []                   # the kind of each piece, and its sounds
         pieces = [(m.lastgroup, m.group()) for m in _PIECE.finditer(words(text))]
         for i, (kind, piece) in enumerate(pieces):
-            if kind == "zh":
-                found = self._han(piece)
-                if found is None:
-                    return None
-                said.append(("zh", found))
-            elif kind in ("en", "dot"):
-                if kind == "dot" and zh:
-                    said.append(("zh", self._han("点") or ["?"]))
-                    continue
+            if kind in ("en", "dot"):
                 found = self._word("dot" if kind == "dot" else piece)
                 if found is None:
                     return None

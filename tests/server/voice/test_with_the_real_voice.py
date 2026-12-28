@@ -22,8 +22,7 @@ def test_ordinary_english_sentences_have_a_sound(sounds):
     assert len([line for line in lines if sounds.ids(line) is None]) <= 1
 
 
-@pytest.mark.parametrize("lang", ["en", "zh"])
-def test_every_line_of_the_app_itself_has_a_sound(sounds, lang):
-    keys = [key for key in runtime_messages.MESSAGES[lang] if key.startswith("voice_")]
+def test_every_line_of_the_app_itself_has_a_sound(sounds):
+    keys = [key for key in runtime_messages.MESSAGES["en"] if key.startswith("voice_")]
     assert len(keys) >= 4
-    assert not [key for key in keys if sounds.ids(runtime_messages.render(key, lang, goal="the report" if lang == "en" else "报告")) is None]
+    assert not [key for key in keys if sounds.ids(runtime_messages.render(key, "en", goal="the report")) is None]
