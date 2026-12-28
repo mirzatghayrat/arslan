@@ -124,3 +124,13 @@ async def test_a_failed_write_does_not_quote_what_it_wrote(tmp_path):
     finally:
         await engine.dispose()
     assert "hidden@" not in str(failed.value)
+
+
+async def test_the_saved_models_list_does_not_quote_the_key(client, monkeypatch):
+    cid = await _row(client)
+
+    async def refused(*args, **kwargs):
+        raise RuntimeError(f"Illegal header value b'Bearer {KEY}'")
+    monkeypatch.setattr("server.services.model_catalog.fetch_models", refused)
+    answer = (await client.get(f"{ROWS}/{cid}/models?refresh=true")).json()
+    assert answer["error"] and KEY not in answer["error"]

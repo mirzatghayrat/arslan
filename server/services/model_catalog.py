@@ -351,7 +351,7 @@ async def get_models(db: AsyncSession, config_id: int, *, refresh: bool = False)
         models = await within(
             fetch_models(row.provider, base_url, api_key), timeout=TOTAL_BUDGET_S)
     except Exception as exc:  # noqa: BLE001 — degrade, never 500 the Settings page
-        err = str(exc) or type(exc).__name__  # str(TimeoutError()) is ""
+        err = await _preview_error(exc, api_key)
         if valid_cache is not None:
             return _from_cache(valid_cache, stale=True, error=err)
         return _static_fallback(row.provider, err)

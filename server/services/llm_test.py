@@ -80,13 +80,11 @@ async def test_connection(
         from server.orchestrator import llm_errors
 
         raw = key_text.without_key(str(exc), api_key)
-        category = llm_errors.classify(str(exc))
         cut_off = isinstance(exc, TimeoutError | httpx.TransportError) and not isinstance(exc, httpx.UnsupportedProtocol)
-        if category is None and cut_off:
-            category = "transport"   # these often have no text of their own
+        category = "transport" if cut_off else llm_errors.classify(str(exc))   # a proxy's words are not the provider's
         # "The key is wrong" needs the provider's own status: a proxy's page or a server's fault can say "unauthorized".
         if category == "auth" and not (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403)):
-            category = "transport" if cut_off else None
+            category = None
         if category:
             return failed(llm_errors.in_words(category, locale, raw), category)
         return failed(raw or provider_error_messages.render("connection_failed", locale), None)

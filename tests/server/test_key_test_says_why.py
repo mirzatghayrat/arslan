@@ -46,6 +46,8 @@ async def _test(monkeypatch, exc, key="synthetic-key"):
     (_answers(400, _error("messages.402.content: too long, tools.401.custom")), None),
     # The proxy refused, not the provider: the key was never looked at.
     (httpx.ProxyError("407 Proxy Authentication Required"), "transport"),
+    (httpx.ProxyError("402 Payment Required"), "transport"),
+    (httpx.ProxyError("429 Too Many Requests"), "transport"),
     (RuntimeError("authentication failed somewhere"), None),
     (httpx.UnsupportedProtocol("Request URL is missing an 'http://' or 'https://' protocol."), None),
 ])
@@ -87,8 +89,13 @@ KEY = "synthetic/key+0123456789&abcdefghij"
 async def test_a_key_that_comes_back_cut_or_escaped_is_not_shown(execution_db, monkeypatch, echo, said, code):
     answer = await _test(monkeypatch, _answers(400, _error(said % echo)), key=KEY)
     assert answer["code"] == code and answer["error"]
-    shown = key_text._undone(answer["error"])
-    assert not any(KEY[i:i + 12] in shown for i in range(len(KEY) - 11))
+    for shown in (answer["error"], key_text._undone(answer["error"])):
+        assert not any(KEY[i:i + 12] in shown for i in range(len(KEY) - 11))
+
+
+def test_a_key_that_looks_escaped_itself_is_found_too():
+    looks_escaped = "made%2Fup%2Bmade%2Fup%2Bmade%2Fup"
+    assert key_text.without_key(f"Refused: {looks_escaped[:-4]}", looks_escaped) == ""
 
 
 async def test_a_provider_that_shows_the_start_of_a_key_keeps_its_words(execution_db, monkeypatch):
@@ -124,6 +131,6 @@ async def test_both_routes_hand_the_code_on(client, monkeypatch):
     made = await client.post("/api/v1/settings/provider-configs", json={
         "label": "Fixture", "provider": "anthropic", "model": "fixture", "base_url": "", "api_key": "synthetic-key-0000"})
     saved = await client.post(f"/api/v1/settings/provider-configs/{made.json()['id']}/test")
-    typed = await client.post("/api/v1/settings/test-llm", json={
-        "provider": "anthropic", "model": "fixture", "base_url": "", "api_key": "synthetic-key-0000"})
+    typed = await client.post("/api/v1/settings/test-llm", json={       # a blank at the end goes, as when it is saved
+        "provider": "anthropic", "model": "fixture", "base_url": "", "api_key": "synthetic-key-0000 "})
     assert saved.json()["code"] == typed.json()["code"] == "spend_limit"

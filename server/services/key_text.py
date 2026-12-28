@@ -12,7 +12,7 @@ _PIECE = 12
 
 def _undone(text: str) -> str:
     """`text` as a reader would undo it: JSON's, percent and HTML escapes, and the characters nobody sees."""
-    text = re.sub(r"\\+u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), text).replace("\\", "")
+    text = re.sub(r"(?<!\\)\\+u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), text).replace("\\", "")
     return "".join(c for c in html.unescape(unquote(text)) if unicodedata.category(c) != "Cf")
 
 
@@ -24,8 +24,8 @@ def without_key(text: str, api_key: str) -> str:
         return text
     for form in (repr(api_key.encode("utf-8", "replace"))[2:-1], repr(api_key)[1:-1], api_key):
         text = text.replace(form, "[redacted]")
-    run, left = min(_PIECE, len(api_key)), _undone(text)
-    return "" if any(api_key[i:i + run] in left for i in range(len(api_key) - run + 1)) else text
+    run, views = min(_PIECE, len(api_key)), (text, _undone(text))     # a key can hold what looks like an escape
+    return "" if any(api_key[i:i + run] in view for i in range(len(api_key) - run + 1) for view in views) else text
 
 
 def sendable(api_key: str) -> bool:

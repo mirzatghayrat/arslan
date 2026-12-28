@@ -391,7 +391,7 @@ async def test_llm_raw(body: TestLLMIn) -> TestLLMOut:
         provider=body.provider,
         model=body.model,
         base_url=body.base_url,
-        api_key=body.api_key,
+        api_key=body.api_key.strip(),
     )
     return TestLLMOut(**result)
 
