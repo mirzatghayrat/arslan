@@ -466,7 +466,7 @@
     "callVoiceDesc": "用这台 Mac 自带的声音，Arslan 说的话不会离开 Mac。用 Google 的声音，Arslan 念出来的每句话都会用你自己的 Gemini key 发给 Google，里面可能有对话、文件和项目资料里的内容，就算回答来自这台 Mac 上的模型也一样。Arslan 认得出的密码和 key 不会发。你自己的声音不会发给 Google。",
     "callVoiceTerms": "key 所在的项目开通了付费，Google 说不会拿这些文字改进产品，只留 55 天用来查滥用。免费的 key，Google 可能会使用这些文字，也可能有人看到。Arslan 分不出你的 key 是哪一种。Arslan 会要求 Google 不保存请求；新项目另外还会记日志，要你在 Google AI Studio 的 Logs 页面关掉。",
     "callVoiceMac": "这台 Mac 自带的声音",
-    "callVoiceGoogle": "Google 的声音，用「{{label}}」这个 key",
+    "callVoiceGoogle": "Google 的声音（{{label}}）",
     "callVoiceUnknown": "现在查不到用的是哪个",
     "callVoiceNoKey": "想用 Google 的声音，先在“模型”里加一个你自己的 Gemini key。",
     "labelCallVoiceName": "Google 的哪个声音",

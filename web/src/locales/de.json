@@ -466,7 +466,7 @@
     "callVoiceDesc": "Mit der Stimme dieses Macs verlässt nichts, was Arslan sagt, den Mac. Mit Googles Stimme wird jeder Satz, den Arslan spricht, mit deinem eigenen Gemini-Schlüssel an Google gesendet. Die Sätze können Inhalte aus dem Gespräch, aus deinen Dateien und aus den Materialien eines Projekts enthalten, auch wenn die Antwort von einem Modell auf diesem Mac kommt. Passwörter und Schlüssel, die Arslan erkennt, werden ausgelassen. Deine eigene Stimme wird nicht an Google gesendet.",
     "callVoiceTerms": "Ist für das Projekt des Schlüssels die Abrechnung eingerichtet, verwendet Google den Text nach eigener Angabe nicht zur Verbesserung seiner Produkte und bewahrt ihn 55 Tage auf, um Missbrauch zu prüfen. Bei einem kostenlosen Schlüssel darf Google den Text verwenden, und Menschen können ihn lesen. Arslan kann nicht erkennen, welche Art dein Schlüssel ist. Arslan bittet Google, die Anfragen nicht zu speichern; ein neues Projekt führt außerdem ein Protokoll, bis du es auf der Seite „Logs“ in Google AI Studio abschaltest.",
     "callVoiceMac": "Die Stimme dieses Macs",
-    "callVoiceGoogle": "Googles Stimme, mit dem Schlüssel „{{label}}“",
+    "callVoiceGoogle": "Googles Stimme ({{label}})",
     "callVoiceUnknown": "Gerade nicht feststellbar",
     "callVoiceNoKey": "Um Googles Stimme zu nutzen, füge zuerst unter „Modelle“ deinen eigenen Gemini-Schlüssel hinzu.",
     "labelCallVoiceName": "Googles Stimme",
