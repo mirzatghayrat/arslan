@@ -794,6 +794,14 @@ async def test_a_sentence_keeps_it_fresh_and_a_request_that_broke_off_does_not(p
     assert len(at_google.opened) == 2
 
 
+async def test_the_log_says_when_the_better_hearing_is_gone(phone, caplog):
+    """He gets poorer text from there on, and nothing else shows it."""
+    phone.call.heard({"t": "state", "secondEar": True})
+    assert "second ear" not in caplog.text
+    phone.call.heard({"t": "state", "secondEar": False})
+    assert caplog.text.count("the second ear is gone") == 1
+
+
 @pytest.mark.parametrize("door", ["refused", "hangs", "broken"])
 async def test_when_it_fails_he_hears_and_reads_nothing_of_it_and_no_sentence_waits(phone, wdb, at_google, caplog, door):
     async def bad():

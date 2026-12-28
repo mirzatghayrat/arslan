@@ -322,6 +322,8 @@ class Call:
             self.close()
         elif kind == "waited":                                       # ms beyond the Mac's text, ms it took or None; numbers only
             self.waits.append([v if type(v) is int else None for v in (line.get("ms"), line.get("took"))])
+        elif kind == "state" and line.get("secondEar") is False:
+            logger.warning("voice: the second ear is gone; the Mac's recogniser hears the rest of this call alone")
         elif kind == "speaking" and (n, s) in self.numbered:
             self.reached = max(self.reached, n)
             self.free, self.freed = max(self.free, self.numbered[n, s].i + AHEAD), asyncio.get_running_loop().time()
