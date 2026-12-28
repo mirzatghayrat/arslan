@@ -306,6 +306,23 @@ async def test_after_a_stop_nothing_is_spoken_until_a_step_has_read_it(phone, by
     assert len(lines) == 2 and "一。" in lines[1] and "二。" not in lines[1]
 
 
+@pytest.mark.parametrize("whole", [False, True])
+async def test_a_stop_while_a_very_long_text_is_looked_at_takes_all_of_it(phone, whole):
+    """The text comes at once and is on its way through the gate; the stop comes meanwhile."""
+    phone.turn()
+    phone.text("One. ")
+    assert await phone.got() == [(1, 1, "One.")]
+    phone.text("The password is missing. " * 8000)
+    if whole:
+        phone.frame("stream_end")
+    phone.stopped(1, 1, 1)
+    assert [said for said in await phone.got() if said != "stop"] == []
+    await voice.caught_up(CHAT)
+    phone.turn(2)
+    phone.text("Then restart.")
+    assert [said[-1] for said in await phone.got()] == ["Then restart."]
+
+
 async def test_after_a_stop_the_next_turn_is_spoken_and_reads_what_he_heard(phone):
     phone.turn(1)
     phone.text("一。二。")

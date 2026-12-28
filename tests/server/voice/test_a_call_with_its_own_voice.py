@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
 from server.db.models import ConversationEvent
-from server.services import runtime_messages
+from server.services import runtime_messages, voice
 from server.services.voice import call as calls
 from server.services.voice import google, kokoro
 from server.services.voice.gate import ON_SCREEN, Gate
@@ -96,6 +96,18 @@ async def test_a_sentence_with_an_unknown_word_never_reaches_it_and_is_counted(p
     phone.call.close()
     numbers = await kept(wdb)
     assert "'not_said': 2" in numbers and "voice_" not in numbers and "Zorblax" not in numbers
+
+
+async def test_how_often_a_reply_was_longer_than_is_read_aloud_is_counted(phone, wdb):
+    for run in (1, 2, 3):                                       # the second one is of an ordinary length
+        phone.turn(run)
+        phone.text("This is ready. " * (20 if run == 2 else 400))
+        phone.frame("tool_call")
+        phone.text("That is all.")
+        phone.frame("stream_end")
+        await voice.caught_up(CHAT)
+    phone.call.close()
+    assert "'too_long': 2" in await kept(wdb)
 
 
 async def test_nothing_of_a_call_with_it_goes_to_google_not_even_when_he_picks_a_key_meanwhile(phone, wdb, at_google):  # noqa: F811

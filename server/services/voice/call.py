@@ -89,6 +89,7 @@ class Call:
         self.mouth, self.begun_in = mouth, lang
         self.change: _Said | None = None                             # the line that says so, once it is handed over
         self.changed = self.told_change = False                      # the system's voice speaks; he began to hear the line
+        self.too_long = 0                                            # stretches of the turns before that met the gate's ceiling
         self.not_said = 0                                            # sentences left out because it has no sound for a word
         self.gone = ""                                               # it failed for good: "fell" or "slow"
         self.out: asyncio.Queue = asyncio.Queue()                    # commands for the helper; None: the call is over
@@ -141,7 +142,8 @@ class Call:
         self.out.put_nowait(None)
         if _call is self:
             _call = None
-        kept = {k: v for k, v in (("second_ear", self.waits), ("not_said", self.not_said), (f"voice_{self.gone}", self.gone and 1)) if v}
+        kept = {k: v for k, v in (("second_ear", self.waits), ("not_said", self.not_said),
+                                 ("too_long", self.too_long + self.gate.met), (f"voice_{self.gone}", self.gone and 1)) if v}
         if kept:                                                     # with the conversation, and gone with it; numbers only
             kept = asyncio.create_task(recap_service.log_event(self.conversation_id, "call", kept, ""))
             _keeping.add(kept)
@@ -199,6 +201,7 @@ class Call:
         if run == self.run:
             return
         self._end()
+        self.too_long += self.gate.met
         self.run, self.gate, self.written, self.hold = run, self._gate(), set(), False
         self.failed = self.failed and self.mouth is not None         # Google is tried again
         self.line_turns += 1
