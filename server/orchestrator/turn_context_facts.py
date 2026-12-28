@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 _REASONS = {
     "payment": "the model provider reported no credit left",
     "key_limit": "the API key reached its usage limit",
+    "spend_limit": "a spending limit set at the model provider was reached",
     "auth": "the model provider rejected the API key",
     "rate": "the model provider was limiting requests",
     "region": "the model is not available in the user's region",

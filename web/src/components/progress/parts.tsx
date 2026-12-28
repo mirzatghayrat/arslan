@@ -27,7 +27,7 @@ export function StateMark({ state, size = 12 }: { state: ProgressState; size?: n
 }
 
 const LIMITS = ["wall_seconds", "tokens", "tool_calls", "model_requests", "artifact_bytes"];
-const PROVIDER = ["rate", "payment", "auth", "key_limit", "region", "context", "transport"];
+const PROVIDER = ["rate", "payment", "auth", "key_limit", "spend_limit", "region", "context", "transport"];
 
 /** Why it stopped or failed, in a few words. A detail this page has no words for falls back to its kind; it is never shown as a code. */
 export function reasonWords(row: Pick<ProgressRow, "state" | "reason">, w: Words): string | null {

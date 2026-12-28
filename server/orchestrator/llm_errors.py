@@ -24,9 +24,13 @@ _KEY_LIMIT = re.compile(
     # therefore unreachable for the 403 one — a written answer that could never
     # be shown. Measured against a real key on 2026-08-24.
     r"openrouter_key_limit|api key's usage limit|key limit exceeded", re.I)
+# A spending limit the user set on the workspace or the organization, or the tier's own: not an empty account and not a
+# bad key. Anthropic answers its message API with a plain 400 for the first two and 429 for the third.
+SPEND_LIMIT = re.compile(r"reached your specified (?:\w+ )?API usage limits?|\benforced_spend_limit_reached\b", re.I)
 # OpenAI says an account is out of credit with HTTP 429 and the code `insufficient_quota`: checked before the
 # rate limit, which the same 429 would otherwise read as ("wait and retry" for an empty account).
-_PAYMENT = re.compile(r"402|payment required|insufficient (credits|balance|funds)|\binsufficient_quota\b", re.I)
+# A status is a number of its own: a request id, a count or a field's path in the body can hold the same three digits.
+_PAYMENT = re.compile(r"(?<![\w.])402(?!\w|\.\w)|payment required|insufficient (credits|balance|funds)|\binsufficient_quota\b", re.I)
 # A model the account may not use FROM HERE. Not a key fault and not a money
 # fault, and it is the one that looks most like both: same 403, same wall of
 # JSON, and the remedy (change model, or change where the traffic leaves from)
@@ -34,7 +38,7 @@ _PAYMENT = re.compile(r"402|payment required|insufficient (credits|balance|funds
 _REGION = re.compile(
     r"not available in your region|unsupported[_ ]country|region[_ ]not[_ ]supported"
     r"|country[,.]? region[,.]? or territory", re.I)
-_AUTH = re.compile(r"401|unauthorized|invalid[_ ]api[_ ]key|authentication", re.I)
+_AUTH = re.compile(r"(?<![\w.])401(?!\w|\.\w)|unauthorized|invalid[_ ]api[_ ]key|authentication", re.I)
 # v0.1.66 (#1120 audit): what the API reference documents. A 403 `permission_error` (and the `forbidden` Exec's bench
 # saw) is the account's or workspace's policy, the network's region, or an identity verification; a 404
 # `not_found_error` naming a model is a model this account can't use. Said with the model's name where the call is
@@ -85,7 +89,7 @@ def _provider_said(raw: str, exc: BaseException | None = None) -> str:
     kept = (" " if unicodedata.category(ch) == "Cc" else ch for ch in str(text) if unicodedata.category(ch) != "Cf")
     text = " ".join("".join(kept).split())
     return text if len(text) <= SAID_CAP else text[:SAID_CAP].rstrip() + "…"
-_RATE = re.compile(r"429|too many requests|rate.?limit", re.I)
+_RATE = re.compile(r"(?<![\w.])429(?!\w|\.\w)|too many requests|rate.?limit", re.I)
 _CONTEXT = re.compile(r"context[_ ]length|maximum context", re.I)
 # Connection failures, including interruptions after sending. These errors do
 # not establish whether the provider processed the request.
@@ -119,6 +123,9 @@ def classify(raw_error: str) -> str | None:
     if _KEY_LIMIT.search(raw):
         return "key_limit"
 
+    if SPEND_LIMIT.search(raw):
+        return "spend_limit"
+
     if _REGION.search(raw):
         return "region"
 
@@ -134,11 +141,18 @@ def classify(raw_error: str) -> str | None:
     return None
 
 
+def in_words(category: str, locale: str, raw: str, exc: BaseException | None = None) -> str:
+    """The category's sentence; for a spending limit also the provider's own, which has the day it opens again."""
+    from server.services import runtime_messages
+    from server.services.provider_error_messages import render
+    said = _provider_said(raw, exc) if category == "spend_limit" else ""
+    return render(category, locale) + (" " + runtime_messages.render("provider_said", locale, text=said) if said else "")
+
+
 def explain(raw_error: str, *, locale="zh") -> str | None:
     """Legacy synchronous default; production uses an explicit UI locale."""
-    from server.services.provider_error_messages import render
     category = classify(raw_error)
-    return render(category, locale) if category else None
+    return in_words(category, locale, raw_error) if category else None
 
 
 async def explain_current(raw_error: str, *, had_images=False) -> str | None:
@@ -188,7 +202,7 @@ async def error_frame(exc: Exception, *, code="LLM_ERROR", had_images=False) -> 
     else:
         category = classify(raw)
         if category:
-            messages = {locale: provider.render(category, locale) for locale in provider.MESSAGES}
+            messages = {locale: in_words(category, locale, raw, exc) for locale in provider.MESSAGES}
         elif (found := "model_access" if _ACCESS.search(raw) else "model_missing" if _MISSING.search(raw) else None):
             said = _provider_said(raw, exc)
             messages = {locale: (runtime_messages.render(f"{found}_named", locale, model=call["model"],
