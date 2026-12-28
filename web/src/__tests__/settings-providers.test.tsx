@@ -113,12 +113,9 @@ describe("ProviderConfigList", () => {
       />
     );
     // Primary row is selected by default → no set-primary button in the detail
-    expect(screen.queryByRole("button", { name: /btnSetPrimary/i })).toBeNull();
+    expect(screen.queryByTestId("provider-config-primary-0")).toBeNull();
     // Selecting the non-primary row reveals its "Set primary" control
     await user.click(screen.getByTestId("provider-card-row-1"));
-    // Set-primary moved behind the overflow: it is rare, and the row should be
-    // dominated by the one button anyone presses (Test).
-    await user.click(screen.getByTestId("provider-config-more-1"));
     expect(screen.getByTestId("provider-config-primary-1")).toBeInTheDocument();
   });
 
@@ -131,7 +128,7 @@ describe("ProviderConfigList", () => {
         onConfigsChange={onUpdate}
       />
     );
-    expect(screen.getByTitle("settings.primary")).toHaveTextContent("settings.primary");
+    expect(screen.getByTitle("settings.primary")).toHaveTextContent("modelKeys.main");
   });
 
   it("shows an Add model button", () => {
@@ -159,7 +156,6 @@ describe("ProviderConfigList", () => {
     );
     // Select the non-primary row, then click its detail "Set primary" button
     await user.click(screen.getByTestId("provider-card-row-1"));
-    await user.click(screen.getByTestId("provider-config-more-1"));
     fireEvent.click(screen.getByTestId("provider-config-primary-1"));
     // Wait a tick for async
     await new Promise((r) => setTimeout(r, 0));
@@ -190,72 +186,15 @@ describe("ProviderConfigList", () => {
   });
 });
 
-// ── Change 1: base_url is updated when a saved row's provider changes ─────────
+// ── The provider of a saved model is fixed ────────────────────────────────────
 
-describe("base_url update on provider change (Change 1)", () => {
-  it("switching a saved row's provider sends the new provider's base_url in the update patch", async () => {
-    const user = userEvent.setup();
-
-    // Use providers with distinct base_urls
-    const providersWithUrls: ProviderOption[] = [
-      {
-        key: "deepseek",
-        label: "DeepSeek",
-        base_url: "https://api.deepseek.com",
-        default_model: "deepseek-chat",
-        native: false,
-        models: ["deepseek-chat"],
-      },
-      {
-        key: "gemini",
-        label: "Gemini",
-        base_url: "",
-        default_model: "gemini-1.5-flash",
-        native: true,
-        models: ["gemini-1.5-flash"],
-      },
-    ];
-
-    const oneConfig: ProviderConfig[] = [
-      {
-        id: 10,
-        label: "X",
-        provider: "deepseek",
-        model: "deepseek-chat",
-        base_url: "https://api.deepseek.com",
-        api_key: "ds-key",
-        is_primary: true,
-      },
-    ];
-
-    mockUpdateProviderConfig.mockResolvedValue({});
-
-    render(
-      <ProviderConfigList
-        llmProviders={providersWithUrls}
-        providerConfigs={oneConfig}
-        onConfigsChange={vi.fn()}
-      />
-    );
-
-    // Open provider select for row 0 and switch to Gemini
-    const providerTrigger = document.getElementById("provider-config-provider-0") as HTMLButtonElement;
-    expect(providerTrigger).not.toBeNull();
-    await user.click(providerTrigger);
-
-    const geminiOption = screen.getAllByRole("option").find((o) =>
-      /gemini/i.test(o.textContent ?? ""),
-    );
-    expect(geminiOption).toBeTruthy();
-    await user.click(geminiOption!);
-
-    // The updateProviderConfig call should include base_url matching Gemini's base_url ("")
-    await waitFor(() => {
-      expect(mockUpdateProviderConfig).toHaveBeenCalledWith(
-        10,
-        expect.objectContaining({ base_url: "" }),
-      );
-    });
+describe("a saved model keeps its provider", () => {
+  // Another provider needs another key: changing it in place would have left the first one's key on the second.
+  it("has no provider field in the opened row", () => {
+    render(<ProviderConfigList llmProviders={providers} providerConfigs={configs} onConfigsChange={vi.fn()} />);
+    expect(screen.getByTestId("provider-config-model-0")).toBeInTheDocument();
+    expect(document.getElementById("provider-config-provider-0")).toBeNull();
+    expect(screen.queryByLabelText("Provider")).toBeNull();
   });
 });
 
@@ -364,67 +303,6 @@ describe("dynamic model list integration (Provider P2)", () => {
       // fetch-on-key-save doubles as key validation (refresh=true, new id=3)
       expect(mockFetchProviderModels).toHaveBeenCalledWith(3, true);
     });
-  });
-
-  it("switching a row's provider invalidates its cached dynamic model list (FIX A)", async () => {
-    const user = userEvent.setup();
-    mockFetchProviderModels.mockClear();
-    mockUpdateProviderConfig.mockClear();
-    // First fetch returns a deepseek-only dynamic list
-    mockFetchProviderModels.mockResolvedValueOnce({
-      models: [
-        { id: "dyn-deepseek-model", display_name: null, context_window: null, capabilities: [], source: "api" },
-      ],
-      fetched_at: "2026-07-12T00:00:00",
-      stale: false,
-      error: null,
-      source: "api",
-    });
-
-    // Stateful harness so provider switches actually re-render the row
-    function Harness() {
-      const [cfgs, setCfgs] = useState<ProviderConfig[]>([
-        { id: 1, label: "A", provider: "deepseek", model: "deepseek-chat", base_url: "", api_key: "k", is_primary: true },
-      ]);
-      return (
-        <ProviderConfigList
-          llmProviders={providers}
-          providerConfigs={cfgs}
-          onConfigsChange={setCfgs}
-        />
-      );
-    }
-    render(<Harness />);
-
-    // First focus loads the deepseek dynamic list
-    await user.click(screen.getByTestId("provider-config-model-0"));
-    await waitFor(() => {
-      const opts = screen.getAllByRole("option").map((o) => o.textContent ?? "");
-      expect(opts.some((t) => t.includes("dyn-deepseek-model"))).toBe(true);
-    });
-    expect(mockFetchProviderModels).toHaveBeenCalledTimes(1);
-
-    // Switch the row's provider to qwen
-    await user.click(document.getElementById("provider-config-provider-0") as HTMLButtonElement);
-    const qwenOpt = screen.getAllByRole("option").find((o) => /qwen/i.test(o.textContent ?? ""));
-    expect(qwenOpt).toBeTruthy();
-    await user.click(qwenOpt!);
-    await waitFor(() => {
-      expect(
-        (screen.getByTestId("provider-config-model-0") as HTMLInputElement).value,
-      ).toBe("qwen-max");
-    });
-
-    // Re-focus: the deepseek cache must be gone → refetch fires and the
-    // suggestions are the NEW provider's seed models
-    await user.click(screen.getByTestId("provider-config-model-0"));
-    await waitFor(() => {
-      expect(mockFetchProviderModels).toHaveBeenCalledTimes(2);
-    });
-    expect(mockFetchProviderModels).toHaveBeenLastCalledWith(1, false);
-    const opts = screen.getAllByRole("option").map((o) => o.textContent ?? "");
-    expect(opts.some((t) => t.includes("qwen-max"))).toBe(true);
-    expect(opts.some((t) => t.includes("dyn-deepseek-model"))).toBe(false);
   });
 
   it("custom draft save stays disabled until base_url is filled (P3)", async () => {
@@ -605,100 +483,6 @@ describe("dynamic model list integration (Provider P2)", () => {
     });
   });
 
-  it("switching a saved row to custom is local-pending with hint; base_url blur persists the full patch (FIX 2)", async () => {
-    const user = userEvent.setup();
-    mockUpdateProviderConfig.mockClear();
-    const providersWithCustom: ProviderOption[] = [
-      { key: "deepseek", label: "DeepSeek", base_url: "https://api.deepseek.com", default_model: "deepseek-chat", native: false, models: ["deepseek-chat"] },
-      { key: "custom", label: "OpenAI-compatible(自定义)", base_url: "", default_model: "", native: false, models: [] },
-    ];
-    function Harness() {
-      const [cfgs, setCfgs] = useState<ProviderConfig[]>([
-        { id: 21, label: "A", provider: "deepseek", model: "deepseek-chat", base_url: "https://api.deepseek.com", api_key: "k", is_primary: true },
-      ]);
-      return (
-        <ProviderConfigList
-          llmProviders={providersWithCustom}
-          providerConfigs={cfgs}
-          onConfigsChange={setCfgs}
-        />
-      );
-    }
-    render(<Harness />);
-
-    // Switch the row's provider to custom
-    await user.click(document.getElementById("provider-config-provider-0") as HTMLButtonElement);
-    const customOpt = screen.getAllByRole("option").find((o) => /自定义/.test(o.textContent ?? ""));
-    expect(customOpt).toBeTruthy();
-    await user.click(customOpt!);
-
-    // NOT silent: switch applied locally, required-base_url hint shows, NO PUT
-    // (a PUT with blank base_url would deterministically 422)
-    await waitFor(() => {
-      expect(screen.getByTestId("provider-config-custom-required-0")).toBeInTheDocument();
-    });
-    expect(mockUpdateProviderConfig).not.toHaveBeenCalled();
-
-    // Filling base_url and blurring persists provider+model+base_url in ONE PUT
-    const baseUrl0 = screen.getByTestId("provider-config-baseurl-0") as HTMLInputElement;
-    fireEvent.change(baseUrl0, { target: { value: "http://localhost:1234/v1" } });
-    fireEvent.blur(baseUrl0, { target: { value: "http://localhost:1234/v1" } });
-    await waitFor(() => {
-      expect(mockUpdateProviderConfig).toHaveBeenCalledTimes(1);
-    });
-    expect(mockUpdateProviderConfig).toHaveBeenCalledWith(21, {
-      provider: "custom",
-      model: "",
-      base_url: "http://localhost:1234/v1",
-    });
-  });
-
-  it("switch-to-custom + chip + natural blur produces exactly ONE full-patch PUT (FIX 2+3)", async () => {
-    const user = userEvent.setup();
-    mockUpdateProviderConfig.mockClear();
-    const providersWithCustom: ProviderOption[] = [
-      { key: "deepseek", label: "DeepSeek", base_url: "https://api.deepseek.com", default_model: "deepseek-chat", native: false, models: ["deepseek-chat"] },
-      { key: "custom", label: "OpenAI-compatible(自定义)", base_url: "", default_model: "", native: false, models: [] },
-    ];
-    function Harness() {
-      const [cfgs, setCfgs] = useState<ProviderConfig[]>([
-        { id: 22, label: "A", provider: "deepseek", model: "deepseek-chat", base_url: "https://api.deepseek.com", api_key: "k", is_primary: true },
-      ]);
-      return (
-        <ProviderConfigList
-          llmProviders={providersWithCustom}
-          providerConfigs={cfgs}
-          onConfigsChange={setCfgs}
-        />
-      );
-    }
-    render(<Harness />);
-
-    await user.click(document.getElementById("provider-config-provider-0") as HTMLButtonElement);
-    const customOpt = screen.getAllByRole("option").find((o) => /自定义/.test(o.textContent ?? ""));
-    await user.click(customOpt!);
-    await waitFor(() => {
-      expect(screen.getByTestId("provider-config-custom-required-0")).toBeInTheDocument();
-    });
-
-    // Chip fills the field — still NO PUT (fill-without-save)
-    await user.click(screen.getByRole("button", { name: "LM Studio" }));
-    const baseUrl0 = screen.getByTestId("provider-config-baseurl-0") as HTMLInputElement;
-    expect(baseUrl0.value).toBe("http://localhost:1234/v1");
-    expect(mockUpdateProviderConfig).not.toHaveBeenCalled();
-
-    // Natural blur → exactly ONE PUT carrying the COMPLETE pending patch
-    fireEvent.blur(baseUrl0, { target: { value: "http://localhost:1234/v1" } });
-    await waitFor(() => {
-      expect(mockUpdateProviderConfig).toHaveBeenCalledTimes(1);
-    });
-    expect(mockUpdateProviderConfig).toHaveBeenCalledWith(22, {
-      provider: "custom",
-      model: "",
-      base_url: "http://localhost:1234/v1",
-    });
-  });
-
   it("compat note + blank-base_url hint show for a custom row but NOT a non-custom row (P3)", async () => {
     const user = userEvent.setup();
     const customProviders: ProviderOption[] = [
@@ -750,36 +534,31 @@ describe("dynamic model list integration (Provider P2)", () => {
     expect(screen.queryByTestId("provider-config-custom-required-0")).toBeNull();
   });
 
-  it("switching a saved row's provider drops the old provider's verdict (FIX health-reset)", async () => {
-    const user = userEvent.setup();
+  it("changing a saved row's model drops the old verdict and checks the new one", async () => {
+    mockTestProviderConfig.mockClear();
+    let answer!: (v: unknown) => void;
+    mockTestProviderConfig.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    mockUpdateProviderConfig.mockClear();
     function Harness() {
       const [cfgs, setCfgs] = useState<ProviderConfig[]>([
         { ...configs[0], last_health: "ok", last_health_at: "2026-08-31T10:00:00" },
       ]);
-      return (
-        <ProviderConfigList
-          llmProviders={providers}
-          providerConfigs={cfgs}
-          onConfigsChange={setCfgs}
-        />
-      );
+      return <ProviderConfigList llmProviders={providers} providerConfigs={cfgs} onConfigsChange={setCfgs} />;
     }
     render(<Harness />);
     expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "ok");
 
-    // Switch the row's provider deepseek → qwen
-    await user.click(document.getElementById("provider-config-provider-0") as HTMLButtonElement);
-    const qwenOpt = screen.getAllByRole("option").find((o) => /qwen/i.test(o.textContent ?? ""));
-    expect(qwenOpt).toBeTruthy();
-    await user.click(qwenOpt!);
+    const model = screen.getByTestId("provider-config-model-0");
+    fireEvent.focus(model);
+    fireEvent.change(model, { target: { value: "deepseek-reasoner" } });
+    fireEvent.keyDown(model, { key: "Enter" });
 
-    // The stored "ok" was about DeepSeek. Keeping it would vouch for a provider
-    // nobody has called — the exact lie this whole surface exists to stop. The
-    // backend clears it in update_config; the optimistic row must agree, or the
-    // card shows green until something happens to refetch.
-    await waitFor(() =>
-      expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "untested"),
-    );
+    // The stored "ok" was about the other model. Keeping it would vouch for one nobody has called.
+    await waitFor(() => expect(mockUpdateProviderConfig).toHaveBeenCalledWith(1, { model: "deepseek-reasoner" }));
+    await waitFor(() => expect(mockTestProviderConfig).toHaveBeenCalledWith(1));
+    expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "testing");
+    answer({ ok: false, error: "no such model" });
+    await waitFor(() => expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "failed"));
   });
 
   it("a mid-session added config is TESTED for its new id (FIX mid-session-probe)", async () => {

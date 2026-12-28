@@ -1,0 +1,221 @@
+/** Settings › Models: a new key is checked before it replaces the saved one, and the page never shows a whole key. */
+import React, { useState } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key, i18n: { changeLanguage: vi.fn() } }),
+  initReactI18next: { type: "3rdParty", init: vi.fn() },
+}));
+vi.mock("../stores/authStore", () => ({ useAuthStore: { getState: () => ({ token: null }) } }));
+
+const testLlm = vi.fn();
+const testProviderConfig = vi.fn();
+const updateProviderConfig = vi.fn();
+const addProviderConfig = vi.fn();
+vi.mock("../api/client", () => ({
+  testLlm: (...a: unknown[]) => testLlm(...a),
+  testProviderConfig: (...a: unknown[]) => testProviderConfig(...a),
+  updateProviderConfig: (...a: unknown[]) => updateProviderConfig(...a),
+  addProviderConfig: (...a: unknown[]) => addProviderConfig(...a),
+  setPrimaryProviderConfig: vi.fn(),
+  deleteProviderConfig: vi.fn(),
+  previewProviderModels: vi.fn().mockResolvedValue({ models: [], fetched_at: null, stale: true, error: null, source: "static" }),
+  fetchProviderModels: vi.fn().mockResolvedValue({ models: [], fetched_at: null, stale: false, error: null, source: "static" }),
+}));
+
+import ProviderConfigList from "../components/ProviderConfigList";
+import { faultOf } from "../components/settings/KeyField";
+import type { ProviderConfig, ProviderOption } from "../api/client.types";
+
+const SECRET = "sk-made-up-0123456789-WXYZ";
+const providers: ProviderOption[] = [
+  { key: "deepseek", label: "DeepSeek", base_url: "", default_model: "deepseek-chat", native: false, models: ["deepseek-chat", "deepseek-reasoner"] },
+];
+const saved: ProviderConfig = {
+  id: 1, label: "A", provider: "deepseek", model: "deepseek-chat", base_url: "https://made-up.example/v1", api_key: "sk-...ABCD",
+  key_status: "set", is_primary: true, last_health: "ok", last_health_at: "2026-12-28T08:00:00",
+};
+
+function Page({ config = saved }: { config?: ProviderConfig }) {
+  const [configs, setConfigs] = useState([config]);
+  return <ProviderConfigList llmProviders={providers} providerConfigs={configs} onConfigsChange={setConfigs} />;
+}
+const paste = (el: Element, text: string) => fireEvent.paste(el, { clipboardData: { getData: () => text } });
+const replaceWith = (text: string) => {
+  fireEvent.click(screen.getByTestId("provider-config-key-0-replace"));
+  paste(screen.getByTestId("provider-config-key-0"), text);
+};
+const trial = () => screen.findByTestId("provider-config-trial-0");
+const failed = async () => { await waitFor(async () => expect(await trial()).toHaveAttribute("data-state", "failed")); return trial(); };
+
+beforeEach(() => {
+  testLlm.mockReset().mockResolvedValue({ ok: true, latency_ms: 1800 });
+  testProviderConfig.mockReset().mockResolvedValue({ ok: true, latency_ms: 900 });
+  updateProviderConfig.mockReset().mockResolvedValue({});
+  addProviderConfig.mockReset();
+});
+
+describe("replacing a saved key", () => {
+  it("checks a pasted key at once with the row's model and address, then saves it, then stores the verdict", async () => {
+    render(<Page />);
+    replaceWith(`  ${SECRET}\n`);
+    expect(screen.getByTestId("provider-config-trial-0")).toHaveAttribute("data-state", "checking");
+    expect(updateProviderConfig).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByText("modelKeys.newWorks")).toBeInTheDocument());
+    expect(testLlm).toHaveBeenCalledWith({ provider: "deepseek", model: "deepseek-chat", base_url: "https://made-up.example/v1", api_key: SECRET });
+    expect(updateProviderConfig).toHaveBeenCalledWith(1, { api_key: SECRET });
+    expect(testProviderConfig).toHaveBeenCalledWith(1);
+    expect(screen.getByTestId("provider-config-key-0-masked")).toHaveTextContent("WXYZ");
+    expect(document.body.innerHTML).not.toContain(SECRET);
+  });
+
+  it("keeps the saved key when the new one is refused, and says so in red", async () => {
+    testLlm.mockResolvedValue({ ok: false, error: "The key was refused.", code: "auth" });
+    render(<Page />);
+    replaceWith(SECRET);
+    const line = await failed();
+    expect(line).toHaveAttribute("data-fault", "key");
+    expect(line).toHaveTextContent("modelKeys.refused");
+    expect(line).toHaveTextContent("The key was refused.");
+    expect(document.querySelector(".key-field")).toHaveAttribute("data-look", "refused");
+    expect(updateProviderConfig).not.toHaveBeenCalled();
+    expect(document.body.innerHTML).not.toContain(SECRET);
+
+    fireEvent.click(screen.getByTestId("provider-config-trial-0-keep"));
+    expect(screen.queryByTestId("provider-config-trial-0")).toBeNull();
+    expect(screen.getByTestId("provider-config-key-0-masked")).toHaveTextContent("ABCD");
+    expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "ok");
+  });
+
+  it("saves a key that did not pass only when asked to", async () => {
+    testLlm.mockResolvedValue({ ok: false, error: "No balance.", code: "payment" });
+    render(<Page />);
+    replaceWith(SECRET);
+    const line = await failed();
+    expect(line).toHaveTextContent("modelKeys.notPassed");
+    expect(document.querySelector(".key-field")).toHaveAttribute("data-look", "rest");
+    fireEvent.click(screen.getByTestId("provider-config-trial-0-save"));
+    await waitFor(() => expect(updateProviderConfig).toHaveBeenCalledWith(1, { api_key: SECRET }));
+    await waitFor(() => expect(testProviderConfig).toHaveBeenCalledWith(1));
+  });
+
+  it("does not blame the key, nor offer to save it, when Arslan's own server does not answer", async () => {
+    testLlm.mockRejectedValue(new Error("Failed to fetch"));
+    render(<Page />);
+    replaceWith(SECRET);
+    const line = await failed();
+    expect(line).toHaveAttribute("data-fault", "server");
+    expect(line).toHaveTextContent("modelKeys.unreached");
+    expect(screen.queryByTestId("provider-config-trial-0-save")).toBeNull();
+    expect(updateProviderConfig).not.toHaveBeenCalled();
+  });
+
+  it("says a working key was not saved when saving fails, and saves it on the next try", async () => {
+    updateProviderConfig.mockRejectedValueOnce(new Error("500"));
+    render(<Page />);
+    replaceWith(SECRET);
+    expect(await failed()).toHaveTextContent("modelKeys.notSaved");
+    fireEvent.click(screen.getByTestId("provider-config-trial-0-retry"));
+    await waitFor(() => expect(screen.getByText("modelKeys.newWorks")).toBeInTheDocument());
+    expect(updateProviderConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it("a refused key does not outlive its row", async () => {
+    testLlm.mockResolvedValue({ ok: false, error: "no", code: "auth" });
+    render(<Page />);
+    replaceWith(SECRET);
+    await failed();
+    fireEvent.click(screen.getByTestId("provider-card-row-0"));
+    fireEvent.click(screen.getByTestId("provider-card-row-0"));
+    expect(screen.getByTestId("provider-config-key-0-masked")).toHaveTextContent("ABCD");
+    expect(screen.queryByTestId("provider-config-trial-0")).toBeNull();
+  });
+
+  it("a key being checked is still saved when its row is closed meanwhile", async () => {
+    let answer!: (v: unknown) => void;
+    testLlm.mockReturnValue(new Promise((r) => { answer = r; }));
+    render(<Page />);
+    replaceWith(SECRET);
+    fireEvent.click(screen.getByTestId("provider-card-row-0"));
+    await act(async () => { answer({ ok: true, latency_ms: 5 }); });
+    await waitFor(() => expect(updateProviderConfig).toHaveBeenCalledWith(1, { api_key: SECRET }));
+    expect(screen.getByTestId("provider-row-key-0")).toHaveTextContent("WXYZ");
+  });
+
+  it("asks again when the model was changed while the key was being checked", async () => {
+    let answer!: (v: unknown) => void;
+    testLlm.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    render(<Page />);
+    replaceWith(SECRET);
+    const model = screen.getByTestId("provider-config-model-0");
+    fireEvent.focus(model);
+    fireEvent.change(model, { target: { value: "deepseek-reasoner" } });
+    fireEvent.keyDown(model, { key: "Enter" });
+    await act(async () => { answer({ ok: false, error: "about the old model" }); });
+    await waitFor(() => expect(testLlm).toHaveBeenLastCalledWith(expect.objectContaining({ model: "deepseek-reasoner", api_key: SECRET })));
+    await waitFor(() => expect(updateProviderConfig).toHaveBeenCalledWith(1, { api_key: SECRET }));
+  });
+
+  it("Escape and Cancel give up what was typed without a check", () => {
+    render(<Page />);
+    for (const give of ["key", "button"]) {
+      fireEvent.click(screen.getByTestId("provider-config-key-0-replace"));
+      const input = screen.getByTestId("provider-config-key-0");
+      fireEvent.change(input, { target: { value: "sk-half" } });
+      if (give === "key") fireEvent.keyDown(input, { key: "Escape" });
+      else fireEvent.click(screen.getByTestId("provider-config-key-0-cancel"));
+      expect(screen.getByTestId("provider-config-key-0-masked")).toHaveTextContent("ABCD");
+    }
+    expect(testLlm).not.toHaveBeenCalled();
+  });
+});
+
+describe("a model without a key", () => {
+  it("says none is needed when it answers without one, and still takes one", () => {
+    render(<Page config={{ ...saved, api_key: "", key_status: "unset" }} />);
+    expect(screen.getByText("modelKeys.noKeyNeeded")).toBeInTheDocument();
+    expect(screen.queryByTestId("provider-config-key-0")).toBeNull();
+    fireEvent.click(screen.getByTestId("provider-config-add-key-0"));
+    expect(screen.getByTestId("provider-config-key-0")).toHaveFocus();
+  });
+
+  it("shows the empty field when it has never answered", () => {
+    render(<Page config={{ ...saved, api_key: "", key_status: "unset", last_health: null }} />);
+    expect(screen.getByTestId("provider-config-key-0")).toBeInTheDocument();
+  });
+});
+
+describe("adding a model", () => {
+  const open = () => {
+    render(<Page />);
+    fireEvent.click(screen.getByTestId("provider-add-model"));
+    fireEvent.click(screen.getByLabelText("Provider"));
+    fireEvent.pointerDown(screen.getAllByRole("option")[0]);
+  };
+
+  it("checks the pasted key before anything is added", async () => {
+    open();
+    paste(screen.getByTestId("provider-draft-key"), SECRET);
+    await waitFor(() => expect(screen.getByTestId("provider-draft-trial")).toHaveAttribute("data-state", "ok"));
+    expect(testLlm).toHaveBeenCalledWith({ provider: "deepseek", model: "deepseek-chat", base_url: undefined, api_key: SECRET });
+    expect(addProviderConfig).not.toHaveBeenCalled();
+    expect(document.body.innerHTML).not.toContain(SECRET);
+  });
+
+  it("names the button for what it does when the key did not pass", async () => {
+    testLlm.mockResolvedValue({ ok: false, error: "The key was refused.", code: "auth" });
+    open();
+    paste(screen.getByTestId("provider-draft-key"), SECRET);
+    await waitFor(() => expect(screen.getByTestId("provider-draft-confirm")).toHaveTextContent("modelKeys.addAnyway"));
+    expect(screen.getByTestId("provider-draft-trial")).toHaveTextContent("The key was refused.");
+  });
+});
+
+describe("faultOf", () => {
+  it("blames the key only for the two codes that mean it", () => {
+    expect(["auth", "key_unusable"].map(faultOf)).toEqual(["key", "key"]);
+    expect(faultOf("transport")).toBe("unreached");
+    for (const code of ["payment", "spend_limit", "rate", "region", "key_limit", "a-later-one", null, undefined]) expect(faultOf(code)).toBe("other");
+  });
+});

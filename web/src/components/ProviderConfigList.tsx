@@ -12,11 +12,11 @@ import {
   testProviderConfig,
 } from '../api/client';
 import type { TestLlmResult } from '../api/client';
-import { Loader2 } from 'lucide-react';
-import ProviderStatusPill from './settings/ProviderStatusPill';
 import type { SelectOption } from './Select';
 import ProviderCard from './settings/ProviderCard';
-import ProviderDetailPane, { type DraftConfig } from './settings/ProviderDetailPane';
+import ProviderDetailPane from './settings/ProviderDetailPane';
+import AddModelForm, { type DraftConfig } from './settings/AddModelForm';
+import { faultOf, type KeyTrial } from './settings/KeyField';
 import { purgeCapabilityOverrides } from './settings/CapabilityBadges';
 import { formatRelativeTime } from './settings/relativeTime';
 import { providerStatus, type LiveTest } from '../lib/providerStatus';
@@ -46,13 +46,13 @@ const CUSTOM_BASE_URL_TEMPLATES: { label?: string; labelKey?: string; url: strin
   { labelKey: 'settings.customChipOllamaRemote', url: 'http://<host>:11434/v1' },
 ];
 
-/** Test status per saved config id. `latency` carries the level-2 (deep chat
- *  test) round-trip time so the ConnectionTester can show it (parity with the
- *  level-1 probe). */
-type TestStatusMap = Record<
-  number,
-  { state: 'idle' | 'testing' | 'ok' | 'failed'; error?: string; latency?: number }
->;
+/** The check of a SAVED key made in this session, per config id. `fresh`: the key was replaced by the one it checked. */
+type TestStatusMap = Record<number, LiveTest & { latency?: number; fresh?: boolean }>;
+
+/** What a check found. `code` says what kind of failure it is; a server that sends none leaves it open. */
+type CheckResult = TestLlmResult & { code?: string | null };
+/** Now, in the form the server uses for the time of a check (UTC, no zone). */
+const nowUtc = () => new Date().toISOString().replace('Z', '');
 
 /** Dynamic model list state per saved config id (lazy, fetched on first focus). */
 type RowModelsMap = Record<number, { loading: boolean; result: ModelListResult | null }>;
@@ -67,11 +67,14 @@ export default function ProviderConfigList({
   const [busy, setBusy] = useState<number | null>(null);
   const [testStatus, setTestStatus] = useState<TestStatusMap>({});
   const [draft, setDraft] = useState<DraftConfig | null>(null);
-  // Fresh-entry API-key drafts per saved config id. The saved-config key input
-  // is decoupled from the masked server value (config.api_key): it starts empty
-  // and commits the NEW typed value on blur. Keyed by id so switching the
-  // selected config never leaks one config's unsaved key onto another.
-  const [keyDrafts, setKeyDrafts] = useState<Record<number, string>>({});
+  // What is typed for a new key, and a new key that is being checked or was not accepted, per saved config id. Both hold
+  // the real key, so they live here only: never in the config list, never on screen, and gone when the row closes.
+  const [typedKeys, setTypedKeys] = useState<Record<number, string>>({});
+  const [trials, setTrials] = useState<Record<number, KeyTrial>>({});
+  const trialSeq = useRef<Record<number, number>>({});
+  /** The list as it is now, for what comes back after a wait. */
+  const configsRef = useRef(providerConfigs);
+  configsRef.current = providerConfigs;
   // Master-detail selection: which saved config's detail pane is shown. Default
   // to the primary config, else the first, else null (draft-only / empty).
   const [selectedId, setSelectedId] = useState<number | null>(() => {
@@ -79,24 +82,11 @@ export default function ProviderConfigList({
     const primary = providerConfigs.find((c) => c.is_primary);
     return primary?.id ?? providerConfigs[0]?.id ?? null;
   });
-  const [testAllBusy, setTestAllBusy] = useState(false);
   const [rowModels, setRowModels] = useState<RowModelsMap>({});
-  // P4: connectivity dot state (overlay; falls back to the persisted columns).
-  // P4: settings-open auto-probe fires ONCE per mount (StrictMode double-invokes
-  // effects on the same instance — the ref survives and guards the second pass).
-  const healthAutoProbedRef = useRef(false);
   // Rows whose dynamic model list was already requested (fetch once per row).
   const modelsFetchedRef = useRef<Set<number>>(new Set());
   // Rows with base_url edits pending a blur-save.
   const baseUrlDirtyRef = useRef<Set<number>>(new Set());
-  // Per-row cache epoch: bumped when the row's provider changes so an
-  // in-flight fetch for the OLD provider can't repopulate the cache after
-  // invalidation.
-  const modelsEpochRef = useRef<Map<number, number>>(new Map());
-  // FIX 2: rows switched to "custom" locally but not yet persisted (a PUT
-  // with blank base_url would deterministically 422 — a silent dead-end).
-  // The base_url blur persists the FULL {provider, model, base_url} patch.
-  const pendingCustomSwitchRef = useRef<Set<number>>(new Set());
   // FIX 3: saved-row base_url inputs, so a quick-pick chip can focus the
   // field for review instead of auto-persisting a template value.
   const baseUrlInputRefs = useRef<Map<number, HTMLInputElement | null>>(new Map());
@@ -144,19 +134,14 @@ export default function ProviderConfigList({
   // --- dynamic model lists (lazy per row) ---
 
   const loadModels = async (id: number, refresh = false) => {
-    const epoch = modelsEpochRef.current.get(id) ?? 0;
     setRowModels((prev) => ({
       ...prev,
       [id]: { loading: true, result: prev[id]?.result ?? null },
     }));
     try {
       const result = await fetchProviderModels(id, refresh);
-      // Provider switched while this fetch was in flight — the result
-      // belongs to the old provider; drop it.
-      if ((modelsEpochRef.current.get(id) ?? 0) !== epoch) return;
       setRowModels((prev) => ({ ...prev, [id]: { loading: false, result } }));
     } catch {
-      if ((modelsEpochRef.current.get(id) ?? 0) !== epoch) return;
       setRowModels((prev) => ({
         ...prev,
         [id]: { loading: false, result: prev[id]?.result ?? null },
@@ -204,7 +189,7 @@ export default function ProviderConfigList({
    *  container owns this so every surface — card, pill, composer chip — reads
    *  the same answer from the same place. */
   const statusFor = (config: ProviderConfig) =>
-    providerStatus(config, testStatus[config.id] as LiveTest | undefined);
+    providerStatus(config, testStatus[config.id]);
 
   // --- mutations ---
 
@@ -238,16 +223,8 @@ export default function ProviderConfigList({
         const primary = remaining.find((c) => c.is_primary);
         setSelectedId(primary?.id ?? remaining[0]?.id ?? null);
       }
-      pendingCustomSwitchRef.current.delete(id);
       baseUrlInputRefs.current.delete(id);
-      // Drop any unsaved key draft for the deleted id — SQLite reuses integer
-      // PKs, so a future config reclaiming this id must not inherit it.
-      setKeyDrafts((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
+      forgetKey(id);
       // SQLite reuses INTEGER PRIMARY KEY values (no AUTOINCREMENT) — purge every
       // per-row cache so a future config reusing this id starts clean instead of
       // inheriting stale models / dirty flags / fetch epoch. This includes the
@@ -256,7 +233,6 @@ export default function ProviderConfigList({
       purgeCapabilityOverrides(id);
       modelsFetchedRef.current.delete(id);
       baseUrlDirtyRef.current.delete(id);
-      modelsEpochRef.current.delete(id);
       setRowModels((prev) => {
         const next = { ...prev };
         delete next[id];
@@ -273,78 +249,20 @@ export default function ProviderConfigList({
     }
   };
 
-  const handleFieldChange = async (
-    config: ProviderConfig,
-    field: 'provider' | 'model' | 'api_key',
-    value: string,
-  ) => {
-    let patch: Partial<ProviderConfig> = { [field]: value };
-    let localOnly = false;
-    if (field === 'provider') {
-      patch.model = defaultModelFor(value);
-      patch.base_url = baseUrlFor(value);
-      // The cached dynamic model list (and any stale/ollama hint) belongs to
-      // the OLD provider — invalidate it so the next focus refetches, and
-      // bump the epoch so an in-flight fetch can't repopulate the cache.
-      modelsFetchedRef.current.delete(config.id);
-      baseUrlDirtyRef.current.delete(config.id);
-      modelsEpochRef.current.set(
-        config.id,
-        (modelsEpochRef.current.get(config.id) ?? 0) + 1,
-      );
-      setRowModels((prev) => {
-        const next = { ...prev };
-        delete next[config.id];
-        return next;
-      });
-      // NB: the stored verdict was about the OLD provider and is now
-      // meaningless. It is cleared server-side on any change to
-      // provider/model/base_url/key (provider_config_service.update_config), so
-      // the card falls back to "not tested" rather than vouching for a
-      // configuration nobody has tried.
-      // FIX 2: switching to custom leaves base_url blank (no preset) — a PUT
-      // would deterministically 422 and the revert would look like a dead
-      // click. Apply the switch locally, let the required-base_url hint guide
-      // the user, and persist the full patch on the base_url blur.
-      if (value === 'custom' && !(patch.base_url ?? '').trim()) {
-        pendingCustomSwitchRef.current.add(config.id);
-        localOnly = true;
-      } else {
-        pendingCustomSwitchRef.current.delete(config.id);
-      }
-    }
-    if (field === 'api_key') {
-      // Optimistically reflect the honest key state so the placeholder flips to
-      // "key saved — type to replace" and any undecryptable warning clears the
-      // moment a new key is committed (a failed PUT reverts via the catch below).
-      patch.key_status = value.trim() ? 'set' : 'unset';
-    }
-    // The stored verdict describes the configuration that was tested. Changing
-    // what gets called invalidates it — the backend clears it in update_config,
-    // and the optimistic row has to agree or the card keeps showing the OLD
-    // provider's green until something happens to refetch. (Same reasoning as
-    // the server side; the two must not drift.) A label edit is not in this set.
-    const invalidates =
-      field === 'provider' || field === 'model' || field === 'api_key' || 'base_url' in patch;
-    const cleared = invalidates
-      ? { last_health: null, last_health_at: null, last_health_detail: null }
-      : {};
-    // The request needs the real key; shared/renderable state must never get it.
-    const displayPatch = field === 'api_key'
-      ? { ...patch, api_key: maskSecretForDisplay(value) }
-      : patch;
-    const optimistic = providerConfigs.map((c) =>
-      c.id === config.id ? { ...c, ...displayPatch, ...cleared } : c,
-    );
-    onConfigsChange(optimistic);
-    // Clear test status since config changed
+  /** The server drops the stored verdict on any change to what gets called (provider_config_service.update_config); the
+   *  row has to agree, or it would vouch for something nobody has tried. */
+  const NO_VERDICT = { last_health: null, last_health_at: null, last_health_detail: null };
+
+  const handleModelChange = async (config: ProviderConfig, model: string) => {
+    onConfigsChange(providerConfigs.map((c) => (c.id === config.id ? { ...c, model, ...NO_VERDICT } : c)));
     setTestStatus((prev) => ({ ...prev, [config.id]: { state: 'idle' } }));
-    if (localOnly) return;
     try {
-      await updateProviderConfig(config.id, patch);
+      await updateProviderConfig(config.id, { model });
     } catch {
       onConfigsChange(providerConfigs);
+      return;
     }
+    void handleTestSaved(config.id);
   };
 
   /** Local-only (optimistic) edit — no network. Used by blur-saved fields. */
@@ -361,108 +279,131 @@ export default function ProviderConfigList({
 
   /** Persist base_url on blur only (never per-keystroke). */
   const handleBaseUrlBlur = async (config: ProviderConfig, value: string) => {
-    const pendingSwitch = pendingCustomSwitchRef.current.has(config.id);
-    if (!baseUrlDirtyRef.current.has(config.id) && !pendingSwitch) return;
-    // FIX 2: a custom row with a still-blank base_url would 422 — keep the
-    // local pending state (the required hint stays) and retry on a later blur.
+    if (!baseUrlDirtyRef.current.has(config.id)) return;
+    // A custom row with a still-blank base_url would 422: the required hint stays, and a later blur tries again.
     if (config.provider === 'custom' && !value.trim()) return;
     baseUrlDirtyRef.current.delete(config.id);
     setTestStatus((prev) => ({ ...prev, [config.id]: { state: 'idle' } }));
-    // A pending provider→custom switch persists as ONE complete patch here
-    // (provider+model+base_url together, matching the server-side validation).
-    const patch: Partial<ProviderConfig> = pendingSwitch
-      ? { provider: config.provider, model: config.model, base_url: value }
-      : { base_url: value };
     try {
-      await updateProviderConfig(config.id, patch);
-      pendingCustomSwitchRef.current.delete(config.id);
+      await updateProviderConfig(config.id, { base_url: value });
     } catch {
       // The write failed — mark the row dirty again so the next blur retries
       // instead of silently showing a base_url the server never received.
-      // (A pending switch stays pending → the retry re-sends the full patch.)
       baseUrlDirtyRef.current.add(config.id);
+      return;
+    }
+    if (config.model) void handleTestSaved(config.id);
+  };
+
+  // --- replacing a key: checked first, saved when it works ---
+
+  const without = <T,>(map: Record<number, T>, id: number): Record<number, T> => {
+    if (!(id in map)) return map;
+    const next = { ...map };
+    delete next[id];
+    return next;
+  };
+
+  /** Drops a typed or unsaved key, and any answer still on its way for it. The saved key is not touched. */
+  const forgetKey = (id: number) => {
+    trialSeq.current[id] = (trialSeq.current[id] ?? 0) + 1;
+    setTypedKeys((prev) => without(prev, id));
+    setTrials((prev) => without(prev, id));
+  };
+
+  /** Saves a key and shows it as the row's own. A failed save keeps it as a trial, so nothing has to be pasted twice. */
+  const saveKey = async (id: number, key: string): Promise<boolean> => {
+    const seq = trialSeq.current[id];
+    try {
+      await updateProviderConfig(id, { api_key: key });
+    } catch {
+      if (trialSeq.current[id] === seq) setTrials((prev) => ({ ...prev, [id]: { state: 'failed', key, fault: 'unsaved', message: null } }));
+      return false;
+    }
+    // The request needs the real key; the config list, which everything on the page reads, never gets it.
+    onConfigsChange(configsRef.current.map((c) =>
+      c.id === id ? { ...c, api_key: maskSecretForDisplay(key), key_status: 'set', ...NO_VERDICT } : c));
+    if (trialSeq.current[id] === seq) forgetKey(id);
+    return true;
+  };
+
+  /** Checks a new key with what the row shows now, and saves it only when it works: a bad paste replaces nothing. */
+  const tryKey = async (id: number, typed: string) => {
+    const key = typed.trim();
+    if (!key) return;
+    const seq = (trialSeq.current[id] ?? 0) + 1;
+    trialSeq.current[id] = seq;
+    setTypedKeys((prev) => without(prev, id));
+    setTrials((prev) => ({ ...prev, [id]: { state: 'checking', key } }));
+    for (;;) {
+      const asked = configsRef.current.find((c) => c.id === id);
+      if (!asked) return;
+      let result: CheckResult;
+      try {
+        result = await testLlm({ provider: asked.provider, model: asked.model, base_url: asked.base_url || undefined, api_key: key });
+      } catch {
+        if (trialSeq.current[id] === seq) setTrials((prev) => ({ ...prev, [id]: { state: 'failed', key, fault: 'server', message: null } }));
+        return;
+      }
+      if (trialSeq.current[id] !== seq) return;
+      const now = configsRef.current.find((c) => c.id === id);
+      if (now && (now.model !== asked.model || now.base_url !== asked.base_url)) continue;   // changed meanwhile: ask about that
+      if (!result.ok) {
+        setTrials((prev) => ({ ...prev, [id]: { state: 'failed', key, fault: faultOf(result.code), message: result.error ?? null } }));
+        return;
+      }
+      if (await saveKey(id, key)) {
+        setTestStatus((prev) => ({ ...prev, [id]: { state: 'ok', latency: result.latency_ms, at: nowUtc(), fresh: true } }));
+        // Saving cleared the stored verdict; this stores the new one. It answers in the background: the page knows already.
+        void handleTestSaved(id, true);
+      }
+      return;
     }
   };
 
-  /** Local-only edit of a saved config's fresh-entry key draft (no network). */
-  const handleApiKeyDraftChange = (config: ProviderConfig, value: string) => {
-    setKeyDrafts((prev) => ({ ...prev, [config.id]: value }));
+  const handleKeySaveAnyway = async (id: number) => {
+    const trial = trials[id];
+    if (trial && await saveKey(id, trial.key)) void handleTestSaved(id);
   };
 
-  /** Commit the key draft on blur. A non-empty draft persists as the NEW key via
-   *  the existing api_key field-change path, then clears so the field is ready
-   *  for the next replace. An empty/whitespace draft is a no-op — the stored key
-   *  (or its honest key_status) is left untouched. */
-  const handleApiKeyBlur = (config: ProviderConfig, value: string) => {
-    if (!value.trim()) return;
-    void handleFieldChange(config, 'api_key', value);
-    setKeyDrafts((prev) => {
-      const next = { ...prev };
-      delete next[config.id];
-      return next;
-    });
+  /** One row is open at a time; a key that was not saved does not outlive its row. One being checked finishes. */
+  const closeRow = () => {
+    if (selectedId === null) return;
+    if (trials[selectedId]?.state !== 'checking') forgetKey(selectedId);
+    setTestStatus((prev) => (prev[selectedId]?.fresh ? { ...prev, [selectedId]: { ...prev[selectedId], fresh: false } } : prev));
+  };
+  const select = (id: number) => {
+    closeRow();
+    setSelectedId(id);
   };
 
-  const handleTestSaved = async (id: number) => {
-    setTestStatus((prev) => ({ ...prev, [id]: { state: 'testing' } }));
+  /** Checks a saved model and stores what was found. `quiet`: the page already says it works; only a failure changes that. */
+  const testSeq = useRef<Record<number, number>>({});
+  const handleTestSaved = async (id: number, quiet = false) => {
+    // Only the latest check of a row may write: one of the old key can answer after the new key was saved.
+    const seq = (testSeq.current[id] ?? 0) + 1;
+    testSeq.current[id] = seq;
+    if (!quiet) setTestStatus((prev) => ({ ...prev, [id]: { state: 'testing' } }));
+    let found: TestStatusMap[number];
     try {
       const result: TestLlmResult = await testProviderConfig(id);
-      if (result.ok) {
-        setTestStatus((prev) => ({ ...prev, [id]: { state: 'ok', latency: result.latency_ms } }));
-      } else {
-        setTestStatus((prev) => ({
-          ...prev,
-          [id]: { state: 'failed', error: result.error ?? 'Test failed' },
-        }));
-      }
+      if (result.ok && quiet) return;
+      found = result.ok ? { state: 'ok', latency: result.latency_ms, at: nowUtc() }
+        : { state: 'failed', error: result.error ?? 'Test failed', at: nowUtc() };
     } catch (err) {
-      setTestStatus((prev) => ({
-        ...prev,
-        [id]: { state: 'failed', error: err instanceof Error ? err.message : 'Test failed' },
-      }));
+      if (quiet) return;                               // our own server: nothing learned about the key
+      found = { state: 'failed', error: err instanceof Error ? err.message : 'Test failed', at: nowUtc() };
     }
-  };
-
-  const handleTestAll = async () => {
-    if (providerConfigs.length === 0) return;
-    setTestAllBusy(true);
-    // Set all to 'testing' first
-    setTestStatus((prev) => {
-      const next = { ...prev };
-      for (const c of providerConfigs) {
-        next[c.id] = { state: 'testing' };
-      }
-      return next;
-    });
-    await Promise.all(
-      providerConfigs.map(async (c) => {
-        try {
-          const result: TestLlmResult = await testProviderConfig(c.id);
-          if (result.ok) {
-            setTestStatus((prev) => ({ ...prev, [c.id]: { state: 'ok', latency: result.latency_ms } }));
-          } else {
-            setTestStatus((prev) => ({
-              ...prev,
-              [c.id]: { state: 'failed', error: result.error ?? 'Test failed' },
-            }));
-          }
-        } catch (err) {
-          setTestStatus((prev) => ({
-            ...prev,
-            [c.id]: { state: 'failed', error: err instanceof Error ? err.message : 'Test failed' },
-          }));
-        }
-      }),
-    );
-    setTestAllBusy(false);
+    if (testSeq.current[id] === seq) setTestStatus((prev) => ({ ...prev, [id]: found }));
   };
 
   // --- Draft (add-new) flow ---
 
   // MODEL1 (max review): no provider is preselected, so a key can't go anywhere the user didn't pick.
   const openDraft = () => {
+    closeRow();
     if (llmProviders.length === 0) return;
-    setDraft({ provider: '', model: '', base_url: '', committed_base_url: '', api_key: '', testState: 'idle' });
+    setDraft({ provider: '', model: '', base_url: '', committed_base_url: '', api_key: '', key_in: false });
   };
 
   // MODEL1 (v0.1.64): once a key is typed, ask the provider for its live model list, once per provider, base URL
@@ -507,45 +448,40 @@ export default function ProviderConfigList({
             base_url: baseUrlFor(providerKey),
             committed_base_url: baseUrlFor(providerKey),
             api_key: '',                 // MODEL1 (max review): a key typed for one provider never goes to another
+            key_in: false,
             preview: undefined,
-            testState: 'idle',
-            testError: undefined,
+            error: undefined,
           }
         : prev,
     );
   };
 
-  const handleDraftTest = async () => {
-    if (!draft) return;
-    setDraft((prev) => prev ? { ...prev, testState: 'testing', testError: undefined } : prev);
-    try {
-      const result: TestLlmResult = await testLlm({
-        provider: draft.provider,
-        model: draft.model,
-        base_url: draft.base_url || undefined,
-        api_key: draft.api_key || undefined,
-      });
-      if (result.ok) {
-        setDraft((prev) => prev ? { ...prev, testState: 'ok' } : prev);
-      } else {
-        setDraft((prev) =>
-          prev
-            ? { ...prev, testState: 'failed', testError: result.error ?? 'Test failed' }
-            : prev,
-        );
-      }
-    } catch (err) {
-      setDraft((prev) =>
-        prev
-          ? {
-              ...prev,
-              testState: 'failed',
-              testError: err instanceof Error ? err.message : 'Test failed',
-            }
-          : prev,
-      );
+  // The check of the key being added: once it is in, with the model and the address chosen, and again when one of them
+  // changes. Like the preview, only the latest run may write, and a custom provider without an address is asked nothing.
+  const [draftTrial, setDraftTrial] = useState<KeyTrial | undefined>();
+  const [draftRetry, setDraftRetry] = useState(0);
+  const draftTrialSeq = useRef(0);
+  const draftKeyIn = draft?.key_in ?? false;
+  const draftModel = draft?.model ?? '';
+  useEffect(() => {
+    const seq = ++draftTrialSeq.current;
+    const key = draftKey.trim();
+    if (!draftKeyIn || !key || !draftProvider || !draftModel || (draftProvider === 'custom' && !draftBaseUrl.trim())) {
+      setDraftTrial(undefined);
+      return;
     }
-  };
+    setDraftTrial({ state: 'checking', key });
+    const check = async (): Promise<KeyTrial> => {
+      try {
+        const r: CheckResult = await testLlm({ provider: draftProvider, model: draftModel, base_url: draftBaseUrl || undefined, api_key: key });
+        return r.ok ? { state: 'ok', key, latency: r.latency_ms, at: nowUtc() }
+          : { state: 'failed', key, fault: faultOf(r.code), message: r.error ?? null };
+      } catch {
+        return { state: 'failed', key, fault: 'server', message: null };
+      }
+    };
+    void check().then((found) => { if (seq === draftTrialSeq.current) setDraftTrial(found); });
+  }, [draftKeyIn, draftKey, draftProvider, draftModel, draftBaseUrl, draftRetry]);
 
   const handleDraftConfirm = async () => {
     // FIX 1 (spec B3/D3): api_key is deliberately NOT required — keyless
@@ -575,7 +511,8 @@ export default function ProviderConfigList({
       // The launch-time sweep already ran; a config added mid-session would
       // otherwise sit at "not tested" until someone pressed Test. Test it now,
       // which is also the fastest way to tell the user they typed a bad key.
-      void handleTestSaved(newConfig.id);
+      if (draftTrial?.state === 'ok') setTestStatus((prev) => ({ ...prev, [newConfig.id]: { state: 'ok', latency: draftTrial.latency, at: draftTrial.at } }));
+      void handleTestSaved(newConfig.id, draftTrial?.state === 'ok');
     } catch (err) {
       // A rejected add MUST surface (never silent) — a validation 422 / network
       // failure otherwise looked like a dead "Add" button. Show the reason on
@@ -584,8 +521,7 @@ export default function ProviderConfigList({
         prev
           ? {
               ...prev,
-              testState: 'failed',
-              testError: err instanceof Error ? err.message : 'Add failed',
+              error: err instanceof Error ? err.message : 'Add failed',
             }
           : prev,
       );
@@ -595,6 +531,7 @@ export default function ProviderConfigList({
   };
 
   const handleDraftCancel = () => setDraft(null);
+  const patchDraft = (patch: Partial<DraftConfig>) => setDraft((prev) => (prev ? { ...prev, ...patch, error: undefined } : prev));
 
   // --- P3: custom provider helpers ---
 
@@ -610,7 +547,7 @@ export default function ProviderConfigList({
   /** Fills the field and focuses it, as on a saved row: the address counts when the field is left. */
   const handleChipFillDraft = (url: string) => {
     setDraft((prev) =>
-      prev ? { ...prev, base_url: url, testState: 'idle', testError: undefined } : prev,
+      prev ? { ...prev, base_url: url, error: undefined } : prev,
     );
     document.querySelector<HTMLInputElement>('[data-testid="provider-draft-baseurl"]')?.focus();
   };
@@ -667,21 +604,6 @@ export default function ProviderConfigList({
     label: `${p.label}${p.native ? ' (Native)' : ''}`,
   }));
 
-  // Master-detail: resolve the selected config + its index (for stable testids).
-  const selectedConfig =
-    (!draft && selectedId != null
-      ? providerConfigs.find((c) => c.id === selectedId)
-      : undefined) ?? null;
-  const selectedIndex = selectedConfig
-    ? providerConfigs.findIndex((c) => c.id === selectedConfig.id)
-    : -1;
-
-  // B2: API-derived capabilities of the selected model (for CapabilityBadges) —
-  // the matching ModelInfo from the row's catalog, or [] when the id is typed
-  // free-hand / not in the list.
-  const selectedModelCaps = selectedConfig
-    ? optionsForRow(selectedConfig).find((m) => m.id === selectedConfig.model)?.capabilities ?? []
-    : [];
   const primaryConfig = providerConfigs.find((config) => config.is_primary);
   const primaryFailed = primaryConfig && statusFor(primaryConfig).status === 'failed';
 
@@ -694,11 +616,11 @@ export default function ProviderConfigList({
             <p className="text-muted-foreground">{t('settings.defaultNeedsAttentionBody')}</p>
           </div>
           <button type="button" data-testid="provider-review-primary" className="set-value shrink-0"
-            onClick={() => setSelectedId(primaryConfig.id)} disabled={draft !== null}>{t('settings.reviewDefault')}</button>
+            onClick={() => select(primaryConfig.id)} disabled={draft !== null}>{t('settings.reviewDefault')}</button>
         </div>
       )}
       {/* One row a model; the selected one unfolds its fields under it. */}
-      <div>
+      <div className="model-list">
         {providerConfigs.map((config, idx) => (
           <ProviderCard
             key={config.id}
@@ -706,47 +628,40 @@ export default function ProviderConfigList({
             index={idx}
             llmProviders={llmProviders}
             selected={!draft && config.id === selectedId}
-            onSelect={(id) => setSelectedId(selectedId === id && !draft ? -1 : id)}
+            onSelect={(id) => select(selectedId === id && !draft ? -1 : id)}
             status={statusFor(config)}
           >
             <ProviderDetailPane
-              llmProviders={llmProviders}
-              providerSelectOptions={providerSelectOptions}
-              isNative={isNative}
-              baseUrlFor={baseUrlFor}
-              staticModelInfos={staticModelInfos}
-              draft={null}
-              draftBusy={false}
-              onDraftProviderChange={handleDraftProviderChange}
-              onDraftModelChange={() => {}}
-              onDraftBaseUrlChange={() => {}}
-              onDraftApiKeyChange={() => {}}
-              onDraftConfirm={handleDraftConfirm}
-              onDraftCancel={handleDraftCancel}
-              onDraftBaseUrlBlur={() => {}}
-              onDraftRetryPreview={() => {}}
-              draftCustomExtras={null}
               config={config}
               index={idx}
-              busy={busy}
-              onFieldChange={handleFieldChange}
-              onBaseUrlChange={(c, value) => handleLocalFieldChange(c, 'base_url', value)}
-              onBaseUrlBlur={handleBaseUrlBlur}
-              apiKeyDraft={keyDrafts[config.id] ?? ''}
-              onApiKeyDraftChange={handleApiKeyDraftChange}
-              onApiKeyDraftBlur={handleApiKeyBlur}
-              onSetPrimary={handleSetPrimary}
-              onDelete={handleDelete}
-              registerBaseUrlRef={(id, el) => {
-                baseUrlInputRefs.current.set(id, el);
-              }}
+              busy={busy === config.id}
+              providerLabel={llmProviders.find((p) => p.key === config.provider)?.label ?? config.label}
+              native={isNative(config.provider)}
+              baseUrlPlaceholder={baseUrlFor(config.provider)}
+              status={statusFor(config)}
+              latency={testStatus[config.id]?.latency}
+              justSaved={testStatus[config.id]?.fresh ?? false}
+              typedKey={typedKeys[config.id] ?? null}
+              trial={trials[config.id]}
+              onKeyType={(v) => setTypedKeys((prev) => ({ ...prev, [config.id]: v }))}
+              onKeyCommit={(v) => void tryKey(config.id, v)}
+              onKeyReplace={() => { forgetKey(config.id); setTypedKeys((prev) => ({ ...prev, [config.id]: '' })); }}
+              onKeyCancel={() => forgetKey(config.id)}
+              onKeySaveAnyway={() => void handleKeySaveAnyway(config.id)}
+              onCheck={() => void handleTestSaved(config.id)}
+              onBaseUrlChange={(value) => handleLocalFieldChange(config, 'base_url', value)}
+              onBaseUrlBlur={(value) => void handleBaseUrlBlur(config, value)}
+              registerBaseUrlRef={(el) => { baseUrlInputRefs.current.set(config.id, el); }}
+              onSetPrimary={() => void handleSetPrimary(config.id)}
+              onDelete={() => void handleDelete(config.id)}
               modelOptions={optionsForRow(config)}
               modelStaleHint={staleHintFor(config)}
               onModelFocus={() => ensureModelsLoaded(config.id)}
-              onModelChange={(c, v) => handleFieldChange(c, 'model', v)}
+              onModelChange={(v) => void handleModelChange(config, v)}
               onModelRefresh={() => void loadModels(config.id, true)}
               showOllamaHint={showOllamaHint(config)}
-              configCustomExtras={
+              modelCapabilities={optionsForRow(config).find((m) => m.id === config.model)?.capabilities ?? []}
+              customExtras={
                 config.provider === 'custom'
                   ? renderCustomExtras({
                       baseUrl: config.base_url,
@@ -756,11 +671,6 @@ export default function ProviderConfigList({
                     })
                   : null
               }
-              onTest={(c) => void handleTestSaved(c.id)}
-              testStatus={testStatus[config.id]}
-              modelCapabilities={
-                optionsForRow(config).find((m) => m.id === config.model)?.capabilities ?? []
-              }
             />
           </ProviderCard>
         ))}
@@ -769,35 +679,27 @@ export default function ProviderConfigList({
         {draft && (
           <div data-testid="provider-draft-card" className="py-4">
             <h3 className="mb-4 text-[13px] font-semibold">{t('settings.btnAddModel')}</h3>
-            <ProviderDetailPane
-              llmProviders={llmProviders}
-              providerSelectOptions={providerSelectOptions}
-              isNative={isNative}
-              baseUrlFor={baseUrlFor}
-              staticModelInfos={staticModelInfos}
+            <AddModelForm
               draft={draft}
-              draftBusy={busy === -1}
-              onDraftProviderChange={handleDraftProviderChange}
-              onDraftModelChange={(v) =>
-                setDraft((prev) =>
-                  prev ? { ...prev, model: v, testState: 'idle', testError: undefined } : prev,
-                )
-              }
-              onDraftBaseUrlChange={(v) =>
-                setDraft((prev) =>
-                  prev ? { ...prev, base_url: v, testState: 'idle', testError: undefined } : prev,
-                )
-              }
-              onDraftApiKeyChange={(v) =>
-                setDraft((prev) =>
-                  prev ? { ...prev, api_key: v, testState: 'idle', testError: undefined } : prev,
-                )
-              }
-              onDraftConfirm={handleDraftConfirm}
-              onDraftCancel={handleDraftCancel}
-              onDraftBaseUrlBlur={() => setDraft((prev) => (prev ? { ...prev, committed_base_url: prev.base_url } : prev))}
-              onDraftRetryPreview={() => setPreviewRetry((n) => n + 1)}
-              draftCustomExtras={
+              trial={draftTrial}
+              busy={busy === -1}
+              providerLabel={llmProviders.find((p) => p.key === draft.provider)?.label ?? draft.provider}
+              providerOptions={providerSelectOptions}
+              native={isNative(draft.provider)}
+              baseUrlPlaceholder={baseUrlFor(draft.provider)}
+              builtInModels={staticModelInfos(draft.provider)}
+              onProvider={handleDraftProviderChange}
+              onModel={(v) => patchDraft({ model: v })}
+              onBaseUrl={(v) => patchDraft({ base_url: v })}
+              onBaseUrlBlur={() => setDraft((prev) => (prev ? { ...prev, committed_base_url: prev.base_url } : prev))}
+              onKeyType={(v) => patchDraft({ api_key: v })}
+              onKeyCommit={(v) => patchDraft({ api_key: v.trim(), key_in: true })}
+              onKeyReplace={() => patchDraft({ api_key: '', key_in: false })}
+              onKeyRetry={() => setDraftRetry((n) => n + 1)}
+              onRetryPreview={() => setPreviewRetry((n) => n + 1)}
+              onConfirm={() => void handleDraftConfirm()}
+              onCancel={handleDraftCancel}
+              customExtras={
                 draft.provider === 'custom'
                   ? renderCustomExtras({
                       baseUrl: draft.base_url,
@@ -807,38 +709,18 @@ export default function ProviderConfigList({
                     })
                   : null
               }
-              config={null}
-              index={-1}
-              busy={busy}
-              onFieldChange={handleFieldChange}
-              onBaseUrlChange={() => {}}
-              onBaseUrlBlur={handleBaseUrlBlur}
-              apiKeyDraft=""
-              onApiKeyDraftChange={handleApiKeyDraftChange}
-              onApiKeyDraftBlur={handleApiKeyBlur}
-              onSetPrimary={handleSetPrimary}
-              onDelete={handleDelete}
-              registerBaseUrlRef={() => {}}
-              modelOptions={[]}
-              onModelFocus={() => {}}
-              onModelChange={() => {}}
-              onModelRefresh={() => {}}
-              showOllamaHint={false}
-              configCustomExtras={null}
-              onTest={() => {}}
-              modelCapabilities={[]}
             />
           </div>
         )}
 
       </div>
 
-      <div data-setting="" className="flex items-baseline gap-6 py-2 text-[13px]">
-        <button type="button" data-testid="provider-add-model" onClick={openDraft} className="set-quiet"
-          disabled={draft !== null || llmProviders.length === 0}>{t('settings.btnAddModel')}</button>
-        {providerConfigs.length > 0 && <button type="button" data-testid="provider-test-all" onClick={handleTestAll} disabled={testAllBusy}
-          className="set-quiet flex items-center gap-1.5">{testAllBusy && <Loader2 aria-hidden className="h-3 w-3 animate-spin" />}{t('settings.btnTestAll')}</button>}
-      </div>
+      {!draft && (
+        <div data-setting="" className="flex items-baseline gap-6 py-2 text-[13px]">
+          <button type="button" data-testid="provider-add-model" onClick={openDraft} className="set-quiet"
+            disabled={llmProviders.length === 0}>{t('settings.btnAddModel')}</button>
+        </div>
+      )}
     </div>
   );
 }
