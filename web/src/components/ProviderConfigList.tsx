@@ -72,6 +72,7 @@ export default function ProviderConfigList({
   const [typedKeys, setTypedKeys] = useState<Record<number, string>>({});
   const [trials, setTrials] = useState<Record<number, KeyTrial>>({});
   const trialSeq = useRef<Record<number, number>>({});
+  const testSeq = useRef<Record<number, number>>({});
   /** The list as it is now, for what comes back after a wait. */
   const configsRef = useRef(providerConfigs);
   configsRef.current = providerConfigs;
@@ -253,16 +254,24 @@ export default function ProviderConfigList({
    *  row has to agree, or it would vouch for something nobody has tried. */
   const NO_VERDICT = { last_health: null, last_health_at: null, last_health_detail: null };
 
+  /** Forgets what is known about a row, and any answer still on its way about what it was before. */
+  const dropVerdict = (id: number) => {
+    testSeq.current[id] = (testSeq.current[id] ?? 0) + 1;
+    setTestStatus((prev) => ({ ...prev, [id]: { state: 'idle' } }));
+  };
+
   const handleModelChange = async (config: ProviderConfig, model: string) => {
+    // A row nobody has checked may have a new address: its key goes there by "Check now", not by picking a model.
+    const known = statusFor(config).status !== 'untested';
     onConfigsChange(providerConfigs.map((c) => (c.id === config.id ? { ...c, model, ...NO_VERDICT } : c)));
-    setTestStatus((prev) => ({ ...prev, [config.id]: { state: 'idle' } }));
+    dropVerdict(config.id);
     try {
       await updateProviderConfig(config.id, { model });
     } catch {
       onConfigsChange(providerConfigs);
       return;
     }
-    void handleTestSaved(config.id);
+    if (known) void handleTestSaved(config.id);
   };
 
   /** Local-only (optimistic) edit — no network. Used by blur-saved fields. */
@@ -277,22 +286,22 @@ export default function ProviderConfigList({
     );
   };
 
-  /** Persist base_url on blur only (never per-keystroke). */
+  /** Persist base_url on blur only (never per-keystroke). Saved, not checked: leaving a field is not a decision, and a
+   *  check would send the saved key to whatever stands in it. It goes to a new address by a press ("Check now"). */
   const handleBaseUrlBlur = async (config: ProviderConfig, value: string) => {
     if (!baseUrlDirtyRef.current.has(config.id)) return;
     // A custom row with a still-blank base_url would 422: the required hint stays, and a later blur tries again.
     if (config.provider === 'custom' && !value.trim()) return;
     baseUrlDirtyRef.current.delete(config.id);
-    setTestStatus((prev) => ({ ...prev, [config.id]: { state: 'idle' } }));
+    dropVerdict(config.id);
+    onConfigsChange(configsRef.current.map((c) => (c.id === config.id ? { ...c, base_url: value, ...NO_VERDICT } : c)));
     try {
       await updateProviderConfig(config.id, { base_url: value });
     } catch {
       // The write failed — mark the row dirty again so the next blur retries
       // instead of silently showing a base_url the server never received.
       baseUrlDirtyRef.current.add(config.id);
-      return;
     }
-    if (config.model) void handleTestSaved(config.id);
   };
 
   // --- replacing a key: checked first, saved when it works ---
@@ -347,12 +356,17 @@ export default function ProviderConfigList({
       }
       if (trialSeq.current[id] !== seq) return;
       const now = configsRef.current.find((c) => c.id === id);
-      if (now && (now.model !== asked.model || now.base_url !== asked.base_url)) continue;   // changed meanwhile: ask about that
+      // The address was changed meanwhile, or is being typed right now: this key goes there only by a press.
+      if (now && now.base_url !== asked.base_url) {
+        setTrials((prev) => ({ ...prev, [id]: { state: 'failed', key, fault: 'moved', message: null } }));
+        return;
+      }
+      if (now && now.model !== asked.model) continue;   // same address, another model: ask about that
       if (!result.ok) {
         setTrials((prev) => ({ ...prev, [id]: { state: 'failed', key, fault: faultOf(result.code), message: result.error ?? null } }));
         return;
       }
-      if (await saveKey(id, key)) {
+      if (await saveKey(id, key) && configsRef.current.find((c) => c.id === id)?.base_url === asked.base_url) {
         setTestStatus((prev) => ({ ...prev, [id]: { state: 'ok', latency: result.latency_ms, at: nowUtc(), fresh: true } }));
         // Saving cleared the stored verdict; this stores the new one. It answers in the background: the page knows already.
         void handleTestSaved(id, true);
@@ -378,7 +392,6 @@ export default function ProviderConfigList({
   };
 
   /** Checks a saved model and stores what was found. `quiet`: the page already says it works; only a failure changes that. */
-  const testSeq = useRef<Record<number, number>>({});
   const handleTestSaved = async (id: number, quiet = false) => {
     // Only the latest check of a row may write: one of the old key can answer after the new key was saved.
     const seq = (testSeq.current[id] ?? 0) + 1;

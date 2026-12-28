@@ -9,8 +9,8 @@ import React, { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { maskSecretForDisplay } from '../../lib/maskSecretForDisplay';
 
-/** Why a check did not pass. Only `key` says the key itself is wrong. */
-export type KeyFault = 'key' | 'unreached' | 'other' | 'server' | 'unsaved';
+/** Why a check did not pass. Only `key` says the key itself is wrong; `moved`: the address was changed during it. */
+export type KeyFault = 'key' | 'unreached' | 'other' | 'server' | 'unsaved' | 'moved';
 
 /** A key that was typed and is not saved yet. `key` is the real one: it is never rendered. */
 export type KeyTrial =
@@ -134,16 +134,16 @@ export function TrialLine({ trial, isNew, provider, testId, onRetry, onKeep, onS
     return <div className="key-line" role="status" data-testid={testId} data-state="ok"><b>{t('modelKeys.thisWorks')}</b></div>;
   }
   const { fault } = trial;
-  const title = fault === 'key' ? 'refused' : fault === 'other' ? 'notPassed' : fault === 'unsaved' ? 'notSaved' : 'unreached';
+  const title = fault === 'key' ? 'refused' : fault === 'other' ? 'notPassed' : fault === 'unsaved' ? 'notSaved' : fault === 'moved' ? 'unchecked' : 'unreached';
   // Arslan's own server did not answer: nothing could be saved either, and nothing was learned about the key.
   const canSave = onSave && fault !== 'server' && fault !== 'unsaved';
   return (
     <div className="key-line" role="alert" data-testid={testId} data-state="failed" data-fault={fault}>
       <b className={fault === 'key' ? 'text-danger' : ''}>{t(`modelKeys.${title}`)}</b>
       {onKeep && <button type="button" data-testid={`${testId}-keep`} onClick={onKeep}>{t('modelKeys.keepOld')}</button>}
-      <button type="button" data-testid={`${testId}-retry`} onClick={onRetry}>{t('modelKeys.checkAgain')}</button>
+      <button type="button" data-testid={`${testId}-retry`} onClick={onRetry}>{t(fault === 'moved' ? 'modelKeys.checkNow' : 'modelKeys.checkAgain')}</button>
       {canSave && <button type="button" data-testid={`${testId}-save`} onClick={onSave}>
-        {t(fault === 'unreached' ? 'modelKeys.saveUnchecked' : 'modelKeys.saveAnyway')}</button>}
+        {t(fault === 'unreached' || fault === 'moved' ? 'modelKeys.saveUnchecked' : 'modelKeys.saveAnyway')}</button>}
       <p>{fault === 'server' || fault === 'unsaved' ? t('modelKeys.noAnswer') : trial.message}</p>
     </div>
   );

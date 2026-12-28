@@ -171,6 +171,69 @@ describe("replacing a saved key", () => {
   });
 });
 
+describe("a new address", () => {
+  const NEW = "https://other-made-up.example/v1";
+  const type = (value: string) => fireEvent.change(screen.getByTestId("provider-config-baseurl-0"), { target: { value } });
+  const leave = () => fireEvent.blur(screen.getByTestId("provider-config-baseurl-0"));
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+  it("is saved when its field is left, and gets the saved key only when Check now is pressed", async () => {
+    render(<Page />);
+    type(NEW);
+    leave();
+    await waitFor(() => expect(updateProviderConfig).toHaveBeenCalledWith(1, { base_url: NEW }));
+    await settle();
+    expect(testProviderConfig).not.toHaveBeenCalled();
+    expect(testLlm).not.toHaveBeenCalled();
+    expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "untested");
+    expect(screen.getByTestId("provider-config-test-0")).toHaveTextContent("modelKeys.checkNow");
+    fireEvent.click(screen.getByTestId("provider-config-test-0"));
+    await waitFor(() => expect(testProviderConfig).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not get the saved key when a model is picked after it either", async () => {
+    render(<Page />);
+    type(NEW);
+    leave();
+    const model = screen.getByTestId("provider-config-model-0");
+    fireEvent.focus(model);
+    fireEvent.change(model, { target: { value: "deepseek-reasoner" } });
+    fireEvent.keyDown(model, { key: "Enter" });
+    await waitFor(() => expect(updateProviderConfig).toHaveBeenCalledWith(1, { model: "deepseek-reasoner" }));
+    await settle();
+    expect(testProviderConfig).not.toHaveBeenCalled();
+  });
+
+  it("typed while a new key is being checked, gets that key only by a press", async () => {
+    let answer!: (v: unknown) => void;
+    testLlm.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    render(<Page />);
+    replaceWith(SECRET);
+    type("https://other-ma");
+    await act(async () => { answer({ ok: true, latency_ms: 5 }); });
+    await settle();
+    expect(testLlm).toHaveBeenCalledTimes(1);
+    expect(updateProviderConfig).not.toHaveBeenCalled();
+    expect(await trial()).toHaveAttribute("data-fault", "moved");
+    type(NEW);
+    leave();
+    fireEvent.click(screen.getByTestId("provider-config-trial-0-retry"));
+    await waitFor(() => expect(testLlm).toHaveBeenLastCalledWith(expect.objectContaining({ base_url: NEW, api_key: SECRET })));
+  });
+
+  it("drops an answer about the old one that comes late", async () => {
+    let answer!: (v: unknown) => void;
+    testProviderConfig.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    render(<Page />);
+    fireEvent.click(screen.getByTestId("provider-config-test-0"));
+    type(NEW);
+    leave();
+    await act(async () => { answer({ ok: true, latency_ms: 5 }); });
+    await settle();
+    expect(screen.getByTestId("provider-status-0")).toHaveAttribute("data-status", "untested");
+  });
+});
+
 describe("a model without a key", () => {
   it("says none is needed when it answers without one, and still takes one", () => {
     render(<Page config={{ ...saved, api_key: "", key_status: "unset" }} />);
