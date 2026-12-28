@@ -2,9 +2,12 @@
 it, and what becomes of a sentence this voice cannot say. The voice is a stand-in; test_kokoro.py has the real one's side."""
 import asyncio
 import json
+import logging
+import sqlite3
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from server.db.models import ConversationEvent
 from server.services import runtime_messages
@@ -15,12 +18,14 @@ from tests.server.voice.test_voice_call import CHAT, PCM, Phone, at_google, choo
 
 
 class Mouth:
-    """Knows every word but "Zorblax". `faults`: how the next sentences go wrong, one entry each: before or behind the first
-    sound, or only after its time is up."""
+    """Knows every word but "Zorblax", and cannot look up "Qwyjibo". `faults`: how the next sentences go wrong, one entry each:
+    before or behind the first sound, only after its time is up, or in a way nobody thought of."""
     def __init__(self):
         self.said, self.faults, self.closed, self.warmed = [], [], False, 0
 
     def can_say(self, text):
+        if "Qwyjibo" in text:
+            raise ValueError("no such number")
         return "Zorblax" not in text
 
     async def warm(self):
@@ -31,6 +36,8 @@ class Mouth:
         fault = self.faults.pop(0) if self.faults else None
         if fault in ("before", "slow"):
             raise kokoro.Failed("fell", slow=fault == "slow")
+        if fault == "odd":
+            raise RuntimeError(text)
         yield PCM
         if fault == "behind":
             raise kokoro.Failed("fell")
@@ -56,6 +63,12 @@ def test_a_sentence_the_voice_cannot_say_is_on_the_screen_and_the_others_are_spo
     gate = Gate(lambda words: "Zorblax" not in words)
     said = gate.feed("The first one. Ask Zorblax about that. The third one. Zorblax again. And the last. ") + gate.finish()
     assert said == ["The first one.", ON_SCREEN, "The third one.", "And the last."]                   # he is told once
+
+
+@pytest.mark.parametrize("text", ["The password for Zorblax is Xk9#mQ2$vL7p. The other one is Tr4%nB8&wK1z. That is all.",
+                                  "Zorblax gave you these recovery codes: 8347-2291. Then 5518-9023. Then 7741-3306."])
+def test_a_secret_in_a_sentence_the_voice_cannot_say_still_holds_what_follows(text):
+    assert Gate(lambda words: "Zorblax" not in words).feed(text + "\n\n") == Gate().feed(text + "\n\n") == [ON_SCREEN]
 
 
 async def test_it_speaks_every_sentence_and_the_system_voice_none(phone):
@@ -96,6 +109,40 @@ async def test_nothing_of_a_call_with_it_goes_to_google_not_even_when_he_picks_a
     assert phone.call.mouth.said == ["Hello there.", "This is ready."] and at_google.asked == at_google.opened == []
 
 
+async def test_when_it_has_failed_google_is_not_asked_either(phone, wdb, at_google):  # noqa: F811
+    await choose(wdb)
+    phone.call.mouth.faults = ["before", "before"]
+    phone.turn()
+    phone.text("Hello there. This is ready.")
+    phone.frame("stream_end")
+    await phone.got()
+    assert phone.call.failed and at_google.asked == at_google.opened == []
+
+
+async def test_neither_the_log_nor_what_is_kept_of_a_call_has_a_word_of_it(phone, wdb, caplog):
+    caplog.set_level(logging.DEBUG)
+    phone.call.mouth.faults = [None, "before", "odd"]
+    phone.turn()
+    phone.text("Hello there. This is ready. Ask Zorblax. And Qwyjibo.")
+    phone.frame("stream_end")
+    await phone.got()
+    phone.call.heard({"t": "speaking", "n": 1, "s": 1})
+    phone.call.close()
+    found = (await kept(wdb) + caplog.text).lower()
+    assert "voice_fell" in found and not [word for word in ("hello", "ready", "zorblax", "qwyjibo") if word in found]
+
+
+async def test_a_sentence_that_cannot_be_looked_up_is_on_the_screen_and_the_call_goes_on(phone):
+    phone.turn()
+    phone.text("Hello there. The word is Qwyjibo. This is ready.")
+    phone.frame("stream_end")
+    phone.turn(2)
+    phone.text("And that.")
+    phone.frame("stream_end")
+    await phone.got()
+    assert phone.call.mouth.said == ["Hello there.", SCREEN["en"], "This is ready.", "And that."] and phone.call.run == 2
+
+
 async def test_a_call_that_begins_with_googles_voice_has_googles(phone, wdb, at_google):  # noqa: F811
     await choose(wdb)
     second = await calls.begin(CHAT, "call-2")
@@ -119,7 +166,7 @@ async def sent(phone) -> list[dict]:
     return [phone.call.out.get_nowait() for _ in range(phone.call.out.qsize())]
 
 
-@pytest.mark.parametrize(("faults", "asked"), [(["before", "before"], 2), (["slow"], 1), (["behind", "behind"], 2)])
+@pytest.mark.parametrize(("faults", "asked"), [(["before", "before"], 2), (["slow"], 1), (["behind", "behind"], 2), (["odd", "odd"], 2)])
 async def test_when_it_fails_for_good_he_hears_so_and_the_rest_from_the_systems_voice(phone, wdb, faults, asked):
     phone.call.mouth.faults = [None, *faults]
     phone.turn()
@@ -195,10 +242,25 @@ async def test_the_program_ends_with_the_call(phone):
     assert phone.call.mouth.closed
 
 
-async def test_a_fault_in_its_lists_leaves_the_macs_own_voice(phone, monkeypatch):
+@pytest.mark.parametrize(("where", "fault"), [("Mouth", ValueError("a line that is none")), ("Mouth", IndexError("half a line")),
+                                              ("chosen", OperationalError("select", {}, sqlite3.OperationalError("database is locked")))])
+async def test_a_fault_as_the_call_begins_leaves_the_macs_own_voice(phone, monkeypatch, where, fault):
     def broken():
-        raise ValueError("a line that is none")
-    monkeypatch.setattr(kokoro, "Mouth", broken)
+        raise fault
+    monkeypatch.setattr(*{"Mouth": (kokoro, "Mouth"), "chosen": (google, "chosen")}[where], broken)
     second = await calls.begin(CHAT, "call-2")
     assert second.mouth is None
     await hung_up(second)
+
+
+async def test_of_two_calls_that_begin_at_the_same_moment_one_is_left(phone, monkeypatch):
+    chosen = google.chosen
+
+    async def slow():
+        await asyncio.sleep(0.02)
+        return await chosen()
+    monkeypatch.setattr(google, "chosen", slow)
+    both = await asyncio.gather(calls.begin(CHAT, "call-2"), calls.begin(CHAT, "call-3"))
+    assert [call.over for call in both].count(False) == 1 and calls.find(both[both[0].over].id) and phone.call.over
+    for call in both:
+        await hung_up(call)

@@ -227,7 +227,11 @@ class Call:
         return Gate(None if self.mouth is None else self._can_say)
 
     def _can_say(self, words: str) -> bool:
-        can = self.failed or self.mouth.can_say(words)               # the system's voice says anything
+        try:
+            can = self.failed or self.mouth.can_say(words)           # the system's voice says anything
+        except Exception as exc:  # noqa: BLE001 — then this sentence is on the screen, and the call goes on
+            logger.warning("voice: the voice on this Mac could not look a sentence up: %s", type(exc).__name__)
+            can = False
         self.not_said += not can
         return can
 
@@ -327,9 +331,10 @@ class Call:
                         given = at
                         said.sound.put_nowait(piece)
                 return said.sound.put_nowait(None)
-            except kokoro.Failed as exc:
-                logger.warning("voice: the voice on this Mac did not speak a sentence: %s", exc)
-                if exc.slow:                                         # he has waited long enough
+            except Exception as exc:  # noqa: BLE001 — whatever is wrong with it, the call goes on
+                logger.warning("voice: the voice on this Mac did not speak a sentence: %s",
+                               exc if isinstance(exc, kokoro.Failed) else type(exc).__name__)
+                if getattr(exc, "slow", False):                      # he has waited long enough
                     gone = "slow"
                     break
         if not self.failed:
@@ -544,10 +549,11 @@ _keeping: set[asyncio.Task] = set()       # an ended call's numbers on their way
 async def begin(conversation_id: str, call_id: str) -> Call:
     global _call
     locale = await runtime_messages.selected_locale()
-    if _call is not None:
-        _call.close()
     lang = next((v for v in _LOCALES.values() if v.startswith(locale)), "en-US")
-    _call = Call(conversation_id, call_id, lang, await _mouth(lang))
+    mouth = await _mouth(lang)
+    if _call is not None:                                            # nothing waits between this and the new one
+        _call.close()
+    _call = Call(conversation_id, call_id, lang, mouth)
     return _call
 
 
@@ -555,7 +561,7 @@ async def _mouth(lang: str) -> kokoro.Mouth | None:
     """Google's while he has picked a key for it, else the one made on this Mac once it is here, else the Mac's own (None)."""
     try:
         return kokoro.Mouth() if kokoro.usable(lang) and await google.chosen() is None else None
-    except (OSError, ValueError) as exc:                             # its lists cannot be read
+    except Exception as exc:  # noqa: BLE001 — its lists or the settings cannot be read: the Mac's own voice
         logger.warning("voice: the voice on this Mac: %s", type(exc).__name__)
         return None
 
