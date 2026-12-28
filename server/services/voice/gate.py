@@ -8,11 +8,15 @@ are both the text as it came and the words as they would be spoken. What a secre
 says, and its limits are the gate's: they go by form and wording.
 
 A sentence is spoken before its paragraph is complete, or a long answer would start late. What is checked with it is all
-that has arrived of the paragraph, so a sentence can only be out before a find that had not been written yet."""
+that has arrived of the paragraph, so a sentence can only be out before a find that had not been written yet.
+
+The checks take the time here, and the server does nothing else meanwhile. So a stretch gets a fixed number of them, and
+what comes after that stays on the screen."""
 from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterator
 
 from server.services.voice.secret import ends_in_label, holds_secret
 
@@ -25,6 +29,7 @@ CODE_ON_SCREEN = object()
 _END = re.compile(r"[。！？!?；;…]+[”’\"'」』）)\]*_]*|(?:(?<=[^\W_]{3})|(?<=[)\]”’\"'*`]))\.[”’\"')\]*_]*(?=\s)")
 _LONG = 4000                # characters without a sentence's end: nothing to say aloud, and the patterns would take long
 _LOOK = 2000                # characters of the paragraph looked back at with each sentence; one held stays held
+_MOST = 300                 # pieces checked in one stretch, about a quarter of an hour of speech
 _FENCE = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})")
 _CLOSED = re.compile(r"(`{3,}+).+?\1`*")                               # code that opens and closes on its line
 _OPEN = re.compile(r"(?<!`)`{3,}+(?=([^`]*)$)")                        # code that opens behind other words
@@ -52,15 +57,14 @@ def _plain(text: str) -> str:
     return text if any(c.isalnum() for c in text) else ""
 
 
-def _sentence_end(line: str) -> int | None:
+def _sentence_ends(line: str) -> Iterator[int]:
     kept = _WHOLE.finditer(line)
     whole = next(kept, None)
     for end in _END.finditer(line):
         while whole and whole.end() <= end.start():
             whole = next(kept, None)
         if not (whole and whole.start() <= end.start()):
-            return end.end()
-    return None
+            yield end.end()
 
 
 class Gate:
@@ -78,19 +82,26 @@ class Gate:
         self.held_list = False         # and was held
         self.code = ""                 # the marks that opened the code at hand
         self.within = False            # they stood behind other words: then they may close it there too
+        self.waits = False             # nothing is decided about the line at hand before it has all come
+        self.checks = 0                # how many pieces of this stretch were checked
+        self.over = False              # as many as there may be: the rest of it is not read
         self.said = self.shown = self.told = False     # something was spoken; something was left out; and he was told so
 
     def feed(self, piece: str) -> list:
+        if self.over:
+            self.block = (self.block + piece)[-_LOOK:]         # a label at its end counts for the next stretch
+            return []
         self.text += piece
         return self._take(False)
 
     def finish(self) -> list:
-        out = self._take(True)
+        out = [] if self.over else self._take(True)
         self._end_block()
         self.code = ""
         if self.shown and not self.said:
             out.append(CODE_ON_SCREEN)
-        self.said = self.shown = self.told = False
+        self.said = self.shown = self.told = self.waits = self.over = False
+        self.checks = 0
         return out
 
     def _on_screen(self) -> list:
@@ -106,9 +117,14 @@ class Gate:
 
     def _take(self, last: bool) -> list:
         out: list = []
-        while self.text:
-            line, newline, _ = self.text.partition("\n")
-            whole = bool(newline) or last
+        text, at = self.text, 0
+        while at < len(text):
+            to = text.find("\n", at)
+            whole = to >= 0 or last
+            if self.waits and not whole:
+                break
+            self.waits = False
+            line, newline = (text[at:to], "\n") if to >= 0 else (text[at:], "")
             if self.code or not self.block or self.block.endswith("\n"):          # at the start of a line
                 bare, item = _MARK.sub("", line), bool(_ITEM.match(line))
                 fence = _FENCE.match(bare)
@@ -116,6 +132,7 @@ class Gate:
                 alone = (closed and closed.end() == len(closed.string)) or (
                     not self.block and not item and not self.after_list and _INDENTED.match(line))
                 if not whole and (self.code or fence or alone or _UNDECIDED.fullmatch(line)):
+                    self.waits = len(line) > 2 * _LONG
                     break                                      # not enough of it to tell what it is
                 if self.code or fence or alone or bare.lstrip().startswith("|"):
                     if not whole:
@@ -126,47 +143,61 @@ class Gate:
                     elif fence or alone:
                         self._end_block()
                         self.code, self.within, self.after_label = fence.group(1) if fence else "", False, False
-                    self.shown, self.text = True, self.text[len(line) + 1:]
+                    self.shown, at = True, at + len(line) + 1
                     continue
                 if not line.strip():
                     self._end_block()
-                    self.text = self.text[len(line) + 1:]
+                    at += len(line) + 1
                     continue
                 if not self.block:
                     self.item = item or (self.after_list and line[:1].isspace())
                     held = self.after_label or (self.held_list and self.item)
                 else:
-                    self.item, held = self.item or item, ends_in_label(self.block)
+                    self.item, held = self.item or item, not self.held and ends_in_label(self.block)
                 if held and not self.held:
                     self.held = True
                     out += self._on_screen()
-            end = _sentence_end(line[:2 * _LONG])                  # looked at with every piece: never at more than this
+            ends = _sentence_ends(line[:2 * _LONG])                # looked at with every piece: never at more than this
+            end = next(ends, None)
             long = (len(line) if end is None else end) > _LONG
             if long and not self.held:
                 self.held = True
                 out += self._on_screen()
+            if self.held:                                          # none of its sentences is spoken: all of them at once
+                end = max((e for e in ends if whole or e < len(line)), default=end)
             if end is None and not whole:
+                self.waits = len(line) > 2 * _LONG
                 break
             if end is not None and end == len(line) and not whole:
                 break                                          # a closing quote may still follow
             size = end if end is not None else len(line) + len(newline)
-            piece, rest = self.text[:size], self.text[size:]
+            piece = text[at:at + size]
             opens = _OPEN.search(line if long else _CLOSED.sub(lambda m: " " * len(m.group()), line)) if end is None else None
             self.shown = self.shown or "```" in piece
             words = "" if self.held else _plain(piece[:opens.start()] if opens else piece)
             if not self.held:
-                come, *more = re.split(r"\n[^\S\n]*\n", self.text[:2 * _LOOK], maxsplit=1)
+                self.checks += 1
+                if self.checks > _MOST:
+                    self.over = self.held = self.item = True   # held like a list: what goes on with it stays out too
+                    self.block, self.text = (self.block + text[at:])[-_LOOK:], ""
+                    return out + self._on_screen()
+                come, *more = re.split(r"\n[^\S\n]*\n", text[at:at + 2 * _LOOK], maxsplit=1)
                 come += "\n" if more or last else ""
                 # As it came, with what is there of the rest; and all that would be spoken now.
                 if holds_secret(self.block[-_LOOK:] + come) or holds_secret(self.spoken[-_LOOK:] + words):
                     self.held, words = True, ""
                     out += self._on_screen()
-            self.block, self.text = self.block + piece, rest
-            self.spoken += words + ("\n" if piece.endswith("\n") else " ")
+            self.block, at = self.block + piece, at + size
+            if self.held:
+                if len(self.block) > 16 * _LOOK:                   # only its end is still asked for, whatever stands behind it
+                    self.block = self.block[max(0, len(self.block.rstrip()) - _LOOK):]
+            else:
+                self.spoken += words + ("\n" if piece.endswith("\n") else " ")
             if words:
                 self.said = True
                 out.append(words)
             if opens and newline and len(opens.group(1).split()) < 2:              # else one talks about the marks
                 self._end_block()
                 self.code, self.within, self.after_label = opens.group(), True, False
+        self.text = text[at:]
         return out

@@ -1,5 +1,6 @@
 """What of a reply is spoken (docs/specs/2026-12-23-voice.md, section 4): whole sentences as they come, no code, links or
 markup, and nothing of a paragraph from the place on where a password or key was found."""
+import random
 import subprocess
 import sys
 import time
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from server.services.voice import gate as gates
 from server.services.voice.gate import CODE_ON_SCREEN, ON_SCREEN, Gate
 from tests.server.voice.ordinary_answers import NAMES_NONE, NAMES_ONE
 
@@ -157,8 +159,9 @@ def test_it_says_so_once_in_a_reply():
     assert spoken(f"{KEY}\n\n好的。\n\n{KEY}") == [ON_SCREEN, "好的。"]
 
 
-def test_a_very_long_paragraph_is_cut_in_reasonable_time():
+def test_a_very_long_paragraph_is_cut_in_reasonable_time(monkeypatch):
     start = time.process_time()                          # 6 s; the Mac may be busy with other work
+    monkeypatch.setattr(gates, "_MOST", 3000)
     assert len(spoken("一句话。" * 3000, 20)) == 3000
     assert time.process_time() - start < 30
 
@@ -387,26 +390,131 @@ for few, some, many in zip(texts(40), texts(1000), texts(10000)):
     assert ran.returncode == 0, ran.stderr[-500:]
 
 
-def test_what_a_piece_costs_does_not_grow_with_what_came_before_it():
-    """As a reply comes: the same 2,000 characters after a short and after a long beginning of the same line."""
-    asked = """
+#: Texts that never meet the ceiling, since little or nothing of them is checked: (how it begins, what is repeated).
+UNCHECKED = [
+    ("Use ", "word and "), ("Use ", "a"), ("Use ", "`"), ("Use ", "```a"), ("Use ", "["), ("Use ", "- "), ("Use ", "已"),
+    ("", "- "), ("", "# "), ("", "> "), ("", "1. "), ("", " "), ("", "~"), ("", "``` a "), ("", "````a```"), ("```", "ab "), ("```\n", "ab "),
+    ("| ", "a | "), ("```\n", "x = 1\n"), ("", "| a | b |\n"), ("", "\n"), ("", " \n"), ("", "```\na\n```\n"),
+    ("", "The words go on here and say nothing much at all, " * 77 + "end. "),
+    ("The password is hunter2hunter2\n", "ab\n"), ("password:\n", "- ab\n"), ("password:\n", "- abc!\n"),
+    ("The password is hunter2hunter2 ", "abc. "), ("The password is hunter2hunter2 ", "a!"), ("The password is hunter2hunter2 ", "`a` abc. "),
+    ("密码是 hunter2hunter2 ", "好的。"), ("The password is hunter2hunter2 ", "abc! [a](b) "), ("The password is hunter2hunter2 ", "abc! ``` "),
+]
+#: And texts that meet it: the shortest pieces, and what a check takes longest for.
+CHECKED = [
+    ("", "a\n"), ("", "abc. "), ("", "ab! "), ("", "! "), ("", "☀!\n"), ("", "好。"), ("", "the PIN is missing\n"), ("", "The password is missing. "),
+    ("", "A_B_C\n"), ("", "\"ab\" x\n"), ("", "password is not set\n"), ("", "a 1, 2, 3 b\n"),
+]
+
+
+def in_its_own_process(asked: str, kinds: list, ceiling: int = gates._MOST) -> None:
+    """Such a time is held against another one of the same text, which doesn't depend on the Mac. In a process of its own,
+    which can be ended."""
+    begin = f"""
 import time
+from server.services.voice import gate
 from server.services.voice.gate import Gate
+gate._MOST = {ceiling}
 
-def took(piece, before):
-    gate, text = Gate(), piece * (2000 // len(piece))
-    gate.feed("Use " + piece * (before // len(piece)))
-    start = time.process_time()
-    for at in range(0, len(text), 8):
-        gate.feed(text[at:at + 8])
-    return time.process_time() - start
+def text(start, piece, size):
+    return (start + piece * (size // len(piece) + 1))[:size]
 
-for piece in ("word and ", "a", "`", "```a", "[", "- ", "已"):
-    short, long = took(piece, 10000), took(piece, 200000)
-    assert long < 4 * short + 0.05, (piece, short, long)
+for start, piece in {kinds!r}:
 """
-    ran = subprocess.run([sys.executable, "-c", asked], cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True, timeout=60)
+    ran = subprocess.run([sys.executable, "-c", begin + asked], cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True, timeout=100)
     assert ran.returncode == 0, ran.stderr[-500:]
+
+
+def test_what_a_piece_costs_does_not_grow_with_what_came_before_it():
+    """As a reply comes: the same 2,000 characters after a short and after a long beginning."""
+    in_its_own_process("""
+    took = []
+    for before in (10000, 200000):
+        voice, all = Gate(), text(start, piece, before + 2000)
+        voice.feed(all[:before])
+        begun = time.process_time()
+        for at in range(before, before + 2000, 8):
+            voice.feed(all[at:at + 8])
+        took.append(time.process_time() - begun)
+    assert took[1] < 4 * took[0] + 0.05, (start, piece, took)
+""", UNCHECKED + CHECKED, 100)
+
+
+def test_a_long_text_that_is_hardly_checked_costs_no_more_than_reading_it():
+    in_its_own_process("""
+    took = []
+    for size in (60000, 600000):
+        voice, begun = Gate(), time.process_time()
+        voice.feed(text(start, piece, size))
+        took.append(time.process_time() - begun)
+        assert not voice.over, (start, piece, "meets the ceiling")
+    assert took[1] < 15 * took[0] + 0.1, (start, piece, took)
+""", UNCHECKED)
+
+
+def test_a_long_text_of_short_pieces_costs_no_more_from_its_ceiling_on():
+    in_its_own_process("""
+    took = []
+    for size in (60000, 600000):
+        voice, begun = Gate(), time.process_time()
+        voice.feed(text(start, piece, size))
+        took.append(time.process_time() - begun)
+        assert voice.over, (start, piece, "does not meet the ceiling")
+    assert took[1] < 1.5 * took[0] + 0.1, (start, piece, took)
+""", CHECKED, 100)
+
+
+@pytest.mark.parametrize("size", [None, 8])
+def test_from_its_ceiling_on_a_stretch_stays_on_the_screen_and_he_is_told_once(size):
+    text = "The build is ready. " * 1000 + f"\n\n{KEY}\n\nIt is done.\n"
+    assert spoken(text, size) == ["The build is ready."] * gates._MOST + [ON_SCREEN]
+    assert spoken(f"{KEY}\n\n{text}", size) == [ON_SCREEN] + ["The build is ready."] * (gates._MOST - 1)    # he was told before
+    gate = Gate()
+    gate.feed(text)
+    assert gate.finish() == [] and gate.feed("Then go on.\n") == ["Then go on."]                            # the next stretch
+
+
+@pytest.mark.parametrize("size", [None, 8])
+def test_code_tables_and_what_is_held_do_not_bring_the_ceiling_nearer(size):
+    much = "```\nx = 1. y!\n```\n" * 400 + "| a. | b! |\n" * 400 + f"\n\n{KEY} " + "One more. " * 400
+    assert spoken(f"Look.\n{much}\n\nIt is done.", size) == ["Look.", ON_SCREEN, "It is done."]
+
+
+@pytest.mark.parametrize("size", [None, 8])
+@pytest.mark.parametrize("end,then", [("Here is the password:", "zebra giraffe"), ("Your passwords:\n- giraffe\n", "- zebra"), ("### Password\n\n", "zebra")])
+def test_a_label_at_the_end_of_what_was_not_read_holds_what_stands_under_it(size, end, then):
+    gate, text = Gate(), "The build is ready. " * 1000 + "\n\n" + end
+    for at in range(0, len(text), size or len(text)):
+        gate.feed(text[at:at + (size or len(text))])
+    gate.finish()
+    assert gate.feed(f"{then}\n\nKeep it safe.\n") == [ON_SCREEN, "Keep it safe."]
+
+
+@pytest.mark.parametrize("ceiling", [1, 3, 7])
+def test_the_ceiling_only_cuts_off_and_adds_the_one_line(ceiling, monkeypatch):
+    parts = ["I moved it. ", "Yes! ", "好的。", "The password is ", "password: ", "hunter2hunter2 ", "PIN\n", "\n", "\n\n", "- ", "1. ", "# ", "    ",
+             "| a |\n", "```", "```\n", "`", "[a](b) ", "word " * 20, "ab. " * 5, "x = 1\n", "The key is on the table. "]
+    cut = 0
+    for n in range(300):
+        pick = random.Random(n)
+        text, size = "".join(pick.choice(parts) for _ in range(pick.randint(20, 150))), pick.choice([None, 1, 7, 50])
+        monkeypatch.setattr(gates, "_MOST", 10**9)
+        whole = spoken(text, size)
+        monkeypatch.setattr(gates, "_MOST", ceiling)
+        some = spoken(text, size)
+        if some != whole:
+            cut += 1
+            kept = some if ON_SCREEN in some[:-1] else some[:-1]
+            assert kept == whole[:len(kept)] and ON_SCREEN in some, (n, text, size)
+    assert cut > 30
+
+
+@pytest.mark.parametrize("line", ["```\n" + "x " * 6000 + "``` y\ntiger\n```\n", "```" + "tiger " * 2000 + "```\n", "| " + "tiger | " * 2000 + "\n",
+                                  f"{KEY} " + "on and " * 2000 + "on. Zebra.\nTiger.\n", " " * 9000 + "tiger\n"])
+def test_a_line_of_more_than_is_looked_at_is_decided_when_it_has_all_come(line):
+    out = spoken(f"Look.\n\n{line}\nIt is done.", 50)
+    assert out == spoken(f"Look.\n\n{line}\nIt is done.")
+    assert [said for said in out if isinstance(said, str)] == ["Look.", "It is done."]
 
 
 @pytest.mark.parametrize("size", [8, 10**9])
@@ -415,4 +523,4 @@ def test_a_stretch_without_an_end_stays_on_the_screen_and_what_follows_is_spoken
         gate, text = Gate(), "It goes on" + " and on" * 1400 + end
         assert [said for at in range(0, len(text), size) for said in gate.feed(text[at:at + size])] == [ON_SCREEN]
         assert gate.feed("It is done.\n") == ["It is done."]
-    assert Gate().feed("The build is ready. " * 400 + "\n") == ["The build is ready."] * 400       # long, and sentences
+    assert Gate().feed("The build is ready. " * 290 + "\n") == ["The build is ready."] * 290       # long, and sentences
