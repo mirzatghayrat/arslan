@@ -3,7 +3,7 @@
 Called by both /settings/test-llm (raw fields) and
 /settings/provider-configs/{id}/test (saved config).
 
-Returns ``{ok: bool, error: str | None, latency_ms: int | None}``.
+Returns ``{ok: bool, error: str | None, code: str | None, latency_ms: int | None}``.
 """
 from __future__ import annotations
 
@@ -32,8 +32,16 @@ async def test_connection(
     """Make a minimal chat call and return a result dict.
 
     This function MUST NOT raise — all exceptions are caught and returned as
-    ``{ok: False, error: "…", latency_ms: None}``.
+    ``{ok: False, error: "…", code: …, latency_ms: None}``. `code` says which failure it is, None when unknown.
     """
+    from server.services import model_catalog, provider_error_messages, runtime_messages
+
+    def failed(error: str, code: str | None) -> dict:
+        return {"ok": False, "error": error, "code": code, "latency_ms": None}
+
+    # No header can carry it, and the library that refuses it quotes the header, key and all.
+    if not model_catalog._sendable(api_key):
+        return failed(provider_error_messages.render("key_unusable", await runtime_messages.selected_locale()), "key_unusable")
 
     # Expand a preset name (e.g. "deepseek") into concrete provider/model/base_url.
     real_provider, real_model, real_base_url = expand_preset(provider, model, base_url)
@@ -47,9 +55,8 @@ async def test_connection(
             timeout=_TIMEOUT_S,
         )
         latency_ms = int((time.perf_counter() - t0) * 1000)
-        return {"ok": True, "error": None, "latency_ms": latency_ms}
+        return {"ok": True, "error": None, "code": None, "latency_ms": latency_ms}
     except Exception as exc:  # noqa: BLE001
-        from server.services import runtime_messages, provider_error_messages
         locale = await runtime_messages.selected_locale()
         # Order matters, most-specific first.
         #
@@ -60,8 +67,7 @@ async def test_connection(
                 and isinstance(exc, httpx.HTTPStatusError)
                 and exc.response.status_code in (401, 403)):
             status = exc.response.status_code
-            return {"ok": False, "error": provider_error_messages.render("key_required", locale, status=status),
-                    "latency_ms": None}
+            return failed(provider_error_messages.render("key_required", locale, status=status), "key_required")
 
         # (2) Otherwise give the SAME explanation the chat path gives (#67). The
         # old code guessed from the status alone and answered every 401/403 with
@@ -74,7 +80,13 @@ async def test_connection(
         # is heavy and this module is pulled in eagerly by the settings API.
         from server.orchestrator import llm_errors
 
-        explained = llm_errors.explain(str(exc), locale=locale)
-        if explained:
-            return {"ok": False, "error": explained, "latency_ms": None}
-        return {"ok": False, "error": str(exc) or provider_error_messages.render("connection_failed", locale), "latency_ms": None}
+        raw = model_catalog._without_key(str(exc), api_key)
+        category = llm_errors.classify(raw)
+        if category is None and isinstance(exc, TimeoutError | httpx.TransportError):
+            category = "transport"   # these often have no text of their own
+        # "The key is wrong" needs the provider's own status: a proxy's page or a server's fault can say "unauthorized".
+        if category == "auth" and isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (401, 403):
+            category = None
+        if category:
+            return failed(llm_errors.explain(raw, locale=locale) or provider_error_messages.render(category, locale), category)
+        return failed(raw or provider_error_messages.render("connection_failed", locale), None)

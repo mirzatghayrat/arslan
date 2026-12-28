@@ -303,6 +303,9 @@ class TestLLMOut(BaseModel):
 
     ok: bool
     error: str | None = None
+    #: Which failure `error` tells (`provider_error_messages`' key), so the page needn't read the sentence. None on
+    #: success and for a failure without words of its own. "auth" and "key_unusable" alone say that the key is wrong.
+    code: str | None = None
     latency_ms: int | None = None
 
 

@@ -463,6 +463,9 @@ export interface TestLlmBody {
 export interface TestLlmResult {
   ok: boolean;
   error?: string;
+  /** Which failure `error` tells; null on success and for one without words of its own. Only "auth" and "key_unusable" say
+   *  that the key is wrong. Treat a code this page doesn't know like null. */
+  code?: string | null;
   latency_ms?: number;
 }
 
