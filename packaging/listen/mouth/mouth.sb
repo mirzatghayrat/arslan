@@ -2,11 +2,14 @@
 ; What arslan-mouth may do: read the voice and its own program folder. All else is refused, so a fault in the library or in a
 ; model file reaches no network, no file of his, no other program and no microphone. The sound goes out through its output.
 ; MOUTH: the folder of the program and its library. PACK: the folder of the voice. Both without symbolic links.
+; What it needs of the system is named here. The system's own profile is not imported: it opens services that can reach outside.
 (deny default)
-(import "system.sb")
 (allow process-exec (literal (string-append (param "MOUTH") "/arslan-mouth")))
-(allow file-read* (subpath (param "MOUTH")) (subpath (param "PACK")))
-; After the import, so that nothing in it opens these.
-(deny network*)
-(deny file-write*)
-(deny process-fork)
+(allow file-read* file-map-executable (subpath (param "MOUTH")) (subpath "/System/Library") (subpath "/usr/lib")
+  (subpath "/System/Volumes/Preboot/Cryptexes/OS"))
+(allow file-read* (subpath (param "PACK")) (literal "/") (literal "/dev/null") (literal "/dev/urandom"))
+; What kind of Mac this is; not what else runs on it, or how it was started. `deny default` leaves the first of these open.
+(deny process-info*)
+(allow process-info* (target self))
+(allow sysctl-read)
+(deny sysctl-read (sysctl-name-prefix "kern.proc"))

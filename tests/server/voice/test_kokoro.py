@@ -116,6 +116,48 @@ async def test_the_program_goes_with_the_call(mouth):
         await heard(mouth, "good")
 
 
+async def test_hung_up_while_it_starts_it_does_not_stay(mouth, monkeypatch):
+    real, begun = asyncio.create_subprocess_exec, []
+
+    async def start(*args, **options):
+        begun.append(await real(*args, **options))
+        mouth.close()
+        return begun[0]
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    with pytest.raises(kokoro.Failed):
+        await mouth.warm()
+    assert await asyncio.wait_for(begun[0].wait(), 5) != 0
+
+
+async def test_it_always_runs_under_the_rules_beside_it_and_gets_nothing_of_the_servers_environment(mouth, monkeypatch, tmp_path):
+    monkeypatch.setenv("ARSLAN_HIS_KEY", "his")
+    his, folder = Path(os.path.realpath(tmp_path)) / "his", kokoro.program()
+    his.write_text("his")
+    (folder / "mouth.sb").write_text(f'(version 1)(allow default)(deny file-read-data (literal "{his}"))')
+    program = folder / "arslan-mouth"
+    program.write_text(program.read_text().replace("while head", f"""try:
+    open({str(his)!r})
+    log.write("reads it\\n")
+except OSError:
+    log.write("refused\\n")
+log.write("a key of the server's: %s\\n" % ("ARSLAN_HIS_KEY" in os.environ))
+while head""", 1))
+    await heard(mouth, "good")
+    assert mouth.log()[1:3] == ["refused", "a key of the server's: False"]
+
+
+async def test_the_time_for_a_sentence_counts_what_is_still_made_of_the_one_he_stopped(mouth, monkeypatch):
+    """The program finishes what it began. Else one long sentence he stops costs him the voice for the rest of the call."""
+    monkeypatch.setattr(kokoro, "_SENTENCE_S", 0.2)
+    monkeypatch.setattr(kokoro, "_SOUND_S", 0.1)
+    await heard(mouth, "good")
+    stopped = asyncio.create_task(heard(mouth, "slow good word good word"))          # 0.3 s of work
+    await asyncio.sleep(0.05)
+    stopped.cancel()
+    monkeypatch.setattr(kokoro, "_SENTENCE_S", 0.0)
+    assert await heard(mouth, "good") == (7,) and sum(line.startswith("start") for line in mouth.log()) == 1
+
+
 def test_it_is_used_only_when_it_is_here_and_for_its_languages(monkeypatch, tmp_path):
     monkeypatch.setenv("ARSLAN_DATA_DIR", str(tmp_path / "data"))
     fits = [True]
@@ -155,13 +197,23 @@ PROBE = r"""
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <servers/bootstrap.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <sys/un.h>
 #include <unistd.h>
 int main(int c, char **v) {
     struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(atoi(v[1])), .sin_addr.s_addr = htonl(0x7f000001)};
     int s = socket(AF_INET, SOCK_STREAM, 0);
     printf("pack %d\n", open(v[2], O_RDONLY) >= 0);
     printf("connect %d\n", s >= 0 && !connect(s, (void *)&to, sizeof to));
+    struct sockaddr_un log = {.sun_family = AF_UNIX, .sun_path = "/var/run/syslog"};
+    mach_port_t service = 0;
+    printf("system log %d\n", !connect(socket(AF_UNIX, SOCK_DGRAM, 0), (void *)&log, sizeof log));
+    printf("trustd %d\n", !bootstrap_look_up(bootstrap_port, "com.apple.trustd.agent", &service));
+    static char args_of[1 << 20];
+    size_t size = sizeof args_of;
+    printf("others %d\n", !sysctl((int[]){CTL_KERN, KERN_PROCARGS2, getppid()}, 3, args_of, &size, NULL, 0));
     printf("read %d\n", open(v[3], O_RDONLY) >= 0);
     printf("write %d\n", open(v[4], O_WRONLY | O_CREAT, 0600) >= 0);
     printf("write in pack %d\n", open(v[2], O_WRONLY) >= 0);
@@ -191,8 +243,9 @@ def test_its_sandbox_lets_it_read_the_voice_and_nothing_else(tmp_path):
     with socket.create_server(("127.0.0.1", 0)) as server:
         args = [program / "arslan-mouth", str(server.getsockname()[1]), pack / "model.onnx", tmp_path / "secret", tmp_path / "written"]
         free = subprocess.run(args, capture_output=True, text=True).stdout.split("\n")
-        assert {"connect 1", "read 1", "write 1", "fork 1", "start 1"} <= set(free)       # the probe itself can
+        assert {"connect 1", "system log 1", "trustd 1", "others 1", "read 1", "write 1", "fork 1", "start 1"} <= set(free)       # the probe itself can
         (tmp_path / "written").unlink()
         ran = subprocess.run(["/usr/bin/sandbox-exec", "-D", f"MOUTH={program}", "-D", f"PACK={pack}", "-f", MOUTH / "mouth.sb", *args],
                              capture_output=True, text=True)
-    assert ran.stdout.split("\n")[:-1] == ["pack 1", "connect 0", "read 0", "write 0", "write in pack 0", "fork 0", "start 0"], ran.stderr
+    assert ran.stdout.split("\n")[:-1] == ["pack 1", "connect 0", "system log 0", "trustd 0", "others 0", "read 0", "write 0",
+                                           "write in pack 0", "fork 0", "start 0"], ran.stderr

@@ -79,7 +79,7 @@ class Mouth:
         self.reader: asyncio.Task | None = None
         self.one = asyncio.Lock()        # one sentence is made at a time, in the order they came
         self.id = 0
-        self.asked: set[int] = set()     # what this program still owes an answer to
+        self.asked: dict[int, int] = {}  # what this program still owes an answer to, and of how many sounds
         self.closed = False
 
     def can_say(self, text: str) -> bool:
@@ -95,7 +95,7 @@ class Mouth:
             "/usr/bin/sandbox-exec", "-D", f"MOUTH={folder}", "-D", f"PACK={pack}", "-f", str(folder / "mouth.sb"),
             str(folder / "arslan-mouth"), str(pack / "model.onnx"), str(pack / "voices.bin"), str(SPEAKER),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env={}, cwd="/")
-        self.made, self.asked = asyncio.Queue(), set()
+        self.made, self.asked = asyncio.Queue(), {}
         self.reader = asyncio.create_task(self._read(self.process, self.made, self.asked))
         if self.closed:
             self._kill()
@@ -103,7 +103,7 @@ class Mouth:
         return self.process
 
     @staticmethod
-    async def _read(process: asyncio.subprocess.Process, made: asyncio.Queue, asked: set[int]) -> None:
+    async def _read(process: asyncio.subprocess.Process, made: asyncio.Queue, asked: dict[int, int]) -> None:
         """Apart from the sentence that waits, since one that is stopped in the middle must not leave half an answer behind.
         The program is the one part that handles a file from outside: an answer nobody asked for, or one that says it is longer
         than speech can be, is not read, and the program counts as fallen."""
@@ -113,7 +113,7 @@ class Mouth:
                 if number not in asked or count > _MOST:
                     logger.warning("voice: the voice on this Mac answered what it was not asked")
                     break
-                asked.discard(number)
+                del asked[number]
                 made.put_nowait((number, await process.stdout.readexactly(2 * count)))
         except (asyncio.IncompleteReadError, OSError):
             pass
@@ -145,9 +145,9 @@ class Mouth:
         try:
             process = await self._started()
             self.id += 1
-            self.asked.add(self.id)
+            self.asked[self.id] = len(ids)
             process.stdin.write(struct.pack(f"<IIf{len(ids)}i", self.id, len(ids), _SPEED, *ids))
-            return await within(self._answer(), _SENTENCE_S + _SOUND_S * len(ids) + (_START_S if new else 0))
+            return await within(self._answer(), _SENTENCE_S + _SOUND_S * sum(self.asked.values()) + (_START_S if new else 0))
         except (OSError, TimeoutError) as exc:
             self._kill()
             raise Failed(type(exc).__name__, slow=type(exc) is TimeoutError) from None
