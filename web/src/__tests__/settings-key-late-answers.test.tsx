@@ -227,6 +227,42 @@ describe("an address nobody pressed for", () => {
     expect(S.sends.every((s) => s.address === OLD)).toBe(true);
   });
 
+  // The model is saved as soon as it is picked, the address only by its press: leaving in between keeps the one, not the other.
+  const pairInUse = () => {
+    expect(S.puts).toEqual([{ model: "deepseek-reasoner" }]);
+    expect(S.rows.get(1)).toMatchObject({ model: "deepseek-reasoner", base_url: OLD });
+    expect(app.list[0]).toMatchObject({ model: "deepseek-reasoner", base_url: OLD });
+    expect((el("provider-config-model-0") as HTMLInputElement).value).toBe("deepseek-reasoner");
+    expect(shownAddress()).toBe(OLD);
+    expect(screen.queryByTestId("provider-config-baseurl-0-trial")).toBeNull();
+    expect(document.documentElement.outerHTML).not.toContain(NEW);
+  };
+
+  it("with a model picked meanwhile, then left: the old address with the new model, and the old 'Works' is gone", async () => {
+    await start(); openRow(); expect(says()).toBe("ok");
+    address(NEW); S.hold.add("saved"); pickModel("deepseek-reasoner"); await settle();
+    expect(says()).toBe("testing");
+    await leavePage(); await comeBack(); openRow();
+    pairInUse();
+    expect(says()).toBe("untested");
+    expect(S.sends.filter((s) => s.via === "saved")).toEqual([{ key: SAVED, address: OLD, model: "deepseek-reasoner", via: "saved" }]);
+  });
+
+  it("with a model still being saved when Settings is left: the same pair on return", async () => {
+    await start(); openRow(); address(NEW); S.hold.add("model"); pickModel("deepseek-reasoner");
+    await leavePage(); await next("model"); await comeBack(); openRow();
+    pairInUse();
+    expect(says()).not.toBe("ok");
+  });
+
+  it("with a model picked meanwhile that the old address doesn't have: the row says so, about that pair", async () => {
+    S.answer = ({ model }) => (model === "deepseek-reasoner" ? { ok: false, error: "no such model" } : { ok: true, latency_ms: 5 });
+    await start(); openRow(); address(NEW); pickModel("deepseek-reasoner"); await settle();
+    expect(says()).toBe("failed");
+    expect(shownAddress()).toBe(NEW);
+    expect(S.sends.every((s) => s.address === OLD)).toBe(true);
+  });
+
   it("read from the server during a key's check: the key waits, with that address in view", async () => {
     await start(); openRow(); S.hold.add("check"); replaceWith(K1);
     S.rows.get(1)!.base_url = NEW; await readAgain();
