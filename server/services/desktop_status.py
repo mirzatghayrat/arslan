@@ -305,11 +305,16 @@ def awaiting_approval(conversation_id: str | None) -> Iterator[None]:
         token = next(_tokens)
         _awaiting[token] = conversation_id
     push("approval_needed", conversation_id=conversation_id)
+    from server.services import voice
     try:
+        voice.card_waits(conversation_id)
         yield
     finally:
         with _lock:
             _awaiting.pop(token, None)
+            waits = conversation_id in _awaiting.values()
+        if not waits:
+            voice.card_waits(conversation_id, False)
 
 
 def snapshot(after: int = 0) -> dict:

@@ -1,0 +1,147 @@
+"""A call over a real turn: the socket, the tool loop and a scripted model (no sound, no Google)."""
+import json
+import time
+
+import pytest
+
+from arslan.models import LLMResponse
+from server.orchestrator import tool_loop
+from server.services import run_registry, steering, turn_journal
+from server.services.voice import call as calls
+from tests.server.conftest import build_ws_client
+from tests.server.test_k9b_steering import STEER, _call, _wire
+from tests.server.test_run_command_confirm_flow import _collect_until
+from tests.server.voice.test_voice_call import hung_up
+
+CHAT = "voice-turn"
+
+
+@pytest.fixture
+def app_client(tmp_path, monkeypatch, portal):
+    yield build_ws_client(portal, tmp_path, monkeypatch, db_name="voice.db")
+    for d in (run_registry._tasks, run_registry._by_conversation, run_registry._sinks, run_registry._recorders,
+              turn_journal._active, steering._open, steering._taken):
+        d.clear()
+
+
+class Model:
+    def __init__(self):
+        self.inputs = []
+
+    async def chat(self, system, user, history=None, tools=None, temperature=0.7, **kwargs):
+        self.inputs.append(json.dumps([*(history or []), {"role": "user", "content": user}], ensure_ascii=False, default=str))
+        if len(self.inputs) == 1:
+            return LLMResponse(content="Let me look at that. ", usage={}, tool_calls=[_call("fixture_wait", {"tag": "a"}, "c1")])
+        return LLMResponse(content="Here is the answer. ", tool_calls=[], usage={})
+
+
+def drained(call, speeches: int = 1) -> list[dict]:
+    """What there is once so many speeches have ended; each sentence reads the settings first."""
+    out, until = [], time.monotonic() + 10
+    while sum(c["c"] == "end" for c in list(call.out._queue)) < speeches:
+        assert time.monotonic() < until, "no speech came to its end"
+        time.sleep(0.01)
+    while not call.out.empty():
+        out.append(call.out.get_nowait())
+    return out
+
+
+def test_the_model_knows_of_the_call_and_of_the_stop_and_only_then_speaks_again(app_client, monkeypatch):
+    model = Model()
+    tool = _wire(monkeypatch, model)
+    call = app_client.portal.call(calls.begin, CHAT, "call-1")
+    with app_client.websocket_connect(f"/ws/arslan/{CHAT}") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "two waits"})
+        assert tool.started.wait(5)
+        spoken = drained(call)
+        app_client.portal.call(call.heard, {"t": "stopped", "n": 1, "s": 1, "dropped": 1, "by": "voice"})
+        ws.send_json({"type": "user_message", "content": STEER})
+        _collect_until(ws, "queued")
+        tool.release.set()
+        _collect_until(ws, "stream_end")
+    after = drained(call)
+    app_client.portal.call(call.close)
+    assert calls.CALL_NOTE in model.inputs[0] and "Let me look at that." not in model.inputs[0]
+    assert "stopped your spoken reply" in model.inputs[1] and "Let me look at that." in model.inputs[1]
+    assert [(c["c"], c["n"], c.get("text")) for c in spoken] == [("say", 1, "Let me look at that."), ("end", 1, None)]
+    assert [(c["c"], c["n"], c.get("text")) for c in after] == [("say", 2, "Here is the answer."), ("end", 2, None)]
+
+
+def test_the_note_of_a_call_says_where_a_secret_goes():
+    assert "A password, key or code they have to see goes in a code block" in calls.CALL_NOTE
+
+
+def test_without_a_call_the_model_is_told_nothing_of_one(app_client, monkeypatch):
+    model = Model()
+    _wire(monkeypatch, model).release.set()
+    with app_client.websocket_connect(f"/ws/arslan/{CHAT}") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "two waits"})
+        _collect_until(ws, "stream_end")
+    assert len(model.inputs) == 2 and "voice call" not in "".join(model.inputs)
+
+
+def test_a_long_text_before_the_work_is_spoken_once(app_client, monkeypatch):
+    """It goes out live, comes back as the step's note, and is folded away when the answer begins."""
+    long = "Let me look at that, and then at the other one. " * 6
+
+    class Streams(Model):
+        def native_trajectory(self):
+            return True
+
+        async def chat_trajectory(self, system, messages, on_text=None, **_):
+            reply = await self.chat(system, messages)
+            reply.content = long if reply.tool_calls else reply.content
+            for at in range(0, len(reply.content), 9):
+                on_text(reply.content[at:at + 9])
+            return reply
+
+    _wire(monkeypatch, Streams()).release.set()
+    call = app_client.portal.call(calls.begin, CHAT, "call-1")
+    call.free = 1000                                            # as if he had heard them all
+    with app_client.websocket_connect(f"/ws/arslan/{CHAT}") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "two waits"})
+        frames = _collect_until(ws, "stream_end")
+    said = [(c["n"], c.get("text")) for c in drained(call, 2)]
+    app_client.portal.call(call.close)
+    assert any(f["type"] == "stream_restart" for f in frames)    # it did go out live
+    assert said == [(1, long.split(".")[0] + ".")] * 6 + [(1, None), (2, "Here is the answer."), (2, None)]
+
+
+@pytest.mark.parametrize("whose,told", [({"steerable": True}, 2), ({}, 0), ({"steerable": True, "steer_key": "job-1"}, 0)])
+async def test_only_the_conversations_own_turn_is_part_of_the_call(wdb, monkeypatch, whose, told):
+    """A background job in the same conversation, one with a goal too, is not told of the call and says nothing in it."""
+    model = Model()
+    tool = _wire(monkeypatch, model)
+    tool.release.set()
+    call = await calls.begin(CHAT, "call-1")
+    await tool_loop.run_native(system="S", user_content="two waits", history=[], emit=lambda e: None, on_chunk=lambda c: None,
+                               resolve_tools=lambda: _table(), adapter_override=model, conversation_id=CHAT,
+                               log_events=False, **whose)
+    assert sum(calls.CALL_NOTE in text for text in model.inputs) == told and len(model.inputs) == 2
+    assert bool(call.i) == bool(told)
+    await hung_up(call)
+
+
+async def _table():
+    return [{"key": "fixture_wait", "description": "Waits for the test."}]
+
+
+def test_words_of_a_call_are_stored_as_spoken_and_as_his_own(app_client, monkeypatch):
+    """`source` stays empty, as for a typed message: anything in it would stop his words from teaching anything."""
+    from sqlalchemy import select
+
+    from server.db.models import ArslanMessage
+    _wire(monkeypatch, Model()).release.set()
+    with app_client.websocket_connect(f"/ws/arslan/{CHAT}") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "book the later train", "came_in": "spoken"})
+        _collect_until(ws, "stream_end")
+
+    async def row():
+        async with app_client.db_maker() as db:
+            return (await db.execute(select(ArslanMessage).where(ArslanMessage.role == "user"))).scalars().one()
+    kept = app_client.portal.call(row)
+    assert (kept.content, kept.came_in, kept.pasted_at, kept.source or None) == ("book the later train", "spoken", None, None)

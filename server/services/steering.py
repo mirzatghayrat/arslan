@@ -39,6 +39,8 @@ class Steer:
     done: asyncio.Event = field(default_factory=asyncio.Event)     # part of the turn, or handed back
 
     def hand_back(self) -> None:
+        if self.frame.get("_his") is not None:
+            self.frame["_his"].begins = False
         self.inbox.put_nowait(self.frame)
         self.settle()
 
@@ -102,15 +104,17 @@ def put(conversation_id: str, steer: Steer) -> bool:
 
 
 def waiting(conversation_id: str) -> bool:
-    return bool(_open.get(conversation_id))
+    return any(its is None or not its.unsaid for its in (s.frame.get("_his") for s in _open.get(conversation_id) or []))
 
 
 def take(conversation_id: str) -> list[Steer]:
-    """Everything in the box, in the order it came; the box stays open for the rest of the turn."""
+    """Everything in the box, in the order it came, but for a call's sentence he took back; the box stays open for the
+    rest of the turn."""
+    from server.services import voice
     box = _open.get(conversation_id)
     if not box:
         return []
-    taken, box[:] = list(box), []
+    taken, box[:] = [steer for steer in box if voice.begins(steer.frame)], []
     _taken.extend(taken)
     return taken
 

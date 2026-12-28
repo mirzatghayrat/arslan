@@ -81,6 +81,8 @@ class SettingsIn(BaseModel):
     voice_input_locale: str | None = None
     voice_mode: str | None = None
     voice_endpoint_silence_ms: str | None = None
+    voice_google_config_id: str | None = None
+    voice_google_voice: str | None = None
     tool_timeout_s: str | None = None        # v0.1.66 (7): seconds, 10-120 (clamped when read)
 
     @field_validator("sandbox_allowed_sites")
@@ -157,6 +159,8 @@ class SettingsOut(BaseModel):
     voice_input_locale: str = ""
     voice_mode: str = ""
     voice_endpoint_silence_ms: str = ""
+    voice_google_config_id: str = ""   # empty: the Mac's own voice
+    voice_google_voice: str = ""
     tool_timeout_s: str = ""
 
 
@@ -409,6 +413,8 @@ class RunOut(BaseModel):
     # replay) runs whose conversation is unreachable from the sidebar; null for
     # plain live runs.
     final_output: str | None = None
+    # The number of the call's sentence that began it (`voice.Sentence`); the call's window goes by it.
+    sentence: int | None = None
 
 
 class RunDetailOut(BaseModel):
@@ -480,7 +486,7 @@ class RecapItemOut(BaseModel):
 
     # run|distill|distill_failed|memory|skill|evolution|invite|scheduled_fire|
     # scheduled_pause|promise_intercept|mcp_degrade_hint|delegation_advance|
-    # repeated_confirmation — ConversationEvent.kind is a free String(20), so this
+    # repeated_confirmation|call — ConversationEvent.kind is a free String(20), so this
     # list is documentation, not a constraint (it had drifted six kinds behind).
     kind: str
     created_at: str | None = None

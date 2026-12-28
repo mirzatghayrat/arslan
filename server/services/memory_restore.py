@@ -60,6 +60,8 @@ def mark_restored_sync(connection) -> dict:
                 SELECT '{kind}',CAST({column} AS TEXT) FROM {table} WHERE {column} IS NOT NULL""")
     if "settings" in tables:   # v0.1.67: the one switch for sensitive entries is a fresh choice too (off when absent)
         connection.exec_driver_sql("DELETE FROM settings WHERE key='sensitive_memory_in_conversations'")
+        # and so is sending what is spoken in a call to Google; absent, the Mac's own voice speaks
+        connection.exec_driver_sql("DELETE FROM settings WHERE key='voice_google_config_id'")
     if "projects" in tables:   # their materials reach a model again only once the user takes them out of the archive
         connection.exec_driver_sql("UPDATE projects SET status='archived',version=version+1 WHERE status='active'")
     if "scheduled_tasks" in tables:

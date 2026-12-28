@@ -33,6 +33,7 @@ from server.db.companion_models import ConversationContext, MemoryEntry, MemoryR
 from server.db.models import ApprovalEvent, ArslanMessage, Run, RunStep, UsageLedger
 from server.db.task_models import CompanionTask, TaskAttempt, TaskEvent
 from server.orchestrator.answer_salvage import _blocked_kind
+from server.orchestrator.memory import OPENING
 from server.orchestrator.run_trace import COMMAND_TOOLS
 from server.run_kinds import USER_RUN_KINDS
 from server.services import (approvals, artifact_store, background_jobs, checkpoints, move_to_trash, phone_ids, run_process,
@@ -441,7 +442,7 @@ async def _first_words(db, conversations: set[str]) -> dict[str, str]:
     first = select(func.min(ArslanMessage.id)).where(ArslanMessage.role == "user", ArslanMessage.conversation_id.in_(
         conversations)).group_by(ArslanMessage.conversation_id)
     return {cid: _title(text) for cid, text in (await db.execute(select(
-        ArslanMessage.conversation_id, ArslanMessage.content).where(ArslanMessage.id.in_(first)))).all()} if conversations else {}
+        ArslanMessage.conversation_id, OPENING).where(ArslanMessage.id.in_(first)))).all()} if conversations else {}
 
 
 def _waiting(card: dict, *, run_id: int | None, title: str | None, more: int, day: str | None) -> dict:

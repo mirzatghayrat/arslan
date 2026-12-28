@@ -22,6 +22,7 @@ from server.db.models import (
     PermissionGrant,
     Run,
 )
+from server.orchestrator.memory import OPENING
 from server.schemas import (
     ConversationListItem,
     ConversationUsageOut,
@@ -87,7 +88,7 @@ async def conversation_list(db: AsyncSession, *, quick: bool = False, sub: bool 
     bodies = {}
     if ids:
         rows = (await db.execute(
-            select(ArslanMessage.id, ArslanMessage.content)
+            select(ArslanMessage.id, OPENING)
             .where(ArslanMessage.id.in_(ids))
         )).all()
         by_msg = dict(rows)

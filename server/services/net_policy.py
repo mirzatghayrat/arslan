@@ -1084,10 +1084,10 @@ async def _named(conversation_id: str | None) -> _Named:
     from sqlalchemy import func, select
     from server.db import session as db_session
     from server.db.models import ArslanMessage
-    from server.orchestrator import untrusted
+    from server.orchestrator import memory, untrusted
     from server.services import sub_sessions
     from server.services.side_chats import BACK_SOURCE
-    mine = (ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user")
+    mine = (ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user", memory.not_taken_back())
     try:
         async with db_session.AsyncSessionLocal() as db:
             count, last = (await db.execute(select(func.count(), func.max(ArslanMessage.id)).where(*mine))).one()

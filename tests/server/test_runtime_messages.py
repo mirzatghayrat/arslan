@@ -38,6 +38,7 @@ def test_runtime_notice_catalog_has_complete_locales_and_placeholders():
                        "records_done_one": {"tools"},
                        "records_more": {"count"}, "records_left_request": {"request"},
                        "links_not_verified": {"links"},   # K8a
+                       "voice_job_done": {"goal"}, "voice_job_ended": {"goal"},   # said in a call
                        "card_credential_write": {"name"},   # #1131
                        "image_refused_named": {"model", "provider"},   # SMART-3
                        "image_refused_slot": {"model", "provider"},

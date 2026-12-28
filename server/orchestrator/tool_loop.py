@@ -280,16 +280,18 @@ async def _commit_steers(pending: list, conversation_id: str) -> None:
     `inserted`. Each leaves `pending` before it is stored: a stop landing as it is stored counts it as stored (it
     is never run twice); a store that fails puts it back, to go back with the rest."""
     from server.orchestrator import memory
-    from server.services import personal_context, run_registry, steering
+    from server.services import personal_context, run_registry, steering, voice
     from server.ws import protocol
     current = personal_context.current()
     run_id = current.source_run_id if current is not None else None
     while pending:
         steer = pending.pop(0)
+        his = steer.frame.get("_his")                     # a sentence of a call
         try:
-            message_id = await memory.add_message(conversation_id, "user", steer.content, source=steer.source,
-                                                  run_id=run_id, said_at=steer.frame.get("_said_at"),
-                                                  came_in=protocol.came_in(steer.frame))
+            storing = memory.add_message(conversation_id, "user", steer.content, source=steer.source,
+                                         run_id=run_id, said_at=steer.frame.get("_said_at"),
+                                         came_in=protocol.came_in(steer.frame))
+            message_id = await (voice.stored(his, storing, run_id) if his is not None else storing)
         except asyncio.CancelledError:
             steer.settle()
             raise
@@ -305,6 +307,7 @@ async def _commit_steers(pending: list, conversation_id: str) -> None:
             await steer.tell({"type": "dequeued", "inserted": True})
         except Exception:  # noqa: BLE001 — its socket closed; the message is in the turn anyway
             pass
+        await voice.stop_first(run_id)                    # taken back meanwhile: what still waits begins its own turn
 
 
 def _claim_results(convo: list[dict], marks: list[tuple[int, str]]) -> None:
@@ -1550,6 +1553,7 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     reply fails after part of the answer went out, the turn ends here (the dict). A schema the provider refused
     reads the table again."""
     from server.orchestrator import agent_status
+    from server.services import personal_context, voice
     conversation_id, allow_escalation, turn_notes = request.conversation_id, request.allow_escalation, request.turn_notes
     a, system, convo, current_request, tool_trace, plan = (
         state.adapter, state.system, state.convo, state.current_request, state.tool_trace, state.plan)
@@ -1573,6 +1577,8 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     # facts live in the tool descriptions (S5); the block starts with work.
     # 0.1.63 D1: turn_notes are host facts about this whole turn (a turn from the iPhone).
     turn_lines = list(turn_notes or ())
+    if request.steerable and request.steer_key is None:      # the conversation's own turn, never a job in it (a call)
+        turn_lines += voice.turn_lines(conversation_id)
     reported_files, changed_files = agent_status.split_outputs(tool_trace, ws_root, turn_started)
     status = "" if not (tool_trace or notes or plan.items or lesson_notes or turn_lines) else agent_status.render(
         workspace=agent_status.home_relative(ws_root) if ws_root is not None else None,
@@ -1586,6 +1592,8 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     except Exception:  # noqa: BLE001 — the ring's breakdown is telemetry: it never fails a turn
         logger.warning("context parts not measured", exc_info=True)
         usage_sink.note_context_parts(None)      # say nothing rather than show an older request's
+    if (current := personal_context.current()) is not None:
+        await voice.stop_first(current.source_run_id)
     if state.steers:
         # K9b: this request carries them, once it is sure to go (its tokens too, which the
         # provider checks as it sends; a stop here hands them back).

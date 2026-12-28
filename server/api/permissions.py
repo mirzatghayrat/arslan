@@ -31,6 +31,7 @@ from server.db.companion_models import ConversationContext
 from server.db.models import ApprovalEvent, ArslanMessage, MCPServer, PermissionGrant, PermissionRule, Tool
 from server.db.session import get_session
 from server.mcp.discovery import mcp_server_key
+from server.orchestrator.memory import OPENING
 from server.services import hands_service, net_policy, permission_store, permissions, sub_sessions
 
 router = APIRouter(dependencies=[Depends(require_auth)])
@@ -225,7 +226,7 @@ async def _titles(db: AsyncSession, conversation_ids: set[str]) -> dict[str, str
     first = select(ArslanMessage.conversation_id, func.min(ArslanMessage.id).label("mid")).where(
         ArslanMessage.role == "user", ArslanMessage.conversation_id.in_(conversation_ids)
     ).group_by(ArslanMessage.conversation_id).subquery()
-    rows = (await db.execute(select(first.c.conversation_id, ArslanMessage.content).join(
+    rows = (await db.execute(select(first.c.conversation_id, OPENING).join(
         ArslanMessage, ArslanMessage.id == first.c.mid))).all()
     return {cid: " ".join((content or "").split())[:60] for cid, content in rows}
 

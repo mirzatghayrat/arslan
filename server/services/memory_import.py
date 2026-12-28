@@ -70,11 +70,12 @@ async def _this_turns_message(conversation_id: str | None, message_id: int | Non
     """(its text, where it was typed, the user's own part of it), by the id the turn stored it under: a steer is a newer row, and a resumed task has
     no message of its own."""
     from server.orchestrator.arslan import typed_text
+    from server.orchestrator.memory import not_taken_back
     async with db_session.AsyncSessionLocal() as db:
         row = (await db.execute(select(ArslanMessage.content, ArslanMessage.source, ArslanMessage.came_in,
                                         ArslanMessage.pasted_at).where(
             ArslanMessage.id == message_id, ArslanMessage.conversation_id == conversation_id,
-            ArslanMessage.role == "user"))).first()
+            ArslanMessage.role == "user", not_taken_back()))).first()
     if row is None:
         return "", None, ""
     text = typed_text(row.content)

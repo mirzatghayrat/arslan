@@ -438,7 +438,7 @@ async def _to_read(conversation_id: str) -> _Reading:
     deleted entry's source never seeds memory again), and only what the user typed or said, by an allow-list of
     `source`: not a sub-session's brief, which Arslan wrote, nor a side chat's reply brought back with outside content
     (SIDE-2). Of those, only what is known to be the user's own words is a source (`whose_words`): a message without
-    any is context, read all the same.
+    any is context, read all the same. Nor what a call misheard and he took back (`memory.unsaid`).
 
     Q1 #3 (the user, 2026-10-29): a quick question turned into a chat learns from then on (`learns_after_message_id`,
     migration 0078; what remains of "its quick turns never teach" is in server/api/phone.py). CAP8b: the same after a
@@ -458,7 +458,7 @@ async def _to_read(conversation_id: str) -> _Reading:
         columns = (ArslanMessage.id, ArslanMessage.content, ArslanMessage.came_in, ArslanMessage.pasted_at,
                    ArslanMessage.source)
         said = memory_history.eligible_messages(conversation_id).with_only_columns(*columns).where(
-            ArslanMessage.role == "user", ArslanMessage.id > after,
+            ArslanMessage.role == "user", ArslanMessage.id > after, memory.not_taken_back(),
             or_(ArslanMessage.source.is_(None), ArslanMessage.source == "phone"), ~memory_history.passed_over(),
             *([ArslanMessage.id < end] if end is not None else [])).order_by(ArslanMessage.id.desc())
         # Only what may be a source takes a place among the unread ones: all of a pasted message is context.

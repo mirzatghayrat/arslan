@@ -17,7 +17,7 @@ from server.auth import is_ws_token_valid
 from server.db import session as db_session
 from server.db.models import ArslanMessage, ConversationEvent
 from server.orchestrator import arslan
-from server.services import approvals, background_jobs, desktop_status, host_run, permissions, steering, turn_failures
+from server.services import approvals, background_jobs, desktop_status, host_run, permissions, steering, turn_failures, voice
 from server.services import (
     presence,
     run_registry,
@@ -37,8 +37,8 @@ _WORKING_BEAT_S = 15
 
 def _window_copy_after(pending, decision: dict, *, mine: int, typed: bool, stopped: bool) -> str | None:
     """What becomes of a window's own card once one of its waits there is done (`approvals.close_card` already ran):
-    "share" it, "close" this window's copy (`card_resolved`), or None (leave it as it is). `mine` is how many of this
-    window's own asks still wait on it."""
+    "share" it, "close" this window's copy (`card_resolved`), say there that it "expired", or None (leave it as it is).
+    `mine` is how many of this window's own asks still wait on it."""
     if not pending.private:
         return None
     if not pending.future.done() and pending.waiters > mine and approvals.remaining(pending) > 0:
@@ -48,11 +48,13 @@ def _window_copy_after(pending, decision: dict, *, mine: int, typed: bool, stopp
         return "share"
     if decision["by"] not in (None, "mac") or typed:
         return "close"             # answered from the Inbox or the island, or by typing: close this window's copy
-    if stopped and pending.call_id not in approvals.known_ids():
-        # #1260: Stop ended the turn while the card waited and nothing waits on it any more: its buttons must not stay
-        # live in the window (an answer to it would reach no turn). One still registered (another ask of this window
-        # waits on it) stays.
-        return "close"
+    if pending.call_id not in approvals.known_ids():
+        # Nothing waits on it any more, so its buttons must not stay live in the window: an answer would reach no turn.
+        # One still registered (another ask of this window waits on it) stays.
+        if stopped:
+            return "close"         # #1260: Stop ended the turn while the card waited
+        if decision["by"] is None:
+            return "expired"       # The wait's clock stands still while the Mac sleeps, the window's doesn't.
     return None
 
 
@@ -366,7 +368,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
             # meanwhile, so no summary turn starts in it before this one (`sub_sessions._idle`).
             while running := background_jobs.sub_session_turns(conversation_id):
                 await asyncio.wait(running)
-            if told:
+            if told and (data.get("_his") is None or not data["_his"].unsaid):
                 await _send_or_gone({"type": "dequeued"})
             # K9b: while this turn runs, a message sent meanwhile reaches it at its next tool boundary;
             # what it never took goes back to its sender's inbox, once (services/steering).
@@ -415,7 +417,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                 if t in ("ping", "pong"):
                     continue
                 if t == "user_message":        # kept on the frame through every wait until the message is stored
-                    data = {**_files_apart(data), "_said_at": presence.said_at(data)}
+                    data = {**_files_apart(data), "_said_at": presence.said_at(data), "_his": None}
                 if isinstance(data, dict) and message_source(data) == "phone" and await phone_view_only(conversation_id):
                     # SUB5f: on a sub-session's socket, nothing the phone sends does anything: ahead of answering a
                     # card, reaching a running turn (steering) or starting one. Its message is told why. A child's card
@@ -433,7 +435,9 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                         await _send_or_gone(protocol.error(
                             "BUSY", "An action is awaiting your confirmation.", recoverable=True))
                         continue
-                had_cards = bool(my_cards)         # before the awaits below (answering a card empties it)
+                # Before the awaits below (answering a card empties it). Words he said are no answer to a card: it waits
+                # on, and the running turn reads them (section 7 of docs/specs/2026-12-23-voice.md).
+                had_cards = bool(my_cards) and protocol.came_in(data)[0] != "spoken"
                 if t == "user_message" and had_cards:
                     # 0.1.61 §A4: typing while this window's card waits answers it No, the message
                     # being the note; the message itself is queued below and runs next. The phone
@@ -442,8 +446,13 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                     # may be outside content, and the note reaches the turn waiting on the card.
                     _answered_by_typing("" if data.get("from_side_chat") else str(data.get("content") or ""),
                                         message_source(data) or "mac")
-                if t == "user_message" and _turn_lock(conversation_id).locked():
+                waits = t == "user_message" and _turn_lock(conversation_id).locked()
+                if waits:
                     data = {**data, "_queued": True}
+                if t == "user_message" and protocol.came_in(data)[0] == "spoken":
+                    if not voice.waits(conversation_id, data):
+                        continue
+                if waits:
                     await _send_or_gone({"type": "queued"})
                     # K9b: no card of this window waited (one that did keeps the rule above): the running
                     # turn reads it at its next tool boundary, and tells this socket `dequeued` + inserted.
@@ -586,11 +595,10 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
             if after == "share":
                 pending.private = False
                 emit(pending.aged_frame())
-            elif after == "close":
+            elif after is not None:
+                outcome = "expired" if after == "expired" else "approved" if decision["approved"] else "declined"
                 try:
-                    await ws.send_json(protocol.card_resolved(pending.call_id,
-                                                              "approved" if decision["approved"] else "declined",
-                                                              decision["by"]))
+                    await ws.send_json(protocol.card_resolved(pending.call_id, outcome, decision["by"]))
                 except Exception:  # noqa: BLE001 — the window may be gone; the decision stands
                     pass
         if decision["by"] is None:
@@ -808,6 +816,8 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
             attached = (data.get("attached_context") or "").strip()
 
             async with _turn(data):
+                if not voice.begins(data):
+                    continue
                 await run_with_confirm_frames(
                     arslan.handle_user_message(conversation_id, content, emit,
                                                attached_context=attached or None,
@@ -816,7 +826,7 @@ async def arslan_endpoint(ws: WebSocket, conversation_id: str) -> None:
                                                from_side_chat=_from_side_chat(data),
                                                said_at=data.get("_said_at"),
                                                came_in=protocol.came_in(data), whole=data.get("_whole"),
-                                               attached=protocol.attached(data),
+                                               attached=protocol.attached(data), his=data["_his"],
                                                confirm_command=confirm_command,
                                                confirm_workspace_write=confirm_workspace_write,
                                                confirm_schedule=confirm_schedule),

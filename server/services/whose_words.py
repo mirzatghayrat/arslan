@@ -6,6 +6,8 @@ his by the way it came, until its app says how the text came in. Lines that quot
 are nobody's here and are left out, as is all from the first line that names a file or a picture on
 (`arslan.split_files`). Not for the sites a message names: there a pasted place is pasted whole, whatever its lines
 start with (`pastes`, `net_policy._read`).
+What stands in the place of a sentence of a call that the user took back (`memory.UNSAID`) is nobody's either: not
+theirs, nor a text of others.
 Every place that takes a stored message as the user's words goes through here
 (tests/server/test_one_function_says_whose_words.py); what it does with the rest is its own rule.
 
@@ -100,6 +102,9 @@ def spans(text: str, came_in: str | None, pasted_at: str | None = None, source: 
     """`text` (a message as it was sent, or as it is stored) in pieces, in order: from, to, and whether they are the user's
     words. Without the lines that quote a reply, the files' lines and the pieces that hold nothing but space."""
     from server.orchestrator.arslan import typed_text
+    from server.orchestrator.memory import UNSAID
+    if text == UNSAID:
+        return []
     if came_in in HIS or (came_in is None and source == "phone"):
         places = []
     else:

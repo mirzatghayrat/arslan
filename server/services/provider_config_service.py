@@ -156,6 +156,8 @@ async def add_config(session: AsyncSession, *, label: str, provider: str, model:
     first = (await session.execute(select(ProviderConfig).limit(1))).scalar_one_or_none() is None
     row = ProviderConfig(label=label, provider=provider, model=model, base_url=base_url or None,
                          api_key=crypto.encrypt(api_key.strip()), is_primary=first)
+    from server.services.voice import google
+    await google.recheck(session)      # before the row has its number
     session.add(row)
     await session.commit()
     await session.refresh(row)
@@ -199,6 +201,8 @@ async def update_config(session: AsyncSession, config_id: int, *, label: str | N
         row.last_health = None
         row.last_health_at = None
         row.last_health_detail = None
+    from server.services.voice import google
+    await google.recheck(session)
     await session.commit()
     await session.refresh(row)
     return _to_public(row)
@@ -227,6 +231,9 @@ async def delete_config(session: AsyncSession, config_id: int) -> bool:
         return False
     was_primary = row.is_primary
     await session.delete(row)
+    await session.flush()
+    from server.services.voice import google
+    await google.recheck(session)
     await session.commit()
     if was_primary:
         survivor = (await session.execute(

@@ -202,13 +202,14 @@ def _quote(text: str) -> str:
 async def check_said(project_id: str, conversation_id: str, message_id: int | None) -> dict:
     """§4.3, for the message the turn answered. Returns what it did: {"asked": bool, "ticked": [ids], "proposed": bool}.
     Only the user's own words in it say anything of the project (`whose_words.words`); with none, nothing is asked."""
+    from server.orchestrator.memory import not_taken_back
     from server.services import judgment, whose_words
     out = {"asked": False, "ticked": [], "proposed": False}
     async with db_session.AsyncSessionLocal() as db:
         sent = (await db.execute(select(ArslanMessage.content, ArslanMessage.came_in, ArslanMessage.pasted_at,
                                         ArslanMessage.source).where(
             ArslanMessage.id == message_id, ArslanMessage.conversation_id == conversation_id,
-            ArslanMessage.role == "user"))).first()
+            ArslanMessage.role == "user", not_taken_back()))).first()
         message = whose_words.words(*sent) if sent is not None else ""
         if not message:
             return out

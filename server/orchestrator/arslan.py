@@ -13,7 +13,7 @@ from datetime import date, datetime, timezone
 from sqlalchemy import select
 
 from server.orchestrator import llm_errors
-from server.services import folder_rules, ocr_fallback, pasted_images, phone_ids, steering
+from server.services import folder_rules, ocr_fallback, pasted_images, phone_ids, steering, voice
 from server.db import session as db_session
 from server.orchestrator import (
     command_gate,
@@ -351,6 +351,7 @@ async def handle_user_message(
     came_in: tuple[str | None, str | None] = (None, None),
     whole: str | None = None,
     attached: list[dict] | None = None,
+    his: voice.Sentence | None = None,
 ) -> None:
     """Process one user turn end-to-end, emitting event dicts for the transport layer.
     `source` is "phone" for a message the Arslan Bridge forwarded from a paired iPhone. `whole`: the message as it
@@ -366,7 +367,7 @@ async def handle_user_message(
     stored as pasted.
     `said_at`: when the user sent it (`memory.add_message`). `came_in`: how (`ws/protocol.came_in`); not known when it
     is stored as `side_chats.BACK_SOURCE`, whose text isn't the user's. `attached`: the message's files
-    (`ws/protocol.attached`), kept beside it for the window; the turn isn't told them."""
+    (`ws/protocol.attached`), kept beside it for the window; the turn isn't told them. `his`: the sentence of a call that it is."""
     from server.services import side_chats, whose_words
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
     brought = "\n".join(user_message[start:end] for start, end in whose_words.widened(
@@ -383,11 +384,12 @@ async def handle_user_message(
     context_text = persisted_user_text(whole or user_message, images, saved)
     framed = untrusted.brought_back(context_text) if back else None
     try:
-        source_message_id = await memory.add_message(conversation_id, "user", framed or context_text,
-                                                     **({"display_content": stored_text}
-                                                        if framed or context_text != stored_text else {}),
-                                                     source=side_chats.BACK_SOURCE if quoted else source,
-                                                     said_at=said_at, came_in=came_in, attached=attached)
+        storing = memory.add_message(conversation_id, "user", framed or context_text,
+                                     **({"display_content": stored_text}
+                                        if framed or context_text != stored_text else {}),
+                                     source=side_chats.BACK_SOURCE if quoted else source,
+                                     said_at=said_at, came_in=came_in, attached=attached)
+        source_message_id = await (voice.stored(his, storing) if his is not None else storing)
     except BaseException:
         # Never stored (the conversation was deleted meanwhile): nothing names them. A cancel can also arrive after the
         # row was committed; then the message names them and they stay.
@@ -402,10 +404,20 @@ async def handle_user_message(
         emit(protocol.message(source_message_id, stored_text, "user") | {"source": "phone"})
     from server.services.task_context import source_message
     # the places are those of the message as it came; `user_message` is its beginning where it has a line about a file
-    his = whose_words.part(whole or user_message, *came_in, source)[:len(user_message)]
-    source_message(source_message_id, "" if back else his)
+    own = whose_words.part(whole or user_message, *came_in, source)[:len(user_message)]
+    source_message(source_message_id, "" if back else own)
+    reply = {"id": None, "run": None}    # K2b: the reply this turn ended with, as its stream_end said
+
+    def watch(event: dict) -> None:
+        if event.get("type") == "stream_end" and isinstance(event.get("message_id"), int):
+            reply["id"] = event["message_id"]
+        if reply["run"] is None and type(event.get("run_id")) is int:
+            reply["run"] = event["run_id"]   # v0.1.64: the turn's run, which host_run puts on each of its events
+            if his is not None:
+                voice.began(his, event["run_id"])
+        emit(event)
     # a goal's note is only part of the text, so the places don't go along ("mixed" is then all not his)
-    if not images and await _goal_command(conversation_id, user_message, emit, source=source, came_in=came_in[0]):
+    if not images and await _goal_command(conversation_id, user_message, watch, source=source, came_in=came_in[0]):
         return
     from server.services import personal_context, task_context
     active_context = personal_context.current()
@@ -413,7 +425,7 @@ async def handle_user_message(
         from dataclasses import replace
         with personal_context.bind(replace(active_context, no_memory=True)), \
                 untrusted.carried(back, text=user_message, by=untrusted.FOLLOWED):
-            await _handle_answer(conversation_id, user_message, emit, attached_context=attached_context,
+            await _handle_answer(conversation_id, user_message, watch, attached_context=attached_context,
                                  images=images, confirm_command=confirm_command,
                                  confirm_workspace_write=confirm_workspace_write, confirm_schedule=confirm_schedule,
                                  source=source, steerable=True, asked=whole)
@@ -424,14 +436,6 @@ async def handle_user_message(
     # this replaces was the expert-era dispatcher: an extra model call per message that
     # could answer in the agent's place. "Add today's to-dos to Reminders" came back as
     # a canned "no preset for that connector" and never reached a tool.
-    reply = {"id": None, "run": None}    # K2b: the reply this turn ended with, as its stream_end said
-
-    def watch(event: dict) -> None:
-        if event.get("type") == "stream_end" and isinstance(event.get("message_id"), int):
-            reply["id"] = event["message_id"]
-        if reply["run"] is None and type(event.get("run_id")) is int:
-            reply["run"] = event["run_id"]   # v0.1.64: the turn's run, which host_run puts on each of its events
-        emit(event)
     with untrusted.carried(back, text=user_message, by=untrusted.FOLLOWED):
         await _handle_answer(conversation_id, user_message, watch, attached_context=attached_context,
                              images=images, confirm_command=confirm_command,
@@ -499,7 +503,7 @@ def _after_turn_later(conversation_id: str, user_message: str, emit: EventSink, 
     with judgment.of_run(run_id):        # the job's context is copied from here
         job = loop.create_task(
             _after_turn(conversation_id, user_message, emit, turn_context, budget=budget, reply_id=reply_id,
-                        after=previous, notice=notice),
+                        after=previous, notice=notice, run_id=run_id),
             context=task_service.detached_context())
     _AFTER_TURN.add(job)
     _after_turn_tail[conversation_id] = job
@@ -512,9 +516,11 @@ def _after_turn_later(conversation_id: str, user_message: str, emit: EventSink, 
 
 
 async def _after_turn(conversation_id: str, user_message: str, emit: EventSink, turn_context,
-                      *, budget: int, reply_id: int | None, after: asyncio.Task | None, notice: bool = True) -> None:
+                      *, budget: int, reply_id: int | None, after: asyncio.Task | None, notice: bool = True,
+                      run_id: int | None = None) -> None:
     """`notice`: facts and lessons are looked for in this turn's message (SIDE-2: never in a bring-back carrying
-    outside content). Compaction runs either way."""
+    outside content). What a call misheard is in no reading (`memory.unsaid`), and nothing is saved when he takes
+    something back while it is read. Compaction runs either way."""
     if after is not None:
         await asyncio.wait([after])
     try:
@@ -529,10 +535,12 @@ async def _after_turn(conversation_id: str, user_message: str, emit: EventSink, 
                 look = notice and (context is None or not (context.temporary or context.no_memory
                                                            or context.no_learning))
             from server.services import personal_context, turn_facts
+            unsaid = memory.times_unsaid(conversation_id)
 
             async def recheck():                # right before anything is saved: the model call takes seconds
                 again = await _job_context(conversation_id, user_message, turn_context)
-                return None if again is None or again.temporary or again.no_memory or again.no_learning else again
+                return None if (again is None or again.temporary or again.no_memory or again.no_learning
+                                or memory.times_unsaid(conversation_id) != unsaid) else again
             if look:
                 with personal_context.bind(context) if context is not None else contextlib.nullcontext():
                     await turn_facts.capture(conversation_id, user_message, _quiet(emit, reply_id),
@@ -959,7 +967,8 @@ async def background_body(conversation_id: str, goal: str, emit: EventSink, conf
         kb_block = _knowledge.knowledge_block(_kb)
     except Exception as exc:  # noqa: BLE001 — retrieval is never fatal
         logger.warning("background kb retrieve failed (non-fatal): %s", exc)
-    asked = next((m.get("content") for m in reversed(ctx["history"]) if m.get("role") == "user"), None)
+    asked = next((m.get("content") for m in reversed(ctx["history"]) if m.get("role") == "user"
+                  and m.get("content") != memory.UNSAID), None)
     history = _history_pictures(ctx["history"], 0, await pasted_images.conversation_folders(conversation_id))[0]
     system = _build_answer_system(route=BACKGROUND_SYSTEM)
     rules, rule_files = await folder_rules.for_turn(conversation_id)
