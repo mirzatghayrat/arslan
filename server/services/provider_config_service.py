@@ -39,6 +39,18 @@ def _require_custom_base_url(provider: str, base_url: str) -> None:
         raise ValueError("custom provider 必须填写 base_url")
 
 
+def _refuse_masked_key(api_key: str, own: str = "") -> None:
+    """Refuse a masked key ("sk-...WXYZ") copied from a provider's own list: it is no key. Skipped in silence, it would
+    leave the old key in use, beside a new address sent with it, while the page shows the new ending. Only the mask of the
+    row's own key (`own`) may come back, from a client that sends the row as it read it.
+
+    Raises ValueError; the API layer maps it to HTTP 422.
+    """
+    key = (api_key or "").strip()
+    if _looks_masked(key) and key != mask_secret(own):
+        raise ValueError("enter the real API key, not a masked one")
+
+
 def _to_public(row: ProviderConfig) -> dict:
     return {
         "id": row.id, "label": row.label, "provider": row.provider, "model": row.model,
@@ -139,6 +151,7 @@ async def note_every_endpoint(session: AsyncSession) -> None:
 async def add_config(session: AsyncSession, *, label: str, provider: str, model: str,
                      base_url: str, api_key: str) -> dict:
     _require_custom_base_url(provider, base_url)
+    _refuse_masked_key(api_key)
     note_endpoint(provider, base_url)
     first = (await session.execute(select(ProviderConfig).limit(1))).scalar_one_or_none() is None
     row = ProviderConfig(label=label, provider=provider, model=model, base_url=base_url or None,
@@ -160,6 +173,7 @@ async def update_config(session: AsyncSession, config_id: int, *, label: str | N
     effective_provider = provider if provider is not None else row.provider
     effective_base_url = base_url if base_url is not None else (row.base_url or "")
     _require_custom_base_url(effective_provider, effective_base_url)
+    _refuse_masked_key(api_key or "", own=_safe(row.api_key))
     note_endpoint(effective_provider, effective_base_url)
     if label is not None:
         row.label = label

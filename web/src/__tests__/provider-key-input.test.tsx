@@ -6,15 +6,15 @@
  * from setting an API key:
  *   1. An undecryptable saved key (ARSLAN_SECRET_KEY changed) must show an HONEST
  *      reason — not a misleading "requires API key" / generic "API Key" prompt.
- *   2. The saved-config key input must be a FRESH-ENTRY field (decoupled from the
- *      masked server value) that commits the NEW typed value on blur.
+ *   2. The saved key is shown in its field (masked); Replace opens a FRESH-ENTRY input
+ *      (decoupled from the masked server value) that takes the NEW typed value on blur.
  *   3. A rejected addProviderConfig POST must SURFACE the error (draft stays open),
  *      and the happy path must still add + close the draft.
  */
 
 import React, { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 // ── i18n mock (t returns the key verbatim) ──────────────────────────────────────
@@ -29,6 +29,7 @@ vi.mock("react-i18next", () => ({
 // ── api mock ────────────────────────────────────────────────────────────────────
 const mockAddProviderConfig = vi.fn();
 const mockUpdateProviderConfig = vi.fn();
+const mockTestLlm = vi.fn();
 const mockFetchProviderModels = vi.fn().mockResolvedValue({
   models: [], fetched_at: null, stale: false, error: null, source: "static",
 });
@@ -48,7 +49,7 @@ vi.mock("../api/client", () => ({
   deleteProviderConfig: vi.fn().mockResolvedValue({ ok: true }),
   previewProviderModels: vi.fn().mockResolvedValue({ models: [], fetched_at: null, stale: true, error: null, source: "static" }),
   fetchProviderModels: (...args: unknown[]) => mockFetchProviderModels(...args),
-  testLlm: vi.fn().mockResolvedValue({ ok: true }),
+  testLlm: (...args: unknown[]) => mockTestLlm(...args),
   testProviderConfig: vi.fn().mockResolvedValue({ ok: true }),
   probeProviderHealth: (...args: unknown[]) => mockProbeProviderHealth(...args),
 }));
@@ -77,6 +78,7 @@ const providers: ProviderOption[] = [
 beforeEach(() => {
   mockAddProviderConfig.mockReset();
   mockUpdateProviderConfig.mockReset().mockResolvedValue({});
+  mockTestLlm.mockReset().mockResolvedValue({ ok: true, latency_ms: 900 });
   mockFetchProviderModels.mockClear();
   mockProbeProviderHealth.mockClear();
 });
@@ -93,7 +95,8 @@ describe("saved-config API-key field", () => {
   });
   it("never publishes a newly entered secret into config state or visible text, even while saving", async () => {
     const secret = "synthetic-only-new-secret-9876";
-    mockUpdateProviderConfig.mockReturnValue(new Promise(() => {}));
+    let saved = () => {};
+    mockUpdateProviderConfig.mockReturnValue(new Promise<void>((resolve) => { saved = resolve; }));
     const observed = vi.fn();
     function Harness() {
       const [configs, setConfigs] = useState<ProviderConfig[]>([
@@ -103,13 +106,15 @@ describe("saved-config API-key field", () => {
         onConfigsChange={(next) => { observed(next); setConfigs(next); }} />;
     }
     render(<Harness />);
+    fireEvent.click(screen.getByTestId("provider-config-key-0-replace"));
     const key = screen.getByTestId("provider-config-key-0");
     fireEvent.change(key, { target: { value: secret } });
     fireEvent.blur(key);
     await waitFor(() => expect(mockUpdateProviderConfig).toHaveBeenCalledWith(1, expect.objectContaining({ api_key: secret })));
     expect(JSON.stringify(observed.mock.calls)).not.toContain(secret);
     expect(document.body.textContent).not.toContain(secret);
-    expect(screen.getByTestId("provider-config-key-masked-0")).toHaveTextContent("9876");
+    expect(screen.getByTestId("provider-config-key-0-masked")).toHaveTextContent("9876");
+    await act(async () => { saved(); });                 // a list opened later waits for a save that is still on its way
   });
 
   it("defensively masks an unexpected plaintext value from outside the component", () => {
@@ -118,7 +123,7 @@ describe("saved-config API-key field", () => {
       { id: 1, label: "A", provider: "deepseek", model: "deepseek-chat", base_url: "", api_key: secret, key_status: "set", is_primary: true },
     ]} onConfigsChange={vi.fn()} />);
     expect(document.body.textContent).not.toContain(secret);
-    expect(screen.getByTestId("provider-config-key-masked-0")).toHaveTextContent("5678");
+    expect(screen.getByTestId("provider-config-key-0-masked")).toHaveTextContent("5678");
   });
 
   it("keeps a model card collapsed after clicking its selected row", async () => {
@@ -157,10 +162,14 @@ describe("saved-config API-key field", () => {
     render(
       <ProviderConfigList llmProviders={providers} providerConfigs={configs} onConfigsChange={vi.fn()} />,
     );
+    // The saved key is what the field shows; there is no empty input that reads as "no key".
+    expect(screen.queryByTestId("provider-config-key-0")).toBeNull();
+    expect(screen.getByTestId("provider-config-key-0-masked")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("provider-config-key-0-replace"));
     const key = screen.getByTestId("provider-config-key-0") as HTMLInputElement;
-    // Decoupled from the masked server value — starts empty, prompts a replace.
+    // Decoupled from the masked server value: starts empty, asks for the new one.
     expect(key.value).toBe("");
-    expect(key.placeholder).toBe("settings.keySavedReplace");
+    expect(key.placeholder).toBe("modelKeys.pasteNew");
 
     fireEvent.change(key, { target: { value: "sk-brand-new" } });
     fireEvent.blur(key);
@@ -171,8 +180,9 @@ describe("saved-config API-key field", () => {
     expect(patch.api_key).toBe("sk-brand-new");
     // NEVER re-persist the mask.
     expect(patch.api_key).not.toBe("de...cd");
-    // Draft clears after commit so the field is ready for the next replace.
-    expect((screen.getByTestId("provider-config-key-0") as HTMLInputElement).value).toBe("");
+    // Nothing typed is left: the field shows the saved key again.
+    await waitFor(() => expect(screen.getByTestId("provider-config-key-0-replace")).toHaveTextContent("modelKeys.replace"));
+    expect(screen.queryByTestId("provider-config-key-0")).toBeNull();
   });
 
   it("empty blur does not commit anything (keeps the stored key)", async () => {
@@ -182,11 +192,14 @@ describe("saved-config API-key field", () => {
     render(
       <ProviderConfigList llmProviders={providers} providerConfigs={configs} onConfigsChange={vi.fn()} />,
     );
+    fireEvent.click(screen.getByTestId("provider-config-key-0-replace"));
     const key = screen.getByTestId("provider-config-key-0") as HTMLInputElement;
     fireEvent.focus(key);
     fireEvent.blur(key);
     await Promise.resolve();
+    expect(mockTestLlm).not.toHaveBeenCalled();
     expect(mockUpdateProviderConfig).not.toHaveBeenCalled();
+    expect(screen.getByTestId("provider-config-key-0-masked")).toBeInTheDocument();
   });
 });
 
