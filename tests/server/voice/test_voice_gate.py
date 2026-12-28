@@ -539,7 +539,9 @@ def test_what_stands_behind_a_line_of_more_than_is_looked_at(text, out, size):
 
 @pytest.mark.parametrize("size", [None, 50])
 @pytest.mark.parametrize("end", ["The other password:\n\nzebra", "The other password:" + " " * 5000 + "\n\nzebra", "I changed the password\n\nzebra",
-                                 "The PIN is with it. " + "One more thing. " * 2500 + "It is 4821."])
+                                 "The PIN is with it. " + "One more thing. " * 2500 + "It is 4821.",
+                                 "\n" + "tiger " * 6000 + "and the other password:\n\nzebra",       # one piece, longer than is kept
+                                 "\n" + "tiger " * 6000 + "and the other password:" + " " * 5000 + "\n\nzebra"])
 def test_a_paragraph_that_is_held_and_taken_at_once_still_holds_what_it_names(end, size):
     assert spoken(f"{KEY}. {'One more thing. ' * 2500}{end}\n\nIt is done.", size) == [ON_SCREEN, "It is done."]
 
