@@ -170,6 +170,41 @@ describe("Settings", () => {
   /** What the row can do, beside "Details". */
   const does = () => [...row().querySelectorAll(".set-control button")].map((b) => b.textContent);
   const show = async (o: Partial<Ear>) => { says(o); render(<CallModelRow kind="ear" />); await tick(); };
+  /** The server takes `ms` to answer the next press of this kind. */
+  const slow = (press: typeof api.downloadEarModel, ms: number, then: Partial<Ear>) =>
+    press.mockImplementationOnce(() => new Promise((r) => setTimeout(() => { says(then); r(server); }, ms)));
+
+  it("a server that takes its time: the row shows at once that the press was taken, goes on moving, and follows the download", async () => {
+    await show({});
+    slow(api.downloadEarModel, 3500, { state: "downloading" });
+    fireEvent.click(screen.getByTestId("ear-get"));
+    for (let i = 0; i < 3; i++) {
+      await tick(1000);
+      expect([row().dataset.state, does()]).toEqual(["downloading", ["ear.cancel"]]);
+      expect(screen.getByRole("progressbar").firstElementChild).toHaveClass("motion-safe:animate-pulse");
+    }
+    expect(api.downloadEarModel).toHaveBeenCalledTimes(1);
+    await tick(1000); says({ done: TOTAL / 2 }); await tick(2000);
+    expect(row()).toHaveTextContent("ear.sofar:1.18/2.35");
+  });
+
+  it("and he can cancel before the server has answered", async () => {
+    await show({});
+    slow(api.downloadEarModel, 3500, { state: "downloading" });
+    fireEvent.click(screen.getByTestId("ear-get")); await tick(1000);
+    slow(api.removeEarModel, 3000, { state: "absent", done: 0 });
+    fireEvent.click(screen.getByTestId("ear-remove"));
+    await tick(8000);
+    expect([row().dataset.state, does()]).toEqual(["absent", ["ear.get"]]);
+  });
+
+  it("a press that failed says so, and the next look counts again", async () => {
+    await show({});
+    api.downloadEarModel.mockImplementationOnce(() => new Promise((_, no) => setTimeout(() => no(new Error("away")), 1500)));
+    fireEvent.click(screen.getByTestId("ear-get"));
+    await tick(3000);
+    expect([row().dataset.state, does()]).toEqual(["absent", ["ear.get"]]);
+  });
 
   it("always has it: the same sentence, the size, and the same download", async () => {
     await show({ offered: true });

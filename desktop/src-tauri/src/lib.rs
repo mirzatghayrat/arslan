@@ -907,6 +907,7 @@ fn open_main_window(app: &tauri::AppHandle, port: u16) {
         .disable_drag_drop_handler()
         .on_page_load(|win, payload| match payload.event() {
             // A page that loads again knows of no call and would leave the microphone open.
+            // So does one whose own process crashed: the runtime loads it again, unless a handler of ours takes that over.
             tauri::webview::PageLoadEvent::Started => voice::hang_up(win.app_handle(), "page"),
             tauri::webview::PageLoadEvent::Finished => {
                 app_icon::restore(win.app_handle());

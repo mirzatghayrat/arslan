@@ -22,7 +22,7 @@ export default function CallModelRow({ kind }: { kind: keyof typeof STORES }) {
         short={kind === 'ear' ? <>{t('ear.why')} {t(says, { size, done })}</> : t(says, { size, done })}
         below={model.state === 'downloading' ? (
           <div role="progressbar" aria-label={t(`${kind}.title`)} aria-valuenow={percent(model)} className="h-1 rounded-full bg-border overflow-hidden">
-            <div className="h-full bg-foreground transition-[width] duration-1000 ease-linear" style={{ width: `${percent(model)}%` }} />
+            <div className="h-full min-w-1 bg-foreground transition-[width] duration-1000 ease-linear motion-safe:animate-pulse" style={{ width: `${percent(model)}%` }} />
           </div>
         ) : null}>
         {off ? <button type="button" data-testid={`${kind}-remove`} className="set-value" onClick={() => void remove()}>{t(off)}</button> : null}

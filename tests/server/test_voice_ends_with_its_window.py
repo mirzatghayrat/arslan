@@ -31,3 +31,10 @@ def test_hanging_up_lets_go_of_a_held_speech_button_too():
     voice = (SRC / "voice.rs").read_text()
     body = voice[voice.index("pub fn hang_up("):]
     assert "crate::listen::let_go(app)" in body[:body.index("\n}")]
+
+
+def test_a_page_that_crashed_is_still_loaded_again_by_the_runtime():
+    """That is what hangs up then. Tauri loads it again only as long as the shell takes no notice of the crash itself."""
+    shell = Path(__file__).resolve().parents[2] / "desktop" / "src-tauri" / "src"
+    assert "PageLoadEvent::Started => voice::hang_up" in (shell / "lib.rs").read_text(encoding="utf-8")
+    assert not [f.name for f in shell.rglob("*.rs") if "on_web_content_process_terminate" in f.read_text(encoding="utf-8")]

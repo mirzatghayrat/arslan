@@ -28,7 +28,7 @@ interface EarState extends ModelState<EarModel> {
 type Calls<M> = Record<'look' | 'download' | 'remove', () => Promise<M>>;
 
 function asks<M extends CallModel>(calls: () => Calls<M>, get: () => { model: M | null }, set: (s: { model: M | null }) => void) {
-  let asked = 0;
+  let asked = 0, presses = 0;
   /** The newest question has the word: a look that was asked before his click does not undo what he sees. */
   const ask = async (question: () => Promise<M>) => {
     const mine = ++asked;
@@ -36,15 +36,17 @@ function asks<M extends CallModel>(calls: () => Calls<M>, get: () => { model: M 
     if (mine === asked) set({ model });
   };
   const again = () => { const { model } = get(); set({ model: model && { ...model } }); };                    // a new one, so it is asked again
-  const look = () => ask(calls().look).catch(again);
+  /** While the server has not answered his press, a look would find it as it was before. */
+  const look = async () => { if (presses) again(); else await ask(calls().look).catch(again); };
+  const press = (question: () => Promise<M>) => { presses++; return ask(question).finally(() => { presses--; }).catch(look); };
   return {
     look,
     download: () => {
       const { model } = get();
       set({ model: model && { ...model, state: 'downloading', why: null } });
-      return ask(calls().download).catch(look);
+      return press(calls().download);
     },
-    remove: () => ask(calls().remove).catch(look),
+    remove: () => press(calls().remove),
   };
 }
 
