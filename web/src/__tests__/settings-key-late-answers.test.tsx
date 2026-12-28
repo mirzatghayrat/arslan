@@ -5,7 +5,7 @@
  */
 import React, { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, act, fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { changeLanguage: vi.fn() } }),
@@ -580,17 +580,92 @@ describe("page and server agree", () => {
     expect(shownAddress()).toBe(OLD);
     expect(line()).toHaveAttribute("data-state", "changed");
   });
+});
 
-  it("about a masked key copied from a provider's page: it replaces nothing, alone or with an address", async () => {
-    S.answer = ({ key }) => (key.includes("...") ? { ok: false, error: "enter a real API key to test" } : { ok: true, latency_ms: 5 });
-    await start(); openRow(); replaceWith("sk-...WXYZ"); await settle();
-    click("provider-config-trial-0-save"); await settle();
-    expect(keyLine()).toHaveAttribute("data-state", "failed");
-    address(NEW); click("provider-config-baseurl-0-trial-save"); await settle();
-    expect(line()).toHaveAttribute("data-fault", "unsaved");
-    expect(S.rows.get(1)).toMatchObject({ api_key: SAVED, base_url: OLD });
-    agree();
-    expect(S.sends.filter((s) => s.address === NEW)).toEqual([]);
+describe("a shortened key, copied from a provider's own list", () => {
+  const FORMS = ["sk-...WXYZ", "AI...WXYZ", "***", "sk-ant-api03-abc...WXYZ", "sk-…WXYZ", "sk-proj-********WXYZ", "••••WXYZ"];
+  const KEY = "provider-config-key-0";
+  const said = () => screen.queryByTestId("provider-config-shortened-0");
+  const nothingSent = () => { expect(S.sends).toEqual([]); expect(S.puts).toEqual([]); };
+
+  it.each(FORMS)("%s is named at once: no check, no save, no way to save it anyway", async (form) => {
+    await start(); openRow(); replaceWith(form);
+    expect(said()).toHaveTextContent("modelKeys.shortenedNext");
+    expect(said()!.querySelectorAll("button")).toHaveLength(0);
+    await settle();
+    nothingSent();
+    expect(keyLine()).toBeNull();
+    expect(says()).toBe("ok");
+  });
+
+  it("neither Enter nor leaving the field sends it, and the field stays open", async () => {
+    await start(); openRow(); click(`${KEY}-replace`);
+    fireEvent.change(el(KEY), { target: { value: FORMS[0] } });
+    expect(said()).not.toBeNull();
+    fireEvent.keyDown(el(KEY), { key: "Enter" }); fireEvent.blur(el(KEY)); await settle();
+    expect(said()).not.toBeNull();
+    nothingSent();
+  });
+
+  it("the whole key pasted over it is checked and saved, without anything being deleted first", async () => {
+    await start(); openRow(); replaceWith(FORMS[0]); paste(KEY, FORMS[2]);
+    expect(said()).not.toBeNull();
+    nothingSent();
+    paste(KEY, K1); await settle();
+    expect(said()).toBeNull();
+    expect(S.rows.get(1)!.api_key).toBe(K1);
+    expect(new Set(S.sends.map((s) => s.key))).toEqual(new Set([K1]));
+  });
+
+  it("Cancel goes back to the saved key", async () => {
+    await start(); openRow(); replaceWith(FORMS[0]); click(`${KEY}-cancel`);
+    expect(said()).toBeNull();
+    expect(el(`${KEY}-masked`)).toHaveTextContent("ABCD");
+  });
+
+  it("does not join a new address: that one is checked and saved with the saved key", async () => {
+    await start(); openRow(); address(NEW); replaceWith(FORMS[0]); await settle();
+    expect(said()).not.toBeNull();
+    nothingSent();
+    click("provider-config-baseurl-0-trial-check"); await settle();
+    expect(S.puts).toEqual([{ base_url: NEW }]);
+    expect(S.rows.get(1)).toMatchObject({ api_key: SAVED, base_url: NEW });
+  });
+
+  it("is said for a model without a key as well", async () => {
+    await start(row({ api_key: "", last_health: null })); openRow(); paste(KEY, FORMS[0]); await settle();
+    expect(said()).not.toBeNull();
+    nothingSent();
+  });
+
+  it("a real key is not taken for one", async () => {
+    for (const key of ["sk-made_up.with.single-dots*and..two", "lm studio"]) {
+      S.rows.clear(); await start(); openRow(); replaceWith(key); await settle();
+      expect(S.rows.get(1)!.api_key).toBe(key);
+      cleanup();
+    }
+  });
+
+  it("in Add model: named at once, nothing asked, and Add waits for the whole key", async () => {
+    await start(); await addQwen(FORMS[0]); await afterPause();
+    expect(el("provider-draft-shortened")).toHaveTextContent("modelKeys.shortenedNext");
+    expect(el("provider-draft-confirm")).toBeDisabled();
+    fireEvent.blur(el("provider-draft-key")); await afterPause();
+    expect(S.sends).toEqual([]);
+    paste("provider-draft-key", K1); await afterPause();
+    expect(screen.queryByTestId("provider-draft-shortened")).toBeNull();
+    expect(el("provider-draft-confirm")).toBeEnabled();
+    expect(new Set(S.sends.map((s) => s.key))).toEqual(new Set([K1]));
+  });
+
+  it("in Add model with the address changed: no 'Check now' for it, and the whole key goes to the address on screen", async () => {
+    await start(); await addQwen(FORMS[0]);
+    const f = el("provider-draft-baseurl");
+    fireEvent.change(f, { target: { value: NEW } });
+    expect(screen.queryByTestId("provider-draft-address-line")).toBeNull();
+    fireEvent.blur(f);
+    paste("provider-draft-key", K1); await afterPause();
+    expect(new Set(S.sends.map((s) => s.address))).toEqual(new Set([NEW]));
   });
 });
 

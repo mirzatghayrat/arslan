@@ -19,7 +19,7 @@ import ProviderCard from './settings/ProviderCard';
 import ProviderDetailPane from './settings/ProviderDetailPane';
 import AddModelForm, { type DraftConfig } from './settings/AddModelForm';
 import { type AddressTrial } from './settings/AddressField';
-import { cleanKey, faultOf, withoutKey, type KeyFault, type KeyTrial } from './settings/KeyField';
+import { cleanKey, faultOf, looksShortened, withoutKey, type KeyFault, type KeyTrial } from './settings/KeyField';
 import { purgeCapabilityOverrides } from './settings/CapabilityBadges';
 import { formatRelativeTime } from './settings/relativeTime';
 import { providerStatus, type LiveTest } from '../lib/providerStatus';
@@ -614,7 +614,7 @@ export default function ProviderConfigList({
   const draftMoved = !!draft && draft.base_url !== draft.committed_base_url;
   useEffect(() => {
     const seq = ++previewSeq.current;
-    if (!draftProvider || !draftKey.trim() || draftMoved || (draftProvider === 'custom' && !draftBaseUrl.trim())) {
+    if (!draftProvider || !draftKey.trim() || looksShortened(draftKey) || draftMoved || (draftProvider === 'custom' && !draftBaseUrl.trim())) {
       setDraft((prev) => (prev?.preview ? { ...prev, preview: undefined } : prev));
       return;
     }
@@ -729,8 +729,8 @@ export default function ProviderConfigList({
   };
 
   const handleDraftCancel = () => setDraft(null);
-  /** With no key in the form there is nothing to send: the address on screen is the one the next key is meant for. */
-  const withAddress = (d: DraftConfig): DraftConfig => (d.api_key.trim() ? d : { ...d, committed_base_url: d.base_url });
+  /** With no key in the form, or only a shortened one, there is nothing to send: the address on screen is the one the next key is meant for. */
+  const withAddress = (d: DraftConfig): DraftConfig => (d.api_key.trim() && !looksShortened(d.api_key) ? d : { ...d, committed_base_url: d.base_url });
   const patchDraft = (patch: Partial<DraftConfig>) => setDraft((prev) => (prev ? { ...prev, ...patch, error: undefined } : prev));
 
   // --- P3: custom provider helpers ---

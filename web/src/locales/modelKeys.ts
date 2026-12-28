@@ -15,6 +15,8 @@ export const modelKeysMessages = {
     refused: "This key does not work", unreached: "Could not check this key", notPassed: "The check did not pass",
     notSaved: "The new key was not saved",
     noAnswer: "Arslan's own server did not answer. Try again in a moment.",
+    shortened: "This is a shortened key",
+    shortenedNext: "Paste the full one. If you can't see it any more, create a new key.",
     pasteAnother: "Paste another", keepOld: "Keep the old key",
     saveAnyway: "Save it anyway", saveUnchecked: "Save without checking", addAnyway: "Add anyway",
     // A changed address (settings/AddressField.tsx).
@@ -53,6 +55,8 @@ export const modelKeysMessages = {
     refused: "这把密钥不能用", unreached: "没能测这把密钥", notPassed: "没有测通",
     notSaved: "新密钥没有保存",
     noAnswer: "Arslan 自己的服务没有回应，稍等一下再试。",
+    shortened: "这是缩短过的密钥",
+    shortenedNext: "请粘贴完整的那把。如果已经看不到了，就新建一把。",
     pasteAnother: "粘贴另一把", keepOld: "继续用旧的",
     saveAnyway: "仍然保存", saveUnchecked: "不测，直接保存", addAnyway: "仍然添加",
     // A changed address (settings/AddressField.tsx).
@@ -91,6 +95,8 @@ export const modelKeysMessages = {
     refused: "このキーは使えません", unreached: "このキーを確認できませんでした", notPassed: "確認が通りませんでした",
     notSaved: "新しいキーは保存されませんでした",
     noAnswer: "Arslan のサーバーが応答しませんでした。少し待ってからもう一度お試しください。",
+    shortened: "これは省略表示されたキーです",
+    shortenedNext: "完全なキーを貼り付けてください。もう表示できない場合は、新しいキーを作成してください。",
     pasteAnother: "別のキーを貼り付け", keepOld: "今のキーを使う",
     saveAnyway: "このまま保存", saveUnchecked: "確認せずに保存", addAnyway: "このまま追加",
     // A changed address (settings/AddressField.tsx).
@@ -129,6 +135,8 @@ export const modelKeysMessages = {
     refused: "Esta clave no funciona", unreached: "No se pudo comprobar esta clave", notPassed: "La comprobación no salió bien",
     notSaved: "La clave nueva no se guardó",
     noAnswer: "El servidor de Arslan no respondió. Inténtalo de nuevo en un momento.",
+    shortened: "Esta clave está abreviada",
+    shortenedNext: "Pega la clave completa. Si ya no puedes verla, crea una nueva.",
     pasteAnother: "Pegar otra", keepOld: "Seguir con la anterior",
     saveAnyway: "Guardar de todos modos", saveUnchecked: "Guardar sin comprobar", addAnyway: "Agregar de todos modos",
     // A changed address (settings/AddressField.tsx).
@@ -167,6 +175,8 @@ export const modelKeysMessages = {
     refused: "Dieser Schlüssel funktioniert nicht", unreached: "Schlüssel konnte nicht geprüft werden", notPassed: "Die Prüfung ist nicht gelungen",
     notSaved: "Der neue Schlüssel wurde nicht gespeichert",
     noAnswer: "Arslans eigener Server hat nicht geantwortet. Versuche es gleich noch einmal.",
+    shortened: "Das ist ein gekürzter Schlüssel",
+    shortenedNext: "Füge den vollständigen ein. Falls er nicht mehr zu sehen ist, erstelle einen neuen.",
     pasteAnother: "Anderen einfügen", keepOld: "Alten Schlüssel behalten",
     saveAnyway: "Trotzdem speichern", saveUnchecked: "Ungeprüft speichern", addAnyway: "Trotzdem hinzufügen",
     // A changed address (settings/AddressField.tsx).
@@ -205,6 +215,8 @@ export const modelKeysMessages = {
     refused: "Cette clé ne fonctionne pas", unreached: "Impossible de vérifier cette clé", notPassed: "La vérification n'a pas abouti",
     notSaved: "La nouvelle clé n'a pas été enregistrée",
     noAnswer: "Le serveur d'Arslan n'a pas répondu. Réessayez dans un instant.",
+    shortened: "Cette clé est abrégée",
+    shortenedNext: "Collez la clé complète. Si vous ne pouvez plus la voir, créez-en une nouvelle.",
     pasteAnother: "En coller une autre", keepOld: "Garder l'ancienne clé",
     saveAnyway: "Enregistrer quand même", saveUnchecked: "Enregistrer sans vérifier", addAnyway: "Ajouter quand même",
     // A changed address (settings/AddressField.tsx).

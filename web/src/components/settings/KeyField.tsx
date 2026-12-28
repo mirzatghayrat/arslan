@@ -31,6 +31,10 @@ export function faultOf(code: string | null | undefined): KeyFault {
  *  "lm studio" for one. */
 export const cleanKey = (typed: string): string => typed.replace(/\s*[\r\n]\s*/g, '').trim();
 
+/** A key as a provider's own list shows it ("sk-...WXYZ", dots or stars in it): no key. No service gives one out with such
+ *  a run in it, and it covers both forms the server refuses (`_looks_masked`). */
+export const looksShortened = (typed: string): boolean => /\.{3}|[…•●]|\*{3}/.test(typed);
+
 /** An error sentence can repeat the key that was sent, whole or up to a character no request can carry. */
 export function withoutKey(message: string | null | undefined, key: string): string | null {
   if (!message) return null;
@@ -63,7 +67,7 @@ export interface KeyFieldProps {
   /** Put the cursor in the input when it appears: the owner just pressed Replace. */
   focusInput?: boolean;
   onType: (value: string) => void;
-  /** Paste into an empty field, Enter, or leaving the field with something in it. */
+  /** Paste into an empty field, Enter, or leaving the field with something in it; never for a shortened key. */
   onCommit: (value: string) => void;
   /** Present when there is a key to go back to. */
   onCancel?: () => void;
@@ -75,6 +79,7 @@ export default function KeyField(p: KeyFieldProps) {
   const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
   const showsInput = p.shown === null;
+  const shortened = looksShortened(p.typed);
   /** The input goes away once a key is in or given up; a blur that comes with that must not do either a second time. */
   const settled = useRef(false);
   useEffect(() => {
@@ -110,22 +115,24 @@ export default function KeyField(p: KeyFieldProps) {
         spellCheck={false}
         disabled={p.disabled}
         value={p.typed}
+        aria-invalid={shortened || undefined}
         placeholder={p.placeholder}
         onChange={(e) => p.onType(e.target.value)}
         onPaste={(e) => {
           const text = cleanKey(e.clipboardData.getData('text'));
-          if (p.typed || !text) return;                 // into something half typed: an ordinary paste
+          if (!text || (p.typed && !shortened)) return; // into something half typed: an ordinary paste
           e.preventDefault();
-          commit(text);
+          if (looksShortened(text)) p.onType(text); else commit(text);   // a shortened one stays in the open field
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
-          if (e.key === 'Enter' && p.typed.trim()) { e.preventDefault(); commit(p.typed); }
+          if (e.key === 'Enter' && p.typed.trim()) { e.preventDefault(); if (!shortened) commit(p.typed); }
           if (e.key === 'Escape' && p.onCancel) { e.preventDefault(); e.stopPropagation(); cancel(); }
         }}
         onBlur={(e) => {
           // Only the window was left, to copy the key somewhere: some browsers say so here too. The field stays as it is.
           if (!document.hasFocus() && document.activeElement === e.currentTarget) return;
+          if (shortened) return;                        // the field stays open, for the whole key
           if (p.typed.trim()) commit(p.typed); else cancel();
         }}
       />
@@ -136,6 +143,13 @@ export default function KeyField(p: KeyFieldProps) {
       )}
     </div>
   );
+}
+
+/** Under an open field with a shortened key in it. Nothing is sent or saved. */
+export function ShortenedLine({ testId }: { testId: string }) {
+  const { t } = useTranslation();
+  return <div className="key-line" role="alert" data-testid={testId}>
+    <b>{t('modelKeys.shortened')}</b><span>{t('modelKeys.shortenedNext')}</span></div>;
 }
 
 /** What the check of a key that is not saved yet found, and what can be done about it. */
