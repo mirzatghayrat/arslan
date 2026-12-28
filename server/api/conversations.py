@@ -92,6 +92,15 @@ async def conversation_list(db: AsyncSession, *, quick: bool = False, sub: bool 
         )).all()
         by_msg = dict(rows)
         bodies = {cid: (by_msg.get(mid) or "") for cid, mid in first_user}
+    # A scheduled task's own conversation is named after the task: its runs put no message of the user's there, and one
+    # typed there later isn't what it is about. One the user chose for a task keeps its own name.
+    if any(cid.startswith("scheduled-") for cid, _, _ in agg):
+        from server.db.models import ScheduledTask
+        for task_id, cid, name in (await db.execute(
+                select(ScheduledTask.id, ScheduledTask.conversation_id, ScheduledTask.name))).all():
+            cid = cid or f"scheduled-{task_id}"
+            if cid.startswith("scheduled-"):
+                bodies[cid] = name
 
     out = [
         ConversationListItem(

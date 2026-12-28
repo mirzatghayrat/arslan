@@ -150,3 +150,25 @@ async def test_each_row_says_which_project_it_belongs_to(client):
     rows = {c["conversation_id"]: c for c in (await client.get("/api/v1/conversations")).json()}
     assert rows["thread-p"]["project_id"] == "proj-1"
     assert rows["thread-x"]["project_id"] is None
+
+
+async def test_a_scheduled_tasks_own_conversation_is_named_after_the_task(client):
+    """Its runs put no message of the user's there, so it had no name at all; words typed there later don't rename it."""
+    from server.db.models import ScheduledTask
+    async with client.db_maker() as db:
+        old = ScheduledTask(name="Check the ticket price", prompt="p", schedule_kind="interval", interval_s=3600)
+        db.add_all([old, ScheduledTask(name="Read  the\nnews", prompt="p", schedule_kind="interval", interval_s=3600,
+                                       conversation_id="scheduled-own"),
+                    ScheduledTask(name="Another task", prompt="p", schedule_kind="interval", interval_s=3600,
+                                  conversation_id="thread-1")])
+        await db.flush()
+        cid = f"scheduled-{old.id}"
+        db.add_all([ArslanMessage(conversation_id=cid, role="arslan", content="It costs less today."),
+                    ArslanMessage(conversation_id="scheduled-own", role="arslan", content="Nothing new."),
+                    ArslanMessage(conversation_id="scheduled-own", role="user", content="and tomorrow?"),
+                    ArslanMessage(conversation_id="scheduled-gone", role="arslan", content="Its task was deleted."),
+                    ArslanMessage(conversation_id="thread-1", role="user", content="plan the week")])
+        await db.commit()
+    titles = {c["conversation_id"]: c["title"] for c in (await client.get("/api/v1/conversations")).json()}
+    assert titles == {cid: "Check the ticket price", "scheduled-own": "Read the news", "scheduled-gone": "",
+                      "thread-1": "plan the week"}

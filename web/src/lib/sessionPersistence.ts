@@ -240,7 +240,9 @@ export function mergeServerConversations<T extends ThreadLike>(
     // Rebuilding it would replace `history` with [] — and for the thread the
     // user is currently looking at, that is the visible conversation going
     // blank. Only threads the client has never heard of are constructed here.
-    if (local) return local.defaultTitle && c.title && c.title !== "New Session"
+    // A scheduled task's conversation listed before the server named it after its task was stored under the default name.
+    const unnamed = local?.defaultTitle || (local?.title === "New Session" && c.conversation_id.startsWith("scheduled-"));
+    if (local) return unnamed && c.title && c.title !== "New Session"
       ? { ...local, title: c.title, defaultTitle: undefined }
       : { ...local, title: local.title || c.title || "New Session" };
     return {
