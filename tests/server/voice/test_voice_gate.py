@@ -57,7 +57,25 @@ def test_a_password_or_key_and_what_follows_it_in_its_paragraph_is_not_spoken(se
 
 
 def test_what_has_arrived_of_the_paragraph_is_looked_at_before_its_first_sentence_is_spoken():
-    assert spoken("Use zebra to get in. The password: hunter22.") == [ON_SCREEN]
+    assert spoken("Use zebra for that one. Hold on.") == ["Use zebra for that one.", "Hold on."]
+    assert spoken("Use zebra for that one. The password: hunter22.") == [ON_SCREEN]
+
+
+def test_a_value_is_found_a_page_after_its_name_in_the_same_paragraph():
+    out = spoken("The router asks for a password. " + "The build is green again. " * 50 + "It takes tiger99.", 20)
+    assert out[-2:] == ["The build is green again.", ON_SCREEN]
+
+
+def test_a_label_at_the_end_of_a_stretch_holds_what_comes_first_in_the_next():
+    gate = Gate()
+    assert gate.feed("Let me look up the Wi-Fi password:") + gate.finish() == ["Let me look up the Wi-Fi password:"]
+    assert gate.feed("It takes tiger.\n\nShall I go on?") + gate.finish() == [ON_SCREEN, "Shall I go on?"]
+    assert gate.feed("The password is tiger.") + gate.finish() == [ON_SCREEN]                    # and he is told again
+
+
+def test_a_line_that_begins_and_ends_with_code_is_not_code_alone():
+    assert spoken("```npm i``` installs it, then start it with ```npm start```") == ["installs it, then start it with"]
+    assert spoken("```tiger``` works, or this one: ```\nlion\n```\n\nDone.") == ["works, or this one:", "Done."]
 
 
 @pytest.mark.parametrize("size", [None, 1])
@@ -66,7 +84,8 @@ def test_a_list_with_a_secret_in_it_is_left_out_to_its_end(size):
     assert spoken(text, size) == ["两把钥匙：", ON_SCREEN, "用完记得换。"]
 
 
-@pytest.mark.parametrize("label", ["Your password:", "密码如下：", "Here is the API key for GitHub:", "### Password", "**密码**"])
+@pytest.mark.parametrize("label", ["Your password:", "密码如下：", "Here is the API key for GitHub:", "### Password", "**密码**",
+                                   "Your password:\n\n---", "Password\n---", "### PIN 码", "你的PIN码："])
 def test_after_a_paragraph_that_ends_in_a_label_the_next_one_is_left_out_too(label):
     out = spoken(f"{label}\n\nzebra giraffe\n\n用完记得换。")
     assert out[-2:] == [ON_SCREEN, "用完记得换。"] and "zebra giraffe" not in out
@@ -223,6 +242,22 @@ GIVES_A_SECRET = [
     "密码如下 zebra",
     "用户名 admin，密码 zebra",
     "解锁码是 4821",
+    "你的PIN是4821。",
+    "你的API key是ab12cd34。",
+    "用户名admin，密码zebra",
+    "新密码xKqZvBtR能用。",
+    "输入'sunflower'，这是密码。",
+    "482 913 is your verification code.",
+    "Your verification code 482 913 is good for ten minutes.",
+    "验证码 482193 10分钟内有效。",
+    "Use code 482913 to sign in.",
+    "The code's 482913.",
+    "Your code is: 482913",
+    "The codes are 4821 and 7733.",
+    "The password is: tiger",
+    "密码如下：芝麻开门",
+    "The password has been changed to tiger.",
+    "Your passphrase is **correct horse battery staple**.",
 ]
 ONLY_NAMES_ONE = [
     "The API key is missing from the config.",
@@ -263,6 +298,10 @@ ONLY_NAMES_ONE = [
     "版本 v0.1.69 修了密码框。",
     "忘记密码可以点下面重置。",
     "获取 API key 的步骤：\n1. 打开设置。\n2. 复制它。",
+    "The API key is **not** set.",
+    "密码是**错的**。",
+    "你的API key和PIN码都在钥匙串里。",
+    "The error code 1006 came back.",
 ]
 
 
@@ -331,6 +370,7 @@ def texts(n):
     found += ["The password\\n" + piece * n for piece in ("1) ", "- ", "a:\\n")] + ["Use " + piece * n for piece in ("a", "a as ", "用a")]
     found += [start + piece * n + " end" for start in ("", "Here is ", "```") for piece in ("`", "```", "``` ", "`a` ", "```a", "```a``` ", "`` ", "[", "(", "<a", "*")]
     found += ["a " + "`" * n + " b ` c"]                             # a run of marks, and one more later on the line
+    found += ["The password for a" + "'" * n + " b c", "密码不改。用" + "'" * n + "，好。"]
     return found + [text + ". And more." for text in found]
 
 def took(text):

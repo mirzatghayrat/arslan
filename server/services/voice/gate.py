@@ -100,7 +100,7 @@ class Gate:
         return [ON_SCREEN]
 
     def _end_block(self) -> None:
-        if self.block.strip():
+        if re.search(r"[^\W_]", re.sub(r"<[^<>]*>", "", self.block)):         # a rule or an ornament alone changes nothing
             self.after_label, self.after_list, self.held_list = ends_in_label(self.block), self.item, self.held and self.item
         self.block, self.spoken, self.held, self.item = "", "", False, False
 
@@ -112,11 +112,12 @@ class Gate:
             if self.code or not self.block or self.block.endswith("\n"):          # at the start of a line
                 bare, item = _MARK.sub("", line), bool(_ITEM.match(line))
                 fence = _FENCE.match(bare)
-                alone = _CLOSED.fullmatch(bare.strip()) or (
+                closed = _CLOSED.match(bare.strip())                    # not fullmatch: a line may begin and end with code
+                alone = (closed and closed.end() == len(closed.string)) or (
                     not self.block and not item and not self.after_list and _INDENTED.match(line))
                 if not whole and (self.code or fence or alone or _UNDECIDED.fullmatch(line)):
                     break                                      # not enough of it to tell what it is
-                if self.code or fence or alone or line.lstrip().startswith("|"):
+                if self.code or fence or alone or bare.lstrip().startswith("|"):
                     if not whole:
                         break
                     if self.code:
