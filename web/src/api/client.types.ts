@@ -191,9 +191,9 @@ export interface UndoneRun { run_id: number; trash?: Record<string, string>; lef
   to_trash?: TrashedItem[];
   kept_whole?: { paths: string[]; changed_since: string[]; copy_changed: string[] }[] }
 
-/** INB7-c3: GET /runs/{id}/changes. `state`: running (not ended), finishing (ended, not recorded yet), kept (`paths` an undo can
- *  still take back), none (nothing to list), expired (its copy is gone), not_saved (no folder could be saved) or interrupted (ended
- *  while no process held it, so it will never be recorded). */
+/** INB7-c3: what one run changed, as Progress reads it. `state`: running (not ended), finishing (ended, not recorded yet), kept
+ *  (`paths` an undo can still take back), none (nothing to list), expired (its copy is gone), not_saved (no folder could be saved)
+ *  or interrupted (ended while no process held it, so it will never be recorded). */
 export interface RunChangesOut {
   state: "running" | "finishing" | "interrupted" | "kept" | "none" | "expired" | "not_saved";
   undone: boolean;
@@ -284,60 +284,6 @@ export interface ConversationUsage {
   usd_partial: boolean;
   estimated_any: boolean;
   by_scope: ScopeUsage[];
-}
-
-/** One provider×model×scope aggregate row of GET /usage/summary. */
-export interface UsageSummaryRow {
-  provider: string | null;
-  model: string | null;
-  scope: string;
-  tokens_total: number;
-  usd: number | null;
-  estimated_any: boolean;
-}
-
-/** One day of the summary's daily-tokens series (UTC "YYYY-MM-DD"). */
-export interface UsageDailyPoint {
-  date: string;
-  tokens_total: number;
-}
-
-/** GET /usage/summary?range=24h|7d|30d — fleet-wide usage, visibility only.
- *  not_covered lists the LLM call sites that don't feed the ledger yet — the
- *  summary never pretends full coverage. */
-export interface UsageSummary {
-  range: string;
-  rows: UsageSummaryRow[];
-  daily: UsageDailyPoint[];
-  not_covered: string[];
-  /** 0.1.50 Activity dashboard (absent from older backends). */
-  tokens_total?: number;
-  usd_total?: number | null;
-  estimated_any?: boolean;
-  runs?: UsageRuns;
-  bin_seconds?: number;
-  duration_bands?: string[];
-  bins?: UsageBin[];
-}
-
-/** What the work in the range did: answers, background jobs, scheduled runs. */
-export interface UsageRuns {
-  total: number; done: number; failed: number; stopped: number; running: number;
-  p50_ms: number | null; p95_ms: number | null;
-}
-
-/** One time slice: work started in it, how it ended, how long finished work took. */
-export interface UsageBin {
-  start_ts: number;          // epoch seconds
-  runs: number;
-  failed: number;
-  tokens_total: number;
-  durations: number[];       // finished runs per duration band
-  /** 0.1.58 hover card; absent on older backends. */
-  p50_ms?: number | null;
-  max_ms?: number | null;
-  usd?: number | null;
-  models?: { model: string; tokens: number }[];
 }
 
 /** When a task runs, as it is stored: on a task's row and on the card that asks for one (`lib/scheduleWords` words it). */
@@ -1174,25 +1120,6 @@ export interface EvolveProposal {
   candidate_prompt: string | null;
   gate: EvolveGate;
   evidence: Record<string, unknown> | null;
-}
-
-export interface RunListItem {
-  id: number;
-  spawn_name: string | null;
-  status: string;
-  total_ms: number | null;
-  user_message: string;
-  created_at?: string | null;
-  /** 0.1.58: where the work came from; older backends omit it (treated as chat). */
-  origin?: "chat" | "job" | "scheduled" | "phone" | "browser";
-  model?: string | null;
-  tokens?: number | null;
-  /** INB7-b: still running with a card open in its conversation, so it waits on you. Older backends omit it. */
-  waiting?: boolean;
-  /** INB7-b: when it ended (naive UTC, like created_at); a run the boot sweep interrupted has this and no total_ms. */
-  ended_at?: string | null;
-  /** INB7-c4c: it used Mac apps (Hands), by the 「应用」 chip's rule. Older backends omit it. */
-  used_apps?: boolean;
 }
 
 /** GET /runs/vitals — bucketed run-rate + error overlay + duration heatmap. */

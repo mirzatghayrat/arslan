@@ -279,22 +279,6 @@ def test_a_folder_the_check_cant_list_stops_the_browser(bound):
         hidden.chmod(0o700)
 
 
-async def test_the_preview_starts_on_about_blank_and_unnames_its_socket_first(monkeypatch, tmp_path):
-    from server.services import managed_browser
-    launched, tunnels = _runtime(monkeypatch, tmp_path, managed_browser)
-    seen = []
-    real = bp.seal
-    monkeypatch.setattr(bp, "seal", lambda launch, first=False: (seen.append(
-        (first, [p.name for p in Path(launch).rglob("*") if p.is_socket()])), real(launch, first=first))[1])
-    await managed_browser.preview("https://example.com")
-    _placed(launched[0])
-    calls = FAKES["calls"]
-    assert calls[0] == ("browser_navigate", {"url": "about:blank"}, None)
-    assert calls[1] == ("browser_navigate", {"url": "https://example.com"}, 4242)
-    # the first seal (with its socket) before the page; one after every call; one at the end
-    assert seen[0][0] is True and len(seen[0][1]) == 1 and [first for first, _ in seen[1:]] == [False] * 4
-
-
 # ── no profile reaches it (macOS seatbelt) ────────────────────────────────────────────────────────────────────────
 
 _ATTACK = r"""
@@ -524,7 +508,7 @@ STARTERS = {
     "server/services/input_formats.py": (1, "ffprobe on a file: a fixed tool"),
     "server/services/lan_scan.py": (2, "fixed network readers"),
     "server/services/leftover_processes.py": (1, "a fixed process reader"),
-    "server/services/managed_browser.py": (2, "the runtime's npm/playwright install; the page preview's browser"),
+    "server/services/managed_browser.py": (1, "the runtime's npm/playwright install"),
     "server/services/sandbox_proxy.py": (3, "lsof, scutil, ifconfig: fixed readers"),
     "server/services/ssh_exec.py": (3, "/usr/bin/ssh with its own profile (network only); the run's own "
                                        "ssh-agent and ssh-add, fixed tools (#1216)"),

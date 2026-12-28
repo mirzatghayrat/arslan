@@ -424,7 +424,7 @@ async def test_what_a_no_keeps_is_a_digest_and_goes_with_the_note(active_memory,
 
 async def test_the_judges_calls_for_a_noticed_fact_are_in_the_usage(active_memory, monkeypatch):
     """Under their own name, beside the noticing step's, and counted against their daily cap."""
-    from server.api.usage import usage_summary
+    from server.api.usage import fetch_usage_items
     from server.services import judgment, llm_factory
 
     async def model():
@@ -440,4 +440,4 @@ async def test_the_judges_calls_for_a_noticed_fact_are_in_the_usage(active_memor
         rows = (await db.scalars(select(UsageLedger))).all()
         assert await judgment._tokens_today(db, "judgment.memory_same") == 280
     assert [(r.scope, r.conversation_id, r.tokens_total) for r in rows] == [("judgment.memory_same", "c-a", 140)] * 2
-    assert [(r.scope, r.tokens_total) for r in (await usage_summary("7d")).rows] == [("judgment.memory_same", 280)]
+    assert [(item[0], item[6]) for item in await fetch_usage_items()] == [("judgment.memory_same", 140)] * 2

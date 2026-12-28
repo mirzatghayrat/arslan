@@ -69,7 +69,7 @@ The runtime is copied without stripping its `lib/python3.11/LICENSE.txt`, wheel
 Exact distributions and hashes are recorded in `uv.lock`; the source staging
 procedure is `packaging/stage_python_runtime.py`.
 
-Optional webpage preview installs the separately integrity-locked Playwright MCP
+The optional browser runtime's setup installs the separately integrity-locked Playwright MCP
 and Chromium Headless Shell runtime only after the user requests setup. It is not
 copied into the desktop bundle. The installation retains upstream package and
 browser notices; see `server/resources/browser_runtime/package-lock.json`.

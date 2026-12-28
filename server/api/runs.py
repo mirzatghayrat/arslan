@@ -10,8 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import func, or_, select
-from sqlalchemy.orm import load_only
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.auth import require_auth
@@ -21,7 +20,6 @@ from server.run_kinds import USER_RUN_KINDS
 from server.services import run_registry
 from server.schemas import (
     RunDetailOut,
-    RunListItemOut,
     RunOut,
     RunStepOut,
     VitalsBucketOut,
@@ -72,7 +70,7 @@ def _p95(values: list[int]) -> int | None:
     return int(xs[idx])
 
 
-#: Browser previews run through host_run under this name (server/api/browser.py).
+#: Browser previews ran through host_run under this name until v0.1.69; old runs keep it.
 _BROWSER_RUN_NAME = "Browser preview"
 
 
@@ -115,8 +113,8 @@ async def run_origins(db: AsyncSession, runs: list[Run]) -> dict[int, str]:
     if not asked:
         return out
     # The user message that started each turn: the last one before its answer that was not read
-    # mid-turn (K9b tags those with their run). Read once for all of them, not once per run: Progress's
-    # axis asks for up to 200 runs every 30 seconds (INB7-b; ⓪Plan's review of PR 622).
+    # mid-turn (K9b tags those with their run). Read once for all of them, not once per run: Progress
+    # asks about many runs at once (INB7-b; ⓪Plan's review of PR 622).
     rows = (await db.execute(
         select(ArslanMessage.conversation_id, ArslanMessage.id, ArslanMessage.source).where(
             ArslanMessage.conversation_id.in_({conv for _, _, conv in asked}), ArslanMessage.role == "user",
@@ -133,237 +131,6 @@ async def run_origins(db: AsyncSession, runs: list[Run]) -> dict[int, str]:
         if last >= 0 and sources[last] == "phone":
             out[run_id] = "phone"
     return out
-
-
-#: INB7-c2: a phone turn is found from its messages, after the query, so the phone chip reads runs in batches this big until a page
-#: is full.
-_PHONE_BATCH = 200
-
-
-def _scoped(since: datetime | None, until: datetime | None, model: str | None, *, whole_app: bool = True):
-    """The runs the list may show (user kinds, newest first) within a span and a model. SUB5b: across the whole app, a
-    sub-session's runs are left out (it is opened from its commander, and its runs listed in its own conversation)."""
-    # E2: replay runs (kind='replay') are the gate's internal two-arm evidence — they never
-    # surface in the runs list. get_run detail stays unfiltered so the card can link into a
-    # specific replay run's trace. 0.1.58: scheduled fires are listed too — Activity's tiles
-    # already counted them, the list beneath silently did not.
-    q = select(Run).where(Run.kind.in_(USER_RUN_KINDS)).order_by(Run.id.desc())
-    # Stored times are naive UTC; an aware bound is converted, never compared raw.
-    if since is not None:
-        q = q.where(Run.created_at >= _naive_utc(since))
-    if until is not None:
-        q = q.where(Run.created_at < _naive_utc(until))
-    if model:
-        q = q.where(Run.model == model)
-    if whole_app:
-        from server.services import sub_sessions
-        q = q.where(sub_sessions.not_sub(Run.conversation_id))
-    return q
-
-
-def _asking() -> set[str]:
-    """INB7-b: the conversations with a card open, the same live list progress.waiting_reasons reads."""
-    from server.services import approvals
-    return {card["conversation_id"] for card in approvals.all_pending() if card.get("conversation_id")}
-
-
-def _phoned():
-    """The conversations a phone message ever reached: the only ones a phone turn can be in."""
-    from server.db.models import ArslanMessage
-    return select(ArslanMessage.conversation_id).where(ArslanMessage.source == "phone").distinct()
-
-
-def _chip(q, outcome: str | None, origin: str | None, asking: set[str]):
-    """INB7-c2, board F's chips: 「失败」 and 「要你做」 (outcome), 「定时」 and 「手机」 (origin). 「手机」 only narrows to the conversations a phone
-    message reached; which of their turns came from the phone is read after the query (run_origins)."""
-    if outcome == "failed":
-        q = q.where(Run.status == "failed")
-    elif outcome == "waiting":
-        q = q.where(Run.status == "recording", Run.conversation_id.in_(asking))
-    if origin == "scheduled":
-        # Since C1 (0.1.63) a fire is a host turn, linked only by scheduled_task_runs.run_id (scheduler.py); older ones kept
-        # kind "scheduled" (⓪Plan's review of PR 627).
-        from server.db.models import ScheduledTaskRun
-        fired = select(ScheduledTaskRun.run_id).where(ScheduledTaskRun.run_id.is_not(None))
-        q = q.where(or_(Run.kind == "scheduled", Run.id.in_(fired)))
-    elif origin == "phone":
-        q = q.where(Run.conversation_id.in_(_phoned()))
-    return q
-
-
-async def _batched(db: AsyncSession, q, limit: int | None, keep) -> list[Run]:
-    """Runs a chip can only tell after the query: read in batches, newest first, keeping those `keep` keeps, until `limit` are
-    found (None: all of them, for the count)."""
-    found: list[Run] = []
-    cursor: int | None = None
-    while limit is None or len(found) < limit:
-        batch = list((await db.execute((q if cursor is None else q.where(Run.id < cursor)).limit(_PHONE_BATCH))).scalars())
-        if not batch:
-            break
-        found += await keep(batch)
-        cursor = batch[-1].id
-        if len(batch) < _PHONE_BATCH:
-            break
-    return found if limit is None else found[:limit]
-
-
-async def _phone_turns(db: AsyncSession, q, limit: int | None) -> tuple[list[Run], dict[int, str]]:
-    """The phone chip's runs: those whose turn came from the phone."""
-    origins: dict[int, str] = {}
-
-    async def keep(batch: list[Run]) -> list[Run]:
-        seen = await run_origins(db, batch)
-        origins.update(seen)
-        return [r for r in batch if seen.get(r.id) == "phone"]
-    return await _batched(db, q, limit, keep), origins
-
-
-#: INB7-c4c: every Hands call the trace keeps (7 days, one local file a day), not the Activity list's 500.
-_TRACE_ALL = 100_000
-
-
-def _hands_calls() -> tuple[set[int], dict[str, list[datetime]]]:
-    """INB7-c4c: the runs the Hands trace names by id (#632), and, for older calls with no id, each conversation's call times
-    (naive UTC). An entry that can't be read is skipped."""
-    from server.services import hands_service
-    named: set[int] = set()
-    unnamed: dict[str, list[datetime]] = {}
-    for entry in hands_service.read_trace(limit=_TRACE_ALL):
-        if not isinstance(entry, dict):
-            continue
-        run_id = entry.get("run_id")
-        if run_id is not None:
-            if isinstance(run_id, int) and not isinstance(run_id, bool):
-                named.add(run_id)
-            continue
-        conversation, at = entry.get("conversation"), entry.get("at")
-        if not isinstance(conversation, str) or not isinstance(at, str):
-            continue
-        try:
-            unnamed.setdefault(conversation, []).append(_naive_utc(datetime.fromisoformat(at)))
-        except ValueError:
-            continue
-    return named, unnamed
-
-
-#: The last read of the trace and what it was read from (⓪Plan, PR 636): the counts are read on the badge's beat, every 30 s.
-_hands_read: dict = {"key": None, "calls": (set(), {})}
-
-
-def _trace_files() -> tuple:
-    """What the trace was read from: today (a day's turn drops its oldest file) and each file's name, change time and size. Empty
-    when there is no trace, which is never cached."""
-    from datetime import date
-    from server.services import hands_service
-    folder = hands_service._dir() / "trace"                 # read-only: the folder hands_service.read_trace reads
-    try:
-        files = tuple(sorted((path.name, path.stat().st_mtime_ns, path.stat().st_size) for path in folder.glob("*.jsonl")))
-    except OSError:
-        return ()
-    return (date.today().isoformat(), files) if files else ()
-
-
-def _hands_calls_now() -> tuple[set[int], dict[str, list[datetime]]]:
-    """The trace's calls, read again only when a file of it changed."""
-    key = _trace_files()
-    if key and key == _hands_read["key"]:
-        return _hands_read["calls"]
-    calls = _hands_calls()
-    _hands_read.update(key=key or None, calls=calls)
-    return calls
-
-
-def _used_apps(q, named: set[int], unnamed: dict[str, list[datetime]]):
-    """The 「应用」 chip's candidates: a run a call names, or one in a conversation with calls that name none."""
-    return q.where(or_(Run.id.in_(named), Run.conversation_id.in_(list(unnamed))))
-
-
-def _used_apps_by(named: set[int], unnamed: dict[str, list[datetime]]):
-    """Whether a run used Mac apps: by the id a call carries, never by time (runs overlap and a call can be logged late); a call
-    with no id counts for a run in its conversation whose window (start to end, to now while it runs) holds it."""
-    now = datetime.utcnow()
-    return lambda r: r.id in named or any(
-        r.created_at is not None and r.created_at <= at <= (r.ended_at or now) for at in unnamed.get(r.conversation_id or "", ()))
-
-
-def _apps_keep(named: set[int], unnamed: dict[str, list[datetime]]):
-    """The 「应用」 chip's keep: the candidates that used Mac apps."""
-    async def keep(batch: list[Run]) -> list[Run]:
-        used = _used_apps_by(named, unnamed)
-        return [r for r in batch if used(r)]
-    return keep
-
-
-@router.get("/runs", response_model=list[RunListItemOut])
-async def list_runs(
-    conversation_id: str | None = None,
-    limit: int = Query(50, ge=1, le=200),
-    before_id: int | None = Query(None, ge=1),
-    since: datetime | None = None,
-    until: datetime | None = None,
-    model: str | None = Query(None, max_length=200),
-    outcome: Literal["failed", "waiting"] | None = None,
-    origin: Literal["scheduled", "phone"] | None = None,
-    used: Literal["apps"] | None = None,
-    db: AsyncSession = Depends(get_session),
-) -> list[RunListItemOut]:
-    asking = _asking()
-    q = _chip(_scoped(since, until, model, whole_app=conversation_id is None), outcome, origin, asking)
-    # Every row says whether it used Mac apps (the axis dims what the chip leaves out), so the trace is read for every list; it is
-    # read again only when it changed.
-    named, unnamed = await asyncio.to_thread(_hands_calls_now)
-    if used == "apps":
-        q = _used_apps(q, named, unnamed)
-    if conversation_id is not None:
-        q = q.where(Run.conversation_id == conversation_id)
-    if before_id is not None:
-        q = q.where(Run.id < before_id)
-    if origin == "phone":
-        rows, origins = await _phone_turns(db, q, limit)
-    elif used == "apps":
-        rows = await _batched(db, q, limit, _apps_keep(named, unnamed))
-        origins = await run_origins(db, rows)
-    else:
-        rows = list((await db.execute(q.limit(limit))).scalars().all())
-        origins = await run_origins(db, rows)
-    used_apps = _used_apps_by(named, unnamed)
-    return [
-        RunListItemOut(
-            id=r.id, spawn_name=r.spawn_name, status=r.status,
-            total_ms=r.total_ms, user_message=r.user_message,
-            created_at=r.created_at.isoformat() if r.created_at else None,
-            origin=origins.get(r.id, "chat"), model=r.model, tokens=r.task_tokens or None,
-            waiting=r.status == "recording" and r.conversation_id in asking,
-            ended_at=r.ended_at.isoformat() if r.ended_at else None,
-            used_apps=used_apps(r),
-        )
-        for r in rows
-    ]
-
-
-# NOTE: must stay registered BEFORE /runs/{run_id} (path-param collision).
-@router.get("/runs/counts")
-async def run_counts(
-    since: datetime | None = None,
-    until: datetime | None = None,
-    model: str | None = Query(None, max_length=200),
-    db: AsyncSession = Depends(get_session),
-) -> dict[str, int]:
-    """INB7-c2: how many runs each of board F's chips would list, in the same span and model as the list."""
-    asking = _asking()
-    scope = _scoped(since, until, model)
-
-    async def count(q) -> int:
-        return int((await db.execute(select(func.count()).select_from(q.order_by(None).subquery()))).scalar() or 0)
-
-    # Only what run_origins reads, not whole rows: the count may walk every phone turn in the span.
-    lean = _chip(scope, None, "phone", asking).options(load_only(Run.id, Run.kind, Run.spawn_name, Run.conversation_id))
-    phone, _ = await _phone_turns(db, lean, None)
-    named, unnamed = await asyncio.to_thread(_hands_calls_now)
-    apps = await _batched(db, _used_apps(scope, named, unnamed).options(
-        load_only(Run.id, Run.conversation_id, Run.created_at, Run.ended_at)), None, _apps_keep(named, unnamed))
-    return {"waiting": await count(_chip(scope, "waiting", None, asking)), "failed": await count(_chip(scope, "failed", None, asking)),
-            "scheduled": await count(_chip(scope, None, "scheduled", asking)), "phone": len(phone), "apps": len(apps)}
 
 
 def _naive_utc(ts: datetime) -> datetime:
@@ -535,38 +302,6 @@ async def _still_running(run_id: int, *, files: bool, conversation: bool, last: 
 
 def _named(tasks: list) -> list[dict]:
     return [{"id": task.id, "command": task.summary} for task in tasks]
-
-
-@router.get("/runs/{run_id}/changes")
-async def run_changes(run_id: int, db: AsyncSession = Depends(get_session)) -> dict:
-    """INB7-c3: what this one run changed in the user's folders, for Progress's 「改动」, from its own checkpoint manifest only
-    (⓪Plan's review of PR 629: not a scan of its conversation). `state`:
-    - `running`: it has not ended, so nothing is final;
-    - `finishing`: it ended, but how it left a saved folder is not recorded yet (checkpoints.finish runs after);
-    - `interrupted`: the same, but no process holds it any more (a crash, a quit mid-run), so it never will be;
-    - `kept`: the paths an undo can still take back (the list WB1-3 shows), and whether it was undone;
-    - `none`: nothing to list (it never saved a folder, or saved one and changed nothing in it);
-    - `expired`: a call that saves the folder ran, but its copy is gone (KEEP_S or the quota) or is an earlier run's;
-    - `not_saved`: no folder could be saved (too many files, too little disk, another volume).
-    `to_trash`, in every state: what the delete tool moved to the Trash, one row per item (`move_to_trash.rows`).
-    Read only."""
-    from server.services import checkpoints, move_to_trash
-    run = await db.get(Run, run_id)
-    if run is None or run.kind not in USER_RUN_KINDS:
-        raise HTTPException(404, detail={"code": "run_not_found"})
-    base = {"undone": False, "paths": [], "conversation_id": run.conversation_id}
-    if run.status == "recording":
-        return {"state": "running", **base, "to_trash": await move_to_trash.rows(db, (run_id,), copy_kept=True)}
-    state, found = await asyncio.to_thread(checkpoints.state, run_id, checkpoints.not_before(run))
-    base["to_trash"] = await move_to_trash.rows(db, (run_id,), copy_kept=state in ("kept", "none", "finishing"))
-    if state == "missing":
-        tools = (await db.execute(select(RunStep.ref).where(RunStep.run_id == run_id, RunStep.kind == "tool_call"))).scalars()
-        # Only a call that ran saves the folder: a failed write_file or edit_file, or a refused command, never does.
-        state = "expired" if any(isinstance(ref, dict) and ref.get("tool") in checkpoints.SAVING_TOOLS and ref.get("ok") for ref in tools) else "none"
-    if state == "kept":
-        return {"state": "kept", **base, "undone": found["undone"], "paths": found["paths"],
-                "legacy": found.get("legacy", False)}                 # v0.1.66: the list is everything (RunInspector)
-    return {"state": state, **base}
 
 
 @router.get("/conversations/{conversation_id}/changes")

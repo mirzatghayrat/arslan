@@ -1436,8 +1436,13 @@ def not_before(run) -> float:
 
 
 def state(run_id: int, not_before: float) -> tuple[str, dict]:
-    """How this ended run's copies stand (GET /runs/{id}/changes names each word), with `changes` when they can be listed;
-    `missing` when it has none, or an earlier run's. File reads: off the event loop."""
+    """How this ended run's copies stand, with `changes` when they can be listed. File reads: off the event loop.
+    - `kept`: the paths an undo can still take back, and whether it was undone;
+    - `none`: it saved a folder and changed nothing in it;
+    - `finishing`: it ended, but how it left a saved folder is not recorded yet (`finish` runs after);
+    - `interrupted`: the same, but no process holds it any more (a crash, a quit mid-run), so it never will be;
+    - `not_saved`: no folder could be saved (too many files, too little disk, another volume);
+    - `missing`: it has no copy, or an earlier run's."""
     data = manifest(run_id)
     if data is None or data["created_at"] < not_before:
         return "missing", {}

@@ -1,14 +1,14 @@
 """The follow-up to #1149 (v0.1.66): its max review round 3 and the cloud audit's P2s.
 
 - The start time a tunnel checks its browser's root against is the kernel's (`ps -o lstart`), not another field.
-- The page preview's settings file is created new: never written through a name already there.
+- A browser's settings file is created new: never written through a name already there.
 - A refused connection can't make the tunnel read the process table once per connection: the table is kept a moment,
   checks run one at a time, and past a queue of waiting checks a connection is refused unchecked.
 - Launch folders an earlier start left (a SIGKILL) are swept at the first launch.
 - The tunnel judges a literal it chains by name with `net_pin`'s check, as `pinned_request` does (#1148).
 - A command Arslan reads that fell offline (Arslan's ports or the Mac's proxies unknown, or no proxy) is told so, as an
   unread one is; the flag that says so never reaches the model.
-- The browsers' HOME (the preview's) and TMPDIR are in their private launch folder; Playwright's socket folder stays
+- The browsers' TMPDIR is in their private launch folder; Playwright's socket folder stays
   short, in /tmp (Unix socket paths).
 """
 from __future__ import annotations
@@ -80,7 +80,7 @@ def test_the_start_time_is_the_kernels_on_linux():
         child.wait()
 
 
-# ── (b) the preview's settings file is created new ────────────────────────────────────────────────────────────────
+# ── (b) a browser's settings file is created new ────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("planted", ["a link to a file", "a dangling link", "a file"])
 def test_a_launch_file_is_never_written_through_a_name_already_there(tmp_path, planted):
@@ -103,29 +103,6 @@ def test_a_launch_file_is_private(tmp_path):
     bp.write_launch_file(tmp_path / "browser.json", '{"a": 1}')
     assert (tmp_path / "browser.json").read_text() == '{"a": 1}'
     assert (tmp_path / "browser.json").stat().st_mode & 0o777 == 0o600
-
-
-async def test_the_preview_never_writes_its_settings_through_a_planted_name(monkeypatch, tmp_path):
-    from contextlib import contextmanager
-
-    from server.services import managed_browser
-    launched, _, json = _stdio_fakes(monkeypatch, managed_browser)
-    monkeypatch.setattr(managed_browser, "status", lambda: {"ready": True})
-    monkeypatch.setattr(managed_browser, "runtime_root", lambda: tmp_path)
-    (tmp_path / ".ready.json").write_text(json.dumps({"browser": "/fake/pinned-browser"}))
-    monkeypatch.setattr(managed_browser.spawn_env, "resolve_command", lambda name: "/fake/" + name)
-    target, launch = tmp_path / "target", tmp_path / "launch"
-    launch.mkdir()
-    target.write_text("keep")
-    (launch / "browser.json").symlink_to(target)
-
-    @contextmanager
-    def planted():
-        yield launch
-    monkeypatch.setattr(bp, "launch_folder", planted)
-    with pytest.raises(FileExistsError):
-        await managed_browser._preview("https://example.com")
-    assert target.read_text() == "keep" and launched == []
 
 
 # ── (c) a refused connection doesn't read the process table each time ─────────────────────────────────────────────
@@ -407,9 +384,10 @@ def test_the_launch_base_is_made_private(data):
 
 
 async def test_the_agent_browsers_settings_are_created_in_its_launch_folder(monkeypatch, tmp_path):
-    """#1154 review P3-7: as the preview's (claim 2), never written through a name in its profile's folder."""
+    """#1154 review P3-7 (claim 2): never written through a name in its profile's folder."""
     from server.services import agent_browser, managed_browser
     launched, _, json = _stdio_fakes(monkeypatch, agent_browser)
+    monkeypatch.setenv("ARSLAN_SECRET_KEY", "made-up-for-this-test")
     monkeypatch.setattr(managed_browser, "status", lambda: {"ready": True})
     monkeypatch.setattr(managed_browser, "runtime_root", lambda: tmp_path)
     (tmp_path / ".ready.json").write_text(json.dumps({"browser": "/fake/pinned-browser"}))
@@ -424,6 +402,8 @@ async def test_the_agent_browsers_settings_are_created_in_its_launch_folder(monk
         args = launched[0].args
         settings = Path(args[args.index("--config") + 1])
         assert written == [settings] and settings.parent == Path(args[2]).parent
+        assert "--sandbox" in args and "--no-sandbox" not in args      # Chromium's own sandbox stays on
+        assert "made-up-for-this-test" not in str(launched[0].env)      # nothing of the server's own environment
         assert json.loads(settings.read_text())["browser"]["contextOptions"]["acceptDownloads"] is False
     finally:
         await worker.close()
@@ -490,21 +470,9 @@ def test_the_read_note_says_offline_and_not_unread():
 # ── P2-5: the browsers' HOME and TMPDIR are in their private launch folder; only Playwright's socket stays in /tmp ──
 
 def _browser_env(env, pidfile):
-    """HOME (the preview's) and TMPDIR in the launch folder; since #1156 its control socket too
+    """TMPDIR in the launch folder; since #1156 its control socket too
     (test_browser_socket_1156.py)."""
     assert _in_arslans_data(Path(env["TMPDIR"])) and Path(env["TMPDIR"]) == Path(pidfile).parent
-
-
-async def test_the_previews_home_and_temp_are_in_its_launch_folder(monkeypatch, tmp_path):
-    from server.services import managed_browser
-    launched, _, json = _stdio_fakes(monkeypatch, managed_browser)
-    monkeypatch.setattr(managed_browser, "status", lambda: {"ready": True})
-    monkeypatch.setattr(managed_browser, "runtime_root", lambda: tmp_path)
-    (tmp_path / ".ready.json").write_text(json.dumps({"browser": "/fake/pinned-browser"}))
-    monkeypatch.setattr(managed_browser.spawn_env, "resolve_command", lambda name: "/fake/" + name)
-    await managed_browser.preview("https://example.com")
-    _browser_env(launched[0].env, launched[0].args[2])
-    assert launched[0].env["HOME"] == launched[0].env["TMPDIR"]
 
 
 async def test_the_agent_browsers_temp_is_in_its_launch_folder(monkeypatch, tmp_path):

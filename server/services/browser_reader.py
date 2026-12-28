@@ -1,4 +1,4 @@
-"""Ephemeral user-controlled reading sessions, separate from static previews.
+"""Ephemeral user-controlled reading sessions.
 
 Bounded navigation, link following and scrolling only. No arbitrary clicks,
 typing, logins, uploads, downloads, JS evaluation or credential-backed actions.
@@ -82,7 +82,7 @@ class ReaderSession:
         root = managed_browser.runtime_root()
         executable = managed_browser._browser_executable(root)
         # v0.1.66-beta.4: its home and temp in the server's own temp area, which every sandbox profile closes (#1190),
-        # as the page preview's are (`managed_browser._preview_folder`, #1224). In /tmp, which sandboxed commands may
+        # as every helper's is. In /tmp, which sandboxed commands may
         # write since D3, any command could change what this browser reads at start.
         from server.services import server_temp
         self.temp = tempfile.TemporaryDirectory(prefix="arslan-reader-", dir=server_temp.area())

@@ -19,13 +19,10 @@ import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   RunVitalsDto,
   RecapDto,
   RunDetailDto,
-  RunChangesOut,
-  RunListItem,
   ScheduledTaskCreateBody,
   ScheduledTaskDto,
   ScheduledTaskRunDto,
   ScheduledTaskUpdateBody,
-  UsageSummary,
   SshAuditEntry,
   SshNode,
 } from "./client.types";
@@ -284,30 +281,6 @@ export const api = {
     if (!type.startsWith('image/') || type.startsWith('image/svg')) throw new ApiError('Not a picture', 415);
     return new Blob([await response.arrayBuffer()], { type });
   },
-  /** 0.1.58 §7: Activity's list — a page of 20 back from `beforeId`, narrowed to a chart
-   *  slice (epoch seconds) and/or one model. */
-  listRuns: (o: { limit?: number; beforeId?: number; since?: number; until?: number; model?: string;
-    outcome?: "failed" | "waiting"; origin?: "scheduled" | "phone"; used?: "apps" } = {}) => {
-    const qs = new URLSearchParams({ limit: String(o.limit ?? 20) });
-    if (o.beforeId != null) qs.set("before_id", String(o.beforeId));
-    if (o.since != null) qs.set("since", new Date(o.since * 1000).toISOString());
-    if (o.until != null) qs.set("until", new Date(o.until * 1000).toISOString());
-    if (o.model) qs.set("model", o.model);
-    if (o.outcome) qs.set("outcome", o.outcome);         // INB7-c2: board F's chips
-    if (o.origin) qs.set("origin", o.origin);
-    if (o.used) qs.set("used", o.used);                  // INB7-c4c: 「应用」
-    return request<RunListItem[]>(`/runs?${qs.toString()}`);
-  },
-  /** INB7-c2: how many runs each chip would list, in the list's span and model. */
-  runCounts: (o: { since?: number; until?: number; model?: string } = {}) => {
-    const qs = new URLSearchParams();
-    if (o.since != null) qs.set("since", new Date(o.since * 1000).toISOString());
-    if (o.until != null) qs.set("until", new Date(o.until * 1000).toISOString());
-    if (o.model) qs.set("model", o.model);
-    return request<Record<"waiting" | "failed" | "scheduled" | "phone" | "apps", number>>(`/runs/counts?${qs.toString()}`);
-  },
-  /** INB7-c3: what one run changed in your folders, from its own checkpoint, and in which state (server: GET /runs/{id}/changes). */
-  runChanges: (runId: number) => request<RunChangesOut>(`/runs/${runId}/changes`),
   /** 0.1.58 §1: what a reply did, in plain data (the list under its footer row). */
   runProcess: (runId: number) => request<RunProcessOut>(`/runs/${runId}/process`),
   /** 0.1.63 S3: what undoing this turn would put back and take back. */
@@ -329,9 +302,6 @@ export const api = {
   getConversationRecap: (id: string) => request<RecapDto>(`/conversations/${id}/recap`),
   /** S3-M3: cumulative token/USD usage for one conversation (spawn runs + ledger scopes). */
   getConversationUsage: (id: string) => request<ConversationUsage>(`/conversations/${id}/usage`),
-  /** S3-M3: fleet-wide usage summary — provider×model×scope rows + daily series + 未计入. */
-  getUsageSummary: (range: "24h" | "7d" | "30d") =>
-    request<UsageSummary>(`/usage/summary?range=${range}`),
   // ── S3-M4 scheduled tasks: CRUD + pause/resume/fire-now + history ─────────────
   listScheduledTasks: () => request<ScheduledTaskDto[]>("/scheduled-tasks"),
   /** INB5: you opened this task, so what its runs could not ask you up to now stops waiting on you (it stays listed until it expires). */

@@ -5,17 +5,14 @@ Contract under test:
     rows for ONE conversation: honest USD (only known-price, non-estimated items are
     summed; `usd_partial` flags that some tokens carry no USD), `estimated_any`
     propagation, per-scope breakdown.
-  - `GET /usage/summary?range=24h|7d|30d` groups runs+ledger by provider x model x scope
-    with range filtering, a daily token series, and the honest `not_covered` footnote
-    (call sites that don't feed the ledger yet — mirrors spec §S3-D).
+  - `fetch_usage_items` puts runs and ledger rows into one list; replay runs only on request.
   - The answer path's stream_end frame carries the same usage payload the dispatch
     stream_end got: {tokens_in, tokens_out, tokens_total, estimated, usd|None}.
 """
 from __future__ import annotations
 
 import importlib
-import importlib.util
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pytest
 import pytest_asyncio
@@ -142,8 +139,8 @@ async def test_a_run_and_a_ledger_row_with_their_own_price_are_counted_at_it(cli
         await db.commit()
     body = (await client.get(f"/api/v1/conversations/{cid}/usage", headers=AUTH)).json()
     assert body["usd_total"] == pytest.approx(2 * cached_usd + prices.usd(SONNET, 1000, 500))
-    summary = (await client.get("/api/v1/usage/summary?range=24h", headers=AUTH)).json()
-    assert summary["usd_total"] == pytest.approx(2 * cached_usd + prices.usd(SONNET, 1000, 500))
+    from server.api.usage import fetch_usage_items, item_cost          # what the phone's and Progress's figures add up
+    assert sum(map(item_cost, await fetch_usage_items())) == pytest.approx(2 * cached_usd + prices.usd(SONNET, 1000, 500))
 
 
 async def test_a_row_written_with_its_price_and_none_known_is_unknown_not_the_token_formula(client):
@@ -224,134 +221,6 @@ async def test_conversation_usage_empty_conversation(client):
 
 
 # ---------------------------------------------------------------------------
-# GET /usage/summary
-# ---------------------------------------------------------------------------
-
-async def _seed_summary(now: datetime) -> None:
-    async with db_session.AsyncSessionLocal() as db:
-        db.add(_run("c1", model=SONNET, provider="anthropic", tin=1000, tout=100,
-                    task_tokens=1100, created_at=now - timedelta(hours=2)))
-        db.add(_run("c2", model=SONNET, provider="anthropic", tin=2000, tout=200,
-                    task_tokens=2200, created_at=now - timedelta(days=3)))
-        db.add(_run("c3", model="mystery-9000", provider="openai", tin=30, tout=20,
-                    task_tokens=50, created_at=now - timedelta(days=20)))
-        db.add(_run("c4", model=SONNET, provider="anthropic", tin=9, tout=9,
-                    task_tokens=18, kind="replay", created_at=now - timedelta(hours=1)))
-        db.add(_ledger("c1", scope="router", model=HAIKU, provider="anthropic",
-                       tin=500, tout=50, total=550, ts=now - timedelta(hours=1)))
-        db.add(_ledger("c2", scope="judge", model=HAIKU, provider="anthropic",
-                       total=300, estimated=True, ts=now - timedelta(days=3)))
-        await db.commit()
-
-
-async def test_usage_summary_requires_auth(client):
-    r = await client.get("/api/v1/usage/summary")
-    assert r.status_code in (401, 403)
-
-
-async def test_usage_summary_rejects_bad_range(client):
-    r = await client.get("/api/v1/usage/summary", params={"range": "1y"}, headers=AUTH)
-    assert r.status_code == 422
-
-
-async def test_usage_summary_24h_window(client):
-    await _seed_summary(datetime.utcnow())
-    r = await client.get("/api/v1/usage/summary", params={"range": "24h"}, headers=AUTH)
-    assert r.status_code == 200
-    body = r.json()
-    rows = {(x["provider"], x["model"], x["scope"]): x for x in body["rows"]}
-    # Final-review I2: replay arms (the biggest burner) now aggregate as scope="replay".
-    assert set(rows) == {("anthropic", SONNET, "spawn"), ("anthropic", HAIKU, "router"),
-                         ("anthropic", SONNET, "replay")}
-    assert rows[("anthropic", SONNET, "replay")]["tokens_total"] == 18
-    spawn = rows[("anthropic", SONNET, "spawn")]
-    assert spawn["tokens_total"] == 1100
-    assert spawn["usd"] == pytest.approx(prices.usd(SONNET, 1000, 100))
-    assert spawn["estimated_any"] is False
-    router = rows[("anthropic", HAIKU, "router")]
-    assert router["tokens_total"] == 550
-    assert router["usd"] == pytest.approx(prices.usd(HAIKU, 500, 50))
-    # daily series covers exactly the in-window tokens, dates ascending
-    assert sum(p["tokens_total"] for p in body["daily"]) == 1100 + 550 + 18
-    dates = [p["date"] for p in body["daily"]]
-    assert dates == sorted(dates)
-
-
-async def test_usage_summary_7d_and_30d_windows(client):
-    await _seed_summary(datetime.utcnow())
-    r7 = (await client.get("/api/v1/usage/summary", params={"range": "7d"},
-                           headers=AUTH)).json()
-    rows7 = {(x["provider"], x["model"], x["scope"]): x for x in r7["rows"]}
-    assert set(rows7) == {("anthropic", SONNET, "spawn"),
-                          ("anthropic", HAIKU, "router"),
-                          ("anthropic", HAIKU, "judge"),
-                          ("anthropic", SONNET, "replay")}
-    spawn7 = rows7[("anthropic", SONNET, "spawn")]
-    assert spawn7["tokens_total"] == 3300     # both sonnet runs
-    assert spawn7["usd"] == pytest.approx(prices.usd(SONNET, 3000, 300))
-    judge7 = rows7[("anthropic", HAIKU, "judge")]
-    assert judge7["tokens_total"] == 300
-    assert judge7["usd"] is None              # estimated → never priced
-    assert judge7["estimated_any"] is True
-    assert sum(p["tokens_total"] for p in r7["daily"]) == 3300 + 550 + 300 + 18  # +replay
-
-    r30 = (await client.get("/api/v1/usage/summary", params={"range": "30d"},
-                            headers=AUTH)).json()
-    rows30 = {(x["provider"], x["model"], x["scope"]): x for x in r30["rows"]}
-    assert len(rows30) == 5                   # + the 20-day-old mystery run + replay row
-    mystery = rows30[("openai", "mystery-9000", "spawn")]
-    assert mystery["tokens_total"] == 50
-    assert mystery["usd"] is None             # unknown price
-    assert mystery["estimated_any"] is False
-
-
-async def test_usage_summary_includes_scheduled_scope(client):
-    """Task-2 review I2 (成本只可见): scheduled runs appear on the fleet-wide card as
-    their own scope='scheduled' row — unconditionally (they are real user-visible
-    work, not replay arms behind the include_replay gate)."""
-    now = datetime.utcnow()
-    async with db_session.AsyncSessionLocal() as db:
-        db.add(_run("scheduled-1", model=SONNET, provider="anthropic", tin=2000,
-                    tout=100, task_tokens=2100, kind="scheduled",
-                    created_at=now - timedelta(hours=1)))
-        await db.commit()
-    r = await client.get("/api/v1/usage/summary", params={"range": "24h"}, headers=AUTH)
-    assert r.status_code == 200
-    body = r.json()
-    rows = {(x["provider"], x["model"], x["scope"]): x for x in body["rows"]}
-    sched = rows[("anthropic", SONNET, "scheduled")]
-    assert sched["tokens_total"] == 2100
-    assert sched["usd"] == pytest.approx(prices.usd(SONNET, 2000, 100))
-    assert sum(p["tokens_total"] for p in body["daily"]) == 2100
-
-
-async def test_usage_summary_not_covered_footnote(client):
-    """Honesty footnote: the hardcoded list of LLM call sites that do NOT feed the
-    ledger yet — must mirror spec §S3-D's 未计入清单 annotation."""
-    r = await client.get("/api/v1/usage/summary", headers=AUTH)
-    body = r.json()
-    nc = body["not_covered"]
-    assert "ingest" in nc
-    # Every listed name must still be a real module — a deleted call site left on the
-    # list is the same dishonesty in the other direction.
-    for name in nc:
-        assert importlib.util.find_spec(f"server.services.{name}") is not None, name
-    # distill_service LEFT this list in 整理层#10 段 A4: its two LLM calls (the distill
-    # itself and the meta-upflow) now run inside usage_ledger.scope("distill"), so
-    # claiming it is unaccounted would itself be the dishonest statement. (C8-4 then
-    # deleted the module; it must not come back onto the list either.)
-    assert "distill_service" not in nc
-    # learning_service LEFT it in 0.1.63 (C1c-1): its only LLM call (the distill) was deleted.
-    assert "learning_service" not in nc
-    # fact_classify LEFT it in 0.1.63 (C2a-2): the v1 classifier was deleted.
-    # optimizer LEFT it in C7b-1, compare_judge and synthetic_corpus in C7b-2: deleted.
-    # mcp_suggest and skill_suggest LEFT it in v0.1.64 CAP1a: deleted with the discovery centre.
-    # tool_intent LEFT it in beta.4 (toolcall): deleted with the pre-search, which no caller switched on.
-    for gone in ("optimizer", "compare_judge", "synthetic_corpus", "mcp_suggest", "skill_suggest", "tool_intent"):
-        assert gone not in nc
-    assert len(nc) == 2
-
-
 # ---------------------------------------------------------------------------
 # Answer-path terminal frame carries usage
 # ---------------------------------------------------------------------------
@@ -476,17 +345,16 @@ async def test_answer_stream_end_usage_estimated_no_usd(memdb, monkeypatch):
 
 
 async def test_summary_includes_replay_runs_but_conversation_stays_live_only(client):
-    # Final-review I2: evolution replay arms are the largest burner — the fleet
-    # summary must aggregate them (scope="replay"); the per-conversation endpoint
+    # Final-review I2: evolution replay arms are the largest burner: the fleet-wide
+    # items hold them (include_replay, scope="replay"); the per-conversation endpoint
     # stays live-only (replay rows carry synthetic conversation ids anyway).
     async with db_session.AsyncSessionLocal() as db:
         db.add(_run("evolution-replay", model="deepseek-v4-flash", provider="deepseek",
                     tin=1000, tout=500, task_tokens=1500, kind="replay"))
         await db.commit()
-    resp = await client.get("/api/v1/usage/summary", params={"range": "24h"}, headers=AUTH)
-    assert resp.status_code == 200
-    rows = resp.json()["rows"]
-    assert any(r["scope"] == "replay" and r["model"] == "deepseek-v4-flash" for r in rows)
+    from server.api.usage import fetch_usage_items
+    assert [(item[0], item[2]) for item in await fetch_usage_items(include_replay=True)] == [("replay", "deepseek-v4-flash")]
+    assert await fetch_usage_items() == []
     conv = (await client.get("/api/v1/conversations/evolution-replay/usage",
                              headers=AUTH)).json()
     assert conv["tokens_total"] == 0  # conversation endpoint excludes replay

@@ -208,21 +208,6 @@ def _stdio_fakes(monkeypatch, module):
     return launched, tunnels, json
 
 
-async def test_the_page_preview_names_its_browser_to_its_tunnel(monkeypatch, tmp_path):
-    from server.services import managed_browser
-    launched, tunnels, json = _stdio_fakes(monkeypatch, managed_browser)
-    monkeypatch.setattr(managed_browser, "status", lambda: {"ready": True})
-    monkeypatch.setattr(managed_browser, "runtime_root", lambda: tmp_path)
-    (tmp_path / ".ready.json").write_text(json.dumps({"browser": "/fake/pinned-browser"}))
-    monkeypatch.setattr(managed_browser.spawn_env, "resolve_command", lambda name: "/fake/" + name)
-    await managed_browser.preview("https://example.com")
-    assert [t.root for t in tunnels] == [4242] and launched[0].args[3] == "/fake/node"
-    # round 2: the pid file and the browser's settings in a private folder of Arslan's data, gone afterwards
-    pidfile = Path(launched[0].args[2])
-    settings = Path(launched[0].args[launched[0].args.index("--config") + 1])
-    assert _in_arslans_data(pidfile) and settings.parent == pidfile.parent and not pidfile.parent.exists()
-
-
 async def test_the_agent_browser_names_its_browser_to_its_tunnel(monkeypatch, tmp_path):
     from server.services import agent_browser, managed_browser
     launched, tunnels, json = _stdio_fakes(monkeypatch, agent_browser)

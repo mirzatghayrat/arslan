@@ -1,4 +1,4 @@
-"""Twenty-five fixed deterministic acceptance contracts, not a live-agent quality score.
+"""Twenty-three fixed deterministic acceptance contracts, not a live-agent quality score.
 
 uv run python -m scripts.acceptance_contracts --output /path/to/new-results
 Uses synthetic test fixtures, a scrubbed environment and isolated storage.
@@ -36,8 +36,6 @@ CASES = [
     ("checkpoint-final", "run_checkpoint", "pending_checkpoint_cannot_overwrite_final_output"),
     ("auth-remote-http", "remote_auth_boundary", "remote_http_denied_without_token_even_with_local_host"),
     ("auth-remote-websocket", "remote_auth_boundary", "remote_websocket_denied_without_token"),
-    ("browser-static-only", "managed_browser", "preview_only_static_operations_renderer_sandbox_on"),
-    ("browser-cancel", "managed_browser", "visit_cancel_stops_browser_and_records_cancelled"),
     ("browser-private-network", "browser_proxy", "proxy_refuses_loopback_and_non_https"),
     ("provider-gemini-wire", "gemini_native_roundtrip", "signed_parallel_function_responses_roundtrip"),
     ("context-summary-cap", "context_budget", "compaction_second_oversized_cjk_summary_is_actually_bounded"),
