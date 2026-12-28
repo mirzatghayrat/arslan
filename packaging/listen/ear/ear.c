@@ -54,7 +54,10 @@ static int listen(const char *model, const char *language) {
     transcribe_log_set(warn, NULL);
     struct transcribe_session *session = NULL;
     int status = transcribe_init_backends_default();
-    if (status == TRANSCRIBE_OK) status = transcribe_open(model, NULL, NULL, &session);
+    struct transcribe_model_load_params load;
+    transcribe_model_load_params_init(&load);
+    load.backend = TRANSCRIBE_BACKEND_METAL;     // or none: on the processor it would hold up every sentence and hear less
+    if (status == TRANSCRIBE_OK) status = transcribe_open(model, &load, NULL, &session);
     if (status != TRANSCRIBE_OK) {
         fprintf(stderr, "arslan-ear: %s\n", transcribe_status_string(status));
         return 1;

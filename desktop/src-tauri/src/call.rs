@@ -101,10 +101,11 @@ impl Line {
 
 /// Whether the server has to hear this line of the helper. What he said goes in as his message, through the page.
 pub fn goes_up(line: &str) -> bool {
-    matches!(
-        kind(line).as_deref(),
-        Some("speaking" | "quiet" | "stopped" | "waited" | "ended")
-    )
+    match kind(line).as_deref() {
+        Some("speaking" | "quiet" | "stopped" | "waited" | "ended") => true,
+        Some("state") => line.contains("\"secondEar\""), // the server keeps the log
+        _ => false,
+    }
 }
 
 fn kind(line: &str) -> Option<String> {
@@ -251,6 +252,7 @@ mod tests {
             r#"{"t":"quiet"}"#,
             r#"{"t":"stopped","n":1,"s":2,"dropped":1,"by":"voice"}"#,
             r#"{"t":"waited","ms":120,"took":310}"#,
+            r#"{"t":"state","secondEar":false}"#,
             r#"{"t":"ended"}"#,
         ] {
             assert!(goes_up(up), "{up}");
@@ -259,6 +261,7 @@ mod tests {
             r#"{"t":"final","text":"waited"}"#,
             r#"{"t":"partial","text":"x"}"#,
             r#"{"t":"level","out":0.1}"#,
+            r#"{"t":"state","muted":true}"#,
             "garbage",
         ] {
             assert!(!goes_up(not), "{not}");

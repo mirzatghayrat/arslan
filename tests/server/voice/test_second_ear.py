@@ -53,6 +53,22 @@ def folder(tmp_path_factory):
     return out
 
 
+def test_the_rules_of_its_sandbox_are_these():
+    """The tries below cannot find every way to widen them, so a change of a rule is made here as well, on purpose."""
+    rules = " ".join(line for line in (EAR / "ear.sb").read_text().splitlines() if not line.startswith(";"))
+    assert rules.split() == """
+        (version 1) (deny default)
+        (allow process-exec (literal (string-append (param "EAR") "/arslan-ear")))
+        (allow file-read* file-map-executable (subpath (param "EAR")) (subpath "/System/Library") (subpath "/usr/lib")
+          (subpath "/System/Volumes/Preboot/Cryptexes/OS"))
+        (allow file-read* (literal (param "MODEL")) (literal "/") (literal "/dev/null") (literal "/dev/urandom"))
+        (deny process-info*) (allow process-info* (target self))
+        (allow sysctl-read) (deny sysctl-read (sysctl-name-prefix "kern.proc"))
+        (allow iokit-open (iokit-connection "IOAccelerator") (iokit-user-client-class "IOSurfaceRootUserClient"))
+        (allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService"))
+    """.split()
+
+
 @pytest.fixture
 def model(tmp_path):
     """The file the stand-in reads as its model: where it may try to get to."""
@@ -128,22 +144,29 @@ def test_it_ends_with_its_input_and_on_a_length_that_cannot_be(folder, model):
         assert subprocess.run([folder / "arslan-ear", model, "zh"], input=sent, capture_output=True, timeout=20).returncode == (0 if not sent else 1)
 
 
+def _left(folder):
+    """The ears that still run after five seconds."""
+    until = time.monotonic() + 5
+    while (left := _run("pgrep", "-f", os.path.realpath(folder / "arslan-ear")).stdout.split()) and time.monotonic() < until:
+        time.sleep(0.2)
+    return left
+
+
 @macos_only
 @pytest.mark.macos
 def test_it_ends_with_the_call_also_while_it_hangs(checks, folder, model):
     ran = _run(checks, "live", folder, model, "--leave", timeout=90)
     assert "leaving" in ran.stdout and "FAIL" not in ran.stdout, ran.stdout
-    until = time.monotonic() + 5
-    while (left := _run("pgrep", "-f", os.path.realpath(folder / "arslan-ear")).stdout.split()) and time.monotonic() < until:
-        time.sleep(0.2)
-    assert not left
+    assert not _left(folder)
 
 
 @macos_only
 @pytest.mark.macos
-def test_an_ear_that_talks_without_end_is_let_go(checks, folder, model):
-    ran = _run(checks, "flood", folder, model, timeout=60)
+@pytest.mark.parametrize("what", [7, 14], ids=["one endless line", "empty lines, and deaf"])
+def test_an_ear_that_talks_without_end_is_let_go(checks, folder, model, what):
+    ran = _run(checks, "flood", folder, model, what, timeout=60)
     assert ran.returncode == 0 and "ALL OK" in ran.stdout, ran.stdout
+    assert not _left(folder)
 
 
 @macos_only

@@ -8,11 +8,12 @@
 (allow file-read* file-map-executable (subpath (param "EAR")) (subpath "/System/Library") (subpath "/usr/lib")
   (subpath "/System/Volumes/Preboot/Cryptexes/OS"))
 (allow file-read* (literal (param "MODEL")) (literal "/") (literal "/dev/null") (literal "/dev/urandom"))
-; What kind of Mac this is; not what else runs on it, or how it was started. `deny default` leaves the first of these open.
+; What kind of Mac this is, and not how another program was started. It can still learn which programs run and the name and number of
+; this Mac: with no way out it has nobody to tell.
 (deny process-info*)
 (allow process-info* (target self))
 (allow sysctl-read)
 (deny sysctl-read (sysctl-name-prefix "kern.proc"))
 ; The graphics chip, and the service that compiles its code.
 (allow iokit-open (iokit-connection "IOAccelerator") (iokit-user-client-class "IOSurfaceRootUserClient"))
-(allow mach-lookup (global-name "com.apple.MTLCompilerService") (xpc-service-name "com.apple.MTLCompilerService"))
+(allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService"))

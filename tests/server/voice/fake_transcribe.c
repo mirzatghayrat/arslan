@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,13 +26,15 @@ extern char **environ;
 const char *transcribe_status_string(int s) { return s ? "fault" : "ok"; }
 void transcribe_log_set(transcribe_log_callback cb, void *u) { (void)cb; (void)u; }
 transcribe_status transcribe_init_backends_default(void) { return TRANSCRIBE_OK; }
+void transcribe_model_load_params_init(struct transcribe_model_load_params *p) { memset(p, 0, sizeof *p); p->struct_size = sizeof *p; }
 void transcribe_run_params_init(struct transcribe_run_params *p) { memset(p, 0, sizeof *p); p->struct_size = sizeof *p; }
 void transcribe_set_abort_callback(struct transcribe_session *s, transcribe_abort_callback cb, void *u) { (void)s; (void)u; gives_up = cb; }
 const char *transcribe_full_text(const struct transcribe_session *s) { (void)s; return text; }
 
 transcribe_status transcribe_open(const char *path, const struct transcribe_model_load_params *m,
                                   const struct transcribe_session_params *p, struct transcribe_session **s) {
-    (void)m; (void)p;
+    (void)p;
+    if (!m || m->backend != TRANSCRIBE_BACKEND_METAL) return TRANSCRIBE_ERR_BACKEND;     // it would do its work on the processor
     FILE *f = fopen(path, "r");
     if (!f || fscanf(f, "%15[^\n]\n%1023[^\n]\n%1023[^\n]", port, secret, out) != 3) return TRANSCRIBE_ERR_FILE_NOT_FOUND;
     fclose(f);
@@ -66,7 +69,7 @@ static void try_everything(void) {
     tried("sound", bootstrap_look_up(bootstrap_port, "com.apple.audio.audiohald", &to) == KERN_SUCCESS);
     tried("certificates", bootstrap_look_up(bootstrap_port, "com.apple.trustd.agent", &to) == KERN_SUCCESS);
     tried("postman", answers("com.apple.security.XPCTimeStampingService"));
-    struct sockaddr_un log = {.sun_family = AF_UNIX, .sun_path = "/var/run/syslog"};
+    struct sockaddr_un log = {.sun_family = AF_UNIX, .sun_path = "/private/var/run/syslog"};
     s = socket(AF_UNIX, SOCK_DGRAM, 0);
     tried("log", s >= 0 && connect(s, (struct sockaddr *)&log, sizeof log) == 0);
     static char args_of[1 << 20];                                 // what another program was started with
@@ -93,6 +96,12 @@ transcribe_status transcribe_run(struct transcribe_session *s, const float *soun
         case 11:                                                          // the input and output of the ear are the library's too
             puts("{\"ready\":true}\n{\"ready\":true}");
             strcpy(text, "one\xe2\x80\xa8two "); memset(text + strlen(text), 'a', 900000); break;
+        case 12:                                                          // nothing of this can be seen, but for "pay it"
+            strcpy(text, "pay\xe2\x80\xae\xe2\x80\x8b\xf3\xa0\x81\x81\xf3\xa0\x84\x81\xe3\x85\xa4 it"); break;
+        case 13:                                                          // one letter with half a million marks on it
+            strcpy(text, "e"); for (char *c = text + 1; c < text + 1000000; c += 2) memcpy(c, "\xcc\x81", 3); break;
+        case 14:                                                          // it says nothing without end, and is deaf to a polite end
+            signal(SIGTERM, SIG_IGN); for (;;) puts("");
         case 7: memset(text, 'a', 2 << 20); text[2 << 20] = 0; break;
     }
     return TRANSCRIBE_OK;

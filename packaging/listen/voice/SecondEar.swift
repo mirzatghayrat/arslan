@@ -49,29 +49,41 @@ final class SecondEar {
 
     private func read() {
         let from = output.fileHandleForReading
-        var rest = Data()
-        while case let more = from.availableData, !more.isEmpty {
-            rest.append(more)
-            while let end = rest.firstIndex(of: 10) {
-                let text = String(decoding: rest[rest.startIndex..<end], as: UTF8.self)
-                let line = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
-                rest = Data(rest[(end + 1)...])
-                if let line = line { queue.async { self.took(line) } }
+        var rest = Data(), strays = 0, open = true
+        while open {
+            autoreleasepool {                                                // this thread has none of its own
+                let more = from.availableData
+                rest.append(more)
+                while strays < 100, let end = rest.firstIndex(of: 10) {
+                    let text = String(decoding: rest[rest.startIndex..<end], as: UTF8.self)
+                    let line = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+                    rest = Data(rest[(end + 1)...])
+                    if !queue.sync(execute: { line.map(took) ?? false }) { strays += 1 }
+                }
+                // No line of its is that long, and none comes that it was not asked for.
+                open = !more.isEmpty && rest.count <= 1 << 20 && strays < 100
             }
-            if rest.count > 1 << 20 { break }                                // no line of its is that long
         }
-        process.terminate()
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }    // it may be deaf to a polite end
         queue.async { self.ready = false; self.open = []; self.state(false) }
     }
 
-    private func took(_ line: [String: Any]) {
-        if line["ready"] as? Bool == true { if !ready { ready = true; state(true) }; return }
-        guard let id = line["id"] as? Int, open.remove(id) != nil else { return }
-        // Cleaned on this side of the pipe too: on one line, and no longer than two minutes of speech can be.
-        var text = String((line["text"] as? String ?? "").components(separatedBy: .newlines).joined(separator: " ").prefix(8000))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+    /// False for a line it had no reason to say.
+    private func took(_ line: [String: Any]) -> Bool {
+        if line["ready"] as? Bool == true { defer { ready = true }; if !ready { state(true) }; return !ready }
+        guard let id = line["id"] as? Int, open.remove(id) != nil else { return false }
+        // Cleaned on this side of the pipe too: on one line, nothing in it that cannot be seen, and no longer than two minutes of
+        // speech can be. Counted in scalars: one character can carry any number of marks.
+        var clean = String.UnicodeScalarView()
+        for c in (line["text"] as? String ?? "").unicodeScalars.prefix(8000) {
+            if CharacterSet.newlines.contains(c) { clean.append(" ") }
+            else if !c.properties.isDefaultIgnorableCodePoint,
+                    ![.control, .format, .privateUse, .unassigned].contains(c.properties.generalCategory) { clean.append(c) }
+        }
+        var text = String(clean).trimmingCharacters(in: .whitespacesAndNewlines)
         if text.contains("\u{FFFD}") { text = "" }                               // half a character: something went wrong in it
         answered(id, script.flatMap { text.applyingTransform($0, reverse: false) } ?? text)
+        return true
     }
 }
 

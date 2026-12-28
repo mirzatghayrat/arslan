@@ -147,6 +147,8 @@ func live(_ folder: String, _ model: String) {
     _ = ask(12, 11); wait()
     expect(queue.sync { states == [true] && answers[12]?.count == 8000 && answers[12]!.hasPrefix("one two aaa") },
            "it can say once that it is ready, and a text is one line of a length that can be")
+    _ = ask(13, 12); wait(); expect(queue.sync { answers[13] } == "pay it", "nothing he cannot see is taken for his words")
+    _ = ask(14, 13); wait(); expect(queue.sync { answers[14]?.unicodeScalars.count ?? 0 } == 8000, "marks on a letter count too")
     _ = ask(4, 2); wait(); print("tried \(queue.sync { answers[4] } ?? "")")
     if CommandLine.arguments.contains("--leave") { _ = ask(5, 4); usleep(300_000); print("leaving"); fflush(stdout); _exit(0) }
     _ = ask(5, 9); wait(); expect(queue.sync { answers[5] } == "still the ear", "it cannot become another program")
@@ -158,15 +160,17 @@ func live(_ folder: String, _ model: String) {
     expect(queue.sync { states } == [true, false] && !ask(11, 1), "it fell, that is said once, and this process goes on")
 }
 
-func flood(_ folder: String, _ model: String) {
+func flood(_ folder: String, _ model: String, _ what: Float) {
     SecondEar.memory = 0
     let queue = DispatchQueue(label: "checks"), more = DispatchSemaphore(value: 0)
     var states: [Bool] = [], answers = 0
     let ear = SecondEar(folder: URL(fileURLWithPath: folder), model: model, locale: "en-US", queue: queue,
                         state: { states.append($0); more.signal() }, answered: { _, _ in answers += 1 })!
     _ = more.wait(timeout: .now() + 15)
-    expect(queue.sync { ear.ask(1, [7]) }, "asked"); _ = more.wait(timeout: .now() + 15)
+    expect(queue.sync { ear.ask(1, [what]) }, "asked"); _ = more.wait(timeout: .now() + 15)
     expect(queue.sync { states } == [true, false] && answers == 0, "an ear that talks without end is let go")
+    var used = rusage(); getrusage(RUSAGE_SELF, &used)
+    expect(used.ru_maxrss < 200 << 20, "and has not filled this process"); print("  \(used.ru_maxrss >> 20) MB at most")
 }
 
 @main struct Checks {
@@ -176,7 +180,7 @@ func flood(_ folder: String, _ model: String) {
         case "rules": keptChecks(); laterChecks(); waitedChecks()
         case "hangs": hangs(a[2], a[3])
         case "live": live(a[2], a[3])
-        case "flood": flood(a[2], a[3])
+        case "flood": flood(a[2], a[3], Float(a[4])!)
         case "small":
             SecondEar.memory = .max
             expect(SecondEar(folder: URL(fileURLWithPath: a[2]), model: a[3], locale: "en", queue: .main, state: { _ in }, answered: { _, _ in }) == nil,
