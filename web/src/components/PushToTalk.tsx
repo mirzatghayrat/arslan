@@ -55,7 +55,7 @@ export default function PushToTalk({
   /** Starts and stops reach the shell one after the other: a stop that overtook its start would leave the microphone open. */
   const turn = useRef<Promise<void>>(Promise.resolve());
   const down = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** This press became dictation, so the click it ends with is none. */
+  /** This press became dictation, or he was called away before it did: the click it ends with is none. */
   const dictated = useRef(false);
 
   const letGo = useCallback(() => {
@@ -111,8 +111,8 @@ export default function PushToTalk({
     };
   }, [inApp, release]);
 
-  const up = useCallback(() => {
-    if (down.current) clearTimeout(down.current);
+  const up = useCallback((e?: Event) => {
+    if (down.current) { clearTimeout(down.current); if (e && e.type !== 'mouseup') dictated.current = true; }
     down.current = null;
     release();
   }, [release]);
@@ -121,7 +121,7 @@ export default function PushToTalk({
   // microphone stays open when the pointer drifts off while speaking. So does a
   // window that is hidden or loads its page again.
   useEffect(() => {
-    const hidden = () => { if (document.visibilityState === 'hidden') up(); };
+    const hidden = (e: Event) => { if (document.visibilityState === 'hidden') up(e); };
     window.addEventListener('mouseup', up);
     window.addEventListener('blur', up);
     window.addEventListener('pagehide', up);
@@ -147,13 +147,15 @@ export default function PushToTalk({
       title={words}
       disabled={disabled}
       onMouseDown={(e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || e.ctrlKey) return;     // ctrl+click asks for the menu, which takes the release
+        if (down.current) clearTimeout(down.current);
         dictated.current = false;
         down.current = setTimeout(() => { dictated.current = true; press(); }, HOLD_MS);
       }}
-      onClick={() => {
-        if (dictated.current) { dictated.current = false; return; }
-        onCall?.();
+      onClick={(e) => {
+        const ends = dictated.current && e.detail > 0;     // 0: a key on the button, which ends no press of the mouse
+        dictated.current = false;
+        if (!ends) onCall?.();
       }}
       className={[
         'flex items-center gap-1 px-2.5 py-1 rounded-full border text-[10px] font-mono transition-colors select-none',

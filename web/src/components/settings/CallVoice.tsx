@@ -14,8 +14,8 @@ interface Props {
   /** The provider config whose key Google's voice uses; '' is the Mac's own voice. */
   configId: string;
   voice: string;
-  /** Which provider configs there are now: a key deleted while Settings is open is asked about again. */
-  configs?: string;
+  /** The provider configs as they are now: when one is added, changed or deleted while Settings is open the keys are asked for again. */
+  configs?: unknown;
   onChange: (next: { voiceGoogleConfigId?: string; voiceGoogleVoice?: string }) => void;
 }
 

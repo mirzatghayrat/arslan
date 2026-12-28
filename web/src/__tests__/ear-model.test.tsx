@@ -173,7 +173,7 @@ describe("Settings", () => {
 
   it("always has it: the same sentence, the size, and the same download", async () => {
     await show({ offered: true });
-    expect(row()).toHaveTextContent("ear.titlesettingsPage.explainear.about:0.00/2.35ear.getear.why");
+    expect(row()).toHaveTextContent("ear.titleear.why ear.about:0.00/2.35ear.get");
     fireEvent.click(screen.getByTestId("ear-get"));
     await tick();
     says({ done: TOTAL / 2 });

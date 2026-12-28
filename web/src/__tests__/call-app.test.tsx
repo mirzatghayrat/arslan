@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import '../i18n';
 import App from '../App';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { fakeShell } from './fakeShell';
 import { useCall } from '../call/store';
 import { initialArslanState, useArslanStore } from '../stores/arslanStore';
@@ -66,6 +67,19 @@ it('what he says goes out, and outside the conversation the call has its strip, 
   expect(screen.queryByTestId('call-place')).toBeNull();
   fireEvent.click(screen.getByTestId('call-hang-up'));
   expect(useCall.getState().call).toBeNull();
+});
+
+it('the page breaks in the middle of a call: nothing shows the call any more, so the microphone goes off', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  render(<ErrorBoundary><App /></ErrorBoundary>);
+  fireEvent.click(await screen.findByTestId('push-to-talk'));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('voice_conversation_start', expect.anything()));
+  line({ t: 'ready' });
+  expect(screen.getByTestId('call-window')).toBeInTheDocument();
+  act(() => useArslanStore.setState({ items: null as never }));          // anything that throws while it is drawn
+  await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+  expect(useCall.getState().call).toBeNull();
+  expect(invoke.mock.calls.map(([c]) => c).filter((c) => c.startsWith('voice_')).at(-1)).toBe('voice_conversation_stop');
 });
 
 /** A call with the settings page open: the conversation's own page, which has a clock for its cards, is not there. */

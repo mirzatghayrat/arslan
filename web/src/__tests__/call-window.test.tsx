@@ -403,7 +403,7 @@ describe("the sound button", () => {
     fireEvent.mouseDown(button);
     await act(() => vi.advanceTimersByTimeAsync(HOLD_MS + 1));
     expect(commands()).toEqual(["voice_start"]);
-    await act(async () => { fireEvent.mouseUp(button); fireEvent.click(button); });
+    await act(async () => { fireEvent.mouseUp(button); fireEvent.click(button, { detail: 1 }); });
     expect([onCall.mock.calls.length, commands()]).toEqual([1, ["voice_start", "voice_stop"]]);
   });
   it("letting go beside it closes the microphone, and the next click calls", async () => {

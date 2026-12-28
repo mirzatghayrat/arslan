@@ -222,7 +222,7 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
       <SectionGuard><ProactiveSection only={['notify']} /></SectionGuard>
       {desktop(['island', 'keepAwake'])}
       {advanced(['voice'])}
-      <SectionGuard><CallVoice configs={providerConfigs.map((c) => c.id).join()} configId={localSettings.voiceGoogleConfigId ?? ''}
+      <SectionGuard><CallVoice configs={providerConfigs} configId={localSettings.voiceGoogleConfigId ?? ''}
         voice={localSettings.voiceGoogleVoice ?? ''} onChange={saveField} /></SectionGuard>
       <SectionGuard><EarModel /></SectionGuard>
       <MoreSettings testId="settings-general-more">

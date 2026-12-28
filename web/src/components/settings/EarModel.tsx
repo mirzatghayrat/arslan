@@ -14,7 +14,7 @@ export default function EarModel() {
   const says = { absent: 'ear.about', downloading: 'ear.sofar', stopped, ready: 'ear.has', unfit: 'ear.unfit' }[ear.state];
   return (
     <div data-testid="ear-model" data-state={ear.state}>
-      <SettingRow name={t('ear.title')} short={t(says, { size, done })} full={t('ear.why')}
+      <SettingRow name={t('ear.title')} short={<>{t('ear.why')} {t(says, { size, done })}</>}
         below={ear.state === 'downloading' ? (
           <div role="progressbar" aria-label={t('ear.title')} aria-valuenow={percent(ear)} className="h-1 rounded-full bg-border overflow-hidden">
             <div className="h-full bg-foreground transition-[width] duration-1000 ease-linear" style={{ width: `${percent(ear)}%` }} />

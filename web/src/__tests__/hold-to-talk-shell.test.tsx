@@ -18,7 +18,8 @@ const settle = () => act(async () => { for (let i = 0; i < 20; i++) await new Pr
 const hold = async () => { fireEvent.mouseDown(button()); await act(async () => { await new Promise((r) => setTimeout(r, HOLD_MS + 20)); }); await settle(); };
 const button = () => screen.getByTestId('push-to-talk');
 const spins = () => button().querySelector('.animate-spin') !== null;
-const calls = { onPartial: vi.fn(), onFinal: vi.fn(), onError: vi.fn() };
+const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const calls = { onPartial: vi.fn(), onFinal: vi.fn(), onError: vi.fn(), onCall: vi.fn() };
 const shown = async () => { const it = render(<PushToTalk locale="zh-CN" {...calls} />); await settle(); return it; };
 
 beforeEach(() => {
@@ -34,7 +35,7 @@ beforeEach(() => {
     },
   };
 });
-afterEach(async () => { cleanup(); await settle(); delete w.__TAURI_INTERNALS__; delete w.__TAURI_EVENT_PLUGIN_INTERNALS__; });
+afterEach(async () => { cleanup(); await settle(); delete w.__TAURI_INTERNALS__; delete w.__TAURI_EVENT_PLUGIN_INTERNALS__; vi.restoreAllMocks(); });
 
 const voice = () => sent.filter((s) => s.startsWith('voice_'));
 
@@ -126,5 +127,57 @@ describe('hold to talk reaches the shell', () => {
     expect(spins()).toBe(false);
     expect(button().dataset.held).toBe('false');
     expect(voice()).toEqual(what === 'voice_start' ? ['voice_start zh-CN'] : []);
+  });
+});
+
+describe('the microphone opens only when he asks for it', () => {
+  test('another window comes in front inside the first 280 ms and he goes on holding: his release is no click', async () => {
+    await shown();
+    fireEvent.mouseDown(button()); await wait(80);
+    fireEvent(window, new Event('blur')); await wait(1200);
+    fireEvent.mouseUp(button()); fireEvent.click(button(), { detail: 1 }); await settle();
+    expect(voice()).toEqual([]);
+    expect(calls.onCall).not.toHaveBeenCalled();
+  });
+
+  test('the page is hidden inside the first 280 ms: no click either', async () => {
+    await shown();
+    fireEvent.mouseDown(button()); await wait(80);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange')); await wait(1200);
+    fireEvent.mouseUp(button()); fireEvent.click(button(), { detail: 1 }); await settle();
+    expect(calls.onCall).not.toHaveBeenCalled();
+  });
+
+  test('after a hold released beside the button the next key press on it still calls', async () => {
+    await shown();
+    fireEvent.mouseDown(button()); await wait(HOLD_MS + 40); await settle();
+    fireEvent.mouseUp(document.body); await settle();
+    fireEvent.click(button(), { detail: 0 });                      // Enter or Space on the focused button
+    expect(calls.onCall).toHaveBeenCalledTimes(1);
+  });
+
+  test('ctrl+click asks for the menu, which takes the release: no microphone opens', async () => {
+    await shown();
+    fireEvent.mouseDown(button(), { ctrlKey: true }); fireEvent.contextMenu(button(), { ctrlKey: true });
+    await wait(HOLD_MS + 200); await settle();
+    expect(voice()).toEqual([]);
+  });
+
+  test('and the next click calls, as any does', async () => {
+    await shown();
+    fireEvent.mouseDown(button(), { ctrlKey: true }); fireEvent.contextMenu(button(), { ctrlKey: true });
+    await wait(HOLD_MS + 200); await settle();
+    const open = voice().length === 1;
+    fireEvent.mouseDown(button()); fireEvent.mouseUp(button()); fireEvent.click(button(), { detail: 1 }); await settle();
+    expect([open, calls.onCall.mock.calls.length]).toEqual([false, 1]);   // with no microphone open the click calls, as any
+  });
+
+  test('a press whose release got lost, and one more: the microphone closes in the end', async () => {
+    await shown();
+    fireEvent.mouseDown(button()); await wait(100);
+    fireEvent.mouseDown(button()); await wait(100); fireEvent.mouseUp(button()); fireEvent.click(button(), { detail: 1 });
+    await wait(HOLD_MS + 60); await settle();
+    expect(voice().filter((x) => x.startsWith('voice_start')).length).toBe(voice().filter((x) => x === 'voice_stop').length);
   });
 });

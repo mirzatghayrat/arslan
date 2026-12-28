@@ -463,7 +463,7 @@
     "labelVoiceEndpointSilence": "文の区切り(ミリ秒)",
     "voiceEndpointSilenceDesc": "どれだけ間を置いたら送信するか。900 ミリ秒は普通の息継ぎ程度。短いと途中で切れ、長いと反応が鈍く感じます。",
     "labelCallVoice": "通話中の Arslan の声",
-    "callVoiceDesc": "この Mac の声なら、Arslan が話す内容は Mac の外に出ません。Google の声では、Arslan が話す文がすべて、あなたの Gemini キーで Google に送られます。会話、ファイル、プロジェクトの資料の内容が含まれることがあり、この Mac 上のモデルが答えた場合も同じです。Arslan が見つけたパスワードやキーは送られません。あなたの声は Google に送られません。",
+    "callVoiceDesc": "この Mac の声は、どこにも何も送りません。Google の声では、Arslan が話す文がすべて、あなたの Gemini キーで Google に送られます。会話、ファイル、プロジェクトの資料の内容が含まれることがあり、この Mac 上のモデルが答えた場合も同じです。Arslan が見つけたパスワードやキーは送られません。あなたの声は Google に送られません。",
     "callVoiceTerms": "キーのプロジェクトで課金が有効な場合、Google はこのテキストを製品の改善に使わず、不正利用の確認のために 55 日間保存するとしています。無料のキーでは、テキストが使われたり、人が読んだりすることがあります。Arslan にはどちらのキーか判別できません。Arslan はリクエストを保存しないよう Google に求めます。新しいプロジェクトではログも残るため、Google AI Studio の Logs ページでオフにしてください。",
     "callVoiceMac": "この Mac の声",
     "callVoiceGoogle": "Google の声（{{label}}）",
