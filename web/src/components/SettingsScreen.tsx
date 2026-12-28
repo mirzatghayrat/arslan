@@ -26,6 +26,7 @@ import type { MemoryBlock } from './settings/MemoryDataSection';
 import { useDebouncedSettingsSave } from '../hooks/useDebouncedSettingsSave';
 import AutomationSection from './settings/AutomationSection';
 import DesktopSection from './settings/DesktopSection';
+import DesktopCat from './settings/DesktopCat';
 import HandsSection from './settings/HandsSection';
 import PhoneSection from './settings/PhoneSection';
 import ProactiveSection from './settings/ProactiveSection';
@@ -218,7 +219,9 @@ export default function SettingsScreen({ settings, setSettings, llmProviders, se
       /></SectionGuard>
       {desktop(['notifications'])}
       <SectionGuard><ProactiveSection only={['notify']} /></SectionGuard>
-      {desktop(['island', 'keepAwake'])}
+      {desktop(['island'])}
+      <SectionGuard><DesktopCat /></SectionGuard>
+      {desktop(['keepAwake'])}
       {advanced(['voice'])}
       <MoreSettings testId="settings-general-more">
         {advanced(['voiceLocale'])}

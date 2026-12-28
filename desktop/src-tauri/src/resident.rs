@@ -639,6 +639,7 @@ pub fn start(app: tauri::AppHandle, port: u16) {
                     }
                 }
             }
+            crate::cat::tick(&app);
             std::thread::sleep(POLL_EVERY);
         }
     });
