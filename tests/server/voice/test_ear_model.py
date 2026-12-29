@@ -17,6 +17,7 @@ FILE = bytes(range(256)) * 40
 MODEL = ear_model.MODEL
 NAME = MODEL.files[0].name
 URL = MODEL.base + NAME
+PART = f"{NAME}.{hashlib.sha256(FILE).hexdigest()[:8]}.part"
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -107,7 +108,7 @@ async def test_when_it_stays_away_he_goes_on_with_what_is_there(host, monkeypatc
     host.breaks = [3000, 0, 0, 0]
     MODEL.start()
     assert await _over() == {"state": "stopped", "done": 3000, "total": len(FILE), "why": "network"}
-    assert _there(host) == [NAME + ".part"]                 # the shell does not see it
+    assert _there(host) == [PART]                 # the shell does not see it
     monkeypatch.setattr(MODEL, "why", None)                      # the app was started again meanwhile
     monkeypatch.setattr(MODEL, "task", None)
     assert MODEL.status() == {"state": "stopped", "done": 3000, "total": len(FILE), "why": None} and len(host.asked) == 4
@@ -119,7 +120,7 @@ async def test_another_part_than_asked_for_is_not_written(host):
     host.breaks, host.off = [3000], 1
     MODEL.start()
     assert await _over() == {"state": "stopped", "done": 3000, "total": len(FILE), "why": "network"}
-    assert (host.folder / (NAME + ".part")).read_bytes() == FILE[:3000] and len(host.asked) == 4
+    assert (host.folder / PART).read_bytes() == FILE[:3000] and len(host.asked) == 4
 
 
 async def test_a_host_that_begins_again_is_taken_from_the_start(host):
@@ -145,21 +146,51 @@ async def test_it_has_its_name_only_after_the_check(host, monkeypatch):
     right, seen = pinned._right, []
     monkeypatch.setattr(pinned, "_right", lambda *file: seen.append(_there(host)) or right(*file))
     MODEL.start()
-    assert (await _over())["state"] == "ready" and seen == [[NAME + ".part"]]
+    assert (await _over())["state"] == "ready" and seen == [[PART]]
+
+
+async def test_what_an_earlier_pin_left_is_not_gone_on_with_and_goes(host, monkeypatch):
+    """A part of the old file is a wrong beginning for the new one, and a file that no pin names would stay on his disk."""
+    his = host.folder.parent / "his notes"
+    his.write_bytes(b"his")
+    (host.folder / "a folder").mkdir(parents=True)
+    (host.folder / "a folder" / "inside").write_bytes(b"in")
+    for name in (NAME + ".part", f"{NAME}.00000000.part", "lexicon-old.txt"):
+        (host.folder / name).write_bytes(b"old" * 1000)
+    (host.folder / "a link").symlink_to(his)
+    assert MODEL.status()["state"] == "absent"
+    MODEL.start()
+    assert (await _over())["state"] == "ready" and host.asked == [None]
+    assert _there(host) == ["a folder", "a link", NAME]
+    (host.folder / "lexicon-old.txt").write_bytes(b"old")
+    await MODEL.remove()
+    assert _there(host) == ["a folder", "a link"] and his.read_bytes() == b"his" and (host.folder / "a folder" / "inside").exists()
+
+
+async def test_nothing_is_cleared_away_where_a_link_leads(host):
+    """He put a link in the folder's place: what lies there is not ours to judge."""
+    elsewhere = host.folder.parent / "his folder"
+    elsewhere.mkdir()
+    (elsewhere / "his notes").write_bytes(b"his")
+    host.folder.symlink_to(elsewhere)
+    MODEL.start()
+    assert (await _over())["state"] == "ready"
+    await MODEL.remove()
+    assert _there(host) == ["his notes"]
 
 
 async def test_a_link_in_the_place_of_the_part_is_not_written_through(host, monkeypatch):
     other = host.folder.parent / "his notes"
     other.write_bytes(b"his")
     host.folder.mkdir()
-    (host.folder / (NAME + ".part")).symlink_to(other)
+    (host.folder / PART).symlink_to(other)
     MODEL.start()
     assert (await _over())["state"] == "ready" and other.read_bytes() == b"his" and not (host.folder / NAME).is_symlink()
     await MODEL.remove()
     fetch = MODEL._fetch
 
     async def put_there_later(*args):
-        (host.folder / (NAME + ".part")).symlink_to(other)
+        (host.folder / PART).symlink_to(other)
         await fetch(*args)
     monkeypatch.setattr(MODEL, "_fetch", put_there_later)
     MODEL.start()
@@ -179,7 +210,7 @@ async def test_an_answer_that_is_not_the_file_is_not_taken_for_its_beginning(hos
     """The sign-in page of a hotel's network, say. What is there already stays."""
     if have:
         host.folder.mkdir()
-        (host.folder / (NAME + ".part")).write_bytes(FILE[:have])
+        (host.folder / PART).write_bytes(FILE[:have])
     host.file, host.ranges, host.says = page, False, says
     MODEL.start()
     assert await _over() == {"state": "stopped", "done": have, "total": len(FILE), "why": "network"} and host.sent == 0
@@ -213,7 +244,7 @@ async def test_an_error_nobody_thought_of_is_said_too(host, monkeypatch):
 @pytest.mark.parametrize("have", [len(FILE), len(FILE) + 5], ids=["all of it", "too much"])
 async def test_what_a_crash_left_is_checked_too(host, have):
     host.folder.mkdir()
-    (host.folder / (NAME + ".part")).write_bytes((FILE + b"extra")[:have])
+    (host.folder / PART).write_bytes((FILE + b"extra")[:have])
     MODEL.start()
     assert (await _over())["state"] == "ready" and host.asked == ([] if have == len(FILE) else [None])
 
@@ -293,7 +324,7 @@ async def test_the_window_asks_presses_and_removes(host, client):
 
 
 async def test_of_several_files_only_what_is_missing_is_fetched(host, monkeypatch):
-    """The voice has five. They count as one download, also after a break between two of them."""
+    """The voice has four. They count as one download, also after a break between two of them."""
     asked, other = [], FILE[:2500]
 
     def both(request):
@@ -307,7 +338,7 @@ async def test_of_several_files_only_what_is_missing_is_fetched(host, monkeypatc
     host.breaks = [len(FILE), 1000, 0, 0, 0]
     MODEL.start()
     assert await _over() == {"state": "stopped", "done": len(FILE) + 1000, "total": len(FILE) + 2500, "why": "network"}
-    assert not MODEL.ready() and _there(host) == [NAME, "second.part"]
+    assert not MODEL.ready() and _there(host) == [NAME, MODEL.part(MODEL.files[1]).name]
     MODEL.start()
     assert (await _over())["state"] == "ready" and MODEL.ready() and _there(host) == [NAME, "second"]
     assert [a for a in asked if a[0] == NAME] == [(NAME, None)] and asked[-1] == ("second", "bytes=1000-")

@@ -168,6 +168,10 @@ SOFTWARE.
   of each are pinned in `server/services/voice/kokoro.py`. Whose word the licence is (read 2026-12-29): hexgrad's model card,
   <https://huggingface.co/hexgrad/Kokoro-82M>, states Apache-2.0 for the model. The repository the files come from has a
   `LICENSE` file, Apache-2.0, that names no holder; neither page names a licence for the single voices or the word list.
+- `model.onnx` and `voices.bin` are conversions that hexgrad did not publish. By the publisher's word they were
+  made from hexgrad's `kokoro-v1_0.pth` and `voices` with `export_onnx.py` and `generate_voices_bin.py`, in
+  `scripts/kokoro/v1.0` of <https://github.com/k2-fsa/sherpa-onnx> (Apache-2.0; read 2026-12-29, not run). They come under the
+  Apache-2.0 of the repository they are fetched from, the same licence as hexgrad's.
 - The model card names two sets of recordings under CC BY that the model was trained on, among others: Koniwa (Japanese,
   CC BY 3.0) and SIWIS (French, CC BY 4.0). Arslan uses none of the Japanese or French voices.
   - `lexicon-us-en.txt`: by the publisher's script (`scripts/kokoro/v1.0/generate_lexicon_en.py` in k2-fsa/sherpa-onnx) made
