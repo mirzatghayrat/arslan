@@ -17,7 +17,7 @@ import { begun, onLine } from "../call/machine";
 import CallModelRow from "../components/settings/CallModelRow";
 import { useVoiceModel } from "../lib/callModels";
 
-const TOTAL = 387_432_337;
+const TOTAL = 359_719_088;
 let server: CallModel;
 const says = (o: Partial<CallModel>) => { server = { ...server, ...o }; return server; };
 const row = () => screen.getByTestId("mouth-model");
@@ -36,7 +36,7 @@ const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 it("downloads on his click only, shows how far it is, and can be removed", async () => {
   render(<CallModelRow kind="mouth" />);
   await tick();
-  expect(row()).toHaveTextContent("mouth.about:0.00/0.39");
+  expect(row()).toHaveTextContent("mouth.about:0.00/0.36");
   await tick(30_000);
   expect(api.downloadVoiceModel).not.toHaveBeenCalled();
   fireEvent.click(screen.getByTestId("mouth-get"));
@@ -45,7 +45,7 @@ it("downloads on his click only, shows how far it is, and can be removed", async
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
   says({ state: "ready", done: TOTAL });
   await tick(1000);
-  expect(row()).toHaveTextContent("mouth.has:0.39/0.39");
+  expect(row()).toHaveTextContent("mouth.has:0.36/0.36");
   fireEvent.click(screen.getByTestId("mouth-remove"));
   await tick();
   expect(row()).toHaveAttribute("data-state", "absent");

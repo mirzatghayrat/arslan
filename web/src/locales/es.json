@@ -1174,8 +1174,8 @@
   },
   "mouth": {
     "title": "La voz de Arslan en este Mac (Kokoro)",
-    "about": "{{size}} GB. Habla en este Mac, sin red, en chino y en inglés.",
-    "has": "Ocupa {{size}} GB. Habla en este Mac, sin red, en chino y en inglés.",
+    "about": "{{size}} GB. Habla en este Mac, sin red, en inglés.",
+    "has": "Ocupa {{size}} GB. Habla en este Mac, sin red, en inglés.",
     "why": "Sin ella, las llamadas usan la voz propia del Mac. Cuando esté aquí, la próxima llamada hablará con ella, salvo que hayas elegido la voz de Google.",
     "unfit": "Necesita un Mac con Apple silicon, 8 GB de memoria y un macOS reciente."
   },

@@ -20,8 +20,8 @@ logger = logging.getLogger(__name__)
 
 #: The languages it speaks. A call in another one has the Mac's own voice.
 LANGUAGES = ("en",)
-#: `zm_011`, and how fast it speaks at an even pace. No person chose it: it is the one of eight that was understood best.
-SPEAKER, _SPEED = 60, 1.08
+#: `am_fenrir`, the first of the four voices the owner kept for English, and how fast it speaks at an even pace.
+SPEAKER, _SPEED = 14, 0.9
 #: How long the program may take: to start, for any sentence, and for each of its sounds. On an M4 Pro at work: under 1 s to
 #: start, 1 s for 60 sounds, 7 s for the 500 of the longest. Beyond that he would only wait in silence.
 _START_S, _SENTENCE_S, _SOUND_S = 8.0, 4.0, 0.04
@@ -59,12 +59,11 @@ def lowest_macos() -> str | None:
 
 
 MODEL = Model("the voice", "voice",
-              "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_1/resolve/ab6064781289267ddf04cba00aeb701911449da0/", (
-                  File("tokens.txt", 1_111, "931ab2df2400cd65d580a22402024c2347ced8ae9ea300e545144b1aacc48e14"),
-                  File("lexicon-zh.txt", 2_122_145, "b8a5355d282c26b2e6b739c79dcf9a899f92abd7af3361f4039684b384da9486"),
+              "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/8da34122463e59320677a45b8b86ff182ba07c82/", (
+                  File("tokens.txt", 687, "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425"),
                   File("lexicon-us-en.txt", 5_956_885, "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14"),
-                  File("voices.bin", 53_790_720, "e64a5a581d8c2a350d848f51c3121657cd83aa07ed6109172177345874a7244c"),
-                  File("model.onnx", 325_561_476, "99db0bc8fd0c5033d249fe922db16768b71b4a6b26cfd93d206fbf66c76efb5f")), 8 << 30, lowest_macos)
+                  File("voices.bin", 28_200_960, "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29"),
+                  File("model.onnx", 325_560_556, "b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11")), 8 << 30, lowest_macos)
 
 
 def usable(lang: str) -> bool:

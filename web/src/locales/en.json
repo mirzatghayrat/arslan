@@ -1174,8 +1174,8 @@
   },
   "mouth": {
     "title": "Arslan's voice on this Mac (Kokoro)",
-    "about": "{{size}} GB. It speaks on this Mac, without network, in Chinese and English.",
-    "has": "It takes {{size}} GB. It speaks on this Mac, without network, in Chinese and English.",
+    "about": "{{size}} GB. It speaks on this Mac, without network, in English.",
+    "has": "It takes {{size}} GB. It speaks on this Mac, without network, in English.",
     "why": "Without it a call has the Mac's own voice. Once it is here, the next call speaks with it, unless you picked Google's voice.",
     "unfit": "It needs a Mac with Apple silicon, 8 GB of memory and a recent macOS."
   },

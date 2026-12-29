@@ -163,16 +163,16 @@ SOFTWARE.
 - <https://github.com/microsoft/onnxruntime>, release v1.32.0, the archive pinned by its SHA-256 in `packaging/build_mouth.sh`.
   Its library ships unchanged but for the app's signature. Its licence and the notices of what it contains ship beside it, in
   `listen/mouth/licenses/`.
-- The voice, Kokoro v1.1-zh (hexgrad, Apache-2.0), with its word lists, is not part of the app. Arslan fetches five files, when
-  its user presses for them, from <https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_1>; the revision and the SHA-256 of
-  each are pinned in `server/services/voice/kokoro.py`. Whose word the licence is (read 2026-12-28): hexgrad's model card
-  states Apache-2.0 for the model. The repository the files come from has a `LICENSE` file, Apache-2.0, that names no holder,
-  and no licence field; it says nothing of the two word lists by name.
+- The voice, Kokoro v1.0 (hexgrad, Apache-2.0), with its English word list, is not part of the app. Arslan fetches four files,
+  when its user presses for them, from <https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0>; the revision and the SHA-256
+  of each are pinned in `server/services/voice/kokoro.py`. Whose word the licence is (read 2026-12-29): hexgrad's model card,
+  <https://huggingface.co/hexgrad/Kokoro-82M>, states Apache-2.0 for the model. The repository the files come from has a
+  `LICENSE` file, Apache-2.0, that names no holder; neither page names a licence for the single voices or the word list.
+- The model card names two sets of recordings under CC BY that the model was trained on, among others: Koniwa (Japanese,
+  CC BY 3.0) and SIWIS (French, CC BY 4.0). Arslan uses none of the Japanese or French voices.
   - `lexicon-us-en.txt`: by the publisher's script (`scripts/kokoro/v1.0/generate_lexicon_en.py` in k2-fsa/sherpa-onnx) made
     from `us_gold.json` and `us_silver.json` of hexgrad/misaki (Apache-2.0) and two entries of its own, without espeak-ng.
-  - `lexicon-zh.txt`: by `scripts/kokoro/v1.1-zh/generate_lexicon_zh.py` there, made with hexgrad/misaki (Apache-2.0) from the
-    characters and phrases of mozillazg/python-pinyin (MIT).
-  - The scripts were read, not run again: that the two files are their output is the publisher's word.
+  - The script was read, not run again: that the file is its output is the publisher's word.
 - Not used, and not to be added: sherpa-onnx's own library, which contains espeak-ng (GPL-3.0), and `espeak-ng-data`.
 
 ## The Public Suffix List — inside the sidecar, as `tld/res/effective_tld_names.dat.txt` (0.1.64+)

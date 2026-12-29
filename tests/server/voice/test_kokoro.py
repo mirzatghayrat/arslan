@@ -303,7 +303,7 @@ async def test_the_window_asks_for_it_and_nothing_is_fetched_before_his_press(cl
     monkeypatch.setattr(kokoro.MODEL, "task", None)
     monkeypatch.setattr(kokoro.MODEL, "why", None)
     said = (await client.get("/api/v1/voice/mouth")).json()
-    assert said == {"state": "absent", "done": 0, "total": 387_432_337, "why": None} and asked == []
+    assert said == {"state": "absent", "done": 0, "total": 359_719_088, "why": None} and asked == []
     assert (await client.post("/api/v1/voice/mouth")).json()["state"] == "downloading"
     await asyncio.wait_for(asyncio.wait({kokoro.MODEL.task}), 10)
     assert asked == [kokoro.MODEL.base + "tokens.txt"]

@@ -1174,8 +1174,8 @@
   },
   "mouth": {
     "title": "Arslans Stimme auf diesem Mac (Kokoro)",
-    "about": "{{size}} GB. Sie spricht auf diesem Mac, ohne Netz, auf Chinesisch und Englisch.",
-    "has": "Sie belegt {{size}} GB. Sie spricht auf diesem Mac, ohne Netz, auf Chinesisch und Englisch.",
+    "about": "{{size}} GB. Sie spricht auf diesem Mac, ohne Netz, auf Englisch.",
+    "has": "Sie belegt {{size}} GB. Sie spricht auf diesem Mac, ohne Netz, auf Englisch.",
     "why": "Ohne sie hat ein Anruf die eigene Stimme des Macs. Ist sie da, spricht der nächste Anruf mit ihr, außer du hast Googles Stimme gewählt.",
     "unfit": "Sie braucht einen Mac mit Apple-Chip, 8 GB Arbeitsspeicher und einem neueren macOS."
   },

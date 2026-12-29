@@ -1174,8 +1174,8 @@
   },
   "mouth": {
     "title": "La voix d’Arslan sur ce Mac (Kokoro)",
-    "about": "{{size}} Go. Elle parle sur ce Mac, sans réseau, en chinois et en anglais.",
-    "has": "Elle occupe {{size}} Go. Elle parle sur ce Mac, sans réseau, en chinois et en anglais.",
+    "about": "{{size}} Go. Elle parle sur ce Mac, sans réseau, en anglais.",
+    "has": "Elle occupe {{size}} Go. Elle parle sur ce Mac, sans réseau, en anglais.",
     "why": "Sans elle, un appel utilise la voix propre du Mac. Une fois là, elle parle dès le prochain appel, sauf si vous avez choisi la voix de Google.",
     "unfit": "Il faut un Mac avec une puce Apple, 8 Go de mémoire et un macOS récent."
   },
