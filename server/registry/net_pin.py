@@ -44,6 +44,7 @@ a control character in them are refused whatever DNS says.
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import re
@@ -881,5 +882,6 @@ async def _fetch_text(url: str) -> str:
         # Treat literal code/README placeholders as data, not HTML tags. The
         # executor's character cap and untrusted-result framing still apply.
         return resp.text
-    extracted = trafilatura.extract(resp.text)
+    # In a thread: some pages take it seconds for each megabyte, and nothing else may wait for that.
+    extracted = await asyncio.to_thread(trafilatura.extract, resp.text)
     return extracted or ""
