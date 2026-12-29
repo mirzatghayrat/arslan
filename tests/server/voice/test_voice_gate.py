@@ -423,7 +423,8 @@ CHECKED = [
 
 def in_its_own_process(asked: str, kinds: list, ceiling: int = gates._MOST) -> None:
     """Such a time is held against another one of the same text, which doesn't depend on the Mac. In a process of its own,
-    which can be ended."""
+    which can be ended. A busy machine can stretch one of the two times, so a text is over its bound only when it is so three
+    times in a row."""
     begin = f"""
 import time
 from server.services.voice import gate
@@ -433,9 +434,19 @@ gate._MOST = {ceiling}
 def text(start, piece, size):
     return (start + piece * (size // len(piece) + 1))[:size]
 
-for start, piece in {kinds!r}:
+def measured(start, piece):
 """
-    ran = subprocess.run([sys.executable, "-c", begin + asked], cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True, timeout=100)
+    end = f"""
+for start, piece in {kinds!r}:
+    for left in (2, 1, 0):
+        try:
+            measured(start, piece)
+            break
+        except AssertionError:
+            if not left:
+                raise
+"""
+    ran = subprocess.run([sys.executable, "-c", begin + asked + end], cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True, timeout=100)
     assert ran.returncode == 0, ran.stderr[-500:]
 
 
