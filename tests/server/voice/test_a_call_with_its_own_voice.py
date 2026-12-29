@@ -287,6 +287,27 @@ async def test_the_line_that_the_voice_changed_is_said_again_until_he_began_to_h
     assert said == ([] if heard else [CHANGED]) + ["The next one."]
 
 
+@pytest.mark.parametrize("whose", ["the Mac's", "Google's"])
+@pytest.mark.parametrize("heard", ["nothing", "that the voice changed", "the line"])
+async def test_an_app_line_the_voice_failed_in_is_said_again_until_he_began_to_hear_it(phone, wdb, at_google, whose, heard):  # noqa: F811
+    if whose == "Google's":
+        await choose(wdb)
+        phone = Phone(await calls.begin(CHAT, "call-2"))
+        at_google.answer = lambda _request: httpx.Response(500)
+    else:
+        phone.call.mouth.faults = ["slow"]
+    line = runtime_messages.render("voice_waiting", "en")
+    phone.call.app_line("voice_waiting")
+    assert await phone.got() == [(1, 1, CHANGED), (1, 2, line), ("end", 1)]
+    s = {"nothing": None, "that the voice changed": 1, "the line": 2}[heard]
+    for k in range(1, (s or 0) + 1):
+        phone.call.heard({"t": "speaking", "n": 1, "s": k})
+    phone.stopped(1, s, 1)
+    said = [x[2] for x in await phone.got() if len(x) == 3]
+    assert said == {"nothing": [CHANGED, line], "that the voice changed": [line], "the line": []}[heard]
+    await hung_up(phone.call)
+
+
 async def test_after_the_change_the_first_half_is_dropped_as_before(phone):
     phone.call.mouth.faults = ["slow"]
     phone.turn()

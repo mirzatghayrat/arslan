@@ -520,7 +520,8 @@ class Call:
                 self.last = self.numbered[n, s]
                 if n > self.past:
                     self.line = ""                                   # said after a step was told of the stop, see `hold`
-            self.lines = {k: line for k, line in self.lines.items() if k > n}
+            self.lines = {k: line for k, line in self.lines.items()
+                          if k > n or k == n and self.numbered[n, s] is self.change}     # that is not the line yet
             self.moved.set()
         elif kind == "stopped" and line.get("by") != "reply" and dropped > self.stops:      # the shell may tell it twice
             before, self.stops, self.past = self.stops, dropped, self.n
@@ -530,7 +531,8 @@ class Call:
                 draft = " (from a draft you then replaced)." if last and last.n in self.taken else ""
                 heard = f"The last words they heard: \"{last.text}\"{draft}" if last else "They had heard nothing of it."
                 self.line, self.line_turns = _STOPPED_NOTE.format(heard=heard), 0
-            again = [line for k, line in self.lines.items() if not s or k > n] + self.later
+            only_change = self.change is not None and self.numbered.get((n, s)) is self.change       # of speech n he heard that
+            again = [line for k, line in self.lines.items() if not s or k > n or k == n and only_change] + self.later
             self.lines, self.later = {}, []
             self._drop()
             self.hold = True
