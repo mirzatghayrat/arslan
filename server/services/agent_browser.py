@@ -351,6 +351,9 @@ async def run(action: str, arguments: dict, *, who: str | None = None, on: str |
     note = ""
     if reply and "### Error" in reply:
         note = reply[:1500] + "\n"
+    if len(note + snapshot) > TEXT_LIMIT:
+        from server.orchestrator import run_trace
+        run_trace.note_cut()
     return (note + snapshot)[:TEXT_LIMIT]
 
 

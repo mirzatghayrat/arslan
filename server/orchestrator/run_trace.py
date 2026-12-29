@@ -84,6 +84,12 @@ def record(*, tool: str, args, result, ok: bool, error: str | None, ms: int | No
     unfinished = held.pop("unfinished", None) if held is not None else None
     if unfinished:
         entry["unfinished"] = unfinished             # v0.1.69 (`note_unfinished`)
+    page = held.pop("page", None) if held is not None else None
+    cut = held.pop("cut", None) if held is not None else None
+    if page and ok:                                  # `note_page`: a call that failed after it opened none
+        source = result.get("source") if isinstance(result, dict) else None     # web_extract's receipt, as delivered
+        cut = cut or isinstance(source, dict) and source.get("truncated") is True
+        entry["page"] = {**page, "partial": True} if cut else page
     if isinstance(result, dict) and isinstance(result.get("exit_code"), int):
         entry["exit_code"] = result["exit_code"]
     if isinstance(result, dict) and result.get("sandbox_denied"):
@@ -193,6 +199,22 @@ def net_unrecorded() -> list[set] | None:
     """`note_net` of a call that was stopped before its result was recorded: its step has no entry."""
     held = _denial.get()
     return held.get("net_reached") if held is not None else None
+
+
+def note_page(url: str, title: str | None) -> None:
+    """The web page the call being handled got its text from: where it ended, and its title. Like the marks above it goes
+    on that call's entry and the run step's `ref`, never into what the model reads (`opened_pages`)."""
+    from server.services import opened_pages
+    held = _denial.get()
+    if held is not None:
+        held["page"] = opened_pages.page(url, title)
+
+
+def note_cut() -> None:
+    """The text of the page being read was cut: the model gets its beginning alone (`note_page`)."""
+    held = _denial.get()
+    if held is not None:
+        held["cut"] = True
 
 
 def note_unfinished(fact: dict) -> None:

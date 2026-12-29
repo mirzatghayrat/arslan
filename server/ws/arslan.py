@@ -19,6 +19,7 @@ from server.db.models import ArslanMessage, ConversationEvent
 from server.orchestrator import arslan
 from server.services import approvals, background_jobs, desktop_status, host_run, permissions, steering, turn_failures, voice
 from server.services import (
+    opened_pages,
     presence,
     run_registry,
     turn_journal,
@@ -106,6 +107,8 @@ async def reply_extras(db, run_ids: list[int]) -> dict[int, dict]:
             out.setdefault(run, {})["files"] = files
         if pictures := [i for i in items if i.get("from_tool")]:
             out.setdefault(run, {})["pictures"] = pictures
+    for run, pages in (await opened_pages.of_runs(db, run_ids)).items():
+        out.setdefault(run, {})["opened_pages"] = pages
     return out
 
 

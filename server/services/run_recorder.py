@@ -19,7 +19,7 @@ from sqlalchemy import case, update
 from arslan.llm import usage_sink
 from server.db import session as db_session
 from server.db.models import ArslanMessage, Run, RunStep
-from server.services import background_tasks, memory_snapshot_guard, run_redact
+from server.services import background_tasks, memory_snapshot_guard, opened_pages, run_redact
 
 RUN_RAW_CAP = 2000   # per-tool args_full / result_raw truncation cap
 RUN_ERR_CAP = 2000   # error_text truncation cap
@@ -454,6 +454,10 @@ class RunRecorder:
                     # window keeps the status written above.
                     self._finalized = True
                     await run_redact.ended(self.run_id)         # erased while it was going: what was written goes now
+                    from server.services import sub_sessions
+                    if run is not None and sub_sessions.deleted(run.conversation_id):       # and so with its conversation
+                        await opened_pages.forget(db, [self.run_id])
+                        await db.commit()
             except asyncio.CancelledError:
                 # Pre-commit cancel: the session __aexit__ rolled everything back —
                 # release the latch so the cancel handler's re-finalize is not blocked.
@@ -569,4 +573,5 @@ class RunRecorder:
             s["ref"] = {**s["ref"], "ok": entry["ok"], **({"ran_in": ran_in} if ran_in else {}), **({"denial": denial} if denial else {}),
                         **({"sandbox_denied": True} if sandboxed else {}),
                         **({"offline": offline} if offline else {}), **({"refused": refused} if refused else {}),
-                        **({"unfinished": unfinished} if unfinished else {})}
+                        **({"unfinished": unfinished} if unfinished else {}),
+                        **({"page": entry["page"]} if entry.get("page") else {})}
