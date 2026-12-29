@@ -128,7 +128,7 @@ class LLMAdapter:
         names = tool_names.Names(tools)
         messages = tool_names.messages(self._provider.build_messages(system, user, history))
         extra = {"max_tokens": max_tokens} if max_tokens else {}
-        if effort and self.lowers_effort():
+        if effort and (self.lowers_effort() or effort == self.least_effort()):
             extra["effort"] = effort
         self._calling()
         try:
@@ -141,6 +141,12 @@ class LLMAdapter:
     def lowers_effort(self) -> bool:
         """Whether this endpoint takes one request at lower effort (Anthropic's provider only)."""
         return bool(getattr(self._provider, "lowers_effort", lambda: False)())
+
+    def least_effort(self) -> str | None:
+        """The effort to ask for while the user waits on a call, or None. Apart from `lowers_effort`, which decides whether
+        a cut request is asked again: Gemini has the first and not the second. Claude has none here: another effort in
+        the middle of a conversation can lose its prompt cache, which can cost more time than the thinking it saves."""
+        return getattr(self._provider, "least_effort", lambda: None)()
 
     def native_trajectory(self) -> bool:
         """Whether run_native should send the neutral trajectory natively
@@ -170,7 +176,7 @@ class LLMAdapter:
         names = tool_names.Names(tools)
         wire = self._provider.build_trajectory_messages(system, tool_names.messages(messages))
         extra = {"max_tokens": max_tokens} if max_tokens else {}
-        if effort and self.lowers_effort():
+        if effort and (self.lowers_effort() or effort == self.least_effort()):
             extra["effort"] = effort
         if getattr(self._provider, "streams_tool_calls", lambda: False)():
             extra["stream"] = True   # idle watchdog instead of a total timeout (0.1.49 S7)

@@ -88,6 +88,86 @@ def test_a_step_is_asked_only_when_what_was_written_before_it_is_through(app_cli
     assert asked == ["caught up", "step"] * 2
 
 
+class Thinker(Model):
+    """Says how little it can think, as Gemini does; `asked` is the effort of each request."""
+    def __init__(self):
+        super().__init__()
+        self.asked = []
+
+    def least_effort(self):
+        return "minimal"
+
+    async def chat(self, *args, effort=None, **kwargs):
+        self.asked.append(effort)
+        return await super().chat(*args, **kwargs)
+
+
+@pytest.mark.parametrize("on_a_call", [True, False])
+def test_only_a_turn_of_a_call_asks_the_model_to_think_less(app_client, monkeypatch, on_a_call):
+    model = Thinker()
+    _wire(monkeypatch, model).release.set()
+    call = app_client.portal.call(calls.begin, CHAT, "call-1") if on_a_call else None
+    with app_client.websocket_connect(f"/ws/arslan/{CHAT}") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "two waits"})
+        _collect_until(ws, "stream_end")
+    if call:
+        app_client.portal.call(call.close)
+    assert model.asked == (["minimal"] * 2 if on_a_call else [None] * 2)
+
+
+async def test_a_repeat_in_a_call_changes_what_it_says_and_keeps_the_rest():
+    from server.orchestrator.model_call import TurnRecovery
+    from server.orchestrator.model_step import _model_call
+
+    async def sent(change, spoken=True):
+        seen = {}
+
+        class Adapter(Thinker):
+            async def chat(self, *args, **kwargs):
+                seen.update(kwargs)
+                return LLMResponse(content="ok", tool_calls=[], usage={})
+        state, ask = TurnRecovery(next_change=change), {"role": "user", "content": "hi"}
+        await _model_call(Adapter(), "S", [ask], ask, tools=None, schemas=None, forced=False, state=state, spoken=spoken)
+        return {k: seen.get(k) for k in ("effort", "max_tokens")}
+    assert await sent({"max_tokens": 9}) == {"effort": "minimal", "max_tokens": 9}
+    assert await sent({"effort": "low"}) == {"effort": "low", "max_tokens": None}
+    assert await sent({}, spoken=False) == {"effort": None, "max_tokens": None}
+
+
+@pytest.mark.parametrize("provider, model", [("gemini", "gemini-3.6-flash"), ("anthropic", "claude-opus-5-5"),
+                                             ("openai", "gpt-5.6-terra")])
+async def test_a_request_outside_a_call_is_what_it_was(monkeypatch, provider, model):
+    """To each provider, as it leaves the Mac: nobody asks what the least thinking is, and nothing about it is in the body.
+    On a call Gemini's differs by that one entry, and Claude's and OpenAI's by nothing."""
+    import httpx
+
+    from arslan.llm.adapter import LLMAdapter
+    from server.orchestrator.model_call import TurnRecovery
+    from server.orchestrator.model_step import _model_call
+
+    async def body(spoken):
+        sent = []
+
+        def endpoint(request):
+            sent.append(json.loads(request.content))
+            return httpx.Response(401, json={"error": {"message": "no"}})
+        adapter = LLMAdapter(provider, model, api_key="k")
+        adapter._provider._transport = httpx.MockTransport(endpoint)
+        ask = {"role": "user", "content": "hi"}
+        with monkeypatch.context() as patch, pytest.raises(Exception, match="401|no"):
+            if not spoken:
+                patch.setattr(LLMAdapter, "least_effort", lambda self: pytest.fail("asked outside a call"))
+            await _model_call(adapter, "S", [ask], ask, tools=None, schemas=None, forced=False, state=TurnRecovery(),
+                              **({"spoken": True} if spoken else {}))
+        return sent[0]
+    on_a_call, outside = await body(True), await body(False)
+    if provider == "gemini":
+        assert on_a_call["generationConfig"].pop("thinkingConfig") == {"thinkingLevel": "minimal"}
+        assert set(outside["generationConfig"]) == {"temperature", "maxOutputTokens"}
+    assert on_a_call == outside
+
+
 def test_the_note_of_a_call_says_where_a_secret_goes():
     assert "A password, key or code they have to see goes in a code block" in calls.CALL_NOTE
 

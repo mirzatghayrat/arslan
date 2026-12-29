@@ -1576,10 +1576,11 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     # block — the request goes out as the user wrote it. Step 0's write
     # facts live in the tool descriptions (S5); the block starts with work.
     # 0.1.63 D1: turn_notes are host facts about this whole turn (a turn from the iPhone).
-    turn_lines = list(turn_notes or ())
+    call_lines: list[str] = []
     if request.steerable and request.steer_key is None:      # the conversation's own turn, never a job in it (a call)
         await voice.caught_up(conversation_id)
-        turn_lines += voice.turn_lines(conversation_id)
+        call_lines = voice.turn_lines(conversation_id)
+    turn_lines = [*(turn_notes or ()), *call_lines]
     reported_files, changed_files = agent_status.split_outputs(tool_trace, ws_root, turn_started)
     status = "" if not (tool_trace or notes or plan.items or lesson_notes or turn_lines) else agent_status.render(
         workspace=agent_status.home_relative(ws_root) if ws_root is not None else None,
@@ -1605,7 +1606,8 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
         resp = await _model_call(a, system, convo, current_request, tools=step_tools,
                                  schemas=schemas, forced=forced, state=turn_state, status=status,
                                  drops=drops, conversation_id=conversation_id, step=stream,
-                                 after_trim=lambda: finished_actions.note(state), trimmed=history_compacted)
+                                 after_trim=lambda: finished_actions.note(state), trimmed=history_compacted,
+                                 spoken=bool(call_lines))
     except TextShown:
         # K8a (⓪Plan Q2): part of the answer is out; resending would show it twice. The turn ends with
         # what was shown and says so, and the run records a failure (no `error` frame: the window
