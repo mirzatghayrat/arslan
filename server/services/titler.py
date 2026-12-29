@@ -47,7 +47,8 @@ def _fallback(first_message: str) -> str:
 async def _adapter(conversation_id: str | None):
     """D8 (v0.1.63): the model this conversation already talks to — the one chosen for it, else the
     one a chat turn uses (tool_loop._get_adapter, role "execute"). No other model, and no slot:
-    the first message has already gone to this one, so asking it for a title sends nothing new."""
+    the turns give this one the first message too, so asking it for a title sends nothing new. Once a summary stands for
+    that message they don't, and `conversation_titles._name` doesn't ask."""
     if conversation_id:
         try:
             chosen = await _llm_factory.build_conversation_adapter(conversation_id)

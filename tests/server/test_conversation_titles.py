@@ -13,7 +13,7 @@ from sqlalchemy import select
 from arslan.models import LLMResponse
 from server.db.companion_models import ConversationContext, Project
 from server.db.migrations.versions import _0119_conversation_titles as m0119
-from server.db.models import ArslanMessage, ConversationTitle, ScheduledTask
+from server.db.models import ArslanMessage, ArslanSummary, ConversationTitle, ScheduledTask
 from server.orchestrator import memory, tool_loop
 from server.services import (background_jobs, conversation_titles, llm_factory, phone_reads, run_registry, side_chats,
                              sub_sessions, titler)
@@ -53,6 +53,7 @@ def names(monkeypatch):
             return LLMResponse(content="Done.", tool_calls=[], usage={})
     monkeypatch.setattr(tool_loop, "_get_adapter", lambda: Turn())
     monkeypatch.setattr(conversation_titles, "_name", NAME)
+    monkeypatch.setattr(memory, "_unsaid_ids", set())            # ids of messages, and each test's database gives the same
 
     def answers(*said) -> Model:
         model = Model(*(said or ["Lake Trip Plan"]))
@@ -97,6 +98,14 @@ def _add(app, *rows) -> None:  # noqa: F811
 
 def _said(cid=CID, text=ASK, role="user", **more) -> ArslanMessage:
     return ArslanMessage(conversation_id=cid, role=role, content=text, **more)
+
+
+def undo_last(app) -> None:  # noqa: F811
+    async def last(db):
+        return (await db.execute(select(sa.func.max(ArslanMessage.run_id), sa.func.max(ArslanMessage.id)))).one()
+    run, message = _db(app, last)
+    done = app.post(f"/api/v1/runs/{run}/checkpoint/restore", json={"what": "conversation", "last_message_id": message})
+    assert done.status_code == 200, done.text
 
 
 def _window(app) -> dict[str, str]:  # noqa: F811
@@ -222,6 +231,36 @@ def test_a_model_that_fails_stores_nothing_and_the_next_turn_tries_again(app, na
     assert _rows(app) == {CID: ("Lake Trip Plan", "arslan")} and model.asked == [ASK, ASK]
 
 
+def test_after_three_tries_that_gave_no_name_no_model_is_asked_again(app, names):  # noqa: F811
+    model = names("")
+    for more in (ASK, "one", "two", "three", "four"):
+        _say(app, more)
+    assert model.asked == [ASK] * 3 and _rows(app) == {}
+
+
+@pytest.mark.parametrize("way", ["a goal's command", "a turn that only gives a text back"])
+def test_a_turn_that_ends_on_another_way_names_it_too(app, monkeypatch, way):  # noqa: F811
+    from server.orchestrator import arslan
+    from server.services import personal_context, task_context
+    later = []
+    monkeypatch.setattr(conversation_titles, "name_later", later.append)
+
+    async def goes(*_args, **_kwargs):
+        return True
+    if way == "a goal's command":
+        monkeypatch.setattr(arslan, "_goal_command", goes)
+    else:
+        monkeypatch.setattr(arslan, "_handle_answer", goes)
+        monkeypatch.setattr(task_context, "precise_text_request", lambda _text: True)
+        context = personal_context.TaskMemoryContext("t", "r", CID)
+        monkeypatch.setattr(personal_context, "current", lambda: context)
+
+    async def turn():
+        await arslan.handle_user_message(CID, ASK, lambda _event: None, came_in=("typed", None))
+    app.portal.call(turn)
+    assert later == [CID]
+
+
 def test_a_turn_he_stopped_names_it_too(app, names, monkeypatch):  # noqa: F811
     names()
 
@@ -325,6 +364,78 @@ def test_a_message_a_deleted_memory_came_from_goes_to_no_model(app, names):  # n
     assert _rows(app) == {} and model.asked == []
 
 
+def test_a_first_message_the_model_no_longer_gets_itself_goes_to_none(app, names):  # noqa: F811
+    """Of a long conversation the model gets a summary. It may have been switched since: the one asked now never had the
+    first message."""
+    model = names()
+
+    async def folded(db):
+        db.add_all(rows := [_said(), _said(text="Sure.", role="arslan")])
+        await db.flush()
+        db.add(ArslanSummary(conversation_id=CID, summary="A trip.", up_to_message_id=rows[-1].id))
+        await db.commit()
+    _db(app, folded)
+    _say(app, "and a second day")
+    assert _rows(app) == {} and model.asked == []
+    app.post("/api/v1/conversations/titles", json={"titles": [{"conversation_id": CID, "title": "Lakes", "by": "arslan"}]})
+    assert _rows(app) == {CID: ("Lakes", "arslan")}          # one the window has for it already is taken all the same
+
+
+async def _first_id(db) -> int:
+    return await db.scalar(select(sa.func.min(ArslanMessage.id)).where(ArslanMessage.role == "user"))
+
+
+@pytest.mark.parametrize("when", ["before the name is there", "after it"])
+def test_a_first_message_he_takes_back_takes_its_name_along(app, names, when):  # noqa: F811
+    model = names()
+    if when != "after it":
+        model.go.clear()
+    _say(app, "Order thirty boats", wait=when == "after it")
+    assert model.held.wait(10)
+    first = _db(app, _first_id)
+    app.portal.call(memory.unsaid, CID, first)
+    model.go.set()
+    _named(app)
+    assert _rows(app) == {} and _phone(app) == {CID: "Order thirty boats"}
+
+
+def test_a_later_message_he_takes_back_leaves_the_name_and_so_it_is_with_his_own(app, names):  # noqa: F811
+    names()
+    _say(app)
+    _say(app, "Order thirty boats")
+
+    async def last(db):
+        return await db.scalar(select(sa.func.max(ArslanMessage.id)).where(ArslanMessage.role == "user"))
+    app.portal.call(memory.unsaid, CID, _db(app, last))
+    assert _rows(app) == {CID: ("Lake Trip Plan", "arslan")}
+    _rename(app, "My lakes")
+    app.portal.call(memory.unsaid, CID, _db(app, _first_id))
+    assert _rows(app) == {CID: ("My lakes", "user")}
+
+
+def test_an_undone_first_turn_takes_its_name_along_and_the_next_one_gives_another(app, names):  # noqa: F811
+    model = names("Boat Order", "Lake Trip Plan")
+    _say(app, "Order thirty boats")
+    assert _rows(app) == {CID: ("Boat Order", "arslan")}
+    undo_last(app)
+    assert _rows(app) == {}
+    _say(app)
+    assert _rows(app) == {CID: ("Lake Trip Plan", "arslan")} and model.asked == ["Order thirty boats", ASK]
+
+
+def test_a_name_that_comes_after_the_undo_isnt_given_to_the_message_that_has_its_number_now(app, names):  # noqa: F811
+    model = names("Boat Order")
+    model.go.clear()
+    _say(app, "Order thirty boats", wait=False)
+    assert model.held.wait(10)
+    before = _db(app, _first_id)
+    undo_last(app)
+    _add(app, _said(id=before))
+    model.go.set()
+    _named(app)
+    assert _rows(app) == {}
+
+
 # ------------------------------------------------------------------ the lists
 
 def test_a_scheduled_conversation_shows_its_task_unless_the_user_named_it(app):  # noqa: F811
@@ -334,6 +445,12 @@ def test_a_scheduled_conversation_shows_its_task_unless_the_user_named_it(app): 
     assert _phone(app) == {"scheduled-own": "Read the news"}
     _rename(app, "Paper", "scheduled-own")
     assert _phone(app) == _window(app) == {"scheduled-own": "Paper"}
+
+
+def test_so_does_one_whose_task_has_no_conversation_written_down(app):  # noqa: F811
+    _add(app, ScheduledTask(id=7, name="Read the news", prompt="p", schedule_kind="interval", interval_s=3600),
+         _said("scheduled-7", "Nothing new.", role="arslan"), _said("scheduled-7", "and tomorrow?"))
+    assert _phone(app) == _window(app) == {"scheduled-7": "Read the news"}
 
 
 def test_a_sub_session_is_called_the_same_on_both(app):  # noqa: F811

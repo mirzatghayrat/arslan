@@ -208,7 +208,7 @@ STUCK_HOURS = SCHEDULED_HOURS
 _STUCK_FIRST = ("interrupted", "failed", "blocked", "stopped", "paused")
 #: How many items each line lists; the rest are counted in `more`.
 LIST_CAP = 10
-#: How much of a conversation's opening line is its title: the sidebar's rule (api/conversations.py, _TITLE_CHARS).
+#: How much of a conversation's name a line here shows.
 TITLE_CHARS = 60
 
 

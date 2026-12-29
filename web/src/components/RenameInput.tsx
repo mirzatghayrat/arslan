@@ -19,12 +19,13 @@ export default function RenameInput({ value, onRename, onClose, className = "", 
   const ref = useRef<HTMLInputElement>(null);
   // Enter, Esc and the blur that follows them must finish once: the first one decides.
   const done = useRef(false);
+  const before = useRef(value.trim());             // the name may change while the field is open; left alone, it saves nothing
   useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
   const finish = (save: boolean, byKey: boolean) => {
     if (done.current) return;
     done.current = true;
     const next = (ref.current?.value ?? "").trim();
-    if (save && next && next !== value.trim()) onRename(next);
+    if (save && next && next !== before.current) onRename(next);
     onClose(byKey);
   };
   return <input ref={ref} type="text" defaultValue={value} maxLength={RENAME_MAX_LENGTH} aria-label={t("sidebar.renameLabel")} data-testid={testId}

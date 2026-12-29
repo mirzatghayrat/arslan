@@ -147,6 +147,36 @@ describe('the window', () => {
     expect(header()).toBe('My lakes');
   });
 
+  it('keeps a rename when a list asked for before it arrives after everything', async () => {
+    await open(KEPT);
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    let late = () => {};
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      const old = JSON.stringify(server);
+      await new Promise<void>((done) => { late = done; });
+      return new Response(old, { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const before = refreshConversations();
+    vi.mocked(fetch).mockImplementation(real);
+    rename('My lakes');
+    await settled();
+    await act(async () => { late(); await before; });
+    expect(header()).toBe('My lakes');
+    expect(inSidebar('a').getByText('My lakes')).toBeInTheDocument();
+  });
+
+  it('sends nothing when a name arrives while the field is open and he leaves it as it was', async () => {
+    server = [row('a', 'plan a trip to the lakes')];
+    await open([{ id: 'a', title: 'plan a trip to the lakes', history: [] }]);
+    fireEvent.click(screen.getByTestId('header-title'));
+    server = [row('a', 'Lake Trip Plan', 'arslan')];
+    await refreshed();
+    fireEvent.blur(screen.getByRole('textbox', { name: 'Conversation name' }));
+    await settled();
+    expect(asked).toEqual([]);
+    expect(header()).toBe('Lake Trip Plan');
+  });
+
   it('takes a rename back and says so when the server did not keep it', async () => {
     await open(KEPT);
     answers.rename = async () => 500;

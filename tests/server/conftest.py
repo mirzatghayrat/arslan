@@ -586,6 +586,7 @@ def _no_model_is_asked_for_a_name(monkeypatch):
     async def nothing(_conversation_id):
         return None
     conversation_titles._naming.clear()
+    conversation_titles._tried.clear()
     monkeypatch.setattr(conversation_titles, "_name", nothing)
 
 
