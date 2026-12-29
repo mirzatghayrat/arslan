@@ -244,12 +244,14 @@ async def unsaid(conversation_id: str, message_id: int) -> None:
     him (how it came in, the addresses he named). The window's copy (`display_content`) keeps it, so a reader that is not
     a window goes by `content`."""
     from sqlalchemy import func
+    from server.services import conversation_titles
     no_longer_his(conversation_id, [message_id])
     async with db_session.AsyncSessionLocal() as db:
         await db.execute(update(ArslanMessage).where(
             ArslanMessage.id == message_id, ArslanMessage.conversation_id == conversation_id).values(
             display_content=func.coalesce(ArslanMessage.display_content, ArslanMessage.content), content=UNSAID,
             came_in=None, pasted_at=None))
+        await conversation_titles.first_message_goes(db, conversation_id, message_id)
         await db.commit()
     _unsaid[conversation_id] += 1                    # and for what was read while it was written
 

@@ -610,6 +610,18 @@ class ConversationSeen(Base):
     seen_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
+class ConversationTitle(Base):
+    """v0.1.69 (migration 0119): what a conversation is called, by the user or by Arslan. No row: the lists show the
+    beginning of its first message. Written and read by `server/services/conversation_titles.py` alone."""
+
+    __tablename__ = "conversation_titles"
+
+    conversation_id = Column(String(100), primary_key=True)
+    title = Column(String(200), nullable=False)
+    by = Column(String(10), nullable=False)              # "arslan" | "user"
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class MemoryProposal(Base):
     """记忆软标记提案:规则拿不准的疑似取代/矛盾对——并存 + 人工裁决(P1 spec)。
     整理层后续把它接进可视 inbox;本表只承载 pending→accepted|dismissed 最小状态机。"""

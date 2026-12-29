@@ -12,8 +12,8 @@ import { runLaunchTests } from './lib/launchTest';
 import { useSettingsStore } from './stores/settingsStore';
 import { useRegistryStore, useCapabilityLabel } from './stores/registryStore';
 import { api } from './api/client';
-import { shouldAutoTitle, maybeAutoTitle, seedTitledThreadIds } from "./lib/autoTitle";
-import { restoreThreads, persistThreads, consumeFreshSessionFlag, mergeServerConversations } from './lib/sessionPersistence';
+import { restoreThreads, persistThreads, consumeFreshSessionFlag, mergeServerConversations, applyServerTitles } from './lib/sessionPersistence';
+import { handOverTitles, withHeld, type HeldTitle } from './lib/handOverTitles';
 import { planBoot, pruneEmptyThreads } from './lib/bootSession';
 import { firstLiveThread } from './lib/threadLifecycle';
 import { normalizeLanguage } from './lib/languages';
@@ -52,9 +52,9 @@ import { getFirstRunSeen, setFirstRunSeen, firstRunShouldShow, restoreFirstRunSe
 import { threadNavAction } from './lib/threadNav';
 import type { ImagePayload } from './lib/imagePayload';
 import { sideChatField, type SendOpts } from './lib/quote';
-import { threadDisplayTitle, renameThread, applyGeneratedTitle, firstMessageMayRetitle } from './lib/threadTitles';
+import { threadDisplayTitle, renameThread, firstMessageMayRetitle } from './lib/threadTitles';
 import ConversationHeader from './components/conversation/ConversationHeader';
-import { useConversationIndex } from './hooks/useConversationIndex';
+import { awaitName, refreshConversations, useConversationIndex } from './hooks/useConversationIndex';
 import { useNotificationRoutes } from './hooks/useNotificationRoutes';
 import ConversationStage from './components/conversation/ConversationStage';
 import ScheduledPage from './components/scheduled/ScheduledPage';
@@ -70,7 +70,7 @@ interface ArslanThread {
   temporary?: boolean;
   /** 0.1.58 §4: started in this project (the server lists it only after its first message). */
   projectId?: string;
-  /** The user named it; never auto-titled again (lib/threadTitles renameThread). */
+  /** The user named it (lib/threadTitles renameThread). */
   userTitled?: boolean;
 }
 
@@ -140,26 +140,36 @@ export default function App() {
   }, []);
 
 
-  // ── Auto-title: track which threads have already received a generated title
-  // so we never regenerate on re-renders or subsequent messages.
-  //
-  // 🔴 This used to seed EVERY restored id, on the assumption that a restored
-  // thread already has a real title. Not true for one still called "New
-  // Session", which is exactly what restoreThreads hands back on a fresh
-  // install — so the first conversation of every new user was marked titled
-  // before it had ever been titled, and kept the truncated user text for good.
-  const titledThreadIds = useRef<Set<string>>(
-    seedTitledThreadIds(restoredInit.threads),
-  );
+  // Rename from the sidebar or the conversation header: shown at once, kept by the server, taken back when that fails.
+  // `renaming`: the names on their way, which a list asked for before them must not undo, and what the server had before.
+  const renaming = useRef(new Map<string, { name: string; was: ArslanThread }>());
+  const handleRenameThread = async (threadId: string, title: string) => {
+    const shown = threads.find((th) => th.id === threadId);
+    const name = title.trim();
+    if (!shown || !name) return;
+    const mine = { name, was: renaming.current.get(threadId)?.was ?? shown };
+    renaming.current.set(threadId, mine);
+    setThreads((prev) => renameThread(prev, threadId, name));
+    const latest = () => renaming.current.get(threadId);              // another one after a second rename meanwhile
+    try {
+      const kept = (await api.renameConversation(threadId, name)).title;
+      if (latest() !== mine) { latest()!.was = { ...mine.was, title: kept, defaultTitle: undefined, userTitled: true }; return; }
+      setThreads((prev) => renameThread(prev, threadId, kept));
+      await refreshConversations().catch(() => { /* the next poll brings it */ });
+    } catch {
+      if (latest() !== mine) return;
+      const { title: old, defaultTitle, userTitled } = mine.was;
+      setThreads((prev) => prev.map((th) => (th.id === threadId ? { ...th, title: old, defaultTitle, userTitled } : th)));
+      showToast(t('sidebar.renameFailed'));
+    } finally {
+      if (latest() === mine) renaming.current.delete(threadId);
+    }
+  };
 
-  // Rename from the sidebar or the conversation header. The name lives where every title does — the
-  // thread list, persisted by persistThreads — and is marked userTitled so nothing auto-titles it later,
-  // even a name that reads like a placeholder. Web only: it is not sent to the server or the phone.
-  const renameConversation = useCallback((threadId: string, title: string) => {
-    if (!title.trim()) return;
-    titledThreadIds.current.add(threadId);
-    setThreads((prev) => renameThread(prev, threadId, title));
-  }, []);
+  // The names this window kept itself go to the server before its list is taken in (lib/handOverTitles): null until then,
+  // then those it still doesn't have. DELETE-BY: v0.1.75.
+  const [held, setHeld] = useState<Map<string, HeldTitle> | null>(null);
+  useEffect(() => { void handOverTitles(restoredInit.threads, api.handOverTitles).then(setHeld); }, [restoredInit]);
 
   // Gate item ⑦ — recover conversations from the SERVER on boot.
   //
@@ -169,10 +179,11 @@ export default function App() {
   // its rows sat untouched in the database. Runs once; failure is silent by
   // design — a backend still booting must not look like an empty history.
   useEffect(() => {
+    if (!held) return;
     let cancelled = false;
     void (async () => {
       try {
-        const rows = await api.listConversations();
+        const rows = withHeld(await api.listConversations(), held);
         if (cancelled || !rows.length) return;
         // A row exists server-side only once a conversation has at least one
         // message, so "the server has never heard of it" IS "it has no
@@ -191,19 +202,29 @@ export default function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [held]);
 
   // The server's conversation list kept fresh: glyphs for each conversation, and conversations
-  // started elsewhere (a task handed over from the iPhone) appear without a restart.
+  // started elsewhere (a task handed over from the iPhone), or named there, appear without a restart.
   const conversationIndex = useConversationIndex(8000, activeSection, activeThreadId);
   useEffect(() => {
-    const rows = conversationIndex.rows;
-    if (!rows.length) return;
+    if (!held || !conversationIndex.rows.length) return;
+    const rows = withHeld(conversationIndex.rows, held).map(row => {
+      const name = renaming.current.get(row.conversation_id)?.name;
+      return name ? { ...row, title: name } : row;
+    });
     setThreads(prev => {
       const known = new Set(prev.map(thread => thread.id));
-      return rows.some(row => !known.has(row.conversation_id)) ? mergeServerConversations(prev, rows) as typeof prev : prev;
+      return rows.some(row => !known.has(row.conversation_id)) ? mergeServerConversations(prev, rows) as typeof prev : applyServerTitles(prev, rows);
     });
-  }, [conversationIndex.rows]);
+  }, [conversationIndex.rows, held]);
+  const replyEnded = useRef<(id: string) => void>(() => {});
+  replyEnded.current = (id) => {
+    const row = conversationIndex.rows.find((r) => r.conversation_id === id);
+    // A temporary one, a sub-session and a scheduled task's own get none.
+    if (threads.find((th) => th.id === id)?.temporary || row?.title_by || row?.parent_id || row?.kind === 'scheduled') return;
+    void awaitName(id);
+  };
 
   // Persist threads + active id whenever either changes (history is dropped).
   useEffect(() => {
@@ -224,6 +245,7 @@ export default function App() {
     // SB1: a reply that finished, or a result a job posted, moves this conversation to the top now.
     const type = (raw as { type?: unknown } | null)?.type;
     if ((type === 'stream_end' || type === 'message') && activeThreadIdRef.current) useRecency.getState().touch(activeThreadIdRef.current);
+    if (type === 'stream_end' && activeThreadIdRef.current) replyEnded.current(activeThreadIdRef.current);
   }, []);
 
   // Connect to the live orchestrator WebSocket using the active thread's id as
@@ -250,37 +272,6 @@ export default function App() {
         },
       ]
     : liveOrchestratorHistory;
-
-  // ── Auto-title effect: fires when the live history gains its first assistant
-  // reply. Captures the active thread id at effect time (stable closure via
-  // dependency array) so a mid-stream thread switch never titles the wrong thread.
-  useEffect(() => {
-    // Build a synthetic thread snapshot from the live store history so we can
-    // reuse the pure shouldAutoTitle helper.
-    const syntheticThread = {
-      title: threads.find((t) => t.id === activeThreadId)?.title ?? 'New Session',
-      history: liveOrchestratorHistory,
-    };
-    if (
-      !threads.find((thread) => thread.id === activeThreadId)?.temporary &&
-      !titledThreadIds.current.has(activeThreadId) &&
-      shouldAutoTitle(syntheticThread)
-    ) {
-      // Mark immediately so concurrent renders don't fire a second call.
-      titledThreadIds.current.add(activeThreadId);
-      const capturedThreadId = activeThreadId;
-      maybeAutoTitle(
-        capturedThreadId,
-        { history: liveOrchestratorHistory },
-        // S3-M3 fold-in: pass the conversation id so the titler's tokens are
-        // ledgered against this conversation (TitleIn.conversation_id).
-        (msg) => api.generateTitle(msg, capturedThreadId),
-        // A rename made while the titler was still answering wins (applyGeneratedTitle).
-        (tid, title) => setThreads((prev) => applyGeneratedTitle(prev, tid, title)),
-      );
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveOrchestratorHistory, activeThreadId]);
 
   // Send a user message to the live backend
   const sendOrchestratorMessage = useCallback((text: string, attached?: { context: string; display?: MessageAttachment[]; images?: ImagePayload[] }, opts?: SendOpts) => {
@@ -665,7 +656,7 @@ export default function App() {
         onArchiveThread={handleArchiveThread}
         onUnarchiveThread={handleUnarchiveThread}
         onDeleteThread={handleDeleteThread}
-        onRenameThread={renameConversation}
+        onRenameThread={(id, title) => void handleRenameThread(id, title)}
         backendStatus={backendStatus}
         meta={conversationIndex.meta}
         projects={sidebarProjects}
@@ -706,7 +697,7 @@ export default function App() {
               {activeSection === 'arslan' ? (
                 /* The conversation's line: the status dot and the title, which renames the conversation on click. */
                 <ConversationHeader title={threadDisplayTitle(activeThread, t)}
-                  onRename={activeThread && !activeThread.temporary ? title => renameConversation(activeThread.id, title) : undefined} />
+                  onRename={activeThread && !activeThread.temporary ? title => void handleRenameThread(activeThread.id, title) : undefined} />
               ) : (
                 /* 🔴 The bar itself must stay on EVERY section — it carries
                    data-tauri-drag-region, and v0.1.7 shipped with it only on

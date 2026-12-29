@@ -578,6 +578,19 @@ def _search_files_walks_without_ripgrep(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_model_is_asked_for_a_name(monkeypatch):
+    """A turn's end has the conversation named by its model, apart from the turn, so that call would come at any moment into
+    a test that counts or scripts a model's calls. Pinned to nothing here; test_conversation_titles.py puts it back."""
+    from server.services import conversation_titles
+
+    async def nothing(_conversation_id):
+        return None
+    conversation_titles._naming.clear()
+    conversation_titles._tried.clear()
+    monkeypatch.setattr(conversation_titles, "_name", nothing)
+
+
+@pytest.fixture(autouse=True)
 def _no_run_erased_while_going():
     """Which runs were erased before they ended is kept in memory by their ids, and each test's database hands out the same."""
     from server.services import run_redact

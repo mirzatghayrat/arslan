@@ -181,6 +181,8 @@ export function consumeFreshSessionFlag(): boolean {
 export interface ServerConversation {
   conversation_id: string;
   title: string;
+  /** Who gave it that name; none yet: `title` is the beginning of its first message. */
+  title_by?: "user" | "arslan" | null;
   message_count: number;
   last_at?: string | null;
   /** Mobile bridge / sidebar glyphs (see lib/conversationMeta). */
@@ -204,6 +206,18 @@ export interface ServerConversation {
   reporting?: boolean;
 }
 
+/** The thread under the server's title; the same object when that changes nothing, or it has none. */
+function titled<T extends ThreadLike>(thread: T, title: string): T {
+  return !title || (title === thread.title && !thread.defaultTitle) ? thread : { ...thread, title, defaultTitle: undefined };
+}
+
+/** The threads under the titles the server's list has now; the same array when none changed. */
+export function applyServerTitles<T extends ThreadLike>(threads: T[], server: ServerConversation[]): T[] {
+  const titles = new Map(server.map((c) => [c.conversation_id, c.title]));
+  const next = threads.map((t) => titled(t, titles.get(t.id) ?? ""));
+  return next.some((t, i) => t !== threads[i]) ? next : threads;
+}
+
 /**
  * Fold the server's conversation list into the locally-remembered one.
  *
@@ -216,8 +230,8 @@ export interface ServerConversation {
  *
  * Who wins what, and why:
  *   - the SERVER owns which conversations EXIST (that is the recovery);
- *   - localStorage owns TITLES it already has, because the user may have
- *     renamed a thread and the server's title is a raw opening line;
+ *   - the SERVER owns their TITLES too (v0.1.69): a rename goes to it, and the
+ *     iPhone shows the same one. A local title stays only while it has none;
  *   - a locally-known thread the server has not seen is KEPT, not dropped — a
  *     brand-new session has no messages yet, so it is legitimately absent
  *     server-side, and replacing the list would delete it before its first word.
@@ -240,11 +254,7 @@ export function mergeServerConversations<T extends ThreadLike>(
     // Rebuilding it would replace `history` with [] — and for the thread the
     // user is currently looking at, that is the visible conversation going
     // blank. Only threads the client has never heard of are constructed here.
-    // A scheduled task's conversation listed before the server named it after its task was stored under the default name.
-    const unnamed = local?.defaultTitle || (local?.title === "New Session" && c.conversation_id.startsWith("scheduled-"));
-    if (local) return unnamed && c.title && c.title !== "New Session"
-      ? { ...local, title: c.title, defaultTitle: undefined }
-      : { ...local, title: local.title || c.title || "New Session" };
+    if (local) return titled(local, c.title);
     return {
       id: c.conversation_id,
       title: c.title || "New Session",

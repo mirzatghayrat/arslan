@@ -42,12 +42,9 @@ def models(monkeypatch):
     return own, default, built
 
 
-async def test_only_the_first_message_goes_to_the_conversations_own_model(models, client):
+async def test_only_the_first_message_goes_to_the_conversations_own_model(models):
     own, default, _ = models
-    r = await client.post("/api/v1/orchestrator/title", json={
-        "first_message": "Plan a three-day trip to Kyoto", "conversation_id": "chosen",
-        "first_reply": "Sure — you told me you hate crowds, so…"})          # an older web app still sends it
-    assert r.status_code == 200 and r.json()["title"] == "Kyoto Trip Plan"
+    assert await titler.generate_title("Plan a three-day trip to Kyoto", conversation_id="chosen") == "Kyoto Trip Plan"
     assert own.prompts == ["Plan a three-day trip to Kyoto"] and default.prompts == []
 
 

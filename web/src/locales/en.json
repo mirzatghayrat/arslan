@@ -525,6 +525,7 @@
   },
   "sidebar": {
     "pinFailed": "Couldn't pin it. Try again.",
+    "renameFailed": "Couldn't rename it. Try again.",
     "pinned": "Pinned",
     "pin": "Pin",
     "unpin": "Unpin",

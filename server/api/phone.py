@@ -324,9 +324,8 @@ async def sub_trees(db: AsyncSession, roots: list[str]) -> dict[str, list[dict]]
 
     `state` is the window's (`phone_reads.sub_status` over `conversation_list(sub=True)`'s row). One with no message
     yet (between its row's commit and its brief's) has no row there; its stored `sub_state` says: working or summing
-    is running, interrupted is interrupted, else ended. `title` is its first user message (its brief), as the list
-    names a conversation, in the words shown (a framed brief's own)."""
-    from server.api.conversations import _TITLE_CHARS, conversation_list
+    is running, interrupted is interrupted, else ended. `title` is the list's too."""
+    from server.api.conversations import conversation_list
     edges = (await db.execute(select(ConversationContext.id, ConversationContext.parent_id,
                                      ConversationContext.sub_state).where(
         ConversationContext.kind == sub_sessions.SUB, ConversationContext.parent_id.isnot(None)))).all()
@@ -352,12 +351,6 @@ async def sub_trees(db: AsyncSession, roots: list[str]) -> dict[str, list[dict]]
         walk(root, 1)
         if found:
             trees[root] = found
-    ids = [cid for tree in trees.values() for cid, _, _ in tree]
-    first = dict((await db.execute(select(ArslanMessage.conversation_id, func.min(ArslanMessage.id)).where(
-        ArslanMessage.conversation_id.in_(ids), ArslanMessage.role == "user")
-        .group_by(ArslanMessage.conversation_id))).all())
-    words = {m.conversation_id: m.display_content or m.content for m in (await db.execute(
-        select(ArslanMessage).where(ArslanMessage.id.in_(list(first.values()))))).scalars()}
 
     def state(cid: str) -> str:
         if cid in listed:
@@ -365,7 +358,7 @@ async def sub_trees(db: AsyncSession, roots: list[str]) -> dict[str, list[dict]]
             return phone_reads.sub_status(row.state, row.outcome)
         return {sub_sessions.WORKING: "running", sub_sessions.SUMMING: "running",
                 sub_sessions.INTERRUPTED: "interrupted"}.get(stored.get(cid) or "", "ended")
-    return {root: [{"id": cid, "title": " ".join((words.get(cid) or "").split())[:_TITLE_CHARS], "state": state(cid),
+    return {root: [{"id": cid, "title": listed[cid][1].title if cid in listed else "", "state": state(cid),
                     "depth": depth, "parent_id": parent} for cid, depth, parent in tree]
             for root, tree in trees.items()}
 
