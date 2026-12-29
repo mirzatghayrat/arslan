@@ -206,6 +206,11 @@ step "[4d/7] building Arslan Bridge (the iPhone companion helper)"
 test -x "$TAURI/binaries/bridge/ArslanBridge.app/Contents/MacOS/ArslanBridge" \
   || { echo "ERROR: Arslan Bridge did not build" >&2; exit 1; }
 
+step "[4e/7] building the desktop cat"
+# --------------------------------------------------------------------------
+# A nested app like the Bridge, off until the user turns it on in Settings.
+"$HERE/build_cat.sh" "$TAURI/binaries/cat" "$VERSION"
+
 if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
   step "    signing the sidecar's Mach-O files"
   # BEFORE tauri build: `tauri build` signs the .app, sealing resources into

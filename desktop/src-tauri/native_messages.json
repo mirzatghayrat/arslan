@@ -1,5 +1,6 @@
 {
   "en": {
+    "cat_note": "You've been at it for {m} min",
     "backup_not_started": "Backup was not started. Check storage permissions and restart manually if needed. No automatic retry.",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed: Pre-upgrade backup failed; migration did not start. Free disk space and check permissions, then restart manually. Keep your data and encryption key.",
     "backup_title": "Create backup",
@@ -56,6 +57,7 @@
     "notify_scheduled_paused_deleted_body": "“{name}” paused: the conversation it writes into was deleted. Delete this task, or make it again."
   },
   "zh": {
+    "cat_note": "连着 {m} 分钟了",
     "backup_not_started": "备份未开始。请检查存储权限，必要时手动重启。不会自动重试。",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed：升级前备份失败，未开始迁移。请释放磁盘空间并检查权限，然后手动重启。保留数据和加密密钥。",
     "backup_title": "创建备份",
@@ -112,6 +114,7 @@
     "notify_scheduled_paused_deleted_body": "「{name}」已暂停：它写入的对话已被删除。请删除这个任务，或重新创建。"
   },
   "ja": {
+    "cat_note": "もう {m} 分続けています",
     "backup_not_started": "バックアップは開始されませんでした。保存先の権限を確認し、必要なら手動で再起動してください。自動再試行はしません。",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed: 更新前のバックアップに失敗し、移行は開始していません。空き容量と権限を確認し、手動で再起動してください。データとキーを保持してください。",
     "backup_title": "バックアップを作成",
@@ -168,6 +171,7 @@
     "notify_scheduled_paused_deleted_body": "「{name}」は一時停止中：書き込み先の会話が削除されました。このタスクを削除するか、作り直してください。"
   },
   "es": {
+    "cat_note": "Llevas {m} min seguidos",
     "backup_not_started": "La copia no comenzó. Revisa permisos y reinicia manualmente si hace falta. Sin reintento automático.",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed: Falló la copia previa; la migración no comenzó. Libera espacio y revisa permisos, luego reinicia manualmente. Conserva datos y clave.",
     "backup_title": "Crear copia de seguridad",
@@ -224,6 +228,7 @@
     "notify_scheduled_paused_deleted_body": "«{name}» en pausa: se eliminó la conversación en la que escribe. Elimina esta tarea o créala de nuevo."
   },
   "de": {
+    "cat_note": "Schon {m} Min. am Stück",
     "backup_not_started": "Sicherung nicht gestartet. Rechte prüfen und bei Bedarf manuell neu starten. Kein automatischer Neuversuch.",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed: Sicherung fehlgeschlagen; Migration nicht gestartet. Speicherplatz und Rechte prüfen, dann manuell neu starten. Daten und Schlüssel aufbewahren.",
     "backup_title": "Sicherung erstellen",
@@ -280,6 +285,7 @@
     "notify_scheduled_paused_deleted_body": "„{name}“ pausiert: Die Unterhaltung, in die sie schreibt, wurde gelöscht. Lösche diese Aufgabe oder lege sie neu an."
   },
   "fr": {
+    "cat_note": "Déjà {m} min d’affilée",
     "backup_not_started": "Sauvegarde non démarrée. Vérifiez les autorisations et redémarrez manuellement si nécessaire. Aucun nouvel essai automatique.",
     "profile_upgrade_backup_failed": "database_upgrade_backup_failed : Sauvegarde échouée ; migration non commencée. Vérifiez espace et autorisations, puis redémarrez manuellement. Conservez données et clé.",
     "backup_title": "Créer une sauvegarde",

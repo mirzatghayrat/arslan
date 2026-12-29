@@ -17,6 +17,7 @@ use std::process::{Child, Command, Stdio};
 
 mod app_icon;
 mod bridge;
+mod cat;
 pub mod endpoint;
 mod island;
 mod listen;
@@ -1053,6 +1054,7 @@ pub fn run() {
         .manage(listen::Listener::default())
         .manage(voice::Conversation::default())
         .manage(island::State::default())
+        .manage(cat::Cat::default())
         .invoke_handler(tauri::generate_handler![
             app_icon::get_app_icon,
             app_icon::set_app_icon,
@@ -1069,7 +1071,9 @@ pub fn run() {
             voice::voice_stop_speaking,
             voice::voice_open_settings,
             island::island_shape,
-            island::island_open_conversation
+            island::island_open_conversation,
+            cat::get_desktop_cat,
+            cat::set_desktop_cat
         ])
         .on_menu_event(|app, event| {
             refresh_update_menu(app);

@@ -197,6 +197,7 @@ def check_bundle_contents(app: pathlib.Path, c: Checks) -> None:
 
 
 BRIDGE_ID = "com.arslan.desktop.bridge"
+CAT_ID = "com.arslan.desktop.cat"
 BRIDGE_CONTAINER = "iCloud.dev.aralem.arslan"   # docs/specs/mobile-bridge-protocol.md §2
 
 
@@ -280,6 +281,33 @@ def check_bridge(app: pathlib.Path, c: Checks) -> None:
              "Arslan Bridge ships with its iCloud (CloudKit) and Push entitlements", str(shipped)[:400])
     else:
         print("  NOTE  Arslan Bridge has no provisioning profile; iCloud entitlements not expected")
+
+
+def check_cat(app: pathlib.Path, c: Checks) -> None:
+    """The desktop cat (desktop/cat) at Contents/Helpers: its own bundle id, the app's version, its page in the bundle,
+    and, when the app is signed, signed by the same team with hardened runtime."""
+    cat = app / "Contents/Helpers/ArslanCat.app"
+    binary = cat / "Contents/MacOS/Comma"
+    if not c.ok(binary.is_file() and os.access(binary, os.X_OK), "the desktop cat ships at Contents/Helpers", str(binary)):
+        return
+    info = plistlib.loads((cat / "Contents/Info.plist").read_bytes())
+    app_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    c.ok(info.get("CFBundleIdentifier") == CAT_ID, "the desktop cat has its own bundle id", str(info.get("CFBundleIdentifier")))
+    c.ok(info.get("CFBundleShortVersionString") == app_info.get("CFBundleShortVersionString"),
+         "the desktop cat carries the app's version", str(info.get("CFBundleShortVersionString")))
+    probe = subprocess.run([str(binary), "--selftest"], capture_output=True, text=True, timeout=30, env={"PATH": "/usr/bin:/bin"})
+    c.ok(probe.returncode == 0 and probe.stdout.strip() == "ok", "the desktop cat's page is in the bundle and parses",
+         (probe.stdout + probe.stderr)[-500:])
+    outer = _codesign_info(app)
+    if "Developer ID Application" not in outer.get("Authority", ""):
+        print("  NOTE  the app is not Developer ID signed; the desktop cat's signature checks skipped")
+        return
+    nested = _codesign_info(cat)
+    verify = subprocess.run(["codesign", "--verify", "--strict", "--deep", str(cat)], capture_output=True, text=True)
+    c.ok(verify.returncode == 0, "the desktop cat's signature verifies (strict)", verify.stderr[-500:])
+    c.ok(bool(nested.get("TeamIdentifier")) and nested.get("TeamIdentifier") == outer.get("TeamIdentifier"),
+         "the desktop cat is signed by the app's team", f"{nested.get('TeamIdentifier')} vs {outer.get('TeamIdentifier')}")
+    c.ok("runtime" in nested.get("flags", ""), "the desktop cat has hardened runtime", str(nested.get("flags")))
 
 
 def check_hands_bundle(app: pathlib.Path, c: Checks) -> None:
@@ -846,6 +874,7 @@ def main() -> int:
     check_bundle_contents(app, c)
     check_notices(app, c)
     check_bridge(app, c)
+    check_cat(app, c)
     check_ear(app, c)
 
     home = pathlib.Path(tempfile.mkdtemp(prefix="arslan-fresh-"))
