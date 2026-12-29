@@ -1183,10 +1183,10 @@
     "why": "没下载时，通话用 Mac 自带的声音。下载后，下一通英文电话就用它说，除非你选了 Google 的声音。",
     "unfit": "需要 Apple 芯片、8 GB 内存和较新的 macOS。",
     "voices": {
-      "am_fenrir": "甲",
-      "am_michael": "乙",
-      "bm_daniel": "丙",
-      "bm_george": "丁"
+      "am_fenrir": "Fenrir",
+      "am_michael": "Michael",
+      "bm_daniel": "Daniel",
+      "bm_george": "George"
     },
     "american": "美国口音",
     "british": "英国口音",

@@ -1183,10 +1183,10 @@
     "why": "Sans elle, un appel utilise la voix propre du Mac. Une fois là, elle parle dès le prochain appel en anglais, sauf si vous avez choisi la voix de Google.",
     "unfit": "Il faut un Mac avec une puce Apple, 8 Go de mémoire et un macOS récent.",
     "voices": {
-      "am_fenrir": "A",
-      "am_michael": "B",
-      "bm_daniel": "C",
-      "bm_george": "D"
+      "am_fenrir": "Fenrir",
+      "am_michael": "Michael",
+      "bm_daniel": "Daniel",
+      "bm_george": "George"
     },
     "american": "Accent américain",
     "british": "Accent britannique",

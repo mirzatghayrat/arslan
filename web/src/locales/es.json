@@ -1183,10 +1183,10 @@
     "why": "Sin ella, las llamadas usan la voz propia del Mac. Cuando esté aquí, la próxima llamada en inglés hablará con ella, salvo que hayas elegido la voz de Google.",
     "unfit": "Necesita un Mac con Apple silicon, 8 GB de memoria y un macOS reciente.",
     "voices": {
-      "am_fenrir": "A",
-      "am_michael": "B",
-      "bm_daniel": "C",
-      "bm_george": "D"
+      "am_fenrir": "Fenrir",
+      "am_michael": "Michael",
+      "bm_daniel": "Daniel",
+      "bm_george": "George"
     },
     "american": "Acento estadounidense",
     "british": "Acento británico",

@@ -129,3 +129,11 @@ it("stands in Settings only once the download is there", async () => {
   act(() => useVoiceModel.setState({ model: { state: "ready", done: total, total, why: null } }));
   expect(card("am_fenrir")).toBeVisible();
 });
+
+it("calls each voice by its own name, the same in every language", () => {
+  const files = import.meta.glob<{ mouth: { voices: object } }>("../locales/{de,en,es,fr,ja,zh}.json", { eager: true, import: "default" });
+  expect(Object.keys(files)).toHaveLength(6);
+  for (const file of Object.values(files)) {
+    expect(file.mouth.voices).toEqual({ am_fenrir: "Fenrir", am_michael: "Michael", bm_daniel: "Daniel", bm_george: "George" });
+  }
+});
