@@ -466,7 +466,7 @@
     "callLanguageDesc": "Ein Anruf hat von Anfang bis Ende eine Sprache: Arslan hört sie und antwortet in ihr. Eine Änderung gilt ab dem nächsten Anruf.",
     "callLanguageApp": "Wie die App ({{language}})",
     "labelCallVoice": "Arslans Stimme im Gespräch",
-    "callVoiceDesc": "Mit einer Stimme auf diesem Mac verlässt nichts, was Arslan sagt, den Mac. Mit Googles Stimme wird jeder Satz, den Arslan spricht, mit deinem eigenen Gemini-Schlüssel an Google gesendet. Die Sätze können Inhalte aus dem Gespräch, aus deinen Dateien und aus den Materialien eines Projekts enthalten, auch wenn die Antwort von einem Modell auf diesem Mac kommt. Passwörter und Schlüssel, die Arslan erkennt, werden ausgelassen. Deine eigene Stimme wird nicht an Google gesendet.",
+    "callVoiceDesc": "Die Stimme dieses Macs sendet nichts. Mit Googles Stimme wird jeder Satz, den Arslan spricht, mit deinem eigenen Gemini-Schlüssel an Google gesendet. Die Sätze können Inhalte aus dem Gespräch, aus deinen Dateien und aus den Materialien eines Projekts enthalten, auch wenn die Antwort von einem Modell auf diesem Mac kommt. Passwörter und Schlüssel, die Arslan erkennt, werden ausgelassen. Deine eigene Stimme wird nicht an Google gesendet.",
     "callVoiceTerms": "Ist für das Projekt des Schlüssels die Abrechnung eingerichtet, verwendet Google den Text nach eigener Angabe nicht zur Verbesserung seiner Produkte und bewahrt ihn 55 Tage auf, um Missbrauch zu prüfen. Bei einem kostenlosen Schlüssel darf Google den Text verwenden, und Menschen können ihn lesen. Arslan kann nicht erkennen, welche Art dein Schlüssel ist. Arslan bittet Google, die Anfragen nicht zu speichern; ein neues Projekt führt außerdem ein Protokoll, bis du es auf der Seite „Logs“ in Google AI Studio abschaltest.",
     "callVoiceMac": "Eine Stimme auf diesem Mac",
     "callVoiceGoogle": "Googles Stimme ({{label}})",
@@ -1177,8 +1177,8 @@
   },
   "mouth": {
     "title": "Arslans englische Stimme (Kokoro)",
-    "about": "{{size}} GB. Sie spricht auf diesem Mac, ohne Netz, nur Englisch, mit vier Stimmen zur Auswahl. Ein Anruf in einer anderen Sprache hat die Stimme des Mac.",
-    "has": "Sie spricht auf diesem Mac, ohne Netz, nur Englisch. Klicke auf eine Stimme, um sie zu wählen und einen Satz zu hören. Der nächste Anruf auf Englisch hat sie.",
+    "about": "{{size}} GB. Sie spricht auf diesem Mac, ohne Netz, nur Englisch, mit vier Stimmen zur Auswahl. Ein Anruf in einer anderen Sprache hat die Stimme des Macs, außer du hast Googles Stimme gewählt.",
+    "has": "Sie spricht auf diesem Mac, ohne Netz, nur Englisch. Klicke auf eine Stimme, um sie zu wählen und einen Satz zu hören. Der nächste Anruf auf Englisch hat sie, außer du hast Googles Stimme gewählt.",
     "why": "Ohne sie hat ein Anruf die eigene Stimme des Macs. Ist sie da, spricht der nächste Anruf auf Englisch mit ihr, außer du hast Googles Stimme gewählt.",
     "unfit": "Sie braucht einen Mac mit Apple-Chip, 8 GB Arbeitsspeicher und einem neueren macOS.",
     "voices": {

@@ -201,7 +201,10 @@ async def sample(voice: str) -> bytes:
     """What `voice` sounds like. A newer one, or a call that begins, ends this one: it raises `Failed` then."""
     global _sample
     stop_sample()
-    mouth = _sample = Mouth(voice)
+    try:
+        mouth = _sample = Mouth(voice)
+    except (OSError, ValueError, IndexError):
+        raise Failed("its lists cannot be read") from None
     try:
         return b"".join([base64.b64decode(piece) async for piece in mouth.speak(SAMPLE)])
     finally:

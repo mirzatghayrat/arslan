@@ -134,8 +134,28 @@ async def test_settings_gets_a_sample_but_never_during_a_call_or_without_the_voi
     assert (await ask("nobody")).status_code == 422
     monkeypatch.setattr(kokoro, "SAMPLE", "falls")
     assert (await ask("bm_daniel")).status_code == 503
+    (kokoro.MODEL.folder / "tokens.txt").write_text("no number\n")
+    assert (await ask("bm_daniel")).status_code == 503
+    (kokoro.MODEL.folder / "tokens.txt").unlink()
+    assert (await ask("bm_daniel")).status_code == 503
     monkeypatch.setattr(calls, "_call", object())
     assert (await ask("bm_daniel")).status_code == 409
+
+
+async def test_a_sample_he_asked_for_while_a_call_was_beginning_ends_too(mouth, monkeypatch, wdb):
+    from server.services.voice import call as calls
+    monkeypatch.setattr(kokoro, "SAMPLE", "hangs")
+    samples = []
+
+    async def slowly(_lang):
+        samples.append(asyncio.create_task(kokoro.sample("am_michael")))
+        while not mouth.log():
+            await asyncio.sleep(0.01)
+    monkeypatch.setattr(calls, "_mouth", slowly)
+    call = await calls.begin("c-1", "call-1", "zh-CN")
+    with pytest.raises(kokoro.Failed):
+        await asyncio.wait_for(samples[0], 3)
+    call.close()
 
 
 async def test_no_word_of_it_reaches_the_program(mouth):

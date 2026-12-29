@@ -579,13 +579,13 @@ _keeping: set[asyncio.Task] = set()       # an ended call's numbers on their way
 async def begin(conversation_id: str, call_id: str, lang: str = "") -> Call:
     """`lang`: the locale the ear was started with; the app's own when it names none that a call can be in."""
     global _call
-    kokoro.stop_sample()                                             # one he was trying in Settings
     if lang not in _NAMES:
         locale = await runtime_messages.selected_locale()
         lang = next((v for v in _LOCALES.values() if v.startswith(locale)), "en-US")
     mouth = await _mouth(lang)
     if _call is not None:                                            # nothing waits between this and the new one
         _call.close()
+    kokoro.stop_sample()                                             # one he is trying in Settings, or asked for just now
     _call = Call(conversation_id, call_id, lang, mouth)
     return _call
 

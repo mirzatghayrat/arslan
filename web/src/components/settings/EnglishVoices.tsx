@@ -17,6 +17,7 @@ export default function EnglishVoices({ value, onChange }: { value: string; onCh
   const chosen = ENGLISH_VOICES.some((v) => v.id === value) ? value : ENGLISH_VOICES[0].id;
   const press = (id: string) => {
     stop.current();
+    setSample(null);                                                  // also the note that the last one failed
     if (id !== chosen) onChange(id);
     if (calling) return;
     setSample({ id, how: 'coming' });

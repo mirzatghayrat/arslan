@@ -110,6 +110,15 @@ it("says so when it couldn't be played, and he has the voice all the same", asyn
   expect(players[0].closed).toBe(true);
 });
 
+it("takes the note away when he picks another during a call", async () => {
+  api.sampleVoice.mockRejectedValueOnce(new Error("not now"));
+  render(<EnglishVoices value="" onChange={vi.fn()} />);
+  await click("bm_george");
+  act(() => useCall.setState({ call: begun("c1", 0, 1) }));
+  await click("bm_daniel");
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
 it("stands in Settings only once the download is there", async () => {
   const total = 359_719_088;
   api.getVoiceModel.mockResolvedValue({ state: "absent", done: 0, total, why: null });

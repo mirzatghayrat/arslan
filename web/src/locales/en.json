@@ -466,7 +466,7 @@
     "callLanguageDesc": "A call has one language from beginning to end: Arslan hears it and answers in it. A change is for the next call.",
     "callLanguageApp": "Same as the app ({{language}})",
     "labelCallVoice": "Arslan’s voice in a call",
-    "callVoiceDesc": "With a voice on this Mac, what Arslan says doesn’t leave the Mac. With Google’s voice every sentence Arslan speaks is sent to Google with your own Gemini key. Those sentences can contain things from your conversation, your files and a project’s materials, also when the answer comes from a model on this Mac. Passwords and keys that Arslan recognizes are left out. Your own voice is not sent to Google.",
+    "callVoiceDesc": "A voice on this Mac sends nothing anywhere. With Google’s voice every sentence Arslan speaks is sent to Google with your own Gemini key. Those sentences can contain things from your conversation, your files and a project’s materials, also when the answer comes from a model on this Mac. Passwords and keys that Arslan recognizes are left out. Your own voice is not sent to Google.",
     "callVoiceTerms": "If billing is set up for the key’s project, Google says it doesn’t use this text to improve its products and keeps it for 55 days to check for abuse. With a free key it may use the text, and people may read it. Arslan can’t tell which kind your key is. Arslan asks Google not to store the requests; a new project also keeps a log of them until you turn that off on the Logs page of Google AI Studio.",
     "callVoiceMac": "A voice on this Mac",
     "callVoiceGoogle": "Google’s voice ({{label}})",
@@ -1177,8 +1177,8 @@
   },
   "mouth": {
     "title": "Arslan’s English voice (Kokoro)",
-    "about": "{{size}} GB. It speaks on this Mac, without network, in English only, with four voices to choose from. A call in another language has the Mac’s own voice.",
-    "has": "It speaks on this Mac, without network, in English only. Click one to switch to it and hear a sentence. The next call in English has it.",
+    "about": "{{size}} GB. It speaks on this Mac, without network, in English only, with four voices to choose from. A call in another language has the Mac’s own voice, unless you picked Google’s.",
+    "has": "It speaks on this Mac, without network, in English only. Click one to switch to it and hear a sentence. The next call in English has it, unless you picked Google’s voice.",
     "why": "Without it a call has the Mac's own voice. Once it is here, the next call in English speaks with it, unless you picked Google's voice.",
     "unfit": "It needs a Mac with Apple silicon, 8 GB of memory and a recent macOS.",
     "voices": {

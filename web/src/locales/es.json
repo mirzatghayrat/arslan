@@ -466,7 +466,7 @@
     "callLanguageDesc": "Una llamada tiene un solo idioma de principio a fin: Arslan lo escucha y responde en él. El cambio vale desde la próxima llamada.",
     "callLanguageApp": "El de la app ({{language}})",
     "labelCallVoice": "La voz de Arslan en una llamada",
-    "callVoiceDesc": "Con una voz de este Mac, lo que dice Arslan no sale del Mac. Con la voz de Google, cada frase que dice Arslan se envía a Google con tu propia clave de Gemini. Esas frases pueden contener cosas de la conversación, de tus archivos y de los materiales de un proyecto, también cuando la respuesta viene de un modelo en este Mac. Las contraseñas y claves que Arslan reconoce no se envían. Tu propia voz no se envía a Google.",
+    "callVoiceDesc": "La voz de este Mac no envía nada a ninguna parte. Con la voz de Google, cada frase que dice Arslan se envía a Google con tu propia clave de Gemini. Esas frases pueden contener cosas de la conversación, de tus archivos y de los materiales de un proyecto, también cuando la respuesta viene de un modelo en este Mac. Las contraseñas y claves que Arslan reconoce no se envían. Tu propia voz no se envía a Google.",
     "callVoiceTerms": "Si el proyecto de la clave tiene la facturación activada, Google dice que no usa este texto para mejorar sus productos y que lo guarda 55 días para detectar abusos. Con una clave gratuita puede usar el texto, y puede leerlo alguien. Arslan no puede saber de qué tipo es tu clave. Arslan pide a Google que no guarde las solicitudes; un proyecto nuevo también guarda un registro hasta que lo desactives en la página Logs de Google AI Studio.",
     "callVoiceMac": "Una voz de este Mac",
     "callVoiceGoogle": "La voz de Google ({{label}})",
@@ -1177,8 +1177,8 @@
   },
   "mouth": {
     "title": "La voz inglesa de Arslan (Kokoro)",
-    "about": "{{size}} GB. Habla en este Mac, sin red, solo en inglés, con cuatro voces para elegir. Una llamada en otro idioma tiene la voz del Mac.",
-    "has": "Habla en este Mac, sin red, solo en inglés. Haz clic en una para cambiar a ella y oír una frase. La próxima llamada en inglés la tendrá.",
+    "about": "{{size}} GB. Habla en este Mac, sin red, solo en inglés, con cuatro voces para elegir. Una llamada en otro idioma tiene la voz del Mac, salvo que hayas elegido la de Google.",
+    "has": "Habla en este Mac, sin red, solo en inglés. Haz clic en una para cambiar a ella y oír una frase. La próxima llamada en inglés la tendrá, salvo que hayas elegido la voz de Google.",
     "why": "Sin ella, las llamadas usan la voz propia del Mac. Cuando esté aquí, la próxima llamada en inglés hablará con ella, salvo que hayas elegido la voz de Google.",
     "unfit": "Necesita un Mac con Apple silicon, 8 GB de memoria y un macOS reciente.",
     "voices": {
