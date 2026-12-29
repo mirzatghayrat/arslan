@@ -579,6 +579,7 @@ _keeping: set[asyncio.Task] = set()       # an ended call's numbers on their way
 async def begin(conversation_id: str, call_id: str, lang: str = "") -> Call:
     """`lang`: the locale the ear was started with; the app's own when it names none that a call can be in."""
     global _call
+    kokoro.stop_sample()                                             # one he was trying in Settings
     if lang not in _NAMES:
         locale = await runtime_messages.selected_locale()
         lang = next((v for v in _LOCALES.values() if v.startswith(locale)), "en-US")
@@ -592,10 +593,14 @@ async def begin(conversation_id: str, call_id: str, lang: str = "") -> Call:
 async def _mouth(lang: str) -> kokoro.Mouth | None:
     """Google's while he has picked a key for it, else the one made on this Mac once it is here, else the Mac's own (None)."""
     try:
-        return kokoro.Mouth() if kokoro.usable(lang) and await google.chosen() is None else None
+        return kokoro.Mouth(await kokoro.chosen()) if kokoro.usable(lang) and await google.chosen() is None else None
     except Exception as exc:  # noqa: BLE001 — its lists or the settings cannot be read: the Mac's own voice
         logger.warning("voice: the voice on this Mac: %s", type(exc).__name__)
         return None
+
+
+def talking() -> bool:
+    return _call is not None
 
 
 def find(call_id: str) -> Call | None:

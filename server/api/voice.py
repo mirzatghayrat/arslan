@@ -2,6 +2,7 @@
 offers. The words that are spoken come from the conversation the call names; nothing here takes any."""
 from __future__ import annotations
 
+import base64
 from typing import Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -99,3 +100,14 @@ async def download_mouth():
 async def remove_mouth():
     await kokoro.MODEL.remove()
     return kokoro.MODEL.status()
+
+
+@router.post("/voice/mouth/sample")
+async def sample(voice: Literal["am_fenrir", "am_michael", "bm_daniel", "bm_george"] = Body(embed=True)):
+    """His press on one of its voices in Settings: a sentence of it, 24 kHz mono, 16-bit little-endian. Never into a call."""
+    if calls.talking() or not kokoro.usable("en"):
+        raise HTTPException(status_code=409, detail="not now")
+    try:
+        return {"pcm": base64.b64encode(await kokoro.sample(voice)).decode()}
+    except kokoro.Failed:
+        raise HTTPException(status_code=503, detail="the voice did not speak") from None

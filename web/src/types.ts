@@ -233,6 +233,8 @@ export interface AppSettings {
   voiceEndpointSilenceMs: number;
   /** The one language of a call, for the ear and the voice: a locale; "" (default) is the app's language. */
   callLanguage?: string;
+  /** Which of the English voices made on this Mac a call has; "" (default) is the first (lib/callModels.ts). */
+  voiceEnglish?: string;
   /** A call's voice: the provider config whose key Google's voice uses; "" (default) is this Mac's own voice. */
   voiceGoogleConfigId?: string;
   voiceGoogleVoice?: string;

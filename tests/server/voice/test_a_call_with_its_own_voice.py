@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
-from server.db.models import ConversationEvent
+from server.db.models import ConversationEvent, Setting
 from server.services import runtime_messages, voice
 from server.services.voice import call as calls
 from server.services.voice import google, kokoro
@@ -20,7 +20,8 @@ from tests.server.voice.test_voice_call import CHAT, PCM, Phone, at_google, choo
 class Mouth:
     """Knows every word but "Zorblax", and cannot look up "Qwyjibo". `faults`: how the next sentences go wrong, one entry each:
     before or behind the first sound, only after its time is up, or in a way nobody thought of."""
-    def __init__(self):
+    def __init__(self, voice=""):
+        self.voice = voice
         self.said, self.faults, self.closed, self.warmed = [], [], False, 0
 
     def can_say(self, text):
@@ -69,6 +70,21 @@ def test_a_sentence_the_voice_cannot_say_is_on_the_screen_and_the_others_are_spo
                                   "Zorblax gave you these recovery codes: 8347-2291. Then 5518-9023. Then 7741-3306."])
 def test_a_secret_in_a_sentence_the_voice_cannot_say_still_holds_what_follows(text):
     assert Gate(lambda words: "Zorblax" not in words).feed(text + "\n\n") == Gate().feed(text + "\n\n") == [ON_SCREEN]
+
+
+async def test_a_call_has_the_voice_he_picked_and_keeps_it(phone, wdb):
+    assert phone.call.mouth.voice == kokoro.FIRST == "am_fenrir"
+    async with wdb() as db:
+        db.add(Setting(key="voice_english", value="bm_daniel"))
+        await db.commit()
+    assert phone.call.mouth.voice == "am_fenrir"
+    second = await calls.begin(CHAT, "call-2")
+    assert second.mouth.voice == "bm_daniel"
+    async with wdb() as db:
+        await db.merge(Setting(key="voice_english", value="nobody"))
+        await db.commit()
+    assert await kokoro.chosen() == "am_fenrir"
+    await hung_up(second)
 
 
 async def test_it_speaks_every_sentence_and_the_system_voice_none(phone):

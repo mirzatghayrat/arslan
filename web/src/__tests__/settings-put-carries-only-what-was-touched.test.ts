@@ -137,6 +137,7 @@ describe("every settings field the UI can edit is mappable", () => {
       voice_mode: { voiceMode: "off" },
       voice_endpoint_silence_ms: { voiceEndpointSilenceMs: 1200 },
       call_language: { callLanguage: "en-US" },
+      voice_english: { voiceEnglish: "bm_daniel" },
       voice_google_config_id: { voiceGoogleConfigId: "3" },
       voice_google_voice: { voiceGoogleVoice: "Kore" },
       tool_timeout_s: { toolTimeoutS: 45 },

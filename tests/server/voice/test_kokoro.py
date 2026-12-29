@@ -24,7 +24,7 @@ log = open({log!r}, "a"); log.write("start " + " ".join(sys.argv[1:]) + "\\n"); 
 while head := sys.stdin.buffer.read(12):
     number, count, speed = struct.unpack("<IIf", head)
     ids = struct.unpack("<%di" % count, sys.stdin.buffer.read(4 * count))
-    log.write("said %d\\n" % count); log.flush()
+    log.write("said %d %.2f\\n" % (count, speed)); log.flush()
     if 1 in ids: os._exit(3)
     if 2 in ids: time.sleep(60)
     if 3 in ids: ids = ()
@@ -73,7 +73,69 @@ async def test_a_sentence_comes_back_as_sound_and_the_program_stays(mouth):
     assert not mouth.can_say("\u597d\u3002")                         # another language is on the screen
     assert await heard(mouth, "Word.") == (8, 9)
     assert [line.split()[0] for line in mouth.log()] == ["start", "said", "said"]
-    assert mouth.log()[0].split()[-1] == str(kokoro.SPEAKER)
+    assert mouth.log()[0].split()[-1] == "14"
+
+
+def test_the_window_offers_the_same_voices_in_the_same_order():
+    """A name the server does not know would be the first voice again, without a word."""
+    offered = re.findall(r"\{ id: '(\w+)', accent: '(\w+)' \}", (ROOT / "web" / "src" / "lib" / "callModels.ts").read_text())
+    assert [name for name, _ in offered] == list(kokoro.VOICES)
+    assert [accent for _, accent in offered] == ["american" if name[0] == "a" else "british" for name in kokoro.VOICES]
+
+
+async def test_each_voice_has_its_own_place_and_pace(mouth):
+    for name, (speaker, speed) in kokoro.VOICES.items():
+        one = kokoro.Mouth(name)
+        assert await heard(one, "good") == (7,)
+        assert mouth.log()[-2].split()[-1] == str(speaker) and mouth.log()[-1] == f"said 1 {speed:.2f}"
+        one.close()
+        await asyncio.wait({one.reader}, timeout=5)
+
+
+async def test_a_sample_is_one_sentence_of_that_voice_and_its_program_ends(mouth, monkeypatch):
+    real, made = kokoro.Mouth, []
+    monkeypatch.setattr(kokoro, "SAMPLE", "Good word.")
+    monkeypatch.setattr(kokoro, "Mouth", lambda voice: made.append(real(voice)) or made[0])
+    assert struct.unpack("<4h", await kokoro.sample("bm_george")) == (7, 10, 8, 9)
+    assert mouth.log()[0].split()[-1] == "26" and kokoro._sample is None
+    ended, _ = await asyncio.wait({made[0].reader}, timeout=5)
+    assert ended and made[0].process is None
+
+
+async def test_the_next_sample_and_a_call_that_begins_end_the_one_before(mouth, monkeypatch, wdb):
+    from server.services.voice import call as calls
+    monkeypatch.setattr(kokoro, "SAMPLE", "hangs")
+    first = asyncio.create_task(kokoro.sample("am_fenrir"))
+    while not mouth.log():
+        await asyncio.sleep(0.01)
+    second = asyncio.create_task(kokoro.sample("am_michael"))
+    with pytest.raises(kokoro.Failed):
+        await asyncio.wait_for(first, 3)
+    while sum(line.startswith("said") for line in mouth.log()) < 2:
+        await asyncio.sleep(0.01)
+    assert not second.done()
+    call = await calls.begin("c-1", "call-1", "zh-CN")
+    with pytest.raises(kokoro.Failed):
+        await asyncio.wait_for(second, 3)
+    call.close()
+
+
+async def test_settings_gets_a_sample_but_never_during_a_call_or_without_the_voice(mouth, monkeypatch, client):
+    from server.services.voice import call as calls
+    here = [False]
+    monkeypatch.setattr(kokoro, "SAMPLE", "Good word.")
+    monkeypatch.setattr(kokoro, "usable", lambda _lang: here[0])
+
+    async def ask(voice):
+        return await client.post("/api/v1/voice/mouth/sample", json={"voice": voice})
+    assert (await ask("bm_daniel")).status_code == 409
+    here[0] = True
+    assert base64.b64decode((await ask("bm_daniel")).json()["pcm"]) == struct.pack("<4h", 7, 10, 8, 9)
+    assert (await ask("nobody")).status_code == 422
+    monkeypatch.setattr(kokoro, "SAMPLE", "falls")
+    assert (await ask("bm_daniel")).status_code == 503
+    monkeypatch.setattr(calls, "_call", object())
+    assert (await ask("bm_daniel")).status_code == 409
 
 
 async def test_no_word_of_it_reaches_the_program(mouth):

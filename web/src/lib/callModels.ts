@@ -72,6 +72,40 @@ export const useVoiceModel = create<ModelState<CallModel>>((set, get) => ({
   ...asks<CallModel>(() => ({ look: api.getVoiceModel, download: api.downloadVoiceModel, remove: api.removeVoiceModel }), get, set),
 }));
 
+/** The English voices of Kokoro, the first one unless he picks another. The server has the same names (services/voice/kokoro.py). */
+export const ENGLISH_VOICES = [
+  { id: 'am_fenrir', accent: 'american' },
+  { id: 'am_michael', accent: 'american' },
+  { id: 'bm_daniel', accent: 'british' },
+  { id: 'bm_george', accent: 'british' },
+] as const;
+
+/** Plays a sentence of `voice`; the answer stops it. `says`: it began, it couldn't be played, or (null) it is over. */
+export function playSample(voice: string, says: (how: 'playing' | 'failed' | null) => void): () => void {
+  const context = new AudioContext();         // within his click, or it stays silent
+  let over = false;
+  const end = (how: 'failed' | null) => {
+    if (over) return;
+    over = true;
+    void context.close().catch(() => { /* closed already */ });
+    says(how);
+  };
+  void (async () => {
+    const { pcm } = await api.sampleVoice(voice);
+    if (over) return;
+    const samples = new Int16Array(Uint8Array.from(atob(pcm), (c) => c.charCodeAt(0)).buffer);
+    const buffer = context.createBuffer(1, samples.length, 24000);
+    buffer.getChannelData(0).set(Float32Array.from(samples, (v) => v / 32768));
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.onended = () => end(null);
+    source.start();
+    says('playing');
+  })().catch(() => end('failed'));
+  return () => end(null);
+}
+
 /** How far it is, as long as something shows it. */
 export function useWatched<M extends CallModel>(store: UseBoundStore<StoreApi<ModelState<M>>>, wanted = true): M | null {
   const { model, look } = store();

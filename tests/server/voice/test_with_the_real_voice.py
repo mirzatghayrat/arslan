@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from server.services import runtime_messages
+from server.services.voice import kokoro
 from server.services.voice.sounds import Sounds
 
 PACK = os.environ.get("ARSLAN_VOICE_PACK", "")
@@ -20,6 +21,10 @@ def sounds():
 def test_ordinary_english_sentences_have_a_sound(sounds):
     lines = (Path(__file__).parent / "spoken_en.txt").read_text().splitlines()
     assert len([line for line in lines if sounds.ids(line) is None]) <= 1
+
+
+def test_what_a_voice_says_when_he_picks_it_has_a_sound(sounds):
+    assert sounds.ids(kokoro.SAMPLE) is not None
 
 
 def test_every_line_of_the_app_itself_has_a_sound(sounds):

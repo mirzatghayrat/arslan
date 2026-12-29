@@ -1,12 +1,14 @@
 /** A model of a call in Settings: download, cancel, go on, remove (docs/specs/2026-12-23-voice.md, 3 and 6b). `kind`: the second
  *  ear or the voice; what both say of a download stands under `ear` in the texts. */
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { gigabytes, percent, useEarModel, useVoiceModel, useWatched, type ModelStore } from '../../lib/callModels';
 import { SettingRow } from './Row';
 
 const STORES = { ear: useEarModel as unknown as ModelStore, mouth: useVoiceModel };
 
-export default function CallModelRow({ kind }: { kind: keyof typeof STORES }) {
+/** `children` stand under the row once the model is here. */
+export default function CallModelRow({ kind, children }: { kind: keyof typeof STORES; children?: ReactNode }) {
   const { t, i18n } = useTranslation();
   const model = useWatched(STORES[kind]);
   const { download, remove } = STORES[kind]();
@@ -24,7 +26,7 @@ export default function CallModelRow({ kind }: { kind: keyof typeof STORES }) {
           <div role="progressbar" aria-label={t(`${kind}.title`)} aria-valuenow={percent(model)} className="h-1 rounded-full bg-border overflow-hidden">
             <div className="h-full min-w-1 bg-foreground transition-[width] duration-1000 ease-linear motion-safe:animate-pulse" style={{ width: `${percent(model)}%` }} />
           </div>
-        ) : null}>
+        ) : model.state === 'ready' ? children : null}>
         {off ? <button type="button" data-testid={`${kind}-remove`} className="set-value" onClick={() => void remove()}>{t(off)}</button> : null}
         {model.state === 'absent' || model.state === 'stopped' ? (
           <button type="button" data-testid={`${kind}-get`} className="set-value" onClick={() => void download()}>{t(model.done > 0 ? 'ear.goOn' : 'ear.get')}</button>

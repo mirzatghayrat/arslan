@@ -58,6 +58,8 @@ _PLAIN_KEYS = (
                "voice_input_locale", "voice_mode", "voice_endpoint_silence_ms",
                # The one language of a call, for the ear and the voice: a locale (empty: the app's language).
                "call_language",
+               # Which of the English voices made on this Mac a call has (empty: the first).
+               "voice_english",
                # A call's voice: the id of the Gemini key Google's voice uses (empty: the Mac's own voice, and nothing
                # Arslan says goes to Google), and the name of that voice.
                "voice_google_config_id", "voice_google_voice",
@@ -301,6 +303,11 @@ async def voice_google_config_id(session: AsyncSession) -> int | None:
     """The provider config whose key Google's voice uses; None, the default: the Mac's own voice."""
     raw = str(await _get_raw(session, "voice_google_config_id") or "").strip()
     return int(raw) if raw.isdecimal() else None
+
+
+async def voice_english(session: AsyncSession) -> str:
+    """Which of the English voices made on this Mac he picked (server/services/voice/kokoro.py); empty: the first."""
+    return str(await _get_raw(session, "voice_english") or "")
 
 
 async def voice_google_voice(session: AsyncSession) -> str:
