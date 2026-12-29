@@ -874,7 +874,8 @@ async def _fetch_text(url: str) -> str:
         from server.orchestrator import run_trace
         from server.services import opened_pages
         # Where it ended, after redirects: the request went to the pinned address, and names its host in `Host`.
-        ended = resp.request.url.copy_with(netloc=resp.request.headers["host"].encode())
+        named = httpx.URL(f"//{resp.request.headers['host']}")
+        ended = resp.request.url.copy_with(host=named.host, port=named.port)
         run_trace.note_page(str(ended), None if plain else opened_pages.html_title(resp.text))
     if plain:
         # Treat literal code/README placeholders as data, not HTML tags. The

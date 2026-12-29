@@ -258,7 +258,7 @@ async def _keep_digests(db, turn: _Turn) -> None:
 
 
 async def _take_back(db, turn: _Turn) -> dict:
-    from server.services import memory_history
+    from server.services import memory_history, opened_pages
     from server.services.memory_repository import MemoryRepository
     cid = turn.conversation_id
     facts = await MemoryRepository(db).forget_turns(cid, set(turn.users), turn.runs)
@@ -274,8 +274,9 @@ async def _take_back(db, turn: _Turn) -> dict:
     await db.execute(delete(ConversationEvent).where(
         ConversationEvent.conversation_id == cid, ConversationEvent.kind == ATTACHED,
         func.json_extract(ConversationEvent.ref, "$.message_id").between(turn.first, turn.last)))
-    await db.execute(delete(ArslanMessage).where(
-        ArslanMessage.conversation_id == cid, ArslanMessage.id >= turn.first, ArslanMessage.id <= turn.last))
+    going = ArslanMessage.conversation_id == cid, ArslanMessage.id.between(turn.first, turn.last)
+    await opened_pages.forget(db, select(ArslanMessage.run_id).where(*going))       # a job's too: its result goes here
+    await db.execute(delete(ArslanMessage).where(*going))
     db.add(ConversationEvent(conversation_id=cid, kind=UNDONE, summary="", ref={
         "run_id": turn.run_id, "user_turns": turn.turns, "messages": turn.messages, "facts": facts}))
     return {"run_id": turn.run_id, "conversation_id": cid, "messages": turn.messages,

@@ -38,7 +38,7 @@ from server.db import session as db_session
 from server.db.companion_models import ConversationContext
 from server.db.models import (AppEvent, ApprovalEvent, ArslanMessage, CompanionTask, Judgment, Run, RunStep, ScheduledTask,
                               ScheduledTaskRun, TaskAttempt, TaskRevision, TrashedItem)
-from server.services import permission_store
+from server.services import opened_pages, permission_store
 
 logger = logging.getLogger(__name__)
 
@@ -422,6 +422,9 @@ async def sweep(retention_days: int) -> int:
             ApprovalEvent.created_at < cutoff,
             ApprovalEvent.run_id.in_(select(literal("run:") + cast(Run.id, String)).where(old))),
             TrashedItem.run_id.in_(select(Run.id).where(old)))
+        # Its pages stay with its reply. Here, not as the run ends: a job's result is posted after that.
+        await opened_pages.forget(db, select(Run.id).where(old, Run.id.not_in(select(ArslanMessage.run_id).where(
+            ArslanMessage.run_id.is_not(None), ArslanMessage.role != "user"))))
         await db.execute(delete(AppEvent).where(AppEvent.conversation_id.is_not(None), AppEvent.at < cutoff))
         await db.commit()
         tool_outputs.erase(ids.__contains__, keep=background_tasks.open_logs())

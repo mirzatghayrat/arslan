@@ -456,7 +456,7 @@ class RunRecorder:
                     await run_redact.ended(self.run_id)         # erased while it was going: what was written goes now
                     from server.services import sub_sessions
                     if run is not None and sub_sessions.deleted(run.conversation_id):       # and so with its conversation
-                        await opened_pages.forget(db, [run.conversation_id])
+                        await opened_pages.forget(db, [self.run_id])
                         await db.commit()
             except asyncio.CancelledError:
                 # Pre-commit cancel: the session __aexit__ rolled everything back —

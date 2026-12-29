@@ -311,8 +311,9 @@ async def delete_conversation(
         MemorySuppression.source_kind == "undone_words", MemorySuppression.entry_id.in_(ids)))
     # Its runs stay (above), but not the paths of what they moved to the Trash (`trashed_items`), nor the pages they opened.
     from server.services import move_to_trash, opened_pages
-    await move_to_trash.forget(db, select(Run.id).where(Run.conversation_id.in_(ids)))
-    await opened_pages.forget(db, ids)
+    runs = select(Run.id).where(Run.conversation_id.in_(ids))
+    await move_to_trash.forget(db, runs)
+    await opened_pages.forget(db, runs)
     # Not removed: left a tombstone, which refuses the id from then on, also after a restart (`subs.tombstone`).
     deleted[ConversationContext.__tablename__] = await subs.tombstone(db, ids)
     from server.services import run_redact

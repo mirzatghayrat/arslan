@@ -2,11 +2,13 @@
 history, and nowhere else. The turns go over the window's own socket, on a stand-in model and a stand-in network."""
 import asyncio
 import json
+import socket
+import time
 from datetime import datetime
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from arslan.models import LLMResponse
 from server.db.models import ArslanMessage, Run, RunStep
@@ -16,7 +18,7 @@ from server.services import (agent_browser, background_jobs, conversation_search
                              recap_service, run_redact, run_registry, sub_sessions)
 from tests.server.test_pasted_images_across_turns import data_dir  # noqa: F401
 from tests.server.test_side_chat_attachments import MAIN, _chat, _db, app  # noqa: F401
-from tests.server.test_web_extract_page_fetch import hermetic, serve  # noqa: F401
+from tests.server.test_web_extract_page_fetch import _addrinfo, hermetic, serve  # noqa: F401
 
 SITE = "https://pages.example"
 TITLE = "Zebra quartz & co"
@@ -260,6 +262,40 @@ def test_deleting_the_conversation_takes_them_off_its_runs_alone(app, model):  #
     assert _pages(app, "c-other") == [[ENDED]]
 
 
+async def _job_result(db):
+    """A background job's run and its posted result, as `background_jobs._report` leaves them."""
+    run = Run(conversation_id=MAIN, user_message="x", status="completed", kind="host", epoch=1)
+    db.add(run)
+    await db.flush()
+    db.add(RunStep(run_id=run.id, seq=0, kind="tool_call", ref={"tool": "web_extract", "ok": True, "page": ENDED}, detail={}))
+    db.add(ArslanMessage(conversation_id=MAIN, role="arslan", content="The job's.", job_outcome="done", run_id=run.id))
+    await db.commit()
+
+
+def _kept(app) -> list[bool]:  # noqa: F811
+    """For each run, in order: whether its step still has the page."""
+    async def read(db):
+        return [bool(ref.get("page")) for ref in await db.scalars(select(RunStep.ref).where(
+            RunStep.kind == "tool_call", RunStep.ref["tool"].as_string() == "web_extract").order_by(RunStep.run_id))]
+    return _db(app, read)
+
+
+def test_an_undo_takes_them_off_the_runs_it_takes_back_a_jobs_too(app, model):  # noqa: F811
+    model(*[part for word in ("One.", "Two.", "Three.") for part in (_calls(_open("/start")), word)])
+    _say(app)
+    _say(app)
+    second = _run(app)
+    _db(app, _job_result)
+    _say(app)
+    assert _kept(app) == [True] * 4
+
+    async def last(db):
+        return await db.scalar(select(func.max(ArslanMessage.id)))
+    undo = {"what": "conversation", "last_message_id": _db(app, last)}
+    assert app.post(f"/api/v1/runs/{second}/checkpoint/restore", json=undo).status_code == 200
+    assert _kept(app) == [True, False, False, False] and _pages(app) == [[ENDED]]
+
+
 def test_a_turn_that_ends_after_its_conversation_was_deleted_keeps_none(app, model, monkeypatch):  # noqa: F811
     monkeypatch.setattr(sub_sessions, "_deleted", set())
 
@@ -281,6 +317,30 @@ def test_a_choice_card_has_them_only_with_a_text_of_its_own(app, model, monkeypa
     frame, shown = _say(app), [ENDED] if text else None
     assert (frame["message_id"] is not None) == bool(text)
     assert frame.get("opened_pages") == shown and _pages(app) == [shown]
+
+
+def test_the_retention_sweep_takes_them_off_a_run_that_no_reply_shows(app, model):  # noqa: F811
+    """A question alone, a stopped turn: nothing would ever clear them. A job's result shows its run's."""
+    async def stopped():
+        run_registry.cancel(execution_context.current_run_id())
+        await asyncio.sleep(5)
+    model(_calls(_open("/start")), "One.", _calls(_open("/start")), _calls(CHOICE), _calls(_open("/start")), stopped,
+          _calls(_open("/start")), _calls(CHOICE))
+    _say(app)
+    _say(app)
+    _say(app, until=("run_cancelled",))
+    _db(app, _job_result)
+    _say(app)                                   # newer than the sweep's limit
+    newest = _run(app)
+
+    async def old(db):
+        await db.execute(update(Run).where(Run.id != newest).values(created_at=datetime(2020, 1, 1)))
+        await db.commit()
+    _db(app, old)
+    assert _kept(app) == [True] * 5
+    app.portal.call(run_redact.sweep, 30)
+    assert _kept(app) == [True, False, False, True, True]
+    assert [pages for pages in _pages(app) if pages] == [[ENDED], [ENDED]]
 
 
 def test_a_turn_that_fails_or_is_stopped_stores_no_reply_and_no_list(app, model):  # noqa: F811
@@ -320,6 +380,21 @@ def test_the_address(url, shown):
     assert (opened_pages.page(url, None) or {}).get("url") == shown
 
 
+@pytest.mark.parametrize("query, kept", [
+    ("q=made-up", True), ("sort=token&q=key", True), ("q=what?session", True), ("q=key=made-up", True), ("page=2&monkey=1", True),
+    ("design=1&encode=2&passage=3&author=4&spin=5", True), ("next=https%3A%2F%2Fb.example%2F%3Fpage%3D2", True),
+    *[(f"{name}=made-up", False) for name in (
+        "pass", "passwd", "pwd", "passcode", "pin", "otp", "sig", "sign", "auth", "key", "code", "session", "sid", "jwt", "ticket",
+        "nonce", "state", "KEY", "auth_key", "x-amz-sig", "login.code", "access_key", "user[pass]", "api_key", "X-Amz-Signature",
+        "client_secret", "p%77d", "token[]")],
+    ("a=1;token=made-up", False), ("a=1&amp;pwd=made-up", False), ("token=", False), ("next=/x?sid=made-up", False),
+    ("next=https%3A%2F%2Fb.example%2F%3Ftoken%3Dmade-up", False), ("next=https%3A%2F%2Fb.example%2F%23code%3Dmade-up", False),
+    ("a=https%3A%2F%2Fb.example%2F%3Fnext%3Dhttps%253A%252F%252Fc.example%252F%253Fx%253D1%2526pin%253Dmade-up", False),
+])
+def test_an_address_with_a_field_named_like_a_secret_is_left_out(query, kept):
+    assert (opened_pages.page(f"https://a.example/x?{query}", None) is not None) is kept
+
+
 @pytest.mark.parametrize("title, shown", [
     ("  two\r\nlines\t", "two lines"), ("a\u202eb\u200b\u2066c\x00\x07", "abc"), ("t" * 300, "t" * 200),
     ("\u4e2d\u6587 \u2013 caf\u00e9", "\u4e2d\u6587 \u2013 caf\u00e9"), ("<b>&lt;", "<b>&lt;"),
@@ -335,9 +410,35 @@ def test_the_title(title, shown):
     ("<html><body><svg><title>icon</title></svg></body></html>", None),
     ("<title>never closed" + "x" * 5000, "never closed" + "x" * 1988),
     ("<title-bar>no</title-bar>", None), ("no title", None), ("", None),
+    ("<!-- <title>old</title> <body> --><title>true</title>", "true"),
+    ("<script>'<title>old</title><body>'</script ><title>true</title>", "true"),
+    ("<STYLE a='1'>/*<title>old</title>*/</style><title>true</title>", "true"),
+    ("<svg viewBox='0'><title>icon</title></svg><title>true</title>", "true"),
+    ("<template><title>old</title></template><noscript><title>old</title></noscript><title>true</title>", "true"),
+    ("<svg><title>icon</title>", None), ("<!-- <title>old</title>", None), ("<svg-x></svg-x><title>true</title>", "true"),
+    ("<title>1 <!-- 2</title>", "1 <!-- 2"),
 ])
 def test_a_pages_own_title(text, title):
     assert opened_pages.html_title(text) == title
+
+
+@pytest.mark.parametrize("piece", ["<!--", "<!-- -->", "<script ", "<script></script", "<svg></sv", "<svg></svg>", "<title", "<title a", "<title ",
+                                   "<body", "<", "<noscript><script>"])
+def test_a_title_is_looked_for_in_one_pass(piece):
+    """A search that starts over at each piece takes minutes here, not a tenth of a second."""
+    text, start = piece * (3_000_000 // len(piece)), time.monotonic()
+    opened_pages.html_title(text)
+    assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize("host", ["[2606:4700::1111]", "[2606:4700::1111]:8443", "a.example:8443", "a.example.", "xn--bcher-kva.example"])
+async def test_the_address_read_is_the_hosts_own_whatever_its_form(monkeypatch, host):
+    serve(monkeypatch, _site)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda name, *_a, **_k: _addrinfo(name if ":" in name else "93.184.216.34"))
+    with run_trace.collecting() as calls:
+        await net_pin._fetch_text(f"https://{host}/walnut-ferry?q=1#part")
+        run_trace.record(tool="web_extract", args={}, result={}, ok=True, error=None, ms=None)
+    assert calls[0]["page"] == {"url": f"https://{host}/walnut-ferry?q=1", "title": TITLE}
 
 
 HEAD = "### Page\n- Page URL: {}\n- Page Title: {}\n### Snapshot\n"
@@ -346,16 +447,17 @@ LONG = f"{SITE}/{'x' * 400}"
 
 @pytest.mark.parametrize("text, address, found", [
     (HEAD.format(f"{SITE}/a#b", "T"), f"{SITE}/a", (f"{SITE}/a", "T")),
-    (HEAD.format(LONG, "T"), LONG[:300], (LONG, "T")),
-    (HEAD.format("https://other.example/", "T"), LONG[:300], None),
-    ("- text", LONG[:300], None),
-    ("- text", f"{SITE}/a", (f"{SITE}/a", None)),
     (f"### Page\n- Page URL: {SITE}/a\n### Snapshot\n- text", f"{SITE}/a", (f"{SITE}/a", None)),
-    ("### Error\nTimeout\n" + HEAD.format(f"{SITE}/before", "T"), f"{SITE}/before", None),
-    ("### Error\nTimeout\n- text", f"{SITE}/before", None),
-    (HEAD.format(f"{SITE}/a", "T") + '- text "### Error"', f"{SITE}/a", (f"{SITE}/a", "T")),
-], ids=["short", "long", "long and elsewhere", "long and unsaid", "no head", "no title", "didn't open", "didn't open, no head",
-        "an error it writes itself"])
+    (HEAD.format(LONG, "T"), LONG[:300], (LONG, "T")),
+    (HEAD.format("https://other.example/", "T"), f"{SITE}/a", None),
+    (HEAD.format(f"{SITE}/ab", "T"), f"{SITE}/a", None),
+    (HEAD.format("https://other.example/", "T"), LONG[:300], None),
+    (HEAD.format("https://invented:key@pages.example/a", "T"), SITE, None),
+    ("- text", f"{SITE}/a", None),
+    (HEAD.format(f"{SITE}/a", "### Error: no") + HEAD.format(f"{SITE}/a", "T"), f"{SITE}/a", (f"{SITE}/a", "### Error: no")),
+    (HEAD.format(f"{SITE}/a", "### Error: no") + HEAD.format("https://other.example/", "T"), "https://other.example/", None),
+], ids=["short", "no title", "long", "moved", "moved to one that begins the same", "long, moved", "a sign-in part", "no head",
+        "titles itself an error", "titles itself an error and leaves"])
 def test_the_browsers_answer(text, address, found):
     assert opened_pages.in_browser(text, agent_browser.Page(SITE, "D1", address)) == found
 
