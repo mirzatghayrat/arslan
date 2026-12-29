@@ -48,6 +48,8 @@ public final class WebSocketControl: NSObject, ControlChannel {
         var request = URLRequest(url: url)
         request.setValue(origin, forHTTPHeaderField: "Origin")
         let task = session.webSocketTask(with: request)
+        // A conversation's first frame is its whole history: past URLSession's own 1 MiB the socket would fail each time.
+        task.maximumMessageSize = 256 << 20
         socketLocked { self.task = task }
         task.resume()
         return task
