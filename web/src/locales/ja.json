@@ -1183,10 +1183,10 @@
     "why": "ない場合、通話では Mac の標準の声を使います。ダウンロードすると、Google の声を選んでいない限り、次の英語の通話からこの声で話します。",
     "unfit": "Apple シリコンと 8 GB のメモリを備え、新しめの macOS が動く Mac が必要です。",
     "voices": {
-      "am_fenrir": "A",
-      "am_michael": "B",
-      "bm_daniel": "C",
-      "bm_george": "D"
+      "am_fenrir": "Fenrir",
+      "am_michael": "Michael",
+      "bm_daniel": "Daniel",
+      "bm_george": "George"
     },
     "american": "アメリカ英語",
     "british": "イギリス英語",

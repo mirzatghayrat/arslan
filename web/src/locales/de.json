@@ -1183,10 +1183,10 @@
     "why": "Ohne sie hat ein Anruf die eigene Stimme des Macs. Ist sie da, spricht der nächste Anruf auf Englisch mit ihr, außer du hast Googles Stimme gewählt.",
     "unfit": "Sie braucht einen Mac mit Apple-Chip, 8 GB Arbeitsspeicher und einem neueren macOS.",
     "voices": {
-      "am_fenrir": "A",
-      "am_michael": "B",
-      "bm_daniel": "C",
-      "bm_george": "D"
+      "am_fenrir": "Fenrir",
+      "am_michael": "Michael",
+      "bm_daniel": "Daniel",
+      "bm_george": "George"
     },
     "american": "Amerikanischer Akzent",
     "british": "Britischer Akzent",
