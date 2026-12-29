@@ -1,5 +1,5 @@
 """v0.1.69: `whose_words` says which words of a stored message are the user's. This walks the server's source for the
-places that name a message's text (`content`, `display_content`) and pick the user's role in one of the spellings of
+places that name a message's text (`content`, `display_content`, `memory.OPENING`) and pick the user's role in one of the spellings of
 `_asks_for_the_users_role`, or that cut the files' lines off a message, and fails on one that neither names the function
 nor is listed here with the reason it takes no words of theirs from it. A name that is gone fails too. It reads names, not
 what the code does: another spelling, or a text handed on to another module, it does not see."""
@@ -78,7 +78,7 @@ def places(source: str) -> dict[str, bool]:
     whether it goes through the function, itself or by one of its own module that does."""
     parts = [part for node in ast.parse(source).body
              for part in (node.body if isinstance(node, ast.ClassDef) else [node])]
-    texts = {"content", "display_content"} | {target.id for part in parts if isinstance(part, ast.Assign) and "content" in _names(part.value)
+    texts = {"content", "display_content", "OPENING"} | {target.id for part in parts if isinstance(part, ast.Assign) and "content" in _names(part.value)
                            for target in part.targets if isinstance(target, ast.Name)}
     through = {part.name for part in parts if hasattr(part, "name") and _goes_through_it(part)}
     return {getattr(part, "name", f"line {part.lineno}"): _goes_through_it(part) or bool(names & through)

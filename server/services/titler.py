@@ -99,6 +99,21 @@ async def _first_run(conversation_id: str | None) -> int | None:
     return runs[0] if len(runs) == 1 else None
 
 
+async def _taken_back(conversation_id: str | None) -> bool:
+    """A call misheard the first message, and he took it back: it only names the conversation, in his own window."""
+    from sqlalchemy import select
+
+    from server.db import session as db_session
+    from server.db.models import ArslanMessage
+    from server.orchestrator.memory import not_taken_back
+    try:
+        async with db_session.AsyncSessionLocal() as db:
+            return False is await db.scalar(select(not_taken_back()).where(
+                ArslanMessage.conversation_id == conversation_id, ArslanMessage.role == "user").order_by(ArslanMessage.id).limit(1))
+    except Exception:  # noqa: BLE001 — not known: then it is named as any other
+        return False
+
+
 async def generate_title(first_message: str, conversation_id: str | None = None) -> str:
     """Generate a short conversation title from the user's first message only (D8): never the
     reply, which may carry local-only memory, and never the host's turn-context block.
@@ -120,6 +135,8 @@ async def generate_title(first_message: str, conversation_id: str | None = None)
         except Exception:  # noqa: BLE001 — a failed check is not permission to transmit
             return _fallback(first_message)
     try:
+        if conversation_id and await _taken_back(conversation_id):
+            return _fallback(first_message)
         # S3-M3 usage ledger: the title call is a standalone LLM call (no Run row,
         # no surrounding collecting region) — ledger it under scope="titler".
         from server.services import usage_ledger

@@ -1,0 +1,443 @@
+"""One call (sections 4 to 6 of the spec). The server cuts the speeches out of the reply it is streaming, passes them
+through the gate, gives them a voice and hands them to the shell as commands for the helper; the shell says back what
+was heard and what he stopped.
+
+A speech is one stretch of text that the model writes without stopping; its number only ever goes up, and its end is
+said however it ends. After a stop, what the model still writes without knowing of it is held back: until a step that
+has read it, or the next turn. The app's own lines (a job is done, a card waits) are not held back, and a stop drops
+none of them: one that he has not begun to hear is said after it."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+
+from arslan.aio import within
+from server.services import recap_service, run_registry, runtime_messages, usage_ledger
+from server.services.voice import google
+from server.services.voice.gate import CODE_ON_SCREEN, ON_SCREEN, Gate
+
+logger = logging.getLogger(__name__)
+
+#: How many sentences are made before he has heard them. More would go to Google for nothing when he stops the reply.
+AHEAD = 4
+#: If the shell never says what is being heard, the next sentence is made anyway after this long.
+_PATIENCE_S = 20.0
+#: How long Google may send no sound, though its line is alive, and how long one sentence may take in all.
+_SILENT_S, _LONGEST_S = 6.0, 120.0
+
+#: The gate's checks take time in which the server does nothing else. After so many of a text it does.
+_CHECKS_AT_ONCE = 4
+
+CALL_NOTE = ("You are on a voice call with the user: what you write is spoken to them as you write it, and what they say "
+             "reaches you as text, sometimes misheard. Talk as one does on the phone, in whole sentences, without "
+             "headings or lists. Before work that takes a while, say in a few words what you are about to do. Do not "
+             "read out code, links or tables: say what it is and what matters in it, and that it is on the screen. "
+             "A password, key or code they have to see goes in a code block: it is shown there and not spoken.")
+_STOPPED_NOTE = ("The user stopped your spoken reply. {heard} They can read the rest on the screen but may not have: do "
+                 "not build on it, and do not start over unless they ask.")
+_LOCALES = {"Chinese": "zh-CN", "English": "en-US", "Japanese": "ja-JP", "Korean": "ko-KR", "Spanish": "es-ES",
+            "German": "de-DE", "French": "fr-FR"}
+_FOLDED = frozenset(table["stream_working_notes"] for table in runtime_messages.MESSAGES.values())
+
+
+@dataclass(eq=False)
+class _Said:
+    """A sentence of speech `n`, the `i`-th of the call; without text, the end of that speech."""
+    n: int
+    i: int = 0
+    text: str | None = None
+    lang: str = ""
+    screen: str = ""                                                # it says that "code" or a "held" line is only on the screen
+    sound: asyncio.Queue = field(default_factory=asyncio.Queue)     # pieces, then None; False: the system voice
+    task: asyncio.Task | None = None
+
+
+class Call:
+    def __init__(self, conversation_id: str, call_id: str, lang: str):
+        self.conversation_id, self.id, self.lang = conversation_id, call_id, lang
+        self.out: asyncio.Queue = asyncio.Queue()                    # commands for the helper; None: the call is over
+        self.over = False
+        self.run: int | None = None                                  # the turn that is spoken
+        self.gate, self.raw, self.written = Gate(), "", set()        # this stretch's text; the turn's earlier ones
+        self.n, self.open, self.hold, self.folded = 0, False, False, False
+        self.later: list[tuple[str, str]] = []                       # the app's lines that wait for a speech to end
+        self.lines: dict[int, tuple[str, str, int]] = {}             # those made, by speech, until he begins to hear them
+        self.apps: set[int] = set()                                  # the speeches that are the app's, not the model's
+        self.line, self.line_turns = "", 0                           # what the model is told of a stop, for how long
+        self.failed = self.noticed = False                           # Google, in this reply; and he is to be told
+        self.told = False                                            # the window has it
+        self.todo: asyncio.Queue = asyncio.Queue()
+        self.tasks: set[asyncio.Task] = set()
+        self.opening: asyncio.Task | None = None                     # the connection to Google, before it is needed
+        self.at: _Said | None = None                                 # what is being handed over
+        self.i = self.sent = 0                                       # sentences so far; the last speech handed over
+        self.free, self.freed = AHEAD, 0.0                           # up to which one they may be made; when that rose
+        self.waiting: set[_Said] = set()                             # those beyond it
+        self.reached = 0                                             # the last speech he began to hear
+        self.last: _Said | None = None                               # and the last sentence of the model's own
+        self.before = self.stops = 0                                 # sentences made before this speech; last one stopped
+        self.past = 0                                                # the last speech there was at the stop, heard of or not
+        self.taken: set[int] = set()                                 # the speeches that were taken back
+        self.numbered: dict[tuple[int, int], _Said] = {}
+        self.waits: list[list[int | None]] = []                      # what the second ear cost, a sentence each: `heard`
+        self.moved = asyncio.Event()
+        self.due: list[tuple] = []                                   # a long text on its way through the gate, and what came after it
+        self.passing: asyncio.Task | None = None
+        self.speaker = asyncio.create_task(self._speak())
+        run_registry.attach_sink(conversation_id, self.frame)
+
+    def close(self) -> None:
+        global _call
+        if self.over:
+            return
+        self.over = True
+        run_registry.detach_sink(self.conversation_id, self.frame)
+        for task in (self.speaker, *self.tasks, *filter(None, [self.opening, self.passing])):
+            task.cancel()
+        self.due = []
+        self.out.put_nowait(None)
+        if _call is self:
+            _call = None
+        if self.waits:                                               # with the conversation, and gone with it
+            kept = asyncio.create_task(recap_service.log_event(self.conversation_id, "call", {"second_ear": self.waits}, ""))
+            _keeping.add(kept)
+            kept.add_done_callback(_keeping.discard)
+
+    # ── what the conversation shows ──────────────────────────────────────────
+
+    def _in_turn(self, act: Callable, *args) -> None:
+        """Now; or, while a long text is on its way through the gate, after it."""
+        if self.due:
+            return self.due.append((act, args))
+        act(*args)
+        if self.due:
+            self.passing = asyncio.create_task(self._pass())
+
+    async def _pass(self) -> None:
+        while self.due:
+            await asyncio.sleep(0)
+            act, args = self.due.pop(0)
+            try:
+                act(*args)
+            except Exception as exc:  # noqa: BLE001 — what comes after it still has its turn; its text is not for the log
+                logger.warning("voice: %s", type(exc).__name__)
+
+    async def caught_up(self) -> None:
+        while self.due and self.passing is not None and not self.passing.done():
+            await asyncio.wait({self.passing})
+
+    def frame(self, f: dict) -> None:
+        self._in_turn(self._frame, f)
+
+    def _frame(self, f: dict) -> None:
+        kind = f.get("type")
+        if kind == "job_spoken":
+            if f.get("outcome") == "stopped":                        # by himself: he knows
+                return
+            key = "voice_job_done" if f.get("outcome") == "done" else "voice_job_ended"
+            self.app_line(key, goal=str(f.get("goal") or ""))
+        elif kind == "stream_start":
+            if not f.get("temporary"):                               # that one is not told that this is a call
+                self._turn(f.get("run_id"))
+        elif self.run is None or f.get("run_id") != self.run:
+            return                                                   # a job's frames, or a turn before the call
+        elif kind == "stream_chunk":
+            self._text(str(f.get("content") or ""))
+        elif kind == "stream_restart":
+            self.folded = f.get("label") in _FOLDED
+            if not self.folded:
+                self._take_back()
+            self._end()
+        elif kind in ("tool_call", "stream_end", "error", "run_cancelled"):
+            self._end()
+
+    def _turn(self, run: int | None) -> None:
+        if run == self.run:
+            return
+        self._end()
+        self.run, self.gate, self.written, self.hold, self.failed = run, Gate(), set(), False, False
+        self.line_turns += 1
+        if self.line_turns > 1:
+            self.line = ""
+        self.numbered = {k: v for k, v in self.numbered.items() if k[0] >= self.reached}
+
+    def step(self, run: int | None) -> list[str]:
+        """A step of the model is about to be asked: what it is told, and from here on it knows of a stop. Ask `caught_up` first."""
+        self._turn(run)
+        if self.hold:
+            self._end()                                              # what was written without knowing of it goes
+            self.hold = False
+        if not self.failed and (self.opening is None or self.opening.done()):
+            self.opening = asyncio.create_task(self._open_early())
+        return [CALL_NOTE, *filter(None, [self.line])]
+
+    async def _open_early(self) -> None:
+        try:
+            await google.open_early()
+        except Exception as exc:  # noqa: BLE001 — then the sentence opens it, as it would have
+            logger.debug("voice: no early connection: %s", type(exc).__name__)
+
+    def before_work(self, text: str) -> None:
+        self._in_turn(self._end)
+        self._in_turn(self._text, text)
+        self._in_turn(self._end)
+
+    def _text(self, piece: str) -> None:
+        folded, self.folded = self.folded, False
+        if folded and piece.strip() in self.written:
+            return                                                   # a text from before the work stays as the reply
+        self.raw += piece
+        self._through(piece)
+
+    def _through(self, piece: str) -> None:
+        for words in self.gate.feed(piece, _CHECKS_AT_ONCE):
+            self._sentence(words)
+        if self.gate.more:
+            self.due.insert(0, (self._through, ("",)))
+
+    def _sentence(self, words) -> None:
+        if self.hold:
+            return
+        if not self.open:
+            self.n, self.open, self.before = self.n + 1, True, self.i
+        self._make(words)
+
+    def _end(self) -> None:
+        """The stretch is over, if there is one."""
+        for words in self.gate.finish():
+            self._sentence(words)
+        if self.raw.strip():
+            self.written.add(self.raw.strip())
+        self.raw = ""
+        if self.open:
+            self.open = False
+            self.todo.put_nowait(_Said(self.n))
+        while self.later:
+            self._app_speech(*self.later.pop(0))
+
+    def app_line(self, key: str, **values) -> None:
+        if key == "voice_waiting" and any(line[0] == key for line in (*self.lines.values(), *self.later)):
+            return                                                   # he has not heard the last one yet: one is enough
+        text = runtime_messages.render(key, self.lang[:2], **values)
+        self.later.append((key, text)) if self.open else self._app_speech(key, text)
+
+    def _app_speech(self, key: str, text: str) -> None:
+        gate, self.n, before = Gate(), self.n + 1, self.i
+        self.apps.add(self.n)
+        for words in gate.feed(text) + gate.finish():
+            self._make(words)
+        self.lines[self.n] = key, text, self.i - before              # and of how many sentences it is
+        self.todo.put_nowait(_Said(self.n))
+
+    def answered(self, key: str) -> None:
+        """What this line says is no longer so: it is not said, unless he is hearing it already."""
+        for n in [n for n, line in self.lines.items() if line[0] == key]:
+            self._remove(n)
+            self.free += self.lines[n][2]                            # its sentences are not going to be heard
+            self.moved.set()
+        self.lines = {n: line for n, line in self.lines.items() if line[0] != key}
+        self.later = [line for line in self.later if line[0] != key]
+
+    # ── from a sentence to its sound ─────────────────────────────────────────
+
+    def _make(self, words) -> None:
+        screen = "held" if words is ON_SCREEN else "code" if words is CODE_ON_SCREEN else ""
+        if screen:
+            words = runtime_messages.render("voice_on_screen", self.lang[:2])
+        self.lang = _language(words) or self.lang
+        self.i += 1
+        said = _Said(self.n, self.i, words, self.lang, screen)
+        said.task = asyncio.create_task(self._sound(said))
+        self.tasks.add(said.task)
+        said.task.add_done_callback(self.tasks.discard)
+        self.todo.put_nowait(said)
+
+    async def _sound(self, said: _Said) -> None:
+        clock = asyncio.get_running_loop().time
+        self.waiting.add(said)
+        try:
+            while said.i > self.free:
+                self.moved.clear()
+                try:
+                    await within(self.moved.wait(), _PATIENCE_S)
+                except TimeoutError:                                 # the first that waits, whatever its number, not all
+                    if said.i == min(w.i for w in self.waiting) and clock() - self.freed >= _PATIENCE_S * 0.9:
+                        self.free, self.freed = said.i, clock()
+        finally:
+            self.waiting.discard(said)
+        try:
+            choice = None if self.failed else await google.chosen()
+            if choice is None:
+                return said.sound.put_nowait(False)
+            last = clock() + _LONGEST_S
+            async with usage_ledger.scope("voice", self.conversation_id), asyncio.timeout(_SILENT_S) as limit:
+                async for piece in google.speak(choice, said.text):
+                    said.sound.put_nowait(piece)
+                    limit.reschedule(min(clock() + _SILENT_S, last))
+            said.sound.put_nowait(None)
+        except Exception as exc:  # noqa: BLE001 — whatever is wrong with Google, the call goes on
+            logger.warning("voice: Google did not speak a sentence: %s",
+                           exc if isinstance(exc, google.Failed) else type(exc).__name__)
+            self.failed = True
+            said.sound.put_nowait(False)
+            self.noticed = True
+
+    async def _speak(self) -> None:
+        """Hands over one sentence after the other, whichever was made first."""
+        s = 0
+        while True:
+            self.at = None
+            self.at = said = await self.todo.get()
+            if said.text is None:
+                self.out.put_nowait({"c": "end", "n": said.n})
+                continue
+            s = s + 1 if said.n == self.sent else 1
+            self.sent, self.numbered[said.n, s] = said.n, said
+            begun = False
+            while piece := await said.sound.get():
+                words = {} if begun else {"text": said.text, "screen": said.screen}
+                begun = True
+                self.out.put_nowait({"c": "sound", "n": said.n, "s": s, "pcm": piece, "last": False, **words})
+            if begun or piece is None:
+                self.out.put_nowait({"c": "sound", "n": said.n, "s": s, "pcm": "", "last": True})
+            if piece is False:
+                if begun:                                            # it broke off: once more, whole
+                    s += 1
+                    self.numbered[said.n, s] = said
+                self.out.put_nowait({"c": "say", "n": said.n, "s": s, "text": said.text, "lang": said.lang,
+                                     "screen": said.screen})
+
+    def _drop(self) -> None:
+        """What is not handed over yet is dropped, and the speech at hand gets no more."""
+        for task in (self.speaker, *self.tasks):
+            task.cancel()
+        self.todo, self.open = asyncio.Queue(), False
+        self.free = self.i + AHEAD
+        _drain(self.out)
+        self.speaker = asyncio.create_task(self._speak())
+
+    def _take_back(self) -> None:
+        """This stretch was a draft that was not right. It goes alone: what was said before it is still to be heard."""
+        self.gate.finish()
+        self.raw = ""
+        if not self.open:
+            return
+        self.open, self.i = False, self.before
+        self.taken.add(self.n)
+        self._remove(self.n)
+
+    def _remove(self, n: int) -> None:
+        """Speech `n` goes, wherever it is, and nothing else with it. The helper drops only the newest it has: one that is
+        there already with a later speech behind it is still said."""
+        for said in _drain(self.todo):
+            if said.n != n:
+                self.todo.put_nowait(said)
+            elif said.task:
+                said.task.cancel()
+        if self.at is not None and self.at.n == n:
+            self.at.task.cancel()
+            self.speaker.cancel()
+            self.speaker = asyncio.create_task(self._speak())
+        for command in _drain(self.out):
+            if command.get("n") != n:
+                self.out.put_nowait(command)
+        if self.sent >= n:
+            self.out.put_nowait({"c": "stop", "by": "reply", "n": n})
+
+    # ── what the helper reports ──────────────────────────────────────────────
+
+    def heard(self, line: dict) -> None:
+        kind, n, s, dropped = line.get("t"), line.get("n"), line.get("s"), line.get("dropped") or 0
+        if self.over:
+            return
+        if kind == "ended":
+            self.close()
+        elif kind == "waited":                                       # ms beyond the Mac's text, ms it took or None; numbers only
+            self.waits.append([v if type(v) is int else None for v in (line.get("ms"), line.get("took"))])
+        elif kind == "state" and line.get("secondEar") is False:
+            logger.warning("voice: the second ear is gone; the Mac's recogniser hears the rest of this call alone")
+        elif kind == "speaking" and (n, s) in self.numbered:
+            self.reached = max(self.reached, n)
+            self.free, self.freed = max(self.free, self.numbered[n, s].i + AHEAD), asyncio.get_running_loop().time()
+            if n not in self.apps:
+                self.last = self.numbered[n, s]
+                if n > self.past:
+                    self.line = ""                                   # said after a step was told of the stop, see `hold`
+            self.lines = {k: line for k, line in self.lines.items() if k > n}
+            self.moved.set()
+        elif kind == "stopped" and line.get("by") != "reply" and dropped > self.stops:      # the shell may tell it twice
+            before, self.stops, self.past = self.stops, dropped, self.n
+            first = n if s else before + 1
+            if any(k not in self.apps and (k == n or k not in self.taken) for k in range(first, min(dropped, self.n) + 1)):
+                last = None if not s else self.last if n in self.apps else self.numbered.get((n, s))
+                draft = " (from a draft you then replaced)." if last and last.n in self.taken else ""
+                heard = f"The last words they heard: \"{last.text}\"{draft}" if last else "They had heard nothing of it."
+                self.line, self.line_turns = _STOPPED_NOTE.format(heard=heard), 0
+            again = [line for k, line in self.lines.items() if not s or k > n] + self.later
+            self.lines, self.later = {}, []
+            self._drop()
+            self.hold = True
+            if self.sent > dropped:                                  # one that was still on its way to the helper
+                self.out.put_nowait({"c": "stop", "by": "reply"})
+            for key, text, *_ in again:
+                self._app_speech(key, text)
+
+    async def commands(self) -> AsyncIterator[str]:
+        """One line each; an empty one every second, so that a shell that is gone is noticed. Those with a "t" are for the
+        window: the words of a sentence, before its sound, and once that Google failed. The frames of the conversation
+        would carry them too, but those reach the iPhone, which has no call."""
+        try:
+            while True:
+                if self.noticed and not self.told:
+                    self.told = True
+                    yield json.dumps({"t": "notice", "code": "google_failed"}) + "\n"
+                try:
+                    command = await within(self.out.get(), 1.0)
+                except TimeoutError:
+                    yield "\n"
+                    continue
+                if command is None:
+                    return
+                if "text" in command:
+                    words = {"t": "words", "n": command["n"], "s": command["s"], "text": command["text"]}
+                    if screen := command.pop("screen", ""):
+                        words["screen"] = screen
+                    yield json.dumps(words, ensure_ascii=False) + "\n"
+                    if command["c"] == "sound":
+                        del command["text"]
+                yield json.dumps(command, ensure_ascii=False) + "\n"
+        finally:
+            self.close()
+
+
+def _drain(queue: asyncio.Queue) -> list:
+    return [queue.get_nowait() for _ in range(queue.qsize())]
+
+
+def _language(text: str) -> str:
+    from server.orchestrator.arslan import reply_language
+    return _LOCALES.get(reply_language(text[:300]), "")       # it takes long over a long text
+
+
+_call: Call | None = None                # there is one microphone, so there is one call
+_keeping: set[asyncio.Task] = set()       # an ended call's numbers on their way into the database
+
+
+async def begin(conversation_id: str, call_id: str) -> Call:
+    global _call
+    locale = await runtime_messages.selected_locale()
+    if _call is not None:
+        _call.close()
+    _call = Call(conversation_id, call_id, next((v for v in _LOCALES.values() if v.startswith(locale)), "en-US"))
+    return _call
+
+
+def find(call_id: str) -> Call | None:
+    return _call if _call is not None and _call.id == call_id else None
+
+
+def of(conversation_id: str | None) -> Call | None:
+    return _call if _call is not None and _call.conversation_id == conversation_id else None

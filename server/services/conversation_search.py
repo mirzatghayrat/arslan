@@ -18,6 +18,7 @@ from sqlalchemy import select, text
 
 from server.db import session as db_session
 from server.db.models import ArslanMessage
+from server.orchestrator.memory import UNSAID, not_taken_back
 from server.services.memory_history import eligible_messages, suppressed_message
 
 SNIPPET_CHARS = 240
@@ -96,14 +97,17 @@ async def search(query: str, *, since: datetime | None = None, until: datetime |
         return []
     limit = max(1, min(int(limit or 8), MAX_LIMIT))
     params: dict = {"limit": limit * OVERFETCH if for_model else limit, "like": f"%{q}%", "since": since, "until": until,
-                    "exclude": exclude_conversation or "", "cloud": int(for_model and _cloud())}
+                    "exclude": exclude_conversation or "", "cloud": int(for_model and _cloud()), "unsaid": UNSAID}
     where = ("m.role IN ('user', 'arslan') "
              f"AND NOT EXISTS (SELECT 1 FROM conversation_contexts c WHERE c.id = m.conversation_id AND ({HIDDEN_SQL})) "
              # one list for the whole search: asked per message, a long conversation's receipts were read again for each hit
              f"AND (:cloud = 0 OR m.conversation_id NOT IN (SELECT conversation_id FROM context_receipts "
              f"WHERE {LOCAL_ONLY_SQL})) "
              "AND (:since IS NULL OR m.timestamp >= :since) AND (:until IS NULL OR m.timestamp <= :until) "
-             "AND m.conversation_id != :exclude")
+             "AND m.conversation_id != :exclude "
+             # what a call misheard: the row's words are Arslan's note, and its display copy's were never his (`not_taken_back`
+             # below also knows of one whose mark is not written yet)
+             "AND m.content != :unsaid")
     async with db_session.AsyncSessionLocal() as db:
         has_fts = (await db.execute(text(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='arslan_messages_fts'"))).first() is not None
@@ -116,16 +120,17 @@ async def search(query: str, *, since: datetime | None = None, until: datetime |
             sql = (f"SELECT m.id, m.conversation_id, m.role, m.content, m.display_content, m.timestamp FROM arslan_messages m "
                    f"WHERE m.content LIKE :like AND {where} ORDER BY m.timestamp DESC LIMIT :limit")
         rows = (await db.execute(text(sql), params)).all()
-        if rows and for_model:
+        if rows:
             allowed = set((await db.scalars(select(ArslanMessage.id).where(
-                ArslanMessage.id.in_([r.id for r in rows]), ~suppressed_message()))).all())
+                ArslanMessage.id.in_([r.id for r in rows]), not_taken_back(),
+                *([~suppressed_message()] if for_model else [])))).all())
             rows = [r for r in rows if r.id in allowed][:limit]
         firsts: dict[str, str] = {}
         for cid in {r.conversation_id for r in rows}:
             messages = eligible_messages(cid) if for_model else select(ArslanMessage).where(
                 ArslanMessage.conversation_id == cid)
             first = (await db.scalars(messages.with_only_columns(ArslanMessage.content)
-                                      .where(ArslanMessage.role == "user").order_by(ArslanMessage.id).limit(1))).first()
+                                      .where(ArslanMessage.role == "user", not_taken_back()).order_by(ArslanMessage.id).limit(1))).first()
             firsts[cid] = " ".join((first or "").split())[:60]
     out = []
     for r in rows:

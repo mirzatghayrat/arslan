@@ -130,6 +130,19 @@ def test_a_frame_that_is_no_card_answer_still_gets_the_error(app_client):
     assert frame["type"] == "error" and frame["code"] == "INVALID_INPUT"
 
 
+def test_a_windows_own_card_that_runs_out_is_said_to_the_window(app_client, shell, monkeypatch):
+    """The wait's clock stands still while the Mac sleeps, and the page's doesn't: only the server knows when it ends."""
+    monkeypatch.setattr(approvals, "TIMEOUT_S", 0.4)
+    with app_client.websocket_connect("/ws/arslan/main") as window:
+        window.receive_json()
+        window.send_json({"type": "user_message", "content": "check the repo"})
+        card = _collect_until(window, "propose_run_command")[-1]
+        assert _collect_until(window, "card_resolved")[-1] == {
+            "type": "card_resolved", "call_id": card["call_id"], "outcome": "expired"}
+        _wait(lambda: not run_registry.active_for("main"))
+        assert [f for f in _until_ack(window) if f["type"] == "card_resolved"] == []
+    assert shell.calls == []
+
 
 async def test_stop_leaves_a_window_card_another_of_its_asks_still_waits_on():
     """The Stop branch of the window's copy (`_window_copy_after`): a card nothing waits on any more closes; one still
@@ -147,6 +160,6 @@ async def test_stop_leaves_a_window_card_another_of_its_asks_still_waits_on():
         approvals._pending.pop("own-card", None)
     pending.waiters = 0                                       # close_card unregistered it: nobody waits
     assert ws_arslan._window_copy_after(pending, unanswered, mine=0, typed=False, stopped=True) == "close"
-    assert ws_arslan._window_copy_after(pending, unanswered, mine=0, typed=False, stopped=False) is None
+    assert ws_arslan._window_copy_after(pending, unanswered, mine=0, typed=False, stopped=False) == "expired"
     for by, copy in (("mac", None), ("inbox", "close"), (approvals.UNKNOWN_SOURCE, "close")):      # answered elsewhere
         assert ws_arslan._window_copy_after(pending, {**unanswered, "by": by}, mine=0, typed=False, stopped=False) == copy

@@ -355,6 +355,8 @@ def start_placed(conversation_id: str, goal: str, criteria: list[dict], placed: 
     this, so a stop either refuses it or finds its job (`stop_tree`)."""
     from server.services import sub_sessions
     goal = _goal(goal)
+    if sub_sessions.taken_back(by_run):         # also the turn that a command's end wakes
+        raise sub_sessions.SubSessionError("sub_session_stopped")
     stored_parent, commander = placed
     kind = sub_sessions.SUMMARY_JOB if reports is not None else "job-" if by_run is None else f"{BY_RUN}{by_run}-"
     job = Job(job_id=f"{kind}{uuid.uuid4()}",

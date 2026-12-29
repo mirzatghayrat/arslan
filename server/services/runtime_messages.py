@@ -37,6 +37,15 @@ MESSAGES = {
         "stream_working_notes": "Working notes, moved to the steps.",  # #1128: a tool step's text, folded into the steps
         "card_credential_write": "Write {name}? It holds sign-in details or settings that another program loads.",  # #1131
         "stream_unverified_note": "Note: part of the answer above couldn’t be checked, so it may not be right.",  # K8a (#694 review)
+        "voice_on_screen": "That part is on the screen.",  # said in a call
+        "voice_hello": "I'm here, go ahead.",
+        "voice_still_there": "Are you still there?",
+        "voice_hanging_up": "I'll hang up now. Call me when you need me.",
+        "voice_cant_hear": "I can't hear you, so I'll hang up now. Call me when you need me.",
+        "voice_goodbye": "All right, talk soon.",
+        "voice_waiting": "Something on the screen is waiting for you.",
+        "voice_job_done": "The background job is done: {goal}.",
+        "voice_job_ended": "A background job has stopped and needs a look: {goal}.",
         "links_not_verified": "These links were not verified: {links}",  # K8a
         "image_refused": "The model you configured could not read the image. It may not support image input. Choose a model with image support, or describe the picture in words.",
         "picture_refused_after_steps": "The model could not read the picture, so I stopped here. Steps already started in this turn: {count}; the step list shows them. I did not start the turn over.",
@@ -168,6 +177,15 @@ MESSAGES = {
         "stream_working_notes": "工作笔记，已移到步骤里。",  # #1128: a tool step's text, folded into the steps
         "card_credential_write": "要写入 {name} 吗？它保存着登录凭据，或另一个程序会加载的设置。",  # #1131
         "stream_unverified_note": "注：上面的回答有一部分没能核实，可能不对。",  # K8a (#694 review)
+        "voice_on_screen": "这部分在屏幕上。",
+        "voice_hello": "在呢，说吧。",
+        "voice_still_there": "还在吗？",
+        "voice_hanging_up": "那我先挂了，要我就再打。",
+        "voice_cant_hear": "我听不到你说话，先挂了，要我就再打。",
+        "voice_goodbye": "好，回头聊。",
+        "voice_waiting": "屏幕上有件事等你决定。",
+        "voice_job_done": "后台的活做完了：{goal}。",
+        "voice_job_ended": "后台的活停下来了，要你看一眼：{goal}。",
         "links_not_verified": "这些链接未经验证：{links}",  # K8a
         "image_refused": "当前模型无法读取这张图片，可能不支持图片输入。请选择支持图片的模型，或用文字描述图片。",
         "picture_refused_after_steps": "模型无法读取这张图片，所以我停在这里。这一轮已经开始的步骤数：{count}，步骤列表里可以看到。我没有把这一轮从头再做一遍。",
@@ -293,6 +311,15 @@ MESSAGES = {
         "stream_working_notes": "作業メモ（ステップに移しました）。",  # #1128: a tool step's text, folded into the steps
         "card_credential_write": "{name} に書き込みますか？ログイン情報、または別のプログラムが読み込む設定が入っています。",  # #1131
         "stream_unverified_note": "注：上の回答の一部は確認できなかったため、正しくない可能性があります。",  # K8a (#694 review)
+        "voice_on_screen": "その部分は画面にあります。",
+        "voice_hello": "はい、どうぞ。",
+        "voice_still_there": "まだそこにいますか？",
+        "voice_hanging_up": "では、いったん切りますね。必要になったらまた呼んでください。",
+        "voice_cant_hear": "声が聞こえないので、いったん切りますね。必要になったらまた呼んでください。",
+        "voice_goodbye": "はい、ではまた。",
+        "voice_waiting": "画面であなたの判断を待っているものがあります。",
+        "voice_job_done": "バックグラウンドの作業が終わりました：{goal}。",
+        "voice_job_ended": "バックグラウンドの作業が止まりました。確認してください：{goal}。",
         "links_not_verified": "次のリンクは検証されていません：{links}",  # K8a
         "image_refused": "設定したモデルは画像を読み取れませんでした。画像入力に対応していない可能性があります。画像対応モデルを選ぶか、画像の内容を文章で説明してください。",
         "picture_refused_after_steps": "モデルが画像を読み取れなかったため、ここで止めました。このターンで開始済みのステップ数：{count}（ステップ一覧で確認できます）。このターンを最初からやり直すことはしていません。",
@@ -418,6 +445,15 @@ MESSAGES = {
         "stream_working_notes": "Notas de trabajo, movidas a los pasos.",  # #1128: a tool step's text, folded into the steps
         "card_credential_write": "¿Escribir {name}? Guarda datos de inicio de sesión o ajustes que carga otro programa.",  # #1131
         "stream_unverified_note": "Nota: una parte de la respuesta anterior no se pudo comprobar, así que puede no ser correcta.",  # K8a (#694 review)
+        "voice_on_screen": "Esa parte está en la pantalla.",
+        "voice_hello": "Aquí estoy, dime.",
+        "voice_still_there": "¿Sigues ahí?",
+        "voice_hanging_up": "Cuelgo por ahora. Llámame cuando me necesites.",
+        "voice_cant_hear": "No te oigo, así que cuelgo por ahora. Llámame cuando me necesites.",
+        "voice_goodbye": "Vale, hablamos luego.",
+        "voice_waiting": "Hay algo en la pantalla que espera tu decisión.",
+        "voice_job_done": "El trabajo en segundo plano ha terminado: {goal}.",
+        "voice_job_ended": "Un trabajo en segundo plano se ha detenido y conviene que lo mires: {goal}.",
         "links_not_verified": "Estos enlaces no se verificaron: {links}",  # K8a
         "image_refused": "El modelo configurado no pudo leer la imagen. Es posible que no admita imágenes. Elige un modelo compatible o describe la imagen con palabras.",
         "picture_refused_after_steps": "El modelo no pudo leer la imagen, así que me detuve aquí. Pasos ya iniciados en este turno: {count}; aparecen en la lista de pasos. No volví a empezar el turno.",
@@ -543,6 +579,15 @@ MESSAGES = {
         "stream_working_notes": "Arbeitsnotizen, in die Schritte verschoben.",  # #1128: a tool step's text, folded into the steps
         "card_credential_write": "{name} schreiben? Die Datei enthält Anmeldedaten oder Einstellungen, die ein anderes Programm lädt.",  # #1131
         "stream_unverified_note": "Hinweis: Ein Teil der Antwort oben ließ sich nicht prüfen und ist vielleicht nicht richtig.",  # K8a (#694 review)
+        "voice_on_screen": "Dieser Teil steht auf dem Bildschirm.",
+        "voice_hello": "Ich bin da, sprich ruhig.",
+        "voice_still_there": "Bist du noch da?",
+        "voice_hanging_up": "Dann lege ich jetzt auf. Ruf einfach wieder an.",
+        "voice_cant_hear": "Ich höre dich nicht, deshalb lege ich jetzt auf. Ruf einfach wieder an.",
+        "voice_goodbye": "Gut, bis später.",
+        "voice_waiting": "Auf dem Bildschirm wartet etwas auf dich.",
+        "voice_job_done": "Die Hintergrundaufgabe ist fertig: {goal}.",
+        "voice_job_ended": "Eine Hintergrundaufgabe hat angehalten, sieh sie dir bitte an: {goal}.",
         "links_not_verified": "Diese Links wurden nicht geprüft: {links}",  # K8a
         "image_refused": "Das konfigurierte Modell konnte das Bild nicht lesen. Möglicherweise unterstützt es keine Bildeingaben. Wähle ein Modell mit Bildunterstützung oder beschreibe das Bild mit Worten.",
         "picture_refused_after_steps": "Das Modell konnte das Bild nicht lesen, deshalb habe ich hier aufgehört. In diesem Durchgang bereits begonnene Schritte: {count}; die Schrittliste zeigt sie. Ich habe den Durchgang nicht von vorn begonnen.",
@@ -668,6 +713,15 @@ MESSAGES = {
         "stream_working_notes": "Notes de travail, déplacées dans les étapes.",  # #1128: a tool step's text, folded into the steps
         "card_credential_write": "Écrire {name} ? Ce fichier contient des identifiants ou des réglages qu’un autre programme charge.",  # #1131
         "stream_unverified_note": "Remarque : une partie de la réponse ci-dessus n’a pas pu être vérifiée ; elle n’est peut-être pas juste.",  # K8a (#694 review)
+        "voice_on_screen": "Cette partie est à l’écran.",
+        "voice_hello": "Je t’écoute.",
+        "voice_still_there": "Tu es toujours là ?",
+        "voice_hanging_up": "Je raccroche pour l’instant. Rappelle-moi quand tu veux.",
+        "voice_cant_hear": "Je ne t’entends pas, alors je raccroche. Rappelle-moi quand tu veux.",
+        "voice_goodbye": "D’accord, à plus tard.",
+        "voice_waiting": "Quelque chose attend ta décision à l’écran.",
+        "voice_job_done": "La tâche en arrière-plan est terminée : {goal}.",
+        "voice_job_ended": "Une tâche en arrière-plan s’est arrêtée, il faut y jeter un œil : {goal}.",
         "links_not_verified": "Ces liens n’ont pas été vérifiés : {links}",  # K8a
         "image_refused": "Le modèle configuré n’a pas pu lire l’image. Il ne prend peut-être pas en charge les images. Choisis un modèle compatible ou décris l’image avec des mots.",
         "picture_refused_after_steps": "Le modèle n’a pas pu lire l’image, je me suis donc arrêté ici. Étapes déjà commencées pendant ce tour : {count} ; la liste des étapes les montre. Je n’ai pas recommencé le tour.",

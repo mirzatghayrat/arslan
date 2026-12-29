@@ -754,6 +754,8 @@ def create_app() -> FastAPI:
     app.include_router(capabilities_api.router, prefix="/api/v1")
     from server.api import judgments as judgments_api
     app.include_router(judgments_api.router, prefix="/api/v1")
+    from server.api import voice as voice_api
+    app.include_router(voice_api.router, prefix="/api/v1")
     from server.api import lessons as lessons_api
     app.include_router(lessons_api.router, prefix="/api/v1")
     from server.api import phone as phone_api

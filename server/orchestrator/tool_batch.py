@@ -29,7 +29,7 @@ from server.orchestrator.tool_loop import (  # tool_loop imports this module whe
 from server.orchestrator.turn_state import StepMode, StepReply, TurnRequest, TurnState
 from server.orchestrator.turn_stream import _progress_updates, _shown
 from server.registry import tool_time
-from server.services import steering
+from server.services import steering, voice
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +155,8 @@ async def run_batch(request: TurnRequest, state: TurnState, step: int, mode: Ste
         locale = (_label_locale(shown) if shown else None) or await runtime_messages.selected_locale()
         narration = state.turn_text.fold_step(runtime_messages.render("stream_working_notes", locale))
         cap = None      # #1128 review: whole, as main kept it in the reply (a 5,429-char answer kept only 4,000)
+    elif steerable and request.steer_key is None:
+        voice.before_work(conversation_id, narration)      # in a call it is spoken; what went out live already was
     if narration:
         emit({"type": "note", "text": narration[:cap]})
     # A reply cut by the output limit may carry incomplete arguments in

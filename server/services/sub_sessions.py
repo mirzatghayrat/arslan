@@ -401,6 +401,7 @@ _waiting: dict[str, int] = {}                   # a sub-session -> its cards wai
 _summing: dict[str, list[str]] = {}             # SUB5a: a summary turn's job -> the sub-sessions it sums up
 _hushed: set[str] = set()                       # SUB5a: jobs stopped with what they work for: they report nothing
 _stopped_runs: set[int] = set()                 # SUB5a: runs the window stopped (`stopping`)
+_taken_back: set[int] = set()                    # runs a call's "Misheard, stop" took back (`stop_started_by`)
 _deleted: set[str] = set()                      # SUB5a: conversations deleted in this process (`deleted`)
 
 
@@ -498,15 +499,20 @@ async def _summarise(parent_id: str) -> None:
             above = row.parent_id if row is not None and row.kind == SUB else None
             while _at_work(parent_id) or not _idle(parent_id):
                 await asyncio.sleep(POLL_SECONDS)
-            reports = _reports.pop(parent_id)
+            if not _reports.get(parent_id):              # what they came of was taken back meanwhile (`stop_started_by`)
+                continue
+            placed = await placement(parent_id)          # the last await: a stop finds the reports, or the turn about them
+            reports = _reports.pop(parent_id, None)
+            if not reports:
+                continue
             waiting = sum(1 for cid, parent in _parents.items() if parent == parent_id and _waiting.get(cid))
             framed = "\n\n".join(
                 f"Report {n} (outcome: {r['outcome']}):\n" + untrusted.wrap_external(_report_text(r))
                 for n, r in enumerate(reports, start=1))
             if waiting:
                 framed += f"\n\n{waiting} more sub-session(s) are waiting for the user's answer on a card."
-            job = await background_jobs.start(parent_id, goal, [], outside_seen=any(r["outside"] for r in reports),
-                                              parent_id=above, reports=f"{_SUMMARY_NOTE}\n\n{framed}")
+            job = background_jobs.start_placed(parent_id, goal, [], placed, outside_seen=any(r["outside"] for r in reports),
+                                               parent_id=above, reports=f"{_SUMMARY_NOTE}\n\n{framed}")
             ids = _summing[job.job_id] = [r["sub_session"] for r in reports]
             await asyncio.wait({job.task})
             _summing.pop(job.job_id, None)
@@ -522,7 +528,7 @@ def _reset_for_tests() -> None:
     _starting = None
     for task in _summaries.values():
         task.cancel()
-    for held in (_reports, _summaries, _parents, _waiting, _summing, _hushed, _stopped_runs, _deleted):
+    for held in (_reports, _summaries, _parents, _waiting, _summing, _hushed, _stopped_runs, _taken_back, _deleted):
         held.clear()
 
 
@@ -795,6 +801,48 @@ async def stop_with(db, run_id: int, task_id: str | None) -> None:
     if run is not None:
         await stop_tree(db, run.conversation_id)
         await db.commit()
+
+
+async def stop_started_by(db, run_id: int) -> bool:
+    """A call's "Misheard, stop": what this run started and still works stops, as far down as that goes: its commands in the
+    background, its jobs, its sub-sessions with their reports, the summary turn that is about these alone. Nothing more
+    begins for it (`taken_back`). Whatever else works in the conversation goes on. False when there was nothing of it."""
+    from server.services import background_jobs, background_tasks
+    runs, subs, at_work, found = {run_id}, set(), set(), False
+    # First, with no await, everything that could begin something more has its stop. In the order they began: what a job
+    # started comes after it, and a summary turn after what it sums up.
+    for job in list(background_jobs._jobs.values()):
+        about = _summing.get(job.job_id)
+        if background_jobs.started_by(job.job_id) not in runs and not (about and subs.issuperset(about)):
+            continue
+        runs |= job.runs
+        if _started_its_sub_sessions(job):
+            subs.add(job.conversation_id)
+        found |= background_jobs.stop(job.conversation_id, job.job_id)
+        if job.parent_id and job in background_jobs.unreported():       # at work, or its report still to come
+            _hushed.add(job.job_id)
+            if _started_its_sub_sessions(job):
+                at_work.add(job.conversation_id)
+    for parent, reports in list(_reports.items()):                      # told already, not summed up yet
+        at_work.update(r["sub_session"] for r in reports if r["sub_session"] in subs)
+        _reports[parent] = [r for r in reports if r["sub_session"] not in subs]
+        if not _reports[parent]:
+            del _reports[parent]
+    _stopped_runs.update(runs)
+    _taken_back.update(runs)
+    commands = [task for task in background_tasks._tasks.values() if task.run_id in runs and task.state in background_tasks.ACTIVE]
+    await asyncio.gather(*(background_tasks.stop(task, by="user") for task in commands))
+    if at_work:
+        await _set_state(sorted(at_work), None, db)
+        for sub in sorted(at_work):
+            await stop_tree(db, sub)
+        await db.commit()
+    return bool(found or at_work or commands)
+
+
+def taken_back(run_id: int | None) -> bool:
+    """He said that this run came of a sentence he never said: no job, no sub-session and no turn begins for it any more."""
+    return run_id in _taken_back
 
 
 #: SUB5 (commander stop): the island's one entry for a commander's sub-sessions (`desktop_status.under_commanders`)

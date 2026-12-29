@@ -5,9 +5,9 @@ import asyncio
 import bisect
 import math
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
@@ -495,10 +495,11 @@ async def restore_run_checkpoint(run_id: int, body: CheckpointRestoreIn,
 
 @router.get("/runs/{run_id}", response_model=RunDetailOut)
 async def get_run(run_id: int, db: AsyncSession = Depends(get_session)) -> RunDetailOut:
-    from server.services import artifact_store
+    from server.services import artifact_store, voice
     run = await db.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
+    spoken = voice.beginning(run_id)
     steps = (await db.execute(
         select(RunStep).where(RunStep.run_id == run_id).order_by(RunStep.seq)
     )).scalars().all()
@@ -516,7 +517,7 @@ async def get_run(run_id: int, db: AsyncSession = Depends(get_session)) -> RunDe
             error_kind=run.error_kind, error_text=run.error_text,
             system_prompt=run.system_prompt, injected_kb=run.injected_kb,
             injected_kb_sources=run.injected_kb_sources,
-            final_output=run.final_output,
+            final_output=run.final_output, sentence=spoken.number if spoken else None,
         ),
         steps=[RunStepOut(seq=s.seq, kind=s.kind, ref=s.ref or {}, detail=s.detail or {},
                           duration_ms=s.duration_ms) for s in steps],
@@ -524,7 +525,8 @@ async def get_run(run_id: int, db: AsyncSession = Depends(get_session)) -> RunDe
 
 
 @router.post("/runs/{run_id}/cancel", status_code=202)
-async def cancel_run(run_id: int, db: AsyncSession = Depends(get_session)) -> dict:
+async def cancel_run(run_id: int, db: AsyncSession = Depends(get_session), *, only_own: bool = False,
+                     said: Annotated[int | None, Body(embed=True)] = None) -> dict:
     """Cancel an in-flight run (S3-M1). 202 on cancel; 409 terminal; 404 unknown.
 
     The registry is process-local: a live run is only cancellable in the process
@@ -533,8 +535,23 @@ async def cancel_run(run_id: int, db: AsyncSession = Depends(get_session)) -> di
     SUB5a: the sub-sessions under the run's conversation stop with it, and so does one the stopped turn
     would start afterwards (`sub_sessions.stopping`, `stop_with`). SUB5: also when the run has already ended, while
     anything under its conversation is at work (`sub_sessions.stop_commander`); 409 only when nothing is.
+
+    `only_own` (a call's "Misheard, stop"): this run if it still works, and what it started that still does, whether
+    the run is over or not; nothing else of the conversation (`voice.take_back`). 409 when none of it works. `said`: the
+    number of the call's sentence that the window shows beside the button. It is no longer his, also with 409: he says that
+    he never said it. The run it became part of is the one that stops, whichever the window named (each, when the window
+    had sent it twice); when that is only just happening, it stops then. While it still waits, or has not even come, it is dropped and nothing is stopped (`dropped`).
     """
     from server.services import sub_sessions, task_service
+    if only_own:
+        from server.services import voice
+        its = await voice.misheard(said) if said is not None else None
+        if its is not None and not its.runs:
+            await voice.unsaid(its)                             # stored, and no run came of it yet
+            return {"ok": True} if its.begins else {"ok": True, "dropped": True}
+        if not await (voice.taken_back(its) if its is not None else voice.take_back(db, run_id)):
+            raise HTTPException(status_code=409, detail={"code": "run_over"})
+        return {"ok": True}
     sub_sessions.stopping(run_id)
     task_id = task_service.task_for_run(run_id)
     if task_id is not None:

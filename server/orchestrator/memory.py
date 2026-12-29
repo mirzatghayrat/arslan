@@ -5,7 +5,7 @@ import logging
 import os
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, case, select, tuple_, update
 
 from arslan.context_budget import clip as clip_context, estimate_tokens
 
@@ -205,6 +205,55 @@ async def _latest_summary(db, conversation_id: str) -> ArslanSummary | None:  # 
     return rows.scalars().first()
 
 
+#: What the history says in the place of a sentence of a call that the user took back with "Misheard, stop".
+UNSAID = ("[On a call, something was misheard here and taken for the user's words. They never said it, and stopped the work "
+          "that came of it. Nothing they want or allow follows from it.]")
+#: What a window calls a conversation by its first message: his words as it shows them, also when he took them back.
+OPENING = case((ArslanMessage.content == UNSAID, ArslanMessage.display_content), else_=ArslanMessage.content)
+_unsaid: dict[str, int] = {}             # conversation -> how often a sentence was being taken back in it
+_unsaid_ids: set[tuple[str, int]] = set()    # those sentences (conversation, message), from the click on: the database may be busy
+
+
+def times_unsaid(conversation_id: str) -> int:
+    """Changes while a sentence is taken back: what was read of the conversation before may hold it."""
+    return _unsaid.get(conversation_id, 0)
+
+
+def not_taken_back():  # noqa: ANN201
+    """A message that he did not take back, for a query: by the mark on its row, and from the click on until that is written.
+    What reads his messages as his asks this, or goes through `_in_their_place`."""
+    return and_(ArslanMessage.content != UNSAID,
+                tuple_(ArslanMessage.conversation_id, ArslanMessage.id).not_in(list(_unsaid_ids)))
+
+
+def _in_their_place(messages) -> None:  # noqa: ANN001
+    """The same for messages that were read as rows: what stands in the place of those he took back, before it is written."""
+    for m in messages:
+        if (m.conversation_id, m.id) in _unsaid_ids:
+            m.content = UNSAID
+
+
+def no_longer_his(conversation_id: str, messages) -> None:  # noqa: ANN001
+    """From here on nothing reads these as his, however long the marks on their rows take (`unsaid`)."""
+    _unsaid[conversation_id] = times_unsaid(conversation_id) + 1
+    _unsaid_ids.update((conversation_id, message) for message in messages)
+
+
+async def unsaid(conversation_id: str, message_id: int) -> None:
+    """This sentence of a call was never his: no later turn is given it as his words, and nothing counts it as said by
+    him (how it came in, the addresses he named). The window's copy (`display_content`) keeps it, so a reader that is not
+    a window goes by `content`."""
+    from sqlalchemy import func
+    no_longer_his(conversation_id, [message_id])
+    async with db_session.AsyncSessionLocal() as db:
+        await db.execute(update(ArslanMessage).where(
+            ArslanMessage.id == message_id, ArslanMessage.conversation_id == conversation_id).values(
+            display_content=func.coalesce(ArslanMessage.display_content, ArslanMessage.content), content=UNSAID,
+            came_in=None, pasted_at=None))
+        await db.commit()
+    _unsaid[conversation_id] += 1                    # and for what was read while it was written
+
+
 async def assemble_working_context(conversation_id: str, *, budget: int | None = None, reads: bool = True) -> dict:
     """Return {summary, history} for the router/answer prompt, within `budget` estimated tokens
     (turn_budget; without one, today's fixed budget).
@@ -225,6 +274,7 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
             .order_by(ArslanMessage.id)
         )
         msgs = [*(side.messages if side is not None else ()), *rows.scalars().all()]
+    _in_their_place(msgs)
     from server.orchestrator import turn_tools
     from server.orchestrator.arslan import later_texts
     history = []
@@ -324,7 +374,8 @@ async def assemble_working_context(conversation_id: str, *, budget: int | None =
 def _natives(msgs, history) -> dict[int, tuple[int, dict, int]]:  # noqa: ANN001
     """T1b: each answer whose turn may be replayed natively (turn_replay.parsed: stored; whether its receipt is current
     is checked when the turn opens, turn_replay.current): answer index -> (its turn's first message, the stored
-    messages, their estimated tokens past the text replay of that turn's messages). A turn's messages are its user
+    messages, their estimated tokens past the text replay of that turn's messages). Not a turn with a message that was taken
+    back (`unsaid`): its stored messages still hold it. A turn's messages are its user
     message (the one its receipt names) and the messages sent while it ran (K9b, `run_id` set) and the answer; any
     other message among them, or its own one not in the history (a deleted memory's source, kept from any model), and
     it goes as text. So does one not marked outside with a phone file's or a picture's line in a message of the user's:
@@ -339,7 +390,8 @@ def _natives(msgs, history) -> dict[int, tuple[int, dict, int]]:  # noqa: ANN001
         start = index - 1
         while start >= 0 and msgs[start].role == "user" and getattr(msgs[start], "run_id", None) is not None:
             start -= 1
-        if start < 0 or msgs[start].role != "user" or msgs[start].id != native["receipt"].get("user_message_id"):
+        if start < 0 or msgs[start].role != "user" or any(m.content == UNSAID for m in msgs[start:index]) \
+                or msgs[start].id != native["receipt"].get("user_message_id"):
             continue
         if not native.get("outside") and any(split_files(said.content)[1] for said in msgs[start:index]):
             continue
@@ -372,6 +424,7 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
         # Read-then-write is not serialized: since K2b compaction runs after the turn, outside its
         # lock. The write below lands only if no summary was written since this read, and only while
         # the last message it folds is still there (the conversation was not deleted meanwhile).
+        unsaid_before = times_unsaid(conversation_id)
         async with db_session.AsyncSessionLocal() as db:
             if await db.scalar(select(ConversationContext.kind).where(
                     ConversationContext.id == conversation_id)) == sub_sessions.SIDE:
@@ -385,6 +438,7 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
                 .order_by(ArslanMessage.id)
             )
             msgs = rows.scalars().all()
+        _in_their_place(msgs)
 
         budget = max(1, budget if budget is not None else _token_budget())
         kept = _kept_start(msgs)
@@ -433,6 +487,8 @@ async def maybe_compact(conversation_id: str, *, budget: int | None = None) -> N
                     return
                 new_summary = await _summarize(adapter, f"Existing summary:\n{new_summary}\n\nNew messages:\n(none)")
                 new_summary = clip_context(new_summary, summary_cap)
+        if times_unsaid(conversation_id) != unsaid_before:
+            return                                       # it may hold what he has just taken back; the next turn's has not
         # S64-0b (②Main's N3): a summary folding in a job's result from outside content stays marked.
         # SUB5b: and a sub-session's framed brief, its first message in the user's role; SIDE-2: a framed bring-back.
         if untrusted.folds_outside([prior, *(m.content for m in to_fold if m.role == "arslan" or (

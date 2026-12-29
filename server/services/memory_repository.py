@@ -282,12 +282,13 @@ class MemoryRepository:
         what the user asks to remember, in the message's own words or in others that name the same thing (what the model
         adds on its own comes from all it read). None for any other write, and when it isn't known."""
         from arslan.companion.memory_relevance import terms
+        from server.orchestrator.memory import not_taken_back
         from server.services.memory_history import sent_before_a_delete
         asked = actor.origin == "host" and actor.explicit_save_ref is not None
         if actor.source_message_id is None or not (asked or actor.origin == "extractor"):
             return None
         said = (await self.db.execute(select(ArslanMessage.timestamp, *_MESSAGE).where(
-            ArslanMessage.id == actor.source_message_id, ~sent_before_a_delete()))).first()
+            ArslanMessage.id == actor.source_message_id, not_taken_back(), ~sent_before_a_delete()))).first()
         if said is None or (asked and not terms(write.content) & terms(_his(*said[1:]))):
             return None
         return said.timestamp
@@ -570,8 +571,9 @@ class MemoryRepository:
         brought back, by their source."""
         typed = [column == value for column, value in ((ArslanMessage.id, actor.asked_message_id),
                                                        (ArslanMessage.run_id, actor.source_run_id)) if value is not None]
+        from server.orchestrator.memory import not_taken_back
         return [_his(*row) for row in await self.db.execute(select(*_MESSAGE).where(
-            ArslanMessage.conversation_id == actor.conversation_id, ArslanMessage.role == "user",
+            ArslanMessage.conversation_id == actor.conversation_id, ArslanMessage.role == "user", not_taken_back(),
             or_(ArslanMessage.source.is_(None), ArslanMessage.source == "phone"), or_(false(), *typed)))]
 
     async def his_edit(self, content: str, actor: MemoryActor, note: MemoryRevision) -> str | None:
@@ -607,8 +609,10 @@ class MemoryRepository:
 
     @staticmethod
     def _others():
-        """The messages in the user's role that hold a text not known to be theirs (`whose_words.spans`)."""
-        return (ArslanMessage.role == "user") & func.coalesce(ArslanMessage.came_in, "").not_in(whose_words.HIS) & ~(
+        """The messages in the user's role that hold a text not known to be theirs (`whose_words.spans`). Not what a call
+        misheard and they took back: that says nothing of what else was in view."""
+        from server.orchestrator.memory import not_taken_back
+        return (ArslanMessage.role == "user") & not_taken_back() & func.coalesce(ArslanMessage.came_in, "").not_in(whose_words.HIS) & ~(
             ArslanMessage.came_in.is_(None) & (func.coalesce(ArslanMessage.source, "") == "phone"))
 
     async def holds_others_words(self, conversation_id: str | None) -> bool:

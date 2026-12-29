@@ -56,6 +56,9 @@ _PLAIN_KEYS = (
                # checked and kept in one spelling when PUT /settings saves it (SettingsIn). NET-b: Settings › Permissions › Sites commands may always reach edits it (SandboxNetworkPanel).
                "sandbox_allowed_sites",
                "voice_input_locale", "voice_mode", "voice_endpoint_silence_ms",
+               # A call's voice: the id of the Gemini key Google's voice uses (empty: the Mac's own voice, and nothing
+               # Arslan says goes to Google), and the name of that voice.
+               "voice_google_config_id", "voice_google_voice",
                # v0.1.66 (7): seconds a tool may run when it declares no limit of its own (default 20; 10-120).
                "tool_timeout_s")
 # Integer keys, handled like _PLAIN_KEYS but round-tripped through int() on read.
@@ -290,6 +293,16 @@ async def terminal_sandbox_enabled(session: AsyncSession) -> bool:
     ON; only an explicit 'false' turns it off (back to the 0.1.50 behaviour)."""
     raw = await _get_raw(session, "terminal_sandbox_enabled")
     return raw is None or str(raw).strip().lower() != "false"
+
+
+async def voice_google_config_id(session: AsyncSession) -> int | None:
+    """The provider config whose key Google's voice uses; None, the default: the Mac's own voice."""
+    raw = str(await _get_raw(session, "voice_google_config_id") or "").strip()
+    return int(raw) if raw.isdecimal() else None
+
+
+async def voice_google_voice(session: AsyncSession) -> str:
+    return str(await _get_raw(session, "voice_google_voice") or "")
 
 
 async def lan_discovery_enabled(session: AsyncSession) -> bool:

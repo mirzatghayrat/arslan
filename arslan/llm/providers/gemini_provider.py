@@ -117,10 +117,15 @@ class GeminiProvider(BaseLLMProvider):
     def supports_native_trajectory(self) -> bool:
         return True              # 0.1.63 K1
 
+    @property
+    def on_google(self) -> bool:
+        """Whether its key goes to Google itself, not to a proxy."""
+        return (urlparse(self.base_url).hostname or "").lower() == _GOOGLE_HOST
+
     def streams_tool_calls(self) -> bool:
         """0.1.63 K8c: Gemini on Google's own host streams its replies, function calls included, so the
         answer is shown while it is written; any other base URL answers whole (⓪Plan's Q1)."""
-        return (urlparse(self.base_url).hostname or "").lower() == _GOOGLE_HOST
+        return self.on_google
 
     APPENDS_STATUS = True        # the step status is its own part after the results, kept (K1)
 

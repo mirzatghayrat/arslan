@@ -355,7 +355,7 @@ async def stuck(db: AsyncSession, now: datetime | None = None, *, hide_private: 
 async def _titles(db: AsyncSession, units: list[Waiting], *, for_model: bool = False) -> dict[tuple[str, object], str]:
     """What the user sees each unit called: a conversation's opening line as the sidebar shows it, a project's or a task's name.
     `for_model` (progress_report, v0.1.66 privacy fix B): the opening line is the first user message a model may still be
-    shown (`memory_history.eligible_messages`), never a deleted memory's suppressed source; the user's own Progress page
+    shown (`memory_history.eligible_messages`), never a deleted memory's suppressed source, nor one that a call misheard; the user's own Progress page
     keeps the sidebar's line."""
     cids = set().union(*(u.conversations for u in units))
     pids = set().union(*(u.projects for u in units))
@@ -363,18 +363,21 @@ async def _titles(db: AsyncSession, units: list[Waiting], *, for_model: bool = F
     out: dict[tuple[str, object], str] = {}
     if cids and for_model:
         from server.orchestrator.arslan import later_texts
+        from server.orchestrator.memory import not_taken_back
         from server.services import pasted_images
         from server.services.memory_history import eligible_messages
         for cid in cids:
             content = (await db.scalars(eligible_messages(cid).with_only_columns(ArslanMessage.content)
-                                        .where(ArslanMessage.role == "user").order_by(ArslanMessage.id).limit(1))).first()
+                                        .where(ArslanMessage.role == "user", not_taken_back())
+                                        .order_by(ArslanMessage.id).limit(1))).first()
             if content is not None:
                 out[("conversation", cid)] = " ".join((await later_texts([content], await pasted_images.conversation_folders(cid)))[0].split())[:TITLE_CHARS]
     elif cids:
+        from server.orchestrator.memory import OPENING
         first = (select(func.min(ArslanMessage.id)).where(ArslanMessage.conversation_id.in_(list(cids)),
                                                           ArslanMessage.role == "user")
                  .group_by(ArslanMessage.conversation_id))
-        for cid, content in (await db.execute(select(ArslanMessage.conversation_id, ArslanMessage.content)
+        for cid, content in (await db.execute(select(ArslanMessage.conversation_id, OPENING)
                                               .where(ArslanMessage.id.in_(first)))).all():
             out[("conversation", cid)] = " ".join((content or "").split())[:TITLE_CHARS]
     if pids:

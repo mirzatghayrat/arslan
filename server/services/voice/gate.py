@@ -11,7 +11,7 @@ A sentence is spoken before its paragraph is complete, or a long answer would st
 that has arrived of the paragraph, so a sentence can only be out before a find that had not been written yet.
 
 The checks take the time here, and the server does nothing else meanwhile. So a stretch gets a fixed number of them, and
-what comes after that stays on the screen."""
+what comes after that stays on the screen; and who gives a long text at once has it dealt with in parts (`feed`)."""
 from __future__ import annotations
 
 import re
@@ -89,11 +89,14 @@ class Gate:
         self.waits = False             # nothing is decided about the line at hand before it has all come
         self.checks = 0                # how many pieces of this stretch were checked
         self.over = False              # as many as there may be: the rest of it is held, and read only for where it ends
+        self.more = False              # it stopped after `most` checks, see `feed`
         self.said = self.shown = self.told = False     # something was spoken; something was left out; and he was told so
 
-    def feed(self, piece: str) -> list:
+    def feed(self, piece: str, most: int | None = None) -> list:
+        """With `most` it stops after so many checks; `more` is true then, and `feed("", most)` goes on where it was. The text
+        itself is always given whole: what stands further on in a paragraph can hold back its first sentence."""
         self.text += piece
-        return self._take(False)
+        return self._take(False, most)
 
     def finish(self) -> list:
         out = self._take(True)
@@ -116,10 +119,14 @@ class Gate:
             self.after_label, self.after_list, self.held_list = ends_in_label(self.block), self.item, self.held and self.item
         self.block, self.spoken, self.held, self.item = "", "", False, False
 
-    def _take(self, last: bool) -> list:
+    def _take(self, last: bool, most: int | None = None) -> list:
         out: list = []
-        text, at = self.text, 0
+        text, at, until = self.text, 0, None if most is None else self.checks + most
+        self.more = False
         while at < len(text):
+            if self.checks == until:
+                self.more = True
+                break
             to = text.find("\n", at)
             whole = to >= 0 or last
             if self.waits and not whole:

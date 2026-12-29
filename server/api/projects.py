@@ -19,6 +19,7 @@ from server.api.companion import USER, _repository
 from server.api.permissions import _titles
 from server.auth import require_auth
 from server.db.models import ArslanMessage, ConversationContext, Project, ProjectEvent
+from server.orchestrator.memory import OPENING
 from server.services import materials, project_plan, project_templates, sub_sessions
 from server.services.project_plan import PlanError
 
@@ -276,7 +277,7 @@ async def conversations(project_id: str, repo=Depends(_repository, scope="functi
         select(ArslanMessage.conversation_id, func.min(ArslanMessage.id))
         .where(ArslanMessage.conversation_id.in_(ids), ArslanMessage.role == "user")
         .group_by(ArslanMessage.conversation_id))).all())
-    openings = dict((await repo.db.execute(select(ArslanMessage.id, ArslanMessage.content).where(
+    openings = dict((await repo.db.execute(select(ArslanMessage.id, OPENING).where(
         ArslanMessage.id.in_(list(first.values()))))).all()) if first else {}
     out = []
     for cid in ids:
