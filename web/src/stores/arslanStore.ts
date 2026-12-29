@@ -4,7 +4,7 @@ import { announceProactiveChange } from "../api/proactive";
 import { summaryOf, type CommandSummary } from "../lib/commandRisk";
 import { runtimeErrorTranslations, type RuntimeErrorTranslations } from "../lib/runtimeErrorText";
 import { soleRunningStepKey, stepAtKey, turnsIn, useCardRecords, type CardOutcome } from "./cardRecords";
-import type { ActionKind, ArslanServerMessage, BackgroundEnd, UnfinishedCommand, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, PastedPicture, ProcessSummary, SandboxCardItem, ScheduleParts, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
+import type { ActionKind, ArslanServerMessage, BackgroundEnd, UnfinishedCommand, ArslanThreadItem, EarlierDraft, JobCard, JobOutcome, ModelCall, OpenedPage, PastedPicture, ProcessSummary, SandboxCardItem, ScheduleParts, StoredArtifact, ToolStep, TrashItem } from "../api/client.types";
 import type { AttachedFile, MessageAttachment } from "../types";
 
 let _cardSeq = 0;
@@ -538,6 +538,7 @@ function makeActions(set: SetState, get: GetState) {
         process?: ProcessSummary;
         files?: StoredArtifact[];
         pictures?: StoredArtifact[];
+        opened_pages?: OpenedPage[];
         attached?: AttachedFile[];
         pasted?: PastedPicture[];
         turn_failed?: ArslanThreadItem["turnFailed"];
@@ -553,6 +554,7 @@ function makeActions(set: SetState, get: GetState) {
           ...(row.process && reply ? { processSummary: row.process } : {}),
           ...(row.files?.length && reply ? { files: row.files } : {}),
           ...(row.pictures?.length && reply ? { pictures: row.pictures } : {}),
+          ...(row.opened_pages?.length && reply ? { openedPages: row.opened_pages } : {}),
           // 0.1.42: a background job's result keeps its label across reloads.
           ...(row.job_outcome ? { jobId: `message-${row.message_id}`, jobOutcome: row.job_outcome } : {}),
           ...(row.role === "user" && row.source === "phone" ? { fromPhone: true } : {}),
@@ -700,6 +702,7 @@ function makeActions(set: SetState, get: GetState) {
             // on the created item so the bubble can render its usage chip.
             // (run_cancelled finalization deliberately never sets this.)
             ...(frame.usage ? { usage: frame.usage } : {}),
+            ...(frame.opened_pages?.length ? { openedPages: frame.opened_pages } : {}),
             // 🔒 SECURITY: artifactHtml comes ONLY from the backend stream_end frame's
             // artifact (HX-2 HTML deliverable channel — sniffed/stored server-side),
             // NEVER from LLM message text. Same invariant as artifactSvg/Chart/Pptx.

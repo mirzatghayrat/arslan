@@ -19,10 +19,11 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
  * see it whole without scrolling a small box. Once lifted, the limit stays off until the list is closed: the answer to the
  * card must not make the list shrink under the reader.
  * On opening, a failed or stopped step further down is brought into sight when none is among the rows shown first.
+ * `label`: what the box holds, when it isn't steps. `foot`: a line under the rows that doesn't scroll away with them.
  * `follow`: a running turn's list stays at its newest step, unless the reader has scrolled up or has a step open.
  */
-export default function StepBox({ children, whole: cardWaits = false, follow = false, openRow = null, count }: {
-  children: ReactNode; whole?: boolean; follow?: boolean; openRow?: number | null; count: number;
+export default function StepBox({ children, whole: cardWaits = false, follow = false, openRow = null, count, label, foot }: {
+  children: ReactNode; whole?: boolean; follow?: boolean; openRow?: number | null; count: number; label?: string; foot?: ReactNode;
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -98,10 +99,11 @@ export default function StepBox({ children, whole: cardWaits = false, follow = f
   return (
     <div className="rounded-xl border border-border" data-testid="step-frame">
       <div ref={ref} onScroll={onScroll} style={style} data-testid="step-scroll" data-whole={whole ? "" : undefined}
-        {...(scrolls ? { tabIndex: 0, role: "group", "aria-label": t("process.viewProcess") } : {})}
+        {...(scrolls ? { tabIndex: 0, role: "group", "aria-label": label ?? t("process.viewProcess") } : {})}
         className={`rounded-xl px-3.5 py-2 ${whole ? "" : "overflow-y-auto"}`}>
         {children}
       </div>
+      {foot}
     </div>
   );
 }

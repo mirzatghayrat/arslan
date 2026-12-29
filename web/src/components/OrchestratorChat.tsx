@@ -706,7 +706,7 @@ export default function OrchestratorChat({
                       {msg.cancelled && <RunCancelledMarker />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                       {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
-{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
 
                       {/* Routed Indicator - specifically asked in prompt */}
                       {msg.routedTo && (
@@ -796,7 +796,7 @@ export default function OrchestratorChat({
                   {msg.cancelled && <RunCancelledMarker />}
 {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
-{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
 
                   {/* Routed branch block */}
                   {msg.routedTo && (
@@ -871,7 +871,7 @@ export default function OrchestratorChat({
                   {msg.cancelled && <RunCancelledMarker />}
                   {msg.resultOfJob && <JobResultLabel outcome={msg.jobOutcome} />}
                   {(isArslan || isSpawn) && <ReplyArtifacts activity={msg.toolActivity} files={msg.files} pictures={msg.pictures} />}
-{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} />}
+{hasReplyFooter(msg) && <ReplyFooter text={msg.text} process={msg.process!} latest={msg.id === lastReplyId} onReplay={setReplayRunId} learned={learnedAt.get(msg.id)} pages={msg.openedPages} />}
 
                   {/* Linear clean route badge */}
                   {msg.routedTo && (

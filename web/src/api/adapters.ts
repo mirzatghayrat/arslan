@@ -431,6 +431,7 @@ export function toUiMessages(items: ArslanThreadItem[]): Message[] {
       process,
       files,
       pictures,
+      openedPages: item.openedPages,
     };
   });
 }

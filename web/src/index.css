@@ -2444,6 +2444,25 @@ input.set-value.set-wide, textarea.set-value { width: 100%; max-width: none; tex
 input.set-value::placeholder, textarea.set-value::placeholder { color: var(--subtle-foreground); }
 .set-value:hover { background: var(--fill-strong); }
 .set-value:disabled { opacity: .5; cursor: not-allowed; }
+/* The pages opened for a reply (reply/PagesRead.tsx): host over title, side by side where there is room. The host is never cut. */
+.pages-read { container-type: inline-size; }
+.pages-list { margin: 0 -8px; }
+.page-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 12px; column-gap: 18px; align-items: baseline;
+  padding: 5px 8px; border-radius: 8px; font-size: 13px; line-height: 20px; color: var(--foreground);
+}
+.page-row:hover { background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.page-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--foreground) 25%, transparent); outline-offset: -2px; }
+.page-host { overflow-wrap: anywhere; }
+.page-title { grid-column: 1; grid-row: 2; display: flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--muted-foreground); }
+.page-go { grid-column: 2; grid-row: 1 / 3; align-self: center; width: 12px; height: 12px; color: var(--subtle-foreground); opacity: 0; transition: opacity .12s; }
+.page-row:hover .page-go, .page-row:focus-visible .page-go { opacity: 1; }
+@supports (grid-template-columns: subgrid) { @container (min-width: 460px) {
+  .pages-list { display: grid; grid-template-columns: fit-content(46%) minmax(0, 1fr) 12px; column-gap: 18px; }
+  .pages-list > li, .page-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+  .page-title { grid-column: 2; grid-row: 1; }
+  .page-go { grid-column: 3; grid-row: 1; }
+} }
 /* The model form: its two drop-downs (Select, ModelCombobox) look like the typed fields beside them. */
 .set-fields button[aria-haspopup="listbox"], .set-fields input[role="combobox"] {
   padding: 8px 11px; border-color: transparent; border-radius: 9px; background: var(--fill); box-shadow: var(--set-in);

@@ -397,6 +397,14 @@ export interface ToolStep {
   artifactPptx?: { filename: string; bytesB64: string; slides: number };
 }
 
+/** A web page Arslan opened for a reply and got text from (server: services/opened_pages.py), in the order opened.
+ *  `title` is the page's own words: text to show, never markup. `partial`: only the beginning of its text was read. */
+export interface OpenedPage {
+  url: string;
+  title: string | null;
+  partial?: true;
+}
+
 export interface StoredArtifact {
   kind: "file";
   run_id: number;
@@ -870,6 +878,8 @@ export interface ArslanThreadItem {
   files?: StoredArtifact[];
   /** The pictures connected servers' tools returned in the turn, from a history row. */
   pictures?: StoredArtifact[];
+  /** The web pages opened for the reply. Absent when there are none, and after "Erase details". */
+  openedPages?: OpenedPage[];
   /** role === "user": its attached files, from a history row (`ArslanHistoryRow.attached`). */
   attached?: AttachedFile[];
   /** role === "user": its picture lines' saved pictures, from a history row (`ArslanHistoryRow.pasted`). */
@@ -931,6 +941,7 @@ export interface ArslanHistoryRow {
   /** 0.1.58 §2: the files the reply produced — its file cards after a reload. */
   files?: StoredArtifact[];
   pictures?: StoredArtifact[];
+  opened_pages?: OpenedPage[];
   turn_failed?: import("../types").TurnFailure;
   /** A user message: the files attached to it, in order (server: ws/protocol.attached). */
   attached?: AttachedFile[];
@@ -982,6 +993,7 @@ export type ArslanServerMessage =
       temporary?: boolean;
       run_id?: number;
       usage?: StreamUsage;
+      opened_pages?: OpenedPage[];
       artifact?: { kind: string; filename?: string; title?: string; bytes?: number;
                    complete?: boolean; content?: string };
     }
@@ -1010,7 +1022,8 @@ export type ArslanServerMessage =
   | { type: "lesson_learned"; lesson: { id: number; text: string; status: string; not_in_effect?: string | null } }
   // source "phone": the paired iPhone's message, shown live in a window open on its conversation.
   | { type: "message"; message_id: number; content: string; role: string; job_id?: string; outcome?: JobOutcome | null;
-      source?: string | null; background_end?: BackgroundEnd; run_id?: number | null; process?: ProcessSummary; files?: StoredArtifact[]; pictures?: StoredArtifact[] }
+      source?: string | null; background_end?: BackgroundEnd; run_id?: number | null; process?: ProcessSummary; files?: StoredArtifact[]; pictures?: StoredArtifact[];
+      opened_pages?: OpenedPage[] }
   // A card shown in more than one place (a background job's, or a turn the iPhone started)
   // was decided — by this window, another, or the phone — or expired: close this copy.
   | { type: "card_resolved"; call_id: string; outcome: "approved" | "declined" | "expired"; by?: "phone" | "mac" | "inbox" | "island" }
