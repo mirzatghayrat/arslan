@@ -12,6 +12,7 @@ import re
 import httpx
 from sqlalchemy import func, select, update
 
+from arslan.companion.source_links import names_a_secret
 from server.db.models import Run, RunStep
 
 #: A reply's list holds the first so many. An address past the length is left out: cut, it would lead somewhere else.
@@ -25,16 +26,17 @@ _HAS_PAGE = func.json_type(RunStep.ref, "$.page") == "object"
 
 
 def page(url: str, title: str | None) -> dict | None:
-    """One entry: the address without its sign-in part and fragment, the title as one plain line. None: no web address."""
+    """One entry: the address without its sign-in part and fragment, the title as one plain line. None: no web address,
+    or one that names a secret: the list outlives the retention sweep."""
     from server.orchestrator import untrusted
     try:
         at = httpx.URL(url)
         if at.scheme not in ("http", "https") or not at.host:
             return None
         shown = str(at.copy_with(username="", password="", fragment=None, raw_path=at.raw_path))
+        if len(shown) > LONGEST_URL or names_a_secret(at.query.decode()):
+            return None
     except (httpx.InvalidURL, ValueError, TypeError):
-        return None
-    if len(shown) > LONGEST_URL:
         return None
     title = title if title and "\ufffd" not in title else ""        # read in the wrong character set: not known
     return {"url": shown, "title": untrusted.clean_name(title, LONGEST_TITLE) or None}

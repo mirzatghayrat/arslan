@@ -32,6 +32,8 @@ def _site(request: httpx.Request) -> httpx.Response:
     path = request.url.path
     if path == "/start":
         return httpx.Response(302, headers={"location": "/walnut-ferry?q=1#part"})
+    if path == "/signed":
+        return httpx.Response(302, headers={"location": "/walnut-ferry?q=1&access_token=made-up"})
     if path == "/plain.txt":
         return httpx.Response(200, text="plain text", headers={"content-type": "text/plain"})
     if path == "/empty":
@@ -124,6 +126,17 @@ def test_the_reply_and_a_reload_have_the_pages_that_gave_text_where_they_ended(a
 def test_pages_read_side_by_side_stand_in_the_order_asked(app, model):  # noqa: F811
     model(_calls(_open("/plain.txt"), _open("/start")), "Here it is.")
     assert _say(app)["opened_pages"] == [PLAIN, ENDED] == _pages(app)[0]
+
+
+def test_an_address_that_names_a_secret_is_left_out_and_never_on_the_step(app, model):  # noqa: F811
+    """Also one that a redirect made so: nothing of it is kept but what the call was asked for."""
+    model(_calls(_open("/signed")), _calls(_open("/page?password=made-up")), _calls(_open("/start")), "Here it is.")
+    assert _say(app)["opened_pages"] == [ENDED] == _pages(app)[0]
+
+    async def read(db):
+        return [ref.get("page") for ref in await db.scalars(select(RunStep.ref).where(
+            RunStep.kind == "tool_call").order_by(RunStep.seq))]
+    assert _db(app, read) == [None, None, ENDED] and "access_token" not in _steps(app)
 
 
 def test_a_search_is_no_opened_page(app, model, monkeypatch):  # noqa: F811
@@ -263,6 +276,7 @@ def test_a_jobs_result_is_posted_with_its_own_runs_pages(app, model):  # noqa: F
     ("https://a.example:8443/x", "https://a.example:8443/x"),
     ("https://a.example/\u4e2d\u202e", "https://a.example/%E4%B8%AD%E2%80%AE"),
     (f"https://a.example/{'x' * 2100}", None),
+    ("https://a.example/x?q=made-up&Access%5FToken=made-up", None), ("https://a.example/x?sort=token", "https://a.example/x?sort=token"),
     ("file:///etc/hosts", None), ("about:blank", None), ("chrome-error://chromewebdata/", None), ("https://", None),
     ("https://a.example/\n", None), ("", None), (None, None),
 ])

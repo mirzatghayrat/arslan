@@ -16,6 +16,11 @@ _URL = re.compile(r"https?://[^\s<>\"'`]+")
 _SECRET = re.compile(r"token|secret|password|signature|api.?key|authorization|credential", re.I)
 
 
+def names_a_secret(query: str) -> bool:
+    """Whether an address's query has a field named like a password or token (`opened_pages` asks it too)."""
+    return any(_SECRET.search(key) for key, _ in parse_qsl(query))
+
+
 def _safe(url):
     if not isinstance(url, str) or len(url) > 4000 or any(ord(char) < 32 for char in url):
         return None
@@ -23,7 +28,7 @@ def _safe(url):
         parsed = urlsplit(url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
             return None
-        if any(_SECRET.search(key) for key, _ in parse_qsl(parsed.query)):
+        if names_a_secret(parsed.query):
             return None
         # Markdown delimiters must not become a second link/image or HTML tag.
         return quote(url, safe=":/?#=&%+~._-")
