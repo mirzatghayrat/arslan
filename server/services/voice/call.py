@@ -88,11 +88,13 @@ class _Said:
 
 
 class Call:
-    def __init__(self, conversation_id: str, call_id: str, lang: str, mouth: kokoro.Mouth | None = None):
+    def __init__(self, conversation_id: str, call_id: str, lang: str, mouth: kokoro.Mouth | None = None,
+                 begun: google.Choice | None = None):
         self.conversation_id, self.id, self.lang = conversation_id, call_id, lang
         #: The voice made on this Mac, or none. Whichever voice the call began with, that one or Google's: when it fails for
         #: good (`failed`), the system's voice says so and speaks to the end. A call changes its voice this once and never back.
         self.mouth = mouth
+        self.google = begun                                          # none: not in this call, or no longer
         self.change: _Said | None = None                             # the line that says so, once it is handed over
         self.changed = self.told_change = False                      # the system's voice speaks; he began to hear the line
         self.too_long = 0                                            # stretches of the turns before that met the gate's ceiling
@@ -232,7 +234,10 @@ class Call:
     async def _open_early(self) -> None:
         """The program of the voice on this Mac, or the connection to Google."""
         try:
-            await (google.open_early() if self.mouth is None else self.mouth.warm())
+            if self.mouth is not None:
+                await self.mouth.warm()
+            elif self.google is not None:
+                await google.open_early(self.google)
         except Exception as exc:  # noqa: BLE001 — then the sentence opens it, as it would have
             logger.debug("voice: not opened early: %s", type(exc).__name__)
 
@@ -365,7 +370,9 @@ class Call:
         if self.mouth is not None:
             return await self._made_here(said)
         try:
-            choice = None if self.failed else await google.chosen()
+            if self.google is not None and not await google.holds(self.google):
+                self.google = None                                   # he switched it off: he knows, and it is not said
+            choice = None if self.failed else self.google
             if choice is None:
                 return said.sound.put_nowait(False)
             last = clock() + _LONGEST_S
@@ -592,21 +599,24 @@ async def begin(conversation_id: str, call_id: str, lang: str = "") -> Call:
     if lang not in _NAMES:
         locale = await runtime_messages.selected_locale()
         lang = next((v for v in _LOCALES.values() if v.startswith(locale)), "en-US")
-    mouth = await _mouth(lang)
+    begun, mouth = await _voice(lang)
     if _call is not None:                                            # nothing waits between this and the new one
         _call.close()
     kokoro.stop_sample()                                             # one he is trying in Settings, or asked for just now
-    _call = Call(conversation_id, call_id, lang, mouth)
+    _call = Call(conversation_id, call_id, lang, mouth, begun)
     return _call
 
 
-async def _mouth(lang: str) -> kokoro.Mouth | None:
-    """Google's while he has picked a key for it, else the one made on this Mac once it is here, else the Mac's own (None)."""
+async def _voice(lang: str) -> tuple[google.Choice | None, kokoro.Mouth | None]:
+    """The voice of a call, settled as it begins; a change in Settings is for the next one. Google's while he has picked a key
+    for it, else the one made on this Mac once it is here, else the Mac's own (neither)."""
     try:
-        return kokoro.Mouth(await kokoro.chosen()) if kokoro.usable(lang) and await google.chosen() is None else None
+        if begun := await google.chosen():
+            return begun, None
+        return None, kokoro.Mouth(await kokoro.chosen()) if kokoro.usable(lang) else None
     except Exception as exc:  # noqa: BLE001 — its lists or the settings cannot be read: the Mac's own voice
-        logger.warning("voice: the voice on this Mac: %s", type(exc).__name__)
-        return None
+        logger.warning("voice: which voice this call has: %s", type(exc).__name__)
+        return None, None
 
 
 def talking() -> bool:

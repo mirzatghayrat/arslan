@@ -466,6 +466,7 @@
     "callLanguageDesc": "通話は最初から最後まで一つの言語です。Arslan はその言語で聞き取り、その言語で答えます。変更は次の通話から有効です。",
     "callLanguageApp": "アプリと同じ（{{language}}）",
     "labelCallVoice": "通話中の Arslan の声",
+    "callVoiceWhen": "選んだ声は次の通話から使います。Google の声をやめると、すぐに反映されます。",
     "callVoiceDesc": "この Mac の声は、どこにも何も送りません。Google の声では、Arslan が話す文がすべて、あなたの Gemini キーで Google に送られます。会話、ファイル、プロジェクトの資料の内容が含まれることがあり、この Mac 上のモデルが答えた場合も同じです。Arslan が見つけたパスワードやキーは送られません。あなたの声は Google に送られません。",
     "callVoiceTerms": "キーのプロジェクトで課金が有効な場合、Google はこのテキストを製品の改善に使わず、不正利用の確認のために 55 日間保存するとしています。無料のキーでは、テキストが使われたり、人が読んだりすることがあります。Arslan にはどちらのキーか判別できません。Arslan はリクエストを保存しないよう Google に求めます。新しいプロジェクトではログも残るため、Google AI Studio の Logs ページでオフにしてください。",
     "callVoiceMac": "この Mac の声",

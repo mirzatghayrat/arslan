@@ -1,15 +1,16 @@
 """Google's voice (section 3 of the spec): one sentence in, its sound out. Google speaks what Arslan wrote; no Gemini
 model takes part in the conversation.
 
-Used only while the owner has picked one of his own Gemini keys for it in Settings (`voice_google_config_id`), and read
-again before every sentence, so switching it off holds at once. The key and the text go to Google's own host only."""
+Used only in a call that began while the owner had picked one of his own Gemini keys for it in Settings
+(`voice_google_config_id`). A call keeps the key and the voice it began with. That they still hold is looked up before every
+sentence, so switching it off holds at once. The key and the text go to Google's own host only."""
 from __future__ import annotations
 
 import base64
 import json
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 from sqlalchemy import delete, select
@@ -40,8 +41,9 @@ class Failed(Exception):
 
 @dataclass(frozen=True)
 class Choice:
-    key: str
+    key: str = field(repr=False)
     voice: str
+    config: int
 
 
 def usable(row: ProviderConfig) -> bool:
@@ -82,14 +84,24 @@ async def chosen() -> Choice | None:
             return None
         key = await provider_config_service.get_decrypted_key(db, row.id)
         name = await settings_service.voice_google_voice(db)
-    return Choice(key, name if name in VOICES else VOICES[0]) if key else None
+    return Choice(key, name if name in VOICES else VOICES[0], row.id) if key else None
 
 
-async def open_early() -> None:
+async def holds(begun: Choice) -> bool:
+    """Whether a call may go on with what it began with: Google's voice is not switched off, and this key is there as it was
+    and still talks to Google. Another key or voice picked since is for the next call."""
+    async with db_session.AsyncSessionLocal() as db:
+        if await _picked(db) is None:
+            return False
+        row = await db.get(ProviderConfig, begun.config)
+        return row is not None and usable(row) and await provider_config_service.get_decrypted_key(db, row.id) == begun.key
+
+
+async def open_early(begun: Choice) -> None:
     """Opens the connection that the next sentence will use, which is about half a second it need not wait. The request
-    has no key and no text in it, and its answer is not looked at. None with the Mac's own voice."""
+    has no key and no text in it, and its answer is not looked at. None when the choice no longer holds."""
     global _used
-    if _used is not None and time.monotonic() - _used < FRESH_S or await chosen() is None:
+    if _used is not None and time.monotonic() - _used < FRESH_S or not await holds(begun):
         return
     async with http_pool.borrowed("gemini", _URL, transport=_transport) as http:
         await http.head(httpx.URL(_URL).join("/"), timeout=_TIMEOUT)

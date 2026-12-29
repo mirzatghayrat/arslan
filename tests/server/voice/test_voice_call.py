@@ -118,6 +118,8 @@ async def choose(wdb, *, provider="gemini", base_url="", config=1, voice_name=""
         db.add(Setting(key="voice_google_config_id", value=str(config)))
         db.add(Setting(key="voice_google_voice", value=voice_name))
         await db.commit()
+    if calls._call is not None:                                      # as if he had picked it before the call began
+        calls._call.google = await google.chosen()
 
 
 # ── which text becomes which speech ──────────────────────────────────────────
@@ -721,7 +723,9 @@ async def test_a_reply_that_came_whole_is_taken_back_whole(phone):
     phone.text(" ".join(ORDINARY))
     phone.frame("stream_restart", label=label("stream_correction"), keep="")
     phone.text("Better this way.")
-    assert await phone.got() == [("stop", 1), (2, 1, "Better this way.")]
+    *before, stop, after = await phone.got()                         # its first sentences may have been on their way already
+    assert (stop, after) == (("stop", 1), (2, 1, "Better this way.")) and [got[0] for got in before] == [1] * len(before)
+    assert len(before) <= calls.AHEAD
 
 
 async def test_a_fault_in_a_reply_that_came_whole_does_not_silence_the_next(phone, monkeypatch, caplog):
@@ -945,6 +949,72 @@ async def test_every_request_says_store_false_and_carries_one_sentence_only(phon
     for r in at_google.asked:
         assert r.url.scheme == "https" and r.url.host == "generativelanguage.googleapis.com"
         assert r.headers["x-goog-api-key"] == "test-key" and "test-key" not in str(r.url)
+
+
+async def stored(wdb, **settings) -> None:
+    async with wdb() as db:
+        for key, value in settings.items():
+            await db.merge(Setting(key=key, value=value))
+        await db.commit()
+
+
+async def spoken(phone, run: int, words: str) -> list:
+    phone.turn(run)
+    phone.text(words)
+    phone.frame("stream_end")
+    got = await phone.got()
+    phone.call.heard({"t": "speaking", "n": run, "s": 1})
+    return got
+
+
+async def test_a_voice_picked_during_a_call_is_for_the_next_one(phone, wdb, at_google):
+    async with wdb() as db:
+        db.add(ProviderConfig(id=1, label="Mine", provider="gemini", model="m", base_url="", api_key=encrypt("test-key")))
+        db.add(ProviderConfig(id=2, label="Other", provider="gemini", model="m", base_url="", api_key=encrypt("other-key")))
+        await db.commit()
+    await stored(wdb, voice_google_config_id="1", voice_google_voice="Puck")
+    assert await spoken(phone, 1, "一。") == [(1, 1, "一。"), ("end", 1)]
+    phone.step(1)
+    await settle()
+    assert at_google.asked == at_google.opened == []                 # this call began with the Mac's voice
+    second = Phone(await calls.begin(CHAT, "call-2", "zh-CN"))
+    assert await spoken(second, 1, "二。") == [(1, 1, "♪"), ("end", 1)]
+    await stored(wdb, voice_google_config_id="2", voice_google_voice="Leda")
+    assert await spoken(second, 2, "三。") == [(2, 1, "♪"), ("end", 2)]
+    third = Phone(await calls.begin(CHAT, "call-3", "zh-CN"))
+    assert await spoken(third, 1, "四。") == [(1, 1, "♪"), ("end", 1)]
+    asked = [(r.headers["x-goog-api-key"], json.loads(r.content)["generation_config"]["speech_config"][0]["voice"]) for r in at_google.asked]
+    assert asked == [("test-key", "Puck"), ("test-key", "Puck"), ("other-key", "Leda")]
+    await hung_up(third.call)
+
+
+@pytest.mark.parametrize("how", ["switched off", "key deleted", "key changed", "sent elsewhere", "sent elsewhere behind another"])
+async def test_what_ends_googles_voice_holds_at_once_and_for_the_rest_of_the_call(phone, wdb, at_google, monkeypatch, how):
+    await choose(wdb)
+    assert await spoken(phone, 1, "一。") == [(1, 1, "♪"), ("end", 1)]
+    async with wdb() as db:
+        row = await db.get(ProviderConfig, 1)
+        if how == "switched off":
+            await db.merge(Setting(key="voice_google_config_id", value=""))
+        elif how == "key deleted":
+            await db.delete(row)
+        elif how == "key changed":
+            row.api_key = encrypt("a-new-key")
+        else:
+            if how == "sent elsewhere behind another":               # which he picked meanwhile, for the next call
+                db.add(ProviderConfig(id=2, label="Other", provider="gemini", model="m", base_url="", api_key=encrypt("other")))
+                await db.merge(Setting(key="voice_google_config_id", value="2"))
+            row.base_url = "https://proxy.example/v1beta"
+        await db.commit()
+    opened = len(at_google.opened)
+    monkeypatch.setattr(google, "_used", None)
+    phone.step(1)
+    await settle()
+    assert await spoken(phone, 2, "二。") == [(2, 1, "二。"), ("end", 2)] and not phone.call.notice          # he did it himself
+    if how == "switched off":
+        await stored(wdb, voice_google_config_id="1")                # and on again: for the next call
+        assert await spoken(phone, 3, "三。") == [(3, 1, "三。"), ("end", 3)]
+    assert len(at_google.asked) == 1 and len(at_google.opened) == opened
 
 
 # ── the connection to Google, opened while the model works ──────────────────

@@ -151,7 +151,8 @@ async def test_a_sample_he_asked_for_while_a_call_was_beginning_ends_too(mouth, 
         samples.append(asyncio.create_task(kokoro.sample("am_michael")))
         while not mouth.log():
             await asyncio.sleep(0.01)
-    monkeypatch.setattr(calls, "_mouth", slowly)
+        return None, None
+    monkeypatch.setattr(calls, "_voice", slowly)
     call = await calls.begin("c-1", "call-1", "zh-CN")
     with pytest.raises(kokoro.Failed):
         await asyncio.wait_for(samples[0], 3)

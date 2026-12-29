@@ -26,6 +26,7 @@ describe("the voice of a call", () => {
     await screen.findByText("settings.callVoiceGoogle:Mine");
     expect((screen.getByTestId("call-voice") as HTMLSelectElement).value).toBe("");
     expect(screen.getByText("settings.callVoiceDesc")).toBeTruthy();
+    expect(screen.getByText("settings.callVoiceWhen")).toBeTruthy();
     expect(screen.getByText("settings.callVoiceTerms")).toBeTruthy();
     expect(screen.queryByTestId("call-voice-name")).toBeNull();
     fireEvent.change(screen.getByTestId("call-voice"), { target: { value: "5" } });
