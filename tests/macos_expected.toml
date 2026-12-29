@@ -984,15 +984,14 @@ cases = 1
 xfail = 0
 
 # Voice: the second ear, the real program in the real macOS sandbox with a stand-in for its library, and the call's side of it
-# compiled with its checks. Counted on a Mac; the macOS job has not run it yet.
+# compiled with its checks. One test has two cases.
 ["server/voice/test_second_ear.py"]
 markers = 9
-cases = 9
+cases = 10
 xfail = 0
 
 # Voice: the playing side of the call's helper, rendered into memory, the Mac's own voice made into memory, a fault that
-# the audio system raises, and the helper type-checked for the oldest macOS its build line names. Counted on a Mac; the
-# macOS job has not run it yet.
+# the audio system raises, and the helper type-checked for the oldest macOS its build line names.
 ["server/voice/test_voice_mouth.py"]
 markers = 4
 cases = 4
