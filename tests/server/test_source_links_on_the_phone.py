@@ -15,7 +15,7 @@ from server.services import execution_context, ocr_fallback, opened_pages, run_r
 from tests.server.test_keep_tool_context import _claude_turn_one
 from tests.server.test_opened_pages import CHOICE, ENDED, SITE, _calls, _open, model  # noqa: F401
 from tests.server.test_pasted_images_across_turns import data_dir  # noqa: F401
-from tests.server.test_side_chat_attachments import MAIN, _db, app  # noqa: F401
+from tests.server.test_side_chat_attachments import MAIN, _chat, _db, app  # noqa: F401
 from tests.server.test_web_extract_page_fetch import hermetic  # noqa: F401
 
 
@@ -212,3 +212,12 @@ def test_none_under_an_empty_reply(app, monkeypatch):  # noqa: F811
         return {run: [ENDED] for run in runs}
     monkeypatch.setattr(opened_pages, "of_runs", opened)
     assert "links_text" not in _say(app)[1] and _phone(app) == [""]
+
+
+def test_a_side_chats_reply_holds_none_either_and_the_phone_still_has_no_side_chat(app, model):  # noqa: F811
+    model("Hello.")
+    side = _chat(app, "side")
+    model(_calls(_open("/start")), "Here it is.")
+    streamed, end = _say(app, cid=side)
+    assert [streamed] == ["Here it is."] == _window(app, side) and end["opened_pages"] == [ENDED]
+    assert app.get(f"/api/v1/phone/conversations/{side}/history").status_code == 404
