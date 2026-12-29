@@ -202,7 +202,7 @@ def test_the_browsers_page_is_one_and_a_later_look_is_not(app, model, monkeypatc
     assert _say(app)["opened_pages"] == [ENDED] == _pages(app)[0]
 
 
-def test_only_the_window_is_given_them(app, model):  # noqa: F811
+def test_no_model_and_no_search_is_given_them_and_the_phone_has_only_the_link(app, model):  # noqa: F811
     sent = model(_calls(_open("/start")), "Here it is.", "And again.")
     _say(app)
     _say(app)
@@ -215,10 +215,11 @@ def test_only_the_window_is_given_them(app, model):  # noqa: F811
             await conversation_search.search(word, for_model=model) for word in ("walnut", "Zebra") for model in (True, False)]
     phone = [app.get(f"/api/v1/phone/{path}") for path in (f"conversations/{MAIN}/history", f"runs/{_run(app) - 1}")]
     assert [got.status_code for got in phone] == [200, 200], [got.text for got in phone]
-    said = json.dumps([sent, _db(app, read), [got.json() for got in phone]], default=str)
+    said, shown = json.dumps([sent, _db(app, read)], default=str), json.dumps([got.json() for got in phone])
     assert "Here it is." in said and "The body of the page." in said
     for word in ("walnut-ferry", "Zebra", "opened_pages"):
         assert word not in said
+    assert shown.count("walnut-ferry") == 1 and "Zebra" not in shown and "opened_pages" not in shown
 
 
 def test_compaction_and_the_retention_sweep_leave_them(app, model):  # noqa: F811

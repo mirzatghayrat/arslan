@@ -30,6 +30,7 @@ ELSEWHERE = {
     "orchestrator/memory.py assemble_working_context": GIVES,
     "orchestrator/memory.py maybe_compact": GIVES,
     "services/conversation_search.py search": GIVES,
+    "services/opened_pages.py links": "only whether the phone is shown links under the reply",
     "services/phone_reads.py describe": SHOWS,
     "services/progress.py _titles": GIVES,
     "services/progress_page.py _first_words": SHOWS,
