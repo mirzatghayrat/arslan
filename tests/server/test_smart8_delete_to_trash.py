@@ -25,6 +25,13 @@ def home(tmp_path, monkeypatch):
     return home
 
 
+@pytest.fixture(autouse=True)
+def _the_words_decide(monkeypatch):
+    """The reader gives a line half a second and is unsure past it. A runner that stops for that long turned a row red, so
+    here only the line's words decide. The budget has its own tests, by a clock of their own (test_delete_reach_axes_1207)."""
+    monkeypatch.setattr(dt, "_BUDGET_S", 60.0)
+
+
 def _folder(path: Path) -> Path:
     path.mkdir(parents=True)
     (path / "notes.txt").write_text("keep me")
