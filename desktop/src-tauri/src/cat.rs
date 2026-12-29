@@ -48,6 +48,18 @@ fn order(choice: Choice, note: &str) -> String {
 /// He walks off and quits within about 6 s of being told; after this he is stuck.
 const TIME_TO_LEAVE: Duration = Duration::from_secs(10);
 
+/// After this long he was well: the next failure is a first one again.
+const WELL: Duration = Duration::from_secs(600);
+
+/// How many failures in a row this makes, for the pause before the next start.
+fn failures_after(before: u32, ran: Duration) -> u32 {
+    if ran > WELL {
+        1
+    } else {
+        before + 1
+    }
+}
+
 #[derive(Default)]
 struct Keeper {
     running: Option<(Child, ChildStdin)>,
@@ -56,6 +68,7 @@ struct Keeper {
     /// What he was last asked to be: a cat who was asked to leave has not died.
     asked_on: bool,
     failures: u32,
+    started: Option<Instant>,
     next_try: Option<Instant>,
     /// He was told to leave and must be gone by then.
     leave_by: Option<Instant>,
@@ -68,7 +81,8 @@ impl Keeper {
             if let Ok(Some(_)) = child.try_wait() {
                 self.running = None;
                 if self.asked_on {
-                    self.failures += 1;
+                    let ran = self.started.map_or(Duration::ZERO, |t| t.elapsed());
+                    self.failures = failures_after(self.failures, ran);
                     self.next_try = Some(Instant::now() + crate::bridge::backoff(self.failures));
                 }
             }
@@ -95,6 +109,7 @@ impl Keeper {
                 return;
             }
             self.running = spawn(executable);
+            self.started = Some(Instant::now());
             self.told.clear();
         }
         if self.told != line {
@@ -272,6 +287,12 @@ mod tests {
             "on again: at once, he had not died"
         );
         assert!(wait_until(|| lines() == 6));
+    }
+
+    #[test]
+    fn a_failure_after_a_long_good_run_is_a_first_one() {
+        assert_eq!(failures_after(6, Duration::from_secs(5)), 7);
+        assert_eq!(failures_after(6, Duration::from_secs(601)), 1);
     }
 
     #[test]

@@ -66,17 +66,19 @@ let last = performance.now(),
   px = 0,
   py = 0,
   calmT = 0,
-  resting = false;
+  resting = false,
+  raf = 0;
 /* the displays sleep: nothing is drawn and his time stands still */
 function rest(v) {
   if (v === resting) return;
   resting = v;
   last = performance.now();
-  if (!v) requestAnimationFrame(frame);
+  cancelAnimationFrame(raf); // the one already asked for may still be waiting: never two at once
+  if (!v) raf = requestAnimationFrame(frame);
 }
 function frame(n) {
   if (resting) return;
-  requestAnimationFrame(frame);
+  raf = requestAnimationFrame(frame);
   const gap = (n - last) / 1000,
     still = ['sit', 'loaf', 'bread', 'sleep', 'side'].includes(cat.mode),
     busy = cat.going || cat.tr || L.arc || cat.air || !still || Math.hypot(L.x - px, L.y - py) > 0.05;
@@ -90,4 +92,4 @@ function frame(n) {
   if (L.want === 'gone' || L.hurry) for (let i = 0; i < 3; i++) L.tick(d);
   props();
 }
-requestAnimationFrame(frame);
+raf = requestAnimationFrame(frame);

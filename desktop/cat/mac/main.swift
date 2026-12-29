@@ -133,6 +133,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     pane.contentView = web
     web.loadHTMLString(try! String(contentsOf: Bundle.main.url(forResource: "desk", withExtension: "html")!, encoding: .utf8), baseURL: nil)
     pane.orderFrontRegardless()
+    sentry()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { if !self.ready { exit(1) } }  // a page that never came up
     if embedded { obey() } else { menu() }
     home = desktop()
     NSWorkspace.shared.notificationCenter.addObserver(
@@ -160,7 +162,10 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     NotificationCenter.default.addObserver(self, selector: #selector(screens), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     let w = NSWorkspace.shared.notificationCenter
     w.addObserver(self, selector: #selector(dark), name: NSWorkspace.screensDidSleepNotification, object: nil)
-    w.addObserver(self, selector: #selector(light), name: NSWorkspace.screensDidWakeNotification, object: nil)
+    // the last two in case macOS does not send the first, after a change of user for instance
+    for n in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+      w.addObserver(self, selector: #selector(light), name: n, object: nil)
+    }
   }
   /// as many pictures a second as the screen can show, not the sixty a web page is held to
   func fast() -> WKWebViewConfiguration {
@@ -202,7 +207,6 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     say(words["note"]!)
     recall()
     if !asleep { pace(true) }
-    sentry()
   }
   /// the same watch over this program: if its own main thread stops, he would keep the mouse, so he ends
   func sentry() {
@@ -295,7 +299,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     pace(hand < 1 || grip || down)
     if let c = come, now > c { arrive(home < desktop() ? -1 : 1) }
     guard on, screen != nil, pane.isOnActiveSpace else {
-      mute = 0
+      letGo()  // the count of silence stays as it is: only an answer clears it
       return
     }
     // time without an answer, counted in beats: a pause of the whole program is not the page's silence
