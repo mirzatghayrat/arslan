@@ -1,6 +1,7 @@
 import { useAuthStore } from "../stores/authStore";
 import { fetchUpdateStatus } from "../lib/updater";
 import type { CryptoHealth } from "../lib/cryptoHealth";
+import type { HeldTitle } from "../lib/handOverTitles";
 import type { RunProcessOut, RunCheckpoint, TurnUndone, PhoneCode, PhoneStatus,
   AccessTokenInfo,
   AppSettings,
@@ -157,6 +158,11 @@ export const api = {
    *  truth for this; localStorage cannot be, because the packaged app gets a
    *  fresh origin (and so a fresh, empty store) on every launch. */
   listConversations: () => request<ServerConversation[]>("/conversations"),
+  /** The user's name for a conversation, for every window and the iPhone. Returns it as the server keeps it. */
+  renameConversation: (id: string, title: string) =>
+    request<{ title: string }>(`/conversations/${encodeURIComponent(id)}/title`, { method: "PUT", body: JSON.stringify({ title }) }),
+  /** lib/handOverTitles. DELETE-BY: v0.1.75. */
+  handOverTitles: (titles: HeldTitle[]) => request("/conversations/titles", { method: "POST", body: JSON.stringify({ titles }) }),
   /** The sidebar's search, "In messages": the words around each match in conversations the sidebar lists (never a
    *  temporary, no-memory or sub-session one). `snippet` is plain text, shown as text. */
   searchConversations: (query: string) =>
@@ -258,17 +264,6 @@ export const api = {
    * server; never executes skill code). */
   checkSkillHealth: (key: string) =>
     request<SkillHealth>(`/registry/skills/${encodeURIComponent(key)}/health`, { method: "POST" }),
-  /** Generate a concise thread title from the first user message alone (D8: the reply never
-   *  goes to a title model). conversationId (S3-M3 fold-in) picks the conversation's own model
-   *  and lets the usage ledger attribute the call — optional on the wire (TitleIn). */
-  generateTitle: (firstMessage: string, conversationId?: string): Promise<{ title: string }> =>
-    request<{ title: string }>("/orchestrator/title", {
-      method: "POST",
-      body: JSON.stringify({
-        first_message: firstMessage,
-        ...(conversationId ? { conversation_id: conversationId } : {}),
-      }),
-    }),
   getRun: (id: number) => request<RunDetailDto>(`/runs/${id}`),
   downloadRunArtifact: async (runId: number, filename: string): Promise<Blob> => {
     if (!Number.isSafeInteger(runId) || runId <= 0 || !filename.startsWith(`run_${runId}_`)

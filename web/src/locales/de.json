@@ -525,6 +525,7 @@
   },
   "sidebar": {
     "pinFailed": "Anheften fehlgeschlagen. Bitte noch einmal versuchen.",
+    "renameFailed": "Umbenennen fehlgeschlagen. Bitte noch einmal versuchen.",
     "pinned": "Angeheftet",
     "pin": "Anheften",
     "unpin": "Loslösen",

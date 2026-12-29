@@ -525,6 +525,7 @@
   },
   "sidebar": {
     "pinFailed": "Impossible d’épingler. Réessayez.",
+    "renameFailed": "Impossible de renommer. Réessayez.",
     "pinned": "Épinglées",
     "pin": "Épingler",
     "unpin": "Désépingler",

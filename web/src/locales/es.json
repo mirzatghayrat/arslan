@@ -525,6 +525,7 @@
   },
   "sidebar": {
     "pinFailed": "No se pudo fijar. Inténtalo de nuevo.",
+    "renameFailed": "No se pudo cambiar el nombre. Inténtalo de nuevo.",
     "pinned": "Fijadas",
     "pin": "Fijar",
     "unpin": "Dejar de fijar",

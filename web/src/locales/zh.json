@@ -525,6 +525,7 @@
   },
   "sidebar": {
     "pinFailed": "没能置顶，请再试一次。",
+    "renameFailed": "没能改名，请再试一次。",
     "pinned": "已置顶",
     "pin": "置顶",
     "unpin": "取消置顶",

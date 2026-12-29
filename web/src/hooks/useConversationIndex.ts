@@ -13,6 +13,22 @@ export async function refreshConversations(): Promise<ServerConversation[]> {
   return rows;
 }
 
+const naming = new Set<string>();
+
+/** A reply ended in a conversation with no name: Arslan gives it one a few seconds later, so the list is asked for sooner
+ *  than the polling would, until the name is in it. */
+export async function awaitName(id: string, waits = [1500, 2000, 3000]): Promise<void> {
+  if (naming.has(id)) return;
+  naming.add(id);
+  try {
+    for (const wait of waits) {
+      await new Promise((done) => setTimeout(done, wait));
+      const rows = await refreshConversations().catch(() => []);
+      if (rows.find((row) => row.conversation_id === id)?.title_by) return;
+    }
+  } finally { naming.delete(id); }
+}
+
 /** The server's conversation list, kept fresh while the window is visible: each conversation's
  *  kind and state for the sidebar's glyphs, and conversations started elsewhere (a task handed over
  *  from the iPhone) so they appear without a restart. Failures keep the last good list. */
