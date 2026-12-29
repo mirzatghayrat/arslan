@@ -1153,7 +1153,7 @@
     "noteStop": "Un clic y se calla.",
     "noteDeaf": "Conecta unos auriculares o elige otro micrófono; la llamada sigue sola.",
     "noteUnclear": "Lo intento de nuevo; el micrófono está abierto.",
-    "noteGoogle": "La voz de Google no responde; por ahora habla la voz del sistema.",
+    "noteGoogle": "La voz de Google no responde. Hasta el final de esta llamada habla la voz del Mac.",
     "noteVoice": "La voz dejó de funcionar. Hasta el final de esta llamada habla la voz del Mac.",
     "noteUnspoken": "Esa parte no se leyó. Está en la conversación.",
     "noteOver": "Ese trabajo ya ha terminado.",

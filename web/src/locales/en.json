@@ -1153,7 +1153,7 @@
     "noteStop": "Click to make it stop.",
     "noteDeaf": "Plug in headphones or choose another microphone; the call goes on by itself.",
     "noteUnclear": "Trying again; the microphone is open.",
-    "noteGoogle": "Google's voice isn't reachable, so the system's voice speaks for now.",
+    "noteGoogle": "Google's voice stopped answering. The Mac's own voice speaks until the end of this call.",
     "noteVoice": "The voice stopped working. The Mac's own voice speaks until the end of this call.",
     "noteUnspoken": "That part wasn't read out. It is in the conversation.",
     "noteOver": "That work is already over.",

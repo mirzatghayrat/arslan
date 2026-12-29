@@ -1153,7 +1153,7 @@
     "noteStop": "Klicken, und es hört auf.",
     "noteDeaf": "Schließ Kopfhörer an oder wähle ein anderes Mikrofon, dann geht es von selbst weiter.",
     "noteUnclear": "Neuer Versuch, das Mikrofon ist an.",
-    "noteGoogle": "Googles Stimme ist nicht erreichbar, vorerst spricht die Systemstimme.",
+    "noteGoogle": "Googles Stimme ist nicht erreichbar. Bis zum Ende dieses Anrufs spricht die Stimme des Mac.",
     "noteVoice": "Die Stimme ist ausgefallen. Bis zum Ende dieses Anrufs spricht die Stimme des Mac.",
     "noteUnspoken": "Dieser Teil wurde nicht vorgelesen. Er steht im Gespräch.",
     "noteOver": "Diese Arbeit ist schon beendet.",

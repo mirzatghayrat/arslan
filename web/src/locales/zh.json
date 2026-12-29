@@ -1153,7 +1153,7 @@
     "noteStop": "点一下，它就停。",
     "noteDeaf": "接上耳机，或者换一个麦克风，会自己接着聊。",
     "noteUnclear": "麦克风开着，正在重试。",
-    "noteGoogle": "Google 的声音没接上，先用系统的声音说。",
+    "noteGoogle": "Google 的声音没接上。这通电话接下来用系统的声音。",
     "noteVoice": "声音出了问题。这通电话接下来用系统的声音。",
     "noteUnspoken": "刚才那段没念出来，在对话里。",
     "noteOver": "那项工作已经结束了。",

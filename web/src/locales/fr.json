@@ -1153,7 +1153,7 @@
     "noteStop": "Un clic, et ça s’arrête.",
     "noteDeaf": "Branche un casque ou choisis un autre micro, l’appel reprend tout seul.",
     "noteUnclear": "Nouvel essai, le micro est ouvert.",
-    "noteGoogle": "La voix de Google est injoignable, la voix du système prend le relais.",
+    "noteGoogle": "La voix de Google est injoignable. Celle du Mac parle jusqu’à la fin de cet appel.",
     "noteVoice": "La voix ne marche plus. Celle du Mac parle jusqu’à la fin de cet appel.",
     "noteUnspoken": "Ce passage n’a pas été lu. Il est dans la conversation.",
     "noteOver": "Ce travail est déjà terminé.",

@@ -1052,7 +1052,57 @@ async def test_when_it_fails_he_hears_and_reads_nothing_of_it_and_no_sentence_wa
     assert not phone.call.failed and not phone.call.notice and "voice" not in caplog.text
 
 
-async def test_once_google_failed_in_a_reply_no_step_of_it_opens_a_connection(phone, wdb, at_google, monkeypatch):
+@pytest.mark.parametrize("breaks", ["before", "behind"])
+async def test_after_google_failed_the_rest_of_the_call_is_the_macs_voice_also_what_google_had_made(phone, wdb, at_google, breaks):
+    """The sentences behind it are being made meanwhile, and Google is not down for each of them."""
+    await choose(wdb)
+    made, whole = asyncio.Event(), at_google.answer
+    asked = []
+
+    async def answer(request):
+        asked.append(json.loads(request.content)["input"][0]["content"][0]["text"])
+        if "二" not in asked[-1]:
+            if "四" in asked[-1]:
+                made.set()
+            return whole(request)
+        await made.wait()                                            # the third and the fourth are there already
+        await asyncio.sleep(0.05)
+        if breaks == "before":
+            return httpx.Response(500)
+        return httpx.Response(200, text=whole(request).text.replace("data: [DONE]", 'data: {"event_type": "error"}'))
+    at_google.answer = answer
+    phone.turn()
+    phone.text("第一。第二。第三。第四。")
+    phone.frame("stream_end")
+    begun = [(1, 2, "♪")] if breaks == "behind" else []
+    at = 2 + len(begun)
+    assert await phone.got() == [(1, 1, "♪"), *begun, (1, at, label("voice_changed")), (1, at + 1, "第二。"), (1, at + 2, "第三。"),
+                                 (1, at + 3, "第四。"), ("end", 1)]
+    at_google.answer = whole                                         # it would answer again
+    for run, words in ((2, "第五。"), (3, "第六。")):
+        phone.call.heard({"t": "speaking", "n": run - 1, "s": 1})
+        phone.turn(run)
+        phone.text(words)
+        phone.frame("stream_end")
+        assert await phone.got() == [(run, 1, words), ("end", run)]
+    assert len(asked) == 4
+    call = await calls.begin(CHAT, "call-2")                         # the next call begins with it
+    second = Phone(call)
+    second.turn(4)
+    second.text("第七。")
+    assert await second.got() == [(1, 1, "♪")] and len(asked) == 4 and len(at_google.asked) == 5
+    await hung_up(call)
+
+
+async def test_after_google_failed_no_more_is_handed_over_ahead_of_him_than_before(phone, wdb, at_google):
+    await choose(wdb)
+    at_google.answer = lambda _request: httpx.Response(500)
+    phone.turn()
+    phone.text("".join(f"第{i}句。" for i in range(1, 10)))
+    assert len(await phone.got()) == calls.AHEAD + 1                 # with the line that the voice changed
+
+
+async def test_once_google_failed_no_step_of_the_call_opens_a_connection(phone, wdb, at_google, monkeypatch):
     await choose(wdb)
     at_google.answer = lambda request: httpx.Response(500)
     phone.turn()
@@ -1064,10 +1114,10 @@ async def test_once_google_failed_in_a_reply_no_step_of_it_opens_a_connection(ph
     phone.step()
     await settle()
     assert len(at_google.opened) == 1
-    phone.turn(8)                                                  # the next reply tries again
+    phone.turn(8)                                                  # nor the next reply
     phone.step(8)
     await settle()
-    assert len(at_google.opened) == 2
+    assert len(at_google.opened) == 1
 
 
 async def test_the_end_of_the_call_ends_an_attempt(phone, wdb, at_google):
@@ -1163,20 +1213,13 @@ async def test_when_google_fails_the_system_voice_speaks_and_the_window_says_so_
     at_google.answer = answer
     phone.turn()
     phone.text("一。")
-    assert await phone.got() == [(1, 1, "一。")]
+    assert await phone.got() == [(1, 1, label("voice_changed")), (1, 2, "一。")]
     phone.text("二。三。")
     phone.frame("stream_end")
-    assert await phone.got() == [(1, 2, "二。"), (1, 3, "三。"), ("end", 1)]
-    assert len(at_google.asked) == 1                            # the rest of this reply does not wait for it again
-    del at_google.answer
+    assert await phone.got() == [(1, 3, "二。"), (1, 4, "三。"), ("end", 1)]
     phone.turn(2)
     phone.text("四。")
-    assert await phone.got() == [(2, 1, "♪")]
-    at_google.answer = answer
-    phone.turn(3)
-    phone.text("五。")
-    phone.call.heard({"t": "speaking", "n": 2, "s": 1})
-    assert await phone.got() == [("end", 2), (3, 1, "五。")]
+    assert await phone.got() == [(2, 1, "四。")] and len(at_google.asked) == 1                 # nothing waits for it again
     lines = phone.call.commands()
     down = [json.loads(line) async for line in _until_quiet(lines)]
     assert [x for x in down if x.get("t") == "notice"] == [{"t": "notice", "code": "google_failed"}]
@@ -1190,7 +1233,7 @@ async def test_a_sentence_that_breaks_off_is_said_again_by_the_system_voice(phon
     at_google.answer = lambda _r: httpx.Response(200, text=f'data: {json.dumps(half)}\n\ndata: {{"event_type": "error"}}\n\n')
     phone.turn()
     phone.text("一。")
-    assert await phone.got() == [(1, 1, "♪"), (1, 2, "一。")]
+    assert await phone.got() == [(1, 1, "♪"), (1, 2, label("voice_changed")), (1, 3, "一。")]
 
 
 async def test_a_stop_ends_the_requests_and_no_later_sentence_is_asked_for(phone, wdb, at_google):

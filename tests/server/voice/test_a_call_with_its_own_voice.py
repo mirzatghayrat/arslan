@@ -5,6 +5,7 @@ import json
 import logging
 import sqlite3
 
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
@@ -226,6 +227,24 @@ async def test_when_it_fails_for_good_he_hears_so_and_the_rest_from_the_systems_
     assert json.loads(await anext(lines)) == {"t": "notice", "code": "voice_gone"}
     await lines.aclose()                                             # which ends the call
     assert f"'voice_{'slow' if faults == ['slow'] else 'fell'}': 1" in await kept(wdb)
+
+
+@pytest.mark.parametrize("handed_over", [True, False])
+async def test_that_google_failed_and_that_the_voice_changed_are_kept_as_numbers(phone, wdb, at_google, handed_over):  # noqa: F811
+    await choose(wdb)
+    call = await calls.begin(CHAT, "call-2")
+    at_google.answer = lambda _request: httpx.Response(500)
+    second = Phone(call)
+    second.turn()
+    second.text("Hello there.")
+    if handed_over:
+        await second.got()
+    else:
+        call.speaker.cancel()                                        # the call ends before the sentence was his
+        await asyncio.sleep(0.2)
+    await hung_up(call)
+    found = await kept(wdb)
+    assert "'google_fell': 1" in found and ("'voice_changed': 1" in found) == handed_over and "Hello" not in found
 
 
 async def test_what_the_voice_that_failed_told_him_is_not_told_again(phone):
