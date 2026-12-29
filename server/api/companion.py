@@ -259,6 +259,8 @@ async def update_conversation_context(conversation_id: str, body: ConversationSe
         if await repo.db.scalar(select(ArslanMessage.id).where(
                 ArslanMessage.conversation_id == conversation_id).limit(1)):
             raise HTTPException(409, detail={"code": "temporary_requires_new_conversation"})
+        from server.services import conversation_titles
+        await conversation_titles.forget(repo.db, [conversation_id])          # one he named before
     values = body.model_dump(exclude={"schema_version", "expected_version"})
     if row is None:
         if body.expected_version != 0:

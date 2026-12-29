@@ -733,10 +733,6 @@ def create_app() -> FastAPI:
 
     app.include_router(registry_api.router, prefix="/api/v1")
 
-    from server.api import orchestrator as orchestrator_api
-
-    app.include_router(orchestrator_api.router, prefix="/api/v1")
-
     from server.api import background_tasks as background_tasks_api
     app.include_router(background_tasks_api.router, prefix="/api/v1")      # L6 (#1266)
     from server.api import runs as runs_api

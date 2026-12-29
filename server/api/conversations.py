@@ -22,19 +22,15 @@ from server.db.models import (
     PermissionGrant,
     Run,
 )
-from server.orchestrator.memory import OPENING
 from server.schemas import (
     ConversationListItem,
     ConversationUsageOut,
     RecapOut,
     ScopeUsageOut,
 )
+from server.services import conversation_titles
 
 router = APIRouter(dependencies=[Depends(require_auth)])
-
-
-#: How much of the opening message becomes the recovered conversation's name.
-_TITLE_CHARS = 60
 
 
 @router.get("/conversations", response_model=list[ConversationListItem])
@@ -76,37 +72,25 @@ async def conversation_list(db: AsyncSession, *, quick: bool = False, sub: bool 
     )).all()
     if not agg:
         return []
-    # Titles from the first USER message per conversation — not simply the
-    # first message, which is often Arslan's greeting and would name every
-    # recovered conversation the same thing.
-    first_user = (await db.execute(
-        select(ArslanMessage.conversation_id, func.min(ArslanMessage.id))
-        .where(ArslanMessage.role == "user")
-        .group_by(ArslanMessage.conversation_id)
-    )).all()
-    ids = [mid for _, mid in first_user]
-    bodies = {}
-    if ids:
-        rows = (await db.execute(
-            select(ArslanMessage.id, OPENING)
-            .where(ArslanMessage.id.in_(ids))
-        )).all()
-        by_msg = dict(rows)
-        bodies = {cid: (by_msg.get(mid) or "") for cid, mid in first_user}
+    ids = [cid for cid, _, _ in agg]
+    given = await conversation_titles.stored(db, ids)
+    titles = {cid: conversation_titles.beginning(text) for cid, (_, text) in (
+        await conversation_titles.openings(db)).items()} | {cid: title for cid, (title, _) in given.items()}
     # A scheduled task's own conversation is named after the task: its runs put no message of the user's there, and one
-    # typed there later isn't what it is about. One the user chose for a task keeps its own name.
-    if any(cid.startswith("scheduled-") for cid, _, _ in agg):
+    # typed there later isn't what it is about. One the user chose for a task keeps its own name, and so does one he named.
+    if any(cid.startswith("scheduled-") for cid in ids):
         from server.db.models import ScheduledTask
         for task_id, cid, name in (await db.execute(
                 select(ScheduledTask.id, ScheduledTask.conversation_id, ScheduledTask.name))).all():
             cid = cid or f"scheduled-{task_id}"
-            if cid.startswith("scheduled-"):
-                bodies[cid] = name
+            if cid.startswith("scheduled-") and given.get(cid, ("", ""))[1] != conversation_titles.USER:
+                titles[cid] = conversation_titles.beginning(name)
 
     out = [
         ConversationListItem(
             conversation_id=cid,
-            title=" ".join((bodies.get(cid) or "").split())[:_TITLE_CHARS],
+            title=titles.get(cid, ""),
+            title_by=given.get(cid, (None, None))[1],
             message_count=int(n),
             last_at=last.isoformat() if last else None,
         )
@@ -309,6 +293,7 @@ async def delete_conversation(
         await db.execute(delete(model).where(model.conversation_id.in_(ids)))
     await db.execute(delete(MemorySuppression).where(       # the digests of its undone words (turn_undo._keep_digests)
         MemorySuppression.source_kind == "undone_words", MemorySuppression.entry_id.in_(ids)))
+    await conversation_titles.forget(db, ids)
     # Its runs stay (above), but not the paths of what they moved to the Trash (`trashed_items`), nor the pages they opened.
     from server.services import move_to_trash, opened_pages
     runs = select(Run.id).where(Run.conversation_id.in_(ids))
@@ -391,6 +376,40 @@ async def clear_conversation_model(conversation_id: str, db: AsyncSession = Depe
         await db.delete(row)
         await db.commit()
     return {"choice": None, "effective": await llm_factory.effective_choice(db, conversation_id)}
+
+
+class ConversationTitleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(max_length=2000)          # as sent; what is left of it is held to MAX_CHARS
+
+
+@router.put("/conversations/{conversation_id}/title")
+async def rename_conversation(conversation_id: str, body: ConversationTitleIn, db: AsyncSession = Depends(get_session)) -> dict:
+    """The user's name for a conversation, also one with no message yet; Arslan never replaces it."""
+    _checked_id(conversation_id)
+    title = conversation_titles.cleaned(body.title)
+    if not title or len(title) > conversation_titles.MAX_CHARS:
+        raise HTTPException(422, detail={"code": "invalid_title"})
+    if not await conversation_titles.rename(db, conversation_id, title):
+        raise HTTPException(404, detail={"code": "conversation_not_found"})
+    return {"conversation_id": conversation_id, "title": title}
+
+
+class HeldTitle(BaseModel):
+    conversation_id: str
+    title: str
+    by: Literal["arslan", "user"]
+
+
+class HeldTitlesIn(BaseModel):
+    titles: list[HeldTitle] = Field(max_length=10_000)
+
+
+# DELETE-BY: v0.1.75, with `conversation_titles.hand_over`: by then every window has handed its names over.
+@router.post("/conversations/titles")
+async def hand_over_titles(body: HeldTitlesIn, db: AsyncSession = Depends(get_session)) -> dict:
+    await conversation_titles.hand_over(db, [(held.conversation_id, held.title, held.by) for held in body.titles])
+    return {"ok": True}
 
 
 class PermissionModeIn(BaseModel):

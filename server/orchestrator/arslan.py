@@ -369,7 +369,7 @@ async def handle_user_message(
     `said_at`: when the user sent it (`memory.add_message`). `came_in`: how (`ws/protocol.came_in`); not known when it
     is stored as `side_chats.BACK_SOURCE`, whose text isn't the user's. `attached`: the message's files
     (`ws/protocol.attached`), kept beside it for the window; the turn isn't told them. `his`: the sentence of a call that it is."""
-    from server.services import side_chats, whose_words
+    from server.services import conversation_titles, side_chats, whose_words
     back = bool(from_side_chat) and await side_chats.brought_back(conversation_id, from_side_chat)
     brought = "\n".join(user_message[start:end] for start, end in whose_words.widened(
         user_message, whose_words.pastes(user_message, *came_in))) or user_message        # not what he typed under it
@@ -419,6 +419,7 @@ async def handle_user_message(
         emit(event)
     # a goal's note is only part of the text, so the places don't go along ("mixed" is then all not his)
     if not images and await _goal_command(conversation_id, user_message, watch, source=source, came_in=came_in[0]):
+        conversation_titles.name_later(conversation_id)
         return
     from server.services import personal_context, task_context
     active_context = personal_context.current()
@@ -430,6 +431,7 @@ async def handle_user_message(
                                  images=images, confirm_command=confirm_command,
                                  confirm_workspace_write=confirm_workspace_write, confirm_schedule=confirm_schedule,
                                  source=source, steerable=True, asked=whole)
+        conversation_titles.name_later(conversation_id)
         return
 
     # 0.1.48: one Arslan, one loop. Every message goes straight to the agent and its
@@ -442,6 +444,7 @@ async def handle_user_message(
                              images=images, confirm_command=confirm_command,
                              confirm_workspace_write=confirm_workspace_write, confirm_schedule=confirm_schedule,
                              source=source, steerable=True, asked=whole)
+    conversation_titles.name_later(conversation_id)
     # Durable facts, noticed after the answer (the router used to do this before it), and
     # compaction: both after the turn, outside its lock (K2b). The budget is the turn's, noted on
     # the turn's run as before.

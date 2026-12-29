@@ -428,7 +428,7 @@ async def start_task(goal: str, criteria: list[str], sent_at: str | None = None)
     place in both sidebars), the goal as the phone's message, sent at `sent_at`, and a background job."""
     import uuid
     from server.orchestrator import memory
-    from server.services import presence
+    from server.services import conversation_titles, presence
     goal = " ".join((goal or "").split())
     if not goal:
         raise ValueError("task_goal_required")
@@ -438,6 +438,7 @@ async def start_task(goal: str, criteria: list[str], sent_at: str | None = None)
     wanted = [{"description": " ".join(str(c).split())[:300]} for c in criteria if str(c).strip()][:MAX_CRITERIA]
     # S64-0: the goal is the user's own words, as a chat turn's message is: the job starts clean.
     job = await background_jobs.start(conversation_id, goal, wanted, origin="phone", outside_seen=False)
+    conversation_titles.name_later(conversation_id)        # no turn of its own ends here
     return {"conversation_id": conversation_id, "job_id": job.job_id}
 
 
