@@ -359,6 +359,10 @@ pub fn report(kind: &'static str, id: String, word: &'static str) {
     });
 }
 
+pub fn backend_port() -> u16 {
+    BACKEND_PORT.load(Ordering::SeqCst)
+}
+
 /// The request the menu's "Stop Arslan's hands" sends: the same authenticated
 /// endpoint as the island's Stop button.
 pub fn stop_hands_request(port: u16, token: Option<&str>) -> String {
@@ -469,6 +473,8 @@ fn finish_pending_hide(window: &tauri::Window, step: PendingHide) {
         PendingHide::GiveUp => PENDING_HIDE.store(0, Ordering::SeqCst),
         PendingHide::Hide => {
             PENDING_HIDE.store(0, Ordering::SeqCst);
+            // It could still be seen while it left full screen, and he may have called from it.
+            crate::voice::hang_up(window.app_handle(), "window");
             let _ = window.hide();
         }
     }
@@ -533,6 +539,14 @@ mod full_screen {
 
 pub struct TrayStatus(pub tauri::menu::MenuItem<tauri::Wry>);
 
+pub const TRAY_ICON: &[u8] = include_bytes!("../icons/tray-template@2x.png");
+
+pub fn tray_icon(tray: &tauri::tray::TrayIcon, png: &[u8]) {
+    if let Ok(icon) = tauri::image::Image::from_bytes(png) {
+        let _ = tray.set_icon_with_as_template(Some(icon), true);
+    }
+}
+
 /// Build the menu-bar item. Called once on the main thread during setup.
 pub fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItem, PredefinedMenuItem};
@@ -573,9 +587,7 @@ pub fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .item(&quit)
         .build()?;
     tauri::tray::TrayIconBuilder::with_id(TRAY_ID)
-        .icon(tauri::image::Image::from_bytes(include_bytes!(
-            "../icons/tray-template@2x.png"
-        ))?)
+        .icon(tauri::image::Image::from_bytes(TRAY_ICON)?)
         .icon_as_template(true)
         .tooltip("Arslan")
         .menu(&menu)
