@@ -23,6 +23,18 @@ def spoken(text: str, size: int | None = None) -> list[str]:
     return out + gate.finish()
 
 
+@pytest.mark.parametrize("most", [1, 3])
+def test_a_text_dealt_with_in_parts_comes_out_as_at_once(most):
+    text = "\n\n".join([*NAMES_ONE, "- One. Two.\n- Three", "```\nx = 1\n```", *NAMES_NONE, "The password is", *ONLY_NAMES_ONE])
+    gate, out = Gate(), []
+    out += gate.feed(text, most)
+    while gate.more:
+        before = gate.checks
+        out += gate.feed("", most)
+        assert gate.checks <= before + most
+    assert gate.checks > 50 and out + gate.finish() == spoken(text)
+
+
 def test_sentences_come_out_as_soon_as_they_are_whole():
     gate = Gate()
     assert gate.feed("好，我看") == []

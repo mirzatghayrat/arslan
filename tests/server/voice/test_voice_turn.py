@@ -68,6 +68,26 @@ def test_the_model_knows_of_the_call_and_of_the_stop_and_only_then_speaks_again(
     assert [(c["c"], c["n"], c.get("text")) for c in after] == [("say", 2, "Here is the answer."), ("end", 2, None)]
 
 
+def test_a_step_is_asked_only_when_what_was_written_before_it_is_through(app_client, monkeypatch):
+    asked, step, caught_up = [], calls.Call.step, calls.Call.caught_up
+
+    async def waited(call):
+        await caught_up(call)
+        asked.append("caught up")
+    monkeypatch.setattr(calls.Call, "caught_up", waited)
+    monkeypatch.setattr(calls.Call, "step", lambda call, run: asked.append("step") or step(call, run))
+    tool = _wire(monkeypatch, Model())
+    call = app_client.portal.call(calls.begin, CHAT, "call-1")
+    with app_client.websocket_connect(f"/ws/arslan/{CHAT}") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "user_message", "content": "two waits"})
+        assert tool.started.wait(5)
+        tool.release.set()
+        _collect_until(ws, "stream_end")
+    app_client.portal.call(call.close)
+    assert asked == ["caught up", "step"] * 2
+
+
 def test_the_note_of_a_call_says_where_a_secret_goes():
     assert "A password, key or code they have to see goes in a code block" in calls.CALL_NOTE
 

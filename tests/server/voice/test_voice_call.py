@@ -14,7 +14,7 @@ from server.crypto import encrypt
 from server.db.models import ConversationEvent, ProviderConfig, Setting, UsageLedger
 from server.services import run_registry, runtime_messages, voice
 from server.services.voice import call as calls
-from server.services.voice import google
+from server.services.voice import gate, google
 
 CHAT = "c-voice"
 PCM = base64.b64encode(b"\x01\x00" * 2400).decode()
@@ -517,6 +517,99 @@ async def test_a_card_that_is_answered_is_not_said_again_after_a_stop(phone):
     assert await phone.got() == [("stop", 3)]
     phone.stopped(3, 0, 3)
     assert await phone.got() == []
+
+
+ORDINARY = [f"Point {i} is done." for i in range(40)]
+
+
+def made(call, monkeypatch) -> list:
+    """Every sentence with the number of its speech, also those that wait until he has heard the ones before."""
+    out, make = [], call._make
+    monkeypatch.setattr(call, "_make", lambda words: out.append((call.n, words)) or make(words))
+    return out
+
+
+async def test_a_reply_that_comes_whole_does_not_hold_up_the_server(phone, monkeypatch):
+    """The gate has all of it at once and asks what it must; between a few checks everything else goes on."""
+    turns, checks, sentences = 0, [], made(phone.call, monkeypatch)
+    look = gate.holds_secret
+    monkeypatch.setattr(gate, "holds_secret", lambda text: checks.append(turns) or look(text))
+
+    async def others():
+        nonlocal turns
+        while True:
+            turns += 1
+            await asyncio.sleep(0)
+    clock = asyncio.create_task(others())
+    phone.turn()
+    phone.text(" ".join(ORDINARY))
+    phone.frame("stream_end")
+    phone.emit({"type": "stream_start", "run_id": 2})            # what comes meanwhile keeps its place behind it
+    await voice.caught_up(CHAT)                                  # as the turn does before it asks for its step
+    clock.cancel()
+    phone.turn(2)
+    phone.text("Next.")
+    phone.frame("stream_end")
+    assert max(checks.count(t) for t in set(checks)) <= 2 * calls._CHECKS_AT_ONCE
+    assert sentences == [(1, words) for words in ORDINARY] + [(2, "Next.")]
+
+
+async def test_what_is_said_before_the_work_waits_for_a_text_that_came_whole(phone, monkeypatch):
+    sentences = made(phone.call, monkeypatch)
+    phone.turn()
+    phone.text(" ".join(ORDINARY))
+    voice.before_work(CHAT, "Let me look at that.")
+    await voice.caught_up(CHAT)
+    assert sentences == [(1, words) for words in ORDINARY] + [(2, "Let me look at that.")]
+
+
+async def test_what_comes_whole_is_checked_as_a_whole(phone):
+    phone.turn()
+    phone.text("It is hunter22. " + " ".join(ORDINARY) + " That is the password.")
+    phone.frame("stream_end")
+    assert await phone.got() == [(1, 1, runtime_messages.render("voice_on_screen", "en")), ("end", 1)]
+
+
+async def test_a_stop_in_a_reply_that_came_whole_drops_the_rest_of_it_too(phone):
+    phone.turn()
+    phone.text(" ".join(ORDINARY))
+    phone.stopped(1, 1, 1)
+    phone.frame("tool_call")
+    await voice.caught_up(CHAT)
+    assert "They had heard" in phone.step()[1]
+    phone.text("Now this.")
+    assert [x for x in await phone.got() if len(x) == 3] == [(2, 1, "Now this.")]
+
+
+async def test_a_reply_that_came_whole_is_taken_back_whole(phone):
+    phone.turn()
+    phone.text(" ".join(ORDINARY))
+    phone.frame("stream_restart", label=label("stream_correction"), keep="")
+    phone.text("Better this way.")
+    assert await phone.got() == [("stop", 1), (2, 1, "Better this way.")]
+
+
+async def test_a_fault_in_a_reply_that_came_whole_does_not_silence_the_next(phone, monkeypatch, caplog):
+    sentences = made(phone.call, monkeypatch)
+    phone.turn()
+    with monkeypatch.context() as m:
+        phone.text(" ".join(ORDINARY))
+        m.setattr(phone.call, "_sentence", lambda words: 1 / 0)
+        await voice.caught_up(CHAT)
+    assert "ZeroDivisionError" in caplog.text and "Point" not in caplog.text
+    phone.turn(2)
+    phone.text("Next.")
+    phone.frame("stream_end")
+    assert sentences[-1] == (2, "Next.")
+
+
+async def test_an_ended_call_goes_on_with_nothing(phone):
+    phone.turn()
+    phone.text(" ".join(ORDINARY))
+    phone.call.close()
+    await asyncio.wait_for(voice.caught_up(CHAT), 1)
+    await asyncio.sleep(0.01)
+    assert phone.call.n == 1 and phone.call.i == calls._CHECKS_AT_ONCE
 
 
 async def test_a_fault_in_the_voice_costs_neither_a_card_nor_a_turn(phone, monkeypatch, caplog):

@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from arslan.aio import within
@@ -27,6 +27,9 @@ AHEAD = 4
 _PATIENCE_S = 20.0
 #: How long Google may send no sound, though its line is alive, and how long one sentence may take in all.
 _SILENT_S, _LONGEST_S = 6.0, 120.0
+
+#: The gate's checks take time in which the server does nothing else. After so many of a text it does.
+_CHECKS_AT_ONCE = 4
 
 CALL_NOTE = ("You are on a voice call with the user: what you write is spoken to them as you write it, and what they say "
              "reaches you as text, sometimes misheard. Talk as one does on the phone, in whole sentences, without "
@@ -81,6 +84,8 @@ class Call:
         self.numbered: dict[tuple[int, int], _Said] = {}
         self.waits: list[list[int | None]] = []                      # what the second ear cost, a sentence each: `heard`
         self.moved = asyncio.Event()
+        self.due: list[tuple] = []                                   # a long text on its way through the gate, and what came after it
+        self.passing: asyncio.Task | None = None
         self.speaker = asyncio.create_task(self._speak())
         run_registry.attach_sink(conversation_id, self.frame)
 
@@ -90,8 +95,9 @@ class Call:
             return
         self.over = True
         run_registry.detach_sink(self.conversation_id, self.frame)
-        for task in (self.speaker, *self.tasks, *filter(None, [self.opening])):
+        for task in (self.speaker, *self.tasks, *filter(None, [self.opening, self.passing])):
             task.cancel()
+        self.due = []
         self.out.put_nowait(None)
         if _call is self:
             _call = None
@@ -102,7 +108,31 @@ class Call:
 
     # ── what the conversation shows ──────────────────────────────────────────
 
+    def _in_turn(self, act: Callable, *args) -> None:
+        """Now; or, while a long text is on its way through the gate, after it."""
+        if self.due:
+            return self.due.append((act, args))
+        act(*args)
+        if self.due:
+            self.passing = asyncio.create_task(self._pass())
+
+    async def _pass(self) -> None:
+        while self.due:
+            await asyncio.sleep(0)
+            act, args = self.due.pop(0)
+            try:
+                act(*args)
+            except Exception as exc:  # noqa: BLE001 — what comes after it still has its turn; its text is not for the log
+                logger.warning("voice: %s", type(exc).__name__)
+
+    async def caught_up(self) -> None:
+        while self.due and self.passing is not None and not self.passing.done():
+            await asyncio.wait({self.passing})
+
     def frame(self, f: dict) -> None:
+        self._in_turn(self._frame, f)
+
+    def _frame(self, f: dict) -> None:
         kind = f.get("type")
         if kind == "job_spoken":
             if f.get("outcome") == "stopped":                        # by himself: he knows
@@ -135,7 +165,7 @@ class Call:
         self.numbered = {k: v for k, v in self.numbered.items() if k[0] >= self.reached}
 
     def step(self, run: int | None) -> list[str]:
-        """A step of the model is about to be asked: what it is told, and from here on it knows of a stop."""
+        """A step of the model is about to be asked: what it is told, and from here on it knows of a stop. Ask `caught_up` first."""
         self._turn(run)
         if self.hold:
             self._end()                                              # what was written without knowing of it goes
@@ -151,17 +181,22 @@ class Call:
             logger.debug("voice: no early connection: %s", type(exc).__name__)
 
     def before_work(self, text: str) -> None:
-        self._end()
-        self._text(text)
-        self._end()
+        self._in_turn(self._end)
+        self._in_turn(self._text, text)
+        self._in_turn(self._end)
 
     def _text(self, piece: str) -> None:
         folded, self.folded = self.folded, False
         if folded and piece.strip() in self.written:
             return                                                   # a text from before the work stays as the reply
         self.raw += piece
-        for words in self.gate.feed(piece):
+        self._through(piece)
+
+    def _through(self, piece: str) -> None:
+        for words in self.gate.feed(piece, _CHECKS_AT_ONCE):
             self._sentence(words)
+        if self.gate.more:
+            self.due.insert(0, (self._through, ("",)))
 
     def _sentence(self, words) -> None:
         if self.hold:

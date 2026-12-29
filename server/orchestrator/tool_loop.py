@@ -1578,6 +1578,7 @@ async def _request(request: TurnRequest, state: TurnState, mode: StepMode, notes
     # 0.1.63 D1: turn_notes are host facts about this whole turn (a turn from the iPhone).
     turn_lines = list(turn_notes or ())
     if request.steerable and request.steer_key is None:      # the conversation's own turn, never a job in it (a call)
+        await voice.caught_up(conversation_id)
         turn_lines += voice.turn_lines(conversation_id)
     reported_files, changed_files = agent_status.split_outputs(tool_trace, ws_root, turn_started)
     status = "" if not (tool_trace or notes or plan.items or lesson_notes or turn_lines) else agent_status.render(

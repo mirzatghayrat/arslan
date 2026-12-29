@@ -35,6 +35,12 @@ def turn_lines(conversation_id: str | None, run_id: int | None = None) -> list[s
         run_id if run_id is not None else execution_context.current_run_id())) or []
 
 
+async def caught_up(conversation_id: str | None) -> None:
+    """Before a step is asked: a long text that came at once may still be on its way through the gate."""
+    if waits := _with_call(conversation_id, lambda call: call.caught_up()):
+        await waits
+
+
 def before_work(conversation_id: str | None, text: str) -> None:
     """What the model said in front of its tool calls, when it did not go out as part of the reply."""
     if text:
