@@ -13,7 +13,7 @@ import CopyButton from "../CopyButton";
 import DotMark from "../kit/DotMark";
 import MessageBody from "../MessageBody";
 import PastedPictures, { pastedPictures } from "../PastedPictures";
-import { PagesList, PagesPill, webPages } from "../reply/PagesRead";
+import { PagesList, PagesButton, webPages } from "../reply/PagesRead";
 import TurnFailed from "../reply/TurnFailed";
 import { toast } from "../kit";
 import SideCards from "./SideCards";
@@ -53,8 +53,7 @@ function ReplyLine({ line, onBringBack }: { line: SideLine; onBringBack: () => v
   return <div className="group/side min-w-0" data-testid="side-reply">
     <MessageBody text={line.text} className={REPLY} />
     <div className="-ml-1.5 mt-1.5 flex flex-wrap items-center gap-1">
-      {pages.length > 0 && <PagesPill count={pages.length} open={open} onToggle={() => setOpen(!open)}
-        className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[12px]" />}
+      {pages.length > 0 && <PagesButton count={pages.length} open={open} onToggle={() => setOpen(!open)} className={act} />}
       <CopyButton text={line.text} className={act} />
       <button type="button" className={act} data-testid="side-bring-back" onClick={onBringBack}>
         <CornerUpLeft size={12} aria-hidden />{t("sideChat.bringBack")}</button>

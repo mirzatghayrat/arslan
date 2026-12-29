@@ -47,18 +47,19 @@ describe("the pages read for a reply", () => {
     frame({ type: "stream_chunk", content: "Take the east bank." });
     frame({ type: "stream_end", message_id: 1, opened_pages: PAGES });
     const { unmount } = show();
-    expect(pill()).toHaveTextContent("pagesRead.read:3");
+    expect(pill()).toHaveAccessibleName("pagesRead.read:3");
+    expect(pill()).toHaveTextContent(/^$/);                          // the row shows the icon alone
     unmount();
     history(PAGES);
     show();
-    expect(pill()).toHaveTextContent("pagesRead.read:3");
+    expect(pill()).toHaveAccessibleName("pagesRead.read:3");
   });
 
   it("come with a background job's result", () => {
     frame({ type: "message", message_id: 1, role: "arslan", content: "Done.", job_id: "j1", outcome: null, run_id: 7,
       process: { steps: 2, failed: 0, ms: 5 }, opened_pages: PAGES });
     show();
-    expect(pill()).toHaveTextContent("pagesRead.read:3");
+    expect(pill()).toHaveAccessibleName("pagesRead.read:3");
   });
 
   it("go without a trace when their details were erased while the list was open", () => {
@@ -119,7 +120,7 @@ describe("the pages read for a reply", () => {
   it("never make a link of what is no web address", () => {
     history([{ url: "javascript:alert(1)", title: "x" }, { url: "not an address", title: "y" }, PAGES[0]]);
     show();
-    expect(pill()).toHaveTextContent("pagesRead.read:1");
+    expect(pill()).toHaveAccessibleName("pagesRead.read:1");
     fireEvent.click(pill());
     expect(texts("page-host")).toEqual(["river-walks.example"]);
   });

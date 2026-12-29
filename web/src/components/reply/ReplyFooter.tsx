@@ -15,7 +15,7 @@ import type { Message } from "../../types";
 import { toast } from "../kit";
 import ProcessList, { fetchProcess, toEntries } from "./ProcessList";
 import { planProgress, planView, type PlanProgress } from "../../lib/plan";
-import { PagesList, PagesPill, webPages } from "./PagesRead";
+import { PagesButton, PagesList, webPages } from "./PagesRead";
 import StepPill from "./StepPill";
 import { toolsOf } from "../../lib/stepKinds";
 import UndoTurnSheet from "./UndoTurnSheet";
@@ -111,7 +111,7 @@ function ModelUsage({ summary }: { summary: ProcessSummary }) {
  * above the answer. The latest reply shows it all; earlier ones show copy and ⋯ on hover.
  * #1361: a practice the turn learned is one short line under this row (`learned`: its messages, in order); the pill
  * leaves little room for it beside the model name in the 720px column.
- * `pages`: the web pages opened for it, a second pill beside the steps. Both open in the same place, one at a time.
+ * `pages`: the web pages opened for it, an icon beside the steps. Both open in the same place, one at a time.
  */
 export default memo(function ReplyFooter({ text, process, latest, onReplay, learned, pages }: {
   text: string; process: ReplyProcess; latest: boolean; onReplay?: (runId: number) => void; learned?: Message[]; pages?: OpenedPage[];
@@ -151,9 +151,9 @@ export default memo(function ReplyFooter({ text, process, latest, onReplay, lear
         {summary.steps > 0 && (
           <StepPill summary={summary} tools={summary.tools ?? toolsOf(process.entries)} plan={planProgress} open={open === "steps"} onToggle={() => toggle("steps")} />
         )}
-        {read.length > 0 && <span className={summary.steps > 0 ? "-ml-1" : "-ml-2"}>
-          <PagesPill count={read.length} open={open === "pages"} onToggle={() => toggle("pages")} /></span>}
-        <span className={`flex items-center gap-0.5 transition-opacity ${quiet}`}>
+        {read.length > 0 && <PagesButton count={read.length} open={open === "pages"} onToggle={() => toggle("pages")}
+          className={`shrink-0 ${summary.steps > 0 ? "" : "-ml-1 "}${iconBtn}`} />}
+        <span className={`flex items-center gap-0.5 transition-opacity ${read.length > 0 ? "-ml-1.5 " : ""}${quiet}`}>
           <CopyButton text={text} className={iconBtn} />
           <span className="relative">
             <button ref={anchorRef} type="button" aria-label={t("process.more")} aria-haspopup="menu" aria-expanded={menu}

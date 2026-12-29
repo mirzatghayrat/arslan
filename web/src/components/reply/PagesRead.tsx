@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, ChevronDown } from "lucide-react";
+import { ArrowUpRight, Globe } from "lucide-react";
 import type { OpenedPage } from "../../api/client.types";
 import { isolate } from "../../lib/outsideText";
 import { openExternal, shellAvailable } from "../../lib/shell";
@@ -10,8 +10,6 @@ import StepBox from "./StepBox";
 
 /** How long the pointer rests on a page before its whole title and address show. */
 const REST_MS = 450;
-
-const PILL = "inline-flex min-h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px]";
 
 /** An address in three parts, so that its host can be shown whole, and stand out in the full address. A host in another
  *  script comes in its ASCII form (`URL`), so that it can't pass for a similar one. */
@@ -28,14 +26,15 @@ const isWeb = (url: string) => {
 /** Only web addresses become links, whatever a record holds. */
 export const webPages = (pages: OpenedPage[] | undefined) => (pages ?? []).filter((p) => isWeb(p.url));
 
-/** "5 pages read" in the row under a reply, beside its steps: which web pages were opened for it. */
-export function PagesPill({ count, open, onToggle, className = PILL }: { count: number; open: boolean; onToggle: () => void; className?: string }) {
+/** The globe in the row under a reply: web pages were opened for it. How many is its tooltip and its name, not on the row
+ *  (the owner, 2026-12-29: an icon is enough, the list tells the rest). */
+export function PagesButton({ count, open, onToggle, className }: { count: number; open: boolean; onToggle: () => void; className: string }) {
   const { t } = useTranslation();
+  const name = t("pagesRead.read", { count });
   return (
-    <button type="button" onClick={onToggle} aria-expanded={open} data-testid="reply-pages"
-      className={`${className} hover:bg-foreground/5 hover:text-foreground ${open ? "bg-foreground/5 text-foreground" : "text-muted-foreground"}`}>
-      <span className="tabular-nums">{t("pagesRead.read", { count })}</span>
-      <ChevronDown className={`h-3 w-3 shrink-0 text-subtle-foreground transition-transform duration-150 motion-reduce:transition-none ${open ? "rotate-180" : ""}`} aria-hidden />
+    <button type="button" onClick={onToggle} aria-expanded={open} aria-label={name} title={name} data-testid="reply-pages"
+      className={`${className} aria-expanded:bg-foreground/5 aria-expanded:text-foreground`}>
+      <Globe className="h-3.5 w-3.5" aria-hidden />
     </button>
   );
 }
