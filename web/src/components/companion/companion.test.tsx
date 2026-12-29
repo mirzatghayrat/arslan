@@ -38,21 +38,20 @@ describe("memory controls", () => {
   it("loads older memories and preserves the loaded page when the request fails", async () => {
     const entry = { content: "First page", kind: "preference", status: "active", scope: { kind: "global", id: null },
       sensitivity: "normal", use_policy: "local_only", sources: [], updated_at: "2026-09-14T00:00:00Z" };
-    const memories = vi.spyOn(companionApi, "memories")
-      .mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ ...entry, id: String(i) }) as MemoryEntry))
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce([{ ...entry, id: "older", content: "Older memory" } as MemoryEntry]);
+    const stored = [...Array.from({ length: 100 }, (_, i) => ({ ...entry, id: String(i) }) as MemoryEntry),
+      { ...entry, id: "older", content: "Older memory" } as MemoryEntry];
+    const memories = vi.spyOn(companionApi, "memories").mockImplementation(async (offset = 0) => stored.slice(offset, offset + 100))
+      .mockResolvedValueOnce(stored.slice(0, 100)).mockRejectedValueOnce(new Error("offline"));
     vi.spyOn(companionApi, "proposals").mockResolvedValue([]);
     render(<MemoryList />);
     // 0.1.55 §13: the list opens with the most recently used few; "All N" shows the rest.
     expect(await screen.findAllByText("First page")).toHaveLength(12);
     fireEvent.click(screen.getByText(/memoryPage\.showAll/));
-    fireEvent.click(await screen.findByText("companion.loadMore"));
     expect(await screen.findByRole("alert")).toHaveTextContent("brain.read_failed");
     expect(screen.getAllByText("First page")).toHaveLength(100);
     fireEvent.click(screen.getByText("companion.loadMore"));
     expect(await screen.findByText("Older memory")).toBeVisible();
-    expect(memories.mock.calls).toEqual([[], [100], [100]]);
+    expect(memories.mock.calls).toEqual([[], [99], [], [99], []]);                // asked again from the start
     expect(screen.queryByText("companion.loadMore")).not.toBeInTheDocument();
   });
   it("lists facts noticed earlier once; nothing changes until Use all (0.1.52)", async () => {

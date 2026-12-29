@@ -110,6 +110,35 @@ export function byRecentUse(a: MemoryEntry, b: MemoryEntry): number {
 
 const LIVE = new Set(["active", "paused"]);
 const FIRST_ROWS = 12;
+/** How many entries one request brings. */
+const PAGE = 100;
+/** How often the list is read again from its start when it changed meanwhile. */
+const TRIES = 3;
+
+/** Every entry: search, filters, order and numbers here are only true of the whole list. It comes in parts, newest change first,
+ *  and may change in between. So each part starts with the last entry of the one before, and the first part is asked for once
+ *  more at the end: if either is not as it was, an entry could be missing, and it is read again. `whole`: false when a part
+ *  could not be read, or the list never held still; `rows` is then what came. Under 100 entries it is one request. */
+async function allMemories(first: MemoryEntry[], wanted: () => boolean): Promise<{ rows: MemoryEntry[]; whole: boolean }> {
+  const same = (a: MemoryEntry | undefined, b: MemoryEntry | undefined) => a?.id === b?.id && a?.version === b?.version;
+  let rows = first;
+  try {
+    for (let attempt = 0; attempt < TRIES && wanted(); attempt++) {
+      rows = first;
+      let still = true;
+      for (let part = first; still && part.length === PAGE && wanted();) {
+        part = await companionApi.memories(rows.length - 1);
+        still = same(part[0], rows[rows.length - 1]);
+        if (still) rows = [...rows, ...part.slice(1)];
+      }
+      if (rows.length < PAGE) return { rows, whole: true };
+      const again = await companionApi.memories();
+      if (still && again.length === first.length && again.every((row, i) => same(row, first[i]))) return { rows, whole: true };
+      first = again;
+    }
+  } catch { /* what came before it stays */ }
+  return { rows, whole: false };
+}
 
 /** A titled block on the page: a quiet heading, then rows on one surface. */
 function Block({ title, aside, children, testId }: { title: ReactNode; aside?: ReactNode; children: ReactNode; testId?: string }) {
@@ -263,6 +292,7 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
   const [pending, setPending] = useState<PendingMemoryItem[]>([]);
   const [stats, setStats] = useState<MemoryStats | null>(null);
   const [loading, setLoading] = useState(true);
+  // Part of the list could not be read: the numbers say "+", and a button tries again.
   const [moreEntries, setMoreEntries] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -275,7 +305,6 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
   const [noticed, setNoticed] = useState(0);
   const [practices, setPractices] = useState<Lesson[]>([]);
   const generation = useRef(0);
-  const offset = useRef(0);
   const reload = useCallback(async () => {
     const request = ++generation.current;
     setLoading(true); setError(null);
@@ -284,29 +313,16 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
         companionApi.inView().catch(() => null), companionApi.broughtBack().catch(() => [] as MemoryEntry[]), companionApi.projects(),
         loadPendingMemory().catch(() => [] as PendingMemoryItem[]), companionApi.noticedEarlier().catch(() => ({ count: 0 })),
         lessonsApi.list().catch(() => [] as Lesson[]), companionApi.memoryStats().catch(() => null)]);
+      const list = await allMemories(memories, () => request === generation.current);
       if (request === generation.current) {
         setNoticed(earlier.count); setPractices(learned); setStats(numbers);
-        setEntries(memories); setPlaced(inView); setBack(returned); setProjects(projectRows); setPending(waiting);
-        setMoreEntries(memories.length === 100);
-        offset.current = memories.length;
+        setEntries(list.rows); setPlaced(inView); setBack(returned); setProjects(projectRows); setPending(waiting);
+        setMoreEntries(!list.whole);
+        if (!list.whole) setError("brain.read_failed");
       }
     } catch { if (request === generation.current) setError("brain.read_failed"); }
     finally { if (request === generation.current) setLoading(false); }
   }, [t]);
-  async function loadMore() {
-    if (loading || busy) return;
-    const request = generation.current;
-    setBusy(true); setError(null);
-    try {
-      const rows = await companionApi.memories(offset.current);
-      if (request === generation.current) {
-        offset.current += rows.length;
-        setEntries(old => [...old, ...rows.filter(row => !old.some(item => item.id === row.id))]);
-        setMoreEntries(rows.length === 100);
-      }
-    } catch { if (request === generation.current) setError("brain.read_failed"); }
-    finally { setBusy(false); }
-  }
   useEffect(() => { void reload(); return () => { generation.current++; }; }, [reload]);
   useEffect(() => {
     if (addRequest > 0) { setDialog({ kind: "edit" }); onAddHandled?.(); }
@@ -497,15 +513,15 @@ export default function MemoryList({ addRequest = 0, onAddHandled, onOpenMateria
         {/* Nothing but the batch above: no empty block that says nothing is remembered. */}
         {(live.length > 0 || !back.length) && <Block testId="memory-about" title={t("memoryPage.aboutYou")}
           aside={visible.length > FIRST_ROWS && !needle && <button className="hover:text-foreground" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>
-            {showAll ? t("memoryPage.showFewer") : `${t("memoryPage.showAll", { count: visible.length })} ›`}</button>}>
+            {showAll ? t("memoryPage.showFewer") : `${t("memoryPage.showAll", { count: moreEntries ? `${visible.length}+` : visible.length })} ›`}</button>}>
           {shown.map(entryRow)}
           {!loading && !error && !visible.length && <p className="px-4 py-8 text-center text-[13px] text-subtle-foreground">{t(live.length ? "memoryPage.noMatches" : "memoryPage.empty")}</p>}
         </Block>}
         {moreEntries && (showAll || needle) && <div className="flex flex-col items-start gap-2 px-1"><p className="text-xs text-muted-foreground">{t("companion.loadedSearch")}</p>
-          <Button size="sm" disabled={loading || busy} onClick={() => void loadMore()}>{t("companion.loadMore")}</Button></div>}
+          <Button size="sm" disabled={loading || busy} onClick={() => void reload()}>{t("companion.loadMore")}</Button></div>}
         {other.length > 0 && <div className="flex flex-col gap-1.5">
           <button className="self-start px-1 text-[12px] text-muted-foreground hover:text-foreground" aria-expanded={showOther}
-            onClick={() => setShowOther(value => !value)}>{t("memoryPage.notInUse", { count: other.length })}</button>
+            onClick={() => setShowOther(value => !value)}>{t("memoryPage.notInUse", { count: moreEntries ? `${other.length}+` : other.length })}</button>
           {showOther && <div className="overflow-hidden rounded-xl border border-border bg-surface">{other.map(entryRow)}</div>}
         </div>}
 
